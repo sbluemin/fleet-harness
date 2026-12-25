@@ -647,8 +647,8 @@ impl CompanionController {
                 .always_on_top(true)
                 .position(bounds.x as f64, bounds.y as f64)
                 .inner_size(bounds.width as f64, bounds.height as f64);
-            let win = builder.build().map_err(|e| e.to_string())?;
-            macos::configure_overlay_window(&win, bounds);
+            let win = builder.build().map_err(|e| format!("build: {e}"))?;
+            macos::configure_overlay_window(&win, bounds)?;
             macos::show_window_inactive(&win);
             Ok::<tauri::WebviewWindow, String>(win)
         })?;
@@ -688,7 +688,7 @@ impl CompanionController {
         }
         if let Some(win) = self.overlay_window() {
             macos::set_overlay_passthrough(&win, true);
-            let _ = win.destroy();
+            macos::destroy_panel_window(&win);
             self.ctx.host.closed(OVERLAY_LABEL);
         }
     }
@@ -737,7 +737,7 @@ impl CompanionController {
             reset_chat_selection(&mut s);
         }
         if let Some(win) = self.chat_window() {
-            let _ = win.destroy();
+            macos::destroy_panel_window(&win);
             self.ctx.host.closed(CHAT_LABEL);
         }
     }
@@ -797,7 +797,7 @@ impl CompanionController {
                 .inner_size(bounds.width as f64, bounds.height as f64)
                 .min_inner_size(CHAT_MIN_WIDTH as f64, CHAT_MIN_HEIGHT as f64);
             let win = builder.build().map_err(|e| e.to_string())?;
-            macos::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive);
+            macos::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive)?;
             Ok::<tauri::WebviewWindow, String>(win)
         }) {
             Ok(w) => w,
@@ -1093,7 +1093,8 @@ impl CompanionController {
             }
         };
         if should_enter {
-            if self.ensure_overlay_window().is_err() {
+            if let Err(err) = self.ensure_overlay_window() {
+                self.ctx.log.error(format!("companion enter overlay failed: {err}"));
                 self.inner.lock().session_active = false;
                 self.teardown_windows(true, false);
                 return;
@@ -1440,7 +1441,8 @@ impl CompanionController {
             }
         };
         if need_enter {
-            if self.ensure_overlay_window().is_err() {
+            if let Err(err) = self.ensure_overlay_window() {
+                self.ctx.log.error(format!("companion enter overlay failed: {err}"));
                 self.inner.lock().session_active = false;
                 self.teardown_windows(true, false);
                 return;

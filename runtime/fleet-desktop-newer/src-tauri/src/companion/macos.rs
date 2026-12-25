@@ -1,13 +1,23 @@
 //! Native macOS support for Companion windows, displays, cursor polling, fullscreen detection,
 //! active Space/display/power notifications, and global shortcut parsing.
 
+use std::collections::HashMap;
+use std::ffi::CStr;
 use std::sync::Arc;
 
+use parking_lot::Mutex;
+
 use block2::RcBlock;
-use objc2::{rc::Retained, runtime::AnyObject, MainThreadMarker};
+use objc2::{
+    define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol},
+    ClassType, MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSEvent, NSRunningApplication, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSEvent, NSEventType, NSPanel, NSResponder, NSRunningApplication, NSScreen, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceWillSleepNotification,
@@ -26,6 +36,122 @@ const NS_NORMAL_WINDOW_LEVEL: isize = 0;
 
 /// Desktop icon & wallpaper layers from runtime/fleet-desktop/src/macos-fullscreen.ts.
 const DESKTOP_LAYERS: [i64; 2] = [-2_147_483_603, -2_147_483_625];
+
+define_class!(
+    #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FleetCompanionOverlayPanel"]
+    struct FleetCompanionOverlayPanel;
+
+    impl FleetCompanionOverlayPanel {
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            false
+        }
+    }
+);
+
+define_class!(
+    #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FleetCompanionChatPanel"]
+    struct FleetCompanionChatPanel;
+
+    impl FleetCompanionChatPanel {
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            unsafe {
+                if event.r#type() == NSEventType::LeftMouseDown && self.isMovableByWindowBackground() {
+                    self.performWindowDragWithEvent(event);
+                }
+                let _: () = msg_send![super(self), sendEvent: event];
+            }
+        }
+    }
+);
+
+/// Saved pre-conversion ObjC class per NSWindow pointer so we can restore it before teardown.
+static ORIGINAL_CLASSES: std::sync::LazyLock<Mutex<HashMap<usize, usize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Converts a tao-created NSWindow into our zero-ivar NSPanel subclass using `object_setClass`.
+/// Checks instance size against the real base class (unwrapping `NSKVONotifying_*` if AppKit/WKWebView
+/// already attached KVO observers) and refuses conversion if the size check fails.
+unsafe fn convert_window_to_panel<'a>(ns: &'a NSWindow, target_cls: &AnyClass) -> Result<&'a NSPanel, String> {
+    let obj_ptr = (ns as *const NSWindow).cast::<AnyObject>() as *mut AnyObject;
+    let current_cls = objc2::ffi::object_getClass(obj_ptr.cast());
+    if current_cls.is_null() {
+        return Err("panel_convert_failed: null current class".into());
+    }
+    let current_name = CStr::from_ptr(objc2::ffi::class_getName(current_cls)).to_string_lossy();
+    let base_cls = if current_name.starts_with("NSKVONotifying_") {
+        let sup = objc2::ffi::class_getSuperclass(current_cls);
+        if sup.is_null() { current_cls } else { sup }
+    } else {
+        current_cls
+    };
+    let current_size = objc2::ffi::class_getInstanceSize(current_cls);
+    let base_size = objc2::ffi::class_getInstanceSize(base_cls);
+    let target_size = objc2::ffi::class_getInstanceSize(target_cls as *const AnyClass);
+    let panel_size = objc2::ffi::class_getInstanceSize(NSPanel::class() as *const AnyClass);
+    if target_size != panel_size || current_size < target_size || base_size < target_size {
+        return Err(format!(
+            "panel_convert_failed: size mismatch current={current_size} base={base_size} target={target_size} panel={panel_size}"
+        ));
+    }
+    let target_ptr: *const AnyClass = target_cls;
+    if current_cls != target_ptr {
+        ORIGINAL_CLASSES.lock().entry(obj_ptr as usize).or_insert(current_cls as usize);
+        objc2::ffi::object_setClass(obj_ptr.cast(), target_ptr);
+    }
+    Ok(&*(obj_ptr as *const NSPanel))
+}
+
+/// Restores the saved pre-conversion class (including any KVO subclass) and safely destroys the window on the main thread.
+pub fn destroy_panel_window(window: &tauri::WebviewWindow) {
+    let win = window.clone();
+    on_main_sync(move |_mtm| {
+        if let Some(ns) = ns_window_ref(&win) {
+            let obj_ptr = (ns as *const NSWindow).cast::<AnyObject>() as *mut AnyObject;
+            ns.orderOut(None);
+            // Strip NonactivatingPanel before restoring TaoWindow/KVO class so NSWindow teardown sees valid flags.
+            let clean_mask = ns.styleMask().difference(NSWindowStyleMask::NonactivatingPanel);
+            ns.setStyleMask(clean_mask);
+            if let Some(orig_cls_addr) = ORIGINAL_CLASSES.lock().remove(&(obj_ptr as usize)) {
+                unsafe {
+                    let current_cls = objc2::ffi::object_getClass(obj_ptr.cast());
+                    let current_name = if !current_cls.is_null() {
+                        CStr::from_ptr(objc2::ffi::class_getName(current_cls)).to_string_lossy().into_owned()
+                    } else {
+                        String::new()
+                    };
+                    // Only restore directly if Foundation didn't wrap our panel in a fresh KVO subclass.
+                    if !current_name.starts_with("NSKVONotifying_") {
+                        objc2::ffi::object_setClass(obj_ptr.cast(), orig_cls_addr as *const AnyClass);
+                    }
+                }
+            }
+        }
+        let _ = objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+            let _ = win.destroy();
+        }));
+    });
+}
 
 #[derive(Debug, Clone)]
 pub struct DisplayInfo {
@@ -166,26 +292,34 @@ fn dip_bounds_to_cocoa_rect(bounds: CompanionBounds, primary_h: f64) -> NSRect {
     )
 }
 
-pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: CompanionBounds) {
+pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: CompanionBounds) -> Result<(), String> {
     let win = window.clone();
     on_main_sync(move |mtm| {
-        let Some(ns) = ns_window_ref(&win) else { return };
+        let Some(ns) = ns_window_ref(&win) else {
+            return Err("overlay ns_window unavailable".into());
+        };
+        let panel = unsafe { convert_window_to_panel(ns, FleetCompanionOverlayPanel::class()) }?;
         let primary_h = primary_screen_height(mtm);
-        ns.setOpaque(false);
-        ns.setBackgroundColor(Some(&NSColor::clearColor()));
-        ns.setHasShadow(false);
-        ns.setHidesOnDeactivate(false);
-        ns.setMovable(false);
-        ns.setLevel(NS_FLOATING_WINDOW_LEVEL);
-        ns.setCollectionBehavior(
+        panel.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
+        panel.setFloatingPanel(true);
+        panel.setWorksWhenModal(true);
+        panel.setBecomesKeyOnlyIfNeeded(true);
+        panel.setOpaque(false);
+        panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        panel.setHasShadow(false);
+        panel.setHidesOnDeactivate(false);
+        panel.setMovable(false);
+        panel.setLevel(NS_FLOATING_WINDOW_LEVEL);
+        panel.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::Stationary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        ns.setIgnoresMouseEvents(true);
-        ns.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
-    });
+        panel.setIgnoresMouseEvents(true);
+        panel.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
+        Ok(())
+    })
 }
 
 pub fn set_window_bounds(window: &tauri::WebviewWindow, bounds: CompanionBounds) {
@@ -245,21 +379,32 @@ pub fn configure_chat_window(
     theme: &str,
     planning: bool,
     veiled: bool,
-) {
+) -> Result<(), String> {
     let win = window.clone();
     let is_light = theme == "light";
     on_main_sync(move |mtm| {
-        let Some(ns) = ns_window_ref(&win) else { return };
+        let Some(ns) = ns_window_ref(&win) else {
+            return Err("chat ns_window unavailable".into());
+        };
+        let panel = unsafe { convert_window_to_panel(ns, FleetCompanionChatPanel::class()) }?;
         let primary_h = primary_screen_height(mtm);
-        ns.setOpaque(false);
-        ns.setHasShadow(true);
-        ns.setHidesOnDeactivate(false);
-        ns.setMovable(true);
-        apply_chat_background_inner(ns, is_light);
-        apply_chat_layer_inner(ns, planning, 0);
-        ns.setAlphaValue(if veiled { 0.0 } else { 1.0 });
-        ns.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
-        if let Some(content) = ns.contentView() {
+        panel.setStyleMask(
+            NSWindowStyleMask::Borderless
+                | NSWindowStyleMask::Resizable
+                | NSWindowStyleMask::NonactivatingPanel,
+        );
+        panel.setFloatingPanel(!planning);
+        panel.setWorksWhenModal(false);
+        panel.setBecomesKeyOnlyIfNeeded(false);
+        panel.setOpaque(false);
+        panel.setHasShadow(true);
+        panel.setHidesOnDeactivate(false);
+        panel.setMovable(true);
+        apply_chat_background_inner(panel, is_light);
+        apply_chat_layer_inner(panel, planning, 0);
+        panel.setAlphaValue(if veiled { 0.0 } else { 1.0 });
+        panel.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
+        if let Some(content) = panel.contentView() {
             content.setWantsLayer(true);
             unsafe {
                 let layer: Option<Retained<AnyObject>> = objc2::msg_send![&*content, layer];
@@ -269,7 +414,8 @@ pub fn configure_chat_window(
                 }
             }
         }
-    });
+        Ok(())
+    })
 }
 
 fn apply_chat_background_inner(ns: &NSWindow, is_light: bool) {
@@ -284,10 +430,15 @@ fn apply_chat_background_inner(ns: &NSWindow, is_light: bool) {
 }
 
 fn apply_chat_layer_inner(ns: &NSWindow, planning: bool, dialog_guard_depth: usize) {
-    if planning || dialog_guard_depth > 0 {
-        ns.setLevel(NS_NORMAL_WINDOW_LEVEL);
-    } else {
+    let floating = !planning && dialog_guard_depth == 0;
+    if ns.isKindOfClass(NSPanel::class()) {
+        let panel = unsafe { &*(ns as *const NSWindow as *const NSPanel) };
+        panel.setFloatingPanel(floating);
+    }
+    if floating {
         ns.setLevel(NS_FLOATING_WINDOW_LEVEL);
+    } else {
+        ns.setLevel(NS_NORMAL_WINDOW_LEVEL);
     }
     if planning {
         ns.setCollectionBehavior(NSWindowCollectionBehavior::empty());
