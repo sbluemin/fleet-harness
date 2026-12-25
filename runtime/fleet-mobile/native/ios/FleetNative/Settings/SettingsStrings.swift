@@ -795,7 +795,6 @@ struct SettingsStrings: Equatable, Sendable {
   }
 
   var versionTitle: String { isKorean ? "버전" : "Version" }
-  var appVersionLabel: String { isKorean ? "앱" : "App" }
   var consoleVersionLabel: String { isKorean ? "Console 버전" : "Console version" }
   var mobileAppVersionLabel: String { isKorean ? "모바일 앱 버전" : "Mobile app version" }
   var checkNow: String { isKorean ? "지금 확인" : "Check now" }

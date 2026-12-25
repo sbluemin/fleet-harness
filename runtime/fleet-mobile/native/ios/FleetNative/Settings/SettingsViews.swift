@@ -14,7 +14,7 @@ struct SettingsAppearanceModifier: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    content.preferredColorScheme(preferredScheme)
+    content.preferredColorScheme(preferredScheme).tint(FleetPalette.text)
   }
 }
 
@@ -24,29 +24,118 @@ extension View {
   }
 }
 
-// MARK: - Dynamic Type + fontScale helper
+/// Shows each text size as it will look, whatever size is on now.
 
-private struct ScaledSettingsFont: ViewModifier {
-  let baseSize: CGFloat
-  let weight: Font.Weight
-  let scale: SettingsFontScale
-  @ScaledMetric private var dynamicBase: CGFloat
+private struct FontScalePreview: ViewModifier {
+  @ScaledMetric private var size: CGFloat
 
-  init(baseSize: CGFloat, weight: Font.Weight = .regular, scale: SettingsFontScale) {
-    self.baseSize = baseSize
-    self.weight = weight
-    self.scale = scale
-    self._dynamicBase = ScaledMetric(wrappedValue: baseSize, relativeTo: .body)
+  init(_ scale: SettingsFontScale) {
+    _size = ScaledMetric(wrappedValue: scale.previewBasePointSize, relativeTo: .body)
   }
 
   func body(content: Content) -> some View {
-    content.font(.system(size: scale.scaledSize(dynamicBase), weight: weight))
+    content.font(.system(size: SettingsFontScale.default.scaledSize(size)))
   }
 }
 
-private extension View {
-  func settingsFont(_ baseSize: CGFloat, weight: Font.Weight = .regular, scale: SettingsFontScale) -> some View {
-    modifier(ScaledSettingsFont(baseSize: baseSize, weight: weight, scale: scale))
+// MARK: - Shared parts
+
+/// One surface for a group of setting rows; lines are allowed only between the rows inside it.
+struct SettingsGroup<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(spacing: 0) { content }
+      .background(FleetPalette.panel)
+      .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
+          .strokeBorder(FleetPalette.hairline, lineWidth: 1)
+      )
+  }
+}
+
+struct SettingsRowLine: View {
+  var inset: CGFloat = FleetSpace.l
+
+  var body: some View {
+    Rectangle()
+      .fill(FleetPalette.hairline)
+      .frame(height: 1)
+      .padding(.leading, inset)
+  }
+}
+
+struct SettingsNote: View {
+  let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text)
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, FleetSpace.l)
+  }
+}
+
+/// Icon, name, one value at the end. The value moves below the name at accessibility text sizes.
+struct SettingsRowLabel: View {
+  var symbol: String? = nil
+  let title: String
+  var value: String? = nil
+  var valueColor: Color = FleetPalette.secondary
+  var showsDot = false
+  var showsChevron = true
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  var body: some View {
+    HStack(spacing: FleetSpace.m) {
+      if let symbol {
+        Image(systemName: symbol)
+          .font(.system(size: 18))
+          .foregroundStyle(FleetPalette.text)
+          .frame(width: 24, height: 24)
+          .overlay(alignment: .topTrailing) {
+            if showsDot {
+              Circle().fill(FleetPalette.text).frame(width: 7, height: 7).offset(x: 3, y: -3)
+            }
+          }
+          .accessibilityHidden(true)
+      }
+      if dynamicTypeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: FleetSpace.xs) {
+          name
+          valueText
+        }
+        Spacer(minLength: 0)
+      } else {
+        name
+        Spacer(minLength: FleetSpace.s)
+        valueText.lineLimit(1)
+      }
+      if showsChevron {
+        Image(systemName: "chevron.forward")
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(FleetPalette.secondary)
+          .accessibilityHidden(true)
+      }
+    }
+    .padding(.horizontal, FleetSpace.l)
+    .padding(.vertical, FleetSpace.m)
+    .frame(minHeight: 54)
+    .contentShape(Rectangle())
+  }
+
+  private var name: some View {
+    Text(title).fleetText(.body).foregroundStyle(FleetPalette.text).multilineTextAlignment(.leading)
+  }
+
+  @ViewBuilder private var valueText: some View {
+    if let value, !value.isEmpty {
+      Text(value).fleetText(.aux).foregroundStyle(valueColor)
+    }
   }
 }
 
@@ -192,36 +281,19 @@ struct SettingsRootView: View {
   }
 
   private var topBar: some View {
-    HStack(spacing: 12) {
-      Button(action: backAction) {
-        Image(systemName: "chevron.backward")
-          .font(.system(size: 16, weight: .semibold))
-          .frame(width: 36, height: 36)
-          .background(FleetPalette.panel, in: Circle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(backAccessibilityLabel)
-
-      Spacer(minLength: 0)
-
+    FleetTopBar {
+      Button(action: backAction) { FleetBarIcon(symbol: "chevron.backward") }
+        .buttonStyle(.plain)
+        .accessibilityLabel(backAccessibilityLabel)
+    } center: {
       Text(topBarTitle)
-        .settingsFont(17, weight: .semibold, scale: appearanceStore.fontScale)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         .accessibilityAddTraits(.isHeader)
-
-      Spacer(minLength: 0)
-
-      if displayStore.isSaving {
-        Text(strings.saving)
-          .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-          .accessibilityLabel(strings.saving)
-      } else {
-        Color.clear.frame(width: 36, height: 36)
-      }
+    } trailing: {
+      SettingsSavingSlot(text: displayStore.isSaving ? strings.saving : nil)
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 10)
   }
 
   private var backAccessibilityLabel: String {
@@ -243,12 +315,12 @@ struct SettingsRootView: View {
     provider: SettingsSectionBodyProvider
   ) -> some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: FleetSpace.l) {
         displayErrors
         provider(coordinator.topSubScreen)
       }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.m)
     }
   }
 
@@ -279,7 +351,7 @@ struct SettingsRootView: View {
 
     return ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 32) {
           displayErrors
 
           if showConsole, let consoleSummary {
@@ -288,18 +360,18 @@ struct SettingsRootView: View {
           }
 
           if !featuredRows.isEmpty {
-            cardGroup {
+            SettingsGroup {
               registeredRowsView(featuredRows)
             }
           }
 
           if showColorMode || showFontScale {
-            VStack(alignment: .leading, spacing: 6) {
-              cardGroup {
+            VStack(alignment: .leading, spacing: FleetSpace.s) {
+              SettingsGroup {
                 if showColorMode {
                   choiceRow(
                     id: "color-mode",
-                    icon: .moon,
+                    symbol: "moon",
                     title: strings.colorModeTitle,
                     value: strings.colorModeLabel(appearanceStore.colorMode),
                     disabled: false
@@ -313,11 +385,11 @@ struct SettingsRootView: View {
                     )
                   }
                 }
-                if showColorMode && showFontScale { hairlineDivider }
+                if showColorMode && showFontScale { SettingsRowLine(inset: 52) }
                 if showFontScale {
                   choiceRow(
                     id: "font-scale",
-                    icon: .text,
+                    symbol: "textformat.size",
                     title: strings.fontScaleTitle,
                     value: strings.fontScaleLabel(appearanceStore.fontScale),
                     disabled: false
@@ -332,16 +404,13 @@ struct SettingsRootView: View {
                   }
                 }
               }
-              Text(strings.colorModeNote)
-                .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.secondary)
-                .padding(.horizontal, 14)
+              SettingsNote(strings.colorModeNote)
             }
           }
 
           if showLanguage || !displayExtraRows.isEmpty || showLightMotion {
-            VStack(alignment: .leading, spacing: 8) {
-              cardGroup {
+            VStack(alignment: .leading, spacing: FleetSpace.s) {
+              SettingsGroup {
                 if showLanguage {
                   let langValue = (displayStore.loadStatus == .ready && displayStore.languageProvided)
                     ? displayStore.state.map {
@@ -350,7 +419,7 @@ struct SettingsRootView: View {
                     : nil
                   choiceRow(
                     id: "language",
-                    icon: .globe,
+                    symbol: "globe",
                     title: strings.languageTitle,
                     value: langValue,
                     disabled: !displayStore.canWrite(.language)
@@ -367,38 +436,41 @@ struct SettingsRootView: View {
                 }
 
                 if !displayExtraRows.isEmpty {
-                  if showLanguage { hairlineDivider }
+                  if showLanguage { SettingsRowLine(inset: 52) }
                   registeredRowsView(displayExtraRows)
                 }
 
                 if showLightMotion {
-                  if showLanguage || !displayExtraRows.isEmpty { hairlineDivider }
+                  if showLanguage || !displayExtraRows.isEmpty { SettingsRowLine(inset: 52) }
                   lightMotionRow
                     .id("reduce-motion")
                 }
               }
+              if showLightMotion {
+                SettingsNote(strings.lightMotionHelp)
+                if displayStore.isLightMotionUnsupportedByServer {
+                  SettingsNote(strings.legacyMotionReadOnlyHint)
+                }
+              }
               if displayStore.isReadOnlyOwner && (showLanguage || showLightMotion) {
-                Text(strings.readOnlyHint)
-                  .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 14)
+                SettingsNote(strings.readOnlyHint)
               }
             }
           }
 
           if !agentRows.isEmpty {
-            cardGroup { registeredRowsView(agentRows) }
+            SettingsGroup { registeredRowsView(agentRows) }
           }
           if !useRows.isEmpty {
-            cardGroup { registeredRowsView(useRows) }
+            SettingsGroup { registeredRowsView(useRows) }
           }
           if !aboutRows.isEmpty {
-            cardGroup { registeredRowsView(aboutRows) }
+            SettingsGroup { registeredRowsView(aboutRows) }
           }
 
           if !hasAnyResult {
             Text(strings.searchEmpty)
-              .settingsFont(15, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
               .frame(maxWidth: .infinity)
@@ -407,9 +479,9 @@ struct SettingsRootView: View {
               .accessibilityAddTraits(.isStaticText)
           }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 20)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.top, FleetSpace.s)
+        .padding(.bottom, FleetSpace.xl)
       }
       .scrollDismissesKeyboard(.interactively)
       .onAppear {
@@ -434,140 +506,34 @@ struct SettingsRootView: View {
 
   // MARK: - Components
 
-  private func cardGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-    VStack(spacing: 0) {
-      content()
-    }
-    .background(FleetPalette.panel)
-    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 24, style: .continuous)
-        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-    )
-  }
-
-  private var hairlineDivider: some View {
-    Rectangle()
-      .fill(Color.primary.opacity(0.08))
-      .frame(height: 1)
-      .padding(.leading, 54)
-  }
-
   private func consoleCard(_ summary: SettingsConsoleSummary) -> some View {
-    Button(action: onOpenConsoleManager) {
-      let statusBadge = Text(strings.consoleStatusLabel(summary.status))
-        .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.06), in: Capsule())
-
-      HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-        Text(summary.monogram)
-          .font(.system(size: 14, weight: .semibold, design: .rounded))
-          .foregroundStyle(FleetPalette.inverse)
-          .frame(width: 36, height: 36)
-          .background(FleetPalette.text, in: Circle())
-          .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 6 : 2) {
-          Text(summary.name)
-            .settingsFont(16, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.8 : 1.0)
-            .fixedSize(horizontal: false, vertical: true)
-          if let detail = summary.detail, !detail.isEmpty {
-            Text(detail)
-              .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-          }
-          if dynamicTypeSize.isAccessibilitySize {
-            statusBadge
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        if !dynamicTypeSize.isAccessibilitySize {
-          statusBadge
-        }
-
-        Image(systemName: "chevron.forward")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(FleetPalette.tertiary)
-          .accessibilityHidden(true)
+    let status = strings.consoleStatusLabel(summary.status)
+    return SettingsGroup {
+      Button(action: onOpenConsoleManager) {
+        // Being connected is the normal state, so only a lost connection is spelled out.
+        SettingsRowLabel(
+          symbol: "server.rack",
+          title: summary.name,
+          value: summary.status == .connected ? nil : status,
+          valueColor: FleetPalette.coral
+        )
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .background(FleetPalette.panel)
-      .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-      )
+      .buttonStyle(.plain)
+      .accessibilityLabel("\(summary.name), \(status)")
+      .accessibilityHint(strings.consoleSwitcherHint)
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel("\(summary.name), \(strings.consoleStatusLabel(summary.status))")
-    .accessibilityHint(strings.consoleSwitcherHint)
   }
 
   private func choiceRow(
     id: String,
-    icon: SettingsRowIcon,
+    symbol: String,
     title: String,
     value: String?,
     disabled: Bool,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      Group {
-        if dynamicTypeSize.isAccessibilitySize {
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-              rowIconView(icon)
-              Text(title)
-                .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.text)
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.forward")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(FleetPalette.tertiary)
-                .accessibilityHidden(true)
-            }
-            if let value {
-              Text(value)
-                .settingsFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-          }
-        } else {
-          HStack(spacing: 14) {
-            rowIconView(icon)
-            Text(title)
-              .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.text)
-            Spacer(minLength: 8)
-            if let value {
-              Text(value)
-                .settingsFont(15, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(1)
-            }
-            Image(systemName: "chevron.forward")
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(FleetPalette.tertiary)
-              .accessibilityHidden(true)
-          }
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .frame(minHeight: 56)
-      .contentShape(Rectangle())
+      SettingsRowLabel(symbol: symbol, title: title, value: value)
     }
     .buttonStyle(.plain)
     .disabled(disabled)
@@ -588,49 +554,23 @@ struct SettingsRootView: View {
     )
     let isDisabled = !displayStore.canWrite(.lightMotion)
     let isBusy = displayStore.savingFields.contains(.lightMotion)
-    let rowOpacity = isDisabled && !isBusy ? 0.55 : 1.0
     let readOnlyReason = displayStore.isLightMotionUnsupportedByServer ? strings.legacyMotionReadOnlyHint : nil
 
-    return HStack(alignment: .top, spacing: 14) {
-      rowIconView(.spark)
-        .padding(.top, 2)
-        .opacity(rowOpacity)
-
-      VStack(alignment: .leading, spacing: 4) {
-        Group {
-          Text(strings.lightMotionTitle)
-            .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.text)
-          Text(strings.lightMotionHelp)
-            .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .opacity(rowOpacity)
-        // Stays at full opacity so the reason is readable while the row is dimmed.
-        if let readOnlyReason {
-          Text(readOnlyReason)
-            .settingsFont(13, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    return HStack(spacing: 0) {
+      SettingsRowLabel(symbol: "sparkles", title: strings.lightMotionTitle, showsChevron: false)
+      Group {
+        if isBusy {
+          ProgressView().accessibilityLabel(strings.saving)
+        } else {
+          Toggle(strings.lightMotionTitle, isOn: isOn)
+            .tint(FleetPalette.secondary)
+            .labelsHidden()
+            .disabled(isDisabled)
         }
       }
-
-      Spacer(minLength: 8)
-
-      if isBusy {
-        ProgressView()
-          .accessibilityLabel(strings.saving)
-      } else {
-        Toggle(strings.lightMotionTitle, isOn: isOn)
-          .tint(FleetPalette.settingsAccent)
-          .labelsHidden()
-          .disabled(isDisabled)
-          .opacity(rowOpacity)
-      }
+      .padding(.trailing, FleetSpace.l)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 14)
+    .opacity(isDisabled && !isBusy ? 0.55 : 1.0)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(strings.lightMotionTitle)
     .accessibilityHint([strings.lightMotionHelp, readOnlyReason].compactMap { $0 }.joined(separator: " "))
@@ -643,7 +583,7 @@ struct SettingsRootView: View {
     let capturedVisit = coordinator.visitVersion
 
     ForEach(Array(rows.enumerated()), id: \.element.id) { index, section in
-      if index > 0 { hairlineDivider }
+      if index > 0 { SettingsRowLine(inset: 52) }
       Button {
         coordinator.recordListScrollAnchor(section.id)
         if section.handler.isDetail {
@@ -662,46 +602,13 @@ struct SettingsRootView: View {
           )
         }
       } label: {
-        HStack(spacing: 14) {
-          ZStack(alignment: .topTrailing) {
-            rowIconView(section.icon)
-            if section.hasBadgeDot {
-              Circle()
-                .fill(FleetPalette.settingsAccent)
-                .frame(width: 7, height: 7)
-                .offset(x: 3, y: -3)
-            }
-          }
-
-          VStack(alignment: .leading, spacing: 2) {
-            Text(section.title)
-              .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.text)
-            if !section.valueInline, let value = section.value {
-              Text(value)
-                .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-          }
-
-          Spacer(minLength: 8)
-
-          if let trailing = section.trailingText ?? (section.valueInline ? section.value : nil) {
-            Text(trailing)
-              .settingsFont(14, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(section.trailingFailed ? FleetPalette.coral : Color.secondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-          }
-
-          Image(systemName: "chevron.forward")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(FleetPalette.tertiary)
-            .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(minHeight: 56)
-        .contentShape(Rectangle())
+        SettingsRowLabel(
+          symbol: Self.sfSymbol(for: section.icon),
+          title: section.title,
+          value: section.trailingText ?? section.value,
+          valueColor: section.trailingFailed ? FleetPalette.coral : FleetPalette.secondary,
+          showsDot: section.hasBadgeDot
+        )
       }
       .buttonStyle(.plain)
       .id(section.id)
@@ -731,7 +638,7 @@ struct SettingsRootView: View {
         .foregroundStyle(FleetPalette.coral)
         .accessibilityHidden(true)
       Text(message)
-        .settingsFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.coral)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
@@ -744,7 +651,7 @@ struct SettingsRootView: View {
           }
         }
       }
-      .settingsFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+      .fleetText(.aux, weight: .medium)
       .buttonStyle(.bordered)
     }
     .padding(.horizontal, 14)
@@ -760,7 +667,7 @@ struct SettingsRootView: View {
         .accessibilityHidden(true)
 
       TextField(strings.searchPlaceholder, text: $coordinator.searchQuery)
-        .settingsFont(16, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.body)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
         .submitLabel(.search)
@@ -783,10 +690,10 @@ struct SettingsRootView: View {
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
-    .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 1))
-    .padding(.horizontal, 14)
-    .padding(.vertical, 10)
+    .background(FleetPalette.capsule, in: Capsule())
+    .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+    .padding(.horizontal, FleetSpace.screen)
+    .padding(.vertical, FleetSpace.s)
   }
 
   // MARK: - Search matching
@@ -851,14 +758,6 @@ struct SettingsRootView: View {
     }
   }
 
-  private func rowIconView(_ icon: SettingsRowIcon) -> some View {
-    Image(systemName: Self.sfSymbol(for: icon))
-      .font(.system(size: 18, weight: .medium))
-      .frame(width: 24, height: 24)
-      .foregroundStyle(FleetPalette.text)
-      .accessibilityHidden(true)
-  }
-
   private static func sfSymbol(for icon: SettingsRowIcon) -> String {
     switch icon {
     case .globe: return "globe"
@@ -878,6 +777,21 @@ struct SettingsRootView: View {
     case .models: return "cpu"
     case .plugins: return "puzzlepiece.extension"
     case .console: return "server.rack"
+    }
+  }
+}
+
+private struct SettingsSavingSlot: View {
+  let text: String?
+
+  var body: some View {
+    if let text {
+      Text(text)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
+        .frame(minWidth: FleetSpace.touch)
+    } else {
+      Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
     }
   }
 }
@@ -918,7 +832,7 @@ struct SettingsSplitDetailView: View {
     if let active = coordinator.activeSection,
        let provider = active.handler.bodyProvider(for: .split) {
       VStack(spacing: 0) {
-        HStack(spacing: 12) {
+        FleetTopBar {
           Button {
             if coordinator.handleBack(
               expectedGeneration: capturedGen,
@@ -928,38 +842,24 @@ struct SettingsSplitDetailView: View {
               onReturnToSplitMenu()
             }
           } label: {
-            Image(systemName: coordinator.subScreens.isEmpty ? "sidebar.left" : "chevron.backward")
-              .font(.system(size: 16, weight: .semibold))
-              .frame(width: 36, height: 36)
-              .background(FleetPalette.panel, in: Circle())
+            FleetBarIcon(symbol: coordinator.subScreens.isEmpty ? "sidebar.left" : "chevron.backward")
           }
           .buttonStyle(.plain)
           .accessibilityLabel(strings.back)
-
-          Spacer(minLength: 0)
-
+        } center: {
           Text(coordinator.topSubScreen?.title ?? active.title)
-            .settingsFont(17, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.body, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-
-          Spacer(minLength: 0)
-
-          if displayStore.isSaving {
-            Text(strings.saving)
-              .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.secondary)
-          } else {
-            Color.clear.frame(width: 36, height: 36)
-          }
+        } trailing: {
+          SettingsSavingSlot(text: displayStore.isSaving ? strings.saving : nil)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
 
         ScrollView {
           provider(coordinator.topSubScreen)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, FleetSpace.screen)
+            .padding(.vertical, FleetSpace.m)
         }
       }
       .background(FleetPalette.canvas)
@@ -995,11 +895,11 @@ struct SettingsChoiceSheetView: View {
                   .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                   Text(strings.colorModeLabel(mode))
-                    .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                   if mode == .system {
                     Text(strings.colorModeSystemSubtitle)
-                      .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                   }
                 }
@@ -1007,7 +907,7 @@ struct SettingsChoiceSheetView: View {
                 if appearanceStore.colorMode == mode {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(FleetPalette.settingsAccent)
+                    .foregroundStyle(FleetPalette.text)
                 }
               }
               .contentShape(Rectangle())
@@ -1025,13 +925,13 @@ struct SettingsChoiceSheetView: View {
             } label: {
               HStack(spacing: 12) {
                 Text(strings.fontScaleLabel(scale))
-                  .settingsFont(scale.previewBasePointSize, weight: .medium, scale: .default)
+                  .modifier(FontScalePreview(scale))
                   .foregroundStyle(FleetPalette.text)
                 Spacer(minLength: 0)
                 if appearanceStore.fontScale == scale {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(FleetPalette.settingsAccent)
+                    .foregroundStyle(FleetPalette.text)
                 }
               }
               .contentShape(Rectangle())
@@ -1051,11 +951,11 @@ struct SettingsChoiceSheetView: View {
               HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(strings.languageOptionLabel(pref))
-                    .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                   if pref == .auto {
                     Text(strings.languageAutoSubtitle(deviceLocaleIdentifier: deviceLocaleIdentifier))
-                      .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                   }
                 }
@@ -1063,7 +963,7 @@ struct SettingsChoiceSheetView: View {
                 if current == pref {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(FleetPalette.settingsAccent)
+                    .foregroundStyle(FleetPalette.text)
                 }
               }
               .contentShape(Rectangle())
@@ -1077,7 +977,7 @@ struct SettingsChoiceSheetView: View {
       }
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)
-      .tint(FleetPalette.settingsAccent)
+      .tint(FleetPalette.text)
       .navigationTitle(sheetTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

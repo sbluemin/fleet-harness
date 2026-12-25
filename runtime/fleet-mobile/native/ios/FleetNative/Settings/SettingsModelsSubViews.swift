@@ -59,13 +59,13 @@ struct ModelsUndoBannerView: View {
   var body: some View {
     HStack(spacing: 10) {
       Text(strings.modelsPoolRemovedToast(undo.modelName))
-        .extrasFont(13, weight: .medium, scale: fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
         .lineLimit(2)
       Spacer(minLength: 4)
       Button(strings.modelsPoolUndo, action: onUndo)
-        .extrasFont(13, weight: .semibold, scale: fontScale)
-        .foregroundStyle(FleetPalette.settingsAccent)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
         .buttonStyle(.plain)
       Button(action: onDismiss) {
         Image(systemName: "xmark")
@@ -78,9 +78,9 @@ struct ModelsUndoBannerView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
-    .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
+      RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
         .stroke(Color.primary.opacity(0.1), lineWidth: 1)
     )
   }
@@ -129,9 +129,9 @@ struct SettingsModelsCatalogSheet: View {
             }
 
             if visibleProviders.isEmpty {
-              ExtrasCardGroup {
+              SettingsGroup {
                 Text(strings.modelsEmpty)
-                  .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+                  .fleetText(.body)
                   .foregroundStyle(FleetPalette.secondary)
                   .frame(maxWidth: .infinity, alignment: .leading)
                   .padding(16)
@@ -156,9 +156,9 @@ struct SettingsModelsCatalogSheet: View {
               }
 
               if filteredProviders.isEmpty {
-                ExtrasCardGroup {
+                SettingsGroup {
                   Text(strings.modelsSearchEmpty)
-                    .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
@@ -171,7 +171,8 @@ struct SettingsModelsCatalogSheet: View {
             }
           }
         }
-        .padding(16)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.vertical, FleetSpace.l)
       }
       .background(FleetPalette.canvas)
       .navigationTitle(strings.modelsPoolAddHead)
@@ -190,12 +191,12 @@ struct SettingsModelsCatalogSheet: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(FleetPalette.secondary)
       Text(strings.modelsReadOnlyBanner)
-        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var searchField: some View {
@@ -205,7 +206,7 @@ struct SettingsModelsCatalogSheet: View {
       TextField(strings.modelsSearchPlaceholder, text: $searchQuery)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
-        .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.body)
       if !searchQuery.isEmpty {
         Button { searchQuery = "" } label: {
           Image(systemName: "xmark.circle.fill")
@@ -217,47 +218,26 @@ struct SettingsModelsCatalogSheet: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+      RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
+        .stroke(FleetPalette.hairline, lineWidth: 1)
     )
   }
 
   private func providerFilterChips(providers: [SettingsModelCatalogProvider]) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        filterChip(title: strings.modelsFilterAll, selected: selectedProvider == nil) {
+      HStack(spacing: FleetSpace.xs) {
+        SettingsChip(title: strings.modelsFilterAll, isSelected: selectedProvider == nil) {
           selectedProvider = nil
         }
         ForEach(providers) { provider in
-          filterChip(
-            title: strings.providerDisplayName(provider.id),
-            selected: selectedProvider == provider.id
-          ) {
+          SettingsChip(title: strings.providerDisplayName(provider.id), isSelected: selectedProvider == provider.id) {
             selectedProvider = (selectedProvider == provider.id) ? nil : provider.id
           }
         }
       }
     }
-  }
-
-  private func filterChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title)
-        .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-        .foregroundStyle(selected ? FleetPalette.settingsAccent : FleetPalette.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-          selected ? FleetPalette.settingsAccent.opacity(0.15) : FleetPalette.panel,
-          in: Capsule()
-        )
-        .overlay(
-          Capsule().stroke(selected ? FleetPalette.settingsAccent.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-    .buttonStyle(.plain)
   }
 
   private func catalogSection(
@@ -273,26 +253,23 @@ struct SettingsModelsCatalogSheet: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(provider.id))
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         if let badge {
           Text(badge.text)
-            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(badge.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(badge.color.opacity(0.12), in: Capsule())
         }
         Spacer(minLength: 0)
         Text(strings.modelsCountLabel(models.count))
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         ForEach(Array(models.enumerated()), id: \.element.id) { index, model in
-          if index > 0 { extrasDivider }
+          if index > 0 { SettingsRowLine() }
           let isInPool = enabledIds.contains(model.id)
           Button {
             Task {
@@ -304,38 +281,26 @@ struct SettingsModelsCatalogSheet: View {
             }
           } label: {
             HStack(spacing: 12) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                  Text(model.name)
-                    .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.text)
-                  if let ctx = model.contextWindow, ctx > 0 {
-                    Text(ModelsBadgeHelper.formatContextWindow(ctx))
-                      .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                      .foregroundStyle(FleetPalette.secondary)
-                      .padding(.horizontal, 7)
-                      .padding(.vertical, 2)
-                      .background(Color.primary.opacity(0.06), in: Capsule())
-                  }
-                }
-                if let desc = model.description, !desc.isEmpty {
-                  Text(desc)
-                    .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(model.name)
+                  .fleetText(.body)
+                  .foregroundStyle(FleetPalette.text)
+                let context = model.contextWindow.flatMap { $0 > 0 ? ModelsBadgeHelper.formatContextWindow($0) : nil }
+                let detail = [context, model.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if !detail.isEmpty {
+                  Text(detail)
+                    .fleetText(.aux)
                     .foregroundStyle(FleetPalette.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 }
               }
               Spacer(minLength: 0)
-              Text(isInPool ? strings.modelsPoolAddedButton : strings.modelsPoolAddButton)
-                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(isInPool ? .secondary : FleetPalette.settingsAccent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                  isInPool ? Color.primary.opacity(0.06) : FleetPalette.settingsAccent.opacity(0.14),
-                  in: Capsule()
-                )
+              Image(systemName: isInPool ? "checkmark" : "plus")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(isInPool ? FleetPalette.secondary : FleetPalette.text)
+                .frame(width: 24)
+                .accessibilityLabel(isInPool ? strings.modelsPoolAddedButton : strings.modelsPoolAddButton)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -389,26 +354,26 @@ struct SettingsProviderConnectionsSheet: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(FleetPalette.secondary)
               Text(strings.modelsReadOnlyBanner)
-                .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsProvidersNote)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 4)
 
           if let authError = extrasStore.modelAuthError {
             Text(authError)
-              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(12)
-              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           claudeProviderSection
@@ -416,7 +381,8 @@ struct SettingsProviderConnectionsSheet: View {
           codexProviderSection
           antigravityProviderSection
         }
-        .padding(16)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.vertical, FleetSpace.l)
       }
       .background(FleetPalette.canvas)
       .navigationTitle(strings.modelsProvidersTitle)
@@ -485,7 +451,7 @@ struct SettingsProviderConnectionsSheet: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text("Claude Code")
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         if extrasStore.canWrite && isIdle {
@@ -496,26 +462,24 @@ struct SettingsProviderConnectionsSheet: View {
             }
           } label: {
             Text(hasRows ? "+ \(strings.modelsProvidersAddAccount)" : strings.modelsProvidersSignIn)
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.settingsAccent)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(FleetPalette.settingsAccent.opacity(0.14), in: Capsule())
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: 44)
           }
           .buttonStyle(.plain)
         }
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         if phase != .idle {
           oauthProgressBlock(provider: .claude, phase: phase)
-          if accounts?.rows.isEmpty == false { extrasDivider }
+          if accounts?.rows.isEmpty == false { SettingsRowLine() }
         }
 
         if let accounts, !accounts.rows.isEmpty {
           ForEach(Array(accounts.rows.enumerated()), id: \.element.id) { index, row in
-            if index > 0 { extrasDivider }
+            if index > 0 { SettingsRowLine() }
             oauthAccountRow(provider: .claude, row: row, rows: accounts.rows, selectedId: accounts.selectedId, isOAuthBusy: !isIdle)
           }
 
@@ -523,10 +487,10 @@ struct SettingsProviderConnectionsSheet: View {
             let selectedRow = accounts.rows.first(where: { $0.id == selectedId })
             let currentStatus = selectedRow?.quota.status ?? providerDto?.status
             let usageAllowed = currentStatus == "ok" || currentStatus == "stale" || currentStatus == "expired"
-            extrasDivider
+            SettingsRowLine()
             HStack(spacing: 12) {
               Text(strings.usageClaudeConsentLabel)
-                .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
               Spacer(minLength: 0)
@@ -543,7 +507,7 @@ struct SettingsProviderConnectionsSheet: View {
                   )
                 )
                 .labelsHidden()
-                .tint(FleetPalette.settingsAccent)
+                .tint(FleetPalette.secondary)
                 .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy || !isIdle)
               }
             }
@@ -551,9 +515,9 @@ struct SettingsProviderConnectionsSheet: View {
             .padding(.vertical, 11)
           }
 
-          extrasDivider
+          SettingsRowLine()
           Text(strings.modelsProvidersClaudeLogoutLocalOnly)
-            .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
@@ -561,10 +525,10 @@ struct SettingsProviderConnectionsSheet: View {
         } else if isIdle {
           VStack(alignment: .leading, spacing: 6) {
             Text(providerStatusText(providerDto?.status))
-              .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.text)
             Text(strings.modelsProvidersClaudeLogoutLocalOnly)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -581,7 +545,7 @@ struct SettingsProviderConnectionsSheet: View {
           }
         }()
         Text(msg)
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 4)
       }
@@ -597,25 +561,25 @@ struct SettingsProviderConnectionsSheet: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text("Anthropic")
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         if extrasStore.modelAuthLoading {
           ProgressView().controlSize(.small)
         } else {
           Text(signedIn ? strings.modelsProvidersSignedIn : strings.modelsProvidersSignedOut)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(signedIn ? FleetPalette.positive : FleetPalette.secondary)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(signedIn ? FleetPalette.secondary : FleetPalette.secondary)
         }
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         VStack(alignment: .leading, spacing: 10) {
           if signedIn {
             HStack(spacing: 12) {
               Text(strings.modelsProvidersSignedIn)
-                .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.text)
               Spacer(minLength: 0)
               if extrasStore.canWrite {
@@ -625,12 +589,10 @@ struct SettingsProviderConnectionsSheet: View {
                   HStack(spacing: 6) {
                     if extrasStore.modelAuthBusy { ProgressView().controlSize(.small) }
                     Text(extrasStore.modelAuthBusy ? strings.modelsProvidersWorking : strings.modelsProvidersSignOut)
-                      .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+                      .fleetText(.aux, weight: .medium)
                       .foregroundStyle(FleetPalette.coral)
                   }
-                  .padding(.horizontal, 12)
-                  .padding(.vertical, 6)
-                  .background(FleetPalette.coral.opacity(0.12), in: Capsule())
+                  .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .disabled(extrasStore.modelAuthBusy)
@@ -641,14 +603,14 @@ struct SettingsProviderConnectionsSheet: View {
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled(true)
               .textContentType(.password)
-              .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.body)
               .padding(.horizontal, 12)
               .padding(.vertical, 10)
-              .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               .disabled(extrasStore.modelAuthBusy)
 
             Text(strings.modelsProvidersApiKeyHint)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
 
             Button {
@@ -658,26 +620,16 @@ struct SettingsProviderConnectionsSheet: View {
               guard !submitted.isEmpty else { return }
               Task { _ = await extrasStore.signInAnthropic(apiKey: submitted) }
             } label: {
-              HStack(spacing: 6) {
-                if extrasStore.modelAuthBusy { ProgressView().controlSize(.small) }
-                Text(extrasStore.modelAuthBusy ? strings.modelsProvidersVerifying : strings.modelsProvidersSignIn)
-                  .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-              }
-              .foregroundStyle(.white)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 10)
-              .background(
-                anthropicApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extrasStore.modelAuthBusy
-                  ? FleetPalette.settingsAccent.opacity(0.45)
-                  : FleetPalette.settingsAccent,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+              SettingsPrimaryLabel(
+                title: extrasStore.modelAuthBusy ? strings.modelsProvidersVerifying : strings.modelsProvidersSignIn,
+                isBusy: extrasStore.modelAuthBusy, fills: true
               )
             }
             .buttonStyle(.plain)
             .disabled(extrasStore.modelAuthBusy || anthropicApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           } else {
             Text(strings.modelsProvidersSignedOut)
-              .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -697,7 +649,7 @@ struct SettingsProviderConnectionsSheet: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text("Codex")
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         if extrasStore.canWrite && isIdle {
@@ -708,31 +660,29 @@ struct SettingsProviderConnectionsSheet: View {
             }
           } label: {
             Text(hasRows ? "+ \(strings.modelsProvidersAddAccount)" : strings.modelsProvidersSignIn)
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.settingsAccent)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(FleetPalette.settingsAccent.opacity(0.14), in: Capsule())
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: 44)
           }
           .buttonStyle(.plain)
         }
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         if phase != .idle {
           oauthProgressBlock(provider: .codex, phase: phase)
-          if accounts?.rows.isEmpty == false { extrasDivider }
+          if accounts?.rows.isEmpty == false { SettingsRowLine() }
         }
 
         if let accounts, !accounts.rows.isEmpty {
           ForEach(Array(accounts.rows.enumerated()), id: \.element.id) { index, row in
-            if index > 0 { extrasDivider }
+            if index > 0 { SettingsRowLine() }
             oauthAccountRow(provider: .codex, row: row, rows: accounts.rows, selectedId: accounts.selectedId, isOAuthBusy: !isIdle)
           }
         } else if isIdle {
           Text(providerStatusText(providerDto?.status))
-            .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -741,7 +691,7 @@ struct SettingsProviderConnectionsSheet: View {
 
       if let selectError = extrasStore.codexSelectError {
         Text(selectError == .accountsChanged ? strings.usageCodexAccountsChanged : strings.usageCodexSelectFailed)
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 4)
       }
@@ -758,18 +708,18 @@ struct SettingsProviderConnectionsSheet: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text("Antigravity")
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         Text(providerStatusText(effectiveStatus))
-          .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle((effectiveStatus == "ok" || effectiveStatus == "stale") ? FleetPalette.positive : FleetPalette.secondary)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle((effectiveStatus == "ok" || effectiveStatus == "stale") ? FleetPalette.secondary : FleetPalette.secondary)
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         Text(strings.modelsProvidersLocalOnly)
-          .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(16)
@@ -801,19 +751,19 @@ struct SettingsProviderConnectionsSheet: View {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
           Text(labels.label)
-            .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.body, weight: .medium)
             .foregroundStyle(FleetPalette.text)
           if !labels.detail.isEmpty {
             Text(labels.detail)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
         Spacer(minLength: 0)
         if isSelected {
           Text(strings.usageUsingBadge)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.settingsAccent)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
         } else if !needsLogin && extrasStore.canWrite {
           Button {
             Task {
@@ -829,13 +779,11 @@ struct SettingsProviderConnectionsSheet: View {
                 ProgressView().controlSize(.small)
               } else {
                 Text(strings.usageSelectAccount)
-                  .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.settingsAccent)
+                  .fleetText(.aux, weight: .medium)
+                  .foregroundStyle(FleetPalette.text)
               }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(FleetPalette.settingsAccent.opacity(0.12), in: Capsule())
+            .frame(minHeight: 44)
           }
           .buttonStyle(.plain)
           .disabled(disabled)
@@ -849,8 +797,8 @@ struct SettingsProviderConnectionsSheet: View {
               Task { await extrasStore.startOAuthLogin(provider: provider, intent: .reauth(id: row.id)) }
             } label: {
               Text(strings.modelsProvidersSignInAgain)
-                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.settingsAccent)
+                .fleetText(.aux, weight: .medium)
+                .foregroundStyle(FleetPalette.text)
             }
             .buttonStyle(.plain)
             .disabled(disabled)
@@ -862,7 +810,7 @@ struct SettingsProviderConnectionsSheet: View {
               HStack(spacing: 4) {
                 if isLoggingOut { ProgressView().controlSize(.small) }
                 Text(strings.modelsProvidersSignOut)
-                  .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.coral)
               }
             }
@@ -888,7 +836,7 @@ struct SettingsProviderConnectionsSheet: View {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
           Text(strings.modelsProvidersLoginStarting)
-            .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
 
@@ -898,14 +846,14 @@ struct SettingsProviderConnectionsSheet: View {
           return codeInUrl ? strings.modelsProvidersLoginPendingConfirm : strings.modelsProvidersLoginPendingEnter
         }()
         Text(instruction)
-          .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
 
         if !userCode.isEmpty {
           HStack(spacing: 8) {
             Text(strings.modelsProvidersLoginCodeLabel)
-              .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
             Text(userCode)
               .font(.system(.headline, design: .monospaced))
@@ -913,12 +861,12 @@ struct SettingsProviderConnectionsSheet: View {
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
-          .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         }
 
         let remainingMs = max(0, expiresAt - nowMs)
         Text(strings.modelsProvidersLoginWait(strings.usageCountdownText(remainingMs: remainingMs)))
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
 
         HStack(spacing: 10) {
@@ -927,12 +875,7 @@ struct SettingsProviderConnectionsSheet: View {
               // Strictly open validated https:// URL in the system browser (never a WebView).
               UIApplication.shared.open(url, options: [:], completionHandler: nil)
             } label: {
-              Text(strings.modelsProvidersLoginOpenPage)
-                .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(FleetPalette.settingsAccent, in: Capsule())
+              SettingsPrimaryLabel(title: strings.modelsProvidersLoginOpenPage)
             }
             .buttonStyle(.plain)
           }
@@ -945,11 +888,8 @@ struct SettingsProviderConnectionsSheet: View {
             }
           } label: {
             Text(strings.modelsProvidersLoginCancel)
-              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(Color.primary.opacity(0.06), in: Capsule())
           }
           .buttonStyle(.plain)
         }
@@ -958,7 +898,7 @@ struct SettingsProviderConnectionsSheet: View {
           Divider()
           VStack(alignment: .leading, spacing: 8) {
             Text(strings.modelsProvidersLoginPasteHint)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
 
             HStack(spacing: 8) {
@@ -966,10 +906,10 @@ struct SettingsProviderConnectionsSheet: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
                 .textContentType(.oneTimeCode)
-                .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
                 .disabled(claudePasteBusy)
                 .onChange(of: claudePasteCode) { _, _ in claudePasteError = nil }
 
@@ -988,18 +928,7 @@ struct SettingsProviderConnectionsSheet: View {
                   }
                 }
               } label: {
-                Group {
-                  if claudePasteBusy {
-                    ProgressView().controlSize(.small)
-                  } else {
-                    Text(strings.modelsProvidersLoginPasteSubmit)
-                      .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-                  }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(FleetPalette.settingsAccent, in: Capsule())
+                SettingsPrimaryLabel(title: strings.modelsProvidersLoginPasteSubmit, isBusy: claudePasteBusy)
               }
               .buttonStyle(.plain)
               .disabled(claudePasteBusy || claudePasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1007,7 +936,7 @@ struct SettingsProviderConnectionsSheet: View {
 
             if let claudePasteError {
               Text(claudePasteError == .invalid ? strings.modelsProvidersLoginPasteInvalid : strings.modelsProvidersLoginPasteFailed)
-                .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.coral)
             }
           }
@@ -1015,19 +944,14 @@ struct SettingsProviderConnectionsSheet: View {
 
       case .failed(let reason, let intent):
         Text(strings.modelsProvidersLoginFailure(reason))
-          .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
         HStack(spacing: 10) {
           Button {
             extrasStore.resetOAuthLogin(provider: provider)
             Task { await extrasStore.startOAuthLogin(provider: provider, intent: intent) }
           } label: {
-            Text(strings.modelsProvidersLoginRetry)
-              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(.white)
-              .padding(.horizontal, 14)
-              .padding(.vertical, 8)
-              .background(FleetPalette.settingsAccent, in: Capsule())
+            SettingsPrimaryLabel(title: strings.modelsProvidersLoginRetry)
           }
           .buttonStyle(.plain)
           .disabled(!extrasStore.canWrite)
@@ -1036,19 +960,16 @@ struct SettingsProviderConnectionsSheet: View {
             extrasStore.resetOAuthLogin(provider: provider)
           } label: {
             Text(strings.modelsProvidersLoginCancel)
-              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(Color.primary.opacity(0.06), in: Capsule())
           }
           .buttonStyle(.plain)
         }
 
       case .signedIn:
         Text(strings.modelsProvidersLoginSignedIn)
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.positive)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.secondary)
       }
     }
     .padding(16)
@@ -1090,84 +1011,59 @@ struct SettingsCliRuntimesSheet: View {
           HStack(spacing: 8) {
             if let snapshot = extrasStore.cliRuntimes {
               Text(strings.modelsRuntimesCheckedAt(formatTime(snapshot.checkedAt)))
-                .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
                 .padding(.leading, 4)
             }
             Spacer(minLength: 0)
-            Button {
+            SettingsRefreshButton(label: strings.modelsRuntimesRecheck, isBusy: extrasStore.cliRuntimesLoading) {
               Task { await extrasStore.loadCliRuntimes(refresh: true) }
-            } label: {
-              HStack(spacing: 6) {
-                if extrasStore.cliRuntimesLoading {
-                  ProgressView().controlSize(.small)
-                } else {
-                  Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                }
-                Text(extrasStore.cliRuntimesLoading ? strings.modelsRuntimesRechecking : strings.modelsRuntimesRecheck)
-                  .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 7)
-              .background(FleetPalette.panel, in: Capsule())
             }
-            .buttonStyle(.plain)
             .disabled(extrasStore.cliRuntimesLoading)
           }
 
           Text(strings.modelsRuntimesNote)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 4)
 
           if let snapshot = extrasStore.cliRuntimes {
             if !snapshot.canManage {
-              HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "desktopcomputer")
-                  .font(.system(size: 13, weight: .semibold))
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.top, 2)
-                Text(strings.modelsRuntimesRemoteNote)
-                  .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-              .padding(12)
-              .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              SettingsNote(strings.modelsRuntimesRemoteNote).padding(.horizontal, FleetSpace.xs - FleetSpace.l)
             }
 
-            ExtrasCardGroup {
+            SettingsGroup {
               ForEach(Array(snapshot.runtimes.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { extrasDivider }
+                if index > 0 { SettingsRowLine() }
                 runtimeRow(item)
               }
             }
           } else if extrasStore.cliRuntimesLoading {
-            ExtrasCardGroup {
+            SettingsGroup {
               Text(strings.modelsRuntimesLoading)
-                .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
           } else {
-            ExtrasCardGroup {
+            SettingsGroup {
               VStack(alignment: .leading, spacing: 8) {
                 Text(extrasStore.cliRuntimesError ?? strings.modelsRuntimesUnavailable)
-                  .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.coral)
                 Button(strings.retry) {
                   Task { await extrasStore.loadCliRuntimes(refresh: true) }
                 }
-                .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+                .fleetText(.aux, weight: .medium)
               }
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(16)
             }
           }
         }
-        .padding(16)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.vertical, FleetSpace.l)
       }
       .background(FleetPalette.canvas)
       .navigationTitle(strings.modelsRuntimesTitle)
@@ -1187,7 +1083,7 @@ struct SettingsCliRuntimesSheet: View {
     let isExpanded = expandedRuntimeIds.contains(item.id)
     let statusColor: Color = {
       switch item.status {
-      case "installed": return FleetPalette.positive
+      case "installed": return FleetPalette.secondary
       case "update_available", "unsupported": return FleetPalette.warn
       case "missing": return FleetPalette.secondary
       default: return FleetPalette.coral
@@ -1210,26 +1106,20 @@ struct SettingsCliRuntimesSheet: View {
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
             Text(strings.modelsRuntimeDisplayName(item.id))
-              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Text(item.command)
               .font(.system(.caption, design: .monospaced))
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.primary.opacity(0.06), in: Capsule())
           }
           Text(versionText)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 0)
         Text(strings.modelsRuntimesStatusLabel(item.status, hasLatest: item.latestVersion != nil))
-          .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(statusColor)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(statusColor.opacity(0.12), in: Capsule())
       }
 
       if let commands = item.manualCommands {
@@ -1242,11 +1132,11 @@ struct SettingsCliRuntimesSheet: View {
         } label: {
           HStack(spacing: 4) {
             Text(strings.modelsRuntimesCommands)
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.settingsAccent)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
               .font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(FleetPalette.settingsAccent)
+              .foregroundStyle(FleetPalette.text)
           }
         }
         .buttonStyle(.plain)
@@ -1273,7 +1163,7 @@ struct SettingsCliRuntimesSheet: View {
     return VStack(alignment: .leading, spacing: 4) {
       HStack {
         Text(label)
-          .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         Button {
@@ -1285,8 +1175,8 @@ struct SettingsCliRuntimesSheet: View {
           }
         } label: {
           Text(isCopied ? strings.modelsRuntimesCopied : strings.modelsRuntimesCopy)
-            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(isCopied ? FleetPalette.positive : FleetPalette.settingsAccent)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(isCopied ? FleetPalette.secondary : FleetPalette.text)
         }
         .buttonStyle(.plain)
       }
@@ -1295,7 +1185,7 @@ struct SettingsCliRuntimesSheet: View {
         .foregroundStyle(FleetPalette.text)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -1416,32 +1306,33 @@ struct SettingsCompactTimingSheet: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(FleetPalette.secondary)
               Text(strings.modelsReadOnlyBanner)
-                .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsCompactHelp)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 4)
 
           if let error = extrasStore.compactCeilingError {
             Text(error)
-              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(12)
-              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           modeSelectionCard
           previewAndReadoutCard
         }
-        .padding(16)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.vertical, FleetSpace.l)
       }
       .background(FleetPalette.canvas)
       .navigationTitle(strings.modelsCompactTitle)
@@ -1455,7 +1346,7 @@ struct SettingsCompactTimingSheet: View {
   }
 
   private var modeSelectionCard: some View {
-    ExtrasCardGroup {
+    SettingsGroup {
       VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 6) {
           modePill(.auto, label: strings.modelsCompactAuto)
@@ -1466,7 +1357,7 @@ struct SettingsCompactTimingSheet: View {
 
         if currentPolicy == .auto {
           Text(strings.modelsCompactAutoDetail)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
 
@@ -1479,15 +1370,15 @@ struct SettingsCompactTimingSheet: View {
           VStack(alignment: .leading, spacing: 6) {
             HStack {
               Text("70%")
-                .extrasFont(11, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
               Spacer(minLength: 0)
               Text("\(Int(currentSliderValue.rounded()))%")
-                .extrasFont(14, weight: .bold, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.settingsAccent)
+                .fleetText(.aux, weight: .medium)
+                .foregroundStyle(FleetPalette.text)
               Spacer(minLength: 0)
               Text("99%")
-                .extrasFont(11, weight: .medium, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
             Slider(
@@ -1505,7 +1396,7 @@ struct SettingsCompactTimingSheet: View {
                 }
               }
             )
-            .tint(FleetPalette.settingsAccent)
+            .tint(FleetPalette.secondary)
             .disabled(!extrasStore.canWrite || extrasStore.compactCeilingSaving)
           }
         }
@@ -1534,24 +1425,16 @@ struct SettingsCompactTimingSheet: View {
       Task { _ = await extrasStore.saveCompactCeiling(target) }
     } label: {
       Text(label)
-        .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-        .foregroundStyle(selected ? FleetPalette.settingsAccent : FleetPalette.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-        .background(
-          selected ? FleetPalette.settingsAccent.opacity(0.15) : Color.primary.opacity(0.05),
-          in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .stroke(selected ? FleetPalette.settingsAccent.opacity(0.45) : Color.clear, lineWidth: 1)
-        )
+        .fleetText(.aux, weight: selected ? .medium : .regular)
+        .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(selected ? FleetPalette.raised : .clear, in: Capsule())
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(!extrasStore.canWrite || extrasStore.compactCeilingSaving)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private var previewAndReadoutCard: some View {
@@ -1559,14 +1442,14 @@ struct SettingsCompactTimingSheet: View {
     let shownPct = SettingsCompactTimingRules.shownPercent(window: previewWindow, ceiling: liveCeiling)
     let crowded = SettingsCompactTimingRules.isCrowded(window: previewWindow, ceiling: liveCeiling)
     let lateBeforeAuto = SettingsCompactTimingRules.isLateBeforeAuto(window: previewWindow, ceiling: liveCeiling)
-    let barColor: Color = crowded ? FleetPalette.warn : FleetPalette.settingsAccent
+    let barColor: Color = crowded ? FleetPalette.warn : FleetPalette.text
 
-    return ExtrasCardGroup {
+    return SettingsGroup {
       VStack(alignment: .leading, spacing: 14) {
         if !previewCandidates.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             Text(strings.modelsCompactPreviewModel)
-              .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.text)
             Menu {
               Picker(strings.modelsCompactPreviewModel, selection: Binding(
@@ -1587,8 +1470,8 @@ struct SettingsCompactTimingSheet: View {
                   Text(ModelsBadgeHelper.formatContextWindow(candidate.contextWindow)).fixedSize()
                   Image(systemName: "chevron.up.chevron.down")
                 }
-                .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.settingsAccent)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.text)
                 .frame(minHeight: 36)
               }
             }
@@ -1596,11 +1479,11 @@ struct SettingsCompactTimingSheet: View {
         } else {
           HStack {
             Text(strings.modelsCompactPreviewModel)
-              .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.text)
             Spacer(minLength: 8)
             Text(strings.modelsCompactDefaultPreview)
-              .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -1623,7 +1506,7 @@ struct SettingsCompactTimingSheet: View {
 
         if crowded {
           Text(strings.modelsCompactCrowdWarning)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.warn)
             .fixedSize(horizontal: false, vertical: true)
         } else if lateBeforeAuto {
@@ -1634,7 +1517,7 @@ struct SettingsCompactTimingSheet: View {
               auto: SettingsCompactTimingRules.formatTokens(autoAt)
             )
           )
-          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
         }
@@ -1646,10 +1529,10 @@ struct SettingsCompactTimingSheet: View {
   private func statColumn(label: String, value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label)
-        .extrasFont(11, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
       Text(value)
-        .extrasFont(16, weight: .semibold, scale: appearanceStore.fontScale)
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
