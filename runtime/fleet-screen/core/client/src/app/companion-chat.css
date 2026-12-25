@@ -575,17 +575,30 @@
 }
 
 /* 질문 줄도 입력창과 한 면이다. */
-.companion-admiral-stage[data-form="quick"] .commodore-decision-shell {
-  border-color: transparent;
+.companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell {
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 0;
   background: none;
   box-shadow: none;
 }
+
+/* 펼친 질문은 대화 높이의 몫으로 자라는데 퀵에는 대화가 없다. 소식과 같은 키까지 자란다. */
+.companion-admiral-stage[data-form="quick"] .commodore-decision-shell .commodore-decision-card { max-height: min(320px, 100vh - 180px); }
 
 /* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. */
 .companion-admiral-stage[data-form="quick"] .fc-composer-capsule {
   border-color: transparent;
   background: none;
   box-shadow: none;
+}
+
+/* 금줄과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
+.companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
+  margin-top: 0;
+  border-color: transparent;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 .companion-admiral-stage[data-form="quick"] .admiral-composer-modes { grid-column: 1 / -1; }
