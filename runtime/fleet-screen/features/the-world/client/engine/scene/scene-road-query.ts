@@ -1,5 +1,8 @@
 /** 길 구간의 곡선 표본과 길까지의 거리 조회. */
 
+import type { Color } from "three";
+
+import type { RegionPlacement } from "../regions/region-contract.js";
 import type { SceneContext } from "./scene-context.js";
 import { roadRibbonHalfWidth } from "./scene-math.js";
 
@@ -29,6 +32,8 @@ export interface RoadSegment {
   readonly curveAmp2?: number | undefined;
   readonly curvePhase2?: number | undefined;
   readonly isBridgeDeck?: boolean | undefined;
+  /** 지역 길의 색. 지역 가장자리로 갈수록 초원 길 색으로 돌아온다. */
+  readonly tint?: { readonly color: Color; readonly placement: RegionPlacement } | undefined;
 }
 
 export function rebuildRoadSpatialIndex(ctx: SceneContext): void {

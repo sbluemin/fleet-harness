@@ -502,6 +502,8 @@ const TERRAIN_LOW_ANGLE_MAX_PITCH = 0.22;
 const TERRAIN_LOW_ANGLE_FULL_PITCH = 0.06;
 const MAX_TERRAIN_SIGHT_LIFT = 1.65;
 const TERRAIN_ARM_SAMPLES = 14;
+/** 카메라 가까운 면이 차지하는 반폭(m). */
+const CAMERA_FOOTPRINT = 0.6;
 /** 지지대를 아무리 줄여도 캐릭터와 이만큼은 떨어진다(m). */
 const TERRAIN_ARM_MIN_DIST = 2.4;
 
@@ -536,6 +538,17 @@ function computeTerrainSightLift(
     }
   }
   return neededLift > MAX_TERRAIN_SIGHT_LIFT ? MAX_TERRAIN_SIGHT_LIFT : neededLift;
+}
+
+/** 급경사에서 화면 앞면이 비탈에 잠기지 않도록 카메라 둘레의 가장 높은 땅을 잰다. */
+function highestGroundAround(x: number, z: number, getGroundHeight: (x: number, z: number) => number): number {
+  return Math.max(
+    getGroundHeight(x, z),
+    getGroundHeight(x + CAMERA_FOOTPRINT, z),
+    getGroundHeight(x - CAMERA_FOOTPRINT, z),
+    getGroundHeight(x, z + CAMERA_FOOTPRINT),
+    getGroundHeight(x, z - CAMERA_FOOTPRINT),
+  );
 }
 
 /** 카메라 지지대가 절벽·급경사에 파묻히기 직전까지의 비율(0..1). 완만한 언덕은 위의 수직 보정에 맡긴다. */
@@ -4970,7 +4983,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const armDist = Math.min(finalDist, Math.max(TERRAIN_ARM_MIN_DIST, finalDist * terrainArmRatio));
       const cxPos = lookX + Math.sin(effYaw) * Math.cos(effPitch) * armDist;
       const czPos = lookZ + Math.cos(effYaw) * Math.cos(effPitch) * armDist;
-      const groundUnderCam = opts.getGroundHeight(cxPos, czPos);
+      const groundUnderCam = highestGroundAround(cxPos, czPos, opts.getGroundHeight);
       const rawCyPos = lookY + Math.sin(effPitch) * armDist + barrelCamJitterY;
       const baseCyPos = Math.max(groundUnderCam + 0.85, rawCyPos);
 

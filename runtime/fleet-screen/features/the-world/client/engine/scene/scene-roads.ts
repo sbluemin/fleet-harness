@@ -3,6 +3,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  type Color,
   DoubleSide,
   EqualDepth,
   GLSL3,
@@ -225,6 +226,7 @@ export function buildRoadRibbonMesh(
   const positions: number[] = [];
   const roadEdges: number[] = [];
   const lampWarms: number[] = [];
+  const tints: number[] = [];
   const indices: number[] = [];
   const COLS = 5;
   let vertOffset = 0;
@@ -280,6 +282,13 @@ export function buildRoadRibbonMesh(
         }
         roadEdges.push(edgeVal);
         lampWarms.push(evalLampWarmth(vx, vz));
+        if (seg.tint) {
+          const { color, placement } = seg.tint;
+          const inside = placement.radius - Math.hypot(vx - placement.x, vz - placement.z);
+          tints.push(color.r, color.g, color.b, smoothstep(5, 26, inside));
+        } else {
+          tints.push(0, 0, 0, 0);
+        }
       }
 
       if (i < steps) {
@@ -301,6 +310,7 @@ export function buildRoadRibbonMesh(
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
   geo.setAttribute("aRoadEdge", new BufferAttribute(new Float32Array(roadEdges), 1));
+  geo.setAttribute("aRoadTint", new BufferAttribute(new Float32Array(tints), 4));
   geo.setAttribute("aLampWarm", new BufferAttribute(new Float32Array(lampWarms), 1));
   geo.setIndex(indices);
   geo.computeBoundingSphere();

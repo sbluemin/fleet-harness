@@ -78,6 +78,8 @@ export interface RegionOccluder extends RegionPoint {
 export interface RegionPath {
   readonly points: readonly RegionPoint[];
   readonly width: number;
+  /** 흙과 자갈이 함께 물드는 색(sRGB). 없으면 초원 길 색이다. 입구에서는 초원 길과 섞인다. */
+  readonly color?: number | undefined;
 }
 
 /** 지도와 순간이동이 가리키는 볼거리. `x, z`는 걸어서 설 수 있는 자리다. */
