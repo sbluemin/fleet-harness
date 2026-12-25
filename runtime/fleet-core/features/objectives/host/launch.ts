@@ -1,9 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import path from "node:path";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
-import { readSharedEvidence, type EvidenceBytes } from "./evidence.js";
 import { toolReferencePrompt, toolReferenceTitle } from "../../execution/host/composer-tools.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";

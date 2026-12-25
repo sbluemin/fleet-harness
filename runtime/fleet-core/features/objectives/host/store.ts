@@ -53,7 +53,6 @@ import {
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
-  MAX_CRITERION_TEXT,
   MAX_FOLLOWUPS,
   MAX_FOLLOWUP_BATCHES,
   MAX_FOLLOWUP_DISCARDED,
