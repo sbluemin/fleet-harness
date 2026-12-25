@@ -456,7 +456,7 @@ function createHorizonConiferGeometry(): BufferGeometry {
       const rim = r * (i % 2 === 0 ? 1.0 : 0.84);
       const rimY = y0 + (i % 2 === 0 ? -0.07 : 0.05);
       positions.push(Math.cos(a) * rim, rimY, Math.sin(a) * rim, Math.cos(a) * 0.04, y1, Math.sin(a) * 0.04);
-      normals.push(Math.cos(a) * 0.82, 0.57, Math.sin(a) * 0.82, Math.cos(a) * 0.42, 0.91, Math.sin(a) * 0.42);
+      normals.push(Math.cos(a) * 0.96, 0.28, Math.sin(a) * 0.96, Math.cos(a) * 0.80, 0.60, Math.sin(a) * 0.80);
     }
     for (let i = 0; i < segs; i += 1) {
       const a = skirt + i * 2;

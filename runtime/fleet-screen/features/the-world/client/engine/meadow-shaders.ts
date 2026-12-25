@@ -898,9 +898,9 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         #endif
         diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.84, 0.99, 1.06), vec3(1.20, 1.04, 0.70), smoothstep(0.24, 0.76, tBroad * 0.65 + tMid * 0.35)), tGrass * 0.85);
         float tFine = terrainNoise(tXZ * 0.41 + 5.9);
-        float tSoil = smoothstep(0.66, 0.78, terrainNoise(tXZ * 0.072 + 88.3) * 0.74 + tFine * 0.26) * tGrass;
-        float tSoilLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.30, 1.00, 0.62) * tSoilLuma, tSoil * 0.52);
+        float tSoil = smoothstep(0.67, 0.78, terrainNoise(tXZ * 0.125 + 88.3) * 0.66 + tFine * 0.34) * tGrass;
+        tSoil *= 1.0 - smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)} + 24.0, length(tXZ));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.42, 0.86, 0.62), tSoil * 0.62);
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);
@@ -1002,8 +1002,8 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
           // 눈 덮인 언덕에도 골의 푸른 그늘과 눈을 인 숲 띠가 남는다.
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.58, 0.74, 0.92), min(1.0, gully * 0.85) * uSnow);
-          vec3 snowWoods = mix(vec3(0.20, 0.36, 0.33), vec3(0.62, 0.74, 0.78), smoothstep(0.42, 0.80, terrainNoise(tXZ * 0.36)));
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowWoods * mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight), woods * 0.72 * uSnow);
+          vec3 snowWoods = mix(vec3(0.34, 0.50, 0.50), vec3(0.74, 0.84, 0.89), smoothstep(0.30, 0.72, terrainNoise(tXZ * 0.62)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowWoods * mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight), woods * 0.66 * uSnow);
         }
         `;
 
