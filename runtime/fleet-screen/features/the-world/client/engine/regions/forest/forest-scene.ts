@@ -88,6 +88,45 @@ function ruinStone(ctx: RegionStageContext): MeshStandardMaterial {
   return material;
 }
 
+/**
+ * 원경 침엽수 전용 잎 재질. 공유 재질은 눈을 면의 기울기로 얹는데, 원뿔은 기울기가 한 가지라 나무 전체가 희어진다.
+ * 공유 눈은 끄고, 근경의 치마 단처럼 높이에 따라 단마다 윗부분에만 얹는다. 눈이 없을 때의 색은 공유 재질과 같다.
+ */
+function farConiferLeaves(ctx: RegionStageContext): MeshStandardMaterial {
+  const source = ctx.materials.crown;
+  const material = source.clone();
+  material.userData = {};
+  material.customProgramCacheKey = () => "the-world-forest-far-conifer-v1";
+  material.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile(shader, renderer);
+    shader.uniforms["uSnow"] = { value: 0 };
+    shader.uniforms["uTierSnow"] = ctx.uniforms.uSnow;
+    // 나무 키를 1로 둔 높이.
+    shader.vertexShader = `varying float vTreeY;\nvarying vec2 vTreeSide;\n${shader.vertexShader}`.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\nvTreeY = position.y;\nvTreeSide = position.xz;",
+    );
+    shader.fragmentShader = `uniform float uTierSnow;\nvarying float vTreeY;\nvarying vec2 vTreeSide;\n${shader.fragmentShader}`.replace(
+      "#include <emissivemap_fragment>",
+      /* glsl */ `
+      #include <emissivemap_fragment>
+      {
+        // 단의 가장자리가 자로 그은 줄이 되지 않게 둘레를 따라 오르내린다.
+        float around = atan(vTreeSide.y, vTreeSide.x);
+        float drape = sin(around * 3.0 + vTreeY * 17.0) * 0.016 + sin(around * 5.0 - vTreeY * 31.0) * 0.010;
+        float tier = fract((vTreeY + drape - 0.28) / 0.145);
+        float patchy = 0.72 + 0.28 * sin(around * 2.0 + floor((vTreeY + drape - 0.28) / 0.145) * 2.4);
+        float cap = max(smoothstep(0.40, 0.82, tier) * (1.0 - smoothstep(0.90, 1.0, tier)) * patchy, smoothstep(0.92, 0.98, vTreeY));
+        float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luma) * mix(vec3(0.95, 0.97, 1.01), vec3(0.76, 0.84, 0.96), uNight), 0.14 * uTierSnow);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.91, 0.95, 0.99), vec3(0.70, 0.80, 0.93), uNight), cap * 0.74 * uTierSnow);
+      }
+      `,
+    );
+  };
+  return material;
+}
+
 const dummy = new Object3D();
 const tint = new Color();
 
@@ -248,7 +287,7 @@ export function createForestFar(ctx: RegionStageContext): RegionStage {
   const leaves = ctx.materials.crown;
   for (const kind of ["broad", "conifer"] as const) {
     const trees = GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement);
-    root.add(instanced(buildFarTree(kind), leaves, trees, ctx.groundHeight, false, true));
+    root.add(instanced(buildFarTree(kind), kind === "conifer" ? farConiferLeaves(ctx) : leaves, trees, ctx.groundHeight, false, true));
   }
   const stone = ruinStone(ctx);
   const towerY = ctx.groundHeight(TOWER.x, TOWER.z);
