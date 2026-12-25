@@ -3551,8 +3551,21 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  position: relative;
   animation: side-bar-theater-live-sweep 2.4s linear infinite;
   animation-name: var(--state-motion, side-bar-theater-live-sweep);
+}
+
+/* 미리 그린 물결(LiveSweep)이 얹혀 있는 동안 — 같은 그림이 위에서 돌므로 다시 칠하는 원래 물결은 쉰다. */
+.side-bar-theater-name.is-live[data-live-strip] {
+  background-image: none;
+  animation: none;
+}
+
+.live-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 .side-bar-theater-header.is-active .side-bar-theater-name.is-live {
