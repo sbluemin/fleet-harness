@@ -56,22 +56,9 @@ function addHouse(b: InstancedBucketBuilder, m: RegionMaterialPalette, h: HouseS
   });
 }
 
-const PAVING = [0xfff1dc, 0xf4e2cc, 0xe9e4df, 0xffe9d2] as const;
+const COPING = [0xffdcae, 0xf6cf9f, 0xffe4bd, 0xefc795] as const;
 
 function addQuay(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
-  // 줄눈이 어긋난 판석 바닥.
-  const step = 2.35;
-  let row = 0;
-  for (let x = QUAY.x0 + 9; x < QUAY.x1 - 2.6; x += step, row += 1) {
-    for (let z = QUAY.z0 + 2 + (row % 2) * step * 0.5; z < QUAY.z1 - 1.6; z += step) {
-      if (HOUSES.some((h) => Math.abs(x - h.x) < h.width * 0.5 + 0.6 && Math.abs(z - h.z) < h.depth * 0.5 + 0.6)) continue;
-      const v = hash(x, z);
-      b.addBox(m.stone, [x, QUAY_Y - 0.09 + v * 0.02, z], [step - 0.1, 0.2, step - 0.1], [0, (v - 0.5) * 0.03, 0], {
-        receiveShadow: true,
-        color: PAVING[Math.floor(v * PAVING.length)],
-      });
-    }
-  }
   // 석축: 물에 잠긴 벽 두 단과 갓돌.
   const wall = (ax: number, az: number, bx: number, bz: number): void => {
     const len = Math.hypot(bx - ax, bz - az);
@@ -83,7 +70,7 @@ function addQuay(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
       const z = az + (bz - az) * t;
       const v = hash(x * 3, z);
       b.withFrame(x, 0, z, yaw, 1, () => {
-        b.addBox(m.stone, [0.1, QUAY_Y - 0.12, 0], [2.7, 0.3, len / n - 0.05], undefined, { receiveShadow: true, castShadow: true, color: PAVING[Math.floor(v * 4)] });
+        b.addBox(m.stone, [0.1, QUAY_Y - 0.12, 0], [2.7, 0.3, len / n - 0.05], undefined, { receiveShadow: true, castShadow: true, color: COPING[Math.floor(v * 4)] });
         b.addBox(m.stoneDark, [0, 0.1 + v * 0.06, 0], [2.4, 1.2, len / n + 0.02], [0, (v - 0.5) * 0.04, 0], { receiveShadow: true });
         b.addBox(m.stoneDark, [0.15, -1.7, 0], [2.5, 2.6, len / n + 0.02]);
       });

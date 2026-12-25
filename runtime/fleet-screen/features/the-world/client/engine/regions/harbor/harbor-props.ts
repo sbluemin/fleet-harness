@@ -1,15 +1,18 @@
-import { IcosahedronGeometry, SphereGeometry } from "three";
+import { ConeGeometry, IcosahedronGeometry, SphereGeometry } from "three";
 import type { BufferGeometry, Color, Vector3 } from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { drawBeachedBoat } from "./harbor-boats.js";
 import { drawPerchedGull } from "./harbor-gulls.js";
 import {
+  ANCHOR,
   BRIDGE,
   bridgeDeckHeight,
   hash,
+  HOUSES,
   LAMP_POSTS,
   PIER_DECKS,
   PIER_Y,
+  QUAY,
   QUAY_Y,
   ROCKS,
   shoreDistance,
@@ -254,10 +257,130 @@ function drawBridge(kit: PaintKit): void {
   }
 }
 
+const FLAGSTONES = [0xecc897, 0xdfb684, 0xf3d7ab, 0xd9ab7c, 0xe8c2a0] as const;
+const WET_STONE = 0xb48a68;
+const COMPASS_BLUE = 0x3f8fb5;
+
+/** 따뜻한 돌바닥. 물가 쪽은 젖어 짙고, 가운데에는 나침반 무늬가 박혀 있다. */
+function drawPlaza(kit: PaintKit): void {
+  const inside = (x: number, z: number): boolean => !HOUSES.some((h) => (
+    Math.abs(x - h.x) < h.width * 0.5 + 0.3 && Math.abs(z - h.z) < h.depth * 0.5 + 0.3
+  ));
+  let row = 0;
+  for (let z = QUAY.z0 + 1.6; z < QUAY.z1 - 0.8; row += 1) {
+    const deep = 1.15 + hash(row, 2) * 0.75;
+    for (let x = QUAY.x0 + 1.4 + (row % 2) * 0.6; x < QUAY.x1 - 2.4;) {
+      const wide = 1.1 + hash(x * 1.7, z) * 1.5;
+      const cx = x + wide / 2;
+      const cz = z + deep / 2;
+      const v = hash(cx, cz);
+      if (inside(cx, cz)) {
+        const damp = Math.sin(cx * 0.42 + Math.sin(cz * 0.31) * 2.2) + Math.sin(cz * 0.53) * 0.7 > 1.12 || (cx > -9.5 && v > 0.55);
+        const color = Math.hypot(cx - ANCHOR.x, cz - ANCHOR.z) < 3.6 ? 0xf7e6c8 : damp ? WET_STONE : FLAGSTONES[Math.floor(v * 5)]!;
+        kit.box(color, [cx, QUAY_Y - 0.085 + v * 0.025, cz], [wide - 0.09, 0.2, deep - 0.09]);
+      }
+      x += wide;
+    }
+    z += deep;
+  }
+  kit.frame(ANCHOR.x, QUAY_Y + 0.045, ANCHOR.z, 0, () => {
+    kit.ring(COMPASS_BLUE, [0, 0, 0], 3.3, 0.09, undefined, 36);
+    for (let i = 0; i < 8; i += 1) {
+      const long = i % 2 === 0;
+      kit.frame(0, 0, 0, (i / 8) * Math.PI * 2, () => {
+        kit.geometry(new ConeGeometry(long ? 0.48 : 0.34, long ? 1.85 : 1.2, 4), long ? CORAL : COMPASS_BLUE,
+          [0, 0, long ? 2.2 : 1.9], [Math.PI / 2, 0, 0], [1, 1, 0.14]);
+      });
+    }
+    // 닻 기념물.
+    kit.cylinder(0xd9b48c, [0, 0.16, 0], 1.25, 1.4, 0.36, 16);
+    kit.cylinder(0xf0d2a4, [0, 0.46, 0], 0.95, 1.05, 0.3, 16);
+    kit.frame(0, 0.6, 0, Math.PI / 2, () => {
+      kit.rod(IRON, [0, 0.1, 0], [0, 2.75, 0], 0.13, 8);
+      kit.rod(IRON, [-0.8, 2.35, 0], [0.8, 2.35, 0], 0.09, 8);
+      for (const s of [-1, 1]) {
+        kit.ball(IRON, [s * 0.82, 2.35, 0], [0.26, 0.26, 0.26], 8);
+        for (let k = 0; k < 5; k += 1) {
+          const a = (k / 5) * 1.25;
+          const b = ((k + 1) / 5) * 1.25;
+          kit.rod(IRON, [s * Math.sin(a) * 1.2, 1.3 - Math.cos(a) * 1.2, 0], [s * Math.sin(b) * 1.2, 1.3 - Math.cos(b) * 1.2, 0], 0.14, 7);
+        }
+        kit.cone(IRON, [s * 1.2, 1.12, 0], 0.32, 0.6, 5, [0, 0, s * -0.35]);
+      }
+      kit.ring(YELLOW, [0, 3.0, 0], 0.27, 0.07, [0, 0, 0], 14);
+      kit.rod(ROPE, [0.05, 2.9, 0.12], [0.45, 1.4, 0.2], 0.05, 5);
+      kit.rod(ROPE, [0.45, 1.4, 0.2], [-0.3, 0.25, 0.3], 0.05, 5);
+    });
+  });
+}
+
+/** 입구에서 먼저 보이는 집 뒷면: 덩굴, 장작, 화분, 기대 놓은 노, 굴뚝 그을음. */
+function drawBackyards(kit: PaintKit): void {
+  HOUSES.forEach((h, i) => {
+    kit.frame(h.x - h.width / 2, QUAY_Y, h.z, 0, () => {
+      const wing = i % 2 === 0 ? 1 : -1;
+      const edge = h.depth * 0.5;
+      for (let k = 0; k < 26; k += 1) {
+        const v = hash(k, i + 100);
+        const y = 0.2 + (k / 26) * (h.wall - 0.2);
+        const spread = 0.95 * (1 - (k / 26) * 0.55);
+        kit.ball(v > 0.86 ? 0xff9fb0 : v > 0.45 ? 0x4f9f4a : 0x6dbb55, [-0.12, y, wing * (edge - 0.12 - v * spread)], [0.26, 0.42, 0.44], 5);
+      }
+      // 장작더미.
+      for (let r = 0; r < 4; r += 1) for (let k = 0; k < 5 - (r % 2); k += 1) {
+        kit.cylinder((r + k) % 2 ? 0xd9a871 : 0xc48e58, [-0.42, 0.15 + r * 0.25, -wing * (edge - 0.35 - k * 0.27 - (r % 2) * 0.13)], 0.13, 0.13, 0.75, 7, [0, 0, Math.PI / 2]);
+      }
+      for (const z of [-0.45, 0.42]) {
+        kit.lathe(0xd9794f, [[0, 0], [0.22, 0], [0.31, 0.42], [0.35, 0.44], [0.3, 0.5], [0, 0.46]], 10, [-0.5, 0, z]);
+        kit.ball(0x5fae4e, [-0.5, 0.68, z], [0.62, 0.52, 0.62], 7);
+        for (let k = 0; k < 5; k += 1) {
+          kit.ball([YELLOW, CORAL, CREAM][(k + i) % 3]!, [-0.5 + Math.cos(k * 1.26) * 0.25, 0.82, z + Math.sin(k * 1.26) * 0.25], [0.17, 0.17, 0.17], 5);
+        }
+      }
+      if (i % 2 === 0) {
+        kit.rod(WOOD, [-0.55, 0, 0.05], [-0.1, 2.5, 0.3], 0.045, 5);
+        kit.box(TEAL, [-0.06, 2.65, 0.32], [0.05, 0.75, 0.24], [0.1, 0, -0.18]);
+      } else {
+        kit.ring(CORAL, [-0.12, h.wall * 0.62, 0], 0.36, 0.1, [0, Math.PI / 2, 0], 14);
+      }
+      // 굴뚝 꼭대기의 그을음.
+      kit.box(0x5b5552, [h.width * 0.26, h.wall + 2.55, h.depth * 0.2], [0.66, 0.34, 0.66]);
+      kit.box(0x7d746d, [h.width * 0.26, h.wall + 2.3, h.depth * 0.2], [0.645, 0.2, 0.645]);
+    });
+  });
+}
+
+function handcart(kit: PaintKit, x: number, z: number, yaw: number): void {
+  kit.frame(x, QUAY_Y, z, yaw, () => {
+    kit.box(0xc98d55, [0, 0.62, 0], [1.1, 0.1, 1.7]);
+    for (const s of [-1, 1]) {
+      kit.box(TEAL, [s * 0.55, 0.82, 0], [0.08, 0.34, 1.7]);
+      kit.ring(WOOD_DARK, [s * 0.68, 0.42, -0.1], 0.38, 0.055, [0, Math.PI / 2, 0], 14);
+      for (let k = 0; k < 3; k += 1) kit.box(WOOD, [s * 0.68, 0.42, -0.1], [0.04, 0.74, 0.05], [(k / 3) * Math.PI, 0, 0]);
+      kit.rod(WOOD, [s * 0.4, 0.62, 0.8], [s * 0.34, 0.85, 1.85], 0.045, 5);
+    }
+    for (let k = 0; k < 9; k += 1) kit.ball([0xb9d4e6, 0xf08a6c, 0x8fc4d8][k % 3]!, [-0.32 + (k % 3) * 0.32, 0.78 + Math.floor(k / 6) * 0.1, -0.5 + Math.floor(k / 3) * 0.45], [0.2, 0.17, 0.58], 6);
+  });
+}
+
+function netPile(kit: PaintKit, x: number, z: number): void {
+  kit.ball(NET, [x, QUAY_Y + 0.16, z], [1.9, 0.75, 1.5], 9);
+  kit.ball(0x3a8f80, [x + 0.35, QUAY_Y + 0.36, z - 0.2], [1.15, 0.55, 0.95], 8);
+  for (let k = 0; k < 7; k += 1) {
+    const a = k * 0.9;
+    kit.ball(k % 2 ? CORAL : YELLOW, [x + Math.cos(a) * 0.75, QUAY_Y + 0.33, z + Math.sin(a) * 0.6], [0.25, 0.25, 0.25], 6);
+  }
+  ropeCoil(kit, x + 1.15, QUAY_Y, z + 0.75);
+}
+
 /** 부두와 석축 위의 짐·그물·가게. */
 export function createWharfGeometry(ground: GroundAt): BufferGeometry {
   const kit = createPaintKit();
   for (const deck of PIER_DECKS) drawDeck(kit, deck);
+  drawPlaza(kit);
+  drawBackyards(kit);
+  handcart(kit, -24.4, -24.4, 0.7);
+  netPile(kit, -8.6, -21.6);
   LAMP_POSTS.forEach((p, i) => lampPost(kit, p.x, i >= 7 && i <= 11 ? PIER_Y : Math.max(QUAY_Y * Number(p.x > -30 && p.x < 0 && p.z > -56 && p.z < -8), ground(p.x, p.z)), p.z));
   STALLS.forEach((s, i) => fishStall(kit, s.x, s.z, [CORAL, TEAL, YELLOW][i]!));
 
@@ -277,7 +400,7 @@ export function createWharfGeometry(ground: GroundAt): BufferGeometry {
   for (const [x, z, c] of [[-22, -51.4, 0xb87843], [-21.1, -51.8, TEAL], [-20.9, -10.4, 0xb87843], [-21.9, -10.2, CORAL], [-21.4, -11.2, 0xb87843]] as const) {
     barrel(kit, x, QUAY_Y, z, c);
   }
-  dryingNet(kit, -20.5, QUAY_Y, -43.4, Math.PI / 2, 4.4);
+  dryingNet(kit, -20.5, QUAY_Y, -42.4, Math.PI / 2, 4.4);
   dryingNet(kit, -20.5, QUAY_Y, -16.2, Math.PI / 2, 3.8);
 
   // 부두 위: 통로를 비우고 한쪽으로 붙인다.

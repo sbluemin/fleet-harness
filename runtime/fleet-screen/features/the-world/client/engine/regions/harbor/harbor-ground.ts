@@ -234,7 +234,7 @@ const SAND = 0xf3d79b;
 const WET_SAND = 0xc9a268;
 const SEABED = 0x6fb7a6;
 const CLIFF = 0xc9a27c;
-const PAVING_JOINT = 0x8f8a86;
+const PAVING_JOINT = 0xa88f72;
 
 export const harborGround: RegionGround = {
   height: groundHeight,
@@ -285,7 +285,7 @@ export const harborPaths: readonly RegionPath[] = [
   {
     width: 3.2,
     points: [
-      { x: -24, z: -54 }, { x: -24, z: -64 }, { x: -15, z: -76 }, { x: 0, z: -84 }, { x: 20, z: -87 }, { x: 42, z: -86 },
+      { x: -25, z: -54 }, { x: -24.5, z: -64 }, { x: -15, z: -76 }, { x: 0, z: -84 }, { x: 20, z: -87 }, { x: 42, z: -86 },
     ],
   },
   { width: 3.2, points: [{ x: -52, z: -26 }, { x: -46, z: -10 }, { x: BRIDGE.x, z: BRIDGE.z0 }] },
@@ -374,6 +374,7 @@ function buildTrees(): TreeSpec[] {
     if (Math.abs(z - brookProfile(PLACE.x + x).centerZ) < 5) continue;
     // 무리를 짓게 하고, 입구에서 바다 쪽으로 트인 시야는 남긴다.
     if (Math.sin(x * 0.075 + 1.3) + Math.sin(z * 0.062 + x * 0.02) < 0.15 || (Math.abs(z + 29) < 13 && x > -100)) continue;
+    if (capsule(x, z, -124, -30, LIGHTHOUSE.x, LIGHTHOUSE.z, 9) < 0) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
     const pick = hash(i, 87);
     trees.push({ x, z, kind: pick < 0.5 ? "tree-pine" : pick < 0.72 ? "tree-oak" : "bush" });
@@ -391,7 +392,21 @@ export const FLOWERS: readonly RegionPoint[] = Array.from({ length: 420 }, (_, i
     && Math.hypot(p.x, p.z) < 126 && Math.abs(p.z - brookProfile(PLACE.x + p.x).centerZ) > 3.4;
 }).slice(0, 90);
 
+/** 광장 한가운데의 닻 기념물. 바닥 나침반 무늬의 중심이기도 하다. */
+export const ANCHOR = { x: -16.5, z: -30 } as const;
+/** 광장에 쌓인 짐. */
+export const LOADS: readonly RegionCollider[] = [
+  { x: -8.0, z: -51.0, r: 1.3 },
+  { x: -15.7, z: -10.5, r: 1.1 },
+  { x: -21.4, z: -51.4, r: 0.9 },
+  { x: -21.4, z: -10.7, r: 0.9 },
+  { x: -8.6, z: -21.6, r: 1.2 },
+  { x: -24.4, z: -24.4, r: 1.1 },
+];
+
 export const harborColliders: readonly RegionCollider[] = [
+  { ...ANCHOR, r: 1.5 },
+  ...LOADS,
   { x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: 4.4 },
   ...LAMP_POSTS.map((p) => ({ x: p.x, z: p.z, r: 0.16 })),
   ...TREES.map((t) => ({ x: t.x, z: t.z, r: t.kind === "bush" ? 0.55 : 0.5 })),
