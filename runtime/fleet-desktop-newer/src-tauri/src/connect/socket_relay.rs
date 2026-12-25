@@ -53,7 +53,7 @@ use crate::core::{
 use super::{
     registry::{
         is_loopback_console_origin, is_remote_console_origin, is_valid_connection_id,
-        ConnectionRegistry,
+        ConnectionRegistry, HOME_CONNECTION_ID,
     },
     relay::{desktop_user_agent, is_safe_opaque_token, ConnectionRelay},
     tls::{connect_pinned_tls, send_single_pinned, UpstreamError},
@@ -271,6 +271,8 @@ impl SocketSession {
     }
 }
 
+type HomeEventCallback = Arc<dyn Fn(String) + Send + Sync>;
+
 pub struct ConnectionSocketRelay {
     registry: Arc<ConnectionRegistry>,
     relay: Arc<ConnectionRelay>,
@@ -280,6 +282,8 @@ pub struct ConnectionSocketRelay {
     sessions: Mutex<HashMap<String, Arc<SocketSession>>>,
     next_seq: AtomicU64,
     disposed: AtomicBool,
+    on_home_events_disconnected: Mutex<Option<HomeEventCallback>>,
+    on_home_events_opened: Mutex<Option<HomeEventCallback>>,
 }
 
 impl ConnectionSocketRelay {
@@ -298,7 +302,32 @@ impl ConnectionSocketRelay {
             sessions: Mutex::new(HashMap::new()),
             next_seq: AtomicU64::new(1),
             disposed: AtomicBool::new(false),
+            on_home_events_disconnected: Mutex::new(None),
+            on_home_events_opened: Mutex::new(None),
         })
+    }
+
+    pub fn set_home_events_hooks(&self, on_disconnected: HomeEventCallback, on_opened: HomeEventCallback) {
+        *self.on_home_events_disconnected.lock() = Some(on_disconnected);
+        *self.on_home_events_opened.lock() = Some(on_opened);
+    }
+
+    fn notify_home_events_disconnected(&self, origin: &str) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(cb) = self.on_home_events_disconnected.lock().clone() {
+            cb(origin.to_owned());
+        }
+    }
+
+    fn notify_home_events_opened(&self, origin: &str) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(cb) = self.on_home_events_opened.lock().clone() {
+            cb(origin.to_owned());
+        }
     }
 
     pub async fn socket_open(
@@ -332,6 +361,7 @@ impl ConnectionSocketRelay {
         };
 
         let is_remote = connection.requires_join;
+        let is_home_events = kind == SocketKind::Events && connection.id == HOME_CONNECTION_ID;
         if is_remote {
             if !is_remote_console_origin(&origin) || connection.fingerprint.is_none() {
                 return json!({ "ok": false, "kind": "unreachable", "code": "unauthorized" });
@@ -433,6 +463,9 @@ impl ConnectionSocketRelay {
                 return json!({ "ok": false, "kind": "unreachable", "code": "unauthorized" });
             }
             _ => {
+                if is_home_events {
+                    self.notify_home_events_disconnected(&origin);
+                }
                 return json!({ "ok": false, "kind": "unreachable", "code": null });
             }
         };
@@ -569,6 +602,9 @@ impl ConnectionSocketRelay {
                 return json!({ "ok": false, "kind": "unreachable", "code": "unauthorized" });
             }
             Err(WsOpenFailure::Unreachable) => {
+                if is_home_events {
+                    self.notify_home_events_disconnected(&fresh_origin);
+                }
                 return json!({ "ok": false, "kind": "unreachable", "code": null });
             }
         };
@@ -607,6 +643,10 @@ impl ConnectionSocketRelay {
             .lock()
             .insert(socket_id.clone(), Arc::clone(&session));
 
+        if is_home_events {
+            self.notify_home_events_opened(&fresh_origin);
+        }
+
         let (mut ws_sink, mut ws_read) = ws_stream.split();
 
         // Writer task: forwards outgoing frames and handles graceful close handshake (1s timeout).
@@ -640,11 +680,12 @@ impl ConnectionSocketRelay {
         // Reader task: applies credit-based backpressure and emits `connections.socketMessage` / `socketClosed`.
         let this = Arc::clone(self);
         let read_session = Arc::clone(&session);
+        let home_events_origin = is_home_events.then_some(fresh_origin);
         tauri::async_runtime::spawn(async move {
             // Yield so the `socketOpen` reply reaches the document before early frames.
             tokio::task::yield_now().await;
 
-            let (close_code, close_reason, had_error) = loop {
+            let (close_code, close_reason, had_error, unexpected) = loop {
                 // Backpressure: pause reading from the socket when credit window is exhausted.
                 while read_session.available_credit.load(Ordering::Acquire) <= 0 {
                     tokio::select! {
@@ -654,12 +695,12 @@ impl ConnectionSocketRelay {
                     }
                 }
                 if read_session.cancel.is_cancelled() {
-                    break (1000u16, String::new(), false);
+                    break (1000u16, String::new(), false, false);
                 }
 
                 let next = tokio::select! {
                     biased;
-                    _ = read_session.cancel.cancelled() => break (1000u16, String::new(), false),
+                    _ = read_session.cancel.cancelled() => break (1000u16, String::new(), false, false),
                     msg = ws_read.next() => msg,
                 };
 
@@ -702,15 +743,15 @@ impl ConnectionSocketRelay {
                             Some(f) => (u16::from(f.code), f.reason.to_string()),
                             None => (1005u16, String::new()),
                         };
-                        break (code, reason, false);
+                        break (code, reason, false, true);
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
                     Some(Err(err)) => {
                         let (code, reason) = map_ws_error_to_close(&err);
-                        break (code, reason.to_owned(), true);
+                        break (code, reason.to_owned(), true, true);
                     }
                     None => {
-                        break (1006u16, String::new(), false);
+                        break (1006u16, String::new(), false, true);
                     }
                 }
             };
@@ -722,6 +763,11 @@ impl ConnectionSocketRelay {
                     .is_some_and(|s| Arc::ptr_eq(s, &read_session))
                 {
                     sessions.remove(&read_session.socket_id);
+                }
+            }
+            if unexpected {
+                if let Some(ref origin) = home_events_origin {
+                    this.notify_home_events_disconnected(origin);
                 }
             }
             read_session.emit_closed_once(close_code, close_reason, had_error);

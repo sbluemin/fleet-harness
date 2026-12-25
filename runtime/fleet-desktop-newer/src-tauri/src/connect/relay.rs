@@ -375,6 +375,8 @@ struct ActiveRelayEntry {
     cancel: CancellationToken,
 }
 
+type HomeOriginCallback = Arc<dyn Fn(String) + Send + Sync>;
+
 pub struct ConnectionRelay {
     registry: Arc<ConnectionRegistry>,
     managed: Arc<dyn ManagedConsoles>,
@@ -386,6 +388,7 @@ pub struct ConnectionRelay {
     disposed: AtomicBool,
     active: Mutex<HashMap<u64, Arc<ActiveRelayEntry>>>,
     by_relay_id: Mutex<HashMap<String, u64>>,
+    on_home_disconnected: Mutex<Option<HomeOriginCallback>>,
 }
 
 impl ConnectionRelay {
@@ -408,7 +411,12 @@ impl ConnectionRelay {
             disposed: AtomicBool::new(false),
             active: Mutex::new(HashMap::new()),
             by_relay_id: Mutex::new(HashMap::new()),
+            on_home_disconnected: Mutex::new(None),
         })
+    }
+
+    pub fn set_on_home_disconnected(&self, cb: HomeOriginCallback) {
+        *self.on_home_disconnected.lock() = Some(cb);
     }
 
     pub fn cancel_relay(&self, relay_id: &str) -> bool {
@@ -760,6 +768,11 @@ impl ConnectionRelay {
             }
             Err(_) => {
                 self.cleanup_tracking(&entry);
+                if connection.id == HOME_CONNECTION_ID && !self.disposed.load(Ordering::SeqCst) {
+                    if let Some(cb) = self.on_home_disconnected.lock().clone() {
+                        cb(target_origin);
+                    }
+                }
                 reply_relay_error(reply, "unreachable");
                 return;
             }

@@ -8,6 +8,7 @@ mod device_storage;
 mod join;
 mod registry;
 mod relay;
+mod shell_publisher;
 mod socket_relay;
 mod tls;
 
@@ -35,6 +36,9 @@ use registry::{
     is_valid_connection_id, ConnectionRegistry, RegisterManagedTarget, HOME_CONNECTION_ID,
 };
 use relay::{is_safe_opaque_token, ConnectionRelay};
+use shell_publisher::{
+    home_from_managed_list, publish_shell_home_once, HomeShellRepublisher, RemoteShellPublisher,
+};
 use socket_relay::{
     validate_socket_ack_args, validate_socket_close_args, validate_socket_open_args,
     validate_socket_send_args, validate_socket_send_presence_args, ConnectionSocketRelay,
@@ -56,6 +60,9 @@ struct ConnectionsImpl {
     relay: Arc<ConnectionRelay>,
     socket_relay: Arc<ConnectionSocketRelay>,
     external_links: Arc<ExternalLinkCoordinator>,
+    home_republisher: Arc<HomeShellRepublisher>,
+    remote_publisher: Arc<RemoteShellPublisher>,
+    app_version: String,
 }
 
 impl ports::Connections for ConnectionsImpl {
@@ -77,6 +84,12 @@ impl ports::Connections for ConnectionsImpl {
                 self.ctx
                     .log
                     .info(format!("connect home_ready registered (reason={reason})"));
+                let home_repub = Arc::clone(&self.home_republisher);
+                let remote_pub = Arc::clone(&self.remote_publisher);
+                tauri::async_runtime::spawn(async move {
+                    let _ = home_repub.note_active_origin(origin.clone()).await;
+                    remote_pub.on_home_origin_changed(&origin);
+                });
             }
             Err(code) => {
                 self.ctx
@@ -87,6 +100,7 @@ impl ports::Connections for ConnectionsImpl {
     }
 
     fn cancel(&self, connection_id: &str) {
+        self.remote_publisher.stop_connection(connection_id);
         self.relay.cancel_connection(connection_id, None);
         self.socket_relay.close_for_connection(connection_id);
     }
@@ -104,17 +118,28 @@ impl ports::Connections for ConnectionsImpl {
         Box::pin(async move { relay.authenticated_fetch(&connection_id, request).await })
     }
 
-    fn publish_shell_home(&self, _connection: ManagedConnection) -> BoxFuture<&'static str> {
-        // Slice 4: PUT /api/v1/desktop/shell publisher.
-        Box::pin(async { "failed" })
+    fn publish_shell_home(&self, connection: ManagedConnection) -> BoxFuture<&'static str> {
+        let home_origin = self
+            .registry
+            .home_origin()
+            .unwrap_or_else(|| connection.origin.clone());
+        let app_version = self.app_version.clone();
+        let log = self.ctx.log.clone();
+        Box::pin(async move {
+            publish_shell_home_once(&connection, &home_origin, &app_version, &log).await
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<()> {
+        let home_repub = Arc::clone(&self.home_republisher);
+        let remote_pub = Arc::clone(&self.remote_publisher);
         let relay = Arc::clone(&self.relay);
         let socket_relay = Arc::clone(&self.socket_relay);
         let storage = Arc::clone(&self.storage);
         let registry = Arc::clone(&self.registry);
         Box::pin(async move {
+            remote_pub.dispose();
+            home_repub.dispose();
             socket_relay.dispose();
             relay.dispose();
             storage.flush();
@@ -136,12 +161,30 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         ctx.log.clone(),
     );
 
+    let app_version = ctx.app.package_info().version.to_string();
+    let home_republisher = HomeShellRepublisher::new(
+        Arc::clone(&deps.managed),
+        app_version.clone(),
+        ctx.log.clone(),
+    );
+    let remote_publisher = RemoteShellPublisher::new(
+        Arc::clone(&registry),
+        app_version.clone(),
+        ctx.log.clone(),
+    );
+
     let relay = ConnectionRelay::new(
         Arc::clone(&registry),
         Arc::clone(&deps.managed),
         Arc::clone(&ctx.hub),
         ctx.log.clone(),
     );
+    {
+        let hr = Arc::clone(&home_republisher);
+        relay.set_on_home_disconnected(Arc::new(move |origin| {
+            hr.on_home_relay_disconnected(&origin);
+        }));
+    }
 
     let socket_relay = ConnectionSocketRelay::new(
         Arc::clone(&registry),
@@ -149,6 +192,19 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         Arc::clone(&ctx.bridge),
         ctx.log.clone(),
     );
+    {
+        let hr_disc = Arc::clone(&home_republisher);
+        let hr_open = Arc::clone(&home_republisher);
+        socket_relay.set_home_events_hooks(
+            Arc::new(move |origin| hr_disc.on_home_relay_disconnected(&origin)),
+            Arc::new(move |origin| {
+                let hr = Arc::clone(&hr_open);
+                tauri::async_runtime::spawn(async move {
+                    hr.on_home_event_stream_opened(origin).await;
+                });
+            }),
+        );
+    }
 
     let join_executor = ConnectionJoinExecutor::new(
         Arc::clone(&registry),
@@ -159,6 +215,21 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         Arc::clone(&ctx.bridge),
         ctx.log.clone(),
     );
+    {
+        let rp_join = Arc::clone(&remote_publisher);
+        let rp_forget = Arc::clone(&remote_publisher);
+        join_executor.set_hooks(
+            Arc::new(move |id, reason| {
+                let rp = Arc::clone(&rp_join);
+                Box::pin(async move {
+                    let _ = rp.on_joined(id, reason).await;
+                })
+            }),
+            Arc::new(move |conn, cookie| {
+                rp_forget.clear_on_forget(&conn, cookie);
+            }),
+        );
+    }
 
     let external_links = ExternalLinkCoordinator::new(
         Arc::clone(&join_executor),
@@ -179,7 +250,9 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         let bridge = Arc::clone(&ctx.bridge);
         let hub = Arc::clone(&ctx.hub);
         let reg = Arc::clone(&registry);
+        let rp = Arc::clone(&remote_publisher);
         registry.on_change(move || {
+            rp.prune_ineligible();
             bridge.emit("connections.changed", reg.changed_event_json(), To::Audience);
             hub.announce(Fact::ConnectionsChanged);
         });
@@ -364,6 +437,9 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         relay: Arc::clone(&relay),
         socket_relay: Arc::clone(&socket_relay),
         external_links: Arc::clone(&external_links),
+        home_republisher: Arc::clone(&home_republisher),
+        remote_publisher: Arc::clone(&remote_publisher),
+        app_version,
     });
 
     // Follow Hub facts (HomeOrigin, ManagedSynced, LocaleChanged, Wake, ConnectionTornDown, DocumentGone, Quitting).
@@ -376,13 +452,24 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         let storage_f = Arc::clone(&storage);
         let bridge_f = Arc::clone(&ctx.bridge);
         let ext_f = Arc::clone(&external_links);
+        let home_repub_f = Arc::clone(&home_republisher);
+        let remote_pub_f = Arc::clone(&remote_publisher);
         tauri::async_runtime::spawn(async move {
             loop {
                 match rx.recv().await {
                     Ok(Fact::HomeOrigin(Some(origin))) => {
                         ports::Connections::home_ready(&*conn, origin, "hub");
                     }
+                    Ok(Fact::HomeOrigin(None)) => {
+                        home_repub_f.observe_managed_home(None).await;
+                    }
                     Ok(Fact::ManagedSynced(list)) => {
+                        let home_conn = home_from_managed_list(&list);
+                        if let Some(ref hc) = home_conn {
+                            let _ = reg.register_home(&hc.origin, None);
+                            remote_pub_f.on_home_origin_changed(&hc.origin);
+                        }
+                        home_repub_f.observe_managed_home(home_conn).await;
                         let non_home: Vec<RegisterManagedTarget> = list
                             .iter()
                             .filter(|m| m.key != HOME_CONNECTION_ID && m.key != "home")
@@ -407,6 +494,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                         );
                     }
                     Ok(Fact::ConnectionTornDown(id)) => {
+                        remote_pub_f.stop_connection(&id);
                         relay_f.cancel_connection(&id, None);
                         sock_f.close_for_connection(&id);
                     }
@@ -418,6 +506,8 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                         sock_f.close_for_label(&label);
                     }
                     Ok(Fact::Quitting) => {
+                        remote_pub_f.dispose();
+                        home_repub_f.dispose();
                         sock_f.dispose();
                         relay_f.dispose();
                         storage_f.flush();
