@@ -9,6 +9,7 @@ import com.dotobokuri.fleet.nativeapp.conversation.MessageMenu
 import com.dotobokuri.fleet.nativeapp.mongle.ListAvatar
 import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
 import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import com.dotobokuri.fleet.nativeapp.ui.quietLink
@@ -1024,10 +1025,9 @@ private fun TaskForceDetailsSheetContent(
 ) {
   Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
     .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(room.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+    FleetSheetBar(room.name, trailing = {
       IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = strings.dismiss) }
-    }
+    })
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(strings.topic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Text(room.topic.ifBlank { strings.noTopic }, style = MaterialTheme.typography.bodyLarge)
