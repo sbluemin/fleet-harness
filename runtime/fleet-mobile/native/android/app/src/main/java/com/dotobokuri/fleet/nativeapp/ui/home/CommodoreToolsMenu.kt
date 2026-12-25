@@ -712,7 +712,7 @@ private fun CommodoreDetailHost(
               quickBusy = true
               scope.launch {
                 try {
-                  val payload = JSONObject().put("commodoreId", commodore.id).toString().toByteArray(Charsets.UTF_8)
+                  val payload = JSONObject().put("commodoreId", commodore.id).put("confirm", true).toString().toByteArray(Charsets.UTF_8)
                   val res = session.post(ConsoleRoute.COMMODORE_CLEAR, payload)
                   if (res.status in 200..299) {
                     session.reportRosterEvent(HomeRosterEvent.CLEARED, commodore.id)
