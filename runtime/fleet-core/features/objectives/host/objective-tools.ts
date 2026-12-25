@@ -452,7 +452,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       }),
     commanderTool("complete_mission", `Complete by missionId or latest n. Repeating appends a record. Batch files (sharedDir paths to seal and attach), marks, and handOff: true (hands off in one write when all missions and criteria are met). Limit ${RESULT_LIMITS.count} results, ${RESULT_LIMITS.evidenceCount} files, ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB per objective.`,
       z.object({ ...missionRef,
-        summary: z.array(z.string().max(2000)).min(1).max(20).describe(`1–${MAX_RECORD_LINES} lines, ≤${MAX_RECORD_LINE} characters each.`),
+        summary: z.array(z.string().max(2000)).min(1).max(MAX_RECORD_LINES).describe(`1–${MAX_RECORD_LINES} lines, ≤${MAX_RECORD_LINE} characters each.`),
         results: missionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
         files: z.array(completionFileSchema).max(RESULT_LIMITS.evidenceCount).optional(),
         marks: z.array(z.object({ n: z.number().int().positive(), evidence: z.string().trim().min(1).max(MAX_RECORD_LINE) }).strict()).max(MAX_CRITERIA).optional(),
@@ -669,7 +669,7 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
 
   // agy 호환: swarm_report 스키마에는 \uXXXX 정규식을 두지 않고 핸들러에서 제어 문자·줄 수를 검사한다.
   const swarmReportSchema = z.object({
-    summary: z.array(z.string().max(2000)).min(1).max(20).describe(`1–${MAX_RECORD_LINES} lines, ≤${MAX_RECORD_LINE} characters each.`),
+    summary: z.array(z.string().max(2000)).min(1).max(MAX_RECORD_LINES).describe(`1–${MAX_RECORD_LINES} lines, ≤${MAX_RECORD_LINE} characters each.`),
     files: z.array(z.string().min(1).max(1024)).max(MAX_SWARM_REPORT_FILES).optional().describe("Relative paths under shared_dir pointing to existing output files."),
     recommendation: z.enum(SWARM_REPORT_RECOMMENDATIONS).optional(),
   }).strict();
