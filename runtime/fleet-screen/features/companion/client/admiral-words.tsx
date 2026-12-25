@@ -49,7 +49,7 @@ export function computeFinishedLift(
 }
 
 /** 제독 곁에 뜨는 말. 보낸 말, 온 답, 보지 못한 채 지나간 답의 표시를 한 자리에서 이어 보인다. */
-export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, onPress, onSeen, onPassed, onBounds }: {
+export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, held, onShown, onPress, onSeen, onPassed, onBounds }: {
   readonly words: AdmiralTalkWords;
   readonly said: string;
   readonly reply: string;
@@ -58,6 +58,9 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, on
   readonly t: Translate<CompanionMessageKey>;
   /** 퀵 입력이 접히며 나왔으면 그 자리. */
   readonly from: CompanionBounds | null;
+  /** 퀵 입력의 카드가 다른 창에 아직 남아 있다. 그 자리에 그려 두고 `onShown`으로 알린 뒤, 풀리면 줄어든다. */
+  readonly held: boolean;
+  readonly onShown: () => void;
   readonly onPress: () => void;
   readonly onSeen: () => void;
   readonly onPassed: () => void;
@@ -95,19 +98,25 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, on
   const { x, y, width, height } = bounds;
   const [arriving, setArriving] = useState(from);
   useEffect(() => {
-    if (!arriving) return undefined;
+    if (!arriving || held) return undefined;
     // 접힌 자리를 한 번 그린 뒤에야 줄어드는 움직임이 이어진다.
     const frame = requestAnimationFrame(() => setArriving(null));
     return () => cancelAnimationFrame(frame);
-  }, [arriving]);
+  }, [arriving, held]);
+  useEffect(() => {
+    if (!held) return undefined;
+    // 두 번째 그리기에 왔으면 앞의 것은 화면에 올랐다.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(onShown); });
+    return () => cancelAnimationFrame(frame);
+  }, [held, onShown]);
   const drawn = arriving ?? bounds;
   // 카드 크기에서 줄어드는 동안에는 누르는 것이 아니다. 멈춘 커서 아래를 지나가며 뒤 앱의 클릭을 가로채지 않는다.
   const [settled, setSettled] = useState(from === null);
   useEffect(() => {
-    if (settled) return undefined;
+    if (settled || held) return undefined;
     const timer = window.setTimeout(() => setSettled(true), ARRIVE_MS);
     return () => window.clearTimeout(timer);
-  }, [settled]);
+  }, [held, settled]);
   useLayoutEffect(() => { onBounds({ x, y, width, height }); }, [height, onBounds, width, x, y]);
   useLayoutEffect(() => () => onBounds(null), [onBounds]);
 

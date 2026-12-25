@@ -81,6 +81,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
   readonly ways?: AdmiralWaysPlacement;
+  readonly folding?: true;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -257,6 +258,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     card: normalizeCard(rec.card),
+    ...(rec.folding === true ? { folding: true as const } : {}),
     ...(ways ? { ways } : {}),
   };
 }
@@ -993,6 +995,8 @@ export function mountDesktopCompanionChat(
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {
     const next = normalizeTargetPayload(rawPayload);
+    // 제독 곁의 말이 이 자리에 그려질 때까지 카드를 그대로 둔다.
+    if (next.folding) return;
     if (next.talk.form !== "away" && next.connectionId !== null && !slotsHandle.isAllowedConnectionId(next.connectionId)) return;
     handle.setTarget(toTarget(next));
   });

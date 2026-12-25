@@ -1305,6 +1305,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPreferences",
       "setSnoozed",
       "talk",
+      "wordsShown",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
     expect("openExternal" in overlayApi.companion!).toBe(false);

@@ -92,6 +92,7 @@ export interface CompanionDisplayChangedPayload {
 export interface CompanionChatTargetChangedPayload {
   readonly talk: AdmiralTalk;
   readonly quickBounds?: CompanionBounds | undefined;
+  readonly folding?: true | undefined;
 }
 
 export type CompanionPointerChangedPayload =
@@ -104,6 +105,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
     readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" | "flow" }) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
+    readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
     readonly savePosition?: ((args: CompanionSavedPosition) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
@@ -353,6 +355,9 @@ export function mountCompanionOverlayDocument(
         onOpenFlow: openMainWindow && ((connectionId) => {
           void openMainWindow({ connectionId, surface: "flow" }).catch(() => {});
         }),
+        onWordsShown() {
+          void bridge.companion.wordsShown?.().catch(() => {});
+        },
         isPointerPressed: bridge.companion.pointerPressed && (async () => (await bridge.companion.pointerPressed!()).pressed),
         onPositionChange(position) {
           void bridge.companion.savePosition?.(position).catch(() => {});
@@ -424,7 +429,7 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionChatTargetChanged((payload) => {
         talk = readAdmiralTalk(payload.talk);
         quickBounds = payload.quickBounds ?? null;
-        mount.update({ talk: shownTalk(), quickBounds });
+        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true });
       }),
     );
   }

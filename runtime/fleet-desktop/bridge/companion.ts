@@ -153,6 +153,8 @@ export interface CompanionChatTarget {
   readonly quickBounds?: CompanionBounds;
   /** 키보드로 펴는 두 갈래가 설 자리. 창 왼쪽 위에서 잰다. */
   readonly ways?: AdmiralWaysPlacement;
+  /** 접었지만 제독 곁의 말이 아직 그려지지 않았다. 카드는 남고 말은 카드 크기로 기다린다. */
+  readonly folding?: true;
 }
 
 /** 퀵 입력의 높이와, 카드 밖으로 편 것이 네 쪽으로 넘친 만큼. */
@@ -628,6 +630,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
   /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
   pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({
     name: "companion.pointerPressed",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
+  }),
+  /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. 이제 카드를 거둔다. */
+  wordsShown: defineCompanionAction<"companion.wordsShown", Record<string, never>, { readonly ok: true }>({
+    name: "companion.wordsShown",
     budget: { capacity: 30, refillPerSecond: 10 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],

@@ -464,7 +464,7 @@ async function boot(): Promise<void> {
     isPointerPressed?(): boolean;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 준다. */
-  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean };
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; showAtOnce?(handle: Buffer): void };
   let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
@@ -2230,6 +2230,8 @@ async function boot(): Promise<void> {
             logger.info(`companion chat permission ${phase} denied permission=${permission}`);
           },
         });
+        // 펴지는 움직임은 안쪽 화면이 그린다. Windows가 창을 서서히 띄우면 그 위에 겹쳐 카드가 비친다.
+        windowsOverlayInput?.showAtOnce?.(win.getNativeWindowHandle());
         const wc = win.webContents;
         wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
           if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);

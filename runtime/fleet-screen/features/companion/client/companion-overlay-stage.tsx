@@ -269,6 +269,8 @@ export interface CompanionOverlayMountState {
   readonly talk: AdmiralTalk;
   /** 퀵 입력이 차지한 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds | null | undefined;
+  /** 접힌 퀵 입력의 카드가 다른 창에 아직 남아 있다. 말은 그 자리에서 기다린다. */
+  readonly folding?: boolean | undefined;
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
@@ -313,6 +315,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     locale,
     talk,
     quickBounds = null,
+    folding = false,
     behaviorPreferences,
     batteryStillActive = false,
     chatShortcut = null,
@@ -383,6 +386,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const tellRef = useRef(tell);
   tellRef.current = tell;
   const [wordsPassed] = useState(() => () => tellRef.current({ type: "passed" }));
+  const [wordsShown] = useState(() => () => latestPropsRef.current.callbacks?.onWordsShown?.());
   const [wordsSeen] = useState(() => () => tellRef.current({ type: "seen" }));
 
   const [waysOpen, setWaysOpen] = useState(false);
@@ -409,15 +413,18 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   finishedRef.current = finished;
   const speaks = finished.current !== null;
   const markerHovered = marker?.isHovered === true;
+  const [overWords, setOverWords] = useState(false);
+  // 커서 밑에서 사라진 말은 떠났다고 알리지 않는다.
+  if (overWords && !showsWords) setOverWords(false);
   useEffect(() => {
-    // 끝난 일을 말하는 동안에는 목록이 그 글을 덮지 않는다.
-    if (markerHovered && !speaks) {
+    // 끝난 일을 말하거나 답을 읽는 동안에는 목록이 그 글을 덮지 않는다.
+    if (markerHovered && !speaks && !overWords) {
       setListOpen(true);
       return undefined;
     }
     const timer = window.setTimeout(() => setListOpen(false), NOTICE_LIST_CLOSE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [markerHovered, speaks]);
+  }, [markerHovered, overWords, speaks]);
   const hasMarker = marker !== null;
   // 커서 밑에서 사라진 배지나 목록은 떠났다고 알리지 않는다. 그대로 두면 커서가 움직이지 않는 동안에도 뒤 창의 클릭을 막는다.
   useLayoutEffect(() => {
@@ -1141,7 +1148,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         </div>
       )}
       {showsWords && anchor && talk.words && (
-        <div {...noticeHover}>
+        <div
+          onPointerEnter={() => { setOverWords(true); noticeHover.onPointerEnter(); }}
+          onPointerLeave={() => { setOverWords(false); noticeHover.onPointerLeave(); }}
+        >
           <AdmiralWords
             words={talk.words}
             said={speech.said}
@@ -1154,6 +1164,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             onPassed={wordsPassed}
             onBounds={setWordsBounds}
             from={cameFrom.current}
+            held={folding}
+            onShown={wordsShown}
           />
         </div>
       )}

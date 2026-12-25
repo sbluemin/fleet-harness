@@ -612,6 +612,17 @@ function CompanionChatApp({
     return () => window.removeEventListener("focus", onWindowFocus);
   }, []);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    // 카드 둘레의 그림자는 이 창에 있지만 사람에게는 바깥이다.
+    const onPointerDown = (event: PointerEvent): void => {
+      const { target } = event;
+      if (target instanceof Element && target !== shellRef.current && target.contains(shellRef.current)) uiStore.send({ type: "outside" });
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open, uiStore]);
+
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     const target = event.target;

@@ -757,6 +757,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setSnoozed",
       "companion.summonChat",
       "companion.talk",
+      "companion.wordsShown",
       "connections.add",
       "connections.cancelRelay",
       "connections.forget",
@@ -1571,6 +1572,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     exercisedActions.add("companion.pointerPressed");
     const pointerPressedResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.pointerPressed", {});
     documentBoundSamples.push({ label: "action:companion.pointerPressed", value: pointerPressedResult });
+    exercisedActions.add("companion.wordsShown");
+    const wordsShownResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.wordsShown", {});
+    documentBoundSamples.push({ label: "action:companion.wordsShown", value: wordsShownResult });
     exercisedActions.add("companion.talk");
     const talkResult = await ipc.invokeCall(
       companionOverlayDoc.contents,

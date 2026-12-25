@@ -284,6 +284,7 @@ type NonMainActionName =
   | "companion.setQuickSize"
   | "companion.pickImages"
   | "companion.pointerPressed"
+  | "companion.wordsShown"
   | "companion.resizeChat"
   | "companion.savePosition"
   | "companion.chatReady"

@@ -89,8 +89,10 @@ const CHAT_IDLE_MS = 20_000;
 const CONSOLE_HANDOFF_MS = 2_000;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
-/** 보낸 말이 제독 곁에 그려질 때까지 채팅 창을 남겨 두는 시간. */
-const WORDS_HANDOFF_MS = 120;
+/** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
+const WORDS_HANDOFF_MS = 200;
+/** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
+const ENTER_PREPARE_MS = 600;
 /** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
 const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
@@ -254,6 +256,8 @@ export interface CompanionController {
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
+  /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. */
+  wordsShown(): { readonly ok: true };
   /** 새로 만든 채팅 창이 글을 받을 준비가 됐다. */
   chatReady(): { readonly ok: true };
   savePosition(position: CompanionSavedPosition): { readonly ok: true };
@@ -496,6 +500,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let conversationBounds: CompanionBounds | null = null;
   /** 퀵 입력의 카드가 제자리에 그려졌다. 그때까지 제독 곁의 말을 남겨 두어 둘 다 없는 순간을 만들지 않는다. */
   let quickShown = false;
+  /** 접은 카드가 아직 남아, 제독 곁의 말이 그 자리에 그려지기를 기다린다. */
+  let foldTimer: ReturnType<typeof setTimeout> | null = null;
   let quickShownTimer: ReturnType<typeof setTimeout> | null = null;
   let previousFrontAppPid: number | null = null;
   let chatShowGeneration = 0;
@@ -741,11 +747,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
-      if (!chatOpen) {
-        // 빈 자리는 정할 수 없어 보이지 않는 한 점만 남긴다.
-        chatWindow.setShape?.([{ x: 0, y: 0, width: 1, height: 1 }]);
-        return;
+      // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
+      if (chatPassthrough === chatOpen) {
+        chatPassthrough = !chatOpen;
+        chatWindow.setIgnoreMouseEvents(chatPassthrough);
       }
+      if (!chatOpen) return;
       const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
       const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
@@ -829,6 +836,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     talk,
     connectionId: chatConnectionId ?? serverConnectionId(),
     card: cardInRoom,
+    ...(foldTimer !== null ? { folding: true as const } : {}),
     ...(talk.form === "quick" ? { quickBounds: quickBoundsInWorkArea() } : {}),
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
   });
@@ -1104,6 +1112,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const destroyChatWindow = (): void => {
     if (chatIdleTimer !== null) clearTimeout(chatIdleTimer);
     chatIdleTimer = null;
+    stopFold();
     stopChatHits();
     unveilChat();
     chatMayHoldDraft = false;
@@ -1314,6 +1323,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const stopFold = (): void => {
+    if (foldTimer !== null) clearTimeout(foldTimer);
+    foldTimer = null;
+  };
+
+  const finishFold = (): void => {
+    if (foldTimer === null) return;
+    stopFold();
+    emitChatTargetChanged();
+    // 안쪽이 스스로 비운 뒤에 숨긴다. 그림이 남은 채 숨기면 다음에 뜰 때 비친다.
+    setTimeout(() => { if (!chatOpen && foldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
+  };
+
   /** 창을 접는다. 답을 기다리는 말처럼 접힌 뒤에도 남는 것은 `next`에 있다. */
   const closeChatInternal = (
     emit = true,
@@ -1322,6 +1344,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   ): void => {
     chatShowGeneration += 1;
     clearPendingSelection();
+    stopFold();
     const wasOpen = chatOpen;
     const wasPlanning = chatPlanning;
     // 다른 앱 뒤에 있던 창을 닫을 때는 사람이 쓰던 앱의 포커스를 건드리지 않는다.
@@ -1346,12 +1369,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           // 이미 포커스가 없을 수 있다.
         }
       }
-      if (wasOpen && next.words !== null && overlayVisible) {
-        // 제독 곁의 말이 카드가 있던 자리에서 이어 나온다. 창을 먼저 숨기면 그 사이가 빈다. 안쪽은 같은 소식을 받아 스스로 비운다.
+      if (emit && wasOpen && next.words !== null && overlayVisible) {
+        // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();
-        // Windows에서 누를 자리를 지우면 그림도 함께 잘린다. 숨길 때까지 둔다.
-        if (platform === "darwin") applyChatHits();
-        setTimeout(() => { if (!chatOpen) hideChatWindow(); }, WORDS_HANDOFF_MS);
+        applyChatHits();
+        foldTimer = setTimeout(finishFold, WORDS_HANDOFF_MS);
       } else hideChatWindow();
       if (wasPlanning) applyChatLayer();
     }
@@ -1526,6 +1548,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) createChat(bounds);
     if (!chatWindow) return;
     stopIdleChat();
+    stopFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
     if (!deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
     placeCard(bounds, !chatWindow.isVisible());
@@ -1663,7 +1686,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 규칙을 돌리고, 바뀐 만큼만 창을 맞춘다. 무엇이 열리고 닫힐지는 여기서 정하지 않는다. */
   const runTalk = (
     event: AdmiralTalkEvent,
-    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor }: { readonly connectionId?: string | null; readonly anchor?: CompanionAnchor } = {},
+    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor, holdsFocus = false }: {
+      readonly connectionId?: string | null;
+      readonly anchor?: CompanionAnchor;
+      /** 초점이 아직 채팅 창에 있다. 닫으면서 쓰던 앱으로 돌려준다. */
+      readonly holdsFocus?: boolean;
+    } = {},
   ): { readonly ok: true } => {
     if (!sessionActive || quitting || disposed) return { ok: true };
     const before = talk;
@@ -1690,7 +1718,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       if (before.form !== "away") {
-        closeChatInternal(true, admiralTalkReturnsFocus(event), next);
+        closeChatInternal(true, admiralTalkReturnsFocus(event) || holdsFocus, next);
         return { ok: true };
       }
       setTalk(next);
@@ -2082,6 +2110,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             throw error;
           }
           emitStateChanged();
+          // 콘솔을 닫고 바로 제독을 누르는 일이 많다. 쓰지 않으면 곧 거둔다.
+          setTimeout(prepareChat, ENTER_PREPARE_MS);
         } else if (!overlayVisible) {
           ensureOverlayWindow();
           emitStateChanged();
@@ -2112,7 +2142,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       clearPendingSelection();
-      return runTalk(event, { ...(connectionId !== undefined ? { connectionId } : {}), ...(anchor ? { anchor } : {}) });
+      return runTalk(event, {
+        ...(connectionId !== undefined ? { connectionId } : {}),
+        ...(anchor ? { anchor } : {}),
+        // 창이 스스로 바깥이라고 알렸다. 카드 둘레의 그림자를 눌러 초점이 옮겨 가지 않았다.
+        holdsFocus: event.type === "outside",
+      });
     },
 
     setQuickSize({ height, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
@@ -2152,6 +2187,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyChatHits();
       }
       emitChatTargetChanged();
+      return { ok: true };
+    },
+
+    wordsShown(): { readonly ok: true } {
+      finishFold();
       return { ok: true };
     },
 
