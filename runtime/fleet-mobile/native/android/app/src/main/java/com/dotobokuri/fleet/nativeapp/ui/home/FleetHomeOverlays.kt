@@ -108,7 +108,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
-import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
@@ -121,7 +120,6 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
-import com.dotobokuri.fleet.nativeapp.presence.DrawerConnectedDevicesRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary

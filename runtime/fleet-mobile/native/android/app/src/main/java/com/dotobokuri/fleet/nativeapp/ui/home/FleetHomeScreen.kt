@@ -111,7 +111,6 @@ import com.dotobokuri.fleet.nativeapp.remote.ConversationComputer
 import com.dotobokuri.fleet.nativeapp.remote.LocalPreviewVisible
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionFullScreen
-import com.dotobokuri.fleet.nativeapp.attention.AttentionPhoneSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPorts
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionPorts
@@ -955,6 +954,8 @@ internal fun FleetHomeScreen(
                   counts = moreCounts,
                   controller = moreController,
                   onOpenDrawer = handleOpenDrawer,
+                  isRefreshing = model.isRefreshing,
+                  onRefresh = onRefresh,
                   railWidthDp = splitListWidthDp,
                   railHeader = {
                     HomeRailTitle(moreStrings.moreTitle, handleOpenDrawer)
@@ -1719,7 +1720,8 @@ private fun SinglePaneHomeLayout(
               counts = moreCounts,
               controller = moreController,
               onOpenDrawer = onOpenDrawer,
-              topBarCenter = { FleetTitle(moreStrings.moreTitle) },
+              isRefreshing = model.isRefreshing,
+              onRefresh = onRefresh,
               strings = moreStrings,
               reducedMotion = moreLightMotion,
               onOpenLocalSearch = onOpenSearch,

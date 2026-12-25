@@ -65,7 +65,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Button
@@ -103,9 +102,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 
-internal const val PHONE_SUMMARY_SECONDARY_LIMIT = 3
-internal const val PHONE_SUMMARY_SEE_ALL_THRESHOLD = 5
-internal const val SPLIT_SUMMARY_LIMIT = 5
 private const val MAX_QUESTION_OPTIONS = 4
 private const val MAX_QUESTION_TEXT_LENGTH = 150
 
@@ -167,40 +163,6 @@ internal data class AttentionPanelUiState(
   val browserRows: List<AttentionRow> = emptyList(),
 )
 
-// --- 1. Phone Home Summary (compact single entry card to avoid duplicating review objectives on Home) ---
-
-@Composable
-internal fun AttentionPhoneSummarySection(
-  rows: List<AttentionRow>,
-  counts: AttentionCountsSnapshot,
-  onOpenRow: (AttentionRow) -> Unit,
-  onSeeAll: () -> Unit,
-  modifier: Modifier = Modifier,
-  clock: () -> Long = { System.currentTimeMillis() },
-  strings: AttentionStrings = rememberAttentionStrings(),
-  palette: AttentionPalette = rememberAttentionPalette(),
-) {
-  if (rows.isEmpty()) return
-  val now = rememberAttentionClockMillis(active = counts.hasUrgent, clock = clock)
-  val topRow = rows.first()
-  val summary = if (topRow.detail.isBlank()) topRow.title else "${topRow.title} · ${topRow.detail}"
-  val timeText = topRow.expiresAt?.let { formatRowTime(it, now, strings) }
-  val openTarget = if (counts.total == 1) ({ onOpenRow(topRow) }) else onSeeAll
-  val actionAria = if (counts.total == 1) destinationActionAria(topRow.destination, strings) else strings.seeAll
-  FleetRow(
-    title = strings.sectionTitle,
-    onClick = openTarget,
-    modifier = modifier.semantics {
-      contentDescription = "${strings.sectionTitle} ${counts.total}. $summary. ${timeText?.let { "$it. " }.orEmpty()}$actionAria"
-    },
-    leading = { AttentionRowIcon(topRow, palette) },
-    trailing = {
-      if (topRow.expiresAt != null && timeText != null) AttentionTime(topRow.expiresAt, now, strings, palette)
-      else AttentionCountBadge(counts.total, strings = strings, palette = palette)
-    },
-  )
-}
-
 @Composable
 private fun AttentionRowIcon(row: AttentionRow, palette: AttentionPalette) {
   Box(
@@ -219,88 +181,6 @@ private fun AttentionTime(expiresAt: Long, now: Long, strings: AttentionStrings,
     formatRowTime(expiresAt, now, strings), color = if (isLow) palette.urgentFg else palette.awaitingFg,
     style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
   )
-}
-
-// --- 2. Split Home Summary (up to 5 rows) ---
-
-@Composable
-internal fun AttentionSplitSummarySection(
-  rows: List<AttentionRow>,
-  counts: AttentionCountsSnapshot,
-  onOpenRow: (AttentionRow) -> Unit,
-  onSeeAll: () -> Unit,
-  modifier: Modifier = Modifier,
-  clock: () -> Long = { System.currentTimeMillis() },
-  strings: AttentionStrings = rememberAttentionStrings(),
-  palette: AttentionPalette = rememberAttentionPalette(),
-) {
-  val hasTimed = counts.hasUrgent
-  val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
-  val visibleRows = remember(rows) { rows.take(SPLIT_SUMMARY_LIMIT) }
-
-  Column(
-    modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = strings.sectionTitle,
-          color = palette.primaryText,
-          fontSize = 16.sp,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.semantics { heading() },
-        )
-        AttentionCountBadge(
-          count = counts.total,
-          urgent = hasTimed,
-          strings = strings,
-          palette = palette,
-        )
-      }
-
-      if (counts.total > SPLIT_SUMMARY_LIMIT) {
-        TextButton(
-          onClick = onSeeAll,
-          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-          modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-          Text(
-            text = strings.seeAll,
-            color = palette.primaryText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-          )
-          Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = palette.mutedText,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
-    }
-
-    if (visibleRows.isEmpty()) {
-      Text(
-        strings.emptyList, Modifier.padding(horizontal = FleetSpace.Page, vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall, color = palette.mutedText,
-      )
-    } else {
-      visibleRows.forEach { row ->
-        AttentionListRowItem(row, now, onClick = { onOpenRow(row) }, strings = strings, palette = palette)
-      }
-    }
-  }
 }
 
 // --- 3. Full Attention List Screen (Phone pushed or Split embedded right pane) ---

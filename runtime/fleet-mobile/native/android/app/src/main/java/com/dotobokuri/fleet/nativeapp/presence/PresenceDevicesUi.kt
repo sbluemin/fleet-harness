@@ -9,27 +9,20 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneIphone
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -39,12 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
-import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
 import java.util.Locale
 
 @Immutable
@@ -107,62 +97,6 @@ internal fun presenceDeviceIcon(kind: PresenceDeviceKind): ImageVector = when (k
   PresenceDeviceKind.BROWSER -> Icons.Outlined.Language
   PresenceDeviceKind.IOS -> Icons.Outlined.PhoneIphone
   PresenceDeviceKind.ANDROID -> Icons.Outlined.PhoneAndroid
-}
-
-@Composable
-internal fun DrawerConnectedDevicesRow(
-  deviceCount: Int,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val palette = rememberHomePalette()
-  val appLocale = rememberAppLocale()
-  val strings = remember(appLocale) { PresenceStrings.forLocale(appLocale) }
-  val countLabel = strings.drawerCountLine(deviceCount)
-  val a11yLabel = strings.drawerAccessibilityLabel(deviceCount)
-
-  Surface(
-    onClick = onClick,
-    modifier = modifier
-      .fillMaxWidth()
-      .heightIn(min = 44.dp)
-      .semantics(mergeDescendants = true) {
-        contentDescription = a11yLabel
-      },
-    shape = RoundedCornerShape(12.dp),
-    color = palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.Devices,
-        contentDescription = null,
-        tint = palette.secondaryText,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(modifier = Modifier.width(10.dp))
-      Text(
-        text = countLabel,
-        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-        color = palette.primaryText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      Spacer(modifier = Modifier.width(8.dp))
-      Icon(
-        imageVector = Icons.Rounded.ChevronRight,
-        contentDescription = null,
-        tint = palette.mutedText,
-        modifier = Modifier.size(18.dp),
-      )
-    }
-  }
 }
 
 /** Who is on this Console. The Console name stays with the row that opened the sheet. */

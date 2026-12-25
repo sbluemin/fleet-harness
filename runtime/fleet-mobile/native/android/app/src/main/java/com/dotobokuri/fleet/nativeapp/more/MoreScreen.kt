@@ -105,8 +105,6 @@ fun MorePhoneScreen(
   controller: MoreNavigationController,
   onOpenDrawer: () -> Unit,
   modifier: Modifier = Modifier,
-  /** Not shown. Home still passes it; the console name lives in Home and Settings now. */
-  @Suppress("UNUSED_PARAMETER") topBarCenter: (@Composable () -> Unit)? = null,
   strings: MoreStrings = MoreStrings.forLocale(),
   reducedMotion: Boolean? = null,
   onOpenLocalSearch: (() -> Unit)? = null,
