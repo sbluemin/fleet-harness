@@ -270,8 +270,8 @@ html[data-window-drag="true"] .console-shell.is-objective-records-view .console-
 
 /* 고른 탭은 지휘실과 같은 흰 유리 칩이다. 흰 칩에서는 흰 초점 채움이 보이지 않아 키보드 초점만 잉크로 채운다. */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-composer-with-modes:not(.is-admiral-mode-full, .is-admiral-mode-plan) .admiral-composer-mode-btn[aria-checked="true"] {
-  background: var(--world-glass-chip-active-bg);
-  box-shadow: inset 0 0 0 1px var(--world-glass-chip-active-border), var(--world-glass-chip-active-shadow);
+  background: var(--world-glass-chip-active-bg, var(--wash-selected));
+  box-shadow: inset 0 0 0 1px var(--world-glass-chip-active-border, var(--hairline-strong)), var(--world-glass-chip-active-shadow, inset 0 1px 0 var(--surface-rim));
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-composer-with-modes:not(.is-admiral-mode-full, .is-admiral-mode-plan) .admiral-composer-mode-btn[aria-checked="true"]:focus-visible {
