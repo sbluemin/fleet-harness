@@ -3,6 +3,7 @@
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
+import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 
@@ -24,7 +25,7 @@ export function disposeScene(ctx: SceneContext): void {
     pondRippleGeo, pondShellGeo, pondWaterGeo, pondWaterMat,
   } = ctx.pond;
   const {
-    flowerChunks, flowerHeadGeo, flowerMat, grassBladeGeo, grassChunks, grassMat, horizonCanopyGeo,
+    flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonCanopyGeo,
     horizonCanopyInst, horizonConiferGeo, horizonConiferInst, horizonTrunkGeo, horizonTrunkInst,
   } = ctx.vegetation;
   const {
@@ -218,14 +219,10 @@ export function disposeScene(ctx: SceneContext): void {
   roadDepthPrepassMat.dispose();
   roadRibbonMat.dispose();
   matWaterTile.dispose();
-  for (let ci = 0; ci < grassChunks.length; ci += 1) {
-    grassChunks[ci]!.dispose();
-  }
+  disposeFoliageLayer(grassTiles);
   grassBladeGeo.dispose();
   grassMat.dispose();
-  for (let ci = 0; ci < flowerChunks.length; ci += 1) {
-    flowerChunks[ci]!.dispose();
-  }
+  disposeFoliageLayer(flowerTiles);
   flowerHeadGeo.dispose();
   flowerMat.dispose();
   lodInstancedMeshes.length = 0;

@@ -202,7 +202,7 @@ export function isClearPropSpot(ctx: SceneContext, pass: WorldRebuildPass, px: n
   return true;
 }
 
-export function isInsideAnyVillage(pass: WorldRebuildPass, px: number, pz: number, extraPad: number): boolean {
+export function isInsideAnyVillage(pass: Pick<WorldRebuildPass, "villages">, px: number, pz: number, extraPad: number): boolean {
   const { villages } = pass;
   for (let vi = 0; vi < villages.length; vi += 1) {
     const v = villages[vi]!;
@@ -214,11 +214,13 @@ export function isInsideAnyVillage(pass: WorldRebuildPass, px: number, pz: numbe
   return false;
 }
 
-export function hitsAnyCollider(ctx: SceneContext, px: number, pz: number, extraPad: number): boolean {
+export function hitsStaticCollider(ctx: SceneContext, px: number, pz: number, extraPad: number): boolean {
   const { colliderGrid, gridQueryScratch } = ctx.spatial;
   const qPad = extraPad + ctx.spatial.maxColliderRadius;
   const n = colliderGrid.queryBox(px - qPad, pz - qPad, px + qPad, pz + qPad, gridQueryScratch);
   for (let k = 0; k < n; k += 1) {
+    // 캠프·기념비 충돌체는 정적 충돌체 뒤에 붙는다. 사라진 뒤 풀이 빈 채로 남지 않도록 건너뛴다.
+    if (gridQueryScratch[k]! >= ctx.spatial.staticColliders.length) continue;
     const c = ctx.spatial.colliders[gridQueryScratch[k]!]!;
     const r = c.r + extraPad;
     const dx = px - c.x;

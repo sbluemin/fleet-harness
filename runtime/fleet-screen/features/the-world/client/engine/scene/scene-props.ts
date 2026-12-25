@@ -46,13 +46,13 @@ export function addContactShadow(
     shadowTilt.setFromUnitVectors(WORLD_UP, shadowNormal).multiply(shadowYaw.setFromAxisAngle(WORLD_UP, rotY));
     shadowEuler.setFromQuaternion(shadowTilt);
   }
-  b.addPlane(
+  b.withRange("detail", () => b.addPlane(
     contactShadowMat,
     [x, gy + 0.038, z],
     [radiusX * 2, 1, radiusZ * 2],
     tilted ? [shadowEuler.x, shadowEuler.y, shadowEuler.z] : rotY !== 0 ? [0, rotY, 0] : undefined,
     { renderOrder: 1 },
-  );
+  ));
 }
 
 // 건물 박공은 벽 폭에서 경사를 정하고 그 선을 처마 끝까지 연장한다. 시설 차양과 같은 6개 인스턴스만 사용한다.
