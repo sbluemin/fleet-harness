@@ -74,7 +74,6 @@ export function drawLighthouseDetail(kit: PaintKit): void {
         kit.cylinder(0xffe3a0, [0, 0, 0.06], 0.34, 0.34, 0.3, 12, [Math.PI / 2, 0, 0], GLOW);
       });
     }
-    kit.box(IRON, [-2.2, 3.4, -2.3], [0.1, 0.1, 0.1]);
   });
 }
 

@@ -237,6 +237,7 @@ const CLIFF = 0xc9a27c;
 const PAVING_JOINT = 0xa88f72;
 
 export const harborGround: RegionGround = {
+  meshStep: 2,
   height: groundHeight,
   deckHeight,
   waterLevel: () => WORLD_WATER_Y,
