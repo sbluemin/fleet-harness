@@ -167,6 +167,11 @@ import {
   WORLD_TERRAIN_SIZE,
   worldGlslFloat,
 } from "./world-scale.js";
+import { WORLD_REGIONS } from "./regions/index.js";
+import type { ActiveRegion } from "./regions/region-field.js";
+import { createRegionField } from "./regions/region-field.js";
+import type { RegionStageContext } from "./regions/region-contract.js";
+import { createRegionStages } from "./regions/region-stages.js";
 
 /**
  * 넓게 펼쳐진 초원 마을(Meadow Village) + 심시티 스타일 사령관별 마을(Village) & Theater 구역(District) 3D 씬.
@@ -620,6 +625,8 @@ export function createMeadowScene(
   const dynamicTrophyGroup = new Group();
   dynamicTrophyGroup.name = "meadow-dynamic-trophies";
   root.add(dynamicTrophyGroup);
+
+  const regionField = createRegionField(WORLD_REGIONS, WORLD_PLAY_RADIUS);
 
   const textures = createMeadowTexturePack();
   const sightFadeUniforms = createSightFadeUniforms();
@@ -4403,6 +4410,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
+    h = regionField.height(x, z, h);
+
     // 4개 목교 양안 교대 진입부 완만 평탄화 (양끝이 BRIDGE_BANK_Y=0.44m 지반과 턱·침수 없이 자연 접합)
     for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
       const bc = BRIDGE_CACHE[bi]!;
@@ -4846,16 +4855,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   root.add(horizonTrunkInst, horizonCanopyInst);
 
   function getGroundHeight(x: number, z: number): number {
-    const bridgeY = getBridgeDeckHeight(x, z);
+    const bridgeY = getBridgeDeckHeight(x, z) ?? regionField.deckHeight(x, z);
     const terrainY = getTerrainBaseHeight(x, z);
     return bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY;
   }
 
+  function isOnDeck(x: number, z: number): boolean {
+    return getBridgeDeckHeight(x, z) !== null || regionField.deckHeight(x, z) !== null;
+  }
+
   function isWaterBlocked(x: number, z: number): boolean {
+    if (regionField.isBlocked(x, z, getTerrainBaseHeight)) return true;
     if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5) return false;
     const bp = brookProfileInto(x, brookScratchWater);
     if (Math.abs(z - bp.centerZ) >= bp.halfWidth * 1.48 + 0.35) return false;
-    if (getBridgeDeckHeight(x, z) !== null) return false;
+    if (isOnDeck(x, z)) return false;
     return getTerrainBaseHeight(x, z) < -0.02;
   }
 
@@ -9820,7 +9834,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     rebuildColliderSpatialIndex();
     rebuildOccluderSpatialIndex();
-    navGrid.applyDynamicColliders(dynamicColliders, (x, z) => getBridgeDeckHeight(x, z) !== null);
+    navGrid.applyDynamicColliders(dynamicColliders, isOnDeck);
 
     const tmpInstColor = new Color();
     bannerInstanced.count = animatedBanners.length;
@@ -10221,6 +10235,79 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   /** 지형 정점 좌표/컬러 갱신, InstancedMesh 구조물/마을/구역 배칭, 풀잎·들꽃 인스탄싱 */
+  const regionTintScratch = new Color();
+
+  /** 켜진 지역의 충돌체·차폐·등불·길을 월드 좌표로 옮겨 정적 목록에 더한다. */
+  function addRegionStatics(): void {
+    for (const { definition, placement } of regionField.active) {
+      for (const c of definition.colliders ?? []) colliders.push({ x: placement.x + c.x, z: placement.z + c.z, r: c.r });
+      for (const o of definition.occluders ?? []) {
+        const x = placement.x + o.x;
+        const z = placement.z + o.z;
+        cameraOccluders.push({ ...o, x, z, baseY: getTerrainBaseHeight(x, z) });
+      }
+      for (const lamp of definition.lamps ?? []) {
+        const x = placement.x + lamp.x;
+        const z = placement.z + lamp.z;
+        streetlampAnchors.push(new Vector3(x, getGroundHeight(x, z) + 0.18, z));
+      }
+      for (const path of definition.paths ?? []) {
+        for (let i = 1; i < path.points.length; i += 1) {
+          const a = path.points[i - 1]!;
+          const b = path.points[i]!;
+          roadSegments.push({
+            ax: placement.x + a.x,
+            az: placement.z + a.z,
+            bx: placement.x + b.x,
+            bz: placement.z + b.z,
+            width: path.width,
+            curveAmp: 0,
+            curvePhase: 0,
+          });
+        }
+      }
+    }
+  }
+
+  function regionStageContext({ placement }: ActiveRegion): RegionStageContext {
+    return {
+      placement,
+      materials: {
+        stone: matStone,
+        stoneDark: matStoneDark,
+        marble: matMarble,
+        plaster: matPlaster,
+        timber: matTimber,
+        wood: matWood,
+        woodLight: matWoodLight,
+        bark: matBark,
+        treeBark: matTreeBark,
+        crown: matCrown,
+        iron: matIron,
+        brass: matBrass,
+        canvas: matCanvas,
+        roof: matRoofBase,
+        foliage: matFoliageBase,
+        accent: matAccentBase,
+        window: matWindow,
+        lanternGlass: matLanternGlass,
+        snowCap: matSnowCap,
+        water: matWaterTile,
+      },
+      uniforms: {
+        uTime: windTimeUniform,
+        uNight: meadowNightUniform,
+        uSnow: meadowSnowUniform,
+        uSunset: meadowSunsetUniform,
+        uAtmoColor: meadowAtmoColorUniform,
+      },
+      assets: assetRegistry,
+      groundHeight: (lx, lz) => getTerrainBaseHeight(placement.x + lx, placement.z + lz),
+      isReducedMotion: () => options?.isReducedMotion?.() ?? false,
+    };
+  }
+  const regionStages = createRegionStages(root, regionField.active, regionStageContext, options?.compileObject);
+
   function rebuildWorld(zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[]): void {
     disposeDynamicSignResources();
     while (dynamicWorldGroup.children.length > 0) {
@@ -10293,6 +10380,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const eastOuterSouth = fromBridgeLocal(rightmostBridge, 0, rightmostBridge.halfSpan + 0.45);
     const westOuterNorth = fromBridgeLocal(leftmostBridge, 0, -leftmostBridge.halfSpan - 0.4);
     const westOuterSouth = fromBridgeLocal(leftmostBridge, 0, leftmostBridge.halfSpan + 0.45);
+
+    addRegionStatics();
 
     // 중앙 광장 → 중앙 목교 2기 진입로 + 전체 목교 직선 교량 구간
     roadSegments.push({ ax: 1.6, az: 2.0, bx: eastNorth.x, bz: eastNorth.z, width: 1.45, curveAmp: 1.35, curvePhase: 0.45 });
@@ -10662,6 +10751,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const farMistT = smoothstep(WORLD_RIM_MIST_START_RADIUS, WORLD_RIM_MIST_END_RADIUS, rDist);
         tmpCol.lerp(cHillMist, farMistT * 0.28);
       }
+
+      regionField.tint(vx, vz, vy, tmpCol, regionTintScratch);
 
       terrainColorAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
     }
@@ -11935,6 +12026,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
     grassMaskedChunks.clear();
     let gCount = 0;
+    const isThinnedByRegion = (px: number, pz: number): boolean => {
+      const density = regionField.meadowDensity(px, pz);
+      return density < 1 && hash2(px, pz) >= density;
+    };
     const isInsideAnyVillage = (px: number, pz: number, extraPad: number): boolean => {
       for (let vi = 0; vi < villages.length; vi += 1) {
         const v = villages[vi]!;
@@ -11993,6 +12088,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const gzPlaza = gz + 1.6;
       if (gx * gx + gzPlaza * gzPlaza < 4.4 * 4.4) continue;
       if (isInsideAnyVillage(gx, gz, 0.90)) continue;
+      if (isThinnedByRegion(gx, gz)) continue;
       const gy = getTerrainBaseHeight(gx, gz);
       if (gy < 0.14) continue;
       const rd = minRoadDistance(gx, gz);
@@ -12081,6 +12177,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const fzPlaza = fz + 1.6;
         if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
         if (isInsideAnyVillage(fx, fz, 0.95)) continue;
+        if (isThinnedByRegion(fx, fz)) continue;
         const fy = getTerrainBaseHeight(fx, fz);
         if (fy < 0.18 || isInBrookChannel(fx, fz, 0.8)) continue;
         const rd = minRoadDistance(fx, fz);
@@ -12105,6 +12202,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const fzPlaza = fz + 1.6;
       if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
       if (isInsideAnyVillage(fx, fz, 0.95)) continue;
+      if (isThinnedByRegion(fx, fz)) continue;
       const fy = getTerrainBaseHeight(fx, fz);
       if (fy < 0.18) continue;
       const rd = minRoadDistance(fx, fz);
@@ -12638,7 +12736,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
         currentSignature = sig;
         rebuildWorld(staticZones, villages);
-        navGrid.bake(staticColliders, isWaterBlocked, (x, z) => getBridgeDeckHeight(x, z) !== null, WORLD_PLAY_RADIUS);
+        navGrid.bake(staticColliders, isWaterBlocked, isOnDeck, WORLD_PLAY_RADIUS);
 
         for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
           const ct = celebrationTargets[ci]!;
@@ -12755,10 +12853,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       notePinInst.count = next.length;
     },
     isOnBridge(x, z) {
-      return getBridgeDeckHeight(x, z) !== null;
+      return isOnDeck(x, z);
     },
     getSurfaceType(x, z) {
       if (getBridgeDeckHeight(x, z) !== null) return "wood";
+      const regionSurface = regionField.surface(x, z);
+      if (regionSurface) return regionSurface;
       if (Math.abs(x) < BROOK_SPAN_HALF_X) {
         const bp = brookProfileInto(x, brookScratchSurface);
         if (Math.abs(z - bp.centerZ) < bp.halfWidth + 0.25 && getTerrainBaseHeight(x, z) < 0.06) {
@@ -12781,6 +12881,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     getSurfaceMaterial(x, z) {
       if (getBridgeDeckHeight(x, z) !== null) return "wood";
+      const regionSurface = regionField.surface(x, z);
+      if (regionSurface) return regionSurface;
       if (Math.hypot(x, z + 1.6) <= 6.2) return "stone";
       const rd = minRoadDistance(x, z);
       if (rd.dist < rd.halfWidth + 0.35) return "stone";
@@ -12888,6 +12990,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (snowStrength < 0.004 && targetSnow === 0) snowStrength = 0;
       else if (snowStrength > 0.996 && targetSnow === 1) snowStrength = 1;
       meadowSnowUniform.value = snowStrength;
+
+      if (cameraPos) {
+        regionStages.update({
+          dt,
+          elapsed,
+          night: nightFactor,
+          snow: snowStrength,
+          rain: rainStrength,
+          sunDir,
+          quality: currentGraphicsQuality,
+          cameraX: cameraPos.x,
+          cameraZ: cameraPos.z,
+        });
+      }
 
       terrainMat.color.copy(terrainDayTint).lerp(
         terrainNightTint,
@@ -13884,6 +14000,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     dispose() {
       disposed = true;
+      regionStages.dispose();
       for (const entry of outpostEntries.values()) {
         disposeOutpostEntry(entry);
       }
