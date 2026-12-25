@@ -31,6 +31,7 @@ import {
 import { setFoliageClearZones } from "./scene-foliage-tiles.js";
 import { type AnimatedBanner, MAX_ANIM_BANNERS } from "./scene-live-status.js";
 import { isInBrookChannel } from "./scene-math.js";
+import { markPropBatchesDirty } from "./scene-prop-batches.js";
 import { addContactShadow, addFenceRun, addFramedWindow, addHouseRoof, houseTint } from "./scene-props.js";
 import type { RoadSegment } from "./scene-road-query.js";
 import { buildRoadRibbonMesh } from "./scene-roads.js";
@@ -343,6 +344,7 @@ function buildOutpostEntry(
           castShadow: false,
           receiveShadow: true,
           mountFallback: () => {},
+          onMounted: () => markPropBatchesDirty(ctx),
         });
         innerGroup.add(lampGroup);
         const clearEntry: CustomizerClearableObject = {
@@ -627,6 +629,7 @@ function buildVillageTrophyEntry(ctx: SceneContext, v: WorldVillageSpec, animate
         castShadow: true,
         receiveShadow: true,
         mountFallback: () => {},
+        onMounted: () => markPropBatchesDirty(ctx),
       });
       const ornament = createTrophyMonumentOrnament({
         completedCount: v.completedObjectiveCount,
@@ -918,6 +921,7 @@ export function rebuildMergedDynamicState(ctx: SceneContext): void {
 
   applyDynamicVegetationMasks(ctx);
   syncOutpostStaticPropHiding(ctx);
+  markPropBatchesDirty(ctx);
 }
 
 export function syncOutposts(
@@ -1034,6 +1038,7 @@ export function stepDynamicLayerAnimations(ctx: SceneContext, dt: number): void 
       entry.currentOffsetY = -0.18 * (1 - easeOut);
       if (entry.animT >= 1) {
         entry.state = "steady";
+        markPropBatchesDirty(ctx);
         entry.currentScaleXZ = 1;
         entry.currentScaleY = 1;
         entry.currentOffsetY = 0;
@@ -1066,6 +1071,7 @@ export function stepDynamicLayerAnimations(ctx: SceneContext, dt: number): void 
       const offY = -0.10 * (1 - easeOut);
       if (entry.animT >= 1) {
         entry.state = "steady";
+        markPropBatchesDirty(ctx);
         entry.group.scale.set(1, 1, 1);
         entry.group.position.set(entry.anchorX, entry.anchorY, entry.anchorZ);
       } else {

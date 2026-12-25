@@ -46,6 +46,7 @@ import {
 } from "./scene/scene-plaza.js";
 import { initPondState, setupPondLife, setupPondWater, syncPondFish } from "./scene/scene-pond.js";
 import { syncZones } from "./scene/scene-rebuild.js";
+import { initPropBatchesState, setupPropBatches } from "./scene/scene-prop-batches.js";
 import { initRegionsState, setupRegionStages } from "./scene/scene-regions.js";
 import { initRoadsState, setupRoadMaterials } from "./scene/scene-roads.js";
 import { initSignageState, setupSignage } from "./scene/scene-signage.js";
@@ -125,6 +126,7 @@ export function createMeadowScene(
   initArchitectureState(ctx);
   initPlazaState(ctx);
   initDynamicLayersState(ctx);
+  initPropBatchesState(ctx);
   initLiveState(ctx);
   initHighlightState(ctx);
   initAmbientState(ctx);
@@ -165,6 +167,7 @@ export function createMeadowScene(
   setupFlowerbeds(ctx);
   setupGladeRock(ctx);
   setupRegionStages(ctx);
+  setupPropBatches(ctx);
   mountSceneRoot(ctx);
   if (rangeSpanFor() !== undefined) ctx.range.farTreeModels = createFarTreeModels(ctx);
 

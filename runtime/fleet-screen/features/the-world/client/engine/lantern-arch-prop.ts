@@ -29,6 +29,7 @@ import {
 
 import type { WorldWeatherMode } from "../../shared/world-types.js";
 import { markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
+import { PROP_BATCH_MOVING } from "./scene/scene-prop-batches.js";
 
 export type LanternArchTheme = "meadow" | "sakura" | "autumn" | "snow" | "citadel";
 
@@ -1632,6 +1633,7 @@ export function createProceduralLanternArch(
     const m = lanternMounts[i]!;
     const pivot = new Group();
     pivot.position.set(m.x, m.y, 0);
+    pivot.userData[PROP_BATCH_MOVING] = true;
 
     const frame = new Mesh(
       m.center ? geos.lanternFrameCenterGeo : geos.lanternFrameOuterGeo,

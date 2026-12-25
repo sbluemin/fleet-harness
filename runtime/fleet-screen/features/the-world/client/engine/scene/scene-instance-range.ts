@@ -39,7 +39,7 @@ interface FarTreeLayer {
 }
 
 export interface RangeState {
-  farTreeModels: FarTreeModels;
+  farTreeModels: FarTreeModels | null;
   farTrees: FarTree[];
   farLayers: FarTreeLayer[];
   ranged: readonly RangedInstances[];
@@ -53,6 +53,7 @@ export function rangeSpanFor(): number | undefined {
 }
 
 export function initRangeState(ctx: SceneContext): void {
+  ctx.range.farTreeModels = null;
   ctx.range.farTrees = [];
   ctx.range.farLayers = [];
   ctx.range.ranged = [];
@@ -79,9 +80,10 @@ export function mountInstanceRanges(ctx: SceneContext, ranged: readonly RangedIn
     // 담긴 구획이 늘 카메라를 둘러싸므로 묶음 단위 컬링은 이득이 없다.
     mesh.frustumCulled = false;
   }
-  for (const shape of ["round", "pointed"] as const) {
+  const models = ctx.range.farTreeModels;
+  for (const shape of models ? (["round", "pointed"] as const) : []) {
     const trees = ctx.range.farTrees.filter((tree) => tree.shape === shape);
-    if (trees.length > 0) ctx.range.farLayers.push(createFarTreeLayer(ctx.range.farTreeModels, shape, trees, parent));
+    if (trees.length > 0) ctx.range.farLayers.push(createFarTreeLayer(models!, shape, trees, parent));
   }
   ctx.range.centerX = Number.NaN;
 }

@@ -3,8 +3,10 @@
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
+import { disposeFarTreeModels } from "./scene-far-trees.js";
 import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
+import { clearPropBatches } from "./scene-prop-batches.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 
 export function disposeScene(ctx: SceneContext): void {
@@ -64,6 +66,7 @@ export function disposeScene(ctx: SceneContext): void {
   const { lodInstancedMeshes } = ctx.lod;
   ctx.core.disposed = true;
   regionStages.dispose();
+  clearPropBatches(ctx);
   for (const entry of outpostEntries.values()) {
     disposeOutpostEntry(ctx, entry);
   }
@@ -218,6 +221,8 @@ export function disposeScene(ctx: SceneContext): void {
   roadRibbonMat.dispose();
   matWaterTile.dispose();
   disposeFoliageLayer(grassTiles);
+  // 이동 반경이 중심 초원보다 클 때만 만든다.
+  if (ctx.range.farTreeModels) disposeFarTreeModels(ctx.range.farTreeModels);
   grassBladeGeo.dispose();
   grassMat.dispose();
   disposeFoliageLayer(flowerTiles);
