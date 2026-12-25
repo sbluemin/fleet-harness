@@ -108,6 +108,18 @@ final class CommanderChatTests: XCTestCase {
     guard said.count == 3, case .message(let words) = said[0], case .message(let answer) = said[1],
           case .failure = said[2] else { return XCTFail("\(said)") }
     XCTAssertEqual([words.text, answer.text], ["언제 돼요?", "곧 돼요"])
+
+    // Words to everyone reach each of them as a copy without a target; a copy with one was said to someone else.
+    func answered(_ input: String) throws -> [String] {
+      try self.journal(member, [
+        #"{"kind":"dispatch","text":"다들 어때요?","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h3","copy":true\#(input)}}}"#,
+        #"{"kind":"text","text":"잘되고 있어요"}"#, #"{"kind":"turn-end","ok":true}"#,
+      ]).lines.filter { $0.isConversation(commanderId: commander) }.compactMap {
+        if case .message(let message) = $0.body, case .participant = $0.speaker { return message.text } else { return nil }
+      }
+    }
+    XCTAssertEqual(try answered(""), ["잘되고 있어요"])
+    XCTAssertEqual(try answered(#","targetObjectiveId":"\#(commander)""#), [])
   }
 
   func testAMessageGoesToTheOneRecipientChosenLast() {
