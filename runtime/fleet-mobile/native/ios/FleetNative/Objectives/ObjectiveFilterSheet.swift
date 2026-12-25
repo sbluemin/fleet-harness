@@ -45,7 +45,7 @@ struct ObjectiveActiveFiltersBar: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           Text(strings.filterScopeSummary(shown: shownCount, total: totalCount))
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
             .padding(.trailing, 2)
@@ -105,7 +105,7 @@ struct ObjectiveActiveFiltersBar: View {
       }
 
       Button(strings.filterClearAll, action: onClearAll)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
         .buttonStyle(.plain)
         .fixedSize()
@@ -128,7 +128,7 @@ struct ObjectiveActiveFiltersBar: View {
     Button(action: onRemove) {
       HStack(spacing: 4) {
         Text(label)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(tint)
           .lineLimit(1)
         Image(systemName: "xmark")
@@ -186,7 +186,7 @@ struct ObjectiveFilterSheet: View {
             Button(strings.filterClearAll) {
               onClearAll()
             }
-            .fleetFont(.subheadline, weight: .medium)
+            .fleetText(.body, weight: .medium)
             .accessibilityIdentifier("objectiveFilterSheetClearAll")
           }
         }
@@ -194,7 +194,7 @@ struct ObjectiveFilterSheet: View {
           Button(strings.filterDone) {
             dismiss()
           }
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.body, weight: .medium)
           .accessibilityIdentifier("objectiveFilterSheetDone")
         }
       }
@@ -208,7 +208,7 @@ struct ObjectiveFilterSheet: View {
   private var quickConditionsSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(strings.filterQuickSectionTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
 
       VStack(spacing: 0) {
@@ -262,11 +262,11 @@ struct ObjectiveFilterSheet: View {
       HStack(spacing: 12) {
         checkboxGlyph(isSelected: isSelected, tint: tint)
         Text(title)
-          .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+          .fleetText(.body, weight: isSelected ? .medium : .regular)
           .foregroundStyle(isSelected ? tint : FleetPalette.text)
         Spacer(minLength: 8)
         Text("\(count)")
-          .fleetFont(.subheadline, weight: .medium)
+          .fleetText(.body, weight: .medium)
           .monospacedDigit()
           .foregroundStyle(FleetPalette.secondary)
       }
@@ -287,12 +287,12 @@ struct ObjectiveFilterSheet: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text(strings.filterCommodoreSectionTitle(commodores.count))
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer()
         if !filter.selectedCommodoreIds.isEmpty {
           Text(strings.filterSelectedCount(filter.selectedCommodoreIds.count))
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
@@ -302,7 +302,7 @@ struct ObjectiveFilterSheet: View {
           .font(.system(size: 14, weight: .medium))
           .foregroundStyle(FleetPalette.secondary)
         TextField(strings.filterCommodoreSearchPlaceholder, text: $commodoreSearchQuery)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled(true)
           .accessibilityIdentifier("objectiveFilterSheetCommodoreSearch")
@@ -324,7 +324,7 @@ struct ObjectiveFilterSheet: View {
 
       if filteredCommodores.isEmpty {
         Text(strings.filterCommodoreNoMatch)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 18)
@@ -347,12 +347,12 @@ struct ObjectiveFilterSheet: View {
                 )
                 .frame(width: 28, height: 28)
                 Text(owner.displayName)
-                  .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+                  .fleetText(.body, weight: isSelected ? .medium : .regular)
                   .foregroundStyle(FleetPalette.text)
                   .lineLimit(1)
                 Spacer(minLength: 8)
                 Text("\(count)")
-                  .fleetFont(.subheadline, weight: .medium)
+                  .fleetText(.body, weight: .medium)
                   .monospacedDigit()
                   .foregroundStyle(FleetPalette.secondary)
               }

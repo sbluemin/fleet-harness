@@ -136,7 +136,7 @@ private struct PhoneObjectiveHandoffBanner: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: banner.handoff.commodoreName)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
           SwarmTitleView(
@@ -145,7 +145,7 @@ private struct PhoneObjectiveHandoffBanner: View {
             referenceId: banner.handoff.target.objectiveId,
             textStyle: .body
           )
-            .fleetFont(.body, weight: .medium)
+            .fleetText(.body, weight: .medium)
             .lineLimit(2)
         }
         Spacer(minLength: 0)
@@ -164,7 +164,7 @@ private struct PhoneObjectiveHandoffBanner: View {
       }
       if banner.state == .failed {
         Text(ko ? "목표를 확인할 수 없어요. 다시 시도해 주세요." : "Couldn’t verify this objective. Please try again.")
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .padding(.top, 4)
       }

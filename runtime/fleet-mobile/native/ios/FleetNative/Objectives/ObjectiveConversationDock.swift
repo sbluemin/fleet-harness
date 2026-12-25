@@ -153,7 +153,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private var composer: some View {
     VStack(spacing: 0) {
       if let error = viewModel.turnActionError {
-        Text(error).fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
+        Text(error).fleetText(.aux).foregroundStyle(FleetPalette.coral)
           .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 28).padding(.top, 6)
       }
       if let problem = host.cliProblem {
@@ -186,7 +186,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
           ScrollView {
             LazyVStack(alignment: .leading, spacing: FleetSpace.xl) {
               if decisionsOnly {
-                Text(strings.summary(conversation.decisionCount)).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+                Text(strings.summary(conversation.decisionCount)).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
               } else { older }
               if lines.isEmpty { empty }
               ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
@@ -237,12 +237,12 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private var older: some View {
     if let error = viewModel.loadError {
       Button { viewModel.retryInitialLoad() } label: { Label(error, systemImage: "arrow.clockwise") }
-        .buttonStyle(.plain).fleetFont(.footnote).foregroundStyle(FleetPalette.warn)
+        .buttonStyle(.plain).fleetText(.aux).foregroundStyle(FleetPalette.warn)
         .frame(maxWidth: .infinity, minHeight: 44)
     } else if showHistory, viewModel.hasMore {
       Button { viewModel.loadOlder() } label: {
         Text(viewModel.isLoadingOlder ? viewModel.strings.loadingOlder : viewModel.strings.loadOlder)
-          .fleetFont(.footnote, weight: .medium).foregroundStyle(FleetPalette.secondary)
+          .fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
@@ -255,7 +255,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private var empty: some View {
     if viewModel.loadError == nil {
       Text(decisionsOnly ? strings.noDecisions : showHistory ? strings.empty : viewModel.strings.loadingConversation)
-        .fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
+        .fleetText(.aux).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
         .frame(maxWidth: .infinity).padding(.vertical, 28)
     }
   }
@@ -268,7 +268,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     let date = Date(timeIntervalSince1970: at / 1000)
     let text = Calendar.current.isDateInToday(date) ? (isKorean ? "오늘" : "Today")
       : date.formatted(.dateTime.month(.wide).day().weekday(.wide).locale(Locale(identifier: isKorean ? "ko_KR" : "en_US")))
-    return Text(text).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary).frame(maxWidth: .infinity)
+    return Text(text).fleetText(.aux).foregroundStyle(FleetPalette.secondary).frame(maxWidth: .infinity)
       .accessibilityAddTraits(.isHeader)
   }
 
@@ -380,14 +380,13 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
         withAnimation(motion) { if isExpanded { expanded.remove(decision.id) } else { expanded.insert(decision.id) } }
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(strings.decision).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.secondary).fixedSize()
+          Text(strings.decision).fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.secondary).fixedSize()
           VStack(alignment: .leading, spacing: 2) {
-            Text(title).fleetFont(.footnote, weight: .semibold).foregroundStyle(FleetPalette.text).lineLimit(isExpanded ? nil : 1)
-            if answer != title { Text(answer).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(isExpanded ? nil : 1) }
+            Text(title).fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.text).lineLimit(isExpanded ? nil : 1)
+            if answer != title { Text(answer).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(isExpanded ? nil : 1) }
           }
           .multilineTextAlignment(.leading)
           Spacer(minLength: 4)
-          Text(viewModel.strings.clockTime(ms: at)).fleetFont(.caption2).monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
           Image(systemName: isExpanded ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
         }
         .frame(minHeight: 36)
@@ -404,11 +403,11 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
           }
           if case .commodore(_, let why?)? = decision.by, !why.isEmpty { Text("\(strings.why) \(why)") }
           Text([name(speaker), missionLabel(decision.missionId),
-                decision.memberId.flatMap { id in objective.members.first { $0.id == id }?.role }]
+                decision.memberId.flatMap { id in objective.members.first { $0.id == id }?.role }, viewModel.strings.clockTime(ms: at)]
             .compactMap { $0 }.joined(separator: " · "))
-            .fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+            .fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
-        .fleetFont(.footnote)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)

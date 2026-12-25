@@ -63,7 +63,7 @@ struct ObjectiveMembersSectionView: View {
           onAddMember()
         } label: {
           Label(strings.addMemberAction, systemImage: "person.badge.plus")
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
         }
         .buttonStyle(ObjectiveSecondaryActionButtonStyle())
         .disabled(isMutating)
@@ -180,7 +180,7 @@ struct ObjectiveMembersSectionView: View {
             .foregroundStyle(FleetPalette.warn)
             .padding(.top, 2)
           Text(strings.memberNoReportToolNotice)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -303,12 +303,12 @@ struct ObjectiveMembersSectionView: View {
     if next.isReserved {
       HStack(spacing: 8) {
         Text("\(strings.modelNextTurnBadge) → \(targetLabel)")
-          .fleetFont(.caption2, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 4)
         if touchable {
           Button(strings.modelCancelReservationAction, action: onCancel)
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .buttonStyle(.plain)
             .disabled(isMutating)
@@ -322,12 +322,12 @@ struct ObjectiveMembersSectionView: View {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
           Label("\(strings.modelNextFailedBadge) · \(targetLabel)", systemImage: "exclamationmark.triangle.fill")
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 4)
           if touchable {
             Button(strings.modelDismissFailureAction, action: onCancel)
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .buttonStyle(.plain)
               .disabled(isMutating)
@@ -343,7 +343,7 @@ struct ObjectiveMembersSectionView: View {
               Image(systemName: isCauseExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           }
           .buttonStyle(.plain)
@@ -357,7 +357,7 @@ struct ObjectiveMembersSectionView: View {
                 .fixedSize(horizontal: false, vertical: true)
               if let meta = cause.metadataSummary {
                 Text(meta)
-                  .fleetFont(.caption2)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
               }
             }
@@ -381,7 +381,7 @@ struct ObjectiveMembersSectionView: View {
           .font(.system(size: 12))
           .foregroundStyle(FleetPalette.coral)
         Text(strings.memberFailureSummary(count: failure.consecutiveFailures))
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.coral)
         Spacer(minLength: 4)
         if !rawText.isEmpty {
@@ -393,7 +393,7 @@ struct ObjectiveMembersSectionView: View {
               Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           }
           .buttonStyle(.plain)
@@ -554,7 +554,7 @@ struct ObjectiveModelLaunchSheet: View {
         VStack(alignment: .leading, spacing: 16) {
           if isLaunched {
             Text(isWorking ? strings.modelSwitchNextTurnHint : strings.modelSwitchImmediateHint)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(isWorking ? FleetPalette.text : FleetPalette.secondary)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -569,7 +569,7 @@ struct ObjectiveModelLaunchSheet: View {
             HStack(spacing: 10) {
               ProgressView()
               Text(strings.modelRosterLoading)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
             .frame(maxWidth: .infinity)
@@ -577,7 +577,7 @@ struct ObjectiveModelLaunchSheet: View {
           } else if let loadError, roster.isEmpty {
             VStack(spacing: 10) {
               Text(loadError)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.coral)
               Button(strings.retry) {
                 Task { await loadRoster() }
@@ -588,7 +588,7 @@ struct ObjectiveModelLaunchSheet: View {
             .padding(.vertical, 16)
           } else if roster.isEmpty {
             Text(strings.modelRosterEmpty)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity)
               .padding(.vertical, 16)
@@ -596,7 +596,7 @@ struct ObjectiveModelLaunchSheet: View {
             ForEach(roster) { group in
               VStack(alignment: .leading, spacing: 6) {
                 Text(group.label)
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
 
                 VStack(spacing: 0) {
@@ -616,7 +616,7 @@ struct ObjectiveModelLaunchSheet: View {
                         Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                           .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
                         Text(row.label)
-                          .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
+                          .fleetText(.body, weight: isSelected ? .medium : .regular)
                           .foregroundStyle(FleetPalette.text)
                         Spacer()
                       }
@@ -643,7 +643,7 @@ struct ObjectiveModelLaunchSheet: View {
 
           if let submitError {
             Label(submitError, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -691,10 +691,10 @@ struct ObjectiveModelLaunchSheet: View {
           .padding(.top, 2)
         VStack(alignment: .leading, spacing: 2) {
           Text(strings.modelRoutingLabel)
-            .fleetFont(.subheadline, weight: useRouting ? .semibold : .medium)
+            .fleetText(.body, weight: useRouting ? .medium : .regular)
             .foregroundStyle(FleetPalette.text)
           Text(strings.modelRoutingHint)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 4)
@@ -709,7 +709,7 @@ struct ObjectiveModelLaunchSheet: View {
   private func effortSection(chips: [ObjectiveLaunchModelChip]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(strings.modelEffortSectionTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
 
       ScrollView(.horizontal, showsIndicators: false) {
@@ -730,7 +730,7 @@ struct ObjectiveModelLaunchSheet: View {
       submitError = nil
     } label: {
       Text(label)
-        .fleetFont(.caption1, weight: isSelected ? .semibold : .medium)
+        .fleetText(.aux, weight: isSelected ? .medium : .regular)
         .foregroundStyle(isSelected ? FleetPalette.canvas : FleetPalette.text)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -889,7 +889,7 @@ struct ObjectiveMemberEditorSheet: View {
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .accessibilityIdentifier("objectiveMemberEditorError")
           }

@@ -56,7 +56,7 @@ struct ObjectiveFollowupOriginBanner: View {
               displayTitle,
               mode: resolvedLiveMode,
               referenceId: origin.objectiveId,
-              textStyle: .caption1,
+              textStyle: .subheadline,
               prefix: "\(strings.followupOriginLabel) · "
             )
               .lineLimit(2)

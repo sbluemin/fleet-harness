@@ -169,7 +169,7 @@ struct ObjectiveDetailView: View {
         VStack(spacing: 12) {
           ProgressView()
           Text(strings.loadingObjectives)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -180,10 +180,10 @@ struct ObjectiveDetailView: View {
       case .reconnecting:
         ContentUnavailableView {
           Label(strings.reconnectingTitle, systemImage: "arrow.triangle.2.circlepath")
-            .fleetFont(.title2, weight: .semibold)
+            .fleetText(.title, weight: .medium)
         } description: {
           Text(strings.reconnectingDescription)
-            .fleetFont(.body)
+            .fleetText(.body)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MobileHomePalette.canvas)
@@ -201,19 +201,19 @@ struct ObjectiveDetailView: View {
       case .failed(let message):
         ContentUnavailableView {
           Label(strings.detailUnavailableTitle, systemImage: "exclamationmark.triangle")
-            .fleetFont(.title2, weight: .semibold)
+            .fleetText(.title, weight: .medium)
         } description: {
           Text(message)
-            .fleetFont(.body)
+            .fleetText(.body)
         } actions: {
           Button(strings.retry) {
             store.retry()
           }
-          .fleetFont(.body)
+          .fleetText(.body)
           .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: false))
           if let onBack {
             Button(showBackButton ? strings.backToOrigin : strings.backToList, action: onBack)
-              .fleetFont(.body)
+              .fleetText(.body)
               .buttonStyle(.bordered)
               .tint(.primary)
           }
@@ -990,13 +990,13 @@ struct ObjectiveDetailView: View {
         .foregroundStyle(FleetPalette.secondary)
         .accessibilityHidden(true)
       Text(message)
-        .fleetFont(.footnote)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
       Spacer(minLength: 4)
       Button(strings.retry) {
         store.retry()
       }
-      .fleetFont(.footnote, weight: .semibold)
+      .fleetText(.aux, weight: .medium)
     }
     .padding(.horizontal, FleetSpace.l)
     .padding(.vertical, 12)
@@ -1049,7 +1049,7 @@ struct ObjectiveDetailView: View {
       if !objective.criteria.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.criteriaProgress(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
           ProgressView(value: objective.criteriaProgressFraction)
@@ -1077,7 +1077,7 @@ struct ObjectiveDetailView: View {
               .foregroundStyle(FleetPalette.secondary)
               .accessibilityHidden(true)
             Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
-              .fleetFont(.caption1, weight: .medium)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -1188,20 +1188,20 @@ struct ObjectiveDetailView: View {
 
           VStack(alignment: .leading, spacing: 4) {
             Text(ObjectiveLinkText.attributed(criterion.text, pairedConsoleOrigin: pairedOrigin))
-              .fleetFont(.subheadline)
+              .fleetText(.body)
               .foregroundStyle(criterion.isMet ? .secondary : .primary)
               .fixedSize(horizontal: false, vertical: true)
 
             if let evidence = criterion.trimmedEvidence {
               Text(ObjectiveLinkText.attributed(strings.criterionEvidence(evidence), pairedConsoleOrigin: pairedOrigin))
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
             if let sourceLabel {
               Text(sourceLabel)
-                .fleetFont(.caption2, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
                 .accessibilityIdentifier("objectiveCriterionSource_\(criterion.id)")
             }
@@ -1287,25 +1287,25 @@ struct ObjectiveDetailView: View {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let header = decision.question.header, !header.isEmpty {
               Text(header)
-                .fleetFont(.caption2, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
             }
             Spacer(minLength: 4)
             if let time = strings.formatTimestamp(decision.updatedAt ?? decision.at) {
               Text(time)
-                .fleetFont(.caption2)
-                .foregroundStyle(FleetPalette.tertiary)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
 
           Text(decision.question.text)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
 
           if !answer.isEmpty {
             Text("→ \(answer)")
-              .fleetFont(.subheadline, weight: .medium)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(decision.declined == true ? .secondary : .primary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -1382,14 +1382,14 @@ struct ObjectiveDetailView: View {
 
             VStack(alignment: .leading, spacing: 3) {
               Text(title)
-                .fleetFont(.subheadline, weight: .medium)
+                .fleetText(.body, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
 
               if let subtitle = resultSubtitle(for: entry) {
                 Text(subtitle)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
                   .fixedSize(horizontal: false, vertical: true)
@@ -1399,22 +1399,22 @@ struct ObjectiveDetailView: View {
                 let isStale = entry.kind == .pr && entry.observation?.stale == true
                 let errorCode = entry.kind == .pr ? entry.observation?.errorCode : nil
                 if isStale || linkedMissionNumber != nil || errorCode != nil {
-                  HStack(spacing: 6) {
+                  VStack(alignment: .leading, spacing: 2) {
                     if let linkedMissionNumber {
                       Text(strings.prLinkedMissionBadge(linkedMissionNumber))
-                        .fleetFont(.caption2, weight: .medium)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.secondary)
                     }
                     if isStale {
                       Text(strings.prStaleBadge)
-                        .fleetFont(.caption2, weight: .semibold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.warn)
                     }
                     if let errorCode {
                       Text(strings.prErrorCodeLabel(errorCode))
-                        .fleetFont(.caption2, weight: .medium)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.coral)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                   }
                 }
@@ -1422,7 +1422,7 @@ struct ObjectiveDetailView: View {
 
               if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
                 Text(note)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
                   .fixedSize(horizontal: false, vertical: true)
@@ -1473,11 +1473,11 @@ struct ObjectiveDetailView: View {
   private func sectionHeader(title: String, countText: String) -> some View {
     HStack {
       Text(title)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
       Spacer()
       Text(countText)
-        .fleetFont(.caption1)
+        .fleetText(.aux)
         .monospacedDigit()
         .foregroundStyle(FleetPalette.secondary)
     }
@@ -1544,7 +1544,7 @@ struct ObjectiveDetailView: View {
         .foregroundStyle(isError ? FleetPalette.coral : .secondary)
         .accessibilityHidden(true)
       Text(message)
-        .fleetFont(.footnote)
+        .fleetText(.aux)
         .foregroundStyle(isError ? FleetPalette.coral : .primary)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
@@ -1755,11 +1755,11 @@ struct ObjectiveDetailView: View {
             ?? (ko ? "후속 후보 \(index + 1)" : "Follow-up \(index + 1)")
           HStack {
             Text(title)
-              .fleetFont(.footnote, weight: .medium)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Spacer()
             Text(candidate.state == "selected" ? (ko ? "채택됨" : "Selected") : (ko ? "확인됨" : "Recorded"))
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
           }
           .padding(10)
@@ -1776,7 +1776,7 @@ struct ObjectiveDetailView: View {
               Image(systemName: showDiscardedFollowups ? "chevron.down" : "chevron.right")
                 .font(.system(size: 10, weight: .semibold))
               Text(strings.followupDiscardedCountLabel(discardedCandidates.count))
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
             }
             .foregroundStyle(FleetPalette.secondary)
           }
@@ -1786,7 +1786,7 @@ struct ObjectiveDetailView: View {
             ForEach(Array(discardedCandidates.enumerated()), id: \.offset) { _, candidate in
               if let title = candidate.title, !title.isEmpty {
                 Text(title)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .strikethrough()
                   .foregroundStyle(FleetPalette.secondary)
                   .padding(.leading, 14)
@@ -1799,7 +1799,7 @@ struct ObjectiveDetailView: View {
       if !orderedBatches.isEmpty {
         VStack(alignment: .leading, spacing: 8) {
           Text(ko ? "후속 생성 상태" : "Follow-up creation status")
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
 
           ForEach(orderedBatches) { batch in
@@ -1813,9 +1813,9 @@ struct ObjectiveDetailView: View {
                     item.title,
                     mode: createdLiveMode,
                     referenceId: item.state == "created" ? item.objectiveId : nil,
-                    textStyle: .footnote
+                    textStyle: .subheadline
                   )
-                    .fleetFont(.footnote, weight: .medium)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                   let itemState: String = {
                     switch item.state {
@@ -1830,7 +1830,7 @@ struct ObjectiveDetailView: View {
                   }()
                   let friendlyError = Self.localizedFollowupBatchError(item.error, isKorean: ko)
                   Text(friendlyError.map { "\(itemState) · \($0)" } ?? itemState)
-                    .fleetFont(.caption2)
+                    .fleetText(.aux)
                     .foregroundStyle(item.state == "failed" ? FleetPalette.coral : .secondary)
                 }
                 Spacer(minLength: 4)
@@ -1846,7 +1846,7 @@ struct ObjectiveDetailView: View {
                       Image(systemName: "arrow.up.right")
                         .font(.system(size: 10, weight: .semibold))
                     }
-                    .fleetFont(.caption1, weight: .semibold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                   }
                   .buttonStyle(.plain)
@@ -1905,19 +1905,19 @@ struct ObjectiveDetailView: View {
     let pairedOrigin = store.detailSession?.consoleOrigin
     return VStack(alignment: .leading, spacing: 10) {
       Text(strings.personHoldBannerTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.warn)
 
       ForEach(Array(holds.enumerated()), id: \.offset) { _, hold in
         VStack(alignment: .leading, spacing: 6) {
           HStack(spacing: 8) {
             Text(strings.personHoldTargetLabel(hold.target))
-              .fleetFont(.caption1, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.warn)
 
             if let age = strings.formatTimestamp(hold.at) {
               Text(age)
-                .fleetFont(.caption2)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
 
@@ -1936,7 +1936,7 @@ struct ObjectiveDetailView: View {
           let trimmedReason = hold.reason.trimmingCharacters(in: .whitespacesAndNewlines)
           if !trimmedReason.isEmpty {
             Text(ObjectiveLinkText.attributed(trimmedReason, pairedConsoleOrigin: pairedOrigin))
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("objectivePersonHoldReason_\(hold.target)")
@@ -2333,14 +2333,14 @@ private struct ObjectiveEditSheet: View {
 
           if isScheduleBusy {
             Text(strings.scheduleBusyLockedNotice)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
           }
         }
@@ -2450,7 +2450,7 @@ private struct ObjectiveContextActionSheet: View {
           ZStack(alignment: .topLeading) {
             if text.isEmpty {
               Text(placeholder)
-                .fleetFont(.body)
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.tertiary)
                 .padding(.top, 8)
                 .padding(.leading, 4)
@@ -2463,7 +2463,7 @@ private struct ObjectiveContextActionSheet: View {
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
           }
         }

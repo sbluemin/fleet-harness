@@ -468,7 +468,7 @@ struct DirectObjectiveDetailContainer: View {
       VStack(spacing: 12) {
         ProgressView()
         Text(strings.loadingObjectives)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -511,20 +511,20 @@ struct DirectObjectiveDetailContainer: View {
     case .failed(let message):
       ContentUnavailableView {
         Label(strings.detailUnavailableTitle, systemImage: "exclamationmark.triangle")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(message)
-          .fleetFont(.body)
+          .fleetText(.body)
       } actions: {
         Button(strings.retry) {
           reloadTick += 1
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.borderedProminent)
         Button(strings.backToOrigin) {
           onReturnToOrigin?()
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.bordered)
         .tint(.primary)
       }
@@ -935,12 +935,12 @@ struct ObjectiveListView: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 6) {
         Text(message)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.text)
         Button(strings.retry) {
           store.retry()
         }
-        .fleetFont(.footnote, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
       }
       Spacer(minLength: 0)
     }
@@ -964,7 +964,7 @@ struct ObjectiveListView: View {
       VStack(spacing: 12) {
         ProgressView()
         Text(strings.loadingObjectives)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity)
@@ -975,10 +975,10 @@ struct ObjectiveListView: View {
     case .reconnecting:
       ContentUnavailableView {
         Label(strings.reconnectingTitle, systemImage: "arrow.triangle.2.circlepath")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(strings.reconnectingDescription)
-          .fleetFont(.body)
+          .fleetText(.body)
       }
       .padding(.vertical, 32)
       .accessibilityIdentifier("objectiveListReconnecting")
@@ -994,15 +994,15 @@ struct ObjectiveListView: View {
     case .failed(let message):
       ContentUnavailableView {
         Label(strings.allObjectivesTitle, systemImage: "exclamationmark.triangle")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(message)
-          .fleetFont(.body)
+          .fleetText(.body)
       } actions: {
         Button(strings.retry) {
           store.retry()
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.borderedProminent)
       }
       .padding(.vertical, 24)
@@ -1149,7 +1149,7 @@ struct ObjectiveListView: View {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
         Text(strings.archivedCompletedLoading)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
       .padding(.horizontal, 18)
@@ -1158,13 +1158,13 @@ struct ObjectiveListView: View {
     } else if let errorText, items.isEmpty {
       HStack(spacing: 10) {
         Text(errorText)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 8)
         Button(strings.retry) {
           store.loadFinishedObjectives(commodoreId: commodoreId, force: true)
         }
-        .fleetFont(.footnote, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
       }
       .padding(.horizontal, 18)
       .padding(.vertical, 10)
@@ -1184,7 +1184,7 @@ struct ObjectiveListView: View {
               .font(.caption)
               .foregroundStyle(FleetPalette.secondary)
             Text(strings.archivedCompletedHeader(count: items.count))
-              .fleetFont(.caption1, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
             Spacer(minLength: 4)
             Image(systemName: isArchivedCompletedExpanded ? "chevron.up" : "chevron.down")
@@ -1284,14 +1284,14 @@ struct ObjectiveBlockedStateView: View {
   var body: some View {
     ContentUnavailableView {
       Label(title, systemImage: symbolName)
-        .fleetFont(.title2, weight: .semibold)
+        .fleetText(.title, weight: .medium)
     } description: {
       Text(description)
-        .fleetFont(.body)
+        .fleetText(.body)
     } actions: {
       if let onReturn {
         Button(strings.backToOrigin, action: onReturn)
-          .fleetFont(.body)
+          .fleetText(.body)
           .buttonStyle(.bordered)
       }
     }
@@ -1520,7 +1520,7 @@ private struct CreateObjectiveSheet: View {
         } else if availableTheaters.isEmpty {
           Section {
             Text(strings.noTheaterAvailable)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -1549,7 +1549,7 @@ private struct CreateObjectiveSheet: View {
 
           if launchMode != .registerOnly && !store.isLaunchAvailable(for: selectedCommodoreId) {
             Text(strings.launchUnavailableReason)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -1574,7 +1574,7 @@ private struct CreateObjectiveSheet: View {
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
           }
         }
