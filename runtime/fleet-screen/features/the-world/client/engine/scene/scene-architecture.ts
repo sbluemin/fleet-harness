@@ -556,8 +556,8 @@ function buildDistrict(
         );
       }
       // 두 꾸러미의 축을 분리하고 각 끈을 해당 축과 직각으로 감는다.
-      b.addBox(matWood, [0.0, 0.08, 0.12], [0.78, 0.10, 0.46], undefined, { receiveShadow: true });
-      b.addCylinder(matCanvas, [-0.086, 0.21, 0.024], [0.16, 0.56, 0.16], [0, 0, Math.PI / 2], { castShadow: true });
+      b.addBox(matWood, [0.0, 0.08, 0.12], [0.78, 0.10, 0.46], undefined, { castShadow: true, receiveShadow: true });
+      b.addCylinder(matRoofBase, [-0.086, 0.21, 0.024], [0.16, 0.56, 0.16], [0, 0, Math.PI / 2], { color: 0xffebc9, castShadow: true });
       b.addCylinder(matRoofBase, [0.124, 0.20, 0.198], [0.14, 0.48, 0.14], [0, 0, Math.PI / 2], { color: mutedAccentCol, castShadow: true });
       b.addCylinder(matBellRope, [-0.16, 0.21, 0.024], [0.176, 0.034, 0.176], [0, 0, Math.PI / 2]);
       b.addCylinder(matBellRope, [0.18, 0.20, 0.198], [0.154, 0.034, 0.154], [0, 0, Math.PI / 2]);
@@ -816,7 +816,7 @@ function buildDistrict(
 export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, v: WorldVillageSpec): void {
   const { assetRegistry } = ctx.core;
   const {
-    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matMarble, matPlaster, matPlasterWarm,
+    matAccentBase, matBark, matBrass, matCanvas, matFoliageBase, matIron, matLanternGlass, matMarble, matPlasterWarm,
     matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone, matVillageGravel, matWaterTile,
     matWood, matWoodLight,
   } = ctx.materials;
@@ -1061,7 +1061,7 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
           b.addBox(isGrandWall ? matMarble : matStone, [0, 0.07, 0], [0.54, 0.22, 0.54], undefined, { color: masonry.wall });
           b.addBox(isGrandWall ? matMarble : matStone, [0, postH, 0], [0.54, 0.10, 0.54], undefined, { color: masonry.coping });
           if (crown) {
-            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.74, 0.46, 0.74], undefined, { color: toneHex, castShadow: true });
+            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.74, 0.46, 0.74], undefined, { color: toneHex, castShadow: true, receiveShadow: true });
             b.addSphere(matBrass, [0, postH + 0.53, 0], [0.13, 0.17, 0.13]);
           } else if (wallTier >= 4) {
             b.addSphere(matBrass, [0, postH + 0.13, 0], [0.21, 0.24, 0.21]);
@@ -1088,8 +1088,8 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       if (isStoneWall) {
         const span = segLen + 0.08;
         b.withFrame(mx, my, mz, segYaw, 1, () => {
-          // 벚꽃 담만 흰 회벽이고 나머지는 돌담이다.
-          b.addBox(isSakuraBiome ? matPlaster : matStone, [0, wallH / 2, 0], [wallW, wallH, span], undefined, { color: wallShade, receiveShadow: true });
+          // 벚꽃 담만 흰 회벽이고 나머지는 돌담이다. 회벽 결을 가진 천막 천 재질의 묶음을 함께 써서 드로우를 늘리지 않는다.
+          b.addBox(isSakuraBiome ? matCanvas : matStone, [0, wallH / 2, 0], [wallW, wallH, span], undefined, { color: wallShade, castShadow: isSakuraBiome, receiveShadow: true });
           b.addBox(matStone, [0, 0.06, 0], [wallW + 0.10, 0.20, span], undefined, { color: isSakuraBiome ? 0xd9c3bd : masonry.post, receiveShadow: true });
           if (isSakuraBiome) {
             // 기와 맞배 갓: 두 면이 가운데서 만나고 용마루가 이음새를 덮는다.
