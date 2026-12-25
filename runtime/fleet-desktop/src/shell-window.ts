@@ -1,4 +1,5 @@
 import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebContentsView } from "electron";
+import { createWindowVisibility, type WindowHideReleaseOptions, type WindowVisibility } from "./window-hide-release.js";
 import { CONVERSATION_TOP_ROW } from "./window-policy.js";
 
 /**
@@ -47,7 +48,7 @@ export interface DesktopViewStack {
   removeVeil(view: WebContentsView): void;
 }
 
-export interface DesktopShellWindow {
+export interface DesktopShellWindow extends WindowVisibility {
   readonly base: BaseWindow;
   readonly consoleView: WebContentsView;
   /** Console 렌더러 — secure policy·capture 가 붙는 명시적 의존성. */
@@ -56,13 +57,9 @@ export interface DesktopShellWindow {
   /** launch-controller 호환 — consoleContents 와 같다. */
   readonly webContents: WebContents;
   isDestroyed(): boolean;
-  show(inactive?: boolean): void;
-  hide(): void;
   focus(): void;
   isMinimized(): boolean;
   restore(): void;
-  getBounds(): Rectangle;
-  getContentBounds(): Rectangle;
   getMediaSourceId(): string;
   isFullScreen(): boolean;
   loadURL(url: string): Promise<void>;
@@ -206,22 +203,24 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   };
 }
 
-export function createDesktopShellWindow(base: BaseWindow, consoleView: WebContentsView, stack: DesktopViewStack): DesktopShellWindow {
+export function createDesktopShellWindow(
+  base: BaseWindow,
+  consoleView: WebContentsView,
+  stack: DesktopViewStack,
+  hideRelease?: WindowHideReleaseOptions,
+): DesktopShellWindow {
   const consoleContents = consoleView.webContents;
   return {
+    ...createWindowVisibility(base, hideRelease),
     base,
     consoleView,
     consoleContents,
     stack,
     get webContents() { return consoleContents; },
     isDestroyed: () => base.isDestroyed(),
-    show: (inactive) => inactive ? base.showInactive() : base.show(),
-    hide: () => base.hide(),
     focus: () => base.focus(),
     isMinimized: () => base.isMinimized(),
     restore: () => base.restore(),
-    getBounds: () => base.getBounds(),
-    getContentBounds: () => base.getContentBounds(),
     getMediaSourceId: () => base.getMediaSourceId(),
     isFullScreen: () => base.isFullScreen(),
     loadURL: (url) => consoleContents.loadURL(url),

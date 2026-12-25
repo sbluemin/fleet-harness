@@ -224,6 +224,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       admit: (caller) => caller.kind === "objectiveRecord" && store.findMember(caller.objectiveId) !== null,
       refusal: "not_member",
       alwaysLoad: true,
+      mainThreadOnly: true,
     }));
     return {
       routes,

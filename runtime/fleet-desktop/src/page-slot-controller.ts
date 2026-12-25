@@ -138,7 +138,7 @@ export function createOwnScreenPageHost(
   if (cached) return cached;
   const host: PageHost = {
     isDestroyed: () => shell.isDestroyed(),
-    isVisible: () => !shell.isDestroyed() && (typeof shell.base.isVisible === "function" ? shell.base.isVisible() : true),
+    isVisible: () => !shell.isDestroyed() && shell.isVisible(),
     contentBounds: () => {
       const { width, height } = shell.getContentBounds();
       return { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
@@ -149,7 +149,7 @@ export function createOwnScreenPageHost(
     scale: () => scaleFactor(shell.base),
     reclaimFocus: () => {
       if (shell.isDestroyed()) return;
-      if (typeof shell.base.isVisible === "function" && !shell.base.isVisible()) return;
+      if (!shell.isVisible()) return;
       if (!shell.consoleContents.isDestroyed()) shell.consoleContents.focus();
     },
   };

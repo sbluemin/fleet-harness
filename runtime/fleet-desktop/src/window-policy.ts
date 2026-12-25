@@ -4,6 +4,7 @@ import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWi
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
 import { createDesktopShellWindow, createDesktopViewStack, type DesktopShellWindow } from "./shell-window.js";
+import type { WindowHideReleaseOptions } from "./window-hide-release.js";
 import { DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from "./window-state.js";
 
 export interface SecureWindowOptions {
@@ -22,6 +23,8 @@ export interface SecureWindowOptions {
   readonly screenSession?: Session;
   /** 숨은 동안 렌더러의 애니메이션과 타이머를 쉬게 할지. 기본은 쉬지 않음이다. */
   readonly backgroundThrottling?: boolean;
+  /** 숨길 때 창 버퍼를 놓으려면 준다. 없으면 숨은 동안에도 버퍼가 남는다. */
+  readonly hideRelease?: Pick<WindowHideReleaseOptions, "displayBounds">;
 }
 
 const DESKTOP_WINDOW_TITLE = "Fleet Console";
@@ -153,7 +156,13 @@ export function createSecureShellWindow(
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
-  return createDesktopShellWindow(base, consoleView, stack);
+  return createDesktopShellWindow(base, consoleView, stack, options.hideRelease && {
+    ...options.hideRelease,
+    view: consoleView,
+    painted: () => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{
+      code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+    }]),
+  });
 }
 
 export interface SecureCompanionWindowOptions {
