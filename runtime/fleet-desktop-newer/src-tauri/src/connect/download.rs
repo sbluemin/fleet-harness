@@ -48,15 +48,20 @@ use super::{
     },
     fs_util::{
         has_reparse_component_inside_root, has_unsafe_path_prefix, is_canonical_contained,
-        is_symlink_or_junction, replace_file_atomic, resolve_lexically_contained,
-        write_atomic_file,
+        is_symlink_or_junction, resolve_lexically_contained, write_atomic_file,
     },
     relay::ConnectionRelay,
 };
+#[cfg(target_os = "macos")]
+use super::fs_util::ensure_private_dir;
+#[cfg(not(target_os = "macos"))]
+use super::fs_util::replace_file_atomic;
 
 const TEMP_PREFIX: &str = ".fleet-download-";
 const TEMP_SUFFIX: &str = ".tmp";
 const PENDING_LEDGER_FILENAME: &str = "pending-downloads.json";
+#[cfg(target_os = "macos")]
+const STAGING_DIR_NAME: &str = "downloads-pending";
 
 /// Returns `true` if a Fleet document with `role` is permitted to download `url`.
 pub fn is_allowed_download_url(role: Role, url: &Url) -> bool {
@@ -221,6 +226,8 @@ pub struct DownloadManager {
     screen_root: PathBuf,
     relay: Arc<ConnectionRelay>,
     ledger_path: PathBuf,
+    #[cfg(target_os = "macos")]
+    staging_dir: PathBuf,
     log: Logger,
     next_seq: AtomicU64,
     pending: Mutex<HashMap<(String, String), VecDeque<PendingDownload>>>,
@@ -243,11 +250,19 @@ impl DownloadManager {
     ) -> Arc<Self> {
         let ledger_path = user_data.join(PENDING_LEDGER_FILENAME);
         cleanup_orphaned_temps_from_ledger(&ledger_path, &log);
+        #[cfg(target_os = "macos")]
+        let staging_dir = {
+            let dir = user_data.join(STAGING_DIR_NAME);
+            cleanup_staging_dir(&dir, &log);
+            dir
+        };
         Arc::new(Self {
             packaged,
             screen_root,
             relay,
             ledger_path,
+            #[cfg(target_os = "macos")]
+            staging_dir,
             log,
             next_seq: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
@@ -276,8 +291,16 @@ impl DownloadManager {
         let _ = fs::remove_file(&self.ledger_path);
     }
 
-    fn make_sibling_temp_path(&self, final_path: &Path) -> Option<PathBuf> {
-        let parent = final_path.parent()?;
+    fn make_staging_temp_path(&self, final_path: &Path) -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        let parent: &Path = {
+            let _ = final_path;
+            ensure_private_dir(&self.staging_dir).ok()?;
+            &self.staging_dir
+        };
+        #[cfg(not(target_os = "macos"))]
+        let parent: &Path = final_path.parent()?;
+
         let pid = std::process::id();
         for _ in 0..32 {
             let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
@@ -288,6 +311,36 @@ impl DownloadManager {
             }
         }
         None
+    }
+
+    fn finalize_staged_download(&self, temp_path: &Path, final_path: &Path) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            if fs::rename(temp_path, final_path).is_ok() {
+                return true;
+            }
+            match copy_staged_to_destination_checked(temp_path, final_path) {
+                Ok(()) => {
+                    remove_temp_file_safely(temp_path);
+                    true
+                }
+                Err(reason) => {
+                    self.log.error(format!(
+                        "download finalize failed ({reason}); staged file retained in {STAGING_DIR_NAME}"
+                    ));
+                    false
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if replace_file_atomic(temp_path, final_path).is_err() {
+                remove_temp_file_safely(temp_path);
+                self.log.error("download finalize failed");
+                return false;
+            }
+            true
+        }
     }
 
     fn persist_ledger(&self) {
@@ -385,7 +438,7 @@ impl DownloadManager {
         final_path: PathBuf,
         destination: &mut PathBuf,
     ) -> bool {
-        let Some(temp_path) = self.make_sibling_temp_path(&final_path) else {
+        let Some(temp_path) = self.make_staging_temp_path(&final_path) else {
             self.log
                 .error("download blocked: could not allocate temporary file");
             return false;
@@ -445,7 +498,7 @@ impl DownloadManager {
             drop(stream);
             return;
         };
-        let Some(temp_path) = self.make_sibling_temp_path(&final_path) else {
+        let Some(temp_path) = self.make_staging_temp_path(&final_path) else {
             drop(stream);
             return;
         };
@@ -478,10 +531,7 @@ impl DownloadManager {
 
         if write_ok {
             stream.guard.finish_reusable();
-            if replace_file_atomic(&temp_path, &final_path).is_err() {
-                remove_temp_file_safely(&temp_path);
-                self.log.error("download finalize failed");
-            }
+            let _ = self.finalize_staged_download(&temp_path, &final_path);
         } else {
             drop(stream);
             remove_temp_file_safely(&temp_path);
@@ -537,7 +587,7 @@ impl DownloadManager {
         let Some(final_path) = self.resolve_target_path_async(&suggested_name).await else {
             return;
         };
-        let Some(temp_path) = self.make_sibling_temp_path(&final_path) else {
+        let Some(temp_path) = self.make_staging_temp_path(&final_path) else {
             return;
         };
 
@@ -553,10 +603,7 @@ impl DownloadManager {
         self.persist_ledger();
 
         if copy_ok {
-            if replace_file_atomic(&temp_path, &final_path).is_err() {
-                remove_temp_file_safely(&temp_path);
-                self.log.error("download finalize failed");
-            }
+            let _ = self.finalize_staged_download(&temp_path, &final_path);
         } else {
             remove_temp_file_safely(&temp_path);
         }
@@ -579,6 +626,9 @@ impl DownloadHandler for DownloadHandlerAdapter {
             .map(sanitize_suggested_filename)
             .unwrap_or_else(|| "download".to_owned());
 
+        #[cfg(target_os = "macos")]
+        let initial_dir = destination.parent().map(Path::to_path_buf);
+        #[cfg(not(target_os = "macos"))]
         let initial_dir = destination
             .parent()
             .filter(|p| p.is_dir())
@@ -626,10 +676,9 @@ impl DownloadHandler for DownloadHandlerAdapter {
                 remove_temp_file_safely(&pending.temp_path);
                 return;
             }
-            if replace_file_atomic(&pending.temp_path, &pending.final_path).is_err() {
-                remove_temp_file_safely(&pending.temp_path);
-                self.0.log.error("download finalize failed");
-            }
+            let _ = self
+                .0
+                .finalize_staged_download(&pending.temp_path, &pending.final_path);
             return;
         }
 
@@ -676,7 +725,14 @@ impl DownloadHandler for DownloadHandlerAdapter {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn default_downloads_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    // Do not probe `~/Downloads` with `is_dir()` before `NSSavePanel` runs.
+    Some(home.join("Downloads"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn default_downloads_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     let dl = home.join("Downloads");
@@ -777,6 +833,84 @@ fn cleanup_orphaned_temps_from_ledger(ledger_path: &Path, log: &Logger) {
         }
     }
     let _ = fs::remove_file(ledger_path);
+}
+
+#[cfg(target_os = "macos")]
+fn cleanup_staging_dir(staging_dir: &Path, log: &Logger) {
+    let Ok(entries) = fs::read_dir(staging_dir) else {
+        return;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_our_temp_filename(&path) && !is_symlink_or_junction(&path).unwrap_or(true) {
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                if meta.file_type().is_file() && fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    if removed > 0 {
+        log.info(format!(
+            "cleaned up {removed} leftover staged download file(s) in {STAGING_DIR_NAME}"
+        ));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn available_disk_bytes(dir: &Path) -> Result<u64, String> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let c_path = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| "invalid_destination_path".to_owned())?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if rc != 0 {
+        return Err(format!(
+            "statvfs_failed:{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let bavail = u64::from(stat.f_bavail);
+    let frsize = stat.f_frsize as u64;
+    Ok(bavail.saturating_mul(frsize))
+}
+
+#[cfg(target_os = "macos")]
+fn copy_staged_to_destination_checked(temp_path: &Path, final_path: &Path) -> Result<(), String> {
+    let dest_parent = final_path
+        .parent()
+        .ok_or_else(|| "missing_destination_parent".to_owned())?;
+    let avail = available_disk_bytes(dest_parent)?;
+    copy_staged_with_known_free_space(temp_path, final_path, avail)
+}
+
+#[cfg(target_os = "macos")]
+fn copy_staged_with_known_free_space(
+    temp_path: &Path,
+    final_path: &Path,
+    available_bytes: u64,
+) -> Result<(), String> {
+    let src_meta = fs::metadata(temp_path).map_err(|e| format!("temp_stat_failed:{e}"))?;
+    let src_len = src_meta.len();
+    if available_bytes < src_len {
+        return Err(format!(
+            "insufficient_disk_space:need={src_len}:avail={available_bytes}"
+        ));
+    }
+    let mut src = fs::File::open(temp_path).map_err(|e| format!("temp_open_failed:{e}"))?;
+    let mut dst = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(final_path)
+        .map_err(|e| format!("dest_open_failed:{e}"))?;
+    let copied = std::io::copy(&mut src, &mut dst).map_err(|e| format!("copy_failed:{e}"))?;
+    if copied != src_len {
+        return Err(format!("copy_short_write:expected={src_len}:wrote={copied}"));
+    }
+    dst.sync_all().map_err(|e| format!("dest_sync_failed:{e}"))?;
+    Ok(())
 }
 
 fn unique_path_in_dir(dir: &Path, filename: &str) -> PathBuf {
@@ -1003,6 +1137,12 @@ mod tests {
         let mut dest = target.clone();
         assert!(mgr.stage_wk_download(&caller, &url, target.clone(), &mut dest));
         assert_ne!(dest, target);
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            dest.parent(),
+            Some(user_data.join(STAGING_DIR_NAME).as_path()),
+            "macOS must stage inside user_data/downloads-pending to avoid Downloads TCC prompt"
+        );
         fs::write(&dest, "partial-corrupt").unwrap();
         adapter.finished(&caller, &url, false);
         assert!(!dest.exists(), "temp file must be deleted on failure");
@@ -1016,15 +1156,46 @@ mod tests {
         assert!(!dest2.exists());
         assert_eq!(fs::read_to_string(&target).unwrap(), "new-content");
 
-        // 3. Simulated crash leaves ledger; next DownloadManager::new cleans orphaned temp.
+        // 2b. macOS copy fallback: insufficient free space aborts before truncating target and keeps temp.
+        #[cfg(target_os = "macos")]
+        {
+            let staged = mgr.make_staging_temp_path(&target).unwrap();
+            fs::write(&staged, "fallback-replacement-payload").unwrap();
+            let err = copy_staged_with_known_free_space(&staged, &target, 4);
+            assert!(err.is_err(), "insufficient space must refuse copy");
+            assert!(staged.exists(), "staged temp must be retained on finalize error");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "new-content");
+
+            copy_staged_with_known_free_space(&staged, &target, 1024).unwrap();
+            remove_temp_file_safely(&staged);
+            assert!(!staged.exists());
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                "fallback-replacement-payload"
+            );
+            fs::write(&target, "new-content").unwrap();
+        }
+
+        // 3. Simulated crash (and retained staging files) cleaned up on next boot.
         let mut dest3 = target.clone();
         assert!(mgr.stage_wk_download(&caller, &url, target.clone(), &mut dest3));
         fs::write(&dest3, "orphaned-bytes").unwrap();
+        #[cfg(target_os = "macos")]
+        let retained_untracked = {
+            let p = mgr.make_staging_temp_path(&target).unwrap();
+            fs::write(&p, "retained-after-failed-finalize").unwrap();
+            p
+        };
         drop(adapter);
         drop(mgr);
         assert!(dest3.exists());
         let _mgr2 = DownloadManager::new(false, &user_data, dir.clone(), relay.clone(), log.clone());
         assert!(!dest3.exists(), "orphaned temp must be cleaned on next boot");
+        #[cfg(target_os = "macos")]
+        assert!(
+            !retained_untracked.exists(),
+            "retained staging file must be cleaned on next boot"
+        );
         assert_eq!(fs::read_to_string(&target).unwrap(), "new-content");
 
         // 4. Packaged builds strictly ignore FLEET_E2E_DESKTOP_DOWNLOAD_DIR.
