@@ -1,5 +1,21 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.ui.input.pointer.pointerInput
+import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
+import com.dotobokuri.fleet.nativeapp.conversation.ChatTopBar
+import com.dotobokuri.fleet.nativeapp.conversation.HoldForMessageMenu
+import com.dotobokuri.fleet.nativeapp.conversation.PERSON_BUBBLE_FRACTION
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -116,22 +132,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * B-16 Objective Detail bottom-anchored follow-up composer & collapsible Goal Chat drawer.
- *
- * Parity rules:
- * - NEVER auto-opens on screen entry (`drawerOpen` starts false; opens only on explicit user
- *   tap or upon sending a message).
- * - Projects owning Commodore transcript (`threadObjectiveId` / `objective` / `references`) +
- *   `consultations` + `decisions` + related `asks` via [ObjectiveConversationProjector].
- * - Reuses #3736 `ReferenceComposer` + `buildCommodoreAtDeckSections` (`ReferenceCandidateAvatar`).
- * - Sends to `POST /api/v1/commodore/message` with `threadObjectiveId = objective.id`.
+ * The objective's own conversation: what the person and the Commodore said about it, the Commander's
+ * consultations, and the decisions. Sends to the owning Commodore with this objective attached.
  */
-internal class ObjectiveDrawerOverlayHost {
-  var active by mutableStateOf<(@Composable () -> Unit)?>(null)
-}
-
 @Composable
-internal fun ObjectiveDetailBottomConversationDock(
+internal fun ObjectiveGoalChat(
   session: ConsoleSessionHandle,
   objective: ObjectiveItem,
   commodoreName: String,
@@ -139,9 +144,9 @@ internal fun ObjectiveDetailBottomConversationDock(
   activeObjectives: List<HomeActiveObjectiveItem>,
   avatarLooks: Map<String, AvatarLook>,
   korean: Boolean,
-  modifier: Modifier = Modifier,
-  overlayHost: ObjectiveDrawerOverlayHost? = null,
+  onClose: () -> Unit,
 ) {
+  BackHandler(onBack = onClose)
   val palette = rememberHomePalette()
   val isDark = LocalFleetDarkTheme.current
   val accent = remember(isDark) { conversationAccent(isDark) }
@@ -152,8 +157,6 @@ internal fun ObjectiveDetailBottomConversationDock(
   val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
   val readOnly = !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL || objective.archived
 
-  // Strictly NEVER auto-open on entry.
-  var drawerOpen by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var decisionsOnly by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var document by remember(session.sessionKey, objective.id) { mutableStateOf(ReferenceDocument()) }
   var quotes by remember(session.sessionKey, objective.id) { mutableStateOf<List<ConversationQuote>>(emptyList()) }
@@ -179,20 +182,9 @@ internal fun ObjectiveDetailBottomConversationDock(
   val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
   val launchImagePicker = rememberComposerPicker(attachmentState, attachmentStrings)
 
-  DisposableEffect(overlayHost, editors.imageId, editors.quoteId, readOnly) {
-    if (overlayHost != null && !readOnly && (editors.imageId != null || editors.quoteId != null)) {
-      overlayHost.active = {
-        editors.Overlay(attachmentState, attachmentStrings, quotes) { quotes = it }
-      }
-    } else {
-      overlayHost?.active = null
-    }
-    onDispose { overlayHost?.active = null }
-  }
-
   // Refresh owning commodore transcript when drawer opens or new events arrive.
-  DisposableEffect(session.sessionKey, objective.commodoreId, drawerOpen) {
-    val detach = if (drawerOpen && session.isValid) {
+  DisposableEffect(session.sessionKey, objective.commodoreId) {
+    val detach = if (session.isValid) {
       session.conversationEvents?.subscribe(objective.commodoreId) { signal ->
         when (signal) {
           is HubSignal.Event, HubSignal.Ready -> reloadTick += 1
@@ -203,9 +195,8 @@ internal fun ObjectiveDetailBottomConversationDock(
     onDispose { detach?.invoke() }
   }
 
-  LaunchedEffect(session.sessionKey, objective.commodoreId, drawerOpen, reloadTick) {
+  LaunchedEffect(session.sessionKey, objective.commodoreId, reloadTick) {
     if (!session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return@LaunchedEffect
-    if (!drawerOpen && entries.isNotEmpty()) return@LaunchedEffect
     if (entries.isEmpty()) isLoading = true
     try {
       val raw = session.transcript(objective.commodoreId, before = null, limit = 120)
@@ -236,8 +227,8 @@ internal fun ObjectiveDetailBottomConversationDock(
   }
 
   val listState = rememberLazyListState()
-  LaunchedEffect(drawerOpen, displayedItems.size) {
-    if (drawerOpen && displayedItems.isNotEmpty()) {
+  LaunchedEffect(displayedItems.size) {
+    if (displayedItems.isNotEmpty()) {
       listState.animateScrollToItem(displayedItems.lastIndex)
     }
   }
@@ -288,7 +279,6 @@ internal fun ObjectiveDetailBottomConversationDock(
             if (attachmentIds.isNotEmpty()) {
               attachmentState.clearSentAttachments(attachmentIds)
             }
-            drawerOpen = true
             reloadTick += 1
           } catch (e: CancellationException) {
             throw e
@@ -302,193 +292,56 @@ internal fun ObjectiveDetailBottomConversationDock(
     }
   }
 
-  Surface(
-    modifier = modifier
-      .fillMaxWidth()
-      .imePadding(),
-    color = palette.canvas,
-    shadowElevation = 6.dp,
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .navigationBarsPadding(),
-    ) {
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-
-      // Expandable Goal Chat Drawer (explicit user toggle or post-send only)
-      AnimatedVisibility(
-        visible = drawerOpen,
-        enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+  Box(Modifier.fillMaxSize().background(chatPageColor(isDark)).pointerInput(Unit) {}) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+      ChatTopBar(
+        name = if (korean) "목표 대화" else "Goal chat",
+        backLabel = if (korean) "뒤로" else "Back",
+        onBack = onClose,
+        avatar = {
+          MongleObjectiveAvatarView(objective.id, avatarLooks, "O", size = 32.dp, state = objective.commanderAvatarState())
+        },
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.canvas),
-        ) {
-          // Drawer Header: `목표 대화`, participant names, `결정만` switch, collapse button
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-              SwarmTitleText(
-                title = if (korean) "목표 대화" else "Goal chat",
-                isSwarm = objective.isSwarm,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.primaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                korean = korean,
-              )
-              val participantNames = projection.participants.map { it.name }.distinct().joinToString(" · ")
-              val metaText = if (decisionsOnly) {
-                if (korean) "결정 ${projection.decisions.size}개 · 시간순" else "Decisions: ${projection.decisions.size} · Oldest first"
-              } else {
-                participantNames.ifBlank { commodoreName }
-              }
-              Text(
-                text = metaText,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = if (korean) "결정만" else "Decisions only",
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.secondaryText,
-                maxLines = 1,
-              )
-              Switch(
-                checked = decisionsOnly,
-                onCheckedChange = { decisionsOnly = it },
-              )
-            }
-            IconButton(
-              onClick = { drawerOpen = false },
-              modifier = Modifier.size(36.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.ExpandMore,
-                contentDescription = if (korean) "접기" else "Collapse",
-                tint = palette.secondaryText,
-              )
-            }
-          }
-
-          HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-
-          // Drawer Timeline
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(min = 120.dp, max = 300.dp),
-          ) {
-            when {
-              isLoading && displayedItems.isEmpty() -> {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                  CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-              }
-              displayedItems.isEmpty() -> {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                  Text(
-                    text = if (decisionsOnly) {
-                      if (korean) "기록된 결정이 아직 없어요." else "No decisions recorded yet."
-                    } else {
-                      if (korean) "이 목표에 이어진 대화가 아직 없어요." else "No conversation on this objective yet."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.mutedText,
-                    textAlign = TextAlign.Center,
-                  )
-                }
-              }
-              else -> {
-                LazyColumn(
-                  state = listState,
-                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  items(displayedItems, key = { it.id }) { item ->
-                    ObjectiveChatRow(
-                      item = item,
-                      commodoresById = commodoresById,
-                      avatarLooks = avatarLooks,
-                      accentBubble = accent.bubble,
-                      accentInk = accent.ink,
-                      isDark = isDark,
-                      korean = korean,
-                    )
-                  }
-                }
-              }
-            }
-          }
-          HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+        FleetMenuButton(if (korean) "대화 메뉴" else "Conversation menu") { dismiss ->
+          FleetMenuItem(
+            if (decisionsOnly) Icons.Outlined.Forum else Icons.Outlined.Check,
+            if (decisionsOnly) (if (korean) "모두 보기" else "Show everything") else if (korean) "결정만 보기" else "Decisions only",
+          ) { dismiss(); decisionsOnly = !decisionsOnly }
         }
       }
-
-      // Collapsed handle bar (to explicitly open/close Goal Chat drawer)
-      if (!drawerOpen) {
-        val count = projection.items.count { it !is ObjectiveChatItem.DateDivider }
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button) { drawerOpen = true }
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.ChatBubbleOutline,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = palette.secondaryText,
+      Box(Modifier.weight(1f).fillMaxWidth()) {
+        when {
+          isLoading && displayedItems.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
+          displayedItems.isEmpty() -> Text(
+            text = if (decisionsOnly) {
+              if (korean) "기록된 결정이 아직 없어요." else "No decisions recorded yet."
+            } else {
+              if (korean) "이 목표에 이어진 대화가 아직 없어요." else "No conversation on this objective yet."
+            },
+            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = palette.secondaryText,
+            textAlign = TextAlign.Center,
           )
-          SwarmTitleText(
-            title = if (korean) "목표 대화" else "Goal chat",
-            isSwarm = objective.isSwarm,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.primaryText,
-            maxLines = 1,
-            korean = korean,
-          )
-          if (count > 0) {
-            Text(
-              text = count.toString(),
-              style = MaterialTheme.typography.labelSmall,
-              color = palette.mutedText,
-            )
+          else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            val personWidth = (maxWidth - 40.dp) * PERSON_BUBBLE_FRACTION
+            LazyColumn(Modifier.fillMaxSize(), listState, PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+              itemsIndexed(displayedItems, key = { _, item -> item.id }) { index, item ->
+                val before = displayedItems.subList(0, index).lastOrNull { it !is ObjectiveChatItem.DateDivider }
+                ObjectiveChatRow(
+                  item = item,
+                  named = item.speakerKey != before?.speakerKey,
+                  commodoresById = commodoresById,
+                  avatarLooks = avatarLooks,
+                  accentBubble = accent.bubble,
+                  accentInk = accent.ink,
+                  personWidth = personWidth,
+                  korean = korean,
+                  onQuote = if (readOnly) null else ({ quotes = ConversationQuoteCodec.add(quotes, it) }),
+                )
+              }
+            }
           }
-          if (projection.decisions.isNotEmpty()) {
-            Text(
-              text = if (korean) "· 결정 ${projection.decisions.size}개" else "· ${projection.decisions.size} decisions",
-              style = MaterialTheme.typography.labelSmall,
-              color = palette.mutedText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-          } else {
-            Spacer(Modifier.weight(1f))
-          }
-          Icon(
-            imageVector = Icons.Outlined.ExpandLess,
-            contentDescription = if (korean) "목표 대화 열기" else "Open goal chat",
-            modifier = Modifier.size(18.dp),
-            tint = palette.mutedText,
-          )
         }
       }
 
@@ -629,160 +482,74 @@ internal fun ObjectiveDetailBottomConversationDock(
         )
       }
     }
+    if (!readOnly) editors.Overlay(attachmentState, attachmentStrings, quotes) { quotes = it }
   }
 }
+
+private val ObjectiveChatItem.speakerKey: String?
+  get() = when (this) {
+    is ObjectiveChatItem.Line -> speaker.key
+    is ObjectiveChatItem.Decision -> speaker.key
+    is ObjectiveChatItem.DateDivider -> null
+  }
 
 @Composable
 private fun ObjectiveChatRow(
   item: ObjectiveChatItem,
+  named: Boolean,
   commodoresById: Map<String, CommodoreItem>,
   avatarLooks: Map<String, AvatarLook>,
   accentBubble: androidx.compose.ui.graphics.Color,
   accentInk: androidx.compose.ui.graphics.Color,
-  isDark: Boolean,
+  personWidth: androidx.compose.ui.unit.Dp,
   korean: Boolean,
+  onQuote: ((ConversationQuote) -> Unit)?,
 ) {
   val palette = rememberHomePalette()
-  val shape = remember(isDark) { ChatBubbleShape }
-
+  val top = Modifier.padding(top = if (named) FleetSpace.Turn else FleetSpace.Paragraph)
   when (item) {
-    is ObjectiveChatItem.DateDivider -> {
-      Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
-        Text(item.label, style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
+    is ObjectiveChatItem.DateDivider -> Unit
+    is ObjectiveChatItem.Decision -> Column(top.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(
+        "${item.speaker.name} · ${if (korean) "결정" else "Decision"}",
+        style = MaterialTheme.typography.bodySmall, color = palette.secondaryText,
+      )
+      HoldForMessageMenu(item.at, listOf(item.title, item.answer).filter(String::isNotBlank).joinToString("\n"), item.speaker.name, onQuote) {
+        Column {
+          Text(item.title, style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
+          if (item.answer.isNotBlank()) Text("→ ${item.answer}", style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
+        }
       }
     }
-    is ObjectiveChatItem.Decision -> {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          ObjectiveSpeakerAvatar(item.speaker, commodoresById, avatarLooks)
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Surface(shape = RoundedCornerShape(999.dp), color = palette.statusPositiveBg) {
-                Text(
-                  text = if (korean) "결정" else "Decision",
-                  color = palette.statusPositive,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                )
-              }
-              Text(
-                text = item.title,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.primaryText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              if (item.at > 0L) {
-                Text(
-                  text = formatDrawerClockTime(item.at, korean),
-                  style = MaterialTheme.typography.labelSmall,
-                  color = palette.mutedText,
-                  maxLines = 1,
-                )
-              }
-            }
-            if (item.answer.isNotBlank()) {
-              Text(
-                text = "→ ${item.answer}",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.secondaryText,
-              )
+    is ObjectiveChatItem.Line -> if (item.speaker.kind == ObjectiveChatSpeakerKind.HUMAN) {
+      Column(top.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        HoldForMessageMenu(item.at, item.text, item.speaker.name, onQuote, Modifier.widthIn(max = personWidth)) {
+          Surface(color = accentBubble, shape = ChatBubbleShape) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              if (item.quotes.isNotEmpty()) SentQuotes(item.quotes, korean)
+              if (item.text.isNotEmpty()) Text(item.text, style = MaterialTheme.typography.bodyLarge, color = accentInk)
             }
           }
         }
       }
-    }
-    is ObjectiveChatItem.Line -> {
-      val isHuman = item.speaker.kind == ObjectiveChatSpeakerKind.HUMAN
-      val clockText = remember(item.at, korean) { if (item.at > 0L) formatDrawerClockTime(item.at, korean) else "" }
-      if (isHuman) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
-          horizontalAlignment = Alignment.End,
-          verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-          if (clockText.isNotEmpty()) {
-            Text(
-              text = clockText,
-              style = MaterialTheme.typography.labelSmall,
-              color = palette.mutedText,
-              maxLines = 1,
-            )
-          }
-          Surface(color = accentBubble, shape = shape) {
-            Column(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              if (item.quotes.isNotEmpty()) {
-                SentQuotes(item.quotes, korean)
-              }
-              if (item.text.isNotEmpty()) {
-                Text(
-                  text = item.text,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = accentInk,
-                )
-              }
-            }
-          }
-        }
-      } else {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
+    } else Column(top.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      val tag = when (item.kind) {
+        "consult" -> if (korean) "자문" else "Consultation"
+        "reply" -> if (korean) "답변" else "Reply"
+        "ask" -> if (korean) "질문" else "Question"
+        else -> null
+      }
+      if (named || tag != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           ObjectiveSpeakerAvatar(item.speaker, commodoresById, avatarLooks)
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val tag = when (item.kind) {
-              "consult" -> if (korean) "${item.speaker.name} · 자문" else "${item.speaker.name} · Consultation"
-              "reply" -> if (korean) "${item.speaker.name} · 답변" else "${item.speaker.name} · Reply"
-              "ask" -> if (korean) "${item.speaker.name} · 질문" else "${item.speaker.name} · Question"
-              else -> item.speaker.name
-            }
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = tag,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.primaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              if (clockText.isNotEmpty()) {
-                Text(
-                  text = clockText,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = palette.mutedText,
-                  maxLines = 1,
-                )
-              }
-            }
-            MarkdownBody(
-              text = item.text,
-              style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-              color = palette.primaryText,
-            )
-          }
+          Text(
+            listOfNotNull(item.speaker.name, tag).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          )
         }
+      }
+      HoldForMessageMenu(item.at, item.text, item.speaker.name, onQuote) {
+        MarkdownBody(item.text, MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), palette.primaryText)
       }
     }
   }
@@ -819,9 +586,4 @@ private fun ObjectiveSpeakerAvatar(
     }
     ObjectiveChatSpeakerKind.HUMAN -> Unit
   }
-}
-
-private fun formatDrawerClockTime(atMs: Long, korean: Boolean): String {
-  val locale = if (korean) Locale.KOREAN else Locale.ENGLISH
-  return DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(atMs))
 }

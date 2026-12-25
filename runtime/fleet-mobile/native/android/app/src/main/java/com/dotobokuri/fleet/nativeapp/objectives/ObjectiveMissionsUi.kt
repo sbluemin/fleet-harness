@@ -83,15 +83,12 @@ internal fun DetailMissionRow(
   numbered: Map<String, IndexedValue<ObjectiveMissionItem>>,
   assigneeRole: String,
   strings: ObjectivesStrings,
-  showDivider: Boolean,
   focused: Boolean,
 ) {
   val ko = strings.isKorean
   val tokens = LocalFleetTokens.current
   val tint = when (status) {
-    MissionStatus.DONE -> tokens.positive
-    MissionStatus.RUNNING -> tokens.aurora
-    MissionStatus.AWAITING -> tokens.apexInk
+    MissionStatus.AWAITING -> tokens.warnInk
     MissionStatus.ERROR -> MaterialTheme.colorScheme.error
     else -> tokens.textSecondary
   }
@@ -99,7 +96,7 @@ internal fun DetailMissionRow(
   val running = status == MissionStatus.RUNNING
   var expanded by rememberSaveable(mission.id, focused, running) { mutableStateOf(focused || running) }
   Column(
-    Modifier.fillMaxWidth().background(if (focused) tokens.apexGlow else Color.Transparent),
+    Modifier.fillMaxWidth().background(if (focused) tokens.rowSelected else Color.Transparent),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Column(
@@ -113,9 +110,7 @@ internal fun DetailMissionRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Text("#$index", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
-        Surface(color = tint.copy(alpha = 0.1f), shape = MaterialTheme.shapes.small) {
-          Text(label, Modifier.padding(horizontal = 7.dp, vertical = 4.dp), color = tint, style = MaterialTheme.typography.labelMedium)
-        }
+        Text(label, color = tint, style = MaterialTheme.typography.bodySmall)
         Text(assigneeRole, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
         Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null)
       }
@@ -151,7 +146,7 @@ internal fun DetailMissionRow(
             Text(
               if (ko) "선행 #$number" else "Needs #$number",
               Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
-              color = if (parent?.value?.done == true) tokens.positive else tokens.textSecondary,
+              color = tokens.textSecondary,
             )
           }
           Column(Modifier.weight(1f)) {
@@ -182,6 +177,5 @@ internal fun DetailMissionRow(
           maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
-    if (showDivider) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
   }
 }

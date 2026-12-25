@@ -79,14 +79,14 @@ internal fun highlightBoardText(text: String, search: String) = buildAnnotatedSt
 }
 
 @Composable
-private fun SearchField(value: String, hint: String, clear: String, modifier: Modifier, onChange: (String) -> Unit) {
+private fun SearchField(value: String, hint: String, clear: String, modifier: Modifier, clearable: Boolean = value.isNotEmpty(), onChange: (String) -> Unit) {
   OutlinedTextField(
     value = value,
     onValueChange = onChange,
     singleLine = true,
     placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-    trailingIcon = if (value.isEmpty()) null else ({
+    trailingIcon = if (!clearable) null else ({
       IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, contentDescription = clear) }
     }),
     shape = MaterialTheme.shapes.large,
@@ -102,12 +102,12 @@ internal fun BoardFilterBar(
   counts: Map<String, Int>,
   avatarLooks: Map<String, AvatarLook>,
   strings: ObjectivesStrings,
-  reviewCount: Int,
-  inbox: Boolean,
-  onInbox: () -> Unit,
+  searchOpen: Boolean,
+  onSearchOpen: (Boolean) -> Unit,
+  sheetOpen: Boolean,
+  onSheetOpen: (Boolean) -> Unit,
   onChange: (BoardFilters) -> Unit,
 ) {
-  var sheet by rememberSaveable { mutableStateOf(false) }
   val ko = strings.isKorean
   val reset = if (ko) "초기화" else "Reset"
   val filterLabel = if (ko) "필터" else "Filters"
@@ -118,53 +118,46 @@ internal fun BoardFilterBar(
   )
   val active = conditions.filter { it.second }.map { it.first to it.third } +
     owners.filter { it.id in filters.owners }.map { it.name to filters.toggleOwner(it.id) }
-  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+  // Nothing sits above the list until the person searches or filters.
+  Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+    if (searchOpen) {
       SearchField(
         filters.query, if (ko) "목표 · 브리핑 · 사령관 검색" else "Search the board",
-        reset, Modifier.weight(1f),
-      ) { onChange(filters.copy(query = it)) }
-      IconButton(onClick = { sheet = true }) { Icon(Icons.Outlined.Tune, contentDescription = filterLabel) }
-    }
-    Row(
-      modifier = Modifier.horizontalScroll(rememberScrollState()),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      FilterChip(
-        selected = false,
-        onClick = onInbox,
-        label = { Text(when {
-          !inbox -> "${strings.inboxTitle} $reviewCount"
-          strings.isKorean -> "보드로 돌아가기"
-          else -> "Back to board"
-        }) },
-      )
-      if (active.isNotEmpty() || filters.search.isNotEmpty()) {
-        TextButton(onClick = { onChange(BoardFilters()) }) { Text(reset) }
-      }
-      active.forEach { (label, next) ->
-        FilterChip(
-          selected = true,
-          onClick = { onChange(next) },
-          label = { Text(label, Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-          trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = null, Modifier.size(16.dp)) },
-        )
+        if (ko) "검색 닫기" else "Close search", Modifier.fillMaxWidth(), clearable = true,
+      ) {
+        onChange(filters.copy(query = it))
+        if (it.isEmpty() && filters.query.isEmpty()) onSearchOpen(false)
       }
     }
-    CommodoreFilterBar(owners, avatarLooks, counts, filters.owners, strings) { onChange(filters.selectOwner(it)) }
+    if (active.isNotEmpty()) {
+      Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        active.forEach { (label, next) ->
+          FilterChip(
+            selected = true,
+            onClick = { onChange(next) },
+            label = { Text(label, Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = if (ko) "조건 빼기" else "Remove filter", Modifier.size(16.dp)) },
+          )
+        }
+        TextButton(onClick = { onChange(BoardFilters(query = filters.query)) }) { Text(reset) }
+      }
+    }
   }
-  if (sheet) {
+  if (sheetOpen) {
     var nameQuery by rememberSaveable { mutableStateOf("") }
     val matches = remember(owners, nameQuery) { owners.filter { it.name.contains(nameQuery.trim(), ignoreCase = true) } }
     ModalBottomSheet(
-      onDismissRequest = { sheet = false },
+      onDismissRequest = { onSheetOpen(false) },
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
       Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(filterLabel, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = { onChange(BoardFilters()); nameQuery = "" }) { Text(reset) }
-        TextButton(onClick = { sheet = false }) { Text(if (ko) "완료" else "Done") }
+        TextButton(onClick = { onSheetOpen(false) }) { Text(if (ko) "완료" else "Done") }
       }
       LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         conditions.forEach { (label, checked, next) ->
@@ -212,73 +205,5 @@ private fun FilterOption(
     Text(label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (count != null) Text(count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     Checkbox(checked = checked, onCheckedChange = null)
-  }
-}
-
-@Composable
-private fun CommodoreFilterBar(
-  owners: List<CommodoreItem>,
-  avatarLooks: Map<String, AvatarLook>,
-  counts: Map<String, Int>,
-  selected: Set<String>,
-  strings: ObjectivesStrings,
-  onSelect: (String?) -> Unit,
-) {
-  val colors = MaterialTheme.colorScheme
-  LazyRow(
-    modifier = Modifier.fillMaxWidth().semantics { contentDescription = strings.commodoreFilterAria },
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    item {
-      val active = selected.isEmpty()
-      CommodoreFilterItem(strings.allCommodoresFilter, active, { onSelect(null) }) {
-        Box(
-          Modifier.size(40.dp).background(if (active) colors.onSurface else colors.surfaceVariant, CircleShape),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            counts.values.sum().toString(), style = MaterialTheme.typography.labelLarge,
-            color = if (active) colors.surface else colors.onSurfaceVariant,
-          )
-        }
-      }
-    }
-    items(owners, key = { it.id }) { owner ->
-      val active = owner.id in selected
-      CommodoreFilterItem(owner.name, active, { onSelect(owner.id) }) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-          MongleAvatarView(
-            commodoreId = owner.id, avatarLooks = avatarLooks,
-            runPhase = owner.runPhase, runStep = owner.runStep,
-            fallbackInitial = owner.name.take(1), size = 40.dp,
-            modifier = if (active) Modifier.border(2.dp, colors.onSurface, CircleShape) else Modifier,
-          )
-          Text(
-            (counts[owner.id] ?: 0).toString(),
-            modifier = Modifier.align(Alignment.BottomEnd)
-              .background(colors.surface, CircleShape).border(1.dp, colors.outlineVariant, CircleShape)
-              .padding(horizontal = 5.dp, vertical = 1.dp),
-            style = MaterialTheme.typography.labelSmall, color = colors.onSurface,
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun CommodoreFilterItem(name: String, selected: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
-  Column(
-    modifier = Modifier.widthIn(min = 48.dp, max = 78.dp)
-      .selectable(selected, role = Role.Tab, onClick = onClick).padding(bottom = 6.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { icon() }
-    Text(
-      name, style = MaterialTheme.typography.labelMedium,
-      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-      color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
   }
 }

@@ -1,5 +1,23 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.dotobokuri.fleet.nativeapp.mongle.ListAvatar
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.label
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -73,7 +91,7 @@ internal fun ObjectiveRosterSection(
 ) {
   val ko = strings.isKorean
   val counts = objective.missions.groupingBy { it.memberId }.eachCount()
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(Modifier.fillMaxWidth()) {
     RosterRow(
       avatarObjectiveId = objective.id,
       avatarRole = MongleSpec.ROLE_COMMANDER,
@@ -93,7 +111,6 @@ internal fun ObjectiveRosterSection(
     )
     objective.members.forEach { member ->
       key(member.id) {
-        HorizontalDivider()
         val session = sessions[member.id]?.takeIf { member.sessionName != null }
         val activity = session.rosterActivity(objective.archived)
         val current = if (activity == RosterActivity.CLOSED) member.launch
@@ -126,6 +143,7 @@ internal fun ObjectiveRosterSection(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RosterRow(
   avatarObjectiveId: String,
@@ -150,46 +168,49 @@ private fun RosterRow(
 ) {
   val ko = strings.isKorean
   val colors = MaterialTheme.colorScheme
-  val active = activity == RosterActivity.WORKING || activity == RosterActivity.AWAITING
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .then(if (onChat != null) Modifier.clickable(role = Role.Button, onClick = onChat) else Modifier)
-        .padding(vertical = 2.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+  val working = activity == RosterActivity.WORKING
+  val broken = failed || member?.failure != null || member?.noReportTool == true || next?.failed != null
+  var open by rememberSaveable(avatarObjectiveId) { mutableStateOf(false) }
+  val face: @Composable () -> Unit = {
+    ListAvatar(working) {
       MongleObjectiveAvatarView(
         objectiveId = avatarObjectiveId,
         avatarLooks = avatarLooks,
         fallbackInitial = role.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C",
-        size = 30.dp,
+        size = 36.dp,
         state = avatarState,
         role = avatarRole,
       )
-      Text(role, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-      Text(
-        activity.label(ko, failed, count), style = MaterialTheme.typography.labelMedium,
-        color = when {
-          active -> colors.primary
-          failed -> colors.error
-          else -> colors.onSurfaceVariant
-        },
-      )
-      if (onChat != null) {
-        IconButton(onClick = onChat, modifier = Modifier.size(32.dp)) {
-          Icon(
-            imageVector = Icons.Outlined.ChatBubbleOutline,
-            contentDescription = if (ko) "$role 대화" else "Chat with $role",
-            tint = colors.primary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
+    }
+  }
+  FleetRow(
+    title = role,
+    onClick = { open = true },
+    inPage = true,
+    modifier = Modifier.semantics { stateDescription = activity.label(ko, failed, count) },
+    leading = face,
+    trailing = {
+      if (activity == RosterActivity.AWAITING) FleetRowMark(FleetMark.NEEDS_YOU, FleetMark.NEEDS_YOU.label(ko))
+      else if (broken) FleetRowMark(FleetMark.FAILED, if (failed) FleetMark.FAILED.label(ko) else if (ko) "확인 필요" else "Check")
+      else Text(activity.label(ko, failed, count), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
+    },
+  )
+  if (open) ModalBottomSheet(
+    onDismissRequest = { open = false },
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    shape = FleetShape.Sheet,
+    containerColor = LocalFleetTokens.current.surfacePanel,
+  ) {
+  Column(
+    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    FleetTitle(role, Modifier.align(Alignment.CenterHorizontally).semantics { heading() })
+    if (onChat != null) {
+      Button(onClick = { open = false; onChat() }, Modifier.fillMaxWidth()) { Text(if (ko) "$role 대화" else "Chat with $role") }
     }
     member?.sessionName?.takeUnless { it == role }?.let {
-      Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+      Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     member?.brief?.let { Text(objectiveLinks(it), style = MaterialTheme.typography.bodySmall) }
     if (showModel) {
@@ -202,6 +223,7 @@ private fun RosterRow(
           enabled = !sending,
           onClick = {
             val selected = next?.takeIf { it.failed == null }?.selection ?: model
+            open = false
             onEdit(RosterEditor.Model(member?.id, role, selected, activity))
           },
         ) { Text((if (ko) "모델 · " else "Model · ") + label) }
@@ -252,14 +274,15 @@ private fun RosterRow(
     }
     if (editable && member != null) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(enabled = !sending, onClick = { onEdit(RosterEditor.Details(member)) }) {
+        TextButton(enabled = !sending, onClick = { open = false; onEdit(RosterEditor.Details(member)) }) {
           Text(if (ko) "역할 · 브리프 편집" else "Edit role and brief")
         }
-        TextButton(enabled = !sending, onClick = { onEdit(RosterEditor.Remove(member)) }) {
+        TextButton(enabled = !sending, onClick = { open = false; onEdit(RosterEditor.Remove(member)) }) {
           Text(if (ko) "삭제" else "Remove", color = colors.error)
         }
       }
     }
+  }
   }
 }
 
