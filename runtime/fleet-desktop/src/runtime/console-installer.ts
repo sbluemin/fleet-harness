@@ -70,11 +70,24 @@ export async function installConsole(options: InstallConsoleOptions): Promise<In
 /** 실행 중인 `latest`는 건드리지 않고, 다음 시작이 이름만 바꿔 쓸 검증된 설치본을 만든다. */
 export async function prepareConsole(options: Omit<InstallConsoleOptions, "beforePromote" | "canPromote"> & { readonly signal?: AbortSignal }): Promise<InstalledConsole> {
   return stageConsole(options, PREPARATION_PREFIX, async (staging, fileSystem) => {
+    await readThrough(staging, options.signal);
     options.signal?.throwIfAborted();
     await retryWindowsLock(options.platform, () => fileSystem.rm(options.paths.prepared));
     await retryWindowsLock(options.platform, () => fileSystem.rename(staging, options.paths.prepared));
     return options.paths.prepared;
   });
+}
+
+/**
+ * 갓 설치한 파일은 처음 열릴 때 Windows의 실시간 검사를 받아 Console 기동을 몇 초 늦춘다.
+ * 준비하는 동안 한 번 읽어 그 비용을 다음 시작에서 덜어낸다. 읽지 못해도 준비본은 그대로 쓸 수 있다.
+ */
+async function readThrough(root: string, signal?: AbortSignal): Promise<void> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (signal?.aborted) return;
+    if (entry.isFile()) await readFile(path.join(entry.parentPath, entry.name)).catch(() => undefined);
+  }
 }
 
 /**
