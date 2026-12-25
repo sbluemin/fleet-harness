@@ -640,6 +640,12 @@ fn configure_macos_menu_items(
 }
 
 #[cfg(target_os = "macos")]
+const FALLBACK_FULLSCREEN_ITEM_TAG: isize = 0x464C_4653;
+
+#[cfg(target_os = "macos")]
+static MENU_OBSERVERS_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+#[cfg(target_os = "macos")]
 fn apply_macos_menu_items(
     mtm: objc2::MainThreadMarker,
     view_title: &'static str,
@@ -648,6 +654,8 @@ fn apply_macos_menu_items(
     use objc2::sel;
     use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
     use objc2_foundation::{ns_string, NSString};
+
+    install_macos_menu_observers();
 
     let app = NSApplication::sharedApplication(mtm);
     let Some(main_menu) = app.mainMenu() else { return };
@@ -708,7 +716,9 @@ fn apply_macos_menu_items(
         collapse_duplicate_separators(wm);
     }
 
-    if !main_menu_has_toggle_full_screen(&main_menu) {
+    deduplicate_full_screen_items(&main_menu);
+
+    if count_toggle_full_screen_items(&main_menu) == 0 {
         let fs_title = localized_enter_full_screen_title();
         let fs_item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -718,6 +728,7 @@ fn apply_macos_menu_items(
                 ns_string!("f"),
             )
         };
+        fs_item.setTag(FALLBACK_FULLSCREEN_ITEM_TAG);
         fs_item.setKeyEquivalentModifierMask(
             NSEventModifierFlags::Control | NSEventModifierFlags::Command,
         );
@@ -732,27 +743,218 @@ fn apply_macos_menu_items(
             wm.insertItem_atIndex(&fs_item, 0);
         }
     }
+
+    // Re-check on the next main-thread turn so if AppKit auto-inserts its own
+    // toggleFullScreen: item right after setMainMenu:/setWindowsMenu:, Accessibility
+    // readers still observe a single entry even before any menu is opened.
+    dispatch2::DispatchQueue::main().exec_async(|| {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(mtm);
+            if let Some(main_menu) = app.mainMenu() {
+                deduplicate_full_screen_items(&main_menu);
+                cleanup_view_and_window_separators(&main_menu);
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
-fn main_menu_has_toggle_full_screen(main_menu: &objc2_app_kit::NSMenu) -> bool {
-    let target = objc2::sel!(toggleFullScreen:);
-    for i in 0..main_menu.numberOfItems() {
-        let Some(top) = main_menu.itemAtIndex(i) else { continue };
+fn install_macos_menu_observers() {
+    MENU_OBSERVERS_INSTALLED.call_once(|| unsafe {
+        use block2::RcBlock;
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSApplication;
+        use objc2_foundation::{ns_string, NSNotification, NSNotificationCenter};
+
+        let center = NSNotificationCenter::defaultCenter();
+
+        // Right before any menu opens (including View/Window), ensure at most one
+        // toggleFullScreen: item exists synchronously.
+        let on_begin_tracking = RcBlock::new(move |_notif: std::ptr::NonNull<NSNotification>| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                let app = NSApplication::sharedApplication(mtm);
+                if let Some(main_menu) = app.mainMenu() {
+                    deduplicate_full_screen_items(&main_menu);
+                    cleanup_view_and_window_separators(&main_menu);
+                }
+            }
+        });
+        let obs1 = center.addObserverForName_object_queue_usingBlock(
+            Some(ns_string!("NSMenuDidBeginTrackingNotification")),
+            None,
+            None,
+            &on_begin_tracking,
+        );
+        std::mem::forget(obs1);
+
+        // Whenever AppKit auto-inserts a system toggleFullScreen: item into any menu
+        // (even without user interaction, e.g. before Accessibility inspection), drop
+        // our fallback item on the next main-thread micro-turn to avoid re-entrant mutation.
+        let on_did_add_item = RcBlock::new(move |_notif: std::ptr::NonNull<NSNotification>| {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let app = NSApplication::sharedApplication(mtm);
+            let Some(main_menu) = app.mainMenu() else { return };
+            if count_toggle_full_screen_items(&main_menu) >= 2
+                || view_or_window_has_dangling_separator(&main_menu)
+            {
+                dispatch2::DispatchQueue::main().exec_async(|| {
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        let app = NSApplication::sharedApplication(mtm);
+                        if let Some(main_menu) = app.mainMenu() {
+                            deduplicate_full_screen_items(&main_menu);
+                            cleanup_view_and_window_separators(&main_menu);
+                        }
+                    }
+                });
+            }
+        });
+        let obs2 = center.addObserverForName_object_queue_usingBlock(
+            Some(ns_string!("NSMenuDidAddItemNotification")),
+            None,
+            None,
+            &on_did_add_item,
+        );
+        std::mem::forget(obs2);
+
+        // Re-check after entering or exiting full screen.
+        for name in [
+            ns_string!("NSWindowDidEnterFullScreenNotification"),
+            ns_string!("NSWindowDidExitFullScreenNotification"),
+        ] {
+            let on_fs = RcBlock::new(move |_notif: std::ptr::NonNull<NSNotification>| {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    let app = NSApplication::sharedApplication(mtm);
+                    if let Some(main_menu) = app.mainMenu() {
+                        deduplicate_full_screen_items(&main_menu);
+                        cleanup_view_and_window_separators(&main_menu);
+                    }
+                }
+            });
+            let obs = center.addObserverForName_object_queue_usingBlock(
+                Some(name),
+                None,
+                None,
+                &on_fs,
+            );
+            std::mem::forget(obs);
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn view_or_window_has_dangling_separator(main_menu: &objc2_app_kit::NSMenu) -> bool {
+    for idx in [2isize, 3isize] {
+        let Some(top) = main_menu.itemAtIndex(idx) else { continue };
         let Some(sub) = top.submenu() else { continue };
-        for j in 0..sub.numberOfItems() {
-            let Some(item) = sub.itemAtIndex(j) else { continue };
-            if item.action() == Some(target) {
+        let count = sub.numberOfItems();
+        if count == 0 {
+            continue;
+        }
+        if sub.itemAtIndex(0).is_some_and(|i| i.isSeparatorItem())
+            || sub.itemAtIndex(count - 1).is_some_and(|i| i.isSeparatorItem())
+        {
+            return true;
+        }
+        let mut prev_sep = false;
+        for j in 0..count {
+            let is_sep = sub.itemAtIndex(j).is_some_and(|i| i.isSeparatorItem());
+            if is_sep && prev_sep {
                 return true;
             }
+            prev_sep = is_sep;
         }
     }
     false
 }
 
 #[cfg(target_os = "macos")]
+fn cleanup_view_and_window_separators(main_menu: &objc2_app_kit::NSMenu) {
+    for idx in [2isize, 3isize] {
+        if let Some(top) = main_menu.itemAtIndex(idx) {
+            if let Some(sub) = top.submenu() {
+                collapse_duplicate_separators(&sub);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn count_toggle_full_screen_items(main_menu: &objc2_app_kit::NSMenu) -> usize {
+    let target = objc2::sel!(toggleFullScreen:);
+    let mut total = 0;
+    for i in 0..main_menu.numberOfItems() {
+        let Some(top) = main_menu.itemAtIndex(i) else { continue };
+        let Some(sub) = top.submenu() else { continue };
+        for j in 0..sub.numberOfItems() {
+            let Some(item) = sub.itemAtIndex(j) else { continue };
+            if item.action() == Some(target) {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+
+/// If AppKit added its own `toggleFullScreen:` item alongside our fallback item (or if
+/// multiple `toggleFullScreen:` items ever appear across menus), removes our tagged
+/// fallback item(s) so exactly one entry remains regardless of insertion order.
+#[cfg(target_os = "macos")]
+fn deduplicate_full_screen_items(main_menu: &objc2_app_kit::NSMenu) {
+    let target = objc2::sel!(toggleFullScreen:);
+    let mut total = 0usize;
+    let mut has_system_item = false;
+    let mut ours: Vec<(isize, isize)> = Vec::new();
+
+    for i in 0..main_menu.numberOfItems() {
+        let Some(top) = main_menu.itemAtIndex(i) else { continue };
+        let Some(sub) = top.submenu() else { continue };
+        for j in 0..sub.numberOfItems() {
+            let Some(item) = sub.itemAtIndex(j) else { continue };
+            if item.action() == Some(target) {
+                total += 1;
+                if item.tag() == FALLBACK_FULLSCREEN_ITEM_TAG {
+                    ours.push((i, j));
+                } else {
+                    has_system_item = true;
+                }
+            }
+        }
+    }
+
+    if total < 2 {
+        return;
+    }
+
+    // If a system-provided item exists, remove all of our fallback items; otherwise keep the first.
+    let to_remove = if has_system_item {
+        &ours[..]
+    } else if ours.len() > 1 {
+        &ours[1..]
+    } else {
+        &[]
+    };
+
+    let mut touched_menus = Vec::new();
+    for &(top_idx, item_idx) in to_remove.iter().rev() {
+        let Some(top) = main_menu.itemAtIndex(top_idx) else { continue };
+        let Some(sub) = top.submenu() else { continue };
+        if item_idx < sub.numberOfItems() {
+            sub.removeItemAtIndex(item_idx);
+            touched_menus.push(top_idx);
+        }
+    }
+    for top_idx in touched_menus {
+        if let Some(top) = main_menu.itemAtIndex(top_idx) {
+            if let Some(sub) = top.submenu() {
+                collapse_duplicate_separators(&sub);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn collapse_duplicate_separators(menu: &objc2_app_kit::NSMenu) {
-    let mut prev_sep = false;
+    let mut prev_sep = true; // also drop any leading separator
     let mut i: isize = 0;
     while i < menu.numberOfItems() {
         let Some(item) = menu.itemAtIndex(i) else { break };
@@ -766,6 +968,16 @@ fn collapse_duplicate_separators(menu: &objc2_app_kit::NSMenu) {
             prev_sep = false;
         }
         i += 1;
+    }
+    // Drop any trailing separator left behind when an item at the end was removed.
+    while menu.numberOfItems() > 0 {
+        let last_idx = menu.numberOfItems() - 1;
+        let Some(last) = menu.itemAtIndex(last_idx) else { break };
+        if last.isSeparatorItem() {
+            menu.removeItemAtIndex(last_idx);
+        } else {
+            break;
+        }
     }
 }
 
