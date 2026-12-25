@@ -8,6 +8,7 @@ import {
   type ManagedConnection,
 } from "@fleet-console/screen/connection";
 import { createMemoryDesktopBridge, resolveDesktopBridge } from "../bridge-client.js";
+import { createAppOriginFetch } from "./app-fetch.js";
 import { createConnectionSlot, DesktopSocketOpenError, RELAY_REQUEST_ID_HEADER } from "./connections.js";
 import {
   bindDesktopWakeEvents,
@@ -1131,5 +1132,73 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     expect(activeMsgListeners).toBe(0);
     expect(activeCloseListeners).toBe(0);
     expect(closedSocketIds).toContain("sock-late-open");
+  });
+
+  it("serializes Blob and FormData bodies to ArrayBuffer with Content-Type preserved for app-origin fetches while leaving cross-origin untouched", async () => {
+    const fake = createMemoryDesktopBridge();
+    const seen: Array<{ readonly url: string; readonly contentType: string | null; readonly body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        contentType: new Headers(init?.headers).get("content-type"),
+        body: init?.body,
+      });
+      return new Response(JSON.stringify({ id: "att-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const handle = createDesktopConnectionTransport(
+      fake.bridge,
+      { id: "home", kind: "home", closed: false },
+      { fetch: fetchMock },
+    );
+
+    try {
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const blob = new Blob([pngBytes], { type: "image/png" });
+      await handle.transport.request("/api/v1/agent/attachments", {
+        method: "POST",
+        body: blob,
+      });
+      expect(seen[0]?.contentType).toBe("image/png");
+      expect(seen[0]?.body).toBeInstanceOf(ArrayBuffer);
+      expect(new Uint8Array(seen[0]!.body as ArrayBuffer)).toEqual(pngBytes);
+
+      await handle.transport.request("/api/v1/agent/attachments", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: blob,
+      });
+      expect(seen[1]?.contentType).toBe("application/octet-stream");
+      expect(seen[1]?.body).toBeInstanceOf(ArrayBuffer);
+
+      const form = new FormData();
+      form.append("field", "value");
+      form.append("file", blob, "shot.png");
+      await handle.transport.request("/api/v1/agent/attachments", {
+        method: "POST",
+        body: form,
+      });
+      expect(seen[2]?.contentType).toMatch(/^multipart\/form-data;\s*boundary=/iu);
+      expect(seen[2]?.body).toBeInstanceOf(ArrayBuffer);
+      const multipartText = new TextDecoder().decode(seen[2]!.body as ArrayBuffer);
+      expect(multipartText).toContain('name="field"');
+      expect(multipartText).toContain("value");
+      expect(multipartText).toContain('filename="shot.png"');
+    } finally {
+      handle.dispose();
+    }
+
+    // Direct window.fetch wrapper converts app-origin Blob/FormData but leaves cross-origin Blob untouched.
+    const wrapped = createAppOriginFetch(fetchMock, () => "fleet-desktop://app/index.html");
+    const directBlob = new Blob(["hello"], { type: "text/plain" });
+    await wrapped("/s/home/api/v1/agent/attachments", { method: "POST", body: directBlob });
+    expect(seen[3]?.body).toBeInstanceOf(ArrayBuffer);
+    expect(seen[3]?.contentType).toBe("text/plain");
+
+    await wrapped("https://example.com/upload", { method: "POST", body: directBlob });
+    expect(seen[4]?.body).toBe(directBlob);
   });
 });

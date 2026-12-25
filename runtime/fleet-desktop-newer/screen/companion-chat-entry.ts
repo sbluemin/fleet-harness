@@ -50,6 +50,11 @@ import {
   type BridgeSocketClientLike,
   type SocketByteTransport,
 } from "./slots/connection-transport.js";
+import {
+  needsAsyncAppBodyNormalization,
+  normalizeAsyncAppBody,
+  normalizeSyncAppBody,
+} from "./slots/app-fetch.js";
 import { createSlotValue } from "./slots/slot-value.js";
 
 export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
@@ -537,6 +542,22 @@ export function createCompanionHomeRelayTransport(
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
     }
+    const headers = new Headers(init?.headers);
+    let normalizedBody = init?.body;
+    if (needsAsyncAppBodyNormalization(normalizedBody)) {
+      try {
+        normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
+        throw createTransportError("unreachable", "Companion home relay request body serialization failed");
+      }
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      }
+    } else if (normalizedBody !== undefined) {
+      normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
+    }
+
     const controller = new AbortController();
     const abortNow = (): void => {
       if (!controller.signal.aborted) {
@@ -552,6 +573,8 @@ export function createCompanionHomeRelayTransport(
     try {
       response = await fetchImpl(url, {
         ...init,
+        headers,
+        ...(normalizedBody !== undefined ? { body: normalizedBody } : {}),
         signal: controller.signal,
       });
     } catch (err) {

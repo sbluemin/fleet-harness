@@ -32,6 +32,11 @@ import type {
   DesktopBridgeClient,
 } from "../bridge-client.js";
 import type { OpenedSocket, SocketKind, SocketLike, SocketOpenError } from "./contract.js";
+import {
+  needsAsyncAppBodyNormalization,
+  normalizeAsyncAppBody,
+  normalizeSyncAppBody,
+} from "./app-fetch.js";
 
 export const RELAY_REQUEST_ID_HEADER = "X-Fleet-Relay-Request-Id";
 
@@ -852,6 +857,23 @@ export function createDesktopConnectionTransport(
     const headers = new Headers(init?.headers);
     headers.set(RELAY_REQUEST_ID_HEADER, relayId);
 
+    let normalizedBody = init?.body;
+    if (needsAsyncAppBodyNormalization(normalizedBody)) {
+      try {
+        normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
+      } catch (err) {
+        if (signal?.aborted) {
+          throw signal.reason ?? err;
+        }
+        throw new DesktopTransportError("unreachable", "unreachable");
+      }
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      }
+    } else if (normalizedBody !== undefined) {
+      normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
+    }
+
     signal?.addEventListener("abort", cancelAndAbort, { once: true });
     activeRequestCancels.add(cancelAndAbort);
 
@@ -860,6 +882,7 @@ export function createDesktopConnectionTransport(
       response = await fetchImpl(relayPath(record.id, path), {
         ...init,
         headers,
+        ...(normalizedBody !== undefined ? { body: normalizedBody } : {}),
         signal: internalController.signal,
       });
     } catch (err) {
