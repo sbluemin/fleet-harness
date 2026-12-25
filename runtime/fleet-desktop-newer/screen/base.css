@@ -84,3 +84,50 @@ html[data-fleet-webview="webkit"] :is(
 ) {
   overflow-y: scroll;
 }
+
+/* Pause CSS animations and transitions in WKWebView while the main window is closed/hidden so
+   ambient effects (e.g. Admiral float & blur transitions) do not trigger GPU repaints. */
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] *,
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] *::before,
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}
+
+/* Hidden offscreen probe used by `installWkDocumentHelpers` to detect macOS classic ("Always")
+   vs overlay ("When scrolling") scrollbars without inline styles (strict CSP). */
+.fleet-wk-scrollbar-probe {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 100px;
+  height: 100px;
+  overflow-y: scroll;
+  scrollbar-width: thin;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.fleet-wk-scrollbar-probe-inner {
+  width: 100%;
+  height: 200px;
+}
+
+/* Under macOS "Show scroll bars: Always", AppKit's native `scrollbar-width: thin` is 13px whereas
+   Chromium's is 11px (-2px content shift in Settings). Switch to custom 11px scrollbars ONLY when
+   classic scrollbars are active, preserving 0px native overlay scrollbars in "When scrolling". */
+html[data-fleet-webview="webkit"][data-fleet-classic-scrollbars] :is(
+  .settings-modal-scroll,
+  .settings-modal-results
+) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+html[data-fleet-webview="webkit"][data-fleet-classic-scrollbars] :is(
+  .settings-modal-scroll,
+  .settings-modal-results
+)::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}

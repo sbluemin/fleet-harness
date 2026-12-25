@@ -45,6 +45,8 @@ pub trait DownloadHandler: Send + Sync {
     fn decide(&self, caller: &Caller, url: &tauri::Url, destination: &mut PathBuf) -> bool;
     /// `success` false: remove the temporary file and leave the chosen one as it was.
     fn finished(&self, caller: &Caller, url: &tauri::Url, success: bool);
+    /// A link to our own scheme that the webview will not download itself (WebView2). `name` is the link's `download` attribute.
+    fn start(&self, _caller: &Caller, _url: &tauri::Url, _name: Option<String>) {}
 }
 
 struct Shared {

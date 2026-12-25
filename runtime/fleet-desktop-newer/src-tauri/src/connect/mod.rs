@@ -349,6 +349,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
     {
         let reg_snap = Arc::clone(&registry);
         let ext_ready = Arc::clone(&external_links);
+        let managed_snap = Arc::clone(&deps.managed);
         ctx.bridge
             .section(Role::Main, "connections", move |_| {
                 let ext = Arc::clone(&ext_ready);
@@ -356,7 +357,11 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                     ext.mark_ready();
                 });
-                reg_snap.bootstrap_json()
+                let mut section = reg_snap.bootstrap_json();
+                if let Some(id) = managed_snap.startup_id().filter(|id| reg_snap.get(id).is_some()) {
+                    section["startupId"] = id.into();
+                }
+                section
             });
     }
 

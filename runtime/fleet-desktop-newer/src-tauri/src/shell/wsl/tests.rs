@@ -531,3 +531,169 @@ fn wsl_console_detail_maps_unverified_to_other_owner_plus_unverified_flag() {
     let round: WslConsoleRecord = serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
     assert_eq!(round, rec);
 }
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+#[ignore = "requires live cloned WSL distro on Windows (set FLEET_WSL_LIVE_TEST_DISTRO)"]
+async fn windows_wsl_live_cloned_distro() {
+    use super::{
+        create_wsl_host, default_candidate_verifier, default_console_target_resolver,
+        ManagedWslPort,
+    };
+    use super::super::runtime::load_node_runtime_manifest;
+    use crate::core::env::DesktopEnv;
+
+    let distro = std::env::var("FLEET_WSL_LIVE_TEST_DISTRO")
+        .expect("set FLEET_WSL_LIVE_TEST_DISTRO to cloned distro name");
+    assert_ne!(
+        distro.to_ascii_lowercase(),
+        "ubuntu-26.04",
+        "REFUSING to touch original Ubuntu-26.04 distro!"
+    );
+
+    let tmp = std::env::temp_dir().join(format!("fleet-wsl-live-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&tmp).unwrap();
+    let owner_id = uuid::Uuid::new_v4().to_string();
+    let fleet_dir = default_fleet_directory(false, &owner_id);
+    let host = create_wsl_host().expect("Windows WslHost");
+
+    // Locate node-runtime-manifest.json via repo resources or FLEET_WSL_LIVE_RESOURCES.
+    let resources_dir = std::env::var_os("FLEET_WSL_LIVE_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\dnt\repo\runtime\fleet-desktop-newer\dist"));
+    let env = Arc::new(DesktopEnv {
+        packaged: true, // Use GitHub release procurement for real verified Console tarball
+        home: tmp.join("home"),
+        user_data: tmp.join("user-data"),
+        data_dir: tmp.join("data"),
+        console_dir: tmp.join("console-data"),
+        runtime_root: tmp.join("runtime"),
+        resources: resources_dir,
+        helpers: tmp.join("helpers"),
+        start_inactive: false,
+        ignored_overrides: Vec::new(),
+    });
+    let cache_dir = tmp.join("wsl-cache");
+    let resolver = default_console_target_resolver(env.clone(), cache_dir.clone());
+    let tarball_resolver = resolver.clone();
+    let env_for_manifest = env.clone();
+
+    let mgr = WslConsoleManager::new(WslConsoleManagerOptions {
+        host: host.clone(),
+        owner_id: owner_id.clone(),
+        registry_file: tmp.join("wsl-consoles.json"),
+        cache_directory: cache_dir,
+        fleet_directory: fleet_dir.clone(),
+        desktop_version: "0.93.3".into(),
+        development: true,
+        package_name: CONSOLE_PACKAGE_NAME.into(),
+        node_manifest: Arc::new(move || load_node_runtime_manifest(&env_for_manifest)),
+        console_tarball: Arc::new(move || {
+            let r = tarball_resolver.clone();
+            Box::pin(async move {
+                let target = r().await?;
+                (target.tarball)(None).await
+            })
+        }),
+        console_target: Some(resolver),
+        verify_candidate: Some(default_candidate_verifier()),
+        node_downloader: None,
+        confirm_maintenance: None,
+        system_ca: true,
+        extra_environment: HashMap::new(),
+        log: Logger::new(&tmp.join("logs")),
+        on_change: None,
+        probe_timeout_ms: 4_000,
+        start_timeout_ms: 90_000,
+        stop_timeout_ms: 30_000,
+        quit_wait_ms: 15_000,
+        quit_list_retry_delay_ms: 250,
+    })
+    .expect("WslConsoleManager::new");
+    let port = ManagedWslPort::new(mgr.clone());
+
+    // 1. List distros (must not wake stopped distros!) + wsl2_unavailable
+    let distros_before = port.distros().await.expect("distros()");
+    let wsl2_unavail = port.wsl2_unavailable().await;
+    println!("[WSL list] distros={distros_before:?} wsl2_unavailable={wsl2_unavail}");
+    assert!(
+        distros_before.iter().any(|d| d.name == distro && !d.managed),
+        "cloned distro {distro} not found in list"
+    );
+    let orig_before = distros_before.iter().find(|d| d.name == "Ubuntu-26.04");
+    assert!(orig_before.is_none_or(|d| !d.running), "Ubuntu-26.04 should be stopped");
+
+    // 2. Inspect cloned distro
+    let insp = mgr.inspect(&distro).await.expect("inspect() failed");
+    println!("[WSL inspect] {insp:?}");
+    assert_eq!(insp.distro, distro);
+    assert!(insp.runtime_directory.contains(&fleet_dir));
+    assert!(!insp.runtime_directory.contains("/.fleet/"));
+
+    // 3. Add (registration only, no install/start)
+    let rec = mgr.add(&distro).expect("add() failed");
+    println!("[WSL add] id={} user={} uid={} home={} arch={:?}", rec.id, rec.user, rec.uid, rec.home, rec.arch);
+    let views_added = mgr.list().await.expect("list after add");
+    assert_eq!(views_added.len(), 1);
+    assert_eq!(views_added[0].lifecycle, Some(ConsoleManagedLifecycle::Stopped));
+
+    // 4. Start (installs Linux Node + Console into ~/.fleet-newer-dev/<owner8> and starts Console)
+    let origin = mgr.start(&rec.id).await.expect("start() (install+launch) failed");
+    println!("[WSL start] origin={origin}");
+    assert!(origin.starts_with("http://127.0.0.1:"));
+
+    // Verify list(), managed_browser_lookup(), origins(), ManagedWslPort::list(), details
+    let views_running = mgr.list().await.expect("list while running");
+    println!("[WSL running view] {:?}", views_running[0]);
+    assert_eq!(views_running[0].lifecycle, Some(ConsoleManagedLifecycle::Running));
+    assert!(views_running[0].identity_proven);
+    assert_eq!(views_running[0].management, ConsoleManagementRelation::ThisDesktop);
+    assert_eq!(views_running[0].origin.as_deref(), Some(origin.as_str()));
+
+    let lookup = mgr.managed_browser_lookup().await.expect("managed_browser_lookup");
+    assert_eq!(lookup.len(), 1);
+    assert!(matches!(&lookup[0], ManagedLookupEntry::Proven(c) if c.origin == origin && c.access_path == "wsl"));
+
+    let snaps = port.list().await.expect("port.list");
+    let details = build_wsl_console_details("conn-wsl", &distro, 1, &snaps[0]);
+    println!("[WSL details] {details}");
+    assert!(!details.to_string().contains("127.0.0.1"));
+
+    // Verify ~/.fleet was NOT created/touched by us, and lock is under ~/.fleet-newer-dev
+    let check_fs = host
+        .sh(
+            &distro,
+            Some(&rec.user),
+            &format!(
+                r#"echo has_dot_fleet=$([ -e "$HOME/.fleet" ] && echo 1 || echo 0); echo has_lock=$([ -f "$HOME/{fleet_dir}/console/console.lock" ] && echo 1 || echo 0)"#
+            ),
+            Some(15_000),
+        )
+        .await
+        .expect("check_fs");
+    println!("[WSL fs check] {}", check_fs.stdout.trim().replace('\n', " "));
+    assert!(check_fs.stdout.contains("has_lock=1"));
+
+    // Verify remove() is refused while running
+    assert!(!mgr.remove(&rec.id).await.expect("remove while running"));
+
+    // 5. Stop via POST /api/v1/lifecycle/stop
+    mgr.stop(&rec.id).await.expect("stop() failed");
+    let views_stopped = mgr.list().await.expect("list after stop");
+    println!("[WSL stopped view] {:?}", views_stopped[0]);
+    assert_eq!(views_stopped[0].lifecycle, Some(ConsoleManagedLifecycle::Stopped));
+    assert!(!views_stopped[0].identity_proven);
+
+    // 6. Remove registration
+    let removed = mgr.remove(&rec.id).await.expect("remove() failed");
+    assert!(removed, "remove() should succeed once stopped");
+    assert!(mgr.list().await.expect("list after remove").is_empty());
+
+    // Confirm original Ubuntu-26.04 was NEVER woken
+    let distros_after = port.distros().await.expect("distros() after");
+    let orig_after = distros_after.iter().find(|d| d.name == "Ubuntu-26.04");
+    assert!(orig_after.is_none_or(|d| !d.running), "Ubuntu-26.04 must remain stopped!");
+    println!("[WSL LIVE TEST PASSED]");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

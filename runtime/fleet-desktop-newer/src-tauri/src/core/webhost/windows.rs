@@ -273,6 +273,11 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         let trusted = text(|out| args.Source(out)).starts_with(&format!("{APP_ORIGIN}/"));
         let Ok(serde_json::Value::Object(message)) = serde_json::from_str(&text(|out| args.TryGetWebMessageAsString(out))) else { return Ok(()) };
         if let (true, Some(id)) = (trusted, message.get("cancelStream").and_then(|id| id.as_u64())) { cancel_live(&owner.label, id); return Ok(()) }
+        if let (true, Some(url)) = (trusted, message.get("download").and_then(|url| url.as_str())) {
+            let name = message.get("name").and_then(|name| name.as_str()).filter(|name| !name.is_empty()).map(str::to_owned);
+            if let (Ok(url), Some(handler)) = (tauri::Url::parse(url), host.download.get()) { handler.start(&owner, &url, name); }
+            return Ok(());
+        }
         let (Some(id), Some(call)) = (message.get("fleet").and_then(|id| id.as_u64()), message.get("call").and_then(|call| call.as_str())) else { return Ok(()) };
         let (app, label) = (host.app.clone(), owner.label.clone());
         if !trusted {
@@ -290,28 +295,17 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         Ok(())
     })), &mut token)?;
 
-    // Everything Electron denies is denied; the screen needs clipboard writes and the device font list only.
+    // Everything Electron denies is denied; the screen needs clipboard writes and the device font list only. A second download
+    // without a click asks here too: refusing it blocks every later one, and each already passes connect's allowlist and save dialog.
     let host = shared.clone();
     web.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
         args.PermissionKind(&mut kind)?;
-        let allowed = kind == COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS && text(|out| args.Uri(out)).starts_with(APP_ORIGIN);
+        let allowed = matches!(kind, COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS) && text(|out| args.Uri(out)).strip_prefix(APP_ORIGIN).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
         if !allowed { host.log.info(format!("webview permission denied kind={}", kind.0)); }
         args.SetState(if allowed { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })
     })), &mut token)?;
-
-    // The request above needs a click, and the state stays "prompt" even after it was allowed. Electron answers "granted" at once,
-    // which the font picker relies on when the settings open, so our origin is allowed before the first document.
-    let host = shared.clone();
-    let granted = SetPermissionStateCompletedHandler::create(Box::new(move |status| {
-        if let Err(error) = status { host.log.error(format!("device fonts could not be allowed: {error}")); }
-        Ok(())
-    }));
-    if let Err(error) = web.cast::<ICoreWebView2_13>().and_then(|web| web.Profile()).and_then(|profile| profile.cast::<ICoreWebView2Profile4>())
-        .and_then(|profile| profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, &HSTRING::from(APP_ORIGIN), COREWEBVIEW2_PERMISSION_STATE_ALLOW, &granted)) {
-        shared.log.error(format!("device fonts could not be allowed: {error}"));
-    }
 
     let host = shared;
     web.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |web, args| {

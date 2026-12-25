@@ -243,6 +243,7 @@ pub struct WindowController {
     handoff_pending: AtomicBool,
     console_ready: AtomicBool,
     quitting: AtomicBool,
+    start_maximized: AtomicBool,
     normal_bounds: Mutex<Option<Rect>>,
     save_seq: AtomicU64,
     last_window_state_json: Mutex<String>,
@@ -264,6 +265,7 @@ impl WindowController {
             handoff_pending: AtomicBool::new(true),
             console_ready: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            start_maximized: AtomicBool::new(false),
             normal_bounds: Mutex::new(None),
             save_seq: AtomicU64::new(0),
             last_window_state_json: Mutex::new(String::new()),
@@ -344,9 +346,9 @@ impl WindowController {
         };
         let window = builder.build()?;
 
-        if initial.maximized {
-            let _ = window.maximize();
-        }
+        // Defer maximize until `show_initial_entry_window` so Win32 `SW_MAXIMIZE` does not
+        // reveal a blank main window before the startup entry veil has loaded and painted.
+        self.start_maximized.store(initial.maximized, Ordering::SeqCst);
 
         let canvas_hex = self.state.remembered_canvas_color();
         self.apply_window_background(&window, &canvas_hex);
@@ -385,6 +387,8 @@ impl WindowController {
                 if !ctrl.is_quitting() {
                     api.prevent_close();
                     let _ = win_handle.hide();
+                    #[cfg(target_os = "windows")]
+                    super::window_windows::refresh_caption_overlay();
                     ctrl.ctx.hub.announce(Fact::MainWindowVisible(false));
                 }
             }
@@ -411,27 +415,38 @@ impl WindowController {
         } else {
             let _ = window.show();
             let _ = window.set_focus();
+            #[cfg(target_os = "windows")]
+            super::veil_windows::focus_active_webview(&self.ctx.app);
         }
         self.place_traffic_lights_on(&window);
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.ctx.hub.announce(Fact::MainWindowVisible(true));
         self.emit_window_state_if_changed();
     }
 
     pub fn show_initial_entry_window(&self) {
         let Some(window) = self.main_window() else { return };
+        let maximize = self.start_maximized.swap(false, Ordering::SeqCst);
         if self.ctx.env.start_inactive {
             show_window_inactive(&window);
         } else {
+            // On a hidden window `maximize` only records the state on Windows (tao); `show` then opens it maximized.
+            if maximize { let _ = window.maximize(); }
             let _ = window.show();
             let _ = window.set_focus();
         }
         self.place_traffic_lights_on(&window);
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.ctx.hub.announce(Fact::MainWindowVisible(true));
     }
 
     pub fn hide_main_window(&self) {
         if let Some(window) = self.main_window() {
             let _ = window.hide();
+            #[cfg(target_os = "windows")]
+            super::window_windows::refresh_caption_overlay();
             self.ctx.hub.announce(Fact::MainWindowVisible(false));
         }
     }
@@ -691,7 +706,8 @@ impl WindowController {
         if !maximized && !fullscreen {
             self.capture_normal_bounds(window);
         }
-        if let Some(rect) = *self.normal_bounds.lock() {
+        let rect = *self.normal_bounds.lock();
+        if let Some(rect) = rect {
             self.state.save_window_state(SavedWindowState {
                 x: rect.x,
                 y: rect.y,

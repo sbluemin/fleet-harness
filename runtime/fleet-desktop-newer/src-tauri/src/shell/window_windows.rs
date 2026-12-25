@@ -5,15 +5,19 @@
 #![allow(dead_code)]
 
 use std::{
+    cell::Cell,
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
     ptr,
-    sync::{Arc, Once, OnceLock},
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc, Once, OnceLock,
+    },
 };
 
 use parking_lot::Mutex;
 use serde_json::json;
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::core::{bridge::To, hub::Fact};
 use super::{
@@ -43,49 +47,61 @@ type Uint = u32;
 type Bool = i32;
 
 const MAIN_SUBCLASS_ID: usize = 0x464C_4D4E;
-const WEBVIEW_CHILD_SUBCLASS_ID: usize = 0x464C_5756;
 
-const WS_POPUP: Dword = 0x8000_0000;
-const WS_EX_TOOLWINDOW: Dword = 0x0000_0080;
+const CS_VREDRAW: Uint = 0x0001;
+const CS_HREDRAW: Uint = 0x0002;
+const CS_DBLCLKS: Uint = 0x0008;
+
+const WS_CHILD: Dword = 0x4000_0000;
+const WS_CLIPSIBLINGS: Dword = 0x0400_0000;
 const WS_EX_LAYERED: Dword = 0x0008_0000;
-const WS_EX_TRANSPARENT: Dword = 0x0000_0020;
-const WS_EX_NOACTIVATE: Dword = 0x0800_0000;
+const WS_EX_NOREDIRECTIONBITMAP: Dword = 0x0020_0000;
 
 const GWL_EXSTYLE: i32 = -20;
 const LWA_ALPHA: Dword = 0x0000_0002;
 
 const SWP_NOSIZE: Uint = 0x0001;
-const SWP_NOZORDER: Uint = 0x0004;
 const SWP_NOACTIVATE: Uint = 0x0010;
+const SWP_SHOWWINDOW: Uint = 0x0040;
 
 const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
+
+const HOVER_DEFAULT: Dword = 0xFFFF_FFFF;
+
+const IDC_ARROW: *const u16 = 32512usize as *const u16;
+const IDC_SIZENWSE: *const u16 = 32642usize as *const u16;
+const IDC_SIZENESW: *const u16 = 32643usize as *const u16;
+const IDC_SIZENS: *const u16 = 32645usize as *const u16;
 
 const WM_DESTROY: Uint = 0x0002;
 const WM_SIZE: Uint = 0x0005;
 const WM_ACTIVATE: Uint = 0x0006;
 const WM_SETFOCUS: Uint = 0x0007;
-const WM_CLOSE: Uint = 0x0010;
 const WM_QUERYENDSESSION: Uint = 0x0011;
 const WM_ENDSESSION: Uint = 0x0016;
 const WM_SHOWWINDOW: Uint = 0x0018;
+const WM_CANCELMODE: Uint = 0x001F;
+const WM_SETCURSOR: Uint = 0x0020;
 const WM_WINDOWPOSCHANGED: Uint = 0x0047;
 const WM_NCHITTEST: Uint = 0x0084;
 const WM_NCMOUSEMOVE: Uint = 0x00A0;
 const WM_NCLBUTTONDOWN: Uint = 0x00A1;
 const WM_NCLBUTTONUP: Uint = 0x00A2;
 const WM_NCLBUTTONDBLCLK: Uint = 0x00A3;
+const WM_NCRBUTTONDOWN: Uint = 0x00A4;
+const WM_NCRBUTTONUP: Uint = 0x00A5;
+const WM_NCRBUTTONDBLCLK: Uint = 0x00A6;
 const WM_KEYDOWN: Uint = 0x0100;
 const WM_SYSCOMMAND: Uint = 0x0112;
-const WM_MOUSEWHEEL: Uint = 0x020A;
 const WM_PARENTNOTIFY: Uint = 0x0210;
-const WM_MOVING: Uint = 0x0216;
+const WM_CAPTURECHANGED: Uint = 0x0215;
 const WM_POWERBROADCAST: Uint = 0x0218;
 const WM_EXITSIZEMOVE: Uint = 0x0232;
 const WM_DPICHANGED: Uint = 0x02E0;
 const WM_NCMOUSELEAVE: Uint = 0x02A2;
+const WM_MOUSELEAVE: Uint = 0x02A3;
 
-const HTTRANSPARENT: Lresult = -1;
 const HTMINBUTTON: Lresult = 8;
 const HTMAXBUTTON: Lresult = 9;
 const HTTOP: Lresult = 12;
@@ -95,6 +111,7 @@ const HTCLOSE: Lresult = 20;
 
 const SC_MINIMIZE: Wparam = 0xF020;
 const SC_MAXIMIZE: Wparam = 0xF030;
+const SC_CLOSE: Wparam = 0xF060;
 const SC_RESTORE: Wparam = 0xF120;
 
 const PBT_APMRESUMESUSPEND: Wparam = 0x0007;
@@ -275,6 +292,7 @@ extern "system" {
     fn GetModuleHandleW(module_name: *const u16) -> Hinstance;
     fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> Bool;
     fn GetLastError() -> Dword;
+    fn GetCurrentThreadId() -> Dword;
 }
 
 #[link(name = "gdi32")]
@@ -323,7 +341,6 @@ extern "system" {
         flags: Uint,
     ) -> Bool;
     fn GetClientRect(hwnd: Hwnd, rect: *mut WinRect) -> Bool;
-    fn ClientToScreen(hwnd: Hwnd, pt: *mut WinPoint) -> Bool;
     fn ScreenToClient(hwnd: Hwnd, pt: *mut WinPoint) -> Bool;
     fn IsZoomed(hwnd: Hwnd) -> Bool;
     fn IsWindowVisible(hwnd: Hwnd) -> Bool;
@@ -346,11 +363,9 @@ extern "system" {
     ) -> Bool;
     fn TrackMouseEvent(tme: *mut TrackMouseEventStruct) -> Bool;
     fn PostMessageW(hwnd: Hwnd, msg: Uint, wparam: Wparam, lparam: Lparam) -> Bool;
-    fn EnumChildWindows(
-        parent: Hwnd,
-        enum_fn: unsafe extern "system" fn(Hwnd, Lparam) -> Bool,
-        lparam: Lparam,
-    ) -> Bool;
+    fn SendMessageW(hwnd: Hwnd, msg: Uint, wparam: Wparam, lparam: Lparam) -> Lresult;
+    fn LoadCursorW(hinstance: Hinstance, cursor_name: *const u16) -> Hcursor;
+    fn SetCursor(hcursor: Hcursor) -> Hcursor;
     fn EnumDisplayMonitors(
         hdc: Hdc,
         clip: *const WinRect,
@@ -444,28 +459,36 @@ pub fn query_work_areas() -> (Vec<Rect>, Rect) {
 }
 
 pub fn show_window_inactive(window: &WebviewWindow) {
-    if let Ok(hwnd) = window.hwnd() {
-        unsafe {
-            ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+    if is_on_ui_thread() {
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+            }
         }
+    } else {
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+                }
+            }
+        });
     }
 }
 
-pub fn set_window_alpha(window: &WebviewWindow, alpha: f64) {
-    if let Ok(hwnd) = window.hwnd() {
-        let byte = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
-            if (ex as Dword) & WS_EX_LAYERED == 0 {
-                SetWindowLongPtrW(hwnd.0, GWL_EXSTYLE, ex | (WS_EX_LAYERED as isize));
+pub fn set_window_alpha(_window: &WebviewWindow, alpha: f64) {
+    let byte = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    {
+        let mut guard = overlay_lock().lock();
+        if let Some(ref mut st) = *guard {
+            if st.window_alpha != byte {
+                st.window_alpha = byte;
+                st.state_epoch = st.state_epoch.wrapping_add(1);
             }
-            SetLayeredWindowAttributes(hwnd.0, 0, byte, LWA_ALPHA);
         }
-        if let Some(ref mut st) = *overlay_lock().lock() {
-            st.window_alpha = byte;
-        }
-        refresh_caption_overlay();
     }
+    schedule_refresh_on_ui();
 }
 
 pub fn is_on_battery() -> bool {
@@ -503,28 +526,91 @@ struct PaintedCaptionKey {
 struct OverlayState {
     main_hwnd: usize,
     overlay_hwnd: usize,
+    top_resize_hwnd: usize,
     ctrl: Arc<WindowController>,
     hovered: Option<CaptionButton>,
     pressed: Option<CaptionButton>,
+    tracking_mouse: bool,
     focused: bool,
     dark_mode: bool,
+    last_dwm_dark: Option<bool>,
     symbol_color: String,
     veil_active: bool,
     veil_scheme: Option<String>,
     fullscreen: bool,
     window_alpha: u8,
+    last_applied_window_alpha: u8,
     last_dpi: u32,
     last_w: i32,
     last_h: i32,
+    state_epoch: u64,
     last_painted: Option<PaintedCaptionKey>,
 }
 
 static OVERLAY: OnceLock<Mutex<Option<OverlayState>>> = OnceLock::new();
 static OVERLAY_CLASS_ONCE: Once = Once::new();
+static TOP_RESIZE_CLASS_ONCE: Once = Once::new();
 static QUIT_BASE: OnceLock<Arc<Base>> = OnceLock::new();
+static UI_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static IN_REFRESH: Cell<bool> = const { Cell::new(false) };
+}
+
+struct ResetCell<'a>(&'a Cell<bool>);
+impl Drop for ResetCell<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
 
 fn overlay_lock() -> &'static Mutex<Option<OverlayState>> {
     OVERLAY.get_or_init(|| Mutex::new(None))
+}
+
+fn is_on_ui_thread() -> bool {
+    let ui_tid = UI_THREAD_ID.load(Ordering::Relaxed);
+    ui_tid != 0 && unsafe { GetCurrentThreadId() } == ui_tid
+}
+
+/// Dispatches caption overlay + DWM/alpha refresh onto the Win32 UI thread without blocking,
+/// coalescing bursty off-thread updates and preventing re-entrant refresh loops.
+fn schedule_refresh_on_ui() {
+    if is_on_ui_thread() {
+        IN_REFRESH.with(|in_refresh| {
+            if in_refresh.get() {
+                REFRESH_PENDING.store(true, Ordering::SeqCst);
+                return;
+            }
+            in_refresh.set(true);
+            let _reset = ResetCell(in_refresh);
+            loop {
+                REFRESH_PENDING.store(false, Ordering::SeqCst);
+                refresh_caption_overlay_on_ui();
+                if !REFRESH_PENDING.swap(false, Ordering::SeqCst) {
+                    break;
+                }
+            }
+        });
+        return;
+    }
+
+    if !REFRESH_PENDING.swap(true, Ordering::SeqCst) {
+        if let Some(app) = APP_HANDLE.get() {
+            if app
+                .run_on_main_thread(|| {
+                    schedule_refresh_on_ui();
+                })
+                .is_err()
+            {
+                REFRESH_PENDING.store(false, Ordering::SeqCst);
+            }
+        } else {
+            REFRESH_PENDING.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 pub fn register_quit_base(base: Arc<Base>) {
@@ -537,13 +623,13 @@ fn ensure_overlay_window_class() -> Vec<u16> {
         let hinst = GetModuleHandleW(ptr::null());
         let wc = WndClassExW {
             cb_size: std::mem::size_of::<WndClassExW>() as Uint,
-            style: 0,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
             lpfn_wnd_proc: overlay_wnd_proc,
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance: hinst,
             h_icon: ptr::null_mut(),
-            h_cursor: ptr::null_mut(),
+            h_cursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
             hbr_background: ptr::null_mut(),
             lpsz_menu_name: ptr::null(),
             lpsz_class_name: class_name.as_ptr(),
@@ -554,20 +640,283 @@ fn ensure_overlay_window_class() -> Vec<u16> {
     class_name
 }
 
+fn ensure_top_resize_window_class() -> Vec<u16> {
+    let class_name = to_wide("FleetNewerTopResizeStrip");
+    TOP_RESIZE_CLASS_ONCE.call_once(|| unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        let wc = WndClassExW {
+            cb_size: std::mem::size_of::<WndClassExW>() as Uint,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            lpfn_wnd_proc: top_resize_wnd_proc,
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: hinst,
+            h_icon: ptr::null_mut(),
+            h_cursor: LoadCursorW(ptr::null_mut(), IDC_SIZENS),
+            hbr_background: ptr::null_mut(),
+            lpsz_menu_name: ptr::null(),
+            lpsz_class_name: class_name.as_ptr(),
+            h_icon_sm: ptr::null_mut(),
+        };
+        RegisterClassExW(&wc);
+    });
+    class_name
+}
+
+unsafe fn set_ht_cursor(ht: Lresult) -> bool {
+    let cursor = match ht {
+        HTTOP => IDC_SIZENS,
+        HTTOPLEFT => IDC_SIZENWSE,
+        HTTOPRIGHT => IDC_SIZENESW,
+        HTMINBUTTON | HTMAXBUTTON | HTCLOSE => IDC_ARROW,
+        _ => return false,
+    };
+    SetCursor(LoadCursorW(ptr::null_mut(), cursor));
+    true
+}
+
+fn is_top_resize_ht(ht: Wparam) -> bool {
+    matches!(ht as Lresult, HTTOP | HTTOPLEFT | HTTOPRIGHT)
+}
+
+unsafe extern "system" fn top_resize_wnd_proc(
+    hwnd: Hwnd,
+    msg: Uint,
+    wparam: Wparam,
+    lparam: Lparam,
+) -> Lresult {
+    let main = overlay_lock()
+        .lock()
+        .as_ref()
+        .map(|s| s.main_hwnd as Hwnd)
+        .unwrap_or(ptr::null_mut());
+    if main.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    match msg {
+        WM_NCHITTEST => {
+            let sx = (lparam & 0xFFFF) as i16 as i32;
+            let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let mut pt = WinPoint { x: sx, y: sy };
+            if ScreenToClient(main, &mut pt) != 0 {
+                let dpi = window_dpi(main);
+                let scale = dpi as f64 / 96.0;
+                // Baseline 0.93.3 at 96 DPI: top-left corner is x=0..12, y=0..7 (DWM coords).
+                let corner_left = (13.0 * scale).round().max(1.0) as i32;
+                if pt.x < corner_left {
+                    return HTTOPLEFT;
+                }
+            }
+            return HTTOP;
+        }
+        WM_SETCURSOR => {
+            let ht = (lparam & 0xFFFF) as u16 as Lresult;
+            if set_ht_cursor(ht) {
+                return 1;
+            }
+        }
+        WM_NCMOUSEMOVE
+        | WM_NCLBUTTONDOWN
+        | WM_NCLBUTTONUP
+        | WM_NCLBUTTONDBLCLK
+        | WM_NCRBUTTONDOWN
+        | WM_NCRBUTTONUP
+        | WM_NCRBUTTONDBLCLK => {
+            return SendMessageW(main, msg, wparam, lparam);
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: Hwnd,
     msg: Uint,
     wparam: Wparam,
     lparam: Lparam,
 ) -> Lresult {
-    if msg == WM_NCHITTEST {
-        return HTTRANSPARENT;
+    let main = overlay_lock()
+        .lock()
+        .as_ref()
+        .map(|s| s.main_hwnd as Hwnd)
+        .unwrap_or(ptr::null_mut());
+    if main.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    match msg {
+        WM_NCHITTEST => {
+            let sx = (lparam & 0xFFFF) as i16 as i32;
+            let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            if let Some(ht) = hit_test_main(main, sx, sy) {
+                return ht;
+            }
+        }
+        WM_SETCURSOR => {
+            let ht = (lparam & 0xFFFF) as u16 as Lresult;
+            if set_ht_cursor(ht) {
+                return 1;
+            }
+        }
+        WM_NCMOUSEMOVE => {
+            if is_top_resize_ht(wparam) {
+                let cleared = {
+                    let mut guard = overlay_lock().lock();
+                    if let Some(ref mut st) = *guard {
+                        let was = st.hovered.is_some() || st.pressed.is_some();
+                        st.hovered = None;
+                        st.pressed = None;
+                        if was {
+                            st.state_epoch = st.state_epoch.wrapping_add(1);
+                        }
+                        was
+                    } else {
+                        false
+                    }
+                };
+                if cleared {
+                    refresh_caption_overlay();
+                }
+                return SendMessageW(main, msg, wparam, lparam);
+            }
+            let next = button_for_ht(wparam);
+            let (changed, need_track) = {
+                let mut guard = overlay_lock().lock();
+                if let Some(ref mut st) = *guard {
+                    let c = st.hovered != next;
+                    if c {
+                        st.hovered = next;
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
+                    }
+                    let track = next.is_some() && !st.tracking_mouse;
+                    if track {
+                        st.tracking_mouse = true;
+                    }
+                    (c, track)
+                } else {
+                    (false, false)
+                }
+            };
+            if need_track {
+                let mut tme = TrackMouseEventStruct {
+                    cb_size: std::mem::size_of::<TrackMouseEventStruct>() as Dword,
+                    dw_flags: TME_LEAVE | TME_NONCLIENT,
+                    hwnd_track: hwnd,
+                    dw_hover_time: HOVER_DEFAULT,
+                };
+                if TrackMouseEvent(&mut tme) == 0 {
+                    if let Some(ref mut st) = *overlay_lock().lock() {
+                        st.tracking_mouse = false;
+                    }
+                }
+            }
+            if changed {
+                refresh_caption_overlay();
+            }
+            // Fall through to DefWindowProcW (matching Windows Terminal NonClientIslandWindow)
+            // so Windows 11 Snap Layouts observes WM_NCMOUSEMOVE on HTMAXBUTTON.
+        }
+        WM_NCMOUSELEAVE | WM_MOUSELEAVE | WM_CANCELMODE | WM_CAPTURECHANGED => {
+            let changed = {
+                let mut guard = overlay_lock().lock();
+                if let Some(ref mut st) = *guard {
+                    st.tracking_mouse = false;
+                    let was = st.hovered.is_some() || st.pressed.is_some();
+                    st.hovered = None;
+                    st.pressed = None;
+                    if was {
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
+                    }
+                    was
+                } else {
+                    false
+                }
+            };
+            if changed {
+                refresh_caption_overlay();
+            }
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+            if is_top_resize_ht(wparam) {
+                let cleared = {
+                    let mut guard = overlay_lock().lock();
+                    if let Some(ref mut st) = *guard {
+                        let was = st.hovered.is_some() || st.pressed.is_some();
+                        st.hovered = None;
+                        st.pressed = None;
+                        if was {
+                            st.state_epoch = st.state_epoch.wrapping_add(1);
+                        }
+                        was
+                    } else {
+                        false
+                    }
+                };
+                if cleared {
+                    refresh_caption_overlay();
+                }
+                return SendMessageW(main, msg, wparam, lparam);
+            }
+            if let Some(btn) = button_for_ht(wparam) {
+                {
+                    let mut guard = overlay_lock().lock();
+                    if let Some(ref mut st) = *guard {
+                        st.pressed = Some(btn);
+                        st.hovered = Some(btn);
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
+                    }
+                }
+                refresh_caption_overlay();
+                return 0;
+            }
+        }
+        WM_NCLBUTTONUP => {
+            if is_top_resize_ht(wparam) {
+                return SendMessageW(main, msg, wparam, lparam);
+            }
+            if let Some(btn) = button_for_ht(wparam) {
+                let matched = {
+                    let mut guard = overlay_lock().lock();
+                    if let Some(ref mut st) = *guard {
+                        let m = st.pressed == Some(btn);
+                        st.pressed = None;
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
+                        m
+                    } else {
+                        false
+                    }
+                };
+                refresh_caption_overlay();
+                if matched {
+                    match btn {
+                        CaptionButton::Minimize => {
+                            PostMessageW(main, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+                        }
+                        CaptionButton::Maximize => {
+                            let cmd = if IsZoomed(main) != 0 {
+                                SC_RESTORE
+                            } else {
+                                SC_MAXIMIZE
+                            };
+                            PostMessageW(main, WM_SYSCOMMAND, cmd, 0);
+                        }
+                        CaptionButton::Close => {
+                            PostMessageW(main, WM_SYSCOMMAND, SC_CLOSE, 0);
+                        }
+                    }
+                }
+                return 0;
+            }
+        }
+        WM_NCRBUTTONDOWN | WM_NCRBUTTONUP | WM_NCRBUTTONDBLCLK => {
+            return SendMessageW(main, msg, wparam, lparam);
+        }
+        _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-/// Attaches the Win32 frameless subclass, DWM attributes, transparent caption-button overlay,
-/// WebView2 child hit-testing/shortcut hooks, and power/wake notifications to the main window.
+/// Attaches the Win32 frameless subclass, DWM attributes, layered child caption-button overlay,
+/// top resize input strip, keyboard shortcuts, and power/wake notifications to the main window.
 pub fn attach_main_window(
     window: &WebviewWindow,
     ctrl: Arc<WindowController>,
@@ -577,6 +926,9 @@ pub fn attach_main_window(
     let Ok(raw_hwnd) = window.hwnd() else { return };
     let hwnd = raw_hwnd.0;
     let dark = initial_scheme != "light";
+    UI_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+    let _ = APP_HANDLE.set(window.app_handle().clone());
+    let _ = window.with_webview(|view| forward_shortcuts(&view.controller()));
 
     unsafe {
         // Windows 11 rounded corners + dark/light border mode.
@@ -595,17 +947,17 @@ pub fn attach_main_window(
             std::mem::size_of::<Bool>() as Dword,
         );
 
-        // Owned top-level WS_POPUP (NOT WS_CHILD) because Win32 UpdateLayeredWindow only supports
-        // top-level layered windows. Being owned by `hwnd` keeps it directly above the main window
-        // and all of its WebView2/veil children, hides/shows with the owner, never enters Alt-Tab,
-        // and never floats above unrelated foreground apps.
+        // Layered WS_CHILD above WebView2 siblings (Windows 8+, enabled by windows-app-manifest.xml
+        // supportedOS). Receives mouse/hit-test input directly (no WS_EX_TRANSPARENT, alpha >= 1
+        // everywhere) so out-of-process WebView2 children cannot steal caption/Snap/resize hits,
+        // and moves atomically with the parent window with zero lag or Z-order drift.
         let class_name = ensure_overlay_window_class();
         let hinst = GetModuleHandleW(ptr::null());
         let overlay = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WS_EX_LAYERED,
             class_name.as_ptr(),
             ptr::null(),
-            WS_POPUP,
+            WS_CHILD | WS_CLIPSIBLINGS,
             0,
             0,
             138,
@@ -622,50 +974,72 @@ pub fn attach_main_window(
             ));
         }
 
+        // Full-width input-only child along the top resize border (Windows Terminal drag bar pattern:
+        // WS_CHILD + WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP + LWA_ALPHA=255 -> invisible while
+        // receiving top / top-left / top-right resize hits above WebView2; hidden when maximized).
+        let top_class = ensure_top_resize_window_class();
+        let top_resize = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP,
+            top_class.as_ptr(),
+            ptr::null(),
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0,
+            0,
+            1,
+            8,
+            hwnd,
+            ptr::null_mut(),
+            hinst,
+            ptr::null_mut(),
+        );
+        if top_resize.is_null() {
+            ctrl.log_error(format!(
+                "windows top resize strip CreateWindowExW failed (err={})",
+                GetLastError()
+            ));
+        } else {
+            let _ = SetLayeredWindowAttributes(top_resize, 0, 255, LWA_ALPHA);
+        }
+
         let dpi = window_dpi(hwnd);
-        *overlay_lock().lock() = Some(OverlayState {
-            main_hwnd: hwnd as usize,
-            overlay_hwnd: overlay as usize,
-            ctrl,
-            hovered: None,
-            pressed: None,
-            focused: true,
-            dark_mode: dark,
-            symbol_color: initial_symbol_color.to_string(),
-            veil_active: true,
-            veil_scheme: Some(if dark { "dark".into() } else { "light".into() }),
-            fullscreen: false,
-            window_alpha: 255,
-            last_dpi: dpi,
-            last_w: 0,
-            last_h: 0,
-            last_painted: None,
-        });
+        {
+            *overlay_lock().lock() = Some(OverlayState {
+                main_hwnd: hwnd as usize,
+                overlay_hwnd: overlay as usize,
+                top_resize_hwnd: top_resize as usize,
+                ctrl,
+                hovered: None,
+                pressed: None,
+                tracking_mouse: false,
+                focused: true,
+                dark_mode: dark,
+                last_dwm_dark: Some(dark),
+                symbol_color: initial_symbol_color.to_string(),
+                veil_active: true,
+                veil_scheme: Some(if dark { "dark".into() } else { "light".into() }),
+                fullscreen: false,
+                window_alpha: 255,
+                last_applied_window_alpha: 255,
+                last_dpi: dpi,
+                last_w: 0,
+                last_h: 0,
+                state_epoch: 0,
+                last_painted: None,
+            });
+        }
 
         SetWindowSubclass(hwnd, main_subclass_proc, MAIN_SUBCLASS_ID, 0);
-        subclass_webview_children(hwnd, overlay);
     }
 
-    refresh_caption_overlay();
+    schedule_refresh_on_ui();
 
-    // WebView2 creates its inner Chrome_RenderWidgetHostHWND asynchronously; re-scan briefly.
+    // WebView2 creates its inner children asynchronously; re-raise caption overlay above them.
     let win_clone = window.clone();
     tauri::async_runtime::spawn(async move {
         for delay_ms in [100u64, 300, 800, 2000] {
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-            let win_main = win_clone.clone();
             let _ = win_clone.run_on_main_thread(move || {
-                if let Ok(h) = win_main.hwnd() {
-                    let ov = overlay_lock()
-                        .lock()
-                        .as_ref()
-                        .map(|s| s.overlay_hwnd as Hwnd)
-                        .unwrap_or(ptr::null_mut());
-                    unsafe {
-                        subclass_webview_children(h.0, ov);
-                    }
-                    refresh_caption_overlay();
-                }
+                schedule_refresh_on_ui();
             });
         }
     });
@@ -673,185 +1047,266 @@ pub fn attach_main_window(
 
 pub fn update_appearance(scheme: &str, symbol_color: &str) {
     let dark = scheme != "light";
-    let main_hwnd = {
+    {
         let mut guard = overlay_lock().lock();
         let Some(ref mut st) = *guard else { return };
-        st.dark_mode = dark;
-        st.symbol_color = symbol_color.to_string();
-        st.main_hwnd as Hwnd
-    };
-    unsafe {
-        let dark_val: Bool = if dark { 1 } else { 0 };
-        let _ = DwmSetWindowAttribute(
-            main_hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&dark_val as *const Bool).cast(),
-            std::mem::size_of::<Bool>() as Dword,
-        );
+        if st.dark_mode != dark || st.symbol_color != symbol_color {
+            st.dark_mode = dark;
+            st.symbol_color = symbol_color.to_string();
+            st.state_epoch = st.state_epoch.wrapping_add(1);
+        }
     }
-    refresh_caption_overlay();
+    schedule_refresh_on_ui();
 }
 
 pub fn set_startup_veil_state(active: bool, scheme: Option<&str>) {
     {
         let mut guard = overlay_lock().lock();
         let Some(ref mut st) = *guard else { return };
-        st.veil_active = active;
-        st.veil_scheme = scheme.map(ToOwned::to_owned);
+        let next_scheme = scheme.map(ToOwned::to_owned);
+        if st.veil_active != active || st.veil_scheme != next_scheme {
+            st.veil_active = active;
+            st.veil_scheme = next_scheme;
+            st.state_epoch = st.state_epoch.wrapping_add(1);
+        }
     }
-    refresh_caption_overlay();
+    schedule_refresh_on_ui();
 }
 
 pub fn set_fullscreen_state(fullscreen: bool) {
     {
         let mut guard = overlay_lock().lock();
         let Some(ref mut st) = *guard else { return };
-        st.fullscreen = fullscreen;
-    }
-    refresh_caption_overlay();
-}
-
-/// Re-subclasses newly created child HWNDs (such as the Entry/Farewell WebView2 veil) so the top
-/// resize border and caption buttons remain hit-testable, and keeps the caption overlay on top.
-pub fn resubclass_children_and_refresh() {
-    let hwnds = {
-        let guard = overlay_lock().lock();
-        guard
-            .as_ref()
-            .filter(|s| s.main_hwnd != 0 && s.overlay_hwnd != 0)
-            .map(|s| (s.main_hwnd as Hwnd, s.overlay_hwnd as Hwnd))
-    };
-    if let Some((main, overlay)) = hwnds {
-        unsafe {
-            subclass_webview_children(main, overlay);
+        if st.fullscreen != fullscreen {
+            st.fullscreen = fullscreen;
+            st.state_epoch = st.state_epoch.wrapping_add(1);
         }
     }
-    refresh_caption_overlay();
+    schedule_refresh_on_ui();
 }
 
-/// Repositions and re-renders the transparent caption buttons at the current DPI, band, and zoom.
+/// Raises the caption button child overlay and top-resize strip back to HWND_TOP above WebView2
+/// and veil children (called after creating or dismissing the Entry/Farewell veil).
+pub fn raise_caption_overlay() {
+    schedule_refresh_on_ui();
+}
+
+/// Schedules a coalesced UI-thread refresh of the caption overlay, top-resize strip, DWM mode,
+/// and window alpha. Safe to call from any thread without blocking.
 pub fn refresh_caption_overlay() {
-    let snapshot = {
-        let mut guard = overlay_lock().lock();
-        let Some(ref mut st) = *guard else { return };
+    schedule_refresh_on_ui();
+}
+
+/// Runs strictly on the Win32 UI thread without ever holding `OVERLAY` across Win32 or log calls.
+fn refresh_caption_overlay_on_ui() {
+    let pre = {
+        let guard = overlay_lock().lock();
+        let Some(ref st) = *guard else { return };
         if st.overlay_hwnd == 0 || st.main_hwnd == 0 {
             return;
         }
-        let main = st.main_hwnd as Hwnd;
-        let overlay = st.overlay_hwnd as Hwnd;
-        let dpi = unsafe { window_dpi(main) };
-        st.last_dpi = dpi;
-        let scale = dpi as f64 / 96.0;
-        let band = st.ctrl.band_height();
-        let zoom = st.ctrl.zoom_factor();
-        let strip_h_dip = zoomed_overlay_height(band, zoom);
-        let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().max(3.0) as i32;
-        let strip_h = (strip_h_dip as f64 * scale).round().max(1.0) as i32;
-        let mut client = WinRect::default();
-        unsafe {
-            GetClientRect(main, &mut client);
-        }
-        let client_w = (client.right - client.left).max(0);
-        let mut dst_screen = WinPoint {
-            x: (client_w - strip_w).max(0),
-            y: 0,
-        };
-        unsafe {
-            ClientToScreen(main, &mut dst_screen);
-        }
-        let owner_visible = unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
-        let maximized = unsafe { IsZoomed(main) != 0 };
-        let resolved = resolve_windows_title_bar_overlay(
-            Some(&st.symbol_color),
-            band,
-            st.veil_active,
-            st.veil_scheme.as_deref(),
-        );
-        let is_light_surface = if st.veil_active {
-            st.veil_scheme.as_deref() == Some("light")
-        } else {
-            !st.dark_mode
-        };
-        st.last_w = strip_w;
-        st.last_h = strip_h;
-        let paint_key = PaintedCaptionKey {
-            w: strip_w,
-            h: strip_h,
-            dpi,
-            symbol_hex: resolved.symbol_color.clone(),
-            is_light_surface,
-            focused: st.focused,
-            maximized,
-            hovered: st.hovered,
-            pressed: st.pressed,
-            window_alpha: st.window_alpha,
-        };
-        let needs_repaint = st.last_painted.as_ref() != Some(&paint_key);
-        if needs_repaint {
-            st.last_painted = Some(paint_key);
-        }
         (
-            overlay,
-            owner_visible,
-            st.fullscreen,
+            st.main_hwnd as Hwnd,
+            st.overlay_hwnd as Hwnd,
+            st.top_resize_hwnd as Hwnd,
+            st.ctrl.clone(),
+            st.dark_mode,
+            st.last_dwm_dark,
             st.window_alpha,
-            dst_screen,
-            strip_w,
-            strip_h,
-            scale,
-            resolved.symbol_color,
-            is_light_surface,
+            st.last_applied_window_alpha,
+            st.fullscreen,
+            st.symbol_color.clone(),
+            st.veil_active,
+            st.veil_scheme.clone(),
             st.focused,
-            maximized,
             st.hovered,
             st.pressed,
-            needs_repaint,
+            st.state_epoch,
+            st.last_painted.clone(),
         )
     };
 
     let (
+        main,
         overlay,
-        owner_visible,
-        fullscreen,
+        top_resize,
+        ctrl,
+        dark_mode,
+        last_dwm_dark,
         window_alpha,
-        dst_pt,
-        w,
-        h,
-        scale,
-        symbol_hex,
-        is_light_surface,
+        last_applied_window_alpha,
+        fullscreen,
+        symbol_color,
+        veil_active,
+        veil_scheme,
         focused,
-        maximized,
         hovered,
         pressed,
-        needs_repaint,
-    ) = snapshot;
+        my_epoch,
+        last_painted,
+    ) = pre;
 
-    if !owner_visible || fullscreen || window_alpha == 0 || w <= 0 || h <= 0 {
+    // Apply pending DWM dark/light border mode on the UI thread (coalesced).
+    if last_dwm_dark != Some(dark_mode) {
+        unsafe {
+            let dark_val: Bool = if dark_mode { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                main,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const Bool).cast(),
+                std::mem::size_of::<Bool>() as Dword,
+            );
+        }
+        let mut guard = overlay_lock().lock();
+        if let Some(ref mut st) = *guard {
+            if st.main_hwnd == main as usize {
+                st.last_dwm_dark = Some(dark_mode);
+            }
+        }
+    }
+
+    // Apply pending farewell window alpha on the UI thread (coalesced).
+    if window_alpha != last_applied_window_alpha {
+        unsafe {
+            let ex = GetWindowLongPtrW(main, GWL_EXSTYLE);
+            if (ex as Dword) & WS_EX_LAYERED == 0 {
+                SetWindowLongPtrW(main, GWL_EXSTYLE, ex | (WS_EX_LAYERED as isize));
+            }
+            SetLayeredWindowAttributes(main, 0, window_alpha, LWA_ALPHA);
+        }
+        let mut guard = overlay_lock().lock();
+        if let Some(ref mut st) = *guard {
+            if st.main_hwnd == main as usize {
+                st.last_applied_window_alpha = window_alpha;
+            }
+        }
+    }
+
+    let dpi = unsafe { window_dpi(main) };
+    let scale = dpi as f64 / 96.0;
+    let band = ctrl.band_height();
+    let zoom = ctrl.zoom_factor();
+    let strip_h_dip = zoomed_overlay_height(band, zoom);
+    let w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().clamp(3.0, 4096.0) as i32;
+    let h = (strip_h_dip as f64 * scale).round().clamp(1.0, 1024.0) as i32;
+    let mut client = WinRect::default();
+    unsafe {
+        GetClientRect(main, &mut client);
+    }
+    let client_w = client.right.saturating_sub(client.left).max(0);
+    let dst_pt = WinPoint {
+        x: (client_w - w).max(0),
+        y: 0,
+    };
+    // Baseline 0.93.3 at 96 DPI: DWM top border is y=0..7 (8px, including the 1px DWM border
+    // at client y=-1), so the inside-client top resize band left of the caption buttons is
+    // 7 DIP tall (client y=0..6), scaled by DPI.
+    let frame_y = (7.0 * scale).round().max(1.0) as i32;
+    let owner_visible = unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
+    let should_hide = !owner_visible || fullscreen || window_alpha == 0 || w <= 0 || h <= 0;
+
+    if should_hide {
+        {
+            let mut guard = overlay_lock().lock();
+            if let Some(ref mut st) = *guard {
+                if st.overlay_hwnd == overlay as usize {
+                    st.last_dpi = dpi;
+                    st.last_w = w;
+                    st.last_h = h;
+                    st.last_painted = None;
+                    st.state_epoch = st.state_epoch.wrapping_add(1);
+                }
+            }
+        }
         unsafe {
             if IsWindowVisible(overlay) != 0 {
                 ShowWindow(overlay, SW_HIDE);
+            }
+            if !top_resize.is_null() && IsWindowVisible(top_resize) != 0 {
+                ShowWindow(top_resize, SW_HIDE);
             }
         }
         return;
     }
 
-    // Fast path for pure window moves: reposition the existing layered bitmap without re-rendering.
+    let maximized = unsafe { IsZoomed(main) != 0 };
+    let resolved = resolve_windows_title_bar_overlay(
+        Some(&symbol_color),
+        band,
+        veil_active,
+        veil_scheme.as_deref(),
+    );
+    let is_light_surface = if veil_active {
+        veil_scheme.as_deref() == Some("light")
+    } else {
+        !dark_mode
+    };
+    let symbol_hex = resolved.symbol_color;
+
+    let paint_key = PaintedCaptionKey {
+        w,
+        h,
+        dpi,
+        symbol_hex: symbol_hex.clone(),
+        is_light_surface,
+        focused,
+        maximized,
+        hovered,
+        pressed,
+        window_alpha,
+    };
+    let needs_repaint = last_painted.as_ref() != Some(&paint_key);
+    {
+        let mut guard = overlay_lock().lock();
+        if let Some(ref mut st) = *guard {
+            if st.overlay_hwnd == overlay as usize {
+                st.last_dpi = dpi;
+                st.last_w = w;
+                st.last_h = h;
+            }
+        }
+    }
+
+    let position_top_resize = || {
+        if !top_resize.is_null() {
+            unsafe {
+                // Span only to the left of the caption buttons (x = 0..dst_pt.x) so the 3 caption
+                // buttons respond from DWM y=1 (client y=0); DWM y=0 (client y=-1) handles the
+                // 1px resize row above the buttons, and overlay_wnd_proc handles the rightmost
+                // 1px HTTOPRIGHT column.
+                if maximized || dst_pt.x <= 0 || frame_y <= 0 {
+                    if IsWindowVisible(top_resize) != 0 {
+                        ShowWindow(top_resize, SW_HIDE);
+                    }
+                } else {
+                    SetWindowPos(
+                        top_resize,
+                        ptr::null_mut(), // HWND_TOP
+                        0,
+                        0,
+                        dst_pt.x,
+                        frame_y,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+            }
+        }
+    };
+
+    // Fast path when bitmap content is unchanged: keep child aligned at right edge and HWND_TOP.
     if !needs_repaint {
         unsafe {
             SetWindowPos(
                 overlay,
-                ptr::null_mut(),
+                ptr::null_mut(), // HWND_TOP
                 dst_pt.x,
                 dst_pt.y,
                 0,
                 0,
-                SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            if IsWindowVisible(overlay) == 0 {
-                ShowWindow(overlay, SW_SHOWNOACTIVATE);
-            }
         }
+        position_top_resize();
         return;
     }
 
@@ -867,9 +1322,16 @@ pub fn refresh_caption_overlay() {
         pressed,
     );
 
+    let mut painted_ok = false;
+    let mut ulw_err: Option<Dword> = None;
+    let mut dib_err: Option<Dword> = None;
     unsafe {
         let screen_dc = GetDC(ptr::null_mut());
-        let mem_dc = CreateCompatibleDC(screen_dc);
+        let mem_dc = if screen_dc.is_null() {
+            ptr::null_mut()
+        } else {
+            CreateCompatibleDC(screen_dc)
+        };
         let bmi = BitmapInfo {
             header: BitmapInfoHeader {
                 bi_size: std::mem::size_of::<BitmapInfoHeader>() as Dword,
@@ -883,7 +1345,11 @@ pub fn refresh_caption_overlay() {
             colors: [0],
         };
         let mut bits: *mut std::ffi::c_void = ptr::null_mut();
-        let hbmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        let hbmp = if mem_dc.is_null() {
+            ptr::null_mut()
+        } else {
+            CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
+        };
         if !hbmp.is_null() && !bits.is_null() {
             ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
             let old = SelectObject(mem_dc, hbmp);
@@ -895,6 +1361,7 @@ pub fn refresh_caption_overlay() {
                 source_constant_alpha: window_alpha,
                 alpha_format: AC_SRC_ALPHA,
             };
+            // For WS_CHILD | WS_EX_LAYERED (Windows 8+), dst_pt is in parent client coordinates.
             let ok = UpdateLayeredWindow(
                 overlay,
                 screen_dc,
@@ -906,25 +1373,63 @@ pub fn refresh_caption_overlay() {
                 &blend,
                 ULW_ALPHA,
             );
-            if ok == 0 {
-                static LOGGED_ULW_ERR: Once = Once::new();
-                let err = GetLastError();
-                LOGGED_ULW_ERR.call_once(|| {
-                    if let Some(ctrl) = overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) {
-                        ctrl.log_error(format!(
-                            "windows caption overlay UpdateLayeredWindow failed (err={err})"
-                        ));
-                    }
-                });
-            }
-            if IsWindowVisible(overlay) == 0 {
-                ShowWindow(overlay, SW_SHOWNOACTIVATE);
+            if ok != 0 {
+                painted_ok = true;
+                SetWindowPos(
+                    overlay,
+                    ptr::null_mut(), // HWND_TOP
+                    dst_pt.x,
+                    dst_pt.y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                ulw_err = Some(GetLastError());
             }
             SelectObject(mem_dc, old);
             DeleteObject(hbmp);
+        } else {
+            dib_err = Some(GetLastError());
         }
-        DeleteDC(mem_dc);
-        ReleaseDC(ptr::null_mut(), screen_dc);
+        if !mem_dc.is_null() {
+            DeleteDC(mem_dc);
+        }
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
+    }
+
+    if let Some(err) = ulw_err {
+        static LOGGED_ULW_ERR: Once = Once::new();
+        LOGGED_ULW_ERR.call_once(|| {
+            ctrl.log_error(format!(
+                "windows caption overlay UpdateLayeredWindow failed (err={err})"
+            ));
+        });
+    }
+    if let Some(err) = dib_err {
+        static LOGGED_DIB_ERR: Once = Once::new();
+        LOGGED_DIB_ERR.call_once(|| {
+            ctrl.log_error(format!(
+                "windows caption overlay CreateDIBSection failed (err={err})"
+            ));
+        });
+    }
+
+    position_top_resize();
+
+    {
+        let mut guard = overlay_lock().lock();
+        if let Some(ref mut st) = *guard {
+            if st.overlay_hwnd == overlay as usize {
+                if painted_ok && st.state_epoch == my_epoch {
+                    st.last_painted = Some(paint_key);
+                } else {
+                    st.last_painted = None;
+                }
+            }
+        }
     }
 }
 
@@ -943,48 +1448,40 @@ unsafe fn hit_test_main(hwnd: Hwnd, sx: i32, sy: i32) -> Option<Lresult> {
     if GetClientRect(hwnd, &mut client) == 0 {
         return None;
     }
-    let cw = client.right - client.left;
-    let ch = client.bottom - client.top;
-    if pt.x < 0 || pt.y < 0 || pt.x >= cw || pt.y >= ch {
+    let cw = client.right.saturating_sub(client.left);
+    let ch = client.bottom.saturating_sub(client.top);
+    if cw <= 0 || ch <= 0 || pt.x < 0 || pt.y < 0 || pt.x >= cw || pt.y >= ch {
         return None;
     }
 
     let dpi = window_dpi(hwnd);
     let scale = dpi as f64 / 96.0;
     let maximized = IsZoomed(hwnd) != 0;
-    let (fullscreen, strip_h_px) = {
+    let (fullscreen, ctrl) = {
         let guard = overlay_lock().lock();
         let Some(ref st) = *guard else { return None };
-        let h_dip = zoomed_overlay_height(st.ctrl.band_height(), st.ctrl.zoom_factor());
-        (st.fullscreen, (h_dip as f64 * scale).round().max(1.0) as i32)
+        (st.fullscreen, st.ctrl.clone())
     };
     if fullscreen {
         return None;
     }
-
-    // Top resize border when not maximized.
-    if !maximized {
-        let frame_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
-            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-        let frame_y = (GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
-            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi))
-        .clamp(4, 10);
-        if pt.y < frame_y {
-            if pt.x < frame_x {
-                return Some(HTTOPLEFT);
-            }
-            if pt.x >= cw - frame_x {
-                return Some(HTTOPRIGHT);
-            }
-            return Some(HTTOP);
-        }
-    }
+    let h_dip = zoomed_overlay_height(ctrl.band_height(), ctrl.zoom_factor());
+    let strip_h_px = (h_dip as f64 * scale).round().clamp(1.0, 1024.0) as i32;
 
     // Top-right 138 DIP × strip_h caption button strip.
-    let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().max(3.0) as i32;
-    let strip_left = cw - strip_w;
+    // Baseline 0.93.3 at 96 DPI: over the caption buttons, DWM y=0 (client y=-1) is resize,
+    // client y>=0 (DWM y>=1) hits the buttons except the rightmost 1px column of the top resize
+    // band (y=0..6 in client coords) which is HTTOPRIGHT when not maximized.
+    let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().clamp(3.0, 4096.0) as i32;
+    let strip_left = cw.saturating_sub(strip_w);
+    let frame_y = (7.0 * scale).round().clamp(1.0, 256.0) as i32;
+    let right_corner_px = scale.round().clamp(1.0, 64.0) as i32;
+
     if pt.x >= strip_left && pt.y < strip_h_px {
-        let rel_x = pt.x - strip_left;
+        if !maximized && pt.y < frame_y && pt.x >= cw.saturating_sub(right_corner_px) {
+            return Some(HTTOPRIGHT);
+        }
+        let rel_x = pt.x.saturating_sub(strip_left);
         let b1 = (46.0 * scale).round() as i32;
         let b2 = (92.0 * scale).round() as i32;
         if rel_x < b1 {
@@ -994,6 +1491,16 @@ unsafe fn hit_test_main(hwnd: Hwnd, sx: i32, sy: i32) -> Option<Lresult> {
             return Some(HTMAXBUTTON);
         }
         return Some(HTCLOSE);
+    }
+
+    // Top resize border left of the caption buttons when not maximized (DWM y=0..7 -> client y=0..6,
+    // top-left corner x=0..12 scaled by DPI).
+    if !maximized && pt.y < frame_y {
+        let corner_left = (13.0 * scale).round().max(1.0) as i32;
+        if pt.x < corner_left {
+            return Some(HTTOPLEFT);
+        }
+        return Some(HTTOP);
     }
 
     None
@@ -1006,65 +1513,6 @@ fn button_for_ht(ht: Wparam) -> Option<CaptionButton> {
         HTCLOSE => Some(CaptionButton::Close),
         _ => None,
     }
-}
-
-unsafe fn subclass_webview_children(main_hwnd: Hwnd, overlay_hwnd: Hwnd) {
-    struct Ctx {
-        main: usize,
-        overlay: usize,
-    }
-    unsafe extern "system" fn on_child(child: Hwnd, lparam: Lparam) -> Bool {
-        let ctx = &*(lparam as *const Ctx);
-        if child as usize != ctx.overlay {
-            SetWindowSubclass(child, webview_child_subclass_proc, WEBVIEW_CHILD_SUBCLASS_ID, ctx.main);
-        }
-        1
-    }
-    let ctx = Ctx {
-        main: main_hwnd as usize,
-        overlay: overlay_hwnd as usize,
-    };
-    EnumChildWindows(main_hwnd, on_child, (&ctx as *const Ctx) as Lparam);
-}
-
-unsafe extern "system" fn webview_child_subclass_proc(
-    hwnd: Hwnd,
-    msg: Uint,
-    wparam: Wparam,
-    lparam: Lparam,
-    _uid: usize,
-    dw_ref_data: usize,
-) -> Lresult {
-    let main_hwnd = dw_ref_data as Hwnd;
-    match msg {
-        WM_NCHITTEST => {
-            let sx = (lparam & 0xFFFF) as i16 as i32;
-            let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-            if !main_hwnd.is_null() && hit_test_main(main_hwnd, sx, sy).is_some() {
-                return HTTRANSPARENT;
-            }
-        }
-        WM_KEYDOWN => {
-            if handle_windows_shortcut(wparam as u32) {
-                return 0;
-            }
-        }
-        WM_MOUSEWHEEL => {
-            if (wparam & MK_CONTROL) != 0 {
-                let delta = ((wparam >> 16) & 0xFFFF) as i16;
-                if let Some(ctrl) = overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) {
-                    if delta > 0 {
-                        ctrl.zoom_in();
-                    } else if delta < 0 {
-                        ctrl.zoom_out();
-                    }
-                    return 0;
-                }
-            }
-        }
-        _ => {}
-    }
-    DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
 unsafe extern "system" fn main_subclass_proc(
@@ -1083,101 +1531,6 @@ unsafe extern "system" fn main_subclass_proc(
                 return ht;
             }
         }
-        WM_NCMOUSEMOVE => {
-            let next = button_for_ht(wparam);
-            let changed = {
-                let mut guard = overlay_lock().lock();
-                if let Some(ref mut st) = *guard {
-                    if st.hovered != next {
-                        st.hovered = next;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            };
-            if next.is_some() {
-                let mut tme = TrackMouseEventStruct {
-                    cb_size: std::mem::size_of::<TrackMouseEventStruct>() as Dword,
-                    dw_flags: TME_LEAVE | TME_NONCLIENT,
-                    hwnd_track: hwnd,
-                    dw_hover_time: 0,
-                };
-                TrackMouseEvent(&mut tme);
-            }
-            if changed {
-                refresh_caption_overlay();
-            }
-            if next.is_some() {
-                return 0;
-            }
-        }
-        WM_NCMOUSELEAVE => {
-            let changed = {
-                let mut guard = overlay_lock().lock();
-                if let Some(ref mut st) = *guard {
-                    let was = st.hovered.is_some() || st.pressed.is_some();
-                    st.hovered = None;
-                    st.pressed = None;
-                    was
-                } else {
-                    false
-                }
-            };
-            if changed {
-                refresh_caption_overlay();
-            }
-        }
-        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
-            if let Some(btn) = button_for_ht(wparam) {
-                {
-                    let mut guard = overlay_lock().lock();
-                    if let Some(ref mut st) = *guard {
-                        st.pressed = Some(btn);
-                        st.hovered = Some(btn);
-                    }
-                }
-                refresh_caption_overlay();
-                // Returning 0 prevents DefWindowProc from entering a classic caption modal loop.
-                return 0;
-            }
-        }
-        WM_NCLBUTTONUP => {
-            if let Some(btn) = button_for_ht(wparam) {
-                let matched = {
-                    let mut guard = overlay_lock().lock();
-                    if let Some(ref mut st) = *guard {
-                        let m = st.pressed == Some(btn);
-                        st.pressed = None;
-                        m
-                    } else {
-                        false
-                    }
-                };
-                refresh_caption_overlay();
-                if matched {
-                    match btn {
-                        CaptionButton::Minimize => {
-                            PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
-                        }
-                        CaptionButton::Maximize => {
-                            let cmd = if IsZoomed(hwnd) != 0 {
-                                SC_RESTORE
-                            } else {
-                                SC_MAXIMIZE
-                            };
-                            PostMessageW(hwnd, WM_SYSCOMMAND, cmd, 0);
-                        }
-                        CaptionButton::Close => {
-                            PostMessageW(hwnd, WM_CLOSE, 0, 0);
-                        }
-                    }
-                }
-                return 0;
-            }
-        }
         WM_ACTIVATE => {
             let active = (wparam & 0xFFFF) != 0;
             {
@@ -1187,14 +1540,15 @@ unsafe extern "system" fn main_subclass_proc(
                     if !active {
                         st.hovered = None;
                         st.pressed = None;
+                        st.tracking_mouse = false;
                     }
+                    st.state_epoch = st.state_epoch.wrapping_add(1);
                 }
             }
             refresh_caption_overlay();
         }
         WM_SIZE
         | WM_WINDOWPOSCHANGED
-        | WM_MOVING
         | WM_EXITSIZEMOVE
         | WM_DPICHANGED
         | WM_SHOWWINDOW
@@ -1205,18 +1559,15 @@ unsafe extern "system" fn main_subclass_proc(
                 let mut client = WinRect::default();
                 if GetClientRect(hwnd, &mut client) != 0 {
                     super::veil_windows::resize_if_active(
-                        client.right - client.left,
-                        client.bottom - client.top,
+                        client.right.saturating_sub(client.left),
+                        client.bottom.saturating_sub(client.top),
                     );
                 }
             }
-            if matches!(msg, WM_PARENTNOTIFY | WM_SHOWWINDOW | WM_SETFOCUS) {
-                let ov = overlay_lock()
-                    .lock()
-                    .as_ref()
-                    .map(|s| s.overlay_hwnd as Hwnd)
-                    .unwrap_or(ptr::null_mut());
-                subclass_webview_children(hwnd, ov);
+            if msg == WM_SETFOCUS {
+                if let Some(app) = APP_HANDLE.get() {
+                    super::veil_windows::focus_active_webview(app);
+                }
             }
             refresh_caption_overlay();
             return res;
@@ -1255,15 +1606,39 @@ unsafe extern "system" fn main_subclass_proc(
             }
         }
         WM_DESTROY => {
-            if let Some(st) = overlay_lock().lock().take() {
+            let taken = { overlay_lock().lock().take() };
+            if let Some(st) = taken {
                 if st.overlay_hwnd != 0 {
                     DestroyWindow(st.overlay_hwnd as Hwnd);
+                }
+                if st.top_resize_hwnd != 0 {
+                    DestroyWindow(st.top_resize_hwnd as Hwnd);
                 }
             }
         }
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+/// The keyboard belongs to WebView2's own process, so the window never sees WM_KEYDOWN while a page has the focus.
+/// WebView2 offers Ctrl combinations and function keys here before the page gets them, as Electron does for menu accelerators.
+pub fn forward_shortcuts(controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller) {
+    use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*};
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && handle_windows_shortcut(key) {
+                args.SetHandled(true)?;
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    let _ = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) };
 }
 
 /// Handles menu-free Windows shortcuts matching `menu.ts nonDarwinConsoleActions` + `Ctrl+W`:
@@ -1275,7 +1650,8 @@ unsafe fn handle_windows_shortcut(vk: u32) -> bool {
     if alt_down {
         return false;
     }
-    let Some(wc) = overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) else {
+    let wc = { overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) };
+    let Some(wc) = wc else {
         return false;
     };
     if !ctrl_down {
@@ -1324,7 +1700,19 @@ fn render_caption_strip_bgra(
     hovered: Option<CaptionButton>,
     pressed: Option<CaptionButton>,
 ) -> Vec<u8> {
-    let mut buf = vec![0u8; width * height * 4];
+    // Fill every pixel with minimum alpha = 1 (premultiplied BGRA [0, 0, 0, 1]) so the layered
+    // child receives WM_NCHITTEST across the entire button strip (zero-alpha pixels are click-through)
+    // while keeping the strip visually transparent over the window backdrop.
+    let Some(byte_len) = width.checked_mul(height).and_then(|n| n.checked_mul(4)) else {
+        return Vec::new();
+    };
+    let mut buf = vec![0u8; byte_len];
+    if width == 0 || height == 0 {
+        return buf;
+    }
+    for px in buf.chunks_exact_mut(4) {
+        px[3] = 1;
+    }
     let (sr, sg, sb, sa) = parse_hex_rgba_u8(symbol_hex).unwrap_or((0xa7, 0xa7, 0xa7, 0xff));
     let idle_alpha = if focused { sa } else { ((sa as f64) * 0.55).round() as u8 };
 
@@ -1337,8 +1725,8 @@ fn render_caption_strip_bgra(
     ];
 
     for (kind, x0, x1) in rects {
-        let is_pressed = pressed == Some(kind);
         let is_hovered = hovered == Some(kind);
+        let is_pressed = pressed == Some(kind) && is_hovered;
         // 1) Background fill (normal = completely transparent #00000000).
         let bg = match (kind, is_hovered, is_pressed) {
             (CaptionButton::Close, _, true) => Some((0xB2u8, 0x26u8, 0x19u8, 0xFFu8)),
@@ -1524,7 +1912,16 @@ fn blend_pixel(buf: &mut [u8], width: usize, height: usize, x: i32, y: i32, r: u
     if x < 0 || y < 0 || (x as usize) >= width || (y as usize) >= height || a == 0 {
         return;
     }
-    let idx = ((y as usize) * width + (x as usize)) * 4;
+    let Some(idx) = (y as usize)
+        .checked_mul(width)
+        .and_then(|row| row.checked_add(x as usize))
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return;
+    };
+    if idx + 3 >= buf.len() {
+        return;
+    }
     let sa = a as f64 / 255.0;
     let sr = (r as f64) * sa;
     let sg = (g as f64) * sa;
@@ -1538,7 +1935,7 @@ fn blend_pixel(buf: &mut [u8], width: usize, height: usize, x: i32, y: i32, r: u
     buf[idx] = (sb + db * inv).round().clamp(0.0, 255.0) as u8;
     buf[idx + 1] = (sg + dg * inv).round().clamp(0.0, 255.0) as u8;
     buf[idx + 2] = (sr + dr * inv).round().clamp(0.0, 255.0) as u8;
-    buf[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    buf[idx + 3] = (out_a * 255.0).round().clamp(1.0, 255.0) as u8;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1598,10 +1995,46 @@ fn draw_rect_outline(
     b: u8,
     a: u8,
 ) {
-    fill_rect_i32(buf, width, height, x, y, x + w, y + s, r, g, b, a);
-    fill_rect_i32(buf, width, height, x, y + h - s, x + w, y + h, r, g, b, a);
-    fill_rect_i32(buf, width, height, x, y + s, x + s, y + h - s, r, g, b, a);
-    fill_rect_i32(buf, width, height, x + w - s, y + s, x + w, y + h - s, r, g, b, a);
+    fill_rect_i32(buf, width, height, x, y, x.saturating_add(w), y.saturating_add(s), r, g, b, a);
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x,
+        y.saturating_add(h).saturating_sub(s),
+        x.saturating_add(w),
+        y.saturating_add(h),
+        r,
+        g,
+        b,
+        a,
+    );
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x,
+        y.saturating_add(s),
+        x.saturating_add(s),
+        y.saturating_add(h).saturating_sub(s),
+        r,
+        g,
+        b,
+        a,
+    );
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x.saturating_add(w).saturating_sub(s),
+        y.saturating_add(s),
+        x.saturating_add(w),
+        y.saturating_add(h).saturating_sub(s),
+        r,
+        g,
+        b,
+        a,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1619,10 +2052,16 @@ fn draw_aa_line(
     b: u8,
     a: u8,
 ) {
+    if width == 0 || height == 0 {
+        return;
+    }
     let min_x = (x0.min(x1) - thickness - 1.0).floor().max(0.0) as i32;
     let max_x = (x0.max(x1) + thickness + 1.0).ceil().min(width as f64 - 1.0) as i32;
     let min_y = (y0.min(y1) - thickness - 1.0).floor().max(0.0) as i32;
     let max_y = (y0.max(y1) + thickness + 1.0).ceil().min(height as f64 - 1.0) as i32;
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
     let dx = x1 - x0;
     let dy = y1 - y0;
     let len_sq = dx * dx + dy * dy;

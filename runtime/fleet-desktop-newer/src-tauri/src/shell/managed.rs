@@ -21,7 +21,10 @@ use crate::core::{
     BoxFuture,
 };
 use serde_json::json;
-use super::supervisor::{ManagedLookupEntry, SidecarSupervisor, HOME_CONNECTION_KEY};
+use super::{
+    supervisor::{ManagedLookupEntry, SidecarSupervisor, HOME_CONNECTION_KEY},
+    wsl::{is_wsl_connection_key, WslConsoleManager},
+};
 
 /// How long a proved connection outlives lookups that could not judge it (3 × 15 s polls).
 pub const MANAGED_PROOF_GRACE_MS: u64 = 45_000;
@@ -31,6 +34,14 @@ pub const MANAGED_OBSERVE_INTERVAL_SECS: u64 = 15;
 struct HeldConnection {
     connection: ManagedConnection,
     proven_at: Instant,
+}
+
+/// One lookup source's answer, matching `ManagedLookupResult` in `managed-connections.ts`.
+/// `entries = None` means the lookup itself failed: every held connection owned by this source
+/// is treated as unverified (`token: None`) and retained up to the 45 s grace window.
+pub struct ManagedLookupResult {
+    pub owns: fn(&str) -> bool,
+    pub entries: Option<Vec<ManagedLookupEntry>>,
 }
 
 pub struct ManagedConnectionsTracker {
@@ -43,6 +54,14 @@ pub struct ManagedSettlement {
     pub kept: Vec<String>,
 }
 
+/// Snapshot passed to `on_sync` observers after each managed settlement pass.
+#[derive(Clone)]
+pub struct SyncReport {
+    pub connections: Vec<ManagedConnection>,
+    pub kept: Vec<String>,
+    pub wsl_lookup_failed: bool,
+}
+
 impl ManagedConnectionsTracker {
     pub fn new(grace_ms: u64) -> Self {
         Self {
@@ -51,35 +70,70 @@ impl ManagedConnectionsTracker {
         }
     }
 
-    pub fn settle_at(&mut self, at: Instant, entries: &[ManagedLookupEntry]) -> ManagedSettlement {
+    pub fn settle_results_at(
+        &mut self,
+        at: Instant,
+        results: &[ManagedLookupResult],
+    ) -> ManagedSettlement {
         let mut next: HashMap<String, HeldConnection> = HashMap::new();
         let mut kept = Vec::new();
-        for entry in entries {
-            match entry {
-                ManagedLookupEntry::Proven(conn) => {
+        let keep = |key: &str,
+                    token: Option<&str>,
+                    held: &HashMap<String, HeldConnection>,
+                    grace: Duration,
+                    next: &mut HashMap<String, HeldConnection>,
+                    kept: &mut Vec<String>| {
+            if let Some(previous) = held.get(key) {
+                let within_grace = at.saturating_duration_since(previous.proven_at) <= grace;
+                let token_matches = token.is_none_or(|t| t == previous.connection.token);
+                if within_grace && token_matches && !next.contains_key(key) {
                     next.insert(
-                        conn.key.clone(),
+                        key.to_string(),
                         HeldConnection {
-                            connection: conn.clone(),
-                            proven_at: at,
+                            connection: previous.connection.clone(),
+                            proven_at: previous.proven_at,
                         },
                     );
+                    kept.push(key.to_string());
                 }
-                ManagedLookupEntry::Unverified { key, token } => {
-                    if let Some(previous) = self.held.get(key) {
-                        let within_grace = at.saturating_duration_since(previous.proven_at) <= self.grace;
-                        let token_matches = token
-                            .as_deref()
-                            .is_none_or(|t| t == previous.connection.token);
-                        if within_grace && token_matches && !next.contains_key(key) {
-                            next.insert(
-                                key.clone(),
-                                HeldConnection {
-                                    connection: previous.connection.clone(),
-                                    proven_at: previous.proven_at,
-                                },
-                            );
-                            kept.push(key.clone());
+            }
+        };
+
+        for result in results {
+            match &result.entries {
+                None => {
+                    for key in self.held.keys() {
+                        if (result.owns)(key) {
+                            keep(key, None, &self.held, self.grace, &mut next, &mut kept);
+                        }
+                    }
+                }
+                Some(entries) => {
+                    for entry in entries {
+                        match entry {
+                            ManagedLookupEntry::Proven(conn) => {
+                                if (result.owns)(&conn.key) {
+                                    next.insert(
+                                        conn.key.clone(),
+                                        HeldConnection {
+                                            connection: conn.clone(),
+                                            proven_at: at,
+                                        },
+                                    );
+                                }
+                            }
+                            ManagedLookupEntry::Unverified { key, token } => {
+                                if (result.owns)(key) {
+                                    keep(
+                                        key,
+                                        token.as_deref(),
+                                        &self.held,
+                                        self.grace,
+                                        &mut next,
+                                        &mut kept,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -90,15 +144,25 @@ impl ManagedConnectionsTracker {
         ManagedSettlement { connections, kept }
     }
 
-    pub fn settle(&mut self, entries: &[ManagedLookupEntry]) -> ManagedSettlement {
-        self.settle_at(Instant::now(), entries)
+    pub fn settle_results(&mut self, results: &[ManagedLookupResult]) -> ManagedSettlement {
+        self.settle_results_at(Instant::now(), results)
+    }
+
+    #[cfg(test)]
+    pub fn settle_at(&mut self, at: Instant, entries: &[ManagedLookupEntry]) -> ManagedSettlement {
+        let results = [ManagedLookupResult {
+            owns: |_| true,
+            entries: Some(entries.to_vec()),
+        }];
+        self.settle_results_at(at, &results)
     }
 }
 
-pub type SyncObserver = Arc<dyn Fn() + Send + Sync>;
+pub type SyncObserver = Arc<dyn Fn(&SyncReport) + Send + Sync>;
 
 pub struct ManagedManager {
     supervisor: Arc<SidecarSupervisor>,
+    wsl: Option<Arc<WslConsoleManager>>,
     hub: Arc<Hub>,
     bridge: Arc<Bridge>,
     log: Logger,
@@ -117,12 +181,14 @@ pub struct ManagedManager {
 impl ManagedManager {
     pub fn new(
         supervisor: Arc<SidecarSupervisor>,
+        wsl: Option<Arc<WslConsoleManager>>,
         hub: Arc<Hub>,
         bridge: Arc<Bridge>,
         log: Logger,
     ) -> Arc<Self> {
         Arc::new(Self {
             supervisor,
+            wsl,
             hub,
             bridge,
             log,
@@ -214,7 +280,8 @@ impl ManagedManager {
         self.emit_targets_if_changed();
     }
 
-    /// Installs unexpected-exit watcher and starts the 15-second periodic observation loop.
+    /// Installs unexpected-exit watcher and starts the 15-second periodic observation loop
+    /// (plus WSL distribution watching on Windows).
     pub fn start_observation_loop(self: &Arc<Self>) {
         let manager_exit = self.clone();
         self.supervisor.set_on_unexpected_exit(Arc::new(move |_ending| {
@@ -223,6 +290,10 @@ impl ManagedManager {
                 m.sync_now().await;
             });
         }));
+
+        if let Some(ref wsl) = self.wsl {
+            wsl.watch(MANAGED_OBSERVE_INTERVAL_SECS * 1000);
+        }
 
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -244,7 +315,41 @@ impl ManagedManager {
             return;
         }
         let generation = self.sync_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let entries = self.supervisor.managed_browser_lookup().await;
+        let (home_entries, wsl_lookup) = tokio::join!(
+            self.supervisor.managed_browser_lookup(),
+            async {
+                match self.wsl.as_ref() {
+                    Some(wsl) => Some(wsl.managed_browser_lookup().await),
+                    None => None,
+                }
+            }
+        );
+
+        let mut results = vec![ManagedLookupResult {
+            owns: |k| k == HOME_CONNECTION_KEY,
+            entries: Some(home_entries.clone()),
+        }];
+
+        let mut wsl_lookup_failed = false;
+        if let Some(wsl_res) = wsl_lookup {
+            match wsl_res {
+                Ok(entries) => {
+                    results.push(ManagedLookupResult {
+                        owns: is_wsl_connection_key,
+                        entries: Some(entries),
+                    });
+                }
+                Err(err) => {
+                    wsl_lookup_failed = true;
+                    self.log
+                        .info(format!("managed wsl lookup failed (using 45s grace): {err}"));
+                    results.push(ManagedLookupResult {
+                        owns: is_wsl_connection_key,
+                        entries: None,
+                    });
+                }
+            }
+        }
 
         if self.quitting.load(Ordering::SeqCst) {
             return;
@@ -255,7 +360,7 @@ impl ManagedManager {
         }
         self.applied_gen.store(generation, Ordering::SeqCst);
 
-        let settlement = self.tracker.lock().settle(&entries);
+        let settlement = self.tracker.lock().settle_results(&results);
         if !settlement.kept.is_empty() {
             self.log.info(format!(
                 "managed connections kept on their last proof: {}",
@@ -264,7 +369,7 @@ impl ManagedManager {
         }
 
         // Track home origin recovery if the Console restarted under a new port/token.
-        let proven_home = entries.iter().find_map(|entry| match entry {
+        let proven_home = home_entries.iter().find_map(|entry| match entry {
             ManagedLookupEntry::Proven(c) if c.key == HOME_CONNECTION_KEY => Some(c.clone()),
             _ => None,
         });
@@ -289,17 +394,33 @@ impl ManagedManager {
         }
 
         *self.settled.lock() = settlement.connections.clone();
-        self.hub.announce(Fact::ManagedSynced(settlement.connections));
+        self.hub
+            .announce(Fact::ManagedSynced(settlement.connections.clone()));
 
         self.emit_targets_if_changed();
-        if let Some(cb) = self.on_sync.lock().clone() {
-            cb();
+        let cb = self.on_sync.lock().clone();
+        if let Some(cb) = cb {
+            let report = SyncReport {
+                connections: settlement.connections,
+                kept: settlement.kept,
+                wsl_lookup_failed,
+            };
+            cb(&report);
         }
     }
 
-    pub async fn stop_home(&self) {
+    pub async fn stop_all(&self) {
         self.mark_quitting();
-        self.supervisor.stop().await;
+        if let Some(ref wsl) = self.wsl {
+            wsl.begin_quit();
+        }
+        let home_fut = self.supervisor.stop();
+        let wsl_fut = async {
+            if let Some(ref wsl) = self.wsl {
+                wsl.stop_all().await;
+            }
+        };
+        tokio::join!(home_fut, wsl_fut);
     }
 }
 
@@ -310,9 +431,21 @@ impl ports::ManagedConsoles for ManagedManager {
 
     fn prove(&self, origin: String) -> BoxFuture<Option<ManagedConnection>> {
         let supervisor = self.supervisor.clone();
+        let wsl = self.wsl.clone();
         Box::pin(async move {
-            let home = supervisor.managed_browser().await?;
-            if home.origin == origin { Some(home) } else { None }
+            if let Some(home) = supervisor.managed_browser().await {
+                if home.origin == origin {
+                    return Some(home);
+                }
+            }
+            if let Some(wsl) = wsl {
+                if let Ok(browsers) = wsl.managed_browsers().await {
+                    if let Some(found) = browsers.into_iter().find(|c| c.origin == origin) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
         })
     }
 
@@ -401,5 +534,69 @@ mod tests {
         tracker.settle_at(t0 + Duration::from_secs(60), &[ManagedLookupEntry::Proven(sample_conn("tok-d"))]);
         let s5 = tracker.settle_at(t0 + Duration::from_secs(61), &[]);
         assert!(s5.connections.is_empty());
+    }
+
+    #[test]
+    fn failed_wsl_lookup_keeps_only_wsl_within_45s_grace_without_affecting_home() {
+        let mut tracker = ManagedConnectionsTracker::new(MANAGED_PROOF_GRACE_MS);
+        let t0 = Instant::now();
+        let home = sample_conn("tok-home");
+        let wsl = ManagedConnection {
+            key: "wsl:distro-1".into(),
+            origin: "http://127.0.0.1:42222".into(),
+            token: "tok-wsl".into(),
+            owner_id: "owner-1".into(),
+            access_path: "wsl".into(),
+        };
+
+        let s0 = tracker.settle_results_at(
+            t0,
+            &[
+                ManagedLookupResult {
+                    owns: |k| k == HOME_CONNECTION_KEY,
+                    entries: Some(vec![ManagedLookupEntry::Proven(home.clone())]),
+                },
+                ManagedLookupResult {
+                    owns: is_wsl_connection_key,
+                    entries: Some(vec![ManagedLookupEntry::Proven(wsl.clone())]),
+                },
+            ],
+        );
+        assert_eq!(s0.connections.len(), 2);
+        assert!(s0.kept.is_empty());
+
+        // Home stopped, WSL lookup failed at +30s -> home dropped immediately, WSL kept.
+        let s1 = tracker.settle_results_at(
+            t0 + Duration::from_secs(30),
+            &[
+                ManagedLookupResult {
+                    owns: |k| k == HOME_CONNECTION_KEY,
+                    entries: Some(vec![]),
+                },
+                ManagedLookupResult {
+                    owns: is_wsl_connection_key,
+                    entries: None,
+                },
+            ],
+        );
+        assert_eq!(s1.connections.len(), 1);
+        assert_eq!(s1.connections[0].key, "wsl:distro-1");
+        assert_eq!(s1.kept, vec!["wsl:distro-1"]);
+
+        // WSL lookup still failing past 45s -> dropped.
+        let s2 = tracker.settle_results_at(
+            t0 + Duration::from_millis(45_001),
+            &[
+                ManagedLookupResult {
+                    owns: |k| k == HOME_CONNECTION_KEY,
+                    entries: Some(vec![]),
+                },
+                ManagedLookupResult {
+                    owns: is_wsl_connection_key,
+                    entries: None,
+                },
+            ],
+        );
+        assert!(s2.connections.is_empty());
     }
 }

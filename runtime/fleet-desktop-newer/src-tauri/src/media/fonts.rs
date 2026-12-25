@@ -11,8 +11,10 @@ use std::{
     path::PathBuf,
     sync::LazyLock,
 };
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::collections::HashSet;
 #[cfg(target_os = "macos")]
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 
 use bytes::Bytes;
 use parking_lot::RwLock;
@@ -477,7 +479,99 @@ pub fn list_device_font_families() -> Vec<String> {
     families
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn list_device_font_families() -> Vec<String> {
+    use windows::{
+        core::{w, Interface, BOOL},
+        Win32::Graphics::DirectWrite::{
+            DWriteCreateFactory, IDWriteFactory, IDWriteFont3, IDWriteFontCollection,
+            DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_LOCALITY_LOCAL,
+        },
+    };
+
+    unsafe {
+        let Ok(factory): windows::core::Result<IDWriteFactory> =
+            DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+        else {
+            return Vec::new();
+        };
+
+        let mut collection: Option<IDWriteFontCollection> = None;
+        if factory
+            .GetSystemFontCollection(&mut collection, false)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        let Some(collection) = collection else {
+            return Vec::new();
+        };
+
+        let family_count = collection.GetFontFamilyCount();
+        let mut seen = HashSet::with_capacity(family_count as usize);
+        let mut families = Vec::with_capacity(family_count as usize);
+
+        for i in 0..family_count {
+            let Ok(family) = collection.GetFontFamily(i) else {
+                continue;
+            };
+
+            // Match Chromium's FontEnumerationDataSourceWin: keep families that have at least one
+            // locally installed, non-simulated font face.
+            let font_count = family.GetFontCount();
+            let mut has_usable_face = false;
+            for j in 0..font_count {
+                let Ok(font) = family.GetFont(j) else {
+                    continue;
+                };
+                if font.GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE {
+                    continue;
+                }
+                if let Ok(font3) = font.cast::<IDWriteFont3>() {
+                    if font3.GetLocality() != DWRITE_LOCALITY_LOCAL {
+                        continue;
+                    }
+                }
+                has_usable_face = true;
+                break;
+            }
+            if !has_usable_face {
+                continue;
+            }
+
+            let Ok(names) = family.GetFamilyNames() else {
+                continue;
+            };
+            let mut index: u32 = 0;
+            let mut exists = BOOL(0);
+            let _ = names.FindLocaleName(w!("en-us"), &mut index, &mut exists);
+            let name_index = if exists.as_bool() { index } else { 0 };
+            let Ok(len) = names.GetStringLength(name_index) else {
+                continue;
+            };
+            if len == 0 {
+                continue;
+            }
+            let mut buf = vec![0u16; (len as usize) + 1];
+            if names.GetString(name_index, &mut buf).is_err() {
+                continue;
+            }
+            let name = String::from_utf16_lossy(&buf[..len as usize]);
+            let trimmed = name.trim();
+            if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.starts_with('@') {
+                continue;
+            }
+            if seen.insert(trimmed.to_owned()) {
+                families.push(trimmed.to_owned());
+            }
+        }
+
+        families.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+        families
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn list_device_font_families() -> Vec<String> {
     Vec::new()
 }
