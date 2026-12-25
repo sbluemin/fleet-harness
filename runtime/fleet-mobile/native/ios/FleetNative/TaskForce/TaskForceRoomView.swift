@@ -335,7 +335,7 @@ struct TaskForceRoomView: View {
                 Button(strings.retry) { Task { await viewModel.load() } }.fleetFont(.body).buttonStyle(.borderedProminent)
               }
               .frame(maxWidth: .infinity).padding(.vertical, 32)
-            } else if viewModel.entries.isEmpty && viewModel.pendingSend == nil {
+            } else if !viewModel.entries.contains(where: isShownInTaskforceRoom), viewModel.pendingSend == nil {
               Text(strings.emptyRoom).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
             } else {

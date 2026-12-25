@@ -43,7 +43,6 @@ final class CommanderConversationStore: ObservableObject {
   @Published private(set) var isStopping = false
   @Published private(set) var isAnswering = false
   @Published private(set) var isCompacting = false
-  @Published private(set) var step: String?
   @Published var notice: Notice?
   /// Changes with every accepted send, so the view returns to the newest line.
   @Published private(set) var sentCount = 0
@@ -316,7 +315,7 @@ final class CommanderConversationStore: ObservableObject {
 
   private func project() {
     let ordered = participants.compactMap { journals[$0.id] }
-    let entries = CommanderTimeline.merge(ordered, sent: sent)
+    let entries = CommanderTimeline.merge(ordered, sent: sent).filter(\.isConversation)
     let recorded = Set(ordered.flatMap(\.lines).map(\.id))
     sent.removeAll { recorded.contains($0.id) }
 
@@ -337,8 +336,6 @@ final class CommanderConversationStore: ObservableObject {
     if asks != pendingAsks { pendingAsks = asks }
     let cut = ordered.contains(where: \.truncated)
     if cut != isTruncated { isTruncated = cut }
-    let only = working.count == 1 ? working.first.flatMap { journals[$0.id]?.step } : nil
-    if only != step { step = only }
   }
 
   // MARK: - Writing

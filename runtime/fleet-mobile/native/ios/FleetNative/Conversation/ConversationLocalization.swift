@@ -89,21 +89,6 @@ struct ConversationStrings: Sendable {
 
   func effortName(_ effort: String) -> String { effort == "xhigh" ? "XHigh" : effort.capitalized }
 
-  // Same words as the Console's COMMODORE_STEP_LABELS.
-  func stepLabel(_ step: String?) -> String? {
-    switch step {
-    case "think": return ko ? "구상 중" : "Thinking"
-    case "read": return ko ? "코드 탐색 중" : "Reading"
-    case "edit": return ko ? "코드 수정 중" : "Editing"
-    case "run": return ko ? "명령 실행 중" : "Running"
-    case "fetch": return ko ? "자료 조회 중" : "Fetching"
-    case "delegate": return ko ? "위임 지시 중" : "Delegating"
-    case "text": return ko ? "답변 작성 중" : "Writing"
-    case "compact": return ko ? "기억 정리 중" : "Compacting"
-    default: return nil
-    }
-  }
-
   func followUpLabel(_ state: ConversationFollowUp.State) -> String {
     switch state {
     case .sending: return ko ? "보내는 중" : "Sending"
@@ -112,27 +97,6 @@ struct ConversationStrings: Sendable {
     }
   }
 
-  func relayTitle(_ relay: ConversationRelay) -> String {
-    switch relay.peer {
-    case .commodore(_, let name):
-      if relay.incoming { return ko ? "\(name)에게서 받음" : "From \(name)" }
-      return ko ? "\(name)에게 보냄" : "To \(name)"
-    case .commander(_, let title):
-      let name = ko ? "\(title) 지휘관" : "\(title) Commander"
-      if relay.incoming { return ko ? "\(name)의 자문 요청" : "\(name) asked for advice" }
-      return ko ? "\(name)에게 자문 답변" : "Advice to \(name)"
-    }
-  }
-  var consultWithoutAdvice: String { ko ? "의견 없이 마쳤어요." : "Closed without advice." }
-  var relayFailed: String { ko ? "전하지 못했어요" : "Couldn’t be delivered" }
-  func readMediaTitle(_ items: [ConversationReadMedia]) -> String {
-    let clips = items.filter(\.recording).count, images = items.count - clips
-    let parts = [
-      images > 0 ? (ko ? "이미지 \(images)개" : "\(images) image\(images == 1 ? "" : "s")") : nil,
-      clips > 0 ? (ko ? "녹화 \(clips)개" : "\(clips) recording\(clips == 1 ? "" : "s")") : nil,
-    ].compactMap { $0 }.joined(separator: " · ")
-    return ko ? "읽은 미디어 · \(parts)" : "Media read · \(parts)"
-  }
   var openObjective: String { ko ? "목표 열기" : "Open objective" }
   var decisionKind: String { ko ? "승인" : "Approval" }
   var previousDecision: String { ko ? "이전 결정" : "Previous decision" }

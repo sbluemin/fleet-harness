@@ -1192,8 +1192,8 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
     try JSONDecoder().decode(ConversationTranscriptEntry.self, from: Data(json.utf8))
   }
 
-  /// Lines from the board or another agent join the log without disturbing its order.
-  func testExchangesQuestionsMediaAndConsultsJoinTheTimeline() throws {
+  /// Mail between agents, images they read and consultations never become lines; questions and failures stay.
+  func testOnlyConversationQuestionsAndFailuresJoinTheTimeline() throws {
     let page = try JSONDecoder().decode(ConversationTranscriptPage.self, from: Data(#"""
     {"commodoreId":"a","clearedThrough":0,"hasMore":false,"entries":[
       {"seq":1,"at":1000,"kind":"session","event":"opened","reason":"fallback:model_off:Opus"},
@@ -1210,30 +1210,19 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
     """#.utf8))
     let consult = ConversationConsult(objectiveId: "o", objectiveTitle: "점검", id: "c", at: 3500, question: "기준은?",
                                       repliedAt: 3600, reply: nil)
-    func rows(hasMore: Bool = false, clearedAt: Double? = nil) -> [ConversationItem] {
-      ConversationProjector.project(
-        entries: page.entries, strings: ConversationStrings(language: .ko), ownerId: "a",
-        context: .init(consults: [consult], askStates: ["q2": "open"], clearedAt: clearedAt), hasMore: hasMore
-      ).map(\.item)
-    }
-    let items = rows()
-    XCTAssertEqual(items.map(\.id), ["c1", "c2", "c3", "consult:o:c:ask", "consult:o:c:reply", "c4", "c6", "c7", "c9"])
-    guard case .relay(_, _, _, let sent) = items[1], case .relay(_, _, _, let received) = items[2],
-          case .media(_, _, _, let media) = items[5], case .question(_, _, _, let answered) = items[6],
-          case .question(_, _, _, let open) = items[7],
-          case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = items[8] else { return XCTFail("\(items)") }
-    XCTAssertTrue(sent.failed)
-    XCTAssertEqual(sent.attachments, [.commodore(commodoreId: "b", messageId: "m1", attachmentId: "i1")])
-    XCTAssertEqual(received.attachments, [.commodore(commodoreId: "a", messageId: "m2", attachmentId: "i2")])
-    XCTAssertEqual(media.map(\.recording), [false, true])
+    let items = ConversationProjector.project(
+      entries: page.entries, strings: ConversationStrings(language: .ko),
+      context: .init(consults: [consult], askStates: ["q2": "open"])
+    ).map(\.item)
+    XCTAssertEqual(items.map(\.id), ["c1", "c6", "c7", "c9"])
+    guard case .question(_, _, _, let answered) = items[1], case .question(_, _, _, let open) = items[2],
+          case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = items[3] else { return XCTFail("\(items)") }
     XCTAssertEqual(answered.answers.first?.summary, "예, 지금")
     XCTAssertEqual(answered.state, "answered")
     XCTAssertEqual(open.state, "open")
     XCTAssertEqual(state, .cliBlocked)
     XCTAssertEqual(ConversationProjector.cliFailure(entries: page.entries), .missing)
     XCTAssertNil(ConversationProjector.cliFailure(entries: Array(page.entries.dropLast(2))))
-    // A cleared conversation does not get old consultations back.
-    XCTAssertFalse(rows(clearedAt: 5000).contains { $0.id.hasPrefix("consult") })
   }
 
   func testLeadObjectiveAndMixedInlineReferencesPreserveKindOrderAndText() throws {

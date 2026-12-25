@@ -1160,7 +1160,7 @@ enum AdmiralProjections {
       guard entry.seq > clearedThrough else { continue }
       if let planId = entry.planId, !planId.isEmpty { continue }
       switch entry.kind {
-      case .clear, .thinking:
+      case .clear, .thinking, .delegation:
         continue
       case .text(_, let reportIds):
         if !reportIds.isEmpty { continue }
@@ -1172,7 +1172,7 @@ enum AdmiralProjections {
             result.append(entry)
           }
         }
-      case .message, .delegation, .result:
+      case .message, .result:
         result.append(entry)
       }
     }

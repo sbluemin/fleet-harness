@@ -211,10 +211,6 @@ struct AdmiralStrings: Equatable, Sendable {
   var deckEffortDetail: String { isKorean ? "추론 강도 변경" : "Switch reasoning effort" }
   var deckTaken: String { isKorean ? "추가됨" : "Added" }
 
-  func delegationLabel(alias: String) -> String {
-    isKorean ? "\(alias)에게 위임" : "Delegated to \(alias)"
-  }
-
   func delegationStatusLabel(_ status: AdmiralDelegationStatus) -> String {
     switch status {
     case .queued: return isKorean ? "대기" : "Queued"

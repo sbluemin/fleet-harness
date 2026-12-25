@@ -79,6 +79,23 @@ final class CommanderChatTests: XCTestCase {
     XCTAssertEqual(try journal(commander, [dispatch(member, copy: true), #"{"kind":"cleared"}"#]).lines, [])
   }
 
+  func testToolsMailAndNoticesAreReadButNeverDrawn() throws {
+    let journal = try journal(commander, [
+      #"{"kind":"dispatch","text":"내부 알림","by":{"kind":"plugin","pluginId":"objectives"}}"#,
+      #"{"kind":"tool-start","name":"Bash"}"#, #"{"kind":"tool","id":"t0","name":"Bash"}"#,
+      #"{"kind":"tool","id":"t1","name":"mcp__fleet-commander__member_message","toolDetail":{"sections":[{"kind":"message","text":"→ 검토자\n확인 부탁"}]}}"#,
+      #"{"kind":"tool-result","id":"t1","ok":false}"#, #"{"kind":"read-media","id":"m1"}"#,
+      #"{"kind":"command","name":"/compact"}"#, #"{"kind":"command-end","ok":true}"#,
+      #"{"kind":"text","text":"끝났어요"}"#, #"{"kind":"ask","id":"p1","form":"plan","plan":"1. 시작"}"#,
+      #"{"kind":"turn-end","ok":false}"#,
+    ])
+    let drawn = CommanderTimeline.merge([journal]).filter(\.isConversation).map(\.body)
+    guard drawn.count == 3, case .message(let message) = drawn[0], case .ask = drawn[1],
+          case .failure = drawn[2] else { return XCTFail("\(drawn)") }
+    XCTAssertEqual(message.text, "끝났어요")
+    XCTAssertEqual(journal.pendingAsks.map(\.id), ["p1"])
+  }
+
   func testAMessageGoesToTheOneRecipientChosenLast() {
     let first = ComposerDocument("확인 부탁").addressed(to: .member(member), name: "검토자")
     XCTAssertEqual(CommanderDraft(first).recipient, .member(member))

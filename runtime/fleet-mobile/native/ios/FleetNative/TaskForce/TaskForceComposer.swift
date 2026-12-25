@@ -301,7 +301,8 @@ private struct TaskforceComposerTray: View {
   let jump: () -> Void
 
   var body: some View {
-    let statuses = viewModel.memberStatuses
+    // Delivery queues and silent endings are bookkeeping; only who is at work and what failed is said.
+    let statuses = viewModel.memberStatuses.filter { $0.key == .reviewing || $0.key == .failed }
     let unread = viewModel.unreadCount
     if !statuses.isEmpty || viewModel.supersedesSeq != nil || unread > 0 {
       HStack(spacing: 6) {

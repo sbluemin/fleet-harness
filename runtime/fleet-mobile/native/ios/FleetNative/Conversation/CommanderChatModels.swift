@@ -152,6 +152,23 @@ struct CommanderEntry: Equatable, Sendable, Identifiable {
   let owner: String
   let speaker: CommanderSpeaker
   var body: Body
+
+  /// The chat draws what the person and the participants said, questions, and failures the person must know of.
+  /// The journal still reads tool calls, mail between sessions and host notices; they are never drawn.
+  var isConversation: Bool {
+    switch body {
+    case .message(let message):
+      switch speaker {
+      case .commodore, .named: return false
+      case .human, .participant: break
+      }
+      return !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !message.quotes.isEmpty || !message.attachmentIds.isEmpty
+    case .ask, .failure: return true
+    case .command(_, let state, _): return state == .failed
+    case .relay, .notice: return false
+    }
+  }
 }
 
 struct CommanderMessage: Equatable, Sendable {

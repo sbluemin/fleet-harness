@@ -637,10 +637,7 @@ private struct ConversationBody: View {
                     if let id = followUp.rowId { viewModel.reveal(rowId: id) }
                   }
                 }
-                ConversationWorkingCapsule(
-                  name: viewModel.commodoreName, step: viewModel.strings.stepLabel(viewModel.runStatus?.step),
-                  strings: viewModel.strings
-                )
+                ConversationWorkingLine(text: viewModel.strings.workingLabel(name: viewModel.commodoreName))
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
               .frame(maxWidth: columnMaxWidth)
@@ -1181,18 +1178,10 @@ private struct ConversationRowView: View {
           .padding(.vertical, 4)
           .frame(maxWidth: .infinity, alignment: .center)
 
-      case .relay(_, _, let at, let relay):
-        ConversationRelayCard(relay: relay, time: strings.clockTime(ms: at), avatarBook: avatarBook, strings: strings,
-                              transport: attachmentTransport, attachmentStrings: attachmentStrings,
-                              onOpenCommodore: onOpenCommodore, onOpenObjective: onOpenObjective)
-
       case .question(_, _, let at, let record):
         ConversationQuestionCard(record: record, time: strings.clockTime(ms: at), strings: strings,
                                  onOpenObjective: onOpenObjective)
 
-      case .media(_, _, _, let items):
-        ConversationMediaCard(commodoreId: commodoreId, items: items, strings: strings, transport: attachmentTransport,
-                              attachmentStrings: attachmentStrings)
       }
     }
     .onChange(of: isRecentlySent, initial: true) { _, sent in
@@ -1338,46 +1327,18 @@ private struct ConversationRetryBandView: View {
   }
 }
 
-/// What the running turn is doing. Stopping it is the composer's button.
-struct ConversationWorkingCapsule: View {
-  let name: String
-  let step: String?
-  let strings: ConversationStrings
-  /// Several participants at once word it themselves.
-  var label: String? = nil
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var pulse: Bool = false
+/// One quiet line while a turn runs. It never says which tool or step; stopping is the composer's button.
+struct ConversationWorkingLine: View {
+  let text: String
 
   var body: some View {
-    HStack(spacing: 8) {
-      HStack(spacing: 3) {
-        ForEach(0..<3, id: \.self) { index in
-          Circle()
-            .fill(FleetPalette.aurora)
-            .frame(width: 5, height: 5)
-            .opacity(pulse ? 1.0 : 0.32)
-            .animation(
-              reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true).delay(Double(index) * 0.16),
-              value: pulse
-            )
-        }
-      }
-      .accessibilityHidden(true)
-      if let step {
-        Text(name).lineLimit(1)
-        Text(step).foregroundStyle(FleetPalette.text).lineLimit(1).layoutPriority(1)
-      } else {
-        Text(label ?? strings.workingLabel(name: name)).lineLimit(1)
-      }
-    }
-    .fleetFont(.caption1, weight: .medium)
-    .foregroundStyle(FleetPalette.secondary)
-    .padding(.horizontal, 12)
-    .padding(.vertical, 5)
-    .background(.ultraThinMaterial, in: Capsule())
-    .onAppear { pulse = true }
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("conversationWorkingCapsule")
+    Text(verbatim: text)
+      .fleetFont(.subheadline)
+      .foregroundStyle(FleetPalette.secondary)
+      .lineLimit(1)
+      .padding(.horizontal, 4)
+      .padding(.vertical, 5)
+      .accessibilityIdentifier("conversationWorkingLine")
   }
 }
 

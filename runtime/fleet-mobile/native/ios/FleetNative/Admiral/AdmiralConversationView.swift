@@ -752,7 +752,7 @@ struct AdmiralConversationView: View {
           } else if store.run.phase == .turn && (store.livePlanId?.isEmpty ?? true) {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text(strings.localizedStep(store.run.step) ?? strings.thinking)
+              Text(strings.thinking)
                 .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.secondary)
             }
@@ -845,17 +845,6 @@ struct AdmiralConversationView: View {
         )
       }
 
-    case .delegation(let delegationId, let commodoreId, let alias, let taskforceId, let status, let summary, let objectiveId):
-      delegationStrip(
-        delegationId: delegationId,
-        commodoreId: commodoreId,
-        alias: alias,
-        taskforceId: taskforceId,
-        status: status,
-        summary: summary,
-        objectiveId: objectiveId
-      )
-
     case .result(let outcome, let error, let detail):
       if outcome == "cancelled" {
         Text(strings.turnCancelled)
@@ -872,7 +861,7 @@ struct AdmiralConversationView: View {
           .background(FleetPalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       }
 
-    case .thinking, .clear:
+    case .thinking, .delegation, .clear:
       EmptyView()
     }
   }
@@ -906,174 +895,6 @@ struct AdmiralConversationView: View {
       .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
       .frame(maxWidth: 680, alignment: .leading)
       Spacer(minLength: 28)
-    }
-  }
-
-  private func delegationStrip(
-    delegationId: String,
-    commodoreId: String,
-    alias: String,
-    taskforceId: String?,
-    status: AdmiralDelegationStatus,
-    summary: String,
-    objectiveId: String?
-  ) -> some View {
-    let live = store.delegation(byId: delegationId)
-    let byId = store.delegationsById
-    let displayState: AdmiralDelegationDisplayState = {
-      if let live {
-        return AdmiralProjections.displayState(for: live) { byId[$0] }
-      }
-      switch status {
-      case .queued: return .queued
-      case .working: return .working
-      case .waitingInput: return .waitingInput
-      case .completed: return .completed
-      case .failed: return .failed
-      case .cancelled: return .cancelled
-      }
-    }()
-    let firstAsk = (live?.isExcluded == true) ? nil : live?.openAsks.first
-    let objectives: [AdmiralObjectiveSummary] = {
-      if let live, !live.allObjectives.isEmpty { return live.allObjectives }
-      guard let objectiveId, !objectiveId.isEmpty else { return [] }
-      return [
-        AdmiralObjectiveSummary(
-          objectiveId: objectiveId,
-          commodoreId: commodoreId,
-          title: strings.openObjective,
-          status: "open",
-          archived: false,
-          commenced: false,
-          missionsDone: 0,
-          missionsTotal: 0,
-          updatedAt: 0
-        ),
-      ]
-    }()
-    let taskforces = store.state?.taskforces ?? []
-
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        AdmiralTargetAvatarView(
-          commodoreId: (taskforceId?.isEmpty == false) ? nil : commodoreId,
-          taskforceId: taskforceId,
-          taskforces: taskforces,
-          avatarBook: avatarBook,
-          state: displayState == .working ? "running" : "idle",
-          size: 24
-        )
-
-        Text(strings.delegationLabel(alias: live?.displayTargetName ?? alias))
-          .fleetFont(.caption1, weight: .bold)
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(1)
-        Text(strings.delegationDisplayStatusLabel(displayState))
-          .fleetFont(.caption2, weight: .semibold)
-          .foregroundStyle(displayStatusColor(displayState))
-          .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 2)
-          .background(displayStatusColor(displayState).opacity(0.14), in: Capsule())
-        Spacer(minLength: 4)
-      }
-
-      if !summary.isEmpty {
-        Text(summary)
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(2)
-      }
-
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          if let firstAsk {
-            Button {
-              store.preferredDecisionFocus = .asks
-              store.focusedAskKey = "\(delegationId):\(firstAsk.id)"
-            } label: {
-              Text(strings.decideShort)
-                .fleetFont(.caption2, weight: .bold)
-                .foregroundStyle(FleetPalette.inverse)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(FleetPalette.warn, in: Capsule())
-            }
-            .buttonStyle(.plain)
-          }
-
-          // C-A04: Show ALL linked objectives when objectives.count > 1
-          ForEach(objectives) { obj in
-            let ownerId = obj.commodoreId ?? (commodoreId.isEmpty ? nil : commodoreId)
-            if let ownerId, !ownerId.isEmpty {
-              Button {
-                onOpenObjective(ownerId, obj.objectiveId)
-              } label: {
-                HStack(spacing: 4) {
-                  Image(systemName: "flag")
-                  SwarmTitleView(
-                    obj.title.isEmpty ? strings.openObjective : obj.title,
-                    mode: obj.executionMode,
-                    referenceId: obj.objectiveId,
-                    textStyle: .caption2
-                  )
-                }
-                  .fleetFont(.caption2, weight: .semibold)
-                  .foregroundStyle(FleetPalette.text)
-                  .lineLimit(1)
-                  .padding(.horizontal, 9)
-                  .padding(.vertical, 5)
-                  .background(FleetPalette.raised, in: Capsule())
-              }
-              .buttonStyle(.plain)
-            }
-          }
-
-          if let tfId = taskforceId, !tfId.isEmpty {
-            Button {
-              onOpenTaskForce(tfId)
-            } label: {
-              Text(strings.openTaskforce)
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(FleetPalette.text)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(FleetPalette.raised, in: Capsule())
-            }
-            .buttonStyle(.plain)
-          } else if !commodoreId.isEmpty {
-            Button {
-              onOpenCommodore(commodoreId)
-            } label: {
-              Label(strings.openCommodore, systemImage: "bubble.left")
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(FleetPalette.text)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(FleetPalette.raised, in: Capsule())
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-    }
-    .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-    )
-    .opacity(displayState == .excluded ? 0.65 : 1)
-  }
-
-  private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
-    switch state {
-    case .waitingInput: return FleetPalette.warn
-    case .working, .queued: return FleetPalette.aurora
-    case .completed, .recovered: return FleetPalette.positive
-    case .failed: return FleetPalette.coral
-    case .cancelled, .excluded, .superseded: return FleetPalette.secondary
     }
   }
 

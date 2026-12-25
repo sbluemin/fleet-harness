@@ -100,90 +100,6 @@ private struct ConversationRecordCard: ViewModifier {
   }
 }
 
-/// Mail between Commodores, or a Commander's consultation. Collapsed to its first lines.
-struct ConversationRelayCard: View {
-  let relay: ConversationRelay
-  /// A line between participants of one objective names both ends itself.
-  var title: String? = nil
-  var portrait: AnyView? = nil
-  let time: String
-  let avatarBook: [String: MongleLook]
-  let strings: ConversationStrings
-  let transport: (any AttachmentTransport)?
-  let attachmentStrings: AttachmentStrings
-  let onOpenCommodore: (@MainActor (String) -> Void)?
-  let onOpenObjective: (@MainActor (String) -> Void)?
-
-  @State private var expanded = false
-
-  private var reference: ComposerReference {
-    switch relay.peer {
-    case .commodore(let id, _): return .commodore(id)
-    case .commander(let id, _): return .objective(id)
-    }
-  }
-
-  private var open: (() -> Void)? {
-    switch relay.peer {
-    case .commodore(let id, _): return onOpenCommodore.map { open in { open(id) } }
-    case .commander(let id, _): return onOpenObjective.map { open in { open(id) } }
-    }
-  }
-
-  private var commanderObjectiveId: String? {
-    if case .commander(let id, _) = relay.peer, !id.isEmpty { return id }
-    return nil
-  }
-
-  var body: some View {
-    let text = relay.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    VStack(alignment: .leading, spacing: 8) {
-      Button { expanded.toggle() } label: {
-        HStack(alignment: .top, spacing: 10) {
-          Group {
-            if let portrait { portrait } else { ConversationReferenceMark(reference: reference, avatarBook: avatarBook, size: 28) }
-          }
-          .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              SwarmTitleView(
-                title ?? strings.relayTitle(relay),
-                referenceId: title == nil ? commanderObjectiveId : nil,
-                textStyle: .caption1
-              )
-                .fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
-                .lineLimit(expanded ? nil : 1)
-              Text(time).fleetFont(.caption2).monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
-            }
-            Text(verbatim: text.isEmpty && relay.isConsult ? strings.consultWithoutAdvice : text)
-              .fleetFont(.footnote)
-              .foregroundStyle(text.isEmpty ? FleetPalette.secondary : FleetPalette.text)
-              .lineLimit(expanded ? nil : 2)
-              .multilineTextAlignment(.leading)
-            if relay.failed {
-              Text(strings.relayFailed).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.warn)
-            }
-          }
-          Spacer(minLength: 0)
-          Image(systemName: expanded ? "chevron.up" : "chevron.down")
-            .font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary).accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      if !relay.attachments.isEmpty {
-        AttachmentMessageStripView(targets: relay.attachments, transport: transport, strings: attachmentStrings)
-      }
-      if expanded, let open {
-        Button(strings.openLabel, action: open).buttonStyle(.bordered).controlSize(.small)
-      }
-    }
-    .modifier(ConversationRecordCard())
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier(relay.isConsult ? "conversationConsult" : "conversationRelay")
-  }
-}
-
 /// A question the Commodore asked, with the answer once there is one. Answering happens above the composer.
 struct ConversationQuestionCard: View {
   let record: ConversationQuestionRecord
@@ -247,33 +163,5 @@ struct ConversationQuestionCard: View {
       }
     }
     .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
-/// Images the Commodore looked at during its turn.
-struct ConversationMediaCard: View {
-  let commodoreId: String
-  /// Set when a commander or member session looked at them instead.
-  var sessionId: String? = nil
-  let items: [ConversationReadMedia]
-  let strings: ConversationStrings
-  let transport: (any AttachmentTransport)?
-  let attachmentStrings: AttachmentStrings
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Label(strings.readMediaTitle(items), systemImage: "eye")
-        .fleetFont(.caption1, weight: .medium)
-        .foregroundStyle(FleetPalette.secondary)
-      AttachmentMessageStripView(targets: items.map { item -> AttachmentPreviewTarget in
-        if let sessionId { return .agentMedia(sessionId: sessionId, mediaId: item.id, poster: item.recording) }
-        // Each image is kept under its own ID, like a message that holds only itself.
-        return .commodore(commodoreId: commodoreId, messageId: item.id, attachmentId: item.id, poster: item.recording)
-      }, transport: transport, strings: attachmentStrings)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 4)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("conversationReadMedia")
   }
 }

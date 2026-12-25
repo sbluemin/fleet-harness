@@ -294,9 +294,7 @@ struct CommanderConversationView: View {
       if let notice = store.notice { noticeLine(notice) }
       if !store.working.isEmpty, openAsk == nil {
         DeckHidden(editor: editor) {
-          ConversationWorkingCapsule(name: store.working.map(\.name).joined(separator: ", "),
-                                     step: store.working.count == 1 ? shared.stepLabel(store.step) : nil, strings: shared,
-                                     label: strings.working(store.working.map(\.name)))
+          ConversationWorkingLine(text: strings.working(store.working.map(\.name)))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
         }
@@ -429,25 +427,16 @@ private struct CommanderTimelineRowView: View, Equatable {
     switch entry.body {
     case .message(let message):
       if entry.speaker == .human { human(message) } else { agent(message) }
-    case .relay(let to, let text, let failed):
-      ConversationRelayCard(
-        relay: ConversationRelay(peer: .commander(objectiveId: entry.owner, title: speaker), incoming: true, isConsult: false,
-                                 text: text, failed: failed),
-        title: strings.relay(from: speaker, to: store.name(of: to)),
-        portrait: AnyView(CommanderSpeakerMark(speaker: entry.speaker, objective: store.objective, avatarBook: avatarBook, size: 28)),
-        time: time, avatarBook: avatarBook, strings: shared, transport: nil, attachmentStrings: attachmentStrings,
-        onOpenCommodore: nil, onOpenObjective: nil)
     case .ask(let ask): askRecord(ask)
-    case .notice(let text): line(text, color: FleetPalette.secondary, limit: 6)
     case .failure(let code): line(strings.failure(name: speaker, code: code), color: FleetPalette.warn)
     case .command(let name, let state, let trigger):
-      line("\(speaker) · " + strings.command(name: name, state: state, trigger: trigger),
-           color: state == .failed ? FleetPalette.warn : FleetPalette.secondary)
+      line("\(speaker) · " + strings.command(name: name, state: state, trigger: trigger), color: FleetPalette.warn)
+    case .relay, .notice: EmptyView()
     }
   }
 
-  private func line(_ text: String, color: Color, limit: Int? = nil) -> some View {
-    Text(verbatim: text).fleetFont(.caption1).foregroundStyle(color).multilineTextAlignment(.center).lineLimit(limit)
+  private func line(_ text: String, color: Color) -> some View {
+    Text(verbatim: text).fleetFont(.caption1).foregroundStyle(color).multilineTextAlignment(.center)
       .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.vertical, 2)
   }
 
@@ -491,10 +480,6 @@ private struct CommanderTimelineRowView: View, Equatable {
           .padding(.horizontal, 14).padding(.vertical, 11)
           .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: radius))
           .contextMenu { copy(message.text) }
-        }
-        if !message.media.isEmpty {
-          ConversationMediaCard(commodoreId: store.objective.commodoreId, sessionId: entry.owner, items: message.media, strings: shared,
-                                transport: store.session, attachmentStrings: attachmentStrings)
         }
       }
       Spacer(minLength: 12)
