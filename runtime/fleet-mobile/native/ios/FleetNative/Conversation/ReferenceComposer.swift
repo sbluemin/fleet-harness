@@ -137,7 +137,7 @@ struct ComposerDeckView: View {
               Spacer(minLength: 8)
               if let hint = section.hint { Text(hint).lineLimit(1) }
             }
-            .fleetFont(.caption1, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 14).padding(.top, 4)
             .frame(minHeight: Self.titleHeight)

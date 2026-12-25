@@ -25,7 +25,7 @@ private struct FailedOriginalView: View {
       }
       if let discardAndSend {
         Button(action: discardAndSend) {
-          Text(strings.discardAndSend).fleetFont(.footnote, weight: .semibold)
+          Text(strings.discardAndSend).fleetText(.aux, weight: .medium)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(FleetPalette.raised, in: Capsule())
         }
@@ -55,7 +55,7 @@ private struct FailedOriginalView: View {
         .frame(minHeight: 44)
       }
     }
-    .fleetFont(.footnote)
+    .fleetText(.aux)
     .padding(.horizontal, 12)
   }
 }
@@ -124,7 +124,7 @@ struct ConversationComposerView: View {
 
       if !viewModel.canSend {
         Text(strings.composerReadOnlyHint)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, FleetSpace.m)
@@ -162,18 +162,18 @@ struct ConversationComposerView: View {
     if let prompt = viewModel.retryPrompt {
       VStack(alignment: .leading, spacing: 4) {
         Text(strings.retryQuestion)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 16) {
           Button { onRetryChoice(prompt, false) } label: {
             Text(strings.cancel)
-              .fleetFont(.body)
+              .fleetText(.body)
               .frame(minWidth: 44, minHeight: 44)
           }
           .accessibilityIdentifier("conversationRetryCancel")
           Button { onRetryChoice(prompt, true) } label: {
             Text(strings.sendAgain)
-              .fleetFont(.body, weight: .semibold)
+              .fleetText(.body, weight: .medium)
               .frame(minHeight: 44)
           }
           .accessibilityIdentifier("conversationRetryConfirm")
@@ -200,7 +200,7 @@ struct ConversationComposerView: View {
           .foregroundStyle(FleetPalette.coral)
           .accessibilityHidden(true)
         Text(sendError)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .fixedSize(horizontal: false, vertical: true)
       }

@@ -11,7 +11,7 @@ struct ConversationFollowUpBubble: View {
     Button(action: onReveal) {
       VStack(alignment: .trailing, spacing: 3) {
         Text(verbatim: followUp.text)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(accent.ink)
           .lineLimit(2)
           .multilineTextAlignment(.leading)
@@ -24,7 +24,7 @@ struct ConversationFollowUpBubble: View {
           } else {
             Image(systemName: followUp.state == .waiting ? "clock" : "checkmark").font(.system(size: 9, weight: .semibold))
           }
-          Text(strings.followUpLabel(followUp.state)).fleetFont(.caption2, weight: .medium)
+          Text(strings.followUpLabel(followUp.state)).fleetText(.aux, weight: .medium)
         }
         .foregroundStyle(FleetPalette.secondary)
         .padding(.trailing, 4)
@@ -57,9 +57,9 @@ struct ConversationCliCard: View {
         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(FleetPalette.warn).accessibilityHidden(true)
         Text(strings.cliTitle(problem, failed: failed)).foregroundStyle(FleetPalette.text)
       }
-      .fleetFont(.footnote, weight: .semibold)
+      .fleetText(.aux, weight: .medium)
       Text(strings.cliBody(problem, failed: failed))
-        .fleetFont(.caption1)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
       HStack(spacing: 8) {
         if let resend {

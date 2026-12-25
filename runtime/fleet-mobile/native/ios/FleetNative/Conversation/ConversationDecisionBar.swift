@@ -208,7 +208,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
               summary,
               mode: objectiveMode,
               referenceId: objectiveReferenceId,
-              textStyle: .caption1
+              textStyle: .subheadline
             )
               .foregroundStyle(FleetPalette.text).lineLimit(1)
           }
@@ -349,8 +349,8 @@ private struct ConversationObjectiveDecisionCard: View {
             referenceId: target.objectiveId,
             textStyle: .subheadline
           )
-            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
-          Text(row.detail).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+            .fleetText(.body, weight: .medium).foregroundStyle(FleetPalette.text)
+          Text(row.detail).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 0)
       }
@@ -358,7 +358,7 @@ private struct ConversationObjectiveDecisionCard: View {
         ForEach(objective.criteriaProposals) { proposal(for: $0, in: objective) }
       }
       if let error {
-        Text(error).fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
+        Text(error).fleetText(.aux).foregroundStyle(FleetPalette.coral)
       }
       HStack(spacing: 8) {
         if let onOpen {
@@ -384,9 +384,9 @@ private struct ConversationObjectiveDecisionCard: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(item.text ?? existing ?? "")
         .strikethrough(item.kind == "retire")
-        .fleetFont(.subheadline).foregroundStyle(FleetPalette.text)
+        .fleetText(.body).foregroundStyle(FleetPalette.text)
       if let reason = item.reason, !reason.isEmpty {
-        Text(reason).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+        Text(reason).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
       }
       HStack(spacing: 8) {
         Button(store.strings.rejectProposal) {

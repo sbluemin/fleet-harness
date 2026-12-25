@@ -280,7 +280,7 @@ struct CommanderConversationView: View {
     VStack(spacing: 10) {
       if store.isLoading { ProgressView() }
       Text(store.isLoading ? strings.loading : store.isResting ? strings.resting : strings.empty)
-        .fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
+        .fleetText(.aux).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
     }
     .frame(maxWidth: .infinity)
     .padding(.horizontal, 24)
@@ -295,7 +295,7 @@ struct CommanderConversationView: View {
   private var reconnecting: some View {
     HStack(spacing: 6) {
       ProgressView().controlSize(.mini)
-      Text(shared.reconnectingBanner).fleetFont(.caption1, weight: .medium).lineLimit(1)
+      Text(shared.reconnectingBanner).fleetText(.aux, weight: .medium).lineLimit(1)
     }
     .foregroundStyle(FleetPalette.text)
     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -388,7 +388,7 @@ struct CommanderConversationView: View {
       .buttonStyle(.plain)
       .accessibilityLabel(shared.close)
     }
-    .fleetFont(.footnote)
+    .fleetText(.aux)
     .padding(.horizontal, 20).padding(.vertical, 6)
     .accessibilityIdentifier("commanderNotice")
   }

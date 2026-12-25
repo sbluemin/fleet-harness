@@ -72,10 +72,10 @@ private struct QuoteChip: View {
       VStack(alignment: .leading, spacing: 2) {
         let kind = question ? (ko ? "질문" : "Question") : (ko ? "댓글" : "Comment")
         Text(verbatim: "\(kind) · \(quote.sourceLabel)")
-          .fleetFont(.caption2, weight: .semibold).opacity(0.8).lineLimit(1)
-        Text(verbatim: quote.excerpt).fleetFont(.caption1).lineLimit(compact ? 1 : 3)
+          .fleetText(.aux, weight: .medium).opacity(0.8).lineLimit(1)
+        Text(verbatim: quote.excerpt).fleetText(.aux).lineLimit(compact ? 1 : 3)
         if let note = quote.note, !note.isEmpty {
-          Text(verbatim: note).fleetFont(.caption1, weight: .semibold).lineLimit(compact ? 1 : nil)
+          Text(verbatim: note).fleetText(.aux, weight: .medium).lineLimit(compact ? 1 : nil)
         }
       }
     }

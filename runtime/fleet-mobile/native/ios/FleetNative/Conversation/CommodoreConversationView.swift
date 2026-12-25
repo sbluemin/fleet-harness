@@ -97,7 +97,7 @@ struct ConversationForeground: ViewModifier {
         .foregroundStyle(FleetPalette.text)
         .frame(minHeight: FleetSpace.touch)
     }
-    .fleetFont(.body)
+    .fleetText(.body)
     .padding()
   }
 }
@@ -568,7 +568,7 @@ private struct ConversationBody: View {
                 .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.warn)
               Text(actionError)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
               Button {
@@ -865,7 +865,7 @@ private struct ConversationBody: View {
   private var initialLoadingView: some View {
     VStack(spacing: 10) {
       ProgressView()
-      Text(viewModel.strings.loadingConversation).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+      Text(viewModel.strings.loadingConversation).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 48)
@@ -874,7 +874,7 @@ private struct ConversationBody: View {
 
   private var emptyStateView: some View {
     Text(viewModel.strings.emptyConversation)
-      .fleetFont(.footnote)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
@@ -884,7 +884,7 @@ private struct ConversationBody: View {
 
   private var readOnlyStateView: some View {
     Text(viewModel.strings.readOnlyConversationUnavailable)
-      .fleetFont(.footnote)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
@@ -895,9 +895,9 @@ private struct ConversationBody: View {
   private func loadErrorView(_ message: String) -> some View {
     VStack(spacing: 10) {
       Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(FleetPalette.warn)
-      Text(message).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
+      Text(message).fleetText(.aux).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
       Button(viewModel.strings.retryButtonLabel) { viewModel.retryInitialLoad() }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.bordered).controlSize(.small)
     }
     .frame(maxWidth: .infinity)
@@ -909,7 +909,7 @@ private struct ConversationBody: View {
   private var reconnectingPill: some View {
     HStack(spacing: 6) {
       ProgressView().controlSize(.mini)
-      Text(viewModel.strings.reconnectingBanner).fleetFont(.caption1, weight: .medium).lineLimit(1)
+      Text(viewModel.strings.reconnectingBanner).fleetText(.aux, weight: .medium).lineLimit(1)
     }
     .padding(.horizontal, FleetSpace.m)
     .padding(.vertical, FleetSpace.s)
@@ -983,7 +983,7 @@ private struct ConversationRowView: View {
                 )
               } else if attachments > 0 {
                 Label(strings.attachmentsCount(attachments), systemImage: "photo")
-                  .fleetFont(.caption1, weight: .medium)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(accent.ink)
               }
               ConversationQuoteList(quotes: quotes, strings: strings, ink: accent.ink)
@@ -991,8 +991,8 @@ private struct ConversationRowView: View {
                 let leadRefId = lead?.openableObjectiveId ?? lead?.targetId
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {
-                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
-                      .fleetFont(.caption1, weight: .semibold)
+                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                      .fleetText(.aux, weight: .medium)
                       .underline()
                       .foregroundStyle(accent.ink)
                       .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -1000,8 +1000,8 @@ private struct ConversationRowView: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
                 } else {
-                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
-                    .fleetFont(.caption1, weight: .semibold)
+                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
@@ -1066,7 +1066,7 @@ private struct ConversationRowView: View {
                     reportLine(obj),
                     plainTitle: obj.title,
                     referenceId: obj.openableObjectiveId ?? (obj.id.isEmpty ? nil : obj.id),
-                    textStyle: .caption1
+                    textStyle: .subheadline
                   )
                     .fleetText(.aux)
                     .foregroundStyle(FleetPalette.secondary)
@@ -1246,7 +1246,7 @@ private struct ConversationRetryBandView: View {
           .fleetFont(.caption1)
           .foregroundStyle(phase == "error" ? FleetPalette.coral : FleetPalette.warn)
         Text(statusText)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
       }
