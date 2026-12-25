@@ -900,6 +900,7 @@ describe("Admiral feature contract", () => {
               await new Promise<void>((resolve) => { release = resolve; });
               return;
             }
+            if (text === "poison") throw new Error("Maximum call stack size exceeded");
             if (text === "acted") emit({ kind: "tool-start", name: "admiral_delegate", input: {} });
             if (sent.length <= 2 || text === "cancel retry" || text === "acted") {
               emit({ kind: "result", source: "message", isError: true, detail: "network" });
@@ -954,6 +955,17 @@ describe("Admiral feature contract", () => {
       await runtime.waitForIdle();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sent.slice(4)).toEqual(["hold", "cancel retry", "acted"]);
+
+      // A message that also fails in a new session is skipped, and it never holds back the ones behind it.
+      const { entry } = runtime.sendMessage("poison");
+      await runtime.waitForIdle();
+      const opened = sessions.length;
+      runtime.sendMessage("after");
+      await runtime.waitForIdle();
+      expect(sent.slice(7)).toEqual(["poison", "poison", "after"]);
+      expect(sessions.length).toBeGreaterThan(opened);
+      expect(host.store.transcriptRead().entries.flatMap((row) => row.kind === "result" && row.undelivered ? [row.undelivered] : []).slice(-2))
+        .toEqual([{ messageSeq: entry.seq, retrying: true }, { messageSeq: entry.seq }]);
     } finally {
       await host.dispose();
     }

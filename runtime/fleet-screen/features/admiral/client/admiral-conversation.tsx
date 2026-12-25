@@ -871,6 +871,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const entries = useMemo(() => {
     const out: AgentConversationEntry[] = [];
     let chromeNoteTurn: string | undefined;
+    const skipped = new Set(snap.transcript.flatMap((entry) =>
+      entry.kind === "result" && entry.undelivered && !entry.undelivered.retrying ? [entry.undelivered.messageSeq] : []));
     for (const entry of snap.transcript) {
       switch (entry.kind) {
         case "message": {
@@ -888,6 +890,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
             text: entry.text,
             ...(references ? { references } : {}),
             ...(attachments?.length ? { attachments } : {}),
+            ...(skipped.has(entry.seq) ? { deliveryNote: getCommodoreT(language)("commodore.message.skipped") } : {}),
             streaming: false,
           });
           break;
@@ -943,12 +946,15 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         }
         case "result":
           if (entry.outcome === "error") {
+            const reason = formatAdmiralTurnFailure(entry.error, entry.detail, language);
             out.push({
               kind: "note",
               id: `a${entry.seq}`,
               at: entry.at,
               tone: "warn",
-              text: formatAdmiralTurnFailure(entry.error, entry.detail, language),
+              text: entry.undelivered
+                ? t(entry.undelivered.retrying ? "admiral.conversation.turnRetrying" : "admiral.conversation.turnSkipped", { reason: reason.replace(/\.$/u, "") })
+                : reason,
             });
           } else if (entry.outcome === "cancelled") {
             out.push({

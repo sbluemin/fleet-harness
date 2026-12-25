@@ -873,7 +873,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           case "delegation":
             return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}), status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "result":
-            return { seq, at, kind: "result", outcome: input.outcome, ...(input.error ? { error: input.error } : {}), ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}), ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}), ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "result", outcome: input.outcome, ...(input.error ? { error: input.error } : {}), ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}), ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}), ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}), ...(input.undelivered ? { undelivered: input.undelivered } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "clear":
             return { seq, at, kind: "clear" };
         }

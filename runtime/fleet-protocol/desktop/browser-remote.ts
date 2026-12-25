@@ -318,6 +318,12 @@ export function isRemoteBrowserFileChooserPrompt(value: unknown): value is Remot
     && typeof value.multiple === "boolean";
 }
 
+/** 큰 파일 전체를 되풀이로 맞추는 정규식은 V8이 최적화하지 않으면 스택을 넘긴다. 어긋난 첫 글자만 찾는다. */
+function isBase64OrEmpty(value: string): boolean {
+  const end = value.search(/[^A-Za-z0-9+/]/u);
+  return end < 0 || (end > 0 && /^={1,2}$/u.test(value.slice(end)));
+}
+
 export function isRemoteBrowserFileChooserAction(value: unknown): value is RemoteBrowserFileChooserAction {
   if (!isRecord(value) || !isSafeId(value.chooserId) || !isSafeId(value.tabId)) return false;
   if (value.action === "cancel") return value.files === undefined;
@@ -330,7 +336,7 @@ export function isRemoteBrowserFileChooserAction(value: unknown): value is Remot
     if (!isRecord(file) || !isShortText(file.name, 256) || file.name.length === 0 || typeof file.contentBase64 !== "string") return false;
     if (file.contentBase64.length > maxSingleBase64) return false;
     totalBase64 += file.contentBase64.length;
-    return totalBase64 <= maxTotalBase64 && (file.contentBase64.length === 0 || /^[A-Za-z0-9+/]+={0,2}$/u.test(file.contentBase64));
+    return totalBase64 <= maxTotalBase64 && isBase64OrEmpty(file.contentBase64);
   });
 }
 
