@@ -36,7 +36,8 @@ struct AdmiralConversationView: View {
   private var avatarBook: [String: MongleLook] { loadedAvatarBook ?? [:] }
   private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
   private var strings: AdmiralStrings { AdmiralStrings() }
-  private var scaledMessageSize: CGFloat { fontScale.scaledSize(16) }
+  @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
+  private var scaledMessageSize: CGFloat { fontScale.scaledSize(messageSize) }
 
   init(
     session: ConsoleSessionHandle,
@@ -809,7 +810,7 @@ struct AdmiralConversationView: View {
 
       FleetComposer(
         editor: editorState, placeholder: strings.composerPlaceholder(for: store.commandMode, composingPlan: store.composingPlan),
-        isEmpty: draft.document.text.isEmpty, fontSize: fontScale.scaledSize(16),
+        isEmpty: draft.document.text.isEmpty, fontSize: scaledMessageSize,
         mode: store.composingPlan ? strings.composerModePlan : store.commandMode == .full ? strings.composerModeFull : nil
       ) {
         ReferenceTextView(
@@ -820,7 +821,7 @@ struct AdmiralConversationView: View {
             let ref = referenceCandidates.first(where: { $0.id == candidateId })?.reference
             return AnyView(AdmiralReferenceAvatar(reference: ref, taskforces: taskforces, avatarBook: avatarBook, size: 16))
           },
-          fontSize: fontScale.scaledSize(16),
+          fontSize: scaledMessageSize,
           foreground: UIColor(FleetPalette.text),
           identifier: "admiralComposerInput",
           label: strings.composerAria,

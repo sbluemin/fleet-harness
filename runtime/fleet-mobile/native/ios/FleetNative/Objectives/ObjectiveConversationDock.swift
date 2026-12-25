@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Puts the Commodore's composer under an objective and its goal chat above that composer. The chat stays folded
-/// until the person opens it or sends something.
+/// The goal chat with the Commodore, over the objective it is about. It stands only while the person has it open.
 struct ObjectiveConversationDock<Content: View>: View {
   let session: ConsoleSessionHandle?
   let objective: ObjectiveItem
@@ -9,12 +8,13 @@ struct ObjectiveConversationDock<Content: View>: View {
   let store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let isKorean: Bool
+  @Binding var isOpen: Bool
   @ViewBuilder let content: () -> Content
 
   var body: some View {
     if let session {
       ObjectiveConversationDockBody(session: session, objective: objective, ownerName: ownerName, store: store,
-                                    avatarBook: avatarBook, isKorean: isKorean, content: content)
+                                    avatarBook: avatarBook, isKorean: isKorean, isOpen: $isOpen, content: content)
         .id([session.sessionKey, objective.id])
     } else {
       content()
@@ -29,13 +29,13 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   let store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let isKorean: Bool
+  @Binding var isOpen: Bool
   let content: () -> Content
 
   @StateObject private var viewModel: CommodoreConversationViewModel
   @StateObject private var host: ConversationHostContext
   @StateObject private var attachments: AttachmentComposerStore
   @State private var editor: ReferenceEditorState
-  @State private var isOpen = false
   @State private var decisionsOnly = false
   @State private var expanded: Set<String> = []
   @State private var isVisible = false
@@ -46,7 +46,6 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
 
   @Environment(\.conversationActivation) private var activation
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.fleetFontScale) private var fontScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -54,13 +53,14 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private static var bottomId: String { "goal-chat-bottom" }
 
   init(session: ConsoleSessionHandle, objective: ObjectiveItem, ownerName: String?, store: ObjectiveBrowserStore,
-       avatarBook: [String: MongleLook], isKorean: Bool, @ViewBuilder content: @escaping () -> Content) {
+       avatarBook: [String: MongleLook], isKorean: Bool, isOpen: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
     self.session = session
     self.objective = objective
     self.ownerName = ownerName
     self.store = store
     self.avatarBook = avatarBook
     self.isKorean = isKorean
+    _isOpen = isOpen
     self.content = content
     let owner = objective.commodoreId, objectiveId = objective.id
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
@@ -97,7 +97,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private var window: UUID { activation ?? ownWindow }
   private var isActive: Bool { isVisible && scenePhase == .active && session.isValid }
   private var showHistory: Bool { isActive && viewModel.canPresentHistory(in: window) }
-  private var fontSize: CGFloat { fontScale.preferredFont(for: .subheadline, dynamicTypeSize: dynamicTypeSize).pointSize }
+  private var fontSize: CGFloat { fontScale.preferredFont(for: .callout, dynamicTypeSize: dynamicTypeSize).pointSize }
   private var motion: Animation { reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.2) }
   private var catalog: ConversationReferenceCatalog {
     ConversationReferenceCatalog(ownerId: objective.commodoreId, roster: store.rosterCommodores, objectives: store.objectivesByCommodore)
@@ -129,26 +129,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
 
   var body: some View {
     let conversation = conversation
-    VStack(spacing: 0) {
-      content()
-        .frame(maxHeight: .infinity)
-        .accessibilityHidden(isOpen)
-        .overlay(alignment: .bottom) {
-          if isOpen {
-            ZStack(alignment: .bottom) {
-              Color.black.opacity(0.28)
-                .contentShape(Rectangle())
-                .onTapGesture { setOpen(false) }
-                .accessibilityHidden(true)
-              drawer(conversation).frame(maxHeight: space * 0.88)
-            }
-            .transition(.opacity)
-          }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space = $0 }
-      composer(conversation)
-    }
-    .background(FleetPalette.canvas.ignoresSafeArea())
+    content()
+      .sheet(isPresented: $isOpen) { chat(conversation) }
     .onAppear { isVisible = true; sync() }
     .onDisappear { isVisible = false; sync() }
     .onChange(of: scenePhase) { _, _ in sync() }
@@ -156,10 +138,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     .onChange(of: host.timeline, initial: true) { _, context in viewModel.applyTimelineContext(context) }
     .onChange(of: host.view?.run) { _, run in if let run { viewModel.seedRunStatus(phase: run.phase, step: run.step) } }
     .onChange(of: viewModel.composerFocus) { _, _ in editor.focusAtEnd() }
-    // Sending is the other way in: the reply would otherwise arrive out of sight.
-    .onChange(of: viewModel.isSending) { _, sending in
-      if sending { decisionsOnly = false; setOpen(true) }
-    }
+    // The reply would otherwise arrive out of sight.
+    .onChange(of: viewModel.isSending) { _, sending in if sending { decisionsOnly = false } }
   }
 
   private func sync() {
@@ -168,36 +148,10 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     host.setActive(isActive)
   }
 
-  private func setOpen(_ open: Bool) {
-    guard isOpen != open else { return }
-    withAnimation(motion) { isOpen = open }
-  }
-
   // MARK: Composer
 
-  private func composer(_ conversation: ObjectiveConversation) -> some View {
+  private var composer: some View {
     VStack(spacing: 0) {
-      if !isOpen {
-        Button { setOpen(true) } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(FleetPalette.secondary).accessibilityHidden(true)
-            SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .caption1)
-              .foregroundStyle(FleetPalette.text).fixedSize()
-            if let last = conversation.lines.last {
-              Text(preview(last)).fontWeight(.regular).foregroundStyle(FleetPalette.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.up").font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
-          }
-          .fleetFont(.caption1, weight: .semibold)
-          .padding(.horizontal, 20)
-          .frame(maxWidth: .infinity, minHeight: 40)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.open)
-        .accessibilityIdentifier("objectiveChatOpen")
-      }
       if let error = viewModel.turnActionError {
         Text(error).fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
           .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 28).padding(.top, 6)
@@ -214,91 +168,69 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       ) { prompt, accepted in
         if accepted, showHistory { viewModel.confirmRetry(prompt) } else { viewModel.cancelRetry(prompt) }
       }
-      .padding(.top, isOpen ? 6 : 0)
+      .padding(.top, 6)
     }
     .background(FleetPalette.canvas)
     .tint(FleetPalette.text)
-    .overlay(alignment: .top) { Rectangle().fill(FleetPalette.hairline).frame(height: 1) }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveChatDock")
   }
 
-  private func preview(_ line: ObjectiveConversation.Line) -> String {
-    let text: String
-    switch line.body {
-    case .text(_, let body, _):
-      text = body.isEmpty ? (line.quotes.first?.excerpt ?? "") : body
-    case .decision(let decision): text = "\(strings.decision) · \(headline(decision))"
-    }
-    return text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-  }
+  // MARK: Sheet
 
-  // MARK: Drawer
-
-  private func drawer(_ conversation: ObjectiveConversation) -> some View {
+  private func chat(_ conversation: ObjectiveConversation) -> some View {
     let lines = decisionsOnly ? conversation.lines.filter { $0.decision != nil } : conversation.lines
-    return VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        VStack(alignment: .leading, spacing: 1) {
-          SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .subheadline)
-            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
-            .accessibilityAddTraits(.isHeader)
-          if !conversation.speakers.isEmpty {
-            Text(conversation.speakers.map(name).joined(separator: " · "))
-              .fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
-          }
-        }
-        .lineLimit(1)
-        Spacer(minLength: 4)
-        Toggle(isOn: $decisionsOnly) { Text(strings.decisionsOnly).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.text) }
-          .toggleStyle(.switch)
-          .tint(FleetPalette.aurora)
-          .controlSize(.mini)
-          .fixedSize()
-          .accessibilityIdentifier("objectiveChatDecisionsOnly")
-        Button { setOpen(false) } label: {
-          Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(FleetPalette.secondary)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.collapse)
-        .accessibilityIdentifier("objectiveChatCollapse")
-      }
-      .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 4)
-      .contentShape(Rectangle())
-      .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.height > 60 { setOpen(false) } })
-      Rectangle().fill(FleetPalette.hairline).frame(height: 1)
-      ScrollViewReader { proxy in
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
-            if decisionsOnly {
-              Text(strings.summary(conversation.decisionCount)).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
-            } else { older }
-            if lines.isEmpty { empty }
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-              if index == 0 || !sameDay(lines[index - 1].at, line.at) { day(line.at) }
-              if let decision = line.decision { decisionRow(decision, by: line.speaker, at: line.at) } else { row(line) }
+    return NavigationStack {
+      VStack(spacing: 0) {
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: FleetSpace.xl) {
+              if decisionsOnly {
+                Text(strings.summary(conversation.decisionCount)).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+              } else { older }
+              if lines.isEmpty { empty }
+              ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                if index == 0 || !sameDay(lines[index - 1].at, line.at) { day(line.at) }
+                if let decision = line.decision { decisionRow(decision, by: line.speaker, at: line.at) } else { row(line) }
+              }
+              Color.clear.frame(height: 4).id(Self.bottomId)
             }
-            Color.clear.frame(height: 4).id(Self.bottomId)
+            .padding(.horizontal, FleetSpace.screen)
+            .padding(.vertical, FleetSpace.s)
           }
-          .padding(16)
+          .defaultScrollAnchor(.bottom)
+          .scrollDismissesKeyboard(.interactively)
+          .onChange(of: viewModel.isSending) { _, _ in proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+          .onChange(of: decisionsOnly) { _, _ in proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+          .onChange(of: conversation.lines.last) { old, new in
+            // Older pages change the first line, not the last. A new last line is news to follow.
+            if old != new, viewModel.isFollowingBottom || new?.isStreaming == true { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+          }
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
-        .onChange(of: viewModel.isSending) { _, _ in proxy.scrollTo(Self.bottomId, anchor: .bottom) }
-        .onChange(of: decisionsOnly) { _, _ in proxy.scrollTo(Self.bottomId, anchor: .bottom) }
-        .onChange(of: conversation.lines.last) { old, new in
-          // Older pages change the first line, not the last. A new last line is news to follow.
-          if old != new, viewModel.isFollowingBottom || new?.isStreaming == true { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space = $0 }
+        composer
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("objectiveChatDrawer")
+      .background(FleetPalette.canvas.ignoresSafeArea())
+      .navigationTitle(strings.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(isKorean ? "닫기" : "Close") { isOpen = false }.accessibilityIdentifier("objectiveChatCollapse")
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Menu {
+            Toggle(strings.decisionsOnly, isOn: $decisionsOnly).accessibilityIdentifier("objectiveChatDecisionsOnly")
+          } label: { Image(systemName: "ellipsis") }
+            .accessibilityLabel(isKorean ? "목표 대화 메뉴" : "Goal chat menu")
+            .accessibilityIdentifier("objectiveChatMenu")
         }
       }
     }
-    .background(FleetPalette.panel)
-    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20, style: .continuous))
     .tint(FleetPalette.text)
-    .accessibilityElement(children: .contain)
-    .accessibilityAction(.escape) { setOpen(false) }
-    .accessibilityIdentifier("objectiveChatDrawer")
+    .presentationDetents([.large])
+    .presentationDragIndicator(.visible)
   }
 
   @ViewBuilder
@@ -375,44 +307,51 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       }
       let time = viewModel.strings.clockTime(ms: line.at)
       if line.speaker == .human {
-        VStack(alignment: .trailing, spacing: 3) {
-          Text([label, time].compactMap { $0 }.joined(separator: " · ")).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-          VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .trailing, spacing: FleetSpace.xs) {
+          if let label { Text(label).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+          VStack(alignment: .leading, spacing: FleetSpace.s) {
             if !line.quotes.isEmpty {
-              ConversationQuoteList(quotes: line.quotes, strings: viewModel.strings, ink: FleetPalette.inverse)
+              ConversationQuoteList(quotes: line.quotes, strings: viewModel.strings, ink: FleetPalette.text)
             }
             if !text.isEmpty {
-              Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.inverse).textSelection(.enabled)
+              Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.text)
             }
           }
-          .padding(.horizontal, 13).padding(.vertical, 9)
-          .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .fleetPersonBubble()
+          .contextMenu { lineMenu(text, time: time) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 48)
+        .padding(.leading, FleetSpace.touch)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(time)
       } else {
-        HStack(alignment: .top, spacing: 8) {
-          portrait(line.speaker).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-              Text(name(line.speaker)).fontWeight(.semibold).foregroundStyle(FleetPalette.text)
-              if let label { Text(label).foregroundStyle(FleetPalette.secondary) }
-              if kind == .consult(isAnswered: false) { Text(strings.unanswered).foregroundStyle(FleetPalette.warn) }
-              if let mission = missionLabel(missionId) { Text(mission).foregroundStyle(FleetPalette.secondary) }
-              if !line.isStreaming { Text(time).monospacedDigit().foregroundStyle(FleetPalette.secondary) }
-            }
-            .fleetFont(.caption1)
-            .lineLimit(1)
-            FleetMessageBodyView(raw: text, isStreaming: line.isStreaming, openui: true, isKorean: isKorean, fontSize: fontSize,
-                                 foreground: FleetPalette.text, ports: ports)
-              .padding(.horizontal, 13).padding(.vertical, 10)
-              .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        VStack(alignment: .leading, spacing: FleetSpace.xs) {
+          HStack(spacing: FleetSpace.s) {
+            portrait(line.speaker).accessibilityHidden(true)
+            Text([name(line.speaker), label, missionLabel(missionId)].compactMap { $0 }.joined(separator: " · "))
+              .foregroundStyle(FleetPalette.secondary)
+            if kind == .consult(isAnswered: false) { Text(strings.unanswered).foregroundStyle(FleetPalette.warn) }
           }
-          Spacer(minLength: 12)
+          .fleetText(.aux)
+          .lineLimit(1)
+          .accessibilityElement(children: .combine)
+          .accessibilityValue(line.isStreaming ? "" : time)
+          FleetMessageBodyView(raw: text, isStreaming: line.isStreaming, openui: true, isKorean: isKorean, fontSize: fontSize,
+                               foreground: FleetPalette.text, ports: ports)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .contextMenu { if !line.isStreaming { lineMenu(text, time: time) } }
         }
         .accessibilityElement(children: .contain)
       }
+    }
+  }
+
+  @ViewBuilder
+  private func lineMenu(_ text: String, time: String) -> some View {
+    Text(time)
+    if !text.isEmpty {
+      Button { UIPasteboard.general.string = text } label: { Label(viewModel.strings.copyActionLabel, systemImage: "doc.on.doc") }
     }
   }
 
@@ -441,7 +380,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
         withAnimation(motion) { if isExpanded { expanded.remove(decision.id) } else { expanded.insert(decision.id) } }
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(strings.decision).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.apex).fixedSize()
+          Text(strings.decision).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.secondary).fixedSize()
           VStack(alignment: .leading, spacing: 2) {
             Text(title).fleetFont(.footnote, weight: .semibold).foregroundStyle(FleetPalette.text).lineLimit(isExpanded ? nil : 1)
             if answer != title { Text(answer).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(isExpanded ? nil : 1) }
@@ -477,7 +416,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 12).padding(.vertical, 8)
-    .background(FleetPalette.apex.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveChatDecision")
   }

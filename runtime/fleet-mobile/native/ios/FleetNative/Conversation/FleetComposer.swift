@@ -18,7 +18,7 @@ struct FleetComposer<Field: View, Leading: View, Trailing: View>: View {
   private var isOpen: Bool { editor.isFocused || !isEmpty || mode != nil }
 
   var body: some View {
-    ZStack(alignment: .bottom) {
+    ZStack(alignment: isOpen ? .bottom : .center) {
       field
         .overlay(alignment: .leading) {
           if isEmpty {

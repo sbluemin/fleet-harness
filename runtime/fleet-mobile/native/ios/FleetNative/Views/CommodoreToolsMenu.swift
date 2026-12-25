@@ -31,6 +31,7 @@ struct CommodoreToolsMenu<LabelView: View, AvatarView: View>: View {
   @ViewBuilder let label: () -> LabelView
   @State private var isPresented = false
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.openConversationList) private var openConversationList
 
   var body: some View {
     Button {
@@ -52,6 +53,7 @@ struct CommodoreToolsMenu<LabelView: View, AvatarView: View>: View {
         }
       )
       .environment(\.locale, Locale(identifier: isKorean ? "ko" : "en"))
+      .environment(\.openConversationList, openConversationList.map { open in { isPresented = false; open() } })
     })
   }
 }

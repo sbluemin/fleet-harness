@@ -31,7 +31,7 @@ struct ConversationStrings: Sendable {
   }
   var loadOlder: String { ko ? "이전 기록 더 보기" : "Show older log" }
   var loadingOlder: String { ko ? "이전 기록 불러오는 중…" : "Loading older log…" }
-  var composerPlaceholder: String { ko ? "사령관에게 말하기" : "Say something to the Commodore" }
+  var composerPlaceholder: String { ko ? "사령관에게 말하기" : "Message the Commodore" }
   var composerAccessibilityLabel: String { ko ? "사령관에게 보낼 메시지" : "Message to the Commodore" }
   var composerReadOnlyHint: String {
     ko ? "읽기 전용 세션이라 메시지를 보낼 수 없어요." : "Read-only session. Messages cannot be sent."

@@ -43,6 +43,8 @@ struct CommanderChatStrings: Sendable, Equatable {
   }
   var directives: String { pick("사령관 지시", "Commodore directives") }
   var menu: String { pick("대화 메뉴", "Conversation menu") }
+  var back: String { pick("뒤로", "Back") }
+  var conversationList: String { pick("대화 목록", "Conversations") }
   var openObjective: String { pick("목표 열기", "Open objective") }
   func sentTo(_ name: String) -> String { pick("받는 이 \(name)", "To \(name)") }
   func failure(name: String, code: String) -> String {

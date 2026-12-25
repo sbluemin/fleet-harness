@@ -6,7 +6,7 @@ enum ObjectiveHighlightedText {
   static func make(
     _ text: String,
     query: String,
-    highlightColor: Color = FleetPalette.apex
+    highlightColor: Color = FleetPalette.warn
   ) -> AttributedString {
     var attributed = AttributedString(text)
     let ranges = ObjectiveSearchMatch.matchRanges(in: text, query: query)
@@ -64,7 +64,7 @@ struct ObjectiveActiveFiltersBar: View {
           if filter.onlyAttention {
             filterChip(
               label: strings.filterOnlyAttention,
-              tint: FleetPalette.apex,
+              tint: FleetPalette.warn,
               id: "objectiveActiveChip_attention"
             ) {
               onClearAttention()
@@ -74,7 +74,7 @@ struct ObjectiveActiveFiltersBar: View {
           if filter.onlyDue {
             filterChip(
               label: strings.filterOnlyDue,
-              tint: FleetPalette.aurora,
+              tint: FleetPalette.secondary,
               id: "objectiveActiveChip_due"
             ) {
               onClearDue()
@@ -106,7 +106,7 @@ struct ObjectiveActiveFiltersBar: View {
 
       Button(strings.filterClearAll, action: onClearAll)
         .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.aurora)
+        .foregroundStyle(FleetPalette.secondary)
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityIdentifier("objectiveActiveFiltersClearAll")
@@ -137,7 +137,7 @@ struct ObjectiveActiveFiltersBar: View {
       }
       .padding(.horizontal, 9)
       .padding(.vertical, 5)
-      .background(tint.opacity(0.11), in: Capsule())
+      .background(FleetPalette.raised, in: Capsule())
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
@@ -216,7 +216,7 @@ struct ObjectiveFilterSheet: View {
           title: strings.filterOnlyAttention,
           count: quickCounts.attention,
           isSelected: filter.onlyAttention,
-          tint: FleetPalette.apex,
+          tint: FleetPalette.warn,
           id: "objectiveFilterQuick_attention"
         ) {
           filter.onlyAttention.toggle()
@@ -228,7 +228,7 @@ struct ObjectiveFilterSheet: View {
           title: strings.filterOnlyDue,
           count: quickCounts.due,
           isSelected: filter.onlyDue,
-          tint: FleetPalette.aurora,
+          tint: FleetPalette.secondary,
           id: "objectiveFilterQuick_due"
         ) {
           filter.onlyDue.toggle()
@@ -246,11 +246,7 @@ struct ObjectiveFilterSheet: View {
           filter.onlyOverdue.toggle()
         }
       }
-      .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -297,7 +293,7 @@ struct ObjectiveFilterSheet: View {
         if !filter.selectedCommodoreIds.isEmpty {
           Text(strings.filterSelectedCount(filter.selectedCommodoreIds.count))
             .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(FleetPalette.aurora)
+            .foregroundStyle(FleetPalette.secondary)
         }
       }
 
@@ -324,7 +320,7 @@ struct ObjectiveFilterSheet: View {
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 9)
-      .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
 
       if filteredCommodores.isEmpty {
         Text(strings.filterCommodoreNoMatch)
@@ -375,11 +371,7 @@ struct ObjectiveFilterSheet: View {
             }
           }
         }
-        .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-        )
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       }
     }
   }

@@ -119,13 +119,13 @@ private struct PhoneObjectiveHandoffBanner: View {
     let ko = locale.language.languageCode?.identifier == "ko"
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
-        Image(systemName: "desktopcomputer")
         Text(ko ? "콘솔에서 이어 보기" : "Continue from Console")
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         Button(action: dismiss) {
           Text(ko ? "닫기" : "Dismiss")
-            .fleetFont(.subheadline)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
@@ -153,13 +153,11 @@ private struct PhoneObjectiveHandoffBanner: View {
           if banner.state == .checking {
             ProgressView().controlSize(.small)
           } else {
-            Text(ko ? "열기" : "Open").fleetFont(.subheadline, weight: .semibold)
+            Text(ko ? "열기" : "Open")
           }
         }
-        .buttonStyle(.borderedProminent)
-        .foregroundStyle(.white)
+        .buttonStyle(ObjectiveNeutralProminentButtonStyle())
         .layoutPriority(1)
-        .tint(FleetPalette.settingsAccent)
         .disabled(banner.state == .checking)
         .accessibilityLabel(ko ? "열기" : "Open")
         .accessibilityIdentifier("phoneHandoffOpen")
@@ -174,8 +172,7 @@ private struct PhoneObjectiveHandoffBanner: View {
     .foregroundStyle(FleetPalette.text)
     .padding(.horizontal, 16)
     .padding(.bottom, 12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18))
-    .overlay(RoundedRectangle(cornerRadius: 18).stroke(FleetPalette.capsuleRim))
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("phoneObjectiveHandoff")

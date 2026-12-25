@@ -46,6 +46,7 @@ struct AdmiralPlanView: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.fleetAppLightMotion) private var appLightMotion
   @Environment(\.fleetFontScale) private var fontScale
+  @ScaledMetric(relativeTo: .body) private var editorSize: CGFloat = 16
 
   private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
   private var strings: AdmiralStrings { AdmiralStrings() }
@@ -918,7 +919,7 @@ struct AdmiralPlanView: View {
               let ref = referenceCandidates.first(where: { $0.id == candidateId })?.reference
               return AnyView(AdmiralReferenceAvatar(reference: ref, taskforces: taskforces, avatarBook: avatarBook, size: 16))
             },
-            fontSize: fontScale.scaledSize(16),
+            fontSize: fontScale.scaledSize(editorSize),
             foreground: UIColor(FleetPalette.text),
             identifier: "admiralPlanComposerInput",
             label: strings.composerAria,

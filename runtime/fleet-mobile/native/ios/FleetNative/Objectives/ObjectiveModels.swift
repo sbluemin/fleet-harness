@@ -1178,19 +1178,6 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   var allowsHandOffAction: Bool { !isDone && !isSwarm && awaitingHandoff }
   var allowsExtendAction: Bool { !isSwarm && (awaitingReview || isDone) }
 
-  var hasActionBarButtons: Bool {
-    if isDone {
-      return allowsExtendAction
-    }
-    return !awaitingReview
-      || hasPendingEdits
-      || allowsPlanAction
-      || allowsHandOffAction
-      || (awaitingReview && pendingReview?.kind != .review)
-      || commander.started
-      || allowsExtendAction
-  }
-
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
@@ -2287,6 +2274,7 @@ enum ObjectiveDetailFoldSection: String, CaseIterable, Hashable, Sendable {
   case missions
   case evidence
   case followup
+  case info
 }
 
 struct ObjectiveDetailFoldState: Equatable, Sendable {
@@ -2323,6 +2311,8 @@ struct ObjectiveDetailFoldState: Equatable, Sendable {
         return true
       }
       return true
+    case .info:
+      return false
     }
   }
 
