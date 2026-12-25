@@ -697,3 +697,593 @@ async fn windows_wsl_live_cloned_distro() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[cfg(target_os = "windows")]
+fn build_synthetic_console_tarball(
+    path: &Path,
+    version: &str,
+    capable: bool,
+    include_ws: bool,
+) -> (u64, String) {
+    use flate2::{write::GzEncoder, Compression};
+    use sha2::{Digest, Sha256};
+
+    let caps_json = if capable {
+        r#"["desktop-managed-update"]"#
+    } else {
+        "[]"
+    };
+    let pkg_json = format!(
+        r#"{{"name":"@dotobokuri/fleet-console","version":"{version}","fleetConsoleCapabilities":{caps_json}}}"#
+    );
+    let cli_mjs = format!(
+        r#"import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+const VERSION = "{version}";
+const CAPABILITIES = {caps_json};
+const dataDir = process.env.FLEET_CONSOLE_DIR || process.env.FLEET_CONSOLE_DATA_DIR || ".";
+fs.mkdirSync(dataDir, {{ recursive: true }});
+const lockPath = path.join(dataDir, "console.lock");
+const token = crypto.randomBytes(16).toString("hex");
+const ownerKind = process.env.FLEET_DESKTOP_OWNER_KIND;
+const ownerId = process.env.FLEET_DESKTOP_OWNER_ID;
+const protoVer = Number(process.env.FLEET_DESKTOP_PROTOCOL_VERSION || "1");
+const owner = ownerKind && ownerId ? {{ kind: ownerKind, id: ownerId, protocolVersion: protoVer }} : undefined;
+
+const server = http.createServer((req, res) => {{
+  const url = new URL(req.url || "/", "http://127.0.0.1");
+  if (url.pathname === "/api/v1/contract" && req.method === "GET") {{
+    const body = JSON.stringify({{ serverId: "wsl-synth-srv", serverVersion: VERSION, capabilities: CAPABILITIES }});
+    res.writeHead(200, {{ "content-type": "application/json", "content-length": Buffer.byteLength(body) }});
+    res.end(body);
+    return;
+  }}
+  if (req.headers.authorization !== "Bearer " + token) {{
+    res.writeHead(401, {{ "content-type": "application/json" }});
+    res.end("{{}}");
+    return;
+  }}
+  if (url.pathname === "/api/v1/health" && req.method === "GET") {{
+    const body = JSON.stringify({{ pid: process.pid, lifecycleWire: 1, stopRequest: 1 }});
+    res.writeHead(200, {{ "content-type": "application/json", "content-length": Buffer.byteLength(body) }});
+    res.end(body);
+    return;
+  }}
+  if (url.pathname === "/api/v1/lifecycle/stop" && req.method === "POST") {{
+    const body = JSON.stringify({{ accepted: true, pid: process.pid }});
+    res.writeHead(202, {{ "content-type": "application/json", "content-length": Buffer.byteLength(body) }});
+    res.end(body, () => {{
+      try {{ fs.unlinkSync(lockPath); }} catch {{}}
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 200);
+    }});
+    return;
+  }}
+  res.writeHead(404);
+  res.end();
+}});
+
+server.listen(0, "127.0.0.1", () => {{
+  const port = server.address().port;
+  const payload = {{
+    pid: process.pid,
+    host: "127.0.0.1",
+    port,
+    endpoint: `http://127.0.0.1:${{port}}/`,
+    startedAt: Date.now(),
+    token,
+    version: VERSION,
+    ...(owner ? {{ owner }} : {{}}),
+  }};
+  fs.writeFileSync(lockPath, JSON.stringify(payload));
+}});
+"#
+    );
+
+    let file = fs::File::create(path).expect("create tarball");
+    let enc = GzEncoder::new(file, Compression::default());
+    let mut builder = tar::Builder::new(enc);
+    let mut add_bytes = |rel: &str, bytes: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, rel, bytes).expect("append tar entry");
+    };
+    add_bytes("package/package.json", pkg_json.as_bytes());
+    add_bytes("package/dist/cli.mjs", cli_mjs.as_bytes());
+    if include_ws {
+        add_bytes("package/node_modules/ws/package.json", br#"{"name":"ws","version":"8.0.0","main":"index.js"}"#);
+        add_bytes("package/node_modules/ws/index.js", b"module.exports = {};\n");
+    }
+    let enc = builder.into_inner().expect("finish tar");
+    enc.finish().expect("finish gz");
+
+    let bytes = fs::read(path).expect("read built tarball");
+    let sha256 = hex::encode(Sha256::digest(&bytes));
+    (bytes.len() as u64, sha256)
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+#[ignore = "requires live cloned WSL distro (set FLEET_WSL_LIVE_TEST_DISTRO)"]
+async fn windows_wsl_live_update_maintenance_takeover() {
+    use std::sync::atomic::AtomicBool;
+    use super::{
+        create_wsl_host, default_candidate_verifier, observe_wsl_lock_file, DelegatedArtifact,
+        DelegatedWslUpdate, MaintenanceKind, MaintenanceOffer, WslConsoleTarget,
+        WslLockObservation, WslUpdateIntent,
+    };
+    use super::super::{
+        lifecycle::request_console_stop,
+        runtime::load_node_runtime_manifest,
+    };
+    use crate::core::env::DesktopEnv;
+
+    let distro = std::env::var("FLEET_WSL_LIVE_TEST_DISTRO")
+        .expect("set FLEET_WSL_LIVE_TEST_DISTRO to cloned distro name");
+    assert_ne!(
+        distro.to_ascii_lowercase(),
+        "ubuntu-26.04",
+        "REFUSING to touch original Ubuntu-26.04 distro!"
+    );
+
+    let tmp = std::env::temp_dir().join(format!("fleet-wsl-upd-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&tmp).unwrap();
+    let owner_id = uuid::Uuid::new_v4().to_string();
+    let fleet_dir = default_fleet_directory(false, &owner_id);
+    let host = create_wsl_host().expect("Windows WslHost");
+
+    // Build synthetic Console tarballs:
+    // - 1.300.0: legacy (no desktop-managed-update capability)
+    // - 1.310.0: capable
+    // - 1.320.0: capable (for delegated update)
+    // - 1.325.0: capable metadata, missing `ws` -> fails update_script cleanly
+    let tgz_1300 = tmp.join("console-1.300.0.tgz");
+    let tgz_1310 = tmp.join("console-1.310.0.tgz");
+    let tgz_1320 = tmp.join("console-1.320.0.tgz");
+    let tgz_1325_bad = tmp.join("console-1.325.0.tgz");
+    let _ = build_synthetic_console_tarball(&tgz_1300, "1.300.0", false, true);
+    let _ = build_synthetic_console_tarball(&tgz_1310, "1.310.0", true, true);
+    let (sz_1320, sha_1320) = build_synthetic_console_tarball(&tgz_1320, "1.320.0", true, true);
+    let (sz_1325, sha_1325) = build_synthetic_console_tarball(&tgz_1325_bad, "1.325.0", true, false);
+
+    let active_target: Arc<Mutex<(String, PathBuf)>> =
+        Arc::new(Mutex::new(("1.310.0".into(), tgz_1310.clone())));
+    let confirm_allow = Arc::new(AtomicBool::new(false));
+    let confirm_seen: Arc<Mutex<Vec<(String, MaintenanceOffer)>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let resources_dir = std::env::var_os("FLEET_WSL_LIVE_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\dnt\repo\runtime\fleet-desktop-newer\dist"));
+    let env = Arc::new(DesktopEnv {
+        packaged: false,
+        home: tmp.join("home"),
+        user_data: tmp.join("user-data"),
+        data_dir: tmp.join("data"),
+        console_dir: tmp.join("console-data"),
+        runtime_root: tmp.join("runtime"),
+        resources: resources_dir,
+        helpers: tmp.join("helpers"),
+        start_inactive: false,
+        ignored_overrides: Vec::new(),
+    });
+    let manifest_env = env.clone();
+    let real_manifest = load_node_runtime_manifest(&manifest_env).expect("node manifest");
+    let real_node_ver = real_manifest.version.clone();
+
+    let target_for_resolver = active_target.clone();
+    let console_target: super::ConsoleTargetResolver = Arc::new(move || {
+        let (ver, file) = target_for_resolver.lock().clone();
+        Box::pin(async move {
+            Ok(WslConsoleTarget {
+                version: ver,
+                tarball: Arc::new(move |dir_opt| {
+                    let src = file.clone();
+                    Box::pin(async move {
+                        match dir_opt {
+                            None => Ok(src),
+                            Some(dir) => {
+                                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                                let dst = dir.join("console.tgz");
+                                tokio::fs::copy(&src, &dst).await.map_err(|e| e.to_string())?;
+                                Ok(dst)
+                            }
+                        }
+                    })
+                }),
+            })
+        })
+    });
+
+    let init_tgz = tgz_1300.clone();
+    let confirm_flag = confirm_allow.clone();
+    let confirm_log = confirm_seen.clone();
+    let mgr = WslConsoleManager::new(WslConsoleManagerOptions {
+        host: host.clone(),
+        owner_id: owner_id.clone(),
+        registry_file: tmp.join("wsl-consoles.json"),
+        cache_directory: tmp.join("wsl-cache"),
+        fleet_directory: fleet_dir.clone(),
+        desktop_version: "0.93.3".into(),
+        development: true,
+        package_name: CONSOLE_PACKAGE_NAME.into(),
+        node_manifest: Arc::new(move || load_node_runtime_manifest(&manifest_env)),
+        console_tarball: Arc::new(move || {
+            let p = init_tgz.clone();
+            Box::pin(async move { Ok(p) })
+        }),
+        console_target: Some(console_target),
+        verify_candidate: Some(default_candidate_verifier()),
+        node_downloader: None,
+        confirm_maintenance: Some(Arc::new(move |label, offer| {
+            let allow = confirm_flag.load(Ordering::SeqCst);
+            confirm_log.lock().push((label, offer));
+            Box::pin(async move { allow })
+        })),
+        system_ca: true,
+        extra_environment: HashMap::new(),
+        log: Logger::new(&tmp.join("logs")),
+        on_change: None,
+        probe_timeout_ms: 4_000,
+        start_timeout_ms: 60_000,
+        stop_timeout_ms: 20_000,
+        quit_wait_ms: 10_000,
+        quit_list_retry_delay_ms: 250,
+    })
+    .expect("manager");
+
+    // Helper: poll list() until maintenance offer matches predicate (async discovery runs in background)
+    async fn wait_for_maintenance(
+        mgr: &Arc<WslConsoleManager>,
+        key: &str,
+        want: Option<MaintenanceKind>,
+    ) -> WslConsoleView {
+        for _ in 0..40 {
+            let views = mgr.list().await.expect("list");
+            let v = views.into_iter().find(|v| v.key == key).expect("view");
+            if v.maintenance.as_ref().map(|m| m.kind) == want {
+                return v;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        panic!("timed out waiting for maintenance={want:?}");
+    }
+
+    // 0. Inspect, add, and install legacy 1.300.0 + real Linux Node
+    let insp = mgr.inspect(&distro).await.expect("inspect");
+    println!("[UPD 0] inspect user={} arch={:?}", insp.user, insp.version);
+    let rec = mgr.add(&distro).expect("add");
+    let origin_1300 = mgr.start(&rec.id).await.expect("start legacy 1.300.0");
+    println!("[UPD 0] started legacy 1.300.0 at {origin_1300}");
+
+    // 1 + 2. migrate-legacy discovery + confirm_maintenance Cancel vs Approve
+    let view_legacy = wait_for_maintenance(&mgr, &rec.id, Some(MaintenanceKind::MigrateLegacy)).await;
+    println!("[UPD 1] discovered maintenance={:?}", view_legacy.maintenance);
+    assert_eq!(
+        view_legacy.maintenance,
+        Some(MaintenanceOffer {
+            kind: MaintenanceKind::MigrateLegacy,
+            installed: "1.300.0".into(),
+            target: "1.310.0".into(),
+        })
+    );
+
+    // 2a. Confirm dialog CANCEL -> handoff_aborted, running console stays untouched on 1.300.0!
+    confirm_allow.store(false, Ordering::SeqCst);
+    let cancel_err = mgr
+        .update(&rec.id, WslUpdateIntent::Maintenance(MaintenanceKind::MigrateLegacy))
+        .await
+        .expect_err("expected handoff_aborted on cancel");
+    assert_eq!(cancel_err, "handoff_aborted");
+    let after_cancel = mgr.list().await.unwrap();
+    assert_eq!(after_cancel[0].origin.as_deref(), Some(origin_1300.as_str()));
+    assert_eq!(after_cancel[0].version.as_deref(), Some("1.300.0"));
+    println!("[UPD 2a] confirm cancel => handoff_aborted, 1.300.0 untouched at {origin_1300}");
+
+    // 2b. Confirm dialog APPROVE -> migrates legacy 1.300.0 -> 1.310.0!
+    confirm_allow.store(true, Ordering::SeqCst);
+    let origin_1310 = mgr
+        .update(&rec.id, WslUpdateIntent::Maintenance(MaintenanceKind::MigrateLegacy))
+        .await
+        .expect("migrate-legacy approve failed");
+    let v1310 = wait_for_maintenance(&mgr, &rec.id, None).await;
+    assert_eq!(v1310.version.as_deref(), Some("1.310.0"));
+    assert_eq!(v1310.origin.as_deref(), Some(origin_1310.as_str()));
+    println!("[UPD 2b] migrate-legacy approved => 1.310.0 at {origin_1310}");
+
+    // 1b. Delegated update 1.310.0 -> 1.320.0 (first bad sha256 fails without stopping; then valid sha256 succeeds)
+    *active_target.lock() = ("1.320.0".into(), tgz_1320.clone());
+    let lookup_1310 = mgr.managed_browser_lookup().await.unwrap();
+    let conn_1310 = match &lookup_1310[0] {
+        ManagedLookupEntry::Proven(c) => c.clone(),
+        _ => panic!("expected proven 1.310.0"),
+    };
+    let bad_del = mgr
+        .update(
+            &rec.id,
+            WslUpdateIntent::Delegated(DelegatedWslUpdate {
+                connection: conn_1310.clone(),
+                server_id: "wsl-synth-srv".into(),
+                from_version: "1.310.0".into(),
+                target_version: "1.320.0".into(),
+                artifact: Some(DelegatedArtifact {
+                    sha256: "0".repeat(64),
+                    size: sz_1320,
+                }),
+                claim: Arc::new(|| Box::pin(async { Ok(()) })),
+                permit: Arc::new(|| Box::pin(async { Ok(()) })),
+            }),
+        )
+        .await
+        .expect_err("tampered delegated checksum must fail");
+    assert_eq!(bad_del, "checksum_mismatch");
+    assert_eq!(mgr.list().await.unwrap()[0].origin.as_deref(), Some(origin_1310.as_str()));
+    println!("[UPD 1b-neg] tampered delegated sha256 rejected (checksum_mismatch), 1.310.0 still running");
+
+    let claim_called = Arc::new(AtomicUsize::new(0));
+    let permit_called = Arc::new(AtomicUsize::new(0));
+    let cc = claim_called.clone();
+    let pc = permit_called.clone();
+    let origin_1320 = mgr
+        .update(
+            &rec.id,
+            WslUpdateIntent::Delegated(DelegatedWslUpdate {
+                connection: conn_1310,
+                server_id: "wsl-synth-srv".into(),
+                from_version: "1.310.0".into(),
+                target_version: "1.320.0".into(),
+                artifact: Some(DelegatedArtifact {
+                    sha256: sha_1320,
+                    size: sz_1320,
+                }),
+                claim: Arc::new(move || {
+                    cc.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(async { Ok(()) })
+                }),
+                permit: Arc::new(move || {
+                    pc.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(async { Ok(()) })
+                }),
+            }),
+        )
+        .await
+        .expect("delegated 1.310.0 -> 1.320.0 failed");
+    assert_eq!(claim_called.load(Ordering::SeqCst), 1);
+    assert_eq!(permit_called.load(Ordering::SeqCst), 1);
+    assert_eq!(mgr.list().await.unwrap()[0].version.as_deref(), Some("1.320.0"));
+    println!("[UPD 1b] delegated 1.310.0 -> 1.320.0 ok at {origin_1320} (claim=1 permit=1)");
+
+    // 1c. node-only maintenance update: simulate older installed Node (22.10.0 shim -> real manifest version)
+    mgr.stop(&rec.id).await.expect("stop before node shim");
+    let rt_dir = format!("{}/{}/desktop/runtime", rec.home, fleet_dir);
+    let shim_script = format!(
+        r#"
+set -eu
+mv "{rt}/node/bin/node" "{rt}/node/bin/node.real"
+cat > "{rt}/node/bin/node" <<'SHIM'
+#!/bin/sh
+if [ "$1" = "-v" ]; then echo "v22.10.0"; exit 0; fi
+exec "{rt}/node/bin/node.real" "$@"
+SHIM
+chmod 755 "{rt}/node/bin/node"
+"#,
+        rt = rt_dir
+    );
+    let shimmed = host.sh(&distro, Some(&rec.user), &shim_script, Some(15_000)).await.unwrap();
+    assert_eq!(shimmed.code, Some(0), "shim failed: {}", shimmed.stderr);
+    let origin_pre_node = mgr.start(&rec.id).await.expect("start with 22.10.0 shim");
+    let v_node = wait_for_maintenance(&mgr, &rec.id, Some(MaintenanceKind::NodeOnly)).await;
+    assert_eq!(
+        v_node.maintenance,
+        Some(MaintenanceOffer {
+            kind: MaintenanceKind::NodeOnly,
+            installed: "22.10.0".into(),
+            target: real_node_ver.clone(),
+        })
+    );
+    println!("[UPD 1c] discovered node-only maintenance 22.10.0 -> {real_node_ver}");
+
+    // Confirm cancel for node-only
+    confirm_allow.store(false, Ordering::SeqCst);
+    let node_cancel = mgr
+        .update(&rec.id, WslUpdateIntent::Maintenance(MaintenanceKind::NodeOnly))
+        .await
+        .expect_err("node-only cancel must abort");
+    assert_eq!(node_cancel, "handoff_aborted");
+    assert_eq!(mgr.list().await.unwrap()[0].origin.as_deref(), Some(origin_pre_node.as_str()));
+    println!("[UPD 1c-cancel] node-only cancel => handoff_aborted, console untouched");
+
+    // Confirm approve for node-only (downloads/transfers real Node + npm rebuild + promotes + relaunches)
+    confirm_allow.store(true, Ordering::SeqCst);
+    let origin_post_node = mgr
+        .update(&rec.id, WslUpdateIntent::Maintenance(MaintenanceKind::NodeOnly))
+        .await
+        .expect("node-only update failed");
+    let node_ver_check = host
+        .sh(&distro, Some(&rec.user), &format!(r#""{rt_dir}/node/bin/node" -v"#), Some(15_000))
+        .await
+        .unwrap();
+    assert_eq!(node_ver_check.stdout.trim(), format!("v{real_node_ver}"));
+    println!("[UPD 1c-ok] node-only updated to {} at {origin_post_node}", node_ver_check.stdout.trim());
+
+    // 3a. Update failure rollback/preservation: install broken 1.325.0 (missing ws) -> fails install, 1.320.0 stays intact!
+    *active_target.lock() = ("1.325.0".into(), tgz_1325_bad.clone());
+    let lookup_1320 = mgr.managed_browser_lookup().await.unwrap();
+    let conn_1320 = match &lookup_1320[0] {
+        ManagedLookupEntry::Proven(c) => c.clone(),
+        _ => panic!("expected proven 1.320.0"),
+    };
+    let fail_upd = mgr
+        .update(
+            &rec.id,
+            WslUpdateIntent::Delegated(DelegatedWslUpdate {
+                connection: conn_1320,
+                server_id: "wsl-synth-srv".into(),
+                from_version: "1.320.0".into(),
+                target_version: "1.325.0".into(),
+                artifact: Some(DelegatedArtifact {
+                    sha256: sha_1325,
+                    size: sz_1325,
+                }),
+                claim: Arc::new(|| Box::pin(async { Ok(()) })),
+                permit: Arc::new(|| Box::pin(async { Ok(()) })),
+            }),
+        )
+        .await
+        .expect_err("broken 1.325.0 update must fail");
+    assert_eq!(fail_upd, "wsl_console_install");
+    let recovered_after_fail = mgr.start(&rec.id).await.expect("previous 1.320.0 must still start");
+    assert_eq!(mgr.list().await.unwrap()[0].version.as_deref(), Some("1.320.0"));
+    println!("[UPD 3a] failed install kept previous 1.320.0 usable at {recovered_after_fail}");
+
+    // 3b. Interrupted promotion rollback (.update-rollback without committed marker restores previous 1.320.0)
+    mgr.stop(&rec.id).await.expect("stop before rollback sim");
+    let sim_rollback = format!(
+        r#"
+set -eu
+mkdir -p "{rt}/.update-rollback"
+mv "{rt}/console/latest" "{rt}/.update-rollback/console"
+mkdir -p "{rt}/console/latest"
+echo broken > "{rt}/console/latest/corrupt"
+"#,
+        rt = rt_dir
+    );
+    assert_eq!(
+        host.sh(&distro, Some(&rec.user), &sim_rollback, Some(15_000)).await.unwrap().code,
+        Some(0)
+    );
+    let restored_origin = mgr.start(&rec.id).await.expect("recover from .update-rollback failed");
+    assert_eq!(mgr.list().await.unwrap()[0].version.as_deref(), Some("1.320.0"));
+    let rb_gone = host
+        .sh(&distro, Some(&rec.user), &format!(r#"[ ! -d "{rt_dir}/.update-rollback" ] && echo clean"#), Some(15_000))
+        .await
+        .unwrap();
+    assert!(rb_gone.stdout.contains("clean"));
+    println!("[UPD 3b] uncommitted .update-rollback restored 1.320.0 cleanly at {restored_origin}");
+
+    // 4a. Human CLI-started Console (no owner): not touched by start/stop/stop_all; take_over only when requested!
+    mgr.stop(&rec.id).await.expect("stop before CLI test");
+    let console_dir = format!("{}/{}/console", rec.home, fleet_dir);
+    let cli_path = format!("{rt_dir}/console/latest/node_modules/{CONSOLE_PACKAGE_NAME}/dist/cli.mjs");
+    let spawn_cli = format!(
+        r#"nohup setsid env -i HOME="{home}" FLEET_CONSOLE_DIR="{cdir}" "{rt}/node/bin/node" "{cli}" serve >/dev/null 2>&1 </dev/null & sleep 0.5; echo spawned"#,
+        home = rec.home,
+        cdir = console_dir,
+        rt = rt_dir,
+        cli = cli_path
+    );
+    assert!(host.sh(&distro, Some(&rec.user), &spawn_cli, Some(15_000)).await.unwrap().stdout.contains("spawned"));
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+
+    let v_cli = mgr.list().await.unwrap();
+    assert_eq!(v_cli[0].management, ConsoleManagementRelation::Cli);
+    assert!(v_cli[0].identity_proven);
+    assert!(v_cli[0].takeover);
+    let cli_origin = v_cli[0].origin.clone().expect("cli origin");
+    assert_eq!(mgr.start(&rec.id).await.unwrap_err(), "wsl_console_other_owner");
+    assert_eq!(mgr.stop(&rec.id).await.unwrap_err(), "wsl_console_other_owner");
+    // Ensure a quitting Desktop (`stop_all`) also refuses to stop a human CLI Console!
+    let quit_probe_mgr = WslConsoleManager::new(WslConsoleManagerOptions {
+        host: host.clone(),
+        owner_id: owner_id.clone(),
+        registry_file: tmp.join("wsl-consoles.json"),
+        cache_directory: tmp.join("wsl-cache"),
+        fleet_directory: fleet_dir.clone(),
+        desktop_version: "0.93.3".into(),
+        development: true,
+        package_name: CONSOLE_PACKAGE_NAME.into(),
+        node_manifest: Arc::new(move || Ok(real_manifest.clone())),
+        console_tarball: Arc::new(|| Box::pin(async { Err("unused".into()) })),
+        console_target: None,
+        verify_candidate: None,
+        node_downloader: None,
+        confirm_maintenance: None,
+        system_ca: true,
+        extra_environment: HashMap::new(),
+        log: Logger::new(&tmp.join("logs")),
+        on_change: None,
+        probe_timeout_ms: 4_000,
+        start_timeout_ms: 60_000,
+        stop_timeout_ms: 20_000,
+        quit_wait_ms: 10_000,
+        quit_list_retry_delay_ms: 250,
+    })
+    .expect("quit probe manager");
+    quit_probe_mgr.stop_all().await;
+    // Ensure CLI console is still alive at same origin
+    assert_eq!(mgr.list().await.unwrap()[0].origin.as_deref(), Some(cli_origin.as_str()));
+    println!("[UPD 4a] human CLI console untouched by start/stop/stop_all at {cli_origin}; takeover=true");
+
+    // Explicit take_over succeeds!
+    let taken_origin = mgr.take_over(&rec.id).await.expect("take_over failed");
+    assert_ne!(taken_origin, cli_origin);
+    let v_taken = mgr.list().await.unwrap();
+    assert_eq!(v_taken[0].management, ConsoleManagementRelation::ThisDesktop);
+    assert!(!v_taken[0].takeover);
+    assert!(v_taken[0].identity_proven);
+    println!("[UPD 4b] explicit take_over succeeded: {cli_origin} -> {taken_origin}");
+
+    // 4c. OtherDesktop-owned Console: untouched by start, stop, AND take_over!
+    mgr.stop(&rec.id).await.expect("stop before OtherDesktop test");
+    let other_owner = uuid::Uuid::new_v4().to_string();
+    let spawn_other = format!(
+        r#"nohup setsid env -i HOME="{home}" FLEET_CONSOLE_DIR="{cdir}" FLEET_DESKTOP_OWNER_KIND=desktop FLEET_DESKTOP_OWNER_ID="{other}" FLEET_DESKTOP_PROTOCOL_VERSION=1 "{rt}/node/bin/node" "{cli}" serve >/dev/null 2>&1 </dev/null & sleep 0.5; echo spawned"#,
+        home = rec.home,
+        cdir = console_dir,
+        other = other_owner,
+        rt = rt_dir,
+        cli = cli_path
+    );
+    assert!(host.sh(&distro, Some(&rec.user), &spawn_other, Some(15_000)).await.unwrap().stdout.contains("spawned"));
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+
+    let v_other = mgr.list().await.unwrap();
+    assert_eq!(v_other[0].management, ConsoleManagementRelation::OtherDesktop);
+    assert!(v_other[0].identity_proven);
+    assert!(!v_other[0].takeover);
+    let other_origin = v_other[0].origin.clone().expect("other origin");
+    assert_eq!(mgr.start(&rec.id).await.unwrap_err(), "wsl_console_other_owner");
+    assert_eq!(mgr.stop(&rec.id).await.unwrap_err(), "wsl_console_other_owner");
+    assert_eq!(mgr.take_over(&rec.id).await.unwrap_err(), "wsl_console_other_owner");
+    assert_eq!(mgr.list().await.unwrap()[0].origin.as_deref(), Some(other_origin.as_str()));
+    println!("[UPD 4c] OtherDesktop console untouched by start/stop/take_over at {other_origin}");
+
+    // Cleanly stop our test OtherDesktop console via its lock token before step 5
+    let other_lock_win = host.windows_path(&distro, &format!("{console_dir}/console.lock")).unwrap();
+    if let WslLockObservation::Owner { payload, .. } = observe_wsl_lock_file(&other_lock_win) {
+        let _ = request_console_stop(&payload, 5_000).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+
+    // 5. stop_all() stops ONLY our Console and keeps the WSL distro Running (never terminates distro)
+    let origin_final = mgr.start(&rec.id).await.expect("start for stop_all");
+    // Spawn a benign background sleep in distro so WSL1 stays running unless explicitly terminated
+    let sleeper = host
+        .sh(&distro, Some(&rec.user), "nohup sleep 120 >/dev/null 2>&1 </dev/null & echo $!", Some(15_000))
+        .await
+        .unwrap();
+    let sleep_pid = sleeper.stdout.trim().to_string();
+    assert!(!sleep_pid.is_empty());
+
+    mgr.stop_all().await;
+    let distros_post = host.list_distros().await.expect("list_distros after stop_all");
+    let clone_post = distros_post.iter().find(|d| d.name == distro).expect("clone in list");
+    let orig_post = distros_post.iter().find(|d| d.name == "Ubuntu-26.04");
+    assert!(clone_post.running, "stop_all must NOT terminate or shut down the WSL distribution!");
+    assert!(orig_post.is_none_or(|d| !d.running), "Ubuntu-26.04 must remain stopped!");
+    let lock_after_stop_all = observe_wsl_lock_file(&other_lock_win);
+    assert!(matches!(lock_after_stop_all, WslLockObservation::Absent), "our Console lock must be gone after stop_all");
+    let sleep_alive = host
+        .sh(&distro, Some(&rec.user), &format!("[ -d /proc/{sleep_pid} ] && echo alive; kill {sleep_pid} 2>/dev/null || :"), Some(10_000))
+        .await
+        .unwrap();
+    assert!(sleep_alive.stdout.contains("alive"), "unrelated Linux process must not be killed by stop_all");
+    println!("[UPD 5] stop_all stopped our console ({origin_final}) while keeping distro {distro} Running and unrelated Linux process alive!");
+
+    println!("[WSL UPDATE/MAINTENANCE/TAKEOVER/STOP_ALL LIVE TEST PASSED]");
+    let _ = fs::remove_dir_all(&tmp);
+}
