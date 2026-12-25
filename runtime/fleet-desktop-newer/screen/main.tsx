@@ -11,6 +11,11 @@ import "@fontsource/nanum-gothic-coding/korean-700.css";
 // Import Desktop base slot styles before `@fleet-console/screen` so shared `theme.css` / `layout.css`
 // remain authoritative for `html`, `body`, and `#app`.
 import "./base.css";
+// Match Electron's `index.html` CSS cascade order, where `fleet-desktop` imported
+// `@fleet-console/ui/mongle-avatar.css` in a chunk after `fleet-screen`'s shared/feature CSS
+// so `.mongle-avatar { width: var(--mongle-size) }` beats bare (0,1,0) size defaults like
+// `.objectives-avatar { width: 20px }` without affecting `companion-chat.html`.
+import "@fleet-console/ui/mongle-avatar.css";
 
 import { mountScreen } from "@fleet-console/screen";
 import { createElement } from "react";
