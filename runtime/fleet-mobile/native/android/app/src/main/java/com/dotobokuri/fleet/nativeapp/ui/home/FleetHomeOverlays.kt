@@ -5,6 +5,7 @@ import androidx.compose.material.icons.outlined.Settings
 import com.dotobokuri.fleet.nativeapp.ui.FleetMark
 import com.dotobokuri.fleet.nativeapp.ui.FleetRow
 import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.ui.label
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -688,25 +689,18 @@ internal fun HomeCreateSheet(
         .imePadding()
         .navigationBarsPadding(),
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 20.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = if (isKorean) "새로 만들기" else "New",
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-          color = palette.primaryText,
-          modifier = Modifier.weight(1f),
-        )
-        TextButton(
-          onClick = { if (!isSubmitting) onDismiss() },
-          enabled = !isSubmitting,
-        ) {
-          Text(if (isKorean) "취소" else "Cancel")
-        }
-      }
+      FleetSheetBar(
+        if (isKorean) "새로 만들기" else "New",
+        Modifier.padding(horizontal = 8.dp),
+        leading = {
+          TextButton(
+            onClick = { if (!isSubmitting) onDismiss() },
+            enabled = !isSubmitting,
+          ) {
+            Text(if (isKorean) "취소" else "Cancel")
+          }
+        },
+      )
 
       Column(
         modifier = Modifier

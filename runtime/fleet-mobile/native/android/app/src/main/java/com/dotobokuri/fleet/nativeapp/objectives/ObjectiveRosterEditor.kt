@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
 import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
@@ -165,10 +166,10 @@ internal fun RosterEditorSheet(
     onDismissRequest = { if (enabled) onDismiss() },
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
   ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        TextButton(enabled = enabled, onClick = onDismiss) { Text(strings.cancelButton) }
+    FleetSheetBar(
+      title, Modifier.padding(horizontal = 8.dp),
+      leading = { TextButton(enabled = enabled, onClick = onDismiss) { Text(strings.cancelButton) } },
+      trailing = {
         TextButton(
           enabled = enabled && canSave,
           onClick = {
@@ -179,7 +180,9 @@ internal fun RosterEditorSheet(
             })
           },
         ) { Text(if (saving) strings.workingStatus else strings.saveButton) }
-      }
+      },
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
       error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
       LazyColumn(
         Modifier.fillMaxWidth().weight(1f, fill = false).padding(vertical = 10.dp),

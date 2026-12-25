@@ -42,10 +42,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.offset
@@ -126,6 +129,44 @@ internal fun FleetTitle(text: String, modifier: Modifier = Modifier) {
     text, modifier, color = LocalFleetTokens.current.textPrimary,
     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
   )
+}
+
+/**
+ * A sheet's heading, centered between its buttons. The title only gets the room both sides leave,
+ * so large text wraps instead of running under a button.
+ */
+@Composable
+internal fun FleetSheetBar(
+  title: String,
+  modifier: Modifier = Modifier,
+  maxLines: Int = 2,
+  leading: @Composable () -> Unit = {},
+  trailing: @Composable () -> Unit = {},
+) {
+  Layout(
+    modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
+    content = {
+      Box { leading() }
+      Text(
+        title, Modifier.semantics { heading() }, color = LocalFleetTokens.current.textPrimary,
+        style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+        maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+      )
+      Box { trailing() }
+    },
+  ) { (start, name, end), constraints ->
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    val left = start.measure(loose)
+    val right = end.measure(loose)
+    val side = maxOf(left.width, right.width)
+    val center = name.measure(loose.copy(maxWidth = (constraints.maxWidth - side * 2).coerceAtLeast(0)))
+    val height = maxOf(constraints.minHeight, center.height, maxOf(left.height, right.height))
+    layout(constraints.maxWidth, height) {
+      left.placeRelative(0, (height - left.height) / 2)
+      center.placeRelative((constraints.maxWidth - center.width) / 2, (height - center.height) / 2)
+      right.placeRelative(constraints.maxWidth - right.width, (height - right.height) / 2)
+    }
+  }
 }
 
 /**

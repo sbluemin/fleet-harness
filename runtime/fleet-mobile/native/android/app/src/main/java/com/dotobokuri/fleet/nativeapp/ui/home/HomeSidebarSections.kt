@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
@@ -618,12 +619,8 @@ internal fun MoveToSectionSheet(
         .navigationBarsPadding()
         .padding(bottom = 16.dp),
     ) {
-      Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(
-          text = labels.moveToSection,
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-        )
+      Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FleetSheetBar(labels.moveToSection)
         Text(
           text = commodoreName,
           style = MaterialTheme.typography.bodySmall,
@@ -683,14 +680,7 @@ internal fun SectionActionsSheet(
         .navigationBarsPadding()
         .padding(bottom = 16.dp),
     ) {
-      Text(
-        text = section.name,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = palette.primaryText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-      )
+      FleetSheetBar(section.name, Modifier.padding(horizontal = 20.dp), maxLines = 1)
       HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
       ContextMenuRow(
         icon = Icons.Outlined.Edit,

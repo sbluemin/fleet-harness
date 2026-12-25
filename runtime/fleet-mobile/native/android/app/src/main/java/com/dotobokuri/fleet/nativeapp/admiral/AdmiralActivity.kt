@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,15 +56,9 @@ private fun Modifier.ignoreTouches(leaving: Boolean) = if (!leaving) this else p
 
 @Composable
 internal fun AdmiralSheet(title: String, store: AdmiralStore, close: () -> Unit, content: LazyListScope.() -> Unit) {
-  AdmiralSheetFrame(store, close, header = { SheetTitle(title, Modifier.weight(1f)) }) {
+  AdmiralSheetFrame(store, close, header = { closing -> FleetSheetBar(title, trailing = closing) }) {
     SheetList(rememberLazyListState(), Modifier.fillMaxWidth().weight(1f, fill = false), content)
   }
-}
-
-@Composable
-private fun SheetTitle(title: String, modifier: Modifier) {
-  Text(title, modifier, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-    maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -80,7 +75,7 @@ private fun AdmiralSheetFrame(
   /** Set while the sheet shows a page inside itself; the system back gesture then returns instead of closing. */
   back: (() -> Unit)? = null,
   ownsBack: Boolean = false,
-  header: @Composable RowScope.() -> Unit,
+  header: @Composable (closing: @Composable () -> Unit) -> Unit,
   body: @Composable ColumnScope.() -> Unit,
 ) {
   val ko = isAppKorean()
@@ -104,9 +99,8 @@ private fun AdmiralSheetFrame(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp),
     ) {
-      Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        header()
-        IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
+      Box(Modifier.padding(top = 6.dp)) {
+        header { IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) } }
       }
       if (store.pending != null) LinearProgressIndicator(Modifier.fillMaxWidth())
       ErrorNotice(store)
@@ -266,21 +260,22 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
   // Both pages share one sheet, so opening an operation does not slide a new sheet up. The pages fill it:
   // a sheet sized to its content would jump whenever the list and the operation differ in height.
   val back = { openId = null }
-  AdmiralSheetFrame(store, close, back = back.takeIf { page.targetState != null }, ownsBack = true, header = {
-    page.AnimatedContent(Modifier.weight(1f), transitionSpec = { paneFade(reduced) }) { id ->
-      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).ignoreTouches(id != page.targetState),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (id == null) {
-          SheetTitle(ko.word("제독 작전", "Operations"), Modifier.weight(1f))
-          TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
-            Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
-          }
-        } else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
+  AdmiralSheetFrame(store, close, back = back.takeIf { page.targetState != null }, ownsBack = true, header = { closing ->
+    page.AnimatedContent(Modifier.fillMaxWidth(), transitionSpec = { paneFade(reduced) }) { id ->
+      val live = Modifier.ignoreTouches(id != page.targetState)
+      if (id == null) FleetSheetBar(ko.word("제독 작전", "Operations"), live, leading = {
+        TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
+          Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
+        }
+      }, trailing = closing)
+      else Row(live.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
           verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
           Text(ko.word("전체 작전", "All operations"), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
+        closing()
       }
     }
   }) {
