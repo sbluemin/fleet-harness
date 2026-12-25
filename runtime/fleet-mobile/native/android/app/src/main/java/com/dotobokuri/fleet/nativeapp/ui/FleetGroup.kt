@@ -47,17 +47,10 @@ import androidx.compose.ui.unit.dp
 /** Space between two settings groups. */
 internal val FleetGroupGap = 32.dp
 
-/** The panel is white on an almost white canvas in light mode, so a borderless card needs the raised gray there. */
-@Composable
-internal fun fleetGroupColor(): Color {
-  val tokens = LocalFleetTokens.current
-  return if (tokens.isDark) tokens.surfacePanel else tokens.surfaceRaised
-}
-
 /** One flat card for rows that belong together. The only place where rows are separated by rules. */
 @Composable
 internal fun FleetGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-  Surface(modifier.fillMaxWidth(), shape = FleetShape.Card, color = fleetGroupColor()) {
+  Surface(modifier.fillMaxWidth(), shape = FleetShape.Card, color = LocalFleetTokens.current.card) {
     Column(Modifier.fillMaxWidth(), content = content)
   }
 }

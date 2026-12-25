@@ -3,6 +3,7 @@ package com.dotobokuri.fleet.nativeapp.remote
 import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
 import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -337,7 +338,7 @@ private fun ComputerIndicatorCard(
       .fillMaxWidth()
       .heightIn(min = 52.dp)
       .clip(shape)
-      .background(LocalFleetTokens.current.surfaceRaised)
+      .background(LocalFleetTokens.current.card)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -480,7 +481,7 @@ private fun ComputerPreviewCard(
       .fillMaxWidth()
       .onGloballyPositioned { placed = !it.boundsInWindow().isEmpty }
       .clip(shape)
-      .background(LocalFleetTokens.current.surfaceRaised)
+      .background(LocalFleetTokens.current.card)
       .padding(end = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -687,7 +688,7 @@ private fun BrowserPreviewCard(
       .fillMaxWidth()
       .onGloballyPositioned { placed = !it.boundsInWindow().isEmpty }
       .clip(shape)
-      .background(LocalFleetTokens.current.surfaceRaised)
+      .background(LocalFleetTokens.current.card)
       .clickable { expanded = true }
       .heightIn(min = 52.dp)
       .padding(8.dp),

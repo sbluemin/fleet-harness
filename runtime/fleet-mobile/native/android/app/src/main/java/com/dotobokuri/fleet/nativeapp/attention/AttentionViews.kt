@@ -8,7 +8,8 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
 import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
-import com.dotobokuri.fleet.nativeapp.ui.fleetGroupColor
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.collectAsState
 import com.dotobokuri.fleet.nativeapp.remote.BrowserExtendStatus
@@ -422,7 +423,7 @@ internal fun BrowserHandoffCard(
   val isExtending = extendStatus == BrowserExtendStatus.EXTENDING
   val extendFailed = extendStatus == BrowserExtendStatus.FAILED
 
-  Surface(shape = FleetShape.Card, color = fleetGroupColor()) {
+  Surface(shape = FleetShape.Card, color = LocalFleetTokens.current.card) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(row.badgeLabel.orEmpty(), Modifier.weight(1f), color = palette.awaitingFg,

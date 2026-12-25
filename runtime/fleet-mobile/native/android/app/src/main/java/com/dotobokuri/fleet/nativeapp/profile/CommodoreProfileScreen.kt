@@ -20,7 +20,7 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
 import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
-import com.dotobokuri.fleet.nativeapp.ui.fleetGroupColor
+import com.dotobokuri.fleet.nativeapp.ui.card
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -671,7 +671,7 @@ private fun ProfileFolderBrowserSheet(
             } else {
               Surface(
                 shape = FleetShape.Card,
-                color = fleetGroupColor(),
+                color = LocalFleetTokens.current.card,
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(

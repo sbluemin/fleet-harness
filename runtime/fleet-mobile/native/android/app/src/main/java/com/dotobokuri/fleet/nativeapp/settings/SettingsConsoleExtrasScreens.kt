@@ -6,7 +6,8 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
 import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
 import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
-import com.dotobokuri.fleet.nativeapp.ui.fleetGroupColor
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesSheet
 import com.dotobokuri.fleet.nativeapp.presence.PresenceStrings
 import androidx.compose.foundation.clickable
@@ -279,7 +280,7 @@ internal fun ExtrasCard(
   Surface(
     modifier = modifier.fillMaxWidth(),
     shape = FleetShape.Card,
-    color = fleetGroupColor(),
+    color = LocalFleetTokens.current.card,
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       content()
