@@ -709,9 +709,9 @@ fn build_synthetic_console_tarball(
     use sha2::{Digest, Sha256};
 
     let caps_json = if capable {
-        r#"["desktop-managed-update"]"#
+        format!(r#"["{}"]"#, super::super::runtime::CONSOLE_UPDATE_CAPABILITY)
     } else {
-        "[]"
+        "[]".to_string()
     };
     let pkg_json = format!(
         r#"{{"name":"@dotobokuri/fleet-console","version":"{version}","fleetConsoleCapabilities":{caps_json}}}"#
