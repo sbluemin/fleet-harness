@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { Suspense, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -255,7 +254,7 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
         if (event.target === event.currentTarget) inputRef.current?.focus();
       }}
     >
-      {ringHost && ring ? createPortal(ring, ringHost) : ring}
+      {ring}
       <div className="admiral-composer-modebar">
         <div
           ref={modeBarRef}

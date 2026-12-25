@@ -728,6 +728,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
+      if (!chatOpen) {
+        // 빈 자리는 정할 수 없어 보이지 않는 한 점만 남긴다.
+        chatWindow.setShape?.([{ x: 0, y: 0, width: 1, height: 1 }]);
+        return;
+      }
       const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
       const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
@@ -1136,6 +1141,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatAnchor = null;
     chatBehind = false;
     conversationBounds = null;
+    resizeStart = null;
   };
 
   const ensureOverlayWindow = (): void => {
@@ -1367,6 +1373,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatContents = createdContents;
     chatLoaded = false;
     chatReadyOnce = false;
+    chatPassthrough = false;
 
     const bridge = deps.getBridge();
     detachChatBridge = bridge
@@ -1632,7 +1639,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (next.form === "away") {
       if (event.type === "console" && before.form !== "away") {
         // 여기서 창을 숨기면 콘솔 창이 늦게 뜬다. 안쪽만 비우고, 창은 콘솔이 보인 뒤에 거둔다.
-        setTalk(next);
+        resetChatSelection(next);
+        applyChatHits();
         emitChatTargetChanged();
         emitStateChanged();
         if (consoleHandoffTimer !== null) clearTimeout(consoleHandoffTimer);
@@ -2242,7 +2250,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (powerPaused) {
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
+        stopChatHits();
       } else if (sessionActive && !snoozed && !quitting && !disposed) {
+        if (chatOpen) startChatHits();
         if (!overlayVisible && overlayWindow && !overlayWindow.isDestroyed()) {
           applyOverlayPassthrough(true, true);
           overlayWindow.showInactive();

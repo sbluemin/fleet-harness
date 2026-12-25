@@ -114,9 +114,21 @@ export function createComposerRing(
 
   function layout(): void {
     const b = host.getBoundingClientRect();
-    w = b.width;
-    h = b.height;
+    // 나오는 움직임이 줄여 놓은 동안에도 다 나온 크기로 잰다.
+    const scale = host.offsetWidth > 0 && b.width > 0 ? b.width / host.offsetWidth : 1;
+    w = b.width / scale;
+    h = b.height / scale;
     if (w <= 0 || h <= 0) return;
+    // 감싸는 면이 캔버스를 품은 상자보다 넓으면 그 면의 모서리로 옮긴다.
+    const box = canvas.offsetParent;
+    if (box && box !== host && host.contains(box)) {
+      const o = box.getBoundingClientRect();
+      canvas.style.left = `${(b.left - o.left) / scale - box.clientLeft - PAD}px`;
+      canvas.style.top = `${(b.top - o.top) / scale - box.clientTop - PAD}px`;
+    } else {
+      canvas.style.left = "";
+      canvas.style.top = "";
+    }
     r = Math.min(26, h / 2);
     dpr = Math.min(typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1, 2);
     canvas.width = Math.round((w + PAD * 2) * dpr);
