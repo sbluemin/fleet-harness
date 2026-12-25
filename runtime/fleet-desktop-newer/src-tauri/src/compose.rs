@@ -9,6 +9,9 @@ pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let env = Arc::new(DesktopEnv::resolve().expect("desktop environment"));
     let log = Logger::new(&env.user_data.join("logs"));
+    if !env.ignored_overrides.is_empty() {
+        log.info(format!("ignored {} because it points at the shipped Desktop's data", env.ignored_overrides.join(", ")));
+    }
     // Single instance + fleet:// forwarding must be settled before any window exists.
     if !shell::acquire_single_instance(&env, &log) {
         return;

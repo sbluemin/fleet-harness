@@ -26,6 +26,8 @@ pub struct DesktopEnv {
     pub helpers: PathBuf,
     /// FLEET_E2E_DESKTOP_BACKGROUND=1: never take focus. Honored in every build so QA can run beside a person.
     pub start_inactive: bool,
+    /// Data variables that pointed at the shipped Desktop's data and were not used.
+    pub ignored_overrides: Vec<&'static str>,
 }
 
 fn absolute(name: &str) -> Result<Option<PathBuf>> {
@@ -38,6 +40,21 @@ fn absolute(name: &str) -> Result<Option<PathBuf>> {
     }
 }
 
+/// True for the shipped Desktop's data (~/.fleet, its user data) and anything inside.
+fn belongs_to_shipped_desktop(home: &Path, path: &Path) -> bool {
+    let real = |path: &Path| {
+        // The folder may not exist yet: resolve the nearest ancestor that does, so a symlink cannot hide the target.
+        let mut tail = Vec::new();
+        let mut at = path;
+        loop {
+            if let Ok(found) = at.canonicalize() { return tail.iter().rev().fold(found, |path: PathBuf, part| path.join(part)) }
+            match (at.parent(), at.file_name()) { (Some(parent), Some(name)) => { tail.push(name.to_owned()); at = parent } _ => return path.to_path_buf() }
+        }
+    };
+    let path = real(path);
+    [home.join(".fleet"), home.join("Library/Application Support/Fleet Console")].iter().any(|root| path.starts_with(real(root)))
+}
+
 impl DesktopEnv {
     pub fn resolve() -> Result<Self> {
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
@@ -45,6 +62,14 @@ impl DesktopEnv {
         let contents = executable.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
         let bundled = contents.ends_with("Contents");
         let packaged = bundled && !contents.join("Resources/development").exists();
+        // A session or terminal started by the shipped Desktop can hand down variables that point at its live data. That
+        // Console keeps its lock elsewhere, so both apps would write the same files without noticing each other.
+        let mut ignored = Vec::new();
+        let mut absolute = |name: &'static str| -> Result<Option<PathBuf>> {
+            let value = absolute(name)?;
+            if value.as_deref().is_some_and(|path| belongs_to_shipped_desktop(&home, path)) { ignored.push(name); return Ok(None) }
+            Ok(value)
+        };
         let data_dir = absolute("FLEET_DATA_DIR")?.unwrap_or_else(|| home.join(DEFAULT_DATA_DIRECTORY));
         let console_dir = match absolute("FLEET_CONSOLE_DATA_DIR")? {
             Some(path) => path,
@@ -63,6 +88,26 @@ impl DesktopEnv {
             data_dir,
             console_dir,
             user_data,
+            ignored_overrides: ignored,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::belongs_to_shipped_desktop;
+
+    #[test]
+    fn refuses_the_shipped_desktops_data_even_through_a_symlink() {
+        let home = std::env::temp_dir().join(format!("fleet-env-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(home.join(".fleet/console")).unwrap();
+        std::os::unix::fs::symlink(home.join(".fleet"), home.join("link")).unwrap();
+        for path in [".fleet", ".fleet/console", ".fleet/not-yet/there", "link/console", "Library/Application Support/Fleet Console"] {
+            assert!(belongs_to_shipped_desktop(&home, &home.join(path)), "{path}");
+        }
+        for path in [".fleet-newer", ".fleet-newer/console", "work/.fleet/isolated", "Library/Application Support/Fleet Console Newer"] {
+            assert!(!belongs_to_shipped_desktop(&home, &home.join(path)), "{path}");
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
