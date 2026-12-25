@@ -272,6 +272,7 @@ impl SocketSession {
 }
 
 type HomeEventCallback = Arc<dyn Fn(String) + Send + Sync>;
+type ManagedEventsCallback = Arc<dyn Fn(String, String, String) + Send + Sync>;
 
 pub struct ConnectionSocketRelay {
     registry: Arc<ConnectionRegistry>,
@@ -284,6 +285,8 @@ pub struct ConnectionSocketRelay {
     disposed: AtomicBool,
     on_home_events_disconnected: Mutex<Option<HomeEventCallback>>,
     on_home_events_opened: Mutex<Option<HomeEventCallback>>,
+    on_managed_events_disconnected: Mutex<Option<ManagedEventsCallback>>,
+    on_managed_events_opened: Mutex<Option<ManagedEventsCallback>>,
 }
 
 impl ConnectionSocketRelay {
@@ -304,12 +307,23 @@ impl ConnectionSocketRelay {
             disposed: AtomicBool::new(false),
             on_home_events_disconnected: Mutex::new(None),
             on_home_events_opened: Mutex::new(None),
+            on_managed_events_disconnected: Mutex::new(None),
+            on_managed_events_opened: Mutex::new(None),
         })
     }
 
     pub fn set_home_events_hooks(&self, on_disconnected: HomeEventCallback, on_opened: HomeEventCallback) {
         *self.on_home_events_disconnected.lock() = Some(on_disconnected);
         *self.on_home_events_opened.lock() = Some(on_opened);
+    }
+
+    pub fn set_managed_events_hooks(
+        &self,
+        on_disconnected: ManagedEventsCallback,
+        on_opened: ManagedEventsCallback,
+    ) {
+        *self.on_managed_events_disconnected.lock() = Some(on_disconnected);
+        *self.on_managed_events_opened.lock() = Some(on_opened);
     }
 
     fn notify_home_events_disconnected(&self, origin: &str) {
@@ -327,6 +341,24 @@ impl ConnectionSocketRelay {
         }
         if let Some(cb) = self.on_home_events_opened.lock().clone() {
             cb(origin.to_owned());
+        }
+    }
+
+    fn notify_managed_events_disconnected(&self, connection_id: &str, managed_key: &str, origin: &str) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(cb) = self.on_managed_events_disconnected.lock().clone() {
+            cb(connection_id.to_owned(), managed_key.to_owned(), origin.to_owned());
+        }
+    }
+
+    fn notify_managed_events_opened(&self, connection_id: &str, managed_key: &str, origin: &str) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(cb) = self.on_managed_events_opened.lock().clone() {
+            cb(connection_id.to_owned(), managed_key.to_owned(), origin.to_owned());
         }
     }
 
@@ -362,6 +394,12 @@ impl ConnectionSocketRelay {
 
         let is_remote = connection.requires_join;
         let is_home_events = kind == SocketKind::Events && connection.id == HOME_CONNECTION_ID;
+        let managed_loopback_key =
+            if kind == SocketKind::Events && connection.id != HOME_CONNECTION_ID && !is_remote {
+                connection.managed_key.clone()
+            } else {
+                None
+            };
         if is_remote {
             if !is_remote_console_origin(&origin) || connection.fingerprint.is_none() {
                 return json!({ "ok": false, "kind": "unreachable", "code": "unauthorized" });
@@ -465,6 +503,8 @@ impl ConnectionSocketRelay {
             _ => {
                 if is_home_events {
                     self.notify_home_events_disconnected(&origin);
+                } else if let Some(ref mk) = managed_loopback_key {
+                    self.notify_managed_events_disconnected(&connection.id, mk, &origin);
                 }
                 return json!({ "ok": false, "kind": "unreachable", "code": null });
             }
@@ -604,6 +644,8 @@ impl ConnectionSocketRelay {
             Err(WsOpenFailure::Unreachable) => {
                 if is_home_events {
                     self.notify_home_events_disconnected(&fresh_origin);
+                } else if let Some(ref mk) = managed_loopback_key {
+                    self.notify_managed_events_disconnected(&connection.id, mk, &fresh_origin);
                 }
                 return json!({ "ok": false, "kind": "unreachable", "code": null });
             }
@@ -645,6 +687,8 @@ impl ConnectionSocketRelay {
 
         if is_home_events {
             self.notify_home_events_opened(&fresh_origin);
+        } else if let Some(ref mk) = managed_loopback_key {
+            self.notify_managed_events_opened(&connection.id, mk, &fresh_origin);
         }
 
         let (mut ws_sink, mut ws_read) = ws_stream.split();
@@ -680,7 +724,8 @@ impl ConnectionSocketRelay {
         // Reader task: applies credit-based backpressure and emits `connections.socketMessage` / `socketClosed`.
         let this = Arc::clone(self);
         let read_session = Arc::clone(&session);
-        let home_events_origin = is_home_events.then_some(fresh_origin);
+        let home_events_origin = is_home_events.then(|| fresh_origin.clone());
+        let managed_events_info = managed_loopback_key.map(|mk| (connection.id.clone(), mk, fresh_origin));
         tauri::async_runtime::spawn(async move {
             // Yield so the `socketOpen` reply reaches the document before early frames.
             tokio::task::yield_now().await;
@@ -768,6 +813,8 @@ impl ConnectionSocketRelay {
             if unexpected {
                 if let Some(ref origin) = home_events_origin {
                     this.notify_home_events_disconnected(origin);
+                } else if let Some((ref cid, ref mk, ref origin)) = managed_events_info {
+                    this.notify_managed_events_disconnected(cid, mk, origin);
                 }
             }
             read_session.emit_closed_once(close_code, close_reason, had_error);

@@ -31,8 +31,8 @@ use crate::core::{
 use super::{
     app_scheme::{validate_relay_contract_path, ParsedRelayPath},
     registry::{
-        is_loopback_console_origin, is_remote_console_origin, ConnectionRegistry,
-        HOME_CONNECTION_ID,
+        is_loopback_console_origin, is_remote_console_origin, wsl_connection_key,
+        ConnectionRegistry, HOME_CONNECTION_ID,
     },
     tls::{send_single_pinned, PinnedHttpPools, UpstreamError},
 };
@@ -376,7 +376,24 @@ struct ActiveRelayEntry {
     cancel: CancellationToken,
 }
 
+#[derive(Debug, Clone)]
+pub enum ManagedRelayLifecycleEvent {
+    Disconnected {
+        #[allow(dead_code)]
+        connection_id: String,
+        managed_key: String,
+        origin: String,
+    },
+    EventStreamOpened {
+        #[allow(dead_code)]
+        connection_id: String,
+        managed_key: String,
+        origin: String,
+    },
+}
+
 type HomeOriginCallback = Arc<dyn Fn(String) + Send + Sync>;
+type ManagedRelayCallback = Arc<dyn Fn(ManagedRelayLifecycleEvent) + Send + Sync>;
 
 pub struct ConnectionRelay {
     registry: Arc<ConnectionRegistry>,
@@ -390,6 +407,8 @@ pub struct ConnectionRelay {
     active: Mutex<HashMap<u64, Arc<ActiveRelayEntry>>>,
     by_relay_id: Mutex<HashMap<String, u64>>,
     on_home_disconnected: Mutex<Option<HomeOriginCallback>>,
+    on_home_event_stream_opened: Mutex<Option<HomeOriginCallback>>,
+    on_managed_relay_event: Mutex<Option<ManagedRelayCallback>>,
 }
 
 impl ConnectionRelay {
@@ -413,11 +432,21 @@ impl ConnectionRelay {
             active: Mutex::new(HashMap::new()),
             by_relay_id: Mutex::new(HashMap::new()),
             on_home_disconnected: Mutex::new(None),
+            on_home_event_stream_opened: Mutex::new(None),
+            on_managed_relay_event: Mutex::new(None),
         })
     }
 
     pub fn set_on_home_disconnected(&self, cb: HomeOriginCallback) {
         *self.on_home_disconnected.lock() = Some(cb);
+    }
+
+    pub fn set_on_home_event_stream_opened(&self, cb: HomeOriginCallback) {
+        *self.on_home_event_stream_opened.lock() = Some(cb);
+    }
+
+    pub fn set_on_managed_relay_event(&self, cb: ManagedRelayCallback) {
+        *self.on_managed_relay_event.lock() = Some(cb);
     }
 
     pub fn cancel_relay(&self, relay_id: &str) -> bool {
@@ -544,7 +573,7 @@ impl ConnectionRelay {
         let is_forbidden_fetch_meta = (!fetch_dest.is_empty()
             && FORBIDDEN_RELAY_FETCH_DESTS.contains(&fetch_dest.as_str()))
             || (fetch_mode == "navigate" && !is_fetch_meta_download)
-            || (request.is_document && !has_download_query);
+            || (request.is_document && !has_download_query && !is_fetch_meta_download);
 
         if is_forbidden_fetch_meta {
             reply_plain_error(reply, 403, "Forbidden");
@@ -656,6 +685,11 @@ impl ConnectionRelay {
         reply: AppReply,
     ) {
         let is_remote = connection.requires_join;
+        let managed_loopback_key = if connection.id != HOME_CONNECTION_ID && !is_remote {
+            connection.managed_key.clone()
+        } else {
+            None
+        };
         let method_upper = request.method.to_ascii_uppercase();
         let Ok(method) = Method::from_bytes(method_upper.as_bytes()) else {
             self.cleanup_tracking(&entry);
@@ -770,9 +804,19 @@ impl ConnectionRelay {
             }
             Err(_) => {
                 self.cleanup_tracking(&entry);
-                if connection.id == HOME_CONNECTION_ID && !self.disposed.load(Ordering::SeqCst) {
-                    if let Some(cb) = self.on_home_disconnected.lock().clone() {
-                        cb(target_origin);
+                if !self.disposed.load(Ordering::SeqCst) {
+                    if connection.id == HOME_CONNECTION_ID {
+                        if let Some(cb) = self.on_home_disconnected.lock().clone() {
+                            cb(target_origin);
+                        }
+                    } else if let Some(mk) = managed_loopback_key {
+                        if let Some(cb) = self.on_managed_relay_event.lock().clone() {
+                            cb(ManagedRelayLifecycleEvent::Disconnected {
+                                connection_id: connection.id.clone(),
+                                managed_key: mk,
+                                origin: target_origin,
+                            });
+                        }
                     }
                 }
                 reply_relay_error(reply, "unreachable");
@@ -782,6 +826,29 @@ impl ConnectionRelay {
 
         let status = upstream_res.status().as_u16();
         let upstream_headers = upstream_res.headers().clone();
+
+        // Notify home / managed WSL republisher when an SSE stream opens cleanly (2xx text/event-stream).
+        if !self.disposed.load(Ordering::SeqCst)
+            && (200..300).contains(&status)
+            && upstream_headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.trim().to_ascii_lowercase().starts_with("text/event-stream"))
+        {
+            if connection.id == HOME_CONNECTION_ID {
+                if let Some(cb) = self.on_home_event_stream_opened.lock().clone() {
+                    cb(target_origin.clone());
+                }
+            } else if let Some(ref mk) = managed_loopback_key {
+                if let Some(cb) = self.on_managed_relay_event.lock().clone() {
+                    cb(ManagedRelayLifecycleEvent::EventStreamOpened {
+                        connection_id: connection.id.clone(),
+                        managed_key: mk.clone(),
+                        origin: target_origin.clone(),
+                    });
+                }
+            }
+        }
 
         // Companion appearance invalidation signal on home `PUT /api/v1/settings/global`.
         if connection.id == HOME_CONNECTION_ID
@@ -1108,13 +1175,19 @@ impl ConnectionRelay {
                     headers.insert(http::header::COOKIE, v);
                 }
             }
-        } else if connection.managed_key.is_some() {
-            // Attach managed Console lock token & owner header if available.
-            let managed = self
-                .managed
-                .current()
-                .into_iter()
-                .find(|m| m.origin == origin);
+        } else if let Some(ref mk) = connection.managed_key {
+            // Attach managed Console lock token & owner header only when both key and origin match
+            // a proven managed Console (home or WSL).
+            let expected_wsl_key = if mk == HOME_CONNECTION_ID {
+                None
+            } else {
+                Some(wsl_connection_key(mk))
+            };
+            let managed = self.managed.current().into_iter().find(|m| {
+                m.origin == origin
+                    && (m.key == *mk
+                        || expected_wsl_key.as_deref() == Some(m.key.as_str()))
+            });
             if let Some(m) = managed {
                 if !headers.contains_key(http::header::AUTHORIZATION) {
                     if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", m.token)) {

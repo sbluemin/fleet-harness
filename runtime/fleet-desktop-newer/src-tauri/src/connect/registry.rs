@@ -7,13 +7,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -25,12 +20,28 @@ use url::Url;
 
 use crate::core::{log::Logger, types::ConnectionInfo};
 
+use super::fs_util::write_atomic_file;
+
 pub const HOME_CONNECTION_ID: &str = "home";
 pub const MAX_CONNECTION_LABEL_LENGTH: usize = 120;
 pub const MAX_ACCESS_LABEL_LENGTH: usize = 48;
+#[cfg(all(unix, test))]
 pub const COOKIE_FILE_MODE: u32 = 0o600;
-const PRIVATE_DIR_MODE: u32 = 0o700;
-static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Normalizes a WSL managed key by stripping any leading `"wsl:"` connection-key prefix.
+pub fn normalize_wsl_managed_key(raw: &str) -> &str {
+    raw.strip_prefix("wsl:").unwrap_or(raw)
+}
+
+/// Converts a registry `managed_key` (e.g. `"ubuntu"`) into the `ManagedConnection.key` format
+/// (`"wsl:ubuntu"`), matching `wslConnectionKey` in `wsl-console-manager.ts`.
+pub fn wsl_connection_key(managed_key: &str) -> String {
+    if managed_key.starts_with("wsl:") {
+        managed_key.to_owned()
+    } else {
+        format!("wsl:{managed_key}")
+    }
+}
 
 /// Single source of truth for opaque connection IDs (matches `bridge/connections.ts` `CONNECTION_ID_PATTERN`).
 pub fn is_valid_connection_id(value: &str) -> bool {
@@ -235,6 +246,14 @@ pub struct RegisterManagedTarget {
     pub managed_key: String,
     pub label: String,
     pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SyncManagedTargetsResult {
+    /// `(managed_key, connection_id)` for all currently registered non-home managed targets.
+    pub registered: Vec<(String, String)>,
+    /// Connection IDs that were removed or whose origin changed/cleared (callers must tear down relays & sockets).
+    pub torn_down_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -738,6 +757,32 @@ impl ConnectionRegistry {
             .map(InternalEntry::to_registered)
     }
 
+    #[allow(dead_code)]
+    pub fn find_by_managed_key(&self, managed_key: &str) -> Option<RegisteredConnection> {
+        let key = normalize_wsl_managed_key(managed_key);
+        self.inner
+            .lock()
+            .entries
+            .iter()
+            .find(|e| e.managed_key.as_deref() == Some(key))
+            .map(InternalEntry::to_registered)
+    }
+
+    #[allow(dead_code)]
+    pub fn managed_target_ids(&self) -> Vec<String> {
+        let inner = self.inner.lock();
+        let mut ids = Vec::new();
+        if inner.contains(HOME_CONNECTION_ID) {
+            ids.push(HOME_CONNECTION_ID.to_owned());
+        }
+        for entry in &inner.entries {
+            if entry.id != HOME_CONNECTION_ID && entry.managed_key.is_some() {
+                ids.push(entry.id.clone());
+            }
+        }
+        ids
+    }
+
     pub fn home_origin(&self) -> Option<String> {
         self.inner
             .lock()
@@ -824,17 +869,19 @@ impl ConnectionRegistry {
         }
     }
 
-    pub fn sync_managed_targets(&self, targets: &[RegisterManagedTarget]) {
-        let changed = {
+    pub fn sync_managed_targets(&self, targets: &[RegisterManagedTarget]) -> SyncManagedTargetsResult {
+        let (changed, result) = {
             let mut inner = self.inner.lock();
             let mut active_keys = BTreeSet::new();
+            let mut torn_down_ids = Vec::new();
             let mut mutated = false;
 
             for target in targets {
-                if target.managed_key.is_empty() || target.managed_key == HOME_CONNECTION_ID {
+                let norm_key = normalize_wsl_managed_key(&target.managed_key);
+                if norm_key.is_empty() || norm_key == HOME_CONNECTION_ID {
                     continue;
                 }
-                active_keys.insert(target.managed_key.clone());
+                active_keys.insert(norm_key.to_owned());
                 let parsed = target
                     .origin
                     .as_deref()
@@ -844,21 +891,26 @@ impl ConnectionRegistry {
                 if let Some(existing) = inner
                     .entries
                     .iter_mut()
-                    .find(|e| e.managed_key.as_deref() == Some(target.managed_key.as_str()))
+                    .find(|e| e.managed_key.as_deref() == Some(norm_key))
                 {
                     let next_label = sanitize_label(&target.label, &existing.label);
                     let next_origin = parsed.as_ref().map(|p| p.0.clone());
-                    if existing.label != next_label || existing.origin != next_origin {
+                    let origin_changed = existing.origin != next_origin;
+                    let had_origin = existing.origin.is_some();
+                    if existing.label != next_label || origin_changed {
                         existing.label = next_label;
                         existing.origin = next_origin;
                         existing.hostname = parsed.as_ref().map(|p| p.1.clone());
                         existing.port = parsed.as_ref().map(|p| p.2);
+                        if origin_changed && had_origin {
+                            torn_down_ids.push(existing.id.clone());
+                        }
                         mutated = true;
                     }
                     continue;
                 }
 
-                let id = inner.allocate_managed_id(&target.managed_key);
+                let id = inner.allocate_managed_id(norm_key);
                 inner.entries.push(InternalEntry {
                     id,
                     kind: "remote".to_owned(),
@@ -870,7 +922,7 @@ impl ConnectionRegistry {
                     approved: true,
                     closed: false,
                     requires_join: false,
-                    managed_key: Some(target.managed_key.clone()),
+                    managed_key: Some(norm_key.to_owned()),
                     known_host_id: None,
                     cookie_generation: 0,
                     cookies: BTreeMap::new(),
@@ -878,25 +930,146 @@ impl ConnectionRegistry {
                 mutated = true;
             }
 
-            let before = inner.entries.len();
+            let mut removed_ids = Vec::new();
             inner.entries.retain(|e| {
                 if let Some(ref mk) = e.managed_key {
                     if mk != HOME_CONNECTION_ID && !active_keys.contains(mk) {
+                        removed_ids.push(e.id.clone());
                         return false;
                     }
                 }
                 true
             });
-            if inner.entries.len() != before {
+            if !removed_ids.is_empty() {
                 mutated = true;
+                if let Some(ref pref) = inner.preferred_id {
+                    if removed_ids.iter().any(|id| id == pref) {
+                        inner.preferred_id = inner
+                            .contains(HOME_CONNECTION_ID)
+                            .then(|| HOME_CONNECTION_ID.to_owned());
+                    }
+                }
+                torn_down_ids.extend(removed_ids);
             }
-            mutated
+
+            let registered: Vec<(String, String)> = inner
+                .entries
+                .iter()
+                .filter_map(|e| {
+                    let mk = e.managed_key.as_deref()?;
+                    if mk == HOME_CONNECTION_ID {
+                        return None;
+                    }
+                    Some((mk.to_owned(), e.id.clone()))
+                })
+                .collect();
+
+            (
+                mutated,
+                SyncManagedTargetsResult {
+                    registered,
+                    torn_down_ids,
+                },
+            )
         };
 
         if changed {
             self.persist_state();
             self.notify_if_changed();
         }
+        result
+    }
+
+    /// Reconciles proven running non-home managed connections from `Fact::ManagedSynced`:
+    /// - Updates `origin` on registered WSL targets whose proof succeeded (or registers a proven
+    ///   target if `sync_managed_targets` has not yet run for it).
+    /// - Clears `origin` to `None` (without deleting the stopped registration) for registered WSL
+    ///   targets that are no longer proven running, returning their IDs so relays/sockets tear down.
+    pub fn reconcile_proven_managed_origins(&self, proven: &[(String, String)]) -> Vec<String> {
+        let (changed, torn_down_ids) = {
+            let mut inner = self.inner.lock();
+            let mut proven_by_key: HashMap<String, (String, String, u16)> = HashMap::new();
+            for (raw_key, origin) in proven {
+                let norm_key = normalize_wsl_managed_key(raw_key);
+                if norm_key.is_empty() || norm_key == HOME_CONNECTION_ID {
+                    continue;
+                }
+                if !is_loopback_console_origin(origin) {
+                    continue;
+                }
+                if let Some((host, port)) = parse_origin_host_port(origin) {
+                    proven_by_key.insert(norm_key.to_owned(), (origin.clone(), host, port));
+                }
+            }
+
+            let mut mutated = false;
+            let mut torn_down = Vec::new();
+            let mut seen_keys = BTreeSet::new();
+
+            for entry in &mut inner.entries {
+                let Some(ref mk) = entry.managed_key else { continue };
+                if mk == HOME_CONNECTION_ID {
+                    continue;
+                }
+                seen_keys.insert(mk.clone());
+                match proven_by_key.get(mk) {
+                    Some((origin, host, port)) => {
+                        if entry.origin.as_deref() != Some(origin.as_str()) {
+                            let had_origin = entry.origin.is_some();
+                            entry.origin = Some(origin.clone());
+                            entry.hostname = Some(host.clone());
+                            entry.port = Some(*port);
+                            if had_origin {
+                                torn_down.push(entry.id.clone());
+                            }
+                            mutated = true;
+                        }
+                    }
+                    None => {
+                        if entry.origin.is_some() {
+                            entry.origin = None;
+                            entry.hostname = None;
+                            entry.port = None;
+                            torn_down.push(entry.id.clone());
+                            mutated = true;
+                        }
+                    }
+                }
+            }
+
+            // If a proven WSL Console arrives before shell called `sync_managed_targets`, register it.
+            for (mk, (origin, host, port)) in proven_by_key {
+                if seen_keys.contains(&mk) {
+                    continue;
+                }
+                let id = inner.allocate_managed_id(&mk);
+                inner.entries.push(InternalEntry {
+                    id,
+                    kind: "remote".to_owned(),
+                    label: sanitize_label(&mk, "WSL"),
+                    origin: Some(origin),
+                    hostname: Some(host),
+                    port: Some(port),
+                    fingerprint: None,
+                    approved: true,
+                    closed: false,
+                    requires_join: false,
+                    managed_key: Some(mk),
+                    known_host_id: None,
+                    cookie_generation: 0,
+                    cookies: BTreeMap::new(),
+                });
+                mutated = true;
+            }
+
+            (mutated, torn_down)
+        };
+
+        if changed {
+            self.persist_state();
+            self.notify_if_changed();
+        }
+        torn_down_ids
     }
 
     pub fn rename(&self, id: &str, label: &str) -> Option<RegisteredConnection> {
@@ -1435,7 +1608,7 @@ impl ConnectionRegistry {
                 forgotten_known_origins: inner.forgotten_known_origins.iter().cloned().collect(),
             }
         };
-        write_atomic_json(state_path, &payload, None).map_err(|e| e.to_string())
+        write_atomic_json(state_path, &payload, false).map_err(|e| e.to_string())
     }
 
     fn persist_state(&self) {
@@ -1481,7 +1654,7 @@ impl ConnectionRegistry {
                 encrypted: false,
                 data: json!({}),
             };
-            return write_atomic_json(cookies_path, &empty, Some(COOKIE_FILE_MODE))
+            return write_atomic_json(cookies_path, &empty, true)
                 .map_err(|_| "cookie_save_failed".to_owned());
         }
 
@@ -1501,7 +1674,7 @@ impl ConnectionRegistry {
             }
         };
 
-        write_atomic_json(cookies_path, &payload, Some(COOKIE_FILE_MODE))
+        write_atomic_json(cookies_path, &payload, true)
             .map_err(|_| "cookie_save_failed".to_owned())
     }
 
@@ -1604,45 +1777,11 @@ fn apply_set_cookie_lines_locked(entry: &mut InternalEntry, lines: &[String]) ->
     mutated
 }
 
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
-    let existed = dir.exists();
-    fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    if !existed {
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_DIR_MODE));
-    }
-    Ok(())
-}
-
-fn write_atomic_json<T: Serialize>(path: &Path, payload: &T, mode: Option<u32>) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        ensure_private_dir(parent)?;
-    }
-    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = PathBuf::from(format!("{}.{}.{}.tmp", path.display(), std::process::id(), seq));
+fn write_atomic_json<T: Serialize>(path: &Path, payload: &T, private_file: bool) -> std::io::Result<()> {
     let mut content = serde_json::to_string_pretty(payload)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     content.push('\n');
-    let result = (|| -> std::io::Result<()> {
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        if let Some(m) = mode {
-            opts.mode(m);
-        }
-        let mut file = opts.open(&tmp)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        if let Some(m) = mode {
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(m))?;
-        }
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    write_atomic_file(path, content.as_bytes(), private_file)
 }
 
 #[cfg(test)]
@@ -1725,6 +1864,7 @@ mod tests {
         assert!(cookies_path.exists());
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(&user_data).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(fs::metadata(&cookies_path).unwrap().permissions().mode() & 0o777, COOKIE_FILE_MODE);
         }
@@ -1768,6 +1908,74 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manages_wsl_targets_lifecycle_stable_ids_and_teardown() {
+        let root = std::env::temp_dir().join(format!("fleet-reg-wsl-{}", uuid::Uuid::new_v4()));
+        let state_path = root.join("desktop-connections.json");
+        let log = Logger::new(&root.join("logs"));
+        let reg = ConnectionRegistry::open(Some(state_path.clone()), None, None, None, "en".into(), log.clone());
+        reg.register_home("http://127.0.0.1:4100", None).unwrap();
+
+        // 1. Register a running proven WSL target (both "wsl:ubuntu" and "ubuntu" normalize identically).
+        let s1 = reg.sync_managed_targets(&[RegisterManagedTarget {
+            managed_key: "wsl:ubuntu".into(),
+            label: "Ubuntu".into(),
+            origin: Some("http://127.0.0.1:4201".into()),
+        }]);
+        assert_eq!(s1.registered.len(), 1);
+        assert_eq!(s1.registered[0].0, "ubuntu");
+        let wsl_id = s1.registered[0].1.clone();
+        assert_eq!(wsl_id, "wsl-ubuntu");
+        assert!(s1.torn_down_ids.is_empty());
+
+        let conn = reg.find_by_managed_key("ubuntu").unwrap();
+        assert_eq!(conn.id, wsl_id);
+        assert_eq!(conn.origin.as_deref(), Some("http://127.0.0.1:4201"));
+        assert!(!conn.requires_join);
+        assert!(conn.approved);
+        assert!(reg.forget(&wsl_id).is_none(), "managed WSL target cannot be forgotten");
+
+        let boot = reg.bootstrap_json();
+        let wsl_proj = boot["all"].as_array().unwrap().iter().find(|r| r["id"] == wsl_id).unwrap();
+        assert_eq!(wsl_proj["machineId"], "ubuntu");
+        assert_eq!(wsl_proj["accessPath"], "wsl");
+        assert_eq!(wsl_proj["requiresJoin"], false);
+
+        // 2. Stopping WSL keeps registration & label with origin=None, and requests teardown.
+        let s2 = reg.sync_managed_targets(&[RegisterManagedTarget {
+            managed_key: "ubuntu".into(),
+            label: "Ubuntu".into(),
+            origin: None,
+        }]);
+        assert_eq!(s2.torn_down_ids, vec![wsl_id.clone()]);
+        let stopped = reg.get(&wsl_id).unwrap();
+        assert_eq!(stopped.origin, None);
+        assert_eq!(stopped.label, "Ubuntu");
+
+        // 3. Re-proving via Fact::ManagedSynced restores origin; port change requests teardown.
+        assert!(reg.reconcile_proven_managed_origins(&[("wsl:ubuntu".into(), "http://127.0.0.1:4202".into())]).is_empty());
+        assert_eq!(reg.get(&wsl_id).unwrap().origin.as_deref(), Some("http://127.0.0.1:4202"));
+        let td = reg.reconcile_proven_managed_origins(&[("wsl:ubuntu".into(), "http://127.0.0.1:4203".into())]);
+        assert_eq!(td, vec![wsl_id.clone()]);
+
+        // 4. Removing WSL target unregisters it and tears down.
+        let s3 = reg.sync_managed_targets(&[]);
+        assert!(s3.registered.is_empty());
+        assert_eq!(s3.torn_down_ids, vec![wsl_id.clone()]);
+        assert!(reg.get(&wsl_id).is_none());
+
+        // 5. Re-adding the same managed_key reuses the remembered opaque id after reload.
+        let reloaded = ConnectionRegistry::open(Some(state_path), None, None, None, "en".into(), log);
+        let s4 = reloaded.sync_managed_targets(&[RegisterManagedTarget {
+            managed_key: "ubuntu".into(),
+            label: "Ubuntu 24.04".into(),
+            origin: None,
+        }]);
+        assert_eq!(s4.registered[0].1, wsl_id);
 
         let _ = fs::remove_dir_all(&root);
     }

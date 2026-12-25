@@ -4,16 +4,10 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::Duration,
 };
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -22,12 +16,12 @@ use tokio::task::JoinHandle;
 
 use crate::core::bridge::BridgeError;
 
+use super::fs_util::write_atomic_file;
+
 pub const DEFAULT_DEVICE_STORAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_STORAGE_BATCH_ENTRIES: usize = 64;
 pub const MAX_STORAGE_KEY_LENGTH: usize = 256;
 const DEFAULT_FLUSH_DELAY_MS: u64 = 200;
-const PRIVATE_DIR_MODE: u32 = 0o700;
-static STORAGE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 pub struct StorageEntry {
@@ -227,42 +221,14 @@ impl DeviceStorage {
     }
 }
 
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
-    let existed = dir.exists();
-    fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    if !existed {
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_DIR_MODE));
-    }
-    Ok(())
-}
-
-fn write_storage_atomic(path: &PathBuf, data: &BTreeMap<String, String>) {
+fn write_storage_atomic(path: &Path, data: &BTreeMap<String, String>) {
     let payload = PersistedStorageFile {
         schema_version: 1,
         entries: data.clone(),
     };
     let Ok(mut json) = serde_json::to_string(&payload) else { return };
     json.push('\n');
-    if let Some(parent) = path.parent() {
-        if ensure_private_dir(parent).is_err() {
-            return;
-        }
-    }
-    let seq = STORAGE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = PathBuf::from(format!("{}.{}.{}.tmp", path.display(), std::process::id(), seq));
-    let ok = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })()
-    .is_ok();
-    if !ok {
-        let _ = fs::remove_file(&tmp);
-    }
+    let _ = write_atomic_file(path, json.as_bytes(), false);
 }
 
 pub fn is_valid_storage_key(key: &str) -> bool {
@@ -351,7 +317,10 @@ mod tests {
 
         assert!(path.exists());
         #[cfg(unix)]
-        assert_eq!(fs::metadata(&user_data).unwrap().permissions().mode() & 0o777, 0o700);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&user_data).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         let reloaded = DeviceStorage::open_with_options(path, 1024, Duration::from_millis(10));
         assert_eq!(reloaded.get("theme").as_deref(), Some("dark"));
         let _ = fs::remove_dir_all(&root);

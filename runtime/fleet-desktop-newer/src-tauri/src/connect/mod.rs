@@ -6,6 +6,7 @@ mod app_scheme;
 mod cookie_cipher;
 mod device_storage;
 mod download;
+mod fs_util;
 mod join;
 mod registry;
 mod relay;
@@ -22,7 +23,7 @@ use crate::core::{
     ctx::Ctx,
     hub::Fact,
     ports,
-    types::{ConnectionInfo, ManagedConnection, Role},
+    types::{ConnectionInfo, ManagedConnection, ManagedTarget, Role},
     BoxFuture, Result,
 };
 
@@ -35,11 +36,13 @@ use join::{
     ConnectionJoinExecutor, ExternalLinkCoordinator,
 };
 use registry::{
-    is_valid_connection_id, ConnectionRegistry, RegisterManagedTarget, HOME_CONNECTION_ID,
+    is_valid_connection_id, wsl_connection_key, ConnectionRegistry, RegisterManagedTarget,
+    HOME_CONNECTION_ID,
 };
-use relay::{is_safe_opaque_token, ConnectionRelay};
+use relay::{is_safe_opaque_token, ConnectionRelay, ManagedRelayLifecycleEvent};
 use shell_publisher::{
-    home_from_managed_list, publish_shell_home_once, HomeShellRepublisher, RemoteShellPublisher,
+    home_from_managed_list, publish_shell_home_once, wsl_from_managed_list, HomeShellRepublisher,
+    RemoteShellPublisher,
 };
 use socket_relay::{
     validate_socket_ack_args, validate_socket_close_args, validate_socket_open_args,
@@ -69,7 +72,22 @@ struct ConnectionsImpl {
 }
 
 impl ports::Connections for ConnectionsImpl {
-    fn sync_managed_targets(&self, _: Vec<crate::core::types::ManagedTarget>) -> Vec<(String, String)> { vec![] }
+    fn sync_managed_targets(&self, targets: Vec<ManagedTarget>) -> Vec<(String, String)> {
+        let converted: Vec<RegisterManagedTarget> = targets
+            .into_iter()
+            .map(|t| RegisterManagedTarget {
+                managed_key: t.managed_key,
+                label: t.label,
+                origin: t.origin,
+            })
+            .collect();
+        let res = self.registry.sync_managed_targets(&converted);
+        for id in &res.torn_down_ids {
+            ports::Connections::cancel(self, id);
+        }
+        res.registered
+    }
+
     fn list(&self) -> Vec<ConnectionInfo> {
         self.registry.list_connection_info()
     }
@@ -123,13 +141,17 @@ impl ports::Connections for ConnectionsImpl {
     }
 
     fn publish_shell_home(&self, connection: ManagedConnection) -> BoxFuture<&'static str> {
+        let is_home = connection.key == HOME_CONNECTION_ID || connection.key == "home";
         let home_origin = self
             .registry
             .home_origin()
-            .unwrap_or_else(|| connection.origin.clone());
+            .or_else(|| is_home.then(|| connection.origin.clone()));
         let app_version = self.app_version.clone();
         let log = self.ctx.log.clone();
         Box::pin(async move {
+            let Some(home_origin) = home_origin else {
+                return "rejected";
+            };
             publish_shell_home_once(&connection, &home_origin, &app_version, &log).await
         })
     }
@@ -186,9 +208,38 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         ctx.log.clone(),
     );
     {
-        let hr = Arc::clone(&home_republisher);
+        let hr_disc = Arc::clone(&home_republisher);
+        let hr_open = Arc::clone(&home_republisher);
+        let hr_managed = Arc::clone(&home_republisher);
         relay.set_on_home_disconnected(Arc::new(move |origin| {
-            hr.on_home_relay_disconnected(&origin);
+            hr_disc.on_home_relay_disconnected(&origin);
+        }));
+        relay.set_on_home_event_stream_opened(Arc::new(move |origin| {
+            let hr = Arc::clone(&hr_open);
+            tauri::async_runtime::spawn(async move {
+                hr.on_home_event_stream_opened(origin).await;
+            });
+        }));
+        relay.set_on_managed_relay_event(Arc::new(move |event| match event {
+            ManagedRelayLifecycleEvent::Disconnected {
+                managed_key,
+                origin,
+                ..
+            } => {
+                let key = wsl_connection_key(&managed_key);
+                hr_managed.on_managed_wsl_relay_disconnected(&key, &origin);
+            }
+            ManagedRelayLifecycleEvent::EventStreamOpened {
+                managed_key,
+                origin,
+                ..
+            } => {
+                let key = wsl_connection_key(&managed_key);
+                let hr = Arc::clone(&hr_managed);
+                tauri::async_runtime::spawn(async move {
+                    hr.on_managed_wsl_event_stream_opened(key, origin).await;
+                });
+            }
         }));
     }
 
@@ -207,6 +258,21 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                 let hr = Arc::clone(&hr_open);
                 tauri::async_runtime::spawn(async move {
                     hr.on_home_event_stream_opened(origin).await;
+                });
+            }),
+        );
+        let hr_wsl_disc = Arc::clone(&home_republisher);
+        let hr_wsl_open = Arc::clone(&home_republisher);
+        socket_relay.set_managed_events_hooks(
+            Arc::new(move |_cid, managed_key, origin| {
+                let key = wsl_connection_key(&managed_key);
+                hr_wsl_disc.on_managed_wsl_relay_disconnected(&key, &origin);
+            }),
+            Arc::new(move |_cid, managed_key, origin| {
+                let key = wsl_connection_key(&managed_key);
+                let hr = Arc::clone(&hr_wsl_open);
+                tauri::async_runtime::spawn(async move {
+                    hr.on_managed_wsl_event_stream_opened(key, origin).await;
                 });
             }),
         );
@@ -488,18 +554,17 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                             remote_pub_f.on_home_origin_changed(&hc.origin);
                         }
                         home_repub_f.observe_managed_home(home_conn).await;
-                        let non_home: Vec<RegisterManagedTarget> = list
+
+                        let wsl_conns = wsl_from_managed_list(&list);
+                        let proven_pairs: Vec<(String, String)> = wsl_conns
                             .iter()
-                            .filter(|m| m.key != HOME_CONNECTION_ID && m.key != "home")
-                            .map(|m| RegisterManagedTarget {
-                                managed_key: m.key.clone(),
-                                label: m.key.clone(),
-                                origin: Some(m.origin.clone()),
-                            })
+                            .map(|m| (m.key.clone(), m.origin.clone()))
                             .collect();
-                        if !non_home.is_empty() {
-                            reg.sync_managed_targets(&non_home);
+                        let torn_down = reg.reconcile_proven_managed_origins(&proven_pairs);
+                        for id in &torn_down {
+                            ports::Connections::cancel(&*conn, id);
                         }
+                        home_repub_f.observe_managed_wsl(wsl_conns).await;
                     }
                     Ok(Fact::LocaleChanged(locale)) => {
                         reg.set_locale(&locale);
@@ -508,6 +573,13 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                         bridge_f.emit(
                             "connections.wake",
                             json!({ "reason": reason }),
+                            To::Audience,
+                        );
+                    }
+                    Ok(Fact::WakeConnection { reason, id }) => {
+                        bridge_f.emit(
+                            "connections.wake",
+                            json!({ "reason": reason, "id": id }),
                             To::Audience,
                         );
                     }
