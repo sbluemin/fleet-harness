@@ -56,12 +56,24 @@ import {
  * 넓은 초원 마을 전용 낮 · 노을 · 밤 스카이돔 + 태양/달 광역 그림자 광원(2048px PCF) + 야간 동적 PointLight 풀.
  */
 
+/**
+ * 하늘에 속한 메시(돔·무지개·유성·오로라)는 카메라를 중심에 두고 가장 먼 깊이에 그린다.
+ * 월드 반경이나 카메라 위치와 관계없이 땅을 덮지 않고, 걸어서 닿거나 밖으로 나갈 수도 없다.
+ */
+const FAR_SKY_PROJECT_GLSL = /* glsl */ `
+vec4 projectFarSky(vec3 fromCamera) {
+  vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * fromCamera, 1.0);
+  clip.z = clip.w;
+  return clip;
+}
+`;
+
 const SKY_VERTEX = /* glsl */ `
 out vec3 vWorldDir;
+${FAR_SKY_PROJECT_GLSL}
 void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldDir = wp.xyz - cameraPosition;
-  gl_Position = projectionMatrix * viewMatrix * wp;
+  vWorldDir = (modelMatrix * vec4(position, 1.0)).xyz;
+  gl_Position = projectFarSky(vWorldDir);
 }
 `;
 
@@ -108,6 +120,18 @@ float fbmCloud(vec2 p) {
     amp *= 0.48;
   }
   return v;
+}
+
+// 봉우리는 뾰족하고 안부는 둥근 산 능선(0..1). 주파수가 정수라 방위각 한 바퀴에서 이어진다.
+float ridgeline(float az, vec4 freq, vec4 phase) {
+  vec4 crest = 1.0 - abs(sin(az * freq * 0.5 + phase));
+  return dot(crest * crest, vec4(0.50, 0.27, 0.15, 0.08));
+}
+
+// 능선 아래로 갈라져 내려오는 산줄기의 좌우 면(-1..1)
+float spurShade(float az, float below, float freq, float lean) {
+  float fold = az * freq + sin(az * 5.0) * 1.4 + below * lean * 6.0;
+  return clamp(sin(fold) * 1.6 + sin(fold * 2.0 + below * 90.0) * 0.5, -1.0, 1.0);
 }
 
 void main() {
@@ -182,46 +206,49 @@ void main() {
     }
   }
 
-  // 3겹 원경 산맥 실루엣 (정수 배수 방위각 고조파로 360° 이음새 0 + 대기 원근 안개 그라데이션)
-  if (dir.y > -0.06 && dir.y < 0.20) {
+  // 3겹 원경 산맥 실루엣 (정수 배수 방위각으로 360° 이음새 0 + 대기 원근 안개 그라데이션)
+  if (dir.y > -0.06 && dir.y < 0.17) {
     float az = atan(dir.z, dir.x);
 
     // 1겹 (최원경 알프스 설산 능선)
-    float hFar = 0.088
-      + 0.032 * sin(az * 3.0 + 0.6)
-      + 0.020 * sin(az * 7.0 - 1.1)
-      + 0.011 * cos(az * 13.0 + 2.3)
-      + 0.005 * sin(az * 23.0 + 0.4);
-    float mFar = 1.0 - smoothstep(hFar - 0.0035, hFar + 0.0035, dir.y);
+    float hFar = 0.052 + 0.020 * sin(az * 3.0 + 0.6) + 0.086 * ridgeline(az, vec4(5.0, 11.0, 23.0, 47.0), vec4(0.3, 1.9, 0.8, 2.4));
+    float mFar = 1.0 - smoothstep(hFar - 0.0016, hFar + 0.0016, dir.y);
 
-    // 2겹 (중원경 완만한 산줄기)
-    float hMid = 0.056
-      + 0.022 * sin(az * 4.0 + 2.2)
-      + 0.013 * cos(az * 9.0 + 0.5)
-      + 0.007 * sin(az * 17.0 - 1.4);
-    float mMid = 1.0 - smoothstep(hMid - 0.0032, hMid + 0.0032, dir.y);
+    // 2겹 (중원경 산줄기)
+    float hMid = 0.034 + 0.016 * sin(az * 4.0 + 2.2) + 0.050 * ridgeline(az, vec4(7.0, 16.0, 31.0, 61.0), vec4(1.4, 0.2, 2.7, 1.1));
+    float mMid = 1.0 - smoothstep(hMid - 0.0016, hMid + 0.0016, dir.y);
 
-    // 3겹 (근원경 숲 언덕 능선)
+    // 3겹 (근원경 숲 언덕 능선: 둥근 언덕 위에 나무 끝이 잘게 돋는다)
+    float treeTips = abs(sin(az * 170.0 + sin(az * 37.0) * 2.0)) * (0.5 + 0.5 * sin(az * 29.0 + 0.7));
     float hNear = 0.030
       + 0.013 * sin(az * 5.0 - 0.9)
       + 0.008 * cos(az * 11.0 + 1.8)
-      + 0.004 * sin(az * 21.0 + 0.7);
-    float mNear = 1.0 - smoothstep(hNear - 0.0028, hNear + 0.0028, dir.y);
+      + 0.004 * sin(az * 21.0 + 0.7)
+      + 0.0028 * treeTips;
+    float mNear = 1.0 - smoothstep(hNear - 0.0014, hNear + 0.0014, dir.y);
 
-    vec3 farDay = mix(vec3(0.56, 0.76, 0.92), uSkyHorizon, 0.58);
+    // 능선에서 비스듬히 흘러내리는 산줄기의 해 받는 면과 그늘진 면
+    float sunSide = clamp(dot(vec2(-dir.z, dir.x), sun.xz) * 2.2, -1.0, 1.0);
+    float farSpur = spurShade(az, hFar - dir.y, 23.0, 9.0) * sunSide * smoothstep(0.0, 0.05, dir.y);
+    float midSpur = spurShade(az, hMid - dir.y, 31.0, 13.0) * sunSide * smoothstep(0.0, 0.035, dir.y);
+
+    vec3 farDay = mix(vec3(0.46, 0.72, 0.96), uSkyHorizon, 0.50);
     vec3 farSet = mix(vec3(0.68, 0.50, 0.64), uSkyHorizon, 0.52);
     vec3 farNight = mix(vec3(0.042, 0.068, 0.135), uSkyHorizon, 0.58);
     vec3 cFar = mix(mix(farDay, farSet, sunset), farNight, smoothstep(0.42, 0.92, uNight));
     // 최원경 봉우리 정상에 은은한 설산 햇살 림 (야간에는 완전 소거해 지평선 밝은 띠 방지)
-    float ridgeSnow = smoothstep(hFar - 0.018, hFar - 0.002, dir.y) * (1.0 - smoothstep(0.25, 0.85, uNight));
-    cFar = mix(cFar, vec3(0.95, 0.97, 1.0), ridgeSnow * 0.22);
+    float ridgeSnow = smoothstep(hFar - 0.030 - 0.010 * farSpur, hFar - 0.008, dir.y) * smoothstep(0.075, 0.115, hFar);
+    cFar *= 1.0 + farSpur * 0.13;
+    cFar = mix(cFar, vec3(1.02, 1.03, 1.05) * (1.0 + farSpur * 0.12) * (1.0 - uOvercast * 0.26), ridgeSnow * mix(0.62, 0.30, sunset) * (1.0 - smoothstep(0.25, 0.85, uNight)));
 
-    vec3 midDay = mix(vec3(0.39, 0.64, 0.78), uSkyHorizon, 0.36);
+    vec3 midDay = mix(vec3(0.26, 0.55, 0.84), uSkyHorizon, 0.34);
     vec3 midSet = mix(vec3(0.49, 0.35, 0.52), uSkyHorizon, 0.34);
     vec3 midNight = mix(vec3(0.028, 0.046, 0.095), uSkyHorizon, 0.40);
     vec3 cMid = mix(mix(midDay, midSet, sunset), midNight, smoothstep(0.42, 0.92, uNight));
 
-    vec3 nearDay = mix(vec3(0.38, 0.61, 0.60), uSkyHorizon, 0.28);
+    cMid *= 1.0 + midSpur * 0.12;
+
+    vec3 nearDay = mix(vec3(0.20, 0.52, 0.58), uSkyHorizon, 0.28);
     vec3 nearSet = mix(vec3(0.42, 0.30, 0.42), uSkyHorizon, 0.28);
     vec3 nearNight = mix(vec3(0.020, 0.034, 0.070), uSkyHorizon, 0.28);
     vec3 cNear = mix(mix(nearDay, nearSet, sunset), nearNight, smoothstep(0.42, 0.92, uNight));
@@ -232,9 +259,11 @@ void main() {
     float baseMistMid = (1.0 - smoothstep(-0.01, 0.060, dir.y)) * (0.48 + nightBlendBoost);
     float baseMistNear = (1.0 - smoothstep(-0.02, 0.030, dir.y)) * (0.46 + nightBlendBoost * 0.60);
 
-    col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar);
-    col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid);
-    col = mix(col, mix(cNear, uSkyHorizon, baseMistNear), mNear);
+    // 지평선 아래에서는 산 띠를 완전히 거두어 골짜기 사이에 경계선이 남지 않게 한다.
+    float ridgeFoot = smoothstep(-0.06, -0.01, dir.y);
+    col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar * ridgeFoot);
+    col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid * ridgeFoot);
+    col = mix(col, mix(cNear, uSkyHorizon, baseMistNear), mNear * ridgeFoot);
   }
 
   fragColor = vec4(col, 1.0);
@@ -244,9 +273,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
 const RAINBOW_VERTEX = /* glsl */ `
 out vec2 vLocalPos;
+${FAR_SKY_PROJECT_GLSL}
 void main() {
   vLocalPos = position.xy;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectFarSky((modelMatrix * vec4(position, 1.0)).xyz);
 }
 `;
 
@@ -337,9 +367,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
 const SKY_METEOR_VERTEX = /* glsl */ `
 out vec2 vUv;
+${FAR_SKY_PROJECT_GLSL}
 void main() {
   vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectFarSky((modelMatrix * vec4(position, 1.0)).xyz);
 }
 `;
 
@@ -365,6 +396,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 const AURORA_VERTEX = /* glsl */ `
 out vec2 vUv;
 uniform float uTime;
+${FAR_SKY_PROJECT_GLSL}
 void main() {
   vUv = uv;
   vec3 pos = position;
@@ -373,7 +405,7 @@ void main() {
                    + cos(uv.x * 31.41593 - uTime * 0.13 + uv.y * 2.2) * 14.0;
   float lenXZ = max(1.0, length(pos.xz));
   pos.xz += (pos.xz / lenXZ) * radialWave * (0.35 + 0.65 * uv.y);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  gl_Position = projectFarSky((modelMatrix * vec4(pos, 1.0)).xyz);
 }
 `;
 
@@ -462,6 +494,13 @@ export interface WindowGroundGlowAnchor {
   readonly depth: number;
 }
 
+export interface RegionalAir {
+  /** 낮 기준 공기 색(sRGB hex). */
+  readonly color: number;
+  /** 지평선·안개를 이 색으로 옮기는 비율(0..1). */
+  readonly amount: number;
+}
+
 export interface SkyAndLightingRig {
   readonly group: Group;
   readonly sunDir: Vector3;
@@ -475,6 +514,11 @@ export interface SkyAndLightingRig {
   updateShadowFocus(x: number, z: number): boolean;
   /** 셰이더/텍스처 선예열용 날씨 캔버스 텍스처 목록. */
   getPrewarmTextures(): readonly Texture[];
+  /**
+   * 지역의 공기 색을 정한다. 하늘 지평선과 안개가 함께 물들고, 밝기는 시간대와 날씨를 따른다.
+   * 이 지점이 지역별 공기 색을 바꾸는 유일한 통로다. `null`이면 초원의 공기로 돌아간다.
+   */
+  setRegionalAir(air: RegionalAir | null): void;
   /** 날씨 파티클 모드(`clear` / `sakura` / `rain` / `snow`) 전환. `clear` 시 draw call 0. */
   setWeather(mode: WorldWeatherMode): void;
   /** 길드 회관 너머 하늘에 반투명 7색 파스텔 무지개 아치를 띄운다 (1 draw call). */
@@ -500,6 +544,10 @@ export interface SkyAndLightingRig {
 
 let cachedWallHour = 12;
 let cachedWallHourAt = -Infinity;
+
+function colorLuma(c: Color): number {
+  return c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+}
 
 function smoothstep01(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -542,15 +590,16 @@ const SHADOW_BOUNDS = 104;
 const SHADOW_MAP_SIZE = 1536;
 const SHADOW_TEXEL_WORLD = (SHADOW_BOUNDS * 2) / SHADOW_MAP_SIZE;
 export const SHADOW_SNAP_STEP = SHADOW_TEXEL_WORLD * 4;
+const SHADOW_FOCUS_Y_STEP = 8;
 
 export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const group = new Group();
   // 확장된 176m 초원 마을과 외곽 산맥 실루엣이 '은은함' 감성을 유지하면서도 뿌옇게 지워지지 않도록 안개 농도 튜닝
-  const fog = new FogExp2(0xd6f0ff, WORLD_FOG_DENSITY_INITIAL);
+  const fog = new FogExp2(0xa4dbff, WORLD_FOG_DENSITY_INITIAL);
   scene.fog = fog;
 
-  const uSkyTop = new Color(0x3fa4f8);
-  const uSkyHorizon = new Color(0xd8f2ff);
+  const uSkyTop = new Color(0x2b91fa);
+  const uSkyHorizon = new Color(0xa4dbff);
   const sunDir = new Vector3(0.64, 0.84, 0.38).normalize();
   const avatarWorldTint = new Vector3(1.02, 1.01, 0.99);
 
@@ -1137,14 +1186,13 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     if (weatherInstanced.instanceColor) weatherInstanced.instanceColor.needsUpdate = true;
   };
 
-  // 북쪽 외곽 마을 너머 하늘 3D 파스텔 무지개 아치 (1 draw call, 비활성 시 visible=false)
+  // 북쪽 하늘의 파스텔 무지개 아치. 밝은 낮 하늘에 더하면 하얗게 타므로 일반 알파로 섞는다 (1 draw call, 비활성 시 visible=false)
   const rainbowGeo = new RingGeometry(42, 56, 64, 1, 0, Math.PI);
   const rainbowMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
     fog: false,
-    blending: AdditiveBlending,
     side: DoubleSide,
     uniforms: {
       uAlpha: { value: 0 },
@@ -1157,6 +1205,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   rainbowMesh.position.set(0, -6.0, WORLD_RAINBOW_Z);
   rainbowMesh.scale.setScalar(2.1);
   rainbowMesh.rotation.y = 0.06;
+  rainbowMesh.frustumCulled = false;
   rainbowMesh.renderOrder = 1;
   rainbowMesh.visible = false;
   group.add(rainbowMesh);
@@ -1194,6 +1243,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
   let shadowFocusX = 0;
   let shadowFocusZ = 0;
+  let shadowFocusY = 0;
   let allLampAnchors: readonly Vector3[] = [];
   const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
   let campfireGroundAnchorCount = 0;
@@ -1328,14 +1378,20 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   }
 
   let blend = 0.0;
+  let airMix = 0.0;
+  let airTargetMix = 0.0;
+  const airColor = new Color(0xffffff);
+  const airTargetColor = new Color(0xffffff);
+  const airTint = new Color();
   let rainMix = 0.0;
   let snowMix = 0.0;
   let sakuraMix = 0.0;
-  const cDayTop = new Color(0x3fa4f8);
+  const cDayTop = new Color(0x2b91fa);
   const cSunsetTop = new Color(0x47307a);
   const cNightTop = new Color(0x0a1532);
 
-  const cDayHor = new Color(0xd8f2ff);
+  // 붉은 성분이 높으면 ACES 톤매핑에서 지평선과 안개가 베이지 회색으로 빠진다.
+  const cDayHor = new Color(0xa4dbff);
   const cSunsetHor = new Color(0xfd9460);
   const cNightHor = new Color(0x1a2d4f);
 
@@ -1380,12 +1436,18 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     setAuroraEnabled(enabled) {
       auroraEnabled = enabled;
     },
+    setRegionalAir(air) {
+      airTargetMix = air ? Math.max(0, Math.min(1, air.amount)) : 0;
+      if (air) airTargetColor.setHex(air.color);
+    },
     updateShadowFocus(x, z) {
       const nextX = Math.round(x / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
       const nextZ = Math.round(z / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
       if (nextX === shadowFocusX && nextZ === shadowFocusZ) return false;
       shadowFocusX = nextX;
       shadowFocusZ = nextZ;
+      // 고산처럼 지면이 높은 곳에서도 그림자 상자가 발밑을 감싼다. 초원 높이에서는 0에 머문다.
+      shadowFocusY = Math.round(sampleGroundHeight(nextX, nextZ) / SHADOW_FOCUS_Y_STEP) * SHADOW_FOCUS_Y_STEP;
       return true;
     },
     setStreetlampAnchors(anchors) {
@@ -1500,17 +1562,27 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         dirLight.color.lerp(cSakuraSun, sakuraMix * 0.22);
       }
 
-      dirLight.target.position.set(shadowFocusX, 0, shadowFocusZ);
+      dirLight.target.position.set(shadowFocusX, shadowFocusY, shadowFocusZ);
       dirLight.target.updateMatrixWorld();
       dirLight.position.set(
         shadowFocusX + sunDir.x * 135,
-        sunDir.y * 135,
+        shadowFocusY + sunDir.y * 135,
         shadowFocusZ + sunDir.z * 135,
       );
+      const airLerp = Math.min(1, dt * 1.2);
+      if (airMix < 0.004) airColor.copy(airTargetColor);
+      else airColor.lerp(airTargetColor, airLerp);
+      airMix += (airTargetMix - airMix) * airLerp;
+      if (airMix > 0.004) {
+        // 색상만 옮기고 밝기는 현재 지평선을 따라 밤에 안개가 떠 보이지 않게 한다.
+        airTint.copy(airColor).multiplyScalar(colorLuma(uSkyHorizon) / Math.max(0.01, colorLuma(airColor)));
+        uSkyHorizon.lerp(airTint, airMix);
+      }
       fog.color.copy(uSkyHorizon);
       // 176m 외곽 마을·산맥 실루엣이 은은한 대기 원근감을 유지하면서도 선명히 읽히도록 안개 농도 조율
+      // 비가 와도 이웃 지역 랜드마크(370~520m)의 윤곽은 남는 농도까지만 올린다.
       const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
-      fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * 0.0021 + snowMix * 0.00085;
+      fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * 0.0011 + snowMix * 0.00085;
       skyMat.uniforms["uNight"]!.value = night;
       skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
       skyMat.uniforms["uTime"]!.value = elapsed;

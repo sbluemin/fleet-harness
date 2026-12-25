@@ -6,6 +6,8 @@ import {
   type Texture,
 } from "three";
 
+import { WORLD_TERRAIN_SIZE } from "./world-scale.js";
+
 /**
  * 초원 마을(지형·건물·목재·석재·지붕·나뭇잎·접지 AO·이정표·성문 배너·낚시터·청사진) 전용 절차적 PBR/캔버스 텍스처 팩.
  *
@@ -97,8 +99,11 @@ function drawWrapped(
   }
 }
 
+/** 지형 무늬 한 장이 덮는 길이(m). 지형이 커져도 붓결 크기는 그대로다. */
+const TERRAIN_TILE_METERS = 760 / 14;
+
 function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
-  const size = 256;
+  const size = 512;
   const [cCol, ctxC] = makeCanvas(size);
   const [cBmp, ctxB] = makeCanvas(size);
   const rng = mulberry32(101);
@@ -111,7 +116,7 @@ function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
 
   // 원경에는 따뜻한 볕과 서늘한 그늘이 큰 덩어리로 남고, 가까이선 그 위의 짧은 붓결이 보인다.
   const layers = [ctxC, ctxB];
-  for (let i = 0; i < 420; i += 1) {
+  for (let i = 0; i < 1680; i += 1) {
     const x = rng() * size;
     const y = rng() * size;
     const rx = 7 + rng() * 22;
@@ -135,7 +140,7 @@ function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
     ctxB.fillStyle = bright ? "rgba(188,188,188,0.40)" : "rgba(72,72,72,0.38)";
     for (const ctx of layers) ctx.beginPath();
     const tuft = mulberry32(107);
-    for (let i = 0; i < 400; i += 1) {
+    for (let i = 0; i < 1600; i += 1) {
       const x = tuft() * size;
       const y = tuft() * size;
       const lean = tuft() - 0.5;
@@ -156,9 +161,10 @@ function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
     for (const ctx of layers) ctx.fill();
   }
 
+  const repeat = WORLD_TERRAIN_SIZE / TERRAIN_TILE_METERS;
   return [
-    finalizeTexture(cCol, 28, 28, true),
-    finalizeTexture(cBmp, 28, 28, false),
+    finalizeTexture(cCol, repeat, repeat, true),
+    finalizeTexture(cBmp, repeat, repeat, false),
   ];
 }
 
