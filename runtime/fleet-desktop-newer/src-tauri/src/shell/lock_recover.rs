@@ -5,9 +5,10 @@
 use std::{
     fs,
     io::ErrorKind,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -120,7 +121,7 @@ pub async fn recover_console_lock_slot(lock_file: &Path, data_dir: &Path) -> Loc
             reason: format!("could not create recovery backup ({err}); nothing was removed."),
         };
     }
-    let _ = fs::set_permissions(&backup, fs::Permissions::from_mode(0o700));
+    set_private_dir_mode(&backup);
 
     let mut removed = Vec::new();
     let lock_base = lock_file
@@ -189,7 +190,6 @@ pub async fn recover_console_lock_slot(lock_file: &Path, data_dir: &Path) -> Loc
 }
 
 fn read_owned_regular_lock_bytes(lock_file: &Path) -> Result<Vec<u8>, (&'static str, String)> {
-    let uid = unsafe { libc::getuid() };
     let meta = fs::symlink_metadata(lock_file).map_err(|err| {
         if err.kind() == ErrorKind::NotFound {
             (
@@ -209,12 +209,12 @@ fn read_owned_regular_lock_bytes(lock_file: &Path) -> Result<Vec<u8>, (&'static 
             lifecycle::describe_refused_console_lock(lock_file, "it is a symbolic link"),
         ));
     }
-    if meta.uid() != uid {
+    if let Some(other_uid) = foreign_owner_uid(&meta) {
         return Err((
             "foreign_owner",
             lifecycle::describe_refused_console_lock(
                 lock_file,
-                &format!("it is owned by uid {}", meta.uid()),
+                &format!("it is owned by uid {other_uid}"),
             ),
         ));
     }
@@ -243,7 +243,6 @@ fn read_owned_regular_lock_bytes(lock_file: &Path) -> Result<Vec<u8>, (&'static 
 }
 
 fn verify_expected_lock(lock_file: &Path, expected: &ExpectedLock) -> Option<(&'static str, String)> {
-    let uid = unsafe { libc::getuid() };
     let meta = match fs::symlink_metadata(lock_file) {
         Ok(m) => m,
         Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -274,12 +273,12 @@ fn verify_expected_lock(lock_file: &Path, expected: &ExpectedLock) -> Option<(&'
             lifecycle::describe_refused_console_lock(lock_file, "it is a symbolic link"),
         ));
     }
-    if meta.uid() != uid {
+    if let Some(other_uid) = foreign_owner_uid(&meta) {
         return Some((
             "foreign_owner",
             lifecycle::describe_refused_console_lock(
                 lock_file,
-                &format!("it is owned by uid {}", meta.uid()),
+                &format!("it is owned by uid {other_uid}"),
             ),
         ));
     }
@@ -362,7 +361,6 @@ fn foreign_slot_entry(
     names: &[String],
 ) -> Option<(&'static str, String)> {
     let base = lock_file.file_name().and_then(|n| n.to_str()).unwrap_or("console.lock");
-    let uid = unsafe { libc::getuid() };
     for name in names {
         if !is_slot_name(base, name) {
             continue;
@@ -377,13 +375,12 @@ fn foreign_slot_entry(
                 format!("Refusing {}: it is a symbolic link. It was not removed.", entry.display()),
             ));
         }
-        if meta.uid() != uid {
+        if let Some(other_uid) = foreign_owner_uid(&meta) {
             return Some((
                 "foreign_owner",
                 format!(
-                    "Refusing {}: it is owned by uid {}. It was not removed.",
+                    "Refusing {}: it is owned by uid {other_uid}. It was not removed.",
                     entry.display(),
-                    meta.uid()
                 ),
             ));
         }
@@ -396,13 +393,12 @@ fn foreign_slot_entry(
                         format!("Refusing {}: it is a symbolic link. It was not removed.", owner.display()),
                     ));
                 }
-                if om.uid() != uid {
+                if let Some(other_uid) = foreign_owner_uid(&om) {
                     return Some((
                         "foreign_owner",
                         format!(
-                            "Refusing {}: it is owned by uid {}. It was not removed.",
+                            "Refusing {}: it is owned by uid {other_uid}. It was not removed.",
                             owner.display(),
-                            om.uid()
                         ),
                     ));
                 }
@@ -450,8 +446,31 @@ fn is_owned_non_symlink(entry: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(entry) else {
         return false;
     };
-    let uid = unsafe { libc::getuid() };
-    !meta.file_type().is_symlink() && meta.uid() == uid
+    !meta.file_type().is_symlink() && foreign_owner_uid(&meta).is_none()
+}
+
+fn foreign_owner_uid(meta: &fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        let uid = unsafe { libc::getuid() };
+        (meta.uid() != uid).then_some(meta.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+fn set_private_dir_mode(path: &Path) {
+    #[cfg(unix)]
+    {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
 }
 
 fn copy_owned_entry(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -482,12 +501,13 @@ mod tests {
     async fn recover_clears_ownerless_and_refuses_symlink_and_live_process() {
         let tmp = std::env::temp_dir().join(format!("fleet-recover-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
+        set_private_dir_mode(&tmp);
 
         let lock = tmp.join("console.lock");
 
         // 1) Ownerless empty lock -> cleared.
         fs::write(&lock, "").unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
         match recover_console_lock_slot(&lock, &tmp).await {
             LockRecoverResult::Cleared { removed } => assert!(!removed.is_empty()),
@@ -496,15 +516,18 @@ mod tests {
         assert!(!lock.exists());
 
         // 2) Symlink lock -> refused with symlink, never removed.
-        let target = tmp.join("real");
-        fs::write(&target, "keep").unwrap();
-        std::os::unix::fs::symlink(&target, &lock).unwrap();
-        match recover_console_lock_slot(&lock, &tmp).await {
-            LockRecoverResult::Refused { code, .. } => assert_eq!(code, "symlink"),
-            other => panic!("expected symlink refusal, got {other:?}"),
+        #[cfg(unix)]
+        {
+            let target = tmp.join("real");
+            fs::write(&target, "keep").unwrap();
+            std::os::unix::fs::symlink(&target, &lock).unwrap();
+            match recover_console_lock_slot(&lock, &tmp).await {
+                LockRecoverResult::Refused { code, .. } => assert_eq!(code, "symlink"),
+                other => panic!("expected symlink refusal, got {other:?}"),
+            }
+            assert!(fs::symlink_metadata(&lock).is_ok());
+            fs::remove_file(&lock).unwrap();
         }
-        assert!(fs::symlink_metadata(&lock).is_ok());
-        fs::remove_file(&lock).unwrap();
 
         // 3) Active update progress with live workerPid (self) -> refused with active_update.
         fs::write(&lock, "").unwrap();

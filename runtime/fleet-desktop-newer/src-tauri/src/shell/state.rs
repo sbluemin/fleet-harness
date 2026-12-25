@@ -88,6 +88,17 @@ pub fn detect_os_locale() -> String {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(tag) = super::environment_windows::detect_windows_locale() {
+            if is_valid_bcp47_locale(&tag) {
+                return tag;
+            }
+            if tag.to_ascii_lowercase().starts_with("ko") {
+                return "ko".into();
+            }
+        }
+    }
     "en".into()
 }
 

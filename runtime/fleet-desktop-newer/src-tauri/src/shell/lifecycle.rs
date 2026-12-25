@@ -7,12 +7,14 @@ use std::{
     error::Error as StdError,
     fs::{self, OpenOptions},
     io::{self, ErrorKind, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{Arc, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(any(unix, target_os = "macos"))]
+use std::process::Stdio;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,8 @@ pub const PROCESS_START_MARGIN_MS: i64 = 2_000;
 pub const LOCK_AUTHOR_REPLACED_MARGIN_MS: i64 = 10_000;
 
 pub const CONSOLE_LIFECYCLE_WIRE: u64 = 1;
+pub const CONSOLE_STOP_REQUEST_PATH: &str = "/api/v1/lifecycle/stop";
+pub const CONSOLE_STOP_REQUEST_REVISION: u64 = 1;
 pub const CONSOLE_EXIT_RECORD_VERSION: u64 = 1;
 pub const CONSOLE_SERVE_EXIT_LOCK_HELD: i32 = 73;
 
@@ -228,10 +232,30 @@ impl StopLadderResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessSignal {
+    Term,
+    Kill,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopRequestKind {
     Signal,
     Delivered,
     None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopRequestAttempt {
+    Accepted,
+    Rejected { status: Option<u16> },
+    Uncertain { error: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopAttemptDecision {
+    Accepted,
+    Rejected { observed: Option<ConsoleObservedState> },
+    Uncertain { observed: ConsoleObservedState },
 }
 
 impl StopRequestKind {
@@ -273,7 +297,12 @@ fn read_os_boot_session() -> Option<String> {
         }
         normalize_boot_session(&format!("darwin:{trimmed}"))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let id = super::lifecycle_windows::read_windows_boot_id()?;
+        normalize_boot_session(&format!("win32:{id}"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
     }
@@ -315,60 +344,102 @@ pub fn boot_sessions_differ(recorded: Option<&str>, current: Option<&str>) -> bo
 
 // ---------- Process helpers ----------
 
-/// Only ESRCH means the process is gone. Live, EPERM, or other errors count as alive.
+/// Only ESRCH (or nonexistent/exited process on Windows) means the process is gone.
+/// Live, EPERM/access-denied, or other errors count as alive.
 pub fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 || pid > i32::MAX as u32 {
-        return false;
+    #[cfg(unix)]
+    {
+        if pid == 0 || pid > i32::MAX as u32 {
+            return false;
+        }
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true;
+        }
+        io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if rc == 0 {
-        return true;
+    #[cfg(target_os = "windows")]
+    {
+        super::lifecycle_windows::is_pid_alive(pid)
     }
-    io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
-/// Sends a POSIX signal; ESRCH is treated as already gone, other errors are returned.
-pub fn signal_pid(pid: u32, signal: i32) -> io::Result<()> {
-    if pid == 0 || pid > i32::MAX as u32 {
-        return Ok(());
+/// Sends a POSIX signal on Unix, or terminates the process on Windows. Already-gone returns `Ok(())`.
+pub fn signal_pid(pid: u32, signal: ProcessSignal) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if pid == 0 || pid > i32::MAX as u32 {
+            return Ok(());
+        }
+        let sig = match signal {
+            ProcessSignal::Term => libc::SIGTERM,
+            ProcessSignal::Kill => libc::SIGKILL,
+        };
+        let rc = unsafe { libc::kill(pid as libc::pid_t, sig) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(());
+        }
+        Err(err)
     }
-    let rc = unsafe { libc::kill(pid as libc::pid_t, signal) };
-    if rc == 0 {
-        return Ok(());
+    #[cfg(target_os = "windows")]
+    {
+        let _ = signal;
+        super::lifecycle_windows::terminate_pid(pid)
     }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::ESRCH) {
-        return Ok(());
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = (pid, signal);
+        Ok(())
     }
-    Err(err)
 }
 
-/// Reads process start time via `ps -o lstart= -p <pid>` with `LC_ALL=C` and `TZ=UTC`.
+/// Reads process start time (epoch ms UTC, floored to whole seconds):
+/// `ps -o lstart= -p <pid>` on Unix, `GetProcessTimes` on Windows.
 pub async fn read_process_start_time(pid: u32) -> Option<i64> {
     if pid == 0 {
         return None;
     }
-    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
-    let fut = tokio::process::Command::new("ps")
-        .args(["-o", "lstart=", "-p", &pid.to_string()])
-        .env_clear()
-        .env("PATH", path_env)
-        .env("LC_ALL", "C")
-        .env("TZ", "UTC")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(Duration::from_millis(PROCESS_TABLE_TIMEOUT_MS), fut)
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    #[cfg(unix)]
+    {
+        let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+        let fut = tokio::process::Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            .env_clear()
+            .env("PATH", path_env)
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(Duration::from_millis(PROCESS_TABLE_TIMEOUT_MS), fut)
+            .await
+            .ok()?
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        parse_ps_lstart_utc(&text)
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    parse_ps_lstart_utc(&text)
+    #[cfg(target_os = "windows")]
+    {
+        super::lifecycle_windows::read_process_start_time(pid)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        None
+    }
 }
 
 /// Parses `ps -o lstart=` (C locale, TZ=UTC) into epoch milliseconds UTC.
@@ -573,7 +644,9 @@ pub fn observe_lock_file_with_boot(
             reason: "it is a symbolic link".into(),
         };
     }
+    #[cfg(unix)]
     let uid = unsafe { libc::getuid() };
+    #[cfg(unix)]
     if meta.uid() != uid {
         return LockFileObservation::Refused {
             reason: format!("it is owned by uid {}", meta.uid()),
@@ -592,6 +665,7 @@ pub fn observe_lock_file_with_boot(
             };
         }
     };
+    #[cfg(unix)]
     if dir_meta.uid() != uid {
         return LockFileObservation::Refused {
             reason: format!("its directory is owned by uid {}", dir_meta.uid()),
@@ -653,10 +727,15 @@ pub fn observe_lock_file_with_boot(
     let owner = owner_raw.as_ref().and_then(parse_owner_metadata);
     let lock_boot = obj.get("bootSession").and_then(Value::as_str).map(ToOwned::to_owned);
 
+    #[cfg(unix)]
+    let uid_opt = Some(uid);
+    #[cfg(not(unix))]
+    let uid_opt = None;
+
     let untrusted = describe_lock_trust_issue(
         &dir_meta,
         &meta,
-        uid,
+        uid_opt,
         &host,
         port_u64,
         &endpoint,
@@ -689,29 +768,40 @@ pub fn observe_lock_file_with_boot(
 fn describe_lock_trust_issue(
     dir_meta: &fs::Metadata,
     file_meta: &fs::Metadata,
-    uid: u32,
+    uid: Option<u32>,
     host: &str,
     port_u64: u64,
     endpoint: &str,
     token: &str,
     has_started_at: bool,
 ) -> Option<String> {
-    let dir_mode = dir_meta.permissions().mode() & 0o777;
-    if dir_mode != CONSOLE_LOCK_DIR_MODE {
-        return Some(format!(
-            "Console lock directory mode must be 0700, got {:o}",
-            dir_mode
-        ));
+    #[cfg(unix)]
+    {
+        let dir_mode = dir_meta.permissions().mode() & 0o777;
+        if dir_mode != CONSOLE_LOCK_DIR_MODE {
+            return Some(format!(
+                "Console lock directory mode must be 0700, got {:o}",
+                dir_mode
+            ));
+        }
+        let file_mode = file_meta.permissions().mode() & 0o777;
+        if file_mode != CONSOLE_LOCK_FILE_MODE {
+            return Some(format!(
+                "Console lock file mode must be 0600, got {:o}",
+                file_mode
+            ));
+        }
+        if let Some(expected_uid) = uid {
+            if dir_meta.uid() != expected_uid || file_meta.uid() != expected_uid {
+                return Some("Console lock owner does not match current user".into());
+            }
+        }
     }
-    let file_mode = file_meta.permissions().mode() & 0o777;
-    if file_mode != CONSOLE_LOCK_FILE_MODE {
-        return Some(format!(
-            "Console lock file mode must be 0600, got {:o}",
-            file_mode
-        ));
-    }
-    if dir_meta.uid() != uid || file_meta.uid() != uid {
-        return Some("Console lock owner does not match current user".into());
+    #[cfg(not(unix))]
+    {
+        // Per lock-file.ts: POSIX permission bits (0700/0600) and uid checks apply on POSIX only;
+        // Windows relies on per-user profile ACLs.
+        let _ = (dir_meta, file_meta, uid);
     }
     if host != LOOPBACK_HOST {
         return Some(format!("Console lock host must match {LOOPBACK_HOST}: {host}"));
@@ -1029,6 +1119,121 @@ where
         == ConsoleIdentity::Verified
 }
 
+// ---------- Token-authenticated stop request (Windows & WSL) ----------
+
+/// Pure contract rule (`runtime/fleet-protocol/lifecycle/index.ts decideConsoleStopRoute`).
+pub fn decide_console_stop_route(
+    is_windows: bool,
+    advertised: bool,
+    result: StopAttemptDecision,
+) -> StopRequestKind {
+    if !is_windows || !advertised {
+        return StopRequestKind::Signal;
+    }
+    match result {
+        StopAttemptDecision::Accepted => StopRequestKind::Delivered,
+        StopAttemptDecision::Rejected { observed } => match observed {
+            Some(ConsoleObservedState::Ready) => StopRequestKind::Signal,
+            _ => StopRequestKind::Delivered,
+        },
+        StopAttemptDecision::Uncertain { observed } => match observed {
+            ConsoleObservedState::Ready => StopRequestKind::Signal,
+            _ => StopRequestKind::Delivered,
+        },
+    }
+}
+
+/// Sends one token-authenticated stop request (`POST /api/v1/lifecycle/stop`, no `Origin` header).
+pub async fn request_console_stop(lock: &LockPayload, timeout_ms: u64) -> StopRequestAttempt {
+    if lock.token.is_empty() {
+        return StopRequestAttempt::Rejected { status: None };
+    }
+    let Ok(base) = url::Url::parse(&lock.endpoint) else {
+        return StopRequestAttempt::Rejected { status: None };
+    };
+    let Ok(url) = base.join(CONSOLE_STOP_REQUEST_PATH) else {
+        return StopRequestAttempt::Rejected { status: None };
+    };
+    let budget = Duration::from_millis(timeout_ms.max(1));
+    let req = health_http_client()
+        .post(url)
+        .header("Authorization", format!("Bearer {}", lock.token))
+        .timeout(budget)
+        .send();
+
+    match req.await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            if status == 202 {
+                match resp.json::<Value>().await {
+                    Ok(body) => {
+                        let accepted = body.get("accepted").and_then(Value::as_bool) == Some(true);
+                        let pid_ok = body.get("pid").and_then(Value::as_u64) == Some(lock.pid as u64);
+                        if accepted && pid_ok {
+                            StopRequestAttempt::Accepted
+                        } else {
+                            StopRequestAttempt::Rejected { status: Some(202) }
+                        }
+                    }
+                    Err(_) => StopRequestAttempt::Uncertain {
+                        error: "stop request answer unreadable".into(),
+                    },
+                }
+            } else {
+                StopRequestAttempt::Rejected { status: Some(status) }
+            }
+        }
+        Err(err) => StopRequestAttempt::Uncertain {
+            error: err.to_string(),
+        },
+    }
+}
+
+/// Chooses the stop route (`stop-request.ts deliverConsoleStop`).
+/// Off Windows, always returns `StopRequestKind::Signal` without any HTTP call.
+/// On Windows, delivers `POST /api/v1/lifecycle/stop` when advertised, re-observing on rejected/uncertain.
+pub async fn deliver_console_stop<O, OFut>(
+    lock: Option<&LockPayload>,
+    stop_request: Option<&Value>,
+    timeout_ms: u64,
+    observe: O,
+) -> StopRequestKind
+where
+    O: FnOnce() -> OFut,
+    OFut: std::future::Future<Output = ConsoleObservedState>,
+{
+    let is_windows = cfg!(target_os = "windows");
+    let Some(lock) = lock.filter(|l| !l.token.is_empty()) else {
+        return decide_console_stop_route(
+            is_windows,
+            false,
+            StopAttemptDecision::Rejected { observed: None },
+        );
+    };
+    if !is_windows {
+        return StopRequestKind::Signal;
+    }
+    let advertised = stop_request.and_then(Value::as_u64) == Some(CONSOLE_STOP_REQUEST_REVISION);
+    if !advertised {
+        return decide_console_stop_route(
+            true,
+            false,
+            StopAttemptDecision::Rejected { observed: None },
+        );
+    }
+    let attempt = request_console_stop(lock, timeout_ms).await;
+    let decision = match attempt {
+        StopRequestAttempt::Accepted => StopAttemptDecision::Accepted,
+        StopRequestAttempt::Rejected { .. } => StopAttemptDecision::Rejected {
+            observed: Some(observe().await),
+        },
+        StopRequestAttempt::Uncertain { .. } => StopAttemptDecision::Uncertain {
+            observed: observe().await,
+        },
+    };
+    decide_console_stop_route(true, true, decision)
+}
+
 // ---------- Stop ladder ----------
 
 pub async fn run_stop_ladder<A, R, P, Fut, S>(
@@ -1044,12 +1249,12 @@ where
     R: Fn() -> bool,
     P: FnOnce() -> Fut,
     Fut: std::future::Future<Output = bool>,
-    S: Fn(i32) -> io::Result<()>,
+    S: Fn(ProcessSignal) -> io::Result<()>,
 {
     let requested_at = Instant::now();
     let deadline = requested_at + Duration::from_millis(escalation_ms);
     if request == StopRequestKind::Signal {
-        let _ = signal(libc::SIGTERM);
+        let _ = signal(ProcessSignal::Term);
     }
     loop {
         if !is_alive() || is_released() {
@@ -1092,7 +1297,7 @@ where
     if is_released() {
         return StopLadderResult::ReleasedAlive;
     }
-    let _ = signal(libc::SIGKILL);
+    let _ = signal(ProcessSignal::Kill);
     let killed_at = Instant::now();
     loop {
         if !is_alive() {
@@ -1187,17 +1392,18 @@ pub fn write_forced_exit_record(lock_file: &Path, pid: u32, lock_started_at: i64
         at: now_epoch_ms(),
     };
     let payload = format!("{}\n", serde_json::to_string(&record).unwrap_or_default());
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(CONSOLE_LOCK_FILE_MODE)
-        .open(&staging)?;
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    opts.mode(CONSOLE_LOCK_FILE_MODE);
+    let mut file = opts.open(&staging)?;
     if let Err(err) = file.write_all(payload.as_bytes()) {
         drop(file);
         let _ = fs::remove_file(&staging);
         return Err(err);
     }
     drop(file);
+    #[cfg(unix)]
     let _ = fs::set_permissions(&staging, fs::Permissions::from_mode(CONSOLE_LOCK_FILE_MODE));
     if let Err(err) = fs::rename(&staging, &target) {
         let _ = fs::remove_file(&staging);
@@ -1212,8 +1418,29 @@ pub fn read_console_ending(
     lock_started_at: i64,
     lifecycle_wire: Option<u64>,
 ) -> String {
+    read_console_ending_with_options(
+        lock_file,
+        pid,
+        lock_started_at,
+        lifecycle_wire,
+        false,
+        cfg!(target_os = "windows"),
+    )
+}
+
+pub fn read_console_ending_with_options(
+    lock_file: &Path,
+    pid: u32,
+    lock_started_at: i64,
+    lifecycle_wire: Option<u64>,
+    terminated_by_reader: bool,
+    is_windows: bool,
+) -> String {
     if let Some(outcome) = read_exit_record(lock_file, pid, lock_started_at) {
         return outcome;
+    }
+    if is_windows && terminated_by_reader {
+        return "unrecorded".into();
     }
     if lifecycle_wire.is_some_and(|w| w >= 1) {
         "external".into()
@@ -1266,13 +1493,27 @@ pub fn describe_refused_console_lock(lock_file: &Path, reason: &str) -> String {
 }
 
 fn errno_name(err: &io::Error) -> String {
-    match err.raw_os_error() {
-        Some(libc::EACCES) => "EACCES".into(),
-        Some(libc::EPERM) => "EPERM".into(),
-        Some(libc::ENOENT) => "ENOENT".into(),
-        Some(libc::EISDIR) => "EISDIR".into(),
-        Some(code) => format!("errno({code})"),
-        None => "error".into(),
+    #[cfg(unix)]
+    {
+        match err.raw_os_error() {
+            Some(libc::EACCES) => "EACCES".into(),
+            Some(libc::EPERM) => "EPERM".into(),
+            Some(libc::ENOENT) => "ENOENT".into(),
+            Some(libc::EISDIR) => "EISDIR".into(),
+            Some(code) => format!("errno({code})"),
+            None => "error".into(),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match err.kind() {
+            ErrorKind::PermissionDenied => "EACCES".into(),
+            ErrorKind::NotFound => "ENOENT".into(),
+            _ => err
+                .raw_os_error()
+                .map(|c| format!("os_error({c})"))
+                .unwrap_or_else(|| "error".into()),
+        }
     }
 }
 
@@ -1299,10 +1540,60 @@ mod tests {
     fn boot_session_comparison_requires_same_platform() {
         assert!(boot_sessions_differ(Some("darwin:aaa"), Some("darwin:bbb")));
         assert!(!boot_sessions_differ(Some("darwin:aaa"), Some("darwin:aaa")));
+        assert!(boot_sessions_differ(Some("win32:12"), Some("win32:13")));
+        assert!(!boot_sessions_differ(Some("win32:12"), Some("win32:12")));
         assert!(!boot_sessions_differ(Some("linux:aaa"), Some("darwin:bbb")));
+        assert!(!boot_sessions_differ(Some("linux:aaa"), Some("win32:12")));
         assert!(!boot_sessions_differ(None, Some("darwin:bbb")));
     }
 
+    #[test]
+    fn windows_stop_route_and_ending_rules() {
+        assert_eq!(
+            decide_console_stop_route(false, true, StopAttemptDecision::Accepted),
+            StopRequestKind::Signal
+        );
+        assert_eq!(
+            decide_console_stop_route(true, false, StopAttemptDecision::Accepted),
+            StopRequestKind::Signal
+        );
+        assert_eq!(
+            decide_console_stop_route(true, true, StopAttemptDecision::Accepted),
+            StopRequestKind::Delivered
+        );
+        assert_eq!(
+            decide_console_stop_route(
+                true,
+                true,
+                StopAttemptDecision::Uncertain {
+                    observed: ConsoleObservedState::Stopping
+                }
+            ),
+            StopRequestKind::Delivered
+        );
+        assert_eq!(
+            decide_console_stop_route(
+                true,
+                true,
+                StopAttemptDecision::Rejected {
+                    observed: Some(ConsoleObservedState::Ready)
+                }
+            ),
+            StopRequestKind::Signal
+        );
+
+        let missing = std::env::temp_dir().join("fleet-nonexistent-lock-dir/console.lock");
+        assert_eq!(
+            read_console_ending_with_options(&missing, 999999, 1, Some(1), true, true),
+            "unrecorded"
+        );
+        assert_eq!(
+            read_console_ending_with_options(&missing, 999999, 1, Some(1), false, true),
+            "external"
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn lock_observer_refuses_symlinks_and_bad_modes() {
         let tmp = std::env::temp_dir().join(format!("fleet-lock-test-{}", uuid::Uuid::new_v4()));

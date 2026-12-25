@@ -8,11 +8,12 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
@@ -72,11 +73,25 @@ impl RuntimePaths {
     }
 
     pub fn node_binary(&self) -> PathBuf {
-        self.node.join("bin").join("node")
+        #[cfg(target_os = "windows")]
+        {
+            self.node.join("node.exe")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.node.join("bin").join("node")
+        }
     }
 
     pub fn npm_cli(&self) -> PathBuf {
-        self.node.join("lib/node_modules/npm/bin/npm-cli.js")
+        #[cfg(target_os = "windows")]
+        {
+            self.node.join("node_modules/npm/bin/npm-cli.js")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.node.join("lib/node_modules/npm/bin/npm-cli.js")
+        }
     }
 }
 
@@ -112,8 +127,10 @@ pub fn current_node_target_key() -> &'static str {
     { "darwin-arm64" }
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     { "darwin-x64" }
-    #[cfg(not(target_os = "macos"))]
-    { "darwin-arm64" }
+    #[cfg(target_os = "windows")]
+    { "win32-x64" }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    { "linux-x64" }
 }
 
 pub fn satisfies_node_engine(version: &str, engine: Option<&str>) -> bool {
@@ -628,6 +645,7 @@ pub async fn download_verified_console_tarball(
     directory: &Path,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(directory).map_err(|e| format!("console_release_download_failed: {e}"))?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
     let tarball_path = directory.join(&manifest.tarball.name);
     let partial_path = directory.join(format!("{}.partial", manifest.tarball.name));
@@ -640,10 +658,11 @@ pub async fn download_verified_console_tarball(
     .await
     .map_err(|e| format!("console_release_download_failed: {e}"))?;
 
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts
         .open(&partial_path)
         .map_err(|e| format!("console_release_download_failed: {e}"))?;
 
@@ -754,7 +773,8 @@ where
         let installer_env =
             build_console_installer_env(&npm_user, &npm_global, &npm_cache, node_bin_dir);
 
-        let output = tokio::process::Command::new(&node_bin)
+        let mut npm_cmd = tokio::process::Command::new(&node_bin);
+        npm_cmd
             .arg(&npm_cli)
             .args([
                 "install",
@@ -771,7 +791,13 @@ where
             .envs(&installer_env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            npm_cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = npm_cmd
             .output()
             .await
             .map_err(|e| format!("console_npm_spawn_failed: {e}"))?;
@@ -812,7 +838,9 @@ fn build_console_installer_env(
     npm_cache: &Path,
     node_bin_dir: &Path,
 ) -> HashMap<String, String> {
+    let is_windows = cfg!(target_os = "windows");
     let mut env_map = HashMap::new();
+    let mut path_key = if is_windows { "Path".to_string() } else { "PATH".to_string() };
     let mut existing_path: Option<String> = None;
     let mut no_system_ca = false;
     for (k, v) in std::env::vars() {
@@ -823,17 +851,20 @@ fn build_console_installer_env(
         if lower == "node_options" || lower.starts_with("npm_config_") {
             continue;
         }
-        if k == "PATH" {
+        let is_path_key = if is_windows { lower == "path" } else { k == "PATH" };
+        if is_path_key {
+            path_key = k;
             existing_path = Some(v);
             continue;
         }
         env_map.insert(k, v);
     }
+    let sep = if is_windows { ";" } else { ":" };
     let resolved_path = match existing_path {
-        Some(p) if !p.is_empty() => format!("{}:{p}", node_bin_dir.display()),
+        Some(p) if !p.is_empty() => format!("{}{sep}{p}", node_bin_dir.display()),
         _ => node_bin_dir.display().to_string(),
     };
-    env_map.insert("PATH".into(), resolved_path);
+    env_map.insert(path_key, resolved_path);
     env_map.insert("npm_config_registry".into(), "https://registry.npmjs.org/".into());
     env_map.insert("npm_config_userconfig".into(), npm_user.display().to_string());
     env_map.insert("npm_config_globalconfig".into(), npm_global.display().to_string());

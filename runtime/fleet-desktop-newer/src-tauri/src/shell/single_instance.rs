@@ -1,8 +1,13 @@
-//! Per-`user_data` single-instance lock (`flock`) and secondary-instance activation / `fleet://` forwarding.
+//! Per-`user_data` single-instance lock (`flock` + Unix socket on Unix; Named Mutex + Named Pipe on Windows)
+//! and secondary-instance activation / `fleet://` forwarding.
 //! Ports Electron's `requestSingleInstanceLock`, `second-instance`, `open-url`, and `console-links.ts`.
 
 use std::{
     collections::VecDeque,
+    sync::{Arc, OnceLock},
+};
+#[cfg(unix)]
+use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
     os::unix::{
@@ -11,12 +16,13 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use parking_lot::Mutex;
+#[cfg(unix)]
 use serde_json::{json, Value};
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
 
 use crate::core::{env::DesktopEnv, log::Logger};
@@ -29,8 +35,12 @@ type ActivateCallback = Arc<dyn Fn() + Send + Sync>;
 type LinkCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 struct InstanceBus {
+    #[cfg(unix)]
     lock_file: File,
+    #[cfg(unix)]
     socket_path: PathBuf,
+    #[cfg(target_os = "windows")]
+    _mutex_handle: super::single_instance_windows::MutexGuardHandle,
     on_activate: Mutex<Option<ActivateCallback>>,
     on_link: Mutex<Option<LinkCallback>>,
     pending_links: Mutex<VecDeque<String>>,
@@ -38,6 +48,30 @@ struct InstanceBus {
 }
 
 static BUS: OnceLock<Arc<InstanceBus>> = OnceLock::new();
+
+#[cfg(target_os = "windows")]
+pub(crate) fn register_windows_bus(
+    mutex_handle: super::single_instance_windows::MutexGuardHandle,
+    log: Logger,
+) {
+    let bus = Arc::new(InstanceBus {
+        _mutex_handle: mutex_handle,
+        on_activate: Mutex::new(None),
+        on_link: Mutex::new(None),
+        pending_links: Mutex::new(VecDeque::new()),
+        log,
+    });
+    let _ = BUS.set(bus);
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn on_peer_activate() {
+    if let Some(bus) = BUS.get() {
+        if let Some(cb) = bus.on_activate.lock().clone() {
+            cb();
+        }
+    }
+}
 
 /// Validates a `fleet://` access link (max 4096 bytes, no ASCII control characters or whitespace).
 pub fn is_fleet_protocol_link(value: &str) -> bool {
@@ -65,6 +99,7 @@ where
         .find(|arg| is_fleet_protocol_link(arg))
 }
 
+#[cfg(unix)]
 fn socket_path_for(user_data: &Path) -> PathBuf {
     let canonical = fs::canonicalize(user_data).unwrap_or_else(|_| user_data.to_path_buf());
     let mut hasher = Sha256::new();
@@ -77,6 +112,23 @@ fn socket_path_for(user_data: &Path) -> PathBuf {
 /// Acquires the single-instance lock for `env.user_data`.
 /// Returns `true` if this process is the primary instance, `false` if another instance was notified.
 pub fn acquire(env: &DesktopEnv, log: &Logger) -> bool {
+    #[cfg(unix)]
+    {
+        acquire_unix(env, log)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::single_instance_windows::acquire(env, log)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = (env, log);
+        true
+    }
+}
+
+#[cfg(unix)]
+fn acquire_unix(env: &DesktopEnv, log: &Logger) -> bool {
     let _ = fs::create_dir_all(&env.user_data);
     let _ = fs::set_permissions(&env.user_data, fs::Permissions::from_mode(0o700));
 
@@ -186,11 +238,13 @@ pub fn receive_access_link(link: &str) {
 
 /// Cleans up our listener socket on clean exit.
 pub fn cleanup_socket() {
+    #[cfg(unix)]
     if let Some(bus) = BUS.get() {
         remove_stale_owned_socket(&bus.socket_path);
     }
 }
 
+#[cfg(unix)]
 fn accept_loop(listener: UnixListener, bus: Arc<InstanceBus>) {
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else { continue };
@@ -214,6 +268,7 @@ fn accept_loop(listener: UnixListener, bus: Arc<InstanceBus>) {
     }
 }
 
+#[cfg(unix)]
 fn notify_existing_instance(sock_path: &Path, link: Option<&str>, log: &Logger) {
     let payload = json!({ "cmd": "activate", "link": link }).to_string();
     match UnixStream::connect(sock_path) {
@@ -233,6 +288,7 @@ fn notify_existing_instance(sock_path: &Path, link: Option<&str>, log: &Logger) 
     }
 }
 
+#[cfg(unix)]
 fn remove_stale_owned_socket(sock_path: &Path) {
     let Ok(meta) = fs::symlink_metadata(sock_path) else {
         return;
@@ -271,6 +327,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn socket_path_stays_under_macos_sun_path_limit() {
         let deep = PathBuf::from(format!("/tmp/{}", "a/".repeat(80)));

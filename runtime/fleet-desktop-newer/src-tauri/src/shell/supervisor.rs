@@ -29,7 +29,7 @@ use super::{
     lifecycle::{
         self, ConsoleManagedLifecycle, ConsoleManagementRelation, ConsoleObservedState,
         LifecycleWait, LockFileObservation, LockInstanceState, LockPayload, ProbeResult,
-        ProvenStartCapture, StopLadderResult, StopRequestKind, WaitReporter,
+        ProcessSignal, ProvenStartCapture, StopLadderResult, StopRequestKind, WaitReporter,
         CONSOLE_SERVE_EXIT_LOCK_HELD, CONSOLE_START_POLL_MS, CONSOLE_START_TIMEOUT_MS,
         EXTERNAL_ESCALATION_MS, INTERACTIVE_PROBE_TIMEOUT_MS, KILL_CONFIRM_MS,
         PRELOCK_CHILD_GRACE_MS, STOP_POLL_MS,
@@ -102,6 +102,8 @@ enum SlotDecision {
 struct OwnChild {
     pid: u32,
     child: Child,
+    #[cfg(target_os = "windows")]
+    _job: Option<super::lifecycle_windows::ChildJob>,
     stopping: bool,
     ready: bool,
     lock: Option<LockPayload>,
@@ -251,7 +253,12 @@ impl SidecarSupervisor {
                         .and_then(|p| p.health.as_ref())
                         .and_then(|h| h.lifecycle_wire)
                         .or_else(|| self.own_child_wire(pid));
-                    self.stop_requested(pid, Some(&lock), wire, None).await?;
+                    let stop_req = own
+                        .probe
+                        .as_ref()
+                        .and_then(|p| p.stop_request.clone())
+                        .or_else(|| self.own_child_stop_request(pid));
+                    self.stop_requested(pid, Some(&lock), wire, stop_req, None).await?;
                     return Ok(SlotDecision::Changed);
                 }
                 let mut observed = self.observe(&lock).await;
@@ -364,21 +371,29 @@ impl SidecarSupervisor {
             .parent()
             .and_then(Path::parent)
             .unwrap_or(&runtime.service_root);
-        let mut child = tokio::process::Command::new(&runtime.node_path)
-            .arg(&runtime.cli_path)
+        let mut cmd = tokio::process::Command::new(&runtime.node_path);
+        cmd.arg(&runtime.cli_path)
             .arg("serve")
             .current_dir(cwd)
             .env_clear()
             .envs(&env_snapshot)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|err| SidecarError::Other(format!("sidecar_spawn_failed: {err}")))?;
 
         let pid = child
             .id()
             .ok_or_else(|| SidecarError::Other("sidecar_spawn_failed: missing child pid".into()))?;
+        #[cfg(target_os = "windows")]
+        let job = super::lifecycle_windows::ChildJob::assign_pid(pid);
         let monitor = Arc::new(StartupMonitor {
             stderr_tail: Mutex::new(String::new()),
             failure: Mutex::new(None),
@@ -400,6 +415,8 @@ impl SidecarSupervisor {
             *slot = Some(OwnChild {
                 pid,
                 child,
+                #[cfg(target_os = "windows")]
+                _job: job,
                 stopping: false,
                 ready: false,
                 lock: None,
@@ -503,9 +520,14 @@ impl SidecarSupervisor {
         match own.child.try_wait() {
             Ok(None) => false,
             Ok(Some(status)) => {
-                use std::os::unix::process::ExitStatusExt;
                 let code = status.code();
-                let signal = status.signal();
+                #[cfg(unix)]
+                let signal = {
+                    use std::os::unix::process::ExitStatusExt;
+                    status.signal()
+                };
+                #[cfg(not(unix))]
+                let signal: Option<i32> = None;
                 let stopping = own.stopping;
                 let was_ready = own.ready || monitor.ready.load(Ordering::SeqCst);
                 let outcome = if stopping {
@@ -596,12 +618,24 @@ impl SidecarSupervisor {
                     r(LifecycleWait::StopLadder);
                 }
                 let wire = self.own_child_wire(pid);
-                let _ = self.stop_requested(pid, lock.as_ref(), wire, None).await?;
+                let stop_req = if cfg!(target_os = "windows") {
+                    if let Some(ref l) = lock {
+                        lifecycle::probe_health(l, INTERACTIVE_PROBE_TIMEOUT_MS)
+                            .await
+                            .stop_request
+                            .or_else(|| self.own_child_stop_request(pid))
+                    } else {
+                        self.own_child_stop_request(pid)
+                    }
+                } else {
+                    self.own_child_stop_request(pid)
+                };
+                let _ = self.stop_requested(pid, lock.as_ref(), wire, stop_req, None).await?;
             } else {
                 self.mark_own_child_stopping(pid, true);
-                let _ = self.signal_checked(pid, libc::SIGTERM);
+                let _ = self.signal_checked(pid, ProcessSignal::Term);
                 if !self.wait_until(|| !self.is_own_live_child(pid), PRELOCK_CHILD_GRACE_MS).await {
-                    let _ = self.signal_checked(pid, libc::SIGKILL);
+                    let _ = self.signal_checked(pid, ProcessSignal::Kill);
                     let _ = self.wait_until(|| !self.is_own_live_child(pid), KILL_CONFIRM_MS).await;
                 }
                 self.mark_own_child_stopping(pid, false);
@@ -811,7 +845,16 @@ impl SidecarSupervisor {
             Some(ProvenStartCapture::start(lock.pid, lifecycle::now_epoch_ms()))
         };
         let wire = if own { self.own_child_wire(lock.pid) } else { None };
-        let _ = self.stop_requested(lock.pid, Some(&lock), wire, capture).await?;
+        let stop_req = if cfg!(target_os = "windows") {
+            lifecycle::probe_health(&lock, INTERACTIVE_PROBE_TIMEOUT_MS)
+                .await
+                .stop_request
+        } else {
+            None
+        };
+        let _ = self
+            .stop_requested(lock.pid, Some(&lock), wire, stop_req, capture)
+            .await?;
         if !self
             .wait_until(|| !lifecycle::is_pid_alive(lock.pid), KILL_CONFIRM_MS)
             .await
@@ -845,7 +888,11 @@ impl SidecarSupervisor {
         }
         if self.is_own_live_child(pid) {
             let wire = self.own_child_wire(pid);
-            if let Err(err) = self.stop_requested(pid, Some(&lock), wire, None).await {
+            let stop_req = self.own_child_stop_request(pid);
+            if let Err(err) = self
+                .stop_requested(pid, Some(&lock), wire, stop_req, None)
+                .await
+            {
                 self.log.error(format!(
                     "console_lock_process_unhealthy: pid {pid} could not be stopped; continuing Quit: {err}"
                 ));
@@ -868,7 +915,11 @@ impl SidecarSupervisor {
             .as_ref()
             .and_then(|p| p.health.as_ref())
             .and_then(|h| h.lifecycle_wire);
-        if let Err(err) = self.stop_requested(pid, Some(&lock), wire, Some(capture)).await {
+        let stop_req = observed.probe.as_ref().and_then(|p| p.stop_request.clone());
+        if let Err(err) = self
+            .stop_requested(pid, Some(&lock), wire, stop_req, Some(capture))
+            .await
+        {
             self.log.error(format!(
                 "console_lock_process_unhealthy: pid {pid} could not be stopped; continuing Quit: {err}"
             ));
@@ -880,16 +931,29 @@ impl SidecarSupervisor {
         pid: u32,
         lock: Option<&LockPayload>,
         lifecycle_wire: Option<u64>,
+        stop_request: Option<Value>,
         proven_start: Option<ProvenStartCapture>,
     ) -> Result<StopLadderResult, SidecarError> {
         let is_own = self.is_own_live_child(pid);
         if is_own {
             self.mark_own_child_stopping(pid, true);
         }
+        let request = match lock {
+            Some(l) => {
+                lifecycle::deliver_console_stop(
+                    Some(l),
+                    stop_request.as_ref(),
+                    INTERACTIVE_PROBE_TIMEOUT_MS,
+                    || async { self.observe(l).await.state },
+                )
+                .await
+            }
+            None => StopRequestKind::Signal,
+        };
         let token = lock.map(|l| l.token.as_str());
         let lock_file = self.lock_file.clone();
         let ended = lifecycle::run_stop_ladder(
-            StopRequestKind::Signal,
+            request,
             || {
                 if is_own {
                     self.is_own_live_child(pid)
@@ -936,19 +1000,21 @@ impl SidecarSupervisor {
         } else if ended != StopLadderResult::Exited && ended != StopLadderResult::Forced {
             None
         } else if let Some(l) = lock {
-            Some(lifecycle::read_console_ending(
+            Some(lifecycle::read_console_ending_with_options(
                 &self.lock_file,
                 pid,
                 l.started_at,
                 lifecycle_wire,
+                request == StopRequestKind::Signal,
+                cfg!(target_os = "windows"),
             ))
         } else {
             Some("unrecorded".into())
         };
 
         let line = match outcome.as_deref() {
-            Some(o) => format!("console_stop: pid {pid} signal {} outcome={o}", ended.as_str()),
-            None => format!("console_stop: pid {pid} signal {}", ended.as_str()),
+            Some(o) => format!("console_stop: pid {pid} {} {} outcome={o}", request.as_str(), ended.as_str()),
+            None => format!("console_stop: pid {pid} {} {}", request.as_str(), ended.as_str()),
         };
         if outcome.as_deref() == Some("clean") {
             self.log.info(line);
@@ -1102,8 +1168,16 @@ impl SidecarSupervisor {
             .and_then(|c| c.lifecycle_wire)
     }
 
+    fn own_child_stop_request(&self, pid: u32) -> Option<Value> {
+        self.own_child
+            .lock()
+            .as_ref()
+            .filter(|c| c.pid == pid)
+            .and_then(|c| c.stop_request.clone())
+    }
+
     /// Signals `pid`, holding `own_child` mutex when it is our own child so reaping cannot race with `kill`.
-    fn signal_checked(&self, pid: u32, sig: i32) -> std::io::Result<()> {
+    fn signal_checked(&self, pid: u32, sig: ProcessSignal) -> std::io::Result<()> {
         let mut slot = self.own_child.lock();
         if let Some(ref mut own) = *slot {
             if own.pid == pid {
