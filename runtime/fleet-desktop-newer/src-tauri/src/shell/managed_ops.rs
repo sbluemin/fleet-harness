@@ -1253,12 +1253,19 @@ pub fn read_macos_permissions() -> (&'static str, &'static str) {
     }
 }
 
+/// `systemPreferences.isTrustedAccessibilityClient(true)`: macOS asks and lists the app; silent when already trusted.
 fn request_macos_accessibility_prompt() {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .spawn();
+        use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSString};
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            // CFDictionaryRef and NSDictionary are the same object.
+            fn AXIsProcessTrustedWithOptions(options: *const NSDictionary<NSString, NSNumber>) -> bool;
+        }
+        // The documented value of kAXTrustedCheckOptionPrompt.
+        let options = NSDictionary::from_slices(&[ns_string!("AXTrustedCheckOptionPrompt")], &[&*NSNumber::new_bool(true)]);
+        unsafe { AXIsProcessTrustedWithOptions(&*options) };
     }
 }
 
