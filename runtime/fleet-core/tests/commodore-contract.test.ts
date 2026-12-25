@@ -34,7 +34,7 @@ import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommod
 import { createCommodorePluginAuth } from "../features/commodore/host/plugin-auth.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
-import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { admiralSessionPlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
@@ -1763,16 +1763,30 @@ describe("commodore theater state", () => {
     expect(objectiveSessionPlugins(["a@m", "b@n"], ["a@m"])).toEqual(["b@n"]);
     const globalFile = path.join(root, "global.json");
     const before = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[] };
-    expect(plugins.setGlobalObjective("tool@team", false)).toMatchObject({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], changed: true });
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: false })).toEqual({ changed: true, admiralChanged: false });
     const after = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[]; objectiveExcluded: string[] };
     expect(after.plugins).toEqual(before.plugins);
     expect(after.objectiveExcluded).toEqual(["tool@team"]);
-    expect(plugins.setGlobalObjective("tool@team", false).changed).toBe(false);
-    expect(plugins.setGlobalObjective("tool@team", true).changed).toBe(true);
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: false }).changed).toBe(false);
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: true }).changed).toBe(true);
     expect(JSON.parse(fs.readFileSync(globalFile, "utf8"))).toEqual({ version: 1, plugins: ["tool@team"] });
     expect(plugins.listGlobalExcluded()).toEqual([]);
-    // 전역 목록 조회 라우트는 `{ plugins, objectiveExcluded }`만 반환한다.
-    expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [] });
+    // 전역 목록 조회 라우트는 설치 목록과 뺀 목록만 반환한다. 저장값이 없으면 제독도 모두 싣는다.
+    expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [], admiralExcluded: [] });
+
+    // 제독만 끄면 목표 쪽 설정은 그대로고, 제독이 바뀌었다고 따로 알린다. 제거하면 두 목록에서 함께 빠진다.
+    plugins.setGlobalReach("tool@team", { forObjectives: false });
+    const reached: boolean[] = [];
+    const admiralHooks = { plugins, globalPluginReachChanged: (admiral: boolean) => { reached.push(admiral); } };
+    const admiralOff = await h.route("commodore/plugins/global/set", { pluginId: "tool@team", installed: true, forAdmiral: false }, admiralHooks);
+    expect(admiralOff.value).toEqual({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], admiralExcluded: ["tool@team"] });
+    await h.route("commodore/plugins/global/set", { pluginId: "tool@team", installed: true, forObjectives: true }, admiralHooks);
+    expect(reached).toEqual([true, false]);
+    expect(admiralSessionPlugins(plugins.listGlobal(), plugins.listAdmiralExcluded())).toEqual([]);
+    expect(plugins.listGlobalExcluded()).toEqual([]);
+    plugins.setGlobal("tool@team", false);
+    plugins.setGlobal("tool@team", true);
+    expect(plugins.listAdmiralExcluded()).toEqual([]);
   });
   it("loads an MCP server the person added as a plugin, behind the trust gate and without returning its secrets", async () => {
     const h = harness();
@@ -1819,7 +1833,7 @@ describe("commodore theater state", () => {
     expect(plugins.resolve([remote])[0]!.env).toEqual({});
 
     // 끄면 모든 세션에서 빠지고, 다시 켜면 설정과 지휘관·구성원 제외가 그대로다.
-    plugins.setGlobalObjective(local, false);
+    plugins.setGlobalReach(local, { forObjectives: false });
     expect((await h.route("commodore/plugins/custom/enable", { pluginId: local, enabled: false }, hooks)).status).toBe(200);
     expect(plugins.listGlobal()).toEqual([remote]);
     expect(plugins.resolve([local])).toEqual([]);

@@ -15,7 +15,7 @@ import type { FolderGrantStore } from "../../workspace/host/theaters/theater-dom
 import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.js";
 export type { CommodoreDeletionHost } from "./deletion.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { objectiveSessionPlugins, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { admiralSessionPlugins, objectiveSessionPlugins, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
@@ -174,7 +174,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     } catch (error) { console.warn(`[objectives] taskforce sidebar membership cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
   const resolveGlobalPlugins = () => plugins.resolve(plugins.listGlobal());
+  /** 제독 세션에 실을 id — 설치 목록에서 `admiralExcluded` 를 걸러 싣는다. */
+  const admiralIds = (): readonly string[] =>
+    admiralSessionPlugins(plugins.listGlobal(), plugins.listAdmiralExcluded());
   let globalPluginRevision = 0;
+  /** 제독의 켜짐·꺼짐만 바뀐 횟수 — 제독의 다음 턴만 새 세션으로 열고 사령관 세션은 그대로 둔다. */
+  let admiralReachRevision = 0;
   const resolveGlobalPlugin = (pluginId: string) => {
     if (!plugins.listGlobal().includes(pluginId)) return null;
     return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
@@ -230,7 +235,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   /**
    * 전역 플러그인 알림. 목록이 바뀌면 모든 사령관의 다음 턴을 새 세션으로 연다. 토글만 바뀌면 세션은 그대로 두고
-   * 사건만 낸다(하단 알약이 목록을 다시 읽는다). 목표 세션은 어느 쪽이든 다음 실행부터 받는다.
+   * 사건만 낸다(하단 알약이 목록을 다시 읽는다). 목표 세션은 어느 쪽이든 다음 실행부터, 제독은 다음 턴부터 받는다.
    */
   const announceGlobalPlugins = (next: readonly string[], rotate: boolean) => {
     if (rotate) globalPluginRevision++;
@@ -241,7 +246,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     }
   };
   const globalPluginsChanged = (next: readonly string[]) => { pluginAuth.invalidate(); announceGlobalPlugins(next, true); };
-  const globalPluginReachChanged = () => announceGlobalPlugins(plugins.listGlobal(), false);
+  const globalPluginReachChanged = (admiral: boolean) => {
+    if (admiral) admiralReachRevision++;
+    announceGlobalPlugins(plugins.listGlobal(), false);
+  };
   const pluginAuth = createFleetPluginAuth({
     installed: () => plugins.listGlobal(),
     oauth: createMcpOAuth(createMcpVault(deps.paths.consoleDataDir)),
@@ -480,10 +488,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
      * `features/admiral`은 `features/commodore/host`를 직접 import하지 않고 조립부(`server.ts`)가 이 포트를 주입한다.
      */
     admiralBridge: {
-      resolveGlobalPlugin,
+      // 제독에게 꺼 둔 플러그인은 세션에도 없으므로 참조로도 받지 않는다.
+      resolveGlobalPlugin: (pluginId: string) => admiralIds().includes(pluginId) ? resolveGlobalPlugin(pluginId) : null,
       globalPlugins: {
-        revision: () => globalPluginRevision,
-        workspace: () => residentPluginWorkspace(resolveGlobalPlugins()),
+        revision: () => globalPluginRevision + admiralReachRevision,
+        workspace: () => residentPluginWorkspace(plugins.resolve(admiralIds())),
       },
       listCommodores: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => {
         const state = store.read(id);

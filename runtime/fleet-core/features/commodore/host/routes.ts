@@ -79,7 +79,7 @@ export interface CommodoreRouteHooks {
   /** 전역 설치 목록이 바뀌었다 — 모든 사령관의 다음 턴이 새 세션으로 이어지고 `global-plugins` 사건이 난다. */
   readonly globalPluginsChanged?: (plugins: readonly string[]) => void;
   /** 전역 토글만 바뀌었다 — 사령관 세션은 그대로 두고 `global-plugins` 사건만 낸다. 목표 세션은 다음 실행부터 받는다. */
-  readonly globalPluginReachChanged?: () => void;
+  readonly globalPluginReachChanged?: (admiral: boolean) => void;
   readonly deletion?: ReturnType<typeof import("./deletion.js").createCommodoreDeletion>;
   readonly assertWritable?: (commodoreId: string) => void;
   readonly create?: (alias: string) => string;
@@ -197,6 +197,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
   const globalView = (): GlobalPluginsView => ({
     plugins: plugins().listGlobal(),
     objectiveExcluded: plugins().listGlobalExcluded(),
+    admiralExcluded: plugins().listAdmiralExcluded(),
   });
   /** 플러그인 MCP 인증·키 범위 — 전역 설치 목록 단일 스코프다. */
   const authScope = (): { readonly key: string; readonly ids: readonly string[] } =>
@@ -341,13 +342,17 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/marketplaces/remove", method: "POST", summary: "Remove a custom marketplace; presets can only be turned off.", handler: json(marketplaceNameRefSchema, ({ name }) => plugins().remove(name)) },
     { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's plugin home and report its components and the commands it would run.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
     { name: "commodore/plugins/detail", method: "POST", summary: "Read a plugin's component names, run commands and README from inside its folder without executing plugin code.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().detail(pluginId) })) },
-    { name: "commodore/plugins/global/list", method: "POST", summary: "Read the global plugin installs and objective exclusions.", handler: json(z.object({}).strict(), () => globalView(), false) },
-    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives }) => {
+    { name: "commodore/plugins/global/list", method: "POST", summary: "Read the global plugin installs and the ones left out of objective and Admiral sessions.", handler: json(z.object({}).strict(), () => globalView(), false) },
+    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective or Admiral sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives, forAdmiral }) => {
+      const reachAsked = forObjectives !== undefined || forAdmiral !== undefined;
+      const setReach = () => {
+        const reach = plugins().setGlobalReach(pluginId, { forObjectives, forAdmiral });
+        if (reach.changed) hooks.globalPluginReachChanged?.(reach.admiralChanged);
+      };
       const installedNow = plugins().listGlobal().includes(pluginId);
-      if (forObjectives !== undefined && installed === installedNow) {
+      if (reachAsked && installed === installedNow) {
         if (!installed) throw new CommodoreStoreError("plugin_not_found");
-        const reach = plugins().setGlobalObjective(pluginId, forObjectives);
-        if (reach.changed) hooks.globalPluginReachChanged?.();
+        setReach();
         return globalView();
       }
       if (installed) {
@@ -366,10 +371,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다. 플러그인은 세션마다 주입하므로 홈에 설치하지 않는다.
       if (next.changed) hooks.globalPluginsChanged?.(next.plugins);
       if (!installed && customUrl) await hooks.pluginAuth?.forget(customUrl);
-      if (forObjectives !== undefined && plugins().listGlobal().includes(pluginId)) {
-        const reach = plugins().setGlobalObjective(pluginId, forObjectives);
-        if (reach.changed) hooks.globalPluginReachChanged?.();
-      }
+      if (reachAsked && plugins().listGlobal().includes(pluginId)) setReach();
       return globalView();
     }, false) },
     { name: "commodore/plugins/update", method: "POST", summary: "Update one plugin with the Claude Code CLI; applies from its next session and reports the old and new versions with the refreshed catalog.", handler: json(pluginUpdateSchema, async ({ pluginId, trusted, version, runs }) => {

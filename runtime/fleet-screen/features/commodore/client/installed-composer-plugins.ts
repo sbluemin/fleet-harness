@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import {
+  admiralSessionPlugins,
   objectiveSessionPlugins,
   pluginIconPath,
   splitPluginId,
@@ -23,11 +24,12 @@ export interface InstalledComposerPlugin {
  *
  * - 사령관·태스크포스(`scope: "global"`): `globalPlugins.plugins`
  * - 지휘관(`scope: "objective"`): `objectiveSessionPlugins(plugins, objectiveExcluded)`
+ * - 제독(`scope: "admiral"`): `admiralSessionPlugins(plugins, admiralExcluded)`
  * - 미설치/가짜 플러그인은 절대 포함하지 않는다.
  * - 카탈로그에 `icon: true` 가 있으면 `pluginIconPath(id)` 16px 아이콘을 싣고, 없으면 SVG 폴백을 쓴다.
  */
 export function useInstalledComposerPlugins(
-  scope: "global" | "objective",
+  scope: "global" | "objective" | "admiral",
   active: boolean,
 ): readonly InstalledComposerPlugin[] {
   const global = useGlobalPlugins();
@@ -36,9 +38,9 @@ export function useInstalledComposerPlugins(
   const installedIds = useMemo((): readonly string[] => {
     const view = global.view;
     if (!view || view.plugins.length === 0) return [];
-    return scope === "objective"
-      ? objectiveSessionPlugins(view.plugins, view.objectiveExcluded)
-      : view.plugins;
+    if (scope === "objective") return objectiveSessionPlugins(view.plugins, view.objectiveExcluded);
+    if (scope === "admiral") return admiralSessionPlugins(view.plugins, view.admiralExcluded);
+    return view.plugins;
   }, [global.view, scope]);
 
   // `@` 덱이 열리고 설치된 플러그인이 있을 때만 카탈로그(표시명·설명·아이콘 여부)를 지연 로드한다.
