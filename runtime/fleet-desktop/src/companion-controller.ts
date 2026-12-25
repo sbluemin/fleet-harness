@@ -4,6 +4,7 @@ import {
   ADMIRAL_TALK_AWAY,
   admiralTalkReturnsFocus,
   stepAdmiralTalk,
+  stepAdmiralTalkElsewhere,
   type AdmiralTalk,
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
@@ -1526,7 +1527,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const before = talk;
     const wasOpen = hasOpenChat();
     const movesServer = chatConnectionId !== null && connectionId !== chatConnectionId;
-    const next = stepAdmiralTalk(movesServer ? stepAdmiralTalk(before, { type: "server" }) : before, event);
+    const next = (movesServer ? stepAdmiralTalkElsewhere : stepAdmiralTalk)(before, event);
     if (next === before && !movesServer) {
       // 입안하던 창을 다시 불렀다. 다른 앱 뒤에 있으면 앞으로 가져온다.
       if (before.planning && (event.type === "press" || event.type === "summon" || event.type === "chat")) bringPlanningToFront();

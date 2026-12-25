@@ -41,7 +41,8 @@ afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 
 /** 콘솔의 진짜 연결부를, 제독과 대화 화면과 사람이 하는 대로 부른다. */
 async function consoleHost() {
-  const slots = createFakeScreenSlots({ connections: [createFakeServerConnection({ id: "home", kind: "home", label: "Console", status: "open", access: "full" })] });
+  const home = createFakeServerConnection({ id: "home", kind: "home", label: "Console", status: "open", access: "full" });
+  const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
   const storage = createScreenStorage({ backend: slots.shell.storage });
   cleanups.push(bindScreenRuntimeHost({ slots, storage }));
   const servers = createServerStoreRegistry({ connections: slots.connections, screenStorage: storage });

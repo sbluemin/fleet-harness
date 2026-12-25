@@ -186,6 +186,13 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
   }
 }
 
+/** 보고 있던 것과 다른 서버의 제독에게서 일어난 일. 열려 있던 자리는 접지 않고 그 서버로 옮겨 간다. */
+export function stepAdmiralTalkElsewhere(talk: AdmiralTalk, event: AdmiralTalkEvent): AdmiralTalk {
+  const moved = stepAdmiralTalk(talk, { type: "server" });
+  const reopens = event.type === "press" || event.type === "summon" || event.type === "toggle-chat";
+  return moved.form !== "away" && reopens ? open(moved, moved.form, { openComposer: true }) : stepAdmiralTalk(moved, event);
+}
+
 /** 접히면서 쓰던 곳으로 초점을 돌려줄 것인가. 바깥을 눌렀거나 콘솔을 열었으면 사람이 이미 다른 곳을 골랐다. */
 export function admiralTalkReturnsFocus(event: AdmiralTalkEvent): boolean {
   return event.type !== "outside" && event.type !== "console";

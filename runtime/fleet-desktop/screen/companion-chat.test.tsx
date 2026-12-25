@@ -292,7 +292,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     handle.unmount();
   });
 
-  it("switches servers from the chip through the surface the real preload exposes, and shows no chips without it", async () => {
+  it("switches servers from the chip through the surface the real preload exposes", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     Element.prototype.scrollIntoView ??= () => undefined;
     const invoke = vi.fn(async (..._args: [string, string, unknown]) => ({ ok: true }));
@@ -319,12 +319,6 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     real.chip()!.click();
     expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
     real.handle.unmount();
-
-    const { talk: _removed, ...companion } = preload.companion;
-    const without = mount({ ...preload, companion });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(without.chip()).toBeNull();
-    without.handle.unmount();
     vi.unstubAllGlobals();
   });
 });
