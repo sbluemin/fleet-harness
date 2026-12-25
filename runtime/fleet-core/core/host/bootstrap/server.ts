@@ -1323,6 +1323,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const chromeMcp = createChromeMcpHost({
     ...browserDeps, chrome,
     commodoreLabel: (commodoreId) => commodore?.label(commodoreId),
+    consoleId: () => serverId ??= ensureConsoleServerId(durablePaths.dir),
   });
   // 관리 Desktop은 기동 때 정해진다. 연결이 끊겨도 같은 세션에서 다시 쓸 수 있게 등록은 유지한다.
   const browserHosts = desktop?.owner.kind === "desktop" ? { browserMcp, chromeMcp } : undefined;
