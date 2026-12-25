@@ -29,6 +29,8 @@ import {
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
   type BridgeBrowserOpenHandoffEvent,
+  type BridgeCapturePreviewEndedEvent,
+  type BridgeCapturePreviewFrameEvent,
   type BridgeClipboardWriteInput,
   type BridgeComputerStreamTargetMeta,
   type BridgeConnectionRecord,
@@ -38,6 +40,7 @@ import {
   type BridgeInsets,
   type BridgeJoinOutcome,
   type BridgeManagedCheckToolsResult,
+  type BridgeManagedClearCaptureInput,
   type BridgeManagedConsoleDetails,
   type BridgeManagedDetailsChangedEvent,
   type BridgeManagedFailure,
@@ -204,10 +207,10 @@ export interface DesktopBridgeClient {
     managedRun(input: { readonly target: string; readonly action: "start" | "restart" | "stop" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRequestPermission(input: { readonly target: string; readonly kind: "screen-recording" | "accessibility" }): Promise<{ readonly ok: boolean }>;
     managedPrepareCapture(input: { readonly target: string; readonly windowId: string }): Promise<
-      | { readonly ok: true; readonly expiresInMs: number }
+      | { readonly ok: true; readonly expiresInMs: number; readonly captureId?: string }
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
-    managedClearCapture(): Promise<{ readonly ok: true }>;
+    managedClearCapture(input?: BridgeManagedClearCaptureInput): Promise<{ readonly ok: true }>;
     chooseStartupConsole(): Promise<{ readonly target: string | null }>;
     managedWslList(): Promise<
       | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
@@ -261,6 +264,8 @@ export interface DesktopBridgeClient {
     managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
     managedDetailsChanged(listener: (payload: BridgeManagedDetailsChangedEvent) => void): BridgeUnsubscribe;
     openBrowserHandoff(listener: (payload: BridgeBrowserOpenHandoffEvent) => void): BridgeUnsubscribe;
+    capturePreviewFrame(listener: (payload: BridgeCapturePreviewFrameEvent) => void): BridgeUnsubscribe;
+    capturePreviewEnded(listener: (payload: BridgeCapturePreviewEndedEvent) => void): BridgeUnsubscribe;
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
@@ -431,6 +436,8 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "managedTargetsChanged", preloadMethod: "shellManagedTargetsChanged" },
   { clientMethod: "managedDetailsChanged", preloadMethod: "shellManagedDetailsChanged" },
   { clientMethod: "openBrowserHandoff", preloadMethod: "shellOpenBrowserHandoff" },
+  { clientMethod: "capturePreviewFrame", preloadMethod: "shellCapturePreviewFrame" },
+  { clientMethod: "capturePreviewEnded", preloadMethod: "shellCapturePreviewEnded" },
   { clientMethod: "connectionsChanged", preloadMethod: "connectionsChanged" },
   { clientMethod: "connectionsExternalAdd", preloadMethod: "connectionsExternalAdd" },
   { clientMethod: "connectionsWake", preloadMethod: "connectionsWake" },
@@ -927,6 +934,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
   const managedDetailsChanged = createTopicEmitter<BridgeManagedDetailsChangedEvent>();
   const openBrowserHandoff = createTopicEmitter<BridgeBrowserOpenHandoffEvent>();
+  const capturePreviewFrame = createTopicEmitter<BridgeCapturePreviewFrameEvent>();
+  const capturePreviewEnded = createTopicEmitter<BridgeCapturePreviewEndedEvent>();
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
@@ -1298,8 +1307,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         capturePrepared = { target: input.target, windowId: input.windowId };
         return { ok: true, expiresInMs: 5_000 };
       },
-      async managedClearCapture() {
-        record("shell.managedClearCapture", {});
+      async managedClearCapture(input?: BridgeManagedClearCaptureInput) {
+        record("shell.managedClearCapture", input ?? {});
         capturePrepared = null;
         return { ok: true };
       },
@@ -1624,6 +1633,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       managedTargetsChanged: managedTargetsChanged.subscribe,
       managedDetailsChanged: managedDetailsChanged.subscribe,
       openBrowserHandoff: openBrowserHandoff.subscribe,
+      capturePreviewFrame: capturePreviewFrame.subscribe,
+      capturePreviewEnded: capturePreviewEnded.subscribe,
       storagePrefixRemoved: storagePrefixRemoved.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
       companionStateChanged: companionStateChanged.subscribe,

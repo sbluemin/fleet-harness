@@ -3,6 +3,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod fonts;
 pub mod frames;
+mod preview;
 
 use std::sync::Arc;
 
@@ -31,9 +32,10 @@ fn validate_empty_object(args: &Value) -> std::result::Result<(), BridgeError> {
     }
 }
 
-pub fn build(ctx: &Ctx, _deps: Deps) -> Result<()> {
+pub fn build(ctx: &Ctx, deps: Deps) -> Result<()> {
     let font_scale = Arc::new(Mutex::new(1.0_f64));
     let scale_for_bootstrap = font_scale.clone();
+    let previews = preview::PreviewManager::new(ctx.clone(), deps.connections, deps.managed);
 
     ctx.bridge.section(Role::Main, "fonts", move |_| {
         let scale = *scale_for_bootstrap.lock();
@@ -78,6 +80,29 @@ pub fn build(ctx: &Ctx, _deps: Deps) -> Result<()> {
         Err(BridgeError::InvalidArgs)
     });
 
+    {
+        let previews = previews.clone();
+        ctx.bridge.on("shell.managedPrepareCapture", move |args, caller| {
+            let previews = previews.clone();
+            async move {
+                let (target, window_id) = preview::validate_prepare_args(&args)?;
+                Ok(previews.prepare(caller.label, target, window_id).await)
+            }
+        });
+    }
+
+    {
+        let previews = previews.clone();
+        ctx.bridge.on("shell.managedClearCapture", move |args, caller| {
+            let previews = previews.clone();
+            async move {
+                let capture_id = preview::validate_clear_args(&args)?;
+                previews.clear(&caller.label, capture_id.as_deref());
+                Ok(json!({ "ok": true }))
+            }
+        });
+    }
+
     let mut facts = ctx.hub.follow();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -88,9 +113,13 @@ pub fn build(ctx: &Ctx, _deps: Deps) -> Result<()> {
                     }
                 }
                 Ok(Fact::DocumentGone(label)) => {
+                    previews.clear(&label, None);
                     frames::clear_label(&label);
                 }
-                Ok(Fact::Quitting) | Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Ok(Fact::Quitting) | Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    previews.clear_all();
+                    break;
+                }
                 _ => {}
             }
         }

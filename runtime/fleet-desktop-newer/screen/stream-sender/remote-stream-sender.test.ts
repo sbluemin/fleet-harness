@@ -683,4 +683,80 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
       { connectionId: "ephemeral-1", targets: [] },
     ]);
   });
+
+  it("supports WKWebView W4 without MediaStreamTrackProcessor by fetching /__frame/<id> raw BGRA frames for computer-use", async () => {
+    const wc = installFakeWebCodecs();
+    // Simulate WKWebView main thread: VideoEncoder + VideoFrame exist, MediaStreamTrackProcessor is absent.
+    delete (globalThis as Record<string, unknown>).MediaStreamTrackProcessor;
+    const origVideoFrame = (globalThis as Record<string, unknown>).VideoFrame;
+    const rawVf = createFakeRawVideoFrameCtor();
+    (globalThis as Record<string, unknown>).VideoFrame = rawVf.Ctor;
+    cleanups.push(() => {
+      if (origVideoFrame === undefined) delete (globalThis as Record<string, unknown>).VideoFrame;
+      else (globalThis as Record<string, unknown>).VideoFrame = origVideoFrame;
+      wc.restore();
+    });
+
+    const fake = createFakeBridge();
+    const fetchedUrls: string[] = [];
+    const frameBytes = new Uint8Array(320 * 240 * 4);
+    frameBytes.fill(0x5a);
+
+    const sender = createDesktopStreamSender(fake.bridge, {
+      VideoFrame: rawVf.Ctor,
+      fetchFrame: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        return new Response(frameBytes, { status: 200 });
+      }) as typeof fetch,
+    });
+    cleanups.push(() => sender.dispose());
+
+    await vi.waitFor(() => {
+      expect(fake.capabilities).toHaveLength(1);
+    });
+    expect((fake.capabilities[0] as { codecs: string[] }).codecs).toEqual(["h264", "vp9"]);
+
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-computer-use-win-9",
+      connectionId: "home",
+      channel: "computer-use",
+      targetId: "win-9",
+      streamEpoch: 1,
+      codec: "h264",
+      quality: "balanced",
+    });
+
+    // Rejects non-/__frame/ URLs without fetching.
+    fake.emitFrame({
+      streamKey: "rs-1-computer-use-win-9",
+      streamEpoch: 1,
+      frameSeq: 1,
+      width: 320,
+      height: 240,
+      timestampUs: 1000,
+      pixelFormat: "BGRA",
+      frameUrl: "https://evil.example/frame",
+    });
+    expect(fetchedUrls).toHaveLength(0);
+
+    // Fetches same-origin /__frame/<id> into Uint8Array, encodes decoder-config + key, and acks frameSeq.
+    fake.emitFrame({
+      streamKey: "rs-1-computer-use-win-9",
+      streamEpoch: 1,
+      frameSeq: 2,
+      width: 320,
+      height: 240,
+      timestampUs: 2000,
+      pixelFormat: "BGRA",
+      frameUrl: "/__frame/frame-abc",
+    });
+
+    await vi.waitFor(() => {
+      expect(fetchedUrls).toEqual(["/__frame/frame-abc"]);
+      expect(fake.sentPackets.length).toBeGreaterThanOrEqual(2);
+      expect(fake.ackedFrames).toEqual([{ streamKey: "rs-1-computer-use-win-9", streamEpoch: 1, frameSeq: 2 }]);
+    });
+  });
 });

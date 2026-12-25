@@ -628,6 +628,16 @@
         "main"
       ]
     },
+    "shell.capturePreviewFrame": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.capturePreviewEnded": {
+      "audience": [
+        "main"
+      ]
+    },
     "connections.changed": {
       "audience": [
         "main"

@@ -8,6 +8,7 @@ import {
   type DesktopBridgeClient,
 } from "../bridge-client.js";
 import { createDesktopStreamSender } from "../stream-sender/index.js";
+import { createNativeCapturePreview, type NativeCapturePreviewHandle } from "./capture-preview.js";
 import type {
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
@@ -212,6 +213,7 @@ export function createShellSlot(
   const streamSenderHandle = bootstrap.managed.canCaptureWindow
     ? (options.createStreamSender ?? createDesktopStreamSender)(bridge)
     : null;
+  const activeNativePreviews = new Set<NativeCapturePreviewHandle>();
   const managed: ManagedConsoleControls = {
     states,
     targets: managedTargets,
@@ -235,7 +237,7 @@ export function createShellSlot(
     captureWindow: bootstrap.managed.canCaptureWindow
       ? (target, windowId) => runSerializedCapture(async () => {
         let prepared:
-          | { readonly ok: true; readonly expiresInMs: number }
+          | { readonly ok: true; readonly expiresInMs: number; readonly captureId?: string }
           | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
         try {
           prepared = await bridge.shell.managedPrepareCapture({ target, windowId });
@@ -244,6 +246,19 @@ export function createShellSlot(
         }
         if (!prepared.ok) {
           return { ok: false, reason: prepared.reason };
+        }
+        if (typeof prepared.captureId === "string" && prepared.captureId.length > 0) {
+          const preview = createNativeCapturePreview(bridge, prepared.captureId);
+          if (!preview) {
+            void bridge.shell.managedClearCapture({ captureId: prepared.captureId }).catch(() => {});
+            return { ok: false, reason: "unavailable" };
+          }
+          activeNativePreviews.add(preview);
+          const videoTrack = preview.stream.getVideoTracks()[0];
+          videoTrack?.addEventListener?.("ended", () => {
+            activeNativePreviews.delete(preview);
+          }, { once: true });
+          return { ok: true, stream: preview.stream };
         }
         if (!getDisplayMedia) {
           void bridge.shell.managedClearCapture().catch(() => {});
@@ -416,6 +431,10 @@ export function createShellSlot(
     slot,
     retireLegacyKeys,
     dispose() {
+      for (const preview of [...activeNativePreviews]) {
+        preview.dispose();
+      }
+      activeNativePreviews.clear();
       streamSenderHandle?.dispose();
       unsubStoragePrefix();
       unsubInsets();
