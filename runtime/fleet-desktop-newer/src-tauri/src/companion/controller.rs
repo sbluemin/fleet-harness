@@ -89,6 +89,7 @@ struct Inner {
     summon_fallback_cancel: Option<CancellationToken>,
 
     space_changed_at: Option<Instant>,
+    prefs_rev: u64,
     quitting: bool,
     disposed: bool,
 }
@@ -99,6 +100,7 @@ pub struct CompanionController {
     main_window_port: Arc<dyn ports::MainWindow>,
     state_port: Arc<dyn ports::ShellState>,
     inner: Mutex<Inner>,
+    prefs_write_rev: Mutex<u64>,
 }
 
 impl CompanionController {
@@ -173,9 +175,11 @@ impl CompanionController {
                 summon_fallback_cancel: None,
 
                 space_changed_at: None,
+                prefs_rev: 0,
                 quitting: false,
                 disposed: false,
             }),
+            prefs_write_rev: Mutex::new(0),
         });
 
         #[cfg(target_os = "windows")]
@@ -202,17 +206,30 @@ impl CompanionController {
         self.ctx.app.get_webview_window(CHAT_LABEL)
     }
 
-    fn save_prefs(&self, s: &Inner) {
-        let prefs = CompanionPrefs {
-            enabled: s.enabled,
-            chat_size: Some(s.preferred_size),
-            display_id: s.pinned_display_id,
-            position: s.position,
-            shortcut_enabled: s.shortcut_enabled,
-            shortcut_accelerator: s.shortcut_accelerator.clone(),
-            preferences: s.preferences,
-        };
+    fn snapshot_prefs(s: &mut Inner) -> (u64, CompanionPrefs) {
+        s.prefs_rev = s.prefs_rev.saturating_add(1);
+        (
+            s.prefs_rev,
+            CompanionPrefs {
+                enabled: s.enabled,
+                chat_size: Some(s.preferred_size),
+                display_id: s.pinned_display_id,
+                position: s.position,
+                shortcut_enabled: s.shortcut_enabled,
+                shortcut_accelerator: s.shortcut_accelerator.clone(),
+                preferences: s.preferences,
+            },
+        )
+    }
+
+    fn persist_prefs(&self, snapshot: (u64, CompanionPrefs)) {
+        let (rev, prefs) = snapshot;
+        let mut written = self.prefs_write_rev.lock();
+        if rev <= *written {
+            return;
+        }
         let _ = self.state_port.save_section("companion", prefs.to_section());
+        *written = rev;
     }
 
     fn snapshot_from(s: &Inner, has_overlay_win: bool) -> Value {
@@ -486,6 +503,7 @@ impl CompanionController {
     }
 
     fn check_mac_fullscreen(self: &Arc<Self>) {
+        let has_overlay = self.overlay_window().is_some();
         let (should_check, work_area, gen) = {
             let mut s = self.inner.lock();
             s.fullscreen_gen += 1;
@@ -497,7 +515,7 @@ impl CompanionController {
                 && !s.quitting
                 && !s.disposed
                 && s.preferences.hide_on_full_screen
-                && self.overlay_window().is_some();
+                && has_overlay;
             (ok, s.work_area, gen)
         };
         if !should_check {
@@ -677,7 +695,8 @@ impl CompanionController {
             platform::configure_overlay_window(&win, bounds)?;
             platform::show_window_inactive(&win);
             Ok::<tauri::WebviewWindow, String>(win)
-        })?;
+        })
+        .and_then(|res| res)?;
 
         let this = self.clone();
         win.on_window_event(move |event| {
@@ -832,7 +851,9 @@ impl CompanionController {
             let win = builder.build().map_err(|e| e.to_string())?;
             platform::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive)?;
             Ok::<tauri::WebviewWindow, String>(win)
-        }) {
+        })
+        .and_then(|res| res)
+        {
             Ok(w) => w,
             Err(err) => {
                 self.ctx.log.error(format!("companion chat window build failed: {err}"));
@@ -873,13 +894,20 @@ impl CompanionController {
                 if should_save {
                     if let Some(cw) = this.chat_window() {
                         if let Some(b) = platform::get_window_bounds(&cw) {
-                            let mut s = this.inner.lock();
-                            if b.width >= CHAT_MIN_WIDTH
-                                && b.height >= CHAT_MIN_HEIGHT
-                                && s.preferred_size != (b.width, b.height)
-                            {
-                                s.preferred_size = (b.width, b.height);
-                                this.save_prefs(&s);
+                            let to_save = {
+                                let mut s = this.inner.lock();
+                                if b.width >= CHAT_MIN_WIDTH
+                                    && b.height >= CHAT_MIN_HEIGHT
+                                    && s.preferred_size != (b.width, b.height)
+                                {
+                                    s.preferred_size = (b.width, b.height);
+                                    Some(Self::snapshot_prefs(&mut s))
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(snap) = to_save {
+                                this.persist_prefs(snap);
                             }
                         }
                     }
@@ -1058,9 +1086,11 @@ impl CompanionController {
                 s.shortcut_status = CompanionShortcutStatus::Registered;
             }
             Err(_) => {
-                let mut s = self.inner.lock();
-                s.registered_shortcut = None;
-                s.shortcut_status = CompanionShortcutStatus::Conflict;
+                {
+                    let mut s = self.inner.lock();
+                    s.registered_shortcut = None;
+                    s.shortcut_status = CompanionShortcutStatus::Conflict;
+                }
                 self.ctx.log.info(format!("companion globalShortcut conflict accelerator={accel}"));
             }
         }
@@ -1069,19 +1099,21 @@ impl CompanionController {
     // ── Public actions ──────────────────────────────────────────────────────
 
     pub fn set_enabled(self: &Arc<Self>, next_enabled: bool) -> Value {
-        let (changed, was_session, main_visible) = {
+        let has_overlay = self.overlay_window().is_some();
+        let (changed, was_session, main_visible, to_save) = {
             let mut s = self.inner.lock();
             if s.enabled == next_enabled {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.enabled = next_enabled;
-            self.save_prefs(&s);
+            let snap = Self::snapshot_prefs(&mut s);
             let was_session = s.session_active;
             if !next_enabled {
                 s.session_active = false;
             }
-            (true, was_session, s.main_window_visible)
+            (true, was_session, s.main_window_visible, snap)
         };
+        self.persist_prefs(to_save);
         if changed {
             self.sync_global_shortcut();
             if !next_enabled {
@@ -1153,14 +1185,15 @@ impl CompanionController {
     }
 
     pub fn set_snoozed(self: &Arc<Self>, next_snoozed: bool) -> Value {
+        let has_overlay = self.overlay_window().is_some();
         let action = {
             let mut s = self.inner.lock();
             if !s.enabled || s.quitting || s.disposed {
                 s.snoozed = false;
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             if s.snoozed == next_snoozed {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.snoozed = next_snoozed;
             if next_snoozed {
@@ -1220,6 +1253,12 @@ impl CompanionController {
         } else {
             None
         };
+        let existing_chat = self.chat_window();
+        let current_chat_bounds = if input.anchor.is_none() {
+            existing_chat.as_ref().and_then(platform::get_window_bounds)
+        } else {
+            None
+        };
         let keep_bounds = {
             let mut s = self.inner.lock();
             if !s.session_active || s.quitting || s.disposed {
@@ -1227,13 +1266,14 @@ impl CompanionController {
             }
             let target_conn = resolve_allowed_connection(&s, input.connection_id.as_deref());
             if input.connection_id.is_some() && target_conn.is_none() {
+                drop(s);
                 self.ctx.log.info("companion openChat rejected disallowed connectionId");
                 return;
             }
             if let Some(c) = s.summon_fallback_cancel.take() {
                 c.cancel();
             }
-            let had_open = s.chat_open && self.chat_window().is_some();
+            let had_open = s.chat_open && existing_chat.is_some();
             if s.chat_planning
                 && had_open
                 && matches!(input.open_mode.as_deref(), None | Some("plan"))
@@ -1261,7 +1301,7 @@ impl CompanionController {
             let kb = if had_open && input.anchor.is_none() {
                 s.conversation_bounds
                     .map(|b| fit_companion_bounds(s.work_area, b))
-                    .or_else(|| self.chat_window().and_then(|cw| platform::get_window_bounds(&cw)))
+                    .or(current_chat_bounds)
             } else {
                 None
             };
@@ -1366,6 +1406,7 @@ impl CompanionController {
                 s.chat_connection_id.clone().or_else(|| s.home_connection_id.clone())
             };
             if input.connection_id.is_some() && target_conn.is_none() {
+                drop(s);
                 self.ctx.log.info("companion openMainWindow rejected disallowed connectionId");
                 return;
             }
@@ -1392,28 +1433,32 @@ impl CompanionController {
     }
 
     pub fn save_position(&self, pos: CompanionSavedPosition) {
-        let mut s = self.inner.lock();
-        s.position = Some(pos);
-        self.save_prefs(&s);
+        let to_save = {
+            let mut s = self.inner.lock();
+            s.position = Some(pos);
+            Self::snapshot_prefs(&mut s)
+        };
+        self.persist_prefs(to_save);
     }
 
     pub fn reset_position(&self) {
-        let should_emit = {
+        let (should_emit, to_save) = {
             let mut s = self.inner.lock();
             if s.quitting || s.disposed {
                 return;
             }
             s.position = None;
-            self.save_prefs(&s);
-            s.enabled && s.session_active
+            let snap = Self::snapshot_prefs(&mut s);
+            (s.enabled && s.session_active, snap)
         };
+        self.persist_prefs(to_save);
         if should_emit {
             self.ctx.bridge.emit("companion.positionReset", json!({}), To::Audience);
         }
     }
 
     pub fn set_shortcut(self: &Arc<Self>, input: CompanionSetShortcutInput) -> Value {
-        let changed = {
+        let to_save = {
             let mut s = self.inner.lock();
             let mut c = false;
             if let Some(en) = input.enabled {
@@ -1429,11 +1474,13 @@ impl CompanionController {
                 }
             }
             if c {
-                self.save_prefs(&s);
+                Some(Self::snapshot_prefs(&mut s))
+            } else {
+                None
             }
-            c
         };
-        if changed {
+        if let Some(snap) = to_save {
+            self.persist_prefs(snap);
             self.sync_global_shortcut();
             self.emit_state_changed();
         }
@@ -1446,12 +1493,13 @@ impl CompanionController {
         } else {
             None
         };
+        let has_chat = self.chat_window().is_some();
         let step = {
             let mut s = self.inner.lock();
             if !s.enabled || s.quitting || s.disposed {
                 return;
             }
-            if open_mode.is_none() && s.chat_open && self.chat_window().is_some() {
+            if open_mode.is_none() && s.chat_open && has_chat {
                 if s.chat_behind { 1 } else { 2 }
             } else if open_mode == Some("plan") && s.chat_planning && s.chat_open {
                 1
@@ -1507,7 +1555,8 @@ impl CompanionController {
 
         // Fallback if overlay doesn't respond within 600ms.
         let cancel = CancellationToken::new();
-        if let Some(old) = self.inner.lock().summon_fallback_cancel.replace(cancel.clone()) {
+        let old = self.inner.lock().summon_fallback_cancel.replace(cancel.clone());
+        if let Some(old) = old {
             old.cancel();
         }
         let this = self.clone();
@@ -1537,7 +1586,8 @@ impl CompanionController {
     }
 
     pub fn set_preferences(self: &Arc<Self>, patch: CompanionBehaviorPreferencesPatch) -> Value {
-        let (changed, hide_fs_changed, eff_payload) = {
+        let has_overlay = self.overlay_window().is_some();
+        let (changed, hide_fs_changed, eff_payload, to_save) = {
             let mut s = self.inner.lock();
             let prev_bs = is_battery_still(&s);
             let prev_eff = effective_prefs(&s, prev_bs);
@@ -1561,13 +1611,15 @@ impl CompanionController {
             let hide_fs_changed = next.hide_on_full_screen != s.preferences.hide_on_full_screen;
             let override_changed = next_override != s.battery_still_override;
             if !prefs_changed && !override_changed {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.preferences = next;
             s.battery_still_override = next_override;
-            if prefs_changed {
-                self.save_prefs(&s);
-            }
+            let snap = if prefs_changed {
+                Some(Self::snapshot_prefs(&mut s))
+            } else {
+                None
+            };
             let next_bs = is_battery_still(&s);
             let next_eff = effective_prefs(&s, next_bs);
             let payload = if prefs_changed || prev_eff != next_eff || prev_bs != next_bs {
@@ -1575,8 +1627,11 @@ impl CompanionController {
             } else {
                 None
             };
-            (true, hide_fs_changed, payload)
+            (true, hide_fs_changed, payload, snap)
         };
+        if let Some(snap) = to_save {
+            self.persist_prefs(snap);
+        }
         if changed {
             if hide_fs_changed {
                 self.check_mac_fullscreen();
@@ -1594,13 +1649,14 @@ impl CompanionController {
         if !displays.iter().any(|d| d.id == display_id) {
             return;
         }
-        {
+        let to_save = {
             let mut s = self.inner.lock();
             s.displays_cache = displays;
             s.pinned_display_id = Some(display_id);
             s.active_display_id = Some(display_id);
-            self.save_prefs(&s);
-        }
+            Self::snapshot_prefs(&mut s)
+        };
+        self.persist_prefs(to_save);
         self.handle_display_metrics_changed();
     }
 
@@ -1802,9 +1858,10 @@ impl CompanionController {
     }
 
     pub fn invalidate_appearance(&self, kind: String) {
+        let has_overlay = self.overlay_window().is_some();
         let ok = {
             let s = self.inner.lock();
-            !s.disposed && !s.quitting && s.enabled && s.overlay_visible && self.overlay_window().is_some()
+            !s.disposed && !s.quitting && s.enabled && s.overlay_visible && has_overlay
         };
         if ok {
             self.ctx.bridge.emit("companion.appearanceInvalidated", json!({ "kind": kind }), To::Audience);

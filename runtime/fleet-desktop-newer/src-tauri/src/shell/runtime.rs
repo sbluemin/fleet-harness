@@ -1061,14 +1061,17 @@ pub fn parse_api_contract_info(value: &Value) -> Option<ApiContractInfo> {
     })
 }
 
+/// `API_CONTRACT_MAJOR` of `fleet-protocol/api/contract.ts`; a test holds the two together.
+const API_CONTRACT_MAJOR: i64 = 2;
+
 pub fn judge_api_contract(info: Option<&ApiContractInfo>, required_minor: i64) -> HomeContractCheck {
     let Some(info) = info else {
         return HomeContractCheck::UpdateServer;
     };
-    if info.major < 1 {
+    if info.major < API_CONTRACT_MAJOR {
         return HomeContractCheck::UpdateServer;
     }
-    if info.major > 1 {
+    if info.major > API_CONTRACT_MAJOR {
         return HomeContractCheck::UpdateScreen;
     }
     if info.minor < required_minor {
@@ -1287,7 +1290,7 @@ mod tests {
     fn api_contract_judgement_matches_home_contract() {
         assert_eq!(judge_api_contract(None, 1), HomeContractCheck::UpdateServer);
         let ok = ApiContractInfo {
-            major: 1,
+            major: API_CONTRACT_MAJOR,
             minor: 1,
             server_id: "srv-1".into(),
             server_version: "1.371.0".into(),
@@ -1296,8 +1299,13 @@ mod tests {
         assert_eq!(judge_api_contract(Some(&ok), 1), HomeContractCheck::Compatible);
         let old = ApiContractInfo { minor: 0, ..ok.clone() };
         assert_eq!(judge_api_contract(Some(&old), 1), HomeContractCheck::UpdateServer);
-        let future = ApiContractInfo { major: 2, ..ok };
+        let past = ApiContractInfo { major: API_CONTRACT_MAJOR - 1, ..ok.clone() };
+        assert_eq!(judge_api_contract(Some(&past), 1), HomeContractCheck::UpdateServer);
+        let future = ApiContractInfo { major: API_CONTRACT_MAJOR + 1, ..ok };
         assert_eq!(judge_api_contract(Some(&future), 1), HomeContractCheck::UpdateScreen);
+        // A stale major refuses every current Console: no managed updates, on any platform.
+        let protocol = include_str!("../../../../fleet-protocol/api/contract.ts");
+        assert!(protocol.contains(&format!("export const API_CONTRACT_MAJOR = {API_CONTRACT_MAJOR};")));
     }
 
     #[test]

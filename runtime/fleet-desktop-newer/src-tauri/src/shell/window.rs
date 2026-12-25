@@ -430,10 +430,9 @@ impl WindowController {
         let maximize = self.start_maximized.swap(false, Ordering::SeqCst);
         if self.ctx.env.start_inactive {
             show_window_inactive(&window);
-        } else if maximize {
-            let _ = window.maximize();
-            let _ = window.set_focus();
         } else {
+            // On a hidden window `maximize` only records the state on Windows (tao); `show` then opens it maximized.
+            if maximize { let _ = window.maximize(); }
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -682,6 +681,11 @@ impl WindowController {
         if maximized || fullscreen || minimized {
             return;
         }
+        // Maximizing reports the move before tao updates its own flag: ask the window itself.
+        #[cfg(target_os = "windows")]
+        if super::window_windows::is_zoomed_or_iconic(window) {
+            return;
+        }
         if let Some(rect) = read_window_bounds_dip(window) {
             *self.normal_bounds.lock() = Some(rect);
         }
@@ -707,7 +711,8 @@ impl WindowController {
         if !maximized && !fullscreen {
             self.capture_normal_bounds(window);
         }
-        if let Some(rect) = *self.normal_bounds.lock() {
+        let rect = *self.normal_bounds.lock();
+        if let Some(rect) = rect {
             self.state.save_window_state(SavedWindowState {
                 x: rect.x,
                 y: rect.y,

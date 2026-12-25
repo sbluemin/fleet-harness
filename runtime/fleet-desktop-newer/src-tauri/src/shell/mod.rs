@@ -1045,6 +1045,12 @@ pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
     }
 }
 
+/// Quits as the tray's Quit does. False before the shell is up.
+#[cfg(target_os = "windows")]
+pub fn request_quit() -> bool {
+    ACTIVE_BASE.get().is_some_and(|base| { begin_graceful_quit(base.clone(), base.ctx.app.clone()); true })
+}
+
 /// Runs the graceful Quit flow (farewell veil, Console stop, subsystem shutdown) then exits.
 pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
     if base.quit_started.swap(true, Ordering::SeqCst) {

@@ -67,7 +67,8 @@ pub(crate) fn register_windows_bus(
 #[cfg(target_os = "windows")]
 pub(crate) fn on_peer_activate() {
     if let Some(bus) = BUS.get() {
-        if let Some(cb) = bus.on_activate.lock().clone() {
+        let cb = bus.on_activate.lock().clone();
+        if let Some(cb) = cb {
             cb();
         }
     }
@@ -214,7 +215,8 @@ pub fn receive_access_link(link: &str) {
         return;
     }
     let Some(bus) = BUS.get() else { return };
-    if let Some(cb) = bus.on_link.lock().clone() {
+    let cb = bus.on_link.lock().clone();
+    if let Some(cb) = cb {
         cb(link.to_string());
         return;
     }
@@ -258,7 +260,8 @@ fn accept_loop(listener: UnixListener, bus: Arc<InstanceBus>) {
                     receive_access_link(link);
                 }
                 if msg.get("cmd").and_then(Value::as_str) == Some("activate") {
-                    if let Some(cb) = bus.on_activate.lock().clone() {
+                    let cb = bus.on_activate.lock().clone();
+                    if let Some(cb) = cb {
                         cb();
                     }
                 }
