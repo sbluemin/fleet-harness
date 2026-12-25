@@ -23,6 +23,11 @@
   -webkit-app-region: no-drag;
 }
 
+/* 데스크톱에서 대화 머리 줄은 창을 끄는 자리다. 여기서는 대화창을 옮겨야 하므로 창에 내어 주지 않는다. */
+html[data-window-drag="true"] .console-shell.is-objective-records-view .console-admiral-popover .conversation-pill-row.companion-chat-pill-row {
+  -webkit-app-region: no-drag;
+}
+
 .console-admiral-popover[data-gesture] {
   user-select: none;
 }

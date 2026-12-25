@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getConsoleAreaPopupRoot, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
@@ -19,6 +20,7 @@ import { subscribeServerConsoleReconnect } from "../integration/objective-record
 import { useOptionalSlotValue, useScreenSlots, useScreenStorage } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import type { CompanionChatSelection, CompanionChatTarget, CompanionChatTargetStore } from "./companion-chat-target.js";
+import { canDrawAdmiral3d, StillAdmiral } from "./console-admiral-still.js";
 import { ConsoleAdmiralPopover } from "./console-admiral-popover.js";
 import { readConsoleAdmiralMemory, rememberConsoleAdmiral } from "./console-admiral-memory.js";
 import { createConsoleCompanionTransport } from "./console-admiral-transport.js";
@@ -102,6 +104,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
   const findAnchor = useCallback((): CompanionPlacementAnchor => {
     const drawn = runtimeRef.current?.getPerfStats().admiral;
     if (drawn) return { x: drawn.hitX, y: drawn.hitY, actorSize: drawn.actorSizePx };
+    const button = layerRef.current?.querySelector<HTMLElement>(".console-admiral-still");
+    if (button) return { x: button.offsetLeft + button.offsetWidth / 2, y: button.offsetTop + button.offsetHeight / 2, actorSize: button.offsetHeight };
     const bounds = computeSafeRoamBounds(width, height, preferences.actorSize);
     return { ...resolveDefaultPosition(bounds), actorSize: bounds.actorSizePx };
   }, [height, preferences.actorSize, width]);
@@ -189,6 +193,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
   }, [close, inWorld, store, ui.open]);
 
   if (width <= 0 || height <= 0) return null;
+  const still = ui.hidden || filming || planning ? null : (
+    <StillAdmiral
+      area={workArea}
+      initialPosition={memory.position}
+      chatOpen={ui.open}
+      language={language}
+      onPress={() => ui.open ? close() : open({})}
+      onMoved={(position) => rememberConsoleAdmiral(storage, { position })}
+    />
+  );
   return (
     <div ref={layerRef} className="console-admiral-layer">
       {ui.open ? (
@@ -206,28 +220,32 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
           onClose={close}
         />
       ) : null}
-      <CompanionOverlayStage
-        pointerTarget="actor"
-        menuToggles={companion ? DESKTOP_TOGGLES : WEB_TOGGLES}
-        homeConnectionId={server.id}
-        serverConnectionId={server.id}
-        connections={connections}
-        workArea={workArea}
-        visible={!ui.hidden && !filming && !planning}
-        theme={theme}
-        locale={language}
-        chatOpen={ui.open}
-        initialPosition={memory.position}
-        behaviorPreferences={preferences}
-        batteryStillActive={shared?.batteryStillActive === true}
-        reducedMotion={display?.lightMotion === true}
-        avatarFuzz={display?.avatarFuzz ?? currentAvatarFuzz()}
-        transport={transport}
-        callbacks={callbacks}
-        roamConfig={roamConfig}
-        onRuntimeReady={(runtime) => { runtimeRef.current = runtime; }}
-        onSourceReady={(source) => { sourceRef.current = source; }}
-      />
+      {canDrawAdmiral3d() ? (
+        <FeatureErrorBoundary fallback={still}>
+          <CompanionOverlayStage
+            pointerTarget="actor"
+            menuToggles={companion ? DESKTOP_TOGGLES : WEB_TOGGLES}
+            homeConnectionId={server.id}
+            serverConnectionId={server.id}
+            connections={connections}
+            workArea={workArea}
+            visible={!ui.hidden && !filming && !planning}
+            theme={theme}
+            locale={language}
+            chatOpen={ui.open}
+            initialPosition={memory.position}
+            behaviorPreferences={preferences}
+            batteryStillActive={shared?.batteryStillActive === true}
+            reducedMotion={display?.lightMotion === true}
+            avatarFuzz={display?.avatarFuzz ?? currentAvatarFuzz()}
+            transport={transport}
+            callbacks={callbacks}
+            roamConfig={roamConfig}
+            onRuntimeReady={(runtime) => { runtimeRef.current = runtime; }}
+            onSourceReady={(source) => { sourceRef.current = source; }}
+          />
+        </FeatureErrorBoundary>
+      ) : still}
     </div>
   );
 }
