@@ -142,6 +142,8 @@ describe("target-bound console update actions", () => {
     const click = (selector: string) => act(async () => container!.querySelector<HTMLButtonElement>(selector)!.click());
     const confirm = ".command-band-update-bubble .is-primary";
     const apply = () => wsl.requests.filter(req => req.path.endsWith("/apply")).map(req => JSON.parse(String(req.init?.body)));
+    // 플러그인·플릿 크롬 알림은 같은 자리에서 상태만 읽는다 — 여기서 지키는 것은 Console 업데이트 요청이다.
+    const updateRequests = (connection: typeof wsl) => connection.requests.filter(req => req.path.startsWith("/api/v1/updates/"));
     await click(".command-band-update-bubble .wsl-update-actions button:first-child");
     expect(container.querySelector(confirm)).toBeNull();
     act(() => setServerConsoleState(store, { latestVersion: operation.targetVersion, updatePolicy: { ...policy, offerId: null } }));
@@ -155,7 +157,7 @@ describe("target-bound console update actions", () => {
     });
     act(() => servers.select(wsl.id));
     expect(container.textContent).toContain(operation.targetVersion);
-    expect(wsl.requests).toHaveLength(0);
+    expect(updateRequests(wsl)).toHaveLength(0);
     // Reopen the same postponed offer in management and explicitly confirm it there.
     await click(".command-band-update-bubble .wsl-update-actions button:first-child");
     expect(container.querySelector(confirm)).toBeNull();
@@ -195,6 +197,6 @@ describe("target-bound console update actions", () => {
     expect(apply()).toHaveLength(2);
     expect(apply()[1].offerId).toBe(retry.offerId);
     expect(apply()[1].requestId).not.toBe(apply()[0].requestId);
-    expect(home.requests).toHaveLength(0);
+    expect(updateRequests(home)).toHaveLength(0);
   });
 });

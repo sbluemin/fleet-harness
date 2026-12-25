@@ -172,6 +172,22 @@ export interface PluginCatalogView {
   readonly plugins: readonly PluginCatalogEntry[];
 }
 
+/** 전역 설치한 플러그인 하나의 새 버전 후보. */
+export interface PluginUpdateCandidate {
+  readonly id: string;
+  /** 사람이 읽는 이름. */
+  readonly name: string;
+  readonly version: string;
+  /** 새 버전이 신뢰하지 않은 명령을 실행한다 — 한꺼번에 올리지 않고 사람이 플러그인 화면에서 확인한다. */
+  readonly review?: true;
+}
+
+export interface PluginUpdatesView {
+  /** 마켓플레이스를 배경에서 다시 받는 중이다 — 끝나면 `updates` 가 달라질 수 있어 조금 뒤 다시 읽는다. */
+  readonly checking: boolean;
+  readonly updates: readonly PluginUpdateCandidate[];
+}
+
 export type MarketplaceErrorCode =
   | "invalid_source"
   | "duplicate"
@@ -218,6 +234,7 @@ export type MarketplaceErrorCode =
  *   `claude plugin update <id> --json` 으로 올린다. 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면
  *   trust_required 로 거절한다(details: { version, runs }). 확인은 trusted 와 그때 본 version·runs 를 함께 보내야 하고,
  *   받은 버전이나 명령이 다르면 다시 거절한다. -y·--accept-command 는 쓰지 않는다.
+ * - `commodore/plugins/updates` {} → PluginUpdatesView — 전역 설치한 플러그인의 새 버전만. 하루 지난 마켓플레이스는 배경에서 다시 받는다.
  * - `commodore/plugins/auth/status` { refresh? } → CommodorePluginAuthView — 전역 설치 플러그인의 MCP 인증·키 상태
  * - `commodore/plugins/auth/action` PluginAuthAction → { authUrl?, view } — 전역 플러그인 OAuth 시작/취소/해제
  * - `commodore/plugins/auth/callback` { pluginId, server, callbackUrl } → { view } — 원격 콜백 전달

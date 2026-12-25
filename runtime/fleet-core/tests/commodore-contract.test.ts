@@ -2144,6 +2144,10 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     expect(changed).toHaveBeenCalledWith(["auto@team"]);
     expect(invalidate).toHaveBeenCalledTimes(1);
 
+    // 알림 목록은 전역 설치한 것만 싣고, 확인이 필요한 새 버전을 구분한다.
+    fs.writeFileSync(path.join(root, "global.json"), JSON.stringify({ version: 1, plugins: ["auto@team", "held@team"] }));
+    expect(await h.route("commodore/plugins/updates", {}, { plugins })).toMatchObject({ status: 200, value: { checking: false, updates: [{ id: "held@team", version: "1.1.0", review: true }] } });
+
     // 보류된 플러그인은 사람이 확인하면 기존 개별 업데이트로 올라간다.
     const manual = await h.route("commodore/plugins/update", { pluginId: "held@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo held" }] }, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
     expect(manual).toMatchObject({ status: 200, value: { outcome: "updated", newVersion: "1.1.0" } });
@@ -2154,6 +2158,16 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     await h.route("commodore/marketplaces/update", {}, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
     expect(changed).not.toHaveBeenCalled();
     expect(installedFile().plugins["auto@team"]![0]!.version).toBe("1.1.0");
+
+    // 하루가 지나면 직접 추가한 마켓도 배경에서 다시 받되, 설치본은 사람이 누르기 전까지 그대로다.
+    fs.writeFileSync(path.join(root, "global.json"), JSON.stringify({ version: 1, plugins: ["broken@team"] }));
+    fs.writeFileSync(stubLog, "");
+    const later = createCommodorePlugins({ root, executable: async () => stub, now: () => Date.now() + 2 * 24 * 60 * 60_000, env: () => ({ ...process.env, FLEET_REFRESH_STUB_LOG: stubLog }) });
+    expect(later.updates()).toMatchObject({ checking: true, updates: [{ id: "broken@team", version: "2.0.0" }] });
+    await vi.waitFor(() => expect(later.updates().checking).toBe(false), { timeout: 10_000 });
+    const background = fs.readFileSync(stubLog, "utf8").trim().split("\n");
+    expect(background).toContain("marketplace update team");
+    expect(background.some((call) => call.startsWith("update "))).toBe(false);
   });
   it("registers only official and community presets on a fresh registry, and reconciles retired presets without breaking selected plugins", async () => {
     const h = harness();
