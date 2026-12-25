@@ -963,13 +963,14 @@ fn spawn_menu_refresh_listener(base: Arc<Base>) {
 
 fn install_terminate_handler(base: &Arc<Base>) {
     let target = base.clone();
+    let log = base.ctx.log.clone();
     let installed = terminate::install(Box::new(move || {
         if target.quit_finished.load(Ordering::SeqCst) {
             return true;
         }
         begin_graceful_quit(target.clone(), target.ctx.app.clone());
         false
-    }));
+    }), Box::new(move |found| log.error(found)));
     if let Err(error) = installed {
         base.ctx.log.error(format!("quit handler could not be installed: {error}"));
     }
