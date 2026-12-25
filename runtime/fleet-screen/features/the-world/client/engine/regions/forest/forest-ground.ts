@@ -70,6 +70,13 @@ export function forestTint(lx: number, lz: number, _y: number, out: Color): numb
   return 0.78;
 }
 
+/** 초원의 풀과 들꽃은 빈터와 숲 가장자리에 남기고, 거목 그늘에서는 드물게 둔다. */
+export function forestMeadow(lx: number, lz: number): number {
+  const glade = 1 - smoothstep(GLADE.r * 0.8, GLADE.r * 1.3, Math.hypot(lx - GLADE.x, lz - GLADE.z));
+  const rim = smoothstep(96, 126, Math.hypot(lx, lz));
+  return Math.max(0.3, glade, rim);
+}
+
 /** 길과 유적 바닥은 돌, 나머지는 풀. */
 export function forestSurface(lx: number, lz: number): RegionSurface {
   if (Math.hypot(lx - TOWER.x, lz - TOWER.z) < TOWER_HILL.innerR * 0.62) return "stone";
