@@ -14,6 +14,11 @@ import {
   type WorldVillageSpec,
 } from "../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
+import {
+  WORLD_MINIMAP_MAX_RADIUS_COMPACT,
+  WORLD_MINIMAP_MAX_RADIUS_EXPANDED,
+  WORLD_VILLAGE_RING_GUIDES,
+} from "../engine/world-scale.js";
 import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import {
@@ -44,12 +49,12 @@ const EXPANDED_CENTER = EXPANDED_SVG_SIZE * 0.5;
 const EXPANDED_DRAW_RADIUS = 152;
 
 const MIN_WORLD_RADIUS_COMPACT = 64;
-const MAX_WORLD_RADIUS_COMPACT = 188;
+const MAX_WORLD_RADIUS_COMPACT = WORLD_MINIMAP_MAX_RADIUS_COMPACT;
 const MIN_WORLD_RADIUS_EXPANDED = 68;
-const MAX_WORLD_RADIUS_EXPANDED = 196;
+const MAX_WORLD_RADIUS_EXPANDED = WORLD_MINIMAP_MAX_RADIUS_EXPANDED;
 
 /** `world-projection.ts`의 1링(≈56m)·2링(≈94m)·3링(≈120m) 마을 링 가이드 기준 반경(m). */
-const VILLAGE_RING_GUIDES_M = [56, 94, 120] as const;
+const VILLAGE_RING_GUIDES_M = WORLD_VILLAGE_RING_GUIDES;
 
 type TacticalStatusFilter = "all" | "approval" | "error" | "attention" | "working";
 
@@ -610,7 +615,7 @@ export const WorldMinimap = memo(
           rings.push({ index: i + 1, r: metrics.drawRadius * 0.96 });
         }
       }
-      // 3마을 등 소규모에서는 1링(44m) 외에 중앙 광장 주변 내곽 가이드(24m)를 은은히 더해 균형을 맞춘다.
+      // 3마을 등 소규모에서는 1링(56m) 외에 중앙 광장 주변 내곽 가이드(24m)를 은은히 더해 균형을 맞춘다.
       if (rings.length < 2) {
         const innerR = (24 / metrics.worldRadius) * metrics.drawRadius;
         if (innerR >= 14) {

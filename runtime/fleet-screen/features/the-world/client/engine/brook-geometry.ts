@@ -6,7 +6,9 @@
  * 지형·물길·다리·낚시 지점이 100% 일치한다.
  */
 
-export const BROOK_SPAN_HALF_X = 172;
+import { WORLD_BROOK_SPAN_HALF_X } from "./world-scale.js";
+
+export const BROOK_SPAN_HALF_X = WORLD_BROOK_SPAN_HALF_X;
 
 export interface BrookSample {
   readonly centerZ: number;

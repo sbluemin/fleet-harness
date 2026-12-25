@@ -40,6 +40,17 @@ import {
 } from "../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
+import {
+  WORLD_AURORA_BOTTOM_RADIUS,
+  WORLD_AURORA_TOP_RADIUS,
+  WORLD_FOG_DENSITY_DAY,
+  WORLD_FOG_DENSITY_INITIAL,
+  WORLD_GOLDEN_FIREFLY_MAX_RADIUS,
+  WORLD_MAX_GOLDEN_FIREFLIES,
+  WORLD_METEOR_DOME_RADIUS,
+  WORLD_RAINBOW_Z,
+  WORLD_SKY_DOME_RADIUS,
+} from "./world-scale.js";
 
 /**
  * 넓은 초원 마을 전용 낮 · 노을 · 밤 스카이돔 + 태양/달 광역 그림자 광원(2048px PCF) + 야간 동적 PointLight 풀.
@@ -521,7 +532,7 @@ const MAX_ANTENNA_LIGHTS = 4;
 const MAX_LAMP_GROUND_HALOS = 192;
 const MAX_CAMPFIRE_GROUND_HALOS = 48;
 const MAX_WINDOW_GROUND_HALOS = 128;
-const MAX_GOLDEN_FIREFLIES = 240;
+const MAX_GOLDEN_FIREFLIES = WORLD_MAX_GOLDEN_FIREFLIES;
 const MAX_SKY_METEORS = 3;
 const MAX_WEATHER_PARTICLES = 760;
 const MAX_RAIN_RIPPLES = 48;
@@ -535,7 +546,7 @@ export const SHADOW_SNAP_STEP = SHADOW_TEXEL_WORLD * 4;
 export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const group = new Group();
   // 확장된 176m 초원 마을과 외곽 산맥 실루엣이 '은은함' 감성을 유지하면서도 뿌옇게 지워지지 않도록 안개 농도 튜닝
-  const fog = new FogExp2(0xd6f0ff, 0.00135);
+  const fog = new FogExp2(0xd6f0ff, WORLD_FOG_DENSITY_INITIAL);
   scene.fog = fog;
 
   const uSkyTop = new Color(0x3fa4f8);
@@ -543,7 +554,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const sunDir = new Vector3(0.64, 0.84, 0.38).normalize();
   const avatarWorldTint = new Vector3(1.02, 1.01, 0.99);
 
-  const skyGeo = new SphereGeometry(760, 24, 14);
+  const skyGeo = new SphereGeometry(WORLD_SKY_DOME_RADIUS, 24, 14);
   const skyMat = new ShaderMaterial({
     glslVersion: GLSL3,
     side: BackSide,
@@ -630,7 +641,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       // 소나무 숲 · 다중 링 외곽 마을 가장자리 160기 (반경 18..168m)
       const idx = i - brookFireflyCount;
       const goldenAng = idx * 2.3999632297;
-      const rad = 18.0 + Math.sqrt((idx + 0.5) / (MAX_GOLDEN_FIREFLIES - brookFireflyCount)) * 150.0;
+      const rad = 18.0 + Math.sqrt((idx + 0.5) / (MAX_GOLDEN_FIREFLIES - brookFireflyCount)) * (WORLD_GOLDEN_FIREFLY_MAX_RADIUS - 18.0);
       baseX = Math.cos(goldenAng) * rad;
       baseZ = Math.sin(goldenAng) * rad;
     }
@@ -727,7 +738,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     if (!slot) return;
     const az = Math.random() * Math.PI * 2;
     const elev = 0.44 + Math.random() * 0.42; // 25°..50° 밤하늘 고도
-    const domeR = 540;
+    const domeR = WORLD_METEOR_DOME_RADIUS;
     const cx = Math.cos(az) * Math.cos(elev) * domeR;
     const cy = Math.sin(elev) * domeR;
     const cz = Math.sin(az) * Math.cos(elev) * domeR;
@@ -1143,7 +1154,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: RAINBOW_FRAGMENT,
   });
   const rainbowMesh = new Mesh(rainbowGeo, rainbowMat);
-  rainbowMesh.position.set(0, -6.0, -195);
+  rainbowMesh.position.set(0, -6.0, WORLD_RAINBOW_Z);
   rainbowMesh.scale.setScalar(2.1);
   rainbowMesh.rotation.y = 0.06;
   rainbowMesh.renderOrder = 1;
@@ -1154,7 +1165,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let rainbowDuration = 0;
 
   // 밤하늘 북쪽~동서 넓은 방위각 상공(반경 415..465m) 물결치는 GLSL3 다중 커튼 오로라 리본 (176m 전역 어디서나 원경 감상)
-  const auroraGeo = new CylinderGeometry(415, 465, 156, 128, 12, true, Math.PI * 0.22, Math.PI * 1.56);
+  const auroraGeo = new CylinderGeometry(WORLD_AURORA_TOP_RADIUS, WORLD_AURORA_BOTTOM_RADIUS, 156, 128, 12, true, Math.PI * 0.22, Math.PI * 1.56);
   const auroraMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -1499,7 +1510,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       fog.color.copy(uSkyHorizon);
       // 176m 외곽 마을·산맥 실루엣이 은은한 대기 원근감을 유지하면서도 선명히 읽히도록 안개 농도 조율
       const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
-      fog.density = 0.00185 - night * 0.00032 + sunsetBoost + rainMix * 0.0021 + snowMix * 0.00085;
+      fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * 0.0021 + snowMix * 0.00085;
       skyMat.uniforms["uNight"]!.value = night;
       skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
       skyMat.uniforms["uTime"]!.value = elapsed;
