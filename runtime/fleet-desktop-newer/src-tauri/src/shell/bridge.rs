@@ -202,14 +202,14 @@ pub fn register_window_and_shell_handlers(
         });
     }
 
-    // shell.windowStartDrag (auto-activates as soon as bridge/shell.ts adds it to gen/bridge-catalog.json)
+    // shell.windowStartDrag (drags the caller's own window, including companion-chat)
     if BRIDGE_CATALOG_JSON.contains("\"shell.windowStartDrag\"") {
         let wc = window_ctrl.clone();
-        ctx.bridge.on("shell.windowStartDrag", move |args, _caller| {
+        ctx.bridge.on("shell.windowStartDrag", move |args, caller| {
             let wc = wc.clone();
             async move {
                 validate_empty_object(&args)?;
-                wc.start_window_drag();
+                wc.start_window_drag(&caller.label);
                 Ok(json!({ "ok": true }))
             }
         });

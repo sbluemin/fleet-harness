@@ -198,7 +198,9 @@ pub fn install_app_menu(
         app_sub.append(&PredefinedMenuItem::separator(app)?)?;
     }
     app_sub.append(&MenuItem::with_id(app, "menu.diagnostics", labels.diagnostics, true, None::<&str>)?)?;
-    app_sub.append(&MenuItem::with_id(app, "menu.quit", labels.quit_app, true, Some("CmdOrCtrl+Q"))?)?;
+    // Use standard macOS quit role (terminate:) so macOS automatically adds the alternate
+    // "Quit and Keep Windows" (⌥⌘Q) item while routing Cmd+Q through RunEvent::ExitRequested.
+    app_sub.append(&PredefinedMenuItem::quit(app, Some(labels.quit_app))?)?;
 
     // 2) Edit Menu (required so WKWebView receives Cmd+Z/Shift+Z/X/C/V/A)
     let edit_sub = Submenu::new(app, labels.edit, true)?;
@@ -225,21 +227,21 @@ pub fn install_app_menu(
         "menu.view.zoom_in",
         labels.zoom_in,
         console_ready,
-        Some("CmdOrCtrl+Plus"),
+        None::<&str>,
     )?)?;
     view_sub.append(&MenuItem::with_id(
         app,
         "menu.view.zoom_in_eq",
         "__hidden_zoom_in_eq",
         console_ready,
-        Some("CmdOrCtrl+Equal"),
+        None::<&str>,
     )?)?;
     view_sub.append(&MenuItem::with_id(
         app,
         "menu.view.zoom_in_num",
         "__hidden_zoom_in_num",
         console_ready,
-        Some("CmdOrCtrl+NumAdd"),
+        None::<&str>,
     )?)?;
     view_sub.append(&MenuItem::with_id(
         app,
@@ -253,7 +255,7 @@ pub fn install_app_menu(
         "menu.view.zoom_out_num",
         "__hidden_zoom_out_num",
         console_ready,
-        Some("CmdOrCtrl+NumSubtract"),
+        None::<&str>,
     )?)?;
     view_sub.append(&MenuItem::with_id(
         app,
@@ -266,11 +268,15 @@ pub fn install_app_menu(
     // 4) Window Menu
     let win_sub = Submenu::new(app, labels.window, true)?;
     win_sub.append(&PredefinedMenuItem::close_window(app, Some(labels.close_window))?)?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win_sub.set_as_windows_menu_for_nsapp();
+    }
 
     let menu = Menu::with_items(app, &[&app_sub, &edit_sub, &view_sub, &win_sub])?;
     app.set_menu(menu)?;
 
-    hide_alternate_zoom_menu_items();
+    configure_macos_menu_items(labels.zoom_in);
     Ok(())
 }
 
@@ -606,14 +612,20 @@ fn append_update_item<C: MenuContainer>(
     Ok(())
 }
 
-/// Hides the alternate hidden zoom accelerator items (`Cmd+=`, `Cmd+NumAdd`, `Cmd+NumSubtract`)
-/// in macOS AppKit `NSMenu` so the menu matches Electron's visible items while keeping all shortcuts active.
-fn hide_alternate_zoom_menu_items() {
+/// Applies macOS AppKit menu adjustments that `muda` cannot express directly:
+/// - Visible Zoom In gets exact `⌘+` (`keyEquivalent = "+"`, `Command`)
+/// - Hidden alternate zoom items (`⌘=`, `⌘Num+`, `⌘Num-`) get `hidden = true` AND
+///   `allowsKeyEquivalentWhenHidden = true` so AppKit honors all 5 zoom shortcuts
+/// - Ensures `NSApp.windowsMenu` is registered after `set_menu` so macOS populates
+///   window management items (Fill, Center, Move & Resize, Full Screen, Window list)
+fn configure_macos_menu_items(zoom_in_title: &'static str) {
     #[cfg(target_os = "macos")]
     {
-        dispatch2::DispatchQueue::main().exec_async(|| {
+        dispatch2::DispatchQueue::main().exec_async(move || {
             use objc2::MainThreadMarker;
-            use objc2_app_kit::NSApplication;
+            use objc2_app_kit::{NSApplication, NSEventModifierFlags};
+            use objc2_foundation::NSString;
+
             let Some(mtm) = MainThreadMarker::new() else { return };
             let app = NSApplication::sharedApplication(mtm);
             let Some(main_menu) = app.mainMenu() else { return };
@@ -621,16 +633,44 @@ fn hide_alternate_zoom_menu_items() {
             for i in 0..count {
                 let Some(top_item) = main_menu.itemAtIndex(i) else { continue };
                 let Some(sub) = top_item.submenu() else { continue };
+                // Index 3 is the Window menu (App=0, Edit=1, View=2, Window=3).
+                if i == 3 {
+                    app.setWindowsMenu(Some(&sub));
+                }
                 let sub_count = sub.numberOfItems();
                 for j in 0..sub_count {
                     let Some(item) = sub.itemAtIndex(j) else { continue };
                     let title = item.title().to_string();
-                    if title.starts_with("__hidden_") {
+                    if title == zoom_in_title {
+                        item.setKeyEquivalent(&NSString::from_str("+"));
+                        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+                    } else if title == "__hidden_zoom_in_eq" {
+                        item.setKeyEquivalent(&NSString::from_str("="));
+                        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
                         item.setHidden(true);
+                        item.setAllowsKeyEquivalentWhenHidden(true);
+                    } else if title == "__hidden_zoom_in_num" {
+                        item.setKeyEquivalent(&NSString::from_str("+"));
+                        item.setKeyEquivalentModifierMask(
+                            NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
+                        );
+                        item.setHidden(true);
+                        item.setAllowsKeyEquivalentWhenHidden(true);
+                    } else if title == "__hidden_zoom_out_num" {
+                        item.setKeyEquivalent(&NSString::from_str("-"));
+                        item.setKeyEquivalentModifierMask(
+                            NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
+                        );
+                        item.setHidden(true);
+                        item.setAllowsKeyEquivalentWhenHidden(true);
                     }
                 }
             }
         });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = zoom_in_title;
     }
 }
 

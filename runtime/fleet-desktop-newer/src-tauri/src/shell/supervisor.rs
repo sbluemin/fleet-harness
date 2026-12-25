@@ -776,6 +776,59 @@ impl SidecarSupervisor {
         Ok(lock)
     }
 
+    /// Proves identity, verifies the lock has not changed, stops the managed Console for an
+    /// in-place update, and confirms exit before promotion proceeds (`sidecar-supervisor.ts stopForUpdate`).
+    pub async fn stop_for_update<Q>(
+        &self,
+        connection: &ManagedConnection,
+        expected: &LockPayload,
+        quitting: Q,
+    ) -> Result<(), SidecarError>
+    where
+        Q: Fn() -> bool,
+    {
+        let lock = self.prove_update(connection, &expected.version).await?;
+        if lock.pid != expected.pid || lock.started_at != expected.started_at || quitting() {
+            return Err(SidecarError::Other("target_changed".into()));
+        }
+        let LockRead::Trusted { lock: current, alive: true, .. } = self.read_lock() else {
+            return Err(SidecarError::Other("target_changed".into()));
+        };
+        if quitting()
+            || !self.is_owned(&current)
+            || current.token != lock.token
+            || current.pid != lock.pid
+            || current.started_at != lock.started_at
+            || current.endpoint != lock.endpoint
+            || current.version != lock.version
+        {
+            return Err(SidecarError::Other("target_changed".into()));
+        }
+        let own = self.is_own_live_child(lock.pid);
+        let capture = if own {
+            None
+        } else {
+            Some(ProvenStartCapture::start(lock.pid, lifecycle::now_epoch_ms()))
+        };
+        let wire = if own { self.own_child_wire(lock.pid) } else { None };
+        let _ = self.stop_requested(lock.pid, Some(&lock), wire, capture).await?;
+        if !self
+            .wait_until(|| !lifecycle::is_pid_alive(lock.pid), KILL_CONFIRM_MS)
+            .await
+        {
+            return Err(SidecarError::Other("handoff_aborted".into()));
+        }
+        match self.read_lock() {
+            LockRead::Absent if !quitting() => Ok(()),
+            LockRead::Trusted { lock: fin, alive: false, .. }
+                if !quitting() && fin.token == lock.token =>
+            {
+                Ok(())
+            }
+            _ => Err(SidecarError::Other("target_changed".into())),
+        }
+    }
+
     pub async fn stop(&self) {
         let LockRead::Trusted { lock, alive, .. } = self.read_lock() else {
             return;
