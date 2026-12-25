@@ -489,9 +489,9 @@ impl WindowController {
             .emit("shell.titleBarCutoutsChanged", next, To::Label("main"));
     }
 
-    /// Starts native macOS window dragging using the current NSEvent (`shell.windowStartDrag`).
-    pub fn start_window_drag(&self) {
-        let Some(window) = self.main_window() else { return };
+    /// Starts native macOS window dragging on the caller's window using the current NSEvent (`shell.windowStartDrag`).
+    pub fn start_window_drag(&self, label: &str) {
+        let Some(window) = self.ctx.app.get_webview_window(label) else { return };
         #[cfg(target_os = "macos")]
         {
             let _ = window.with_webview(|view| unsafe {
