@@ -157,10 +157,8 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         ctx.log.clone(),
     ));
     let confirm_state = state.clone();
-    let confirm_win = window_ctrl.clone();
     let confirm_maintenance: wsl::MaintenanceConfirmer = Arc::new(move |label, offer| {
         let locale = confirm_state.locale();
-        let parent = confirm_win.main_window();
         Box::pin(async move {
             let spec = dialogs::describe_wsl_maintenance_dialog(
                 &label,
@@ -169,8 +167,9 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
                 &offer.target,
                 &locale,
             );
-            // Buttons are [Cancel, Update]; response 1 means Update.
-            dialogs::show_alert(spec, parent).await == 1
+            // Buttons are [Cancel, Update]; response 1 means Update. Like the shipped Desktop, this one and the
+            // boot dialogs below have no parent window: no sheet on macOS, a title-bar icon on Windows.
+            dialogs::show_alert(spec, None).await == 1
         })
     });
     let wsl = match WslConsoleManager::from_desktop_env(
@@ -539,7 +538,7 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
                     base.veil.push_entry_state(EntryState::FirstFail, None, None).await;
                     let retry = dialogs::show_alert(
                         dialogs::describe_first_run_failure(),
-                        base.window_ctrl.main_window(),
+                        None,
                     )
                     .await
                         == 0;
@@ -747,7 +746,7 @@ async fn start_home_with_lock_recover(
                 return Err(err);
             };
             // Buttons: [Recover, Cancel]; 0 = Recover.
-            let choice = dialogs::show_alert(offer, base.window_ctrl.main_window()).await;
+            let choice = dialogs::show_alert(offer, None).await;
             if choice != 0 {
                 return Err(SidecarError::Other("console_lock_recover_declined".into()));
             }
@@ -760,7 +759,7 @@ async fn start_home_with_lock_recover(
                         &locale,
                         Some(&lock_file),
                     );
-                    let _ = dialogs::show_alert(refused_dialog, base.window_ctrl.main_window()).await;
+                    let _ = dialogs::show_alert(refused_dialog, None).await;
                     Err(SidecarError::Other("console_lock_recover_declined".into()))
                 }
                 LockRecoverResult::Cleared { removed } => {
