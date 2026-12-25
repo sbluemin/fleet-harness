@@ -430,10 +430,9 @@ impl WindowController {
         let maximize = self.start_maximized.swap(false, Ordering::SeqCst);
         if self.ctx.env.start_inactive {
             show_window_inactive(&window);
-        } else if maximize {
-            let _ = window.maximize();
-            let _ = window.set_focus();
         } else {
+            // On a hidden window `maximize` only records the state on Windows (tao); `show` then opens it maximized.
+            if maximize { let _ = window.maximize(); }
             let _ = window.show();
             let _ = window.set_focus();
         }
