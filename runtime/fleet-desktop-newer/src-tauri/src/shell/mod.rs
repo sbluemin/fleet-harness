@@ -30,6 +30,7 @@ pub mod window;
 #[cfg(target_os = "windows")]
 pub mod window_windows;
 pub mod windows_startup;
+pub mod wsl;
 
 use std::{
     collections::HashMap,
