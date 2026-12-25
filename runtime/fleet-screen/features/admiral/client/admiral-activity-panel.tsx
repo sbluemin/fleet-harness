@@ -54,7 +54,7 @@ import {
   ObjectivePanelShell,
   SearchGlyph,
 } from "../../commodore/client/commodore-objective-panel.js";
-import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
+import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
@@ -657,7 +657,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     finishedObjectivesRevision,
     () => 0,
   );
-  const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
   const isDrawerViewport = isEmbedded ? true : isDrawerViewportRaw;
   const railVisible = isEmbedded ? embeddedOpen : isAdmiralRailVisible(snap, isDrawerViewportRaw);
   const prevDrawerViewportRef = useRef(isDrawerViewport);

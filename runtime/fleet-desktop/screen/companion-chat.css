@@ -9,6 +9,11 @@ body,
   color: var(--text-primary);
 }
 
+/* 별도 창에는 제목 줄이 없어 대화창 머리로 창을 옮긴다. */
+:root {
+  --companion-chat-drag: drag;
+}
+
 html[data-theme="dark"] {
   color-scheme: dark;
 }

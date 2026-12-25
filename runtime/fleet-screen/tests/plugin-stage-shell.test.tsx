@@ -41,7 +41,7 @@ import { registerContextRailProvider } from "../features/workspace/client/conver
 import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
-import { ADMIRAL_SURFACE_ID } from "../features/admiral/client/index.js";
+import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
 import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
 import {
@@ -765,8 +765,14 @@ describe("plugin stage shell integration", () => {
     act(() => { openObjectiveSearch("Admiral"); });
     const admiralOption = popupHost!.querySelector<HTMLButtonElement>('[id="objective-search-option-admiral"]');
     expect(admiralOption).not.toBeNull();
+    // 제독은 대화창으로 열리고, 보던 가운데 대화는 그대로다.
+    const openAdmiralChat = vi.fn();
+    const unbindAdmiralChat = bindAdmiralChat(openAdmiralChat);
+    const stageBefore = getConversationSurface();
     act(() => { admiralOption!.click(); });
-    expect(getConversationSurface()?.surfaceId).toBe(ADMIRAL_SURFACE_ID);
+    unbindAdmiralChat();
+    expect(openAdmiralChat).toHaveBeenCalledOnce();
+    expect(getConversationSurface()).toBe(stageBefore);
 
     act(() => { closeObjectiveSearch(); });
   });

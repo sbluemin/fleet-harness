@@ -1,0 +1,98 @@
+/* 콘솔 위의 제독 자리. 아바타와 대화창만 포인터를 받고 빈자리는 아래 화면으로 넘긴다.
+   설정·찾기 같은 모달(80 이상)과 메뉴가 뜨는 팝업 뿌리(92)보다 아래, 부유 위젯(60)과 월드보다 위에 선다. */
+.console-admiral-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+:root[data-modal-open] .console-admiral-layer {
+  z-index: 0;
+}
+
+:root[data-modal-open] .console-admiral-layer * {
+  pointer-events: none;
+}
+
+.console-admiral-popover {
+  position: absolute;
+  border-radius: 14px;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.console-admiral-popover[data-gesture] {
+  user-select: none;
+}
+
+.console-admiral-popover[data-gesture="move"] {
+  cursor: grabbing;
+}
+
+.console-admiral-layer .companion-overlay-hit {
+  -webkit-app-region: no-drag;
+}
+
+.console-admiral-close {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  /* 대화가 머리 아래로 지나가도 단추가 글과 겹쳐 보이지 않는다. */
+  background: var(--canvas-abyss);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.console-admiral-close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.console-admiral-close:hover {
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)) var(--canvas-abyss);
+  color: var(--text-primary);
+}
+
+.console-admiral-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* 입안 무대에는 '대화로'가 있고, 실수로 닫지 않도록 닫기 단추를 두지 않는다. */
+.console-admiral-popover:has(.admiral-stage-root) > .console-admiral-close {
+  display: none;
+}
+
+.console-admiral-edge {
+  position: absolute;
+  z-index: 61;
+  touch-action: none;
+}
+
+.console-admiral-edge:is(.is-n, .is-s) { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.console-admiral-edge:is(.is-e, .is-w) { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.console-admiral-edge.is-n { top: 0; }
+.console-admiral-edge.is-s { bottom: 0; }
+.console-admiral-edge.is-e { right: 0; }
+.console-admiral-edge.is-w { left: 0; }
+.console-admiral-edge:is(.is-ne, .is-nw, .is-se, .is-sw) { width: 12px; height: 12px; }
+.console-admiral-edge.is-ne { top: 0; right: 0; cursor: nesw-resize; }
+.console-admiral-edge.is-nw { top: 0; left: 0; cursor: nwse-resize; }
+.console-admiral-edge.is-se { bottom: 0; right: 0; cursor: nwse-resize; }
+.console-admiral-edge.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+
+@media (forced-colors: active) {
+  .console-admiral-popover { border: 1px solid CanvasText; }
+  .console-admiral-close:focus-visible { outline: 2px solid Highlight; }
+}

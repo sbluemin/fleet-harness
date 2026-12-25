@@ -1,5 +1,5 @@
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
@@ -43,7 +43,6 @@ import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTo
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
-import { useProvidedFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
   CommodoreReferenceInput,
   canAppendReferences,
@@ -55,7 +54,7 @@ import {
   type SlashCommandOverrides,
 } from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
-import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
+import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
@@ -694,7 +693,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const compT = composerT(language);
   const snap = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
-  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport } = useAdmiralDrawerMode();
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
@@ -994,13 +993,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     return () => { if (planStageShown) onPlanStage?.(false); };
   }, [onPlanStage, planStageShown]);
 
-  // 제독 화면을 떠나면 무대에서도 나온다. 돌아왔을 때 대화부터 보인다. 더 월드는 이 화면을 내리지 않고 덮으므로 따로 본다.
-  const theWorld = useProvidedFeatureRegistry()?.theWorld;
-  const inWorld = useSyncExternalStore(
-    useCallback((listener: () => void) => theWorld?.subscribeActive(listener) ?? (() => {}), [theWorld]),
-    () => theWorld?.isActive() ?? false,
-  );
-  useEffect(() => canOpenInlineStage && !inWorld ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage, inWorld]);
+  // 대화창을 닫으면 무대에서도 나온다. 다시 열었을 때 대화부터 보인다.
+  useEffect(() => canOpenInlineStage ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage]);
 
   // 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
   const uiMode: "ask" | "full" | "plan" = useMemo(() => {

@@ -1,6 +1,8 @@
-/* Desktop companion floating chat window surface (`mountCompanionChat`). */
+/* 제독 대화창. 데스크톱 컴패니언의 별도 창(`mountCompanionChat`)과 콘솔 안의 팝오버가 함께 쓴다.
+   콘솔 안에서는 창보다 작으므로 크기는 화면이 아니라 이 셸을 기준으로 잰다. */
 
 .companion-chat-shell {
+  container: console-area companion-chat / size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -37,7 +39,7 @@
   --conversation-quota-space: 0px;
   --conversation-caption-reserve: 0px;
   --conversation-tools-space: 0px;
-  -webkit-app-region: drag;
+  -webkit-app-region: var(--companion-chat-drag, no-drag);
   user-select: none;
 }
 
@@ -67,7 +69,7 @@
   padding: var(--space-6);
   text-align: center;
   color: var(--text-secondary);
-  -webkit-app-region: drag;
+  -webkit-app-region: var(--companion-chat-drag, no-drag);
   user-select: none;
 }
 
@@ -174,14 +176,14 @@
   flex: none;
 }
 
-@media (max-height: 760px) {
+@container companion-chat (max-height: 760px) {
   .companion-chat-shell .dispatch-exchange:has(.dispatch-flow-collapse) {
     padding-block: 4px;
     gap: 4px;
   }
 }
 
-@media (max-height: 560px) {
+@container companion-chat (max-height: 560px) {
   .companion-chat-body > .companion-chat-pill-row .conversation-avatar-header {
     flex: 0 1 auto;
     flex-direction: row;
@@ -202,7 +204,7 @@
 
   .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
     padding-block: var(--space-1);
-    max-height: max(96px, var(--decision-cap, 40vh));
+    max-height: max(96px, var(--decision-cap, calc(40 * var(--admiral-chat-vh, 1vh))));
   }
 }
 
@@ -236,11 +238,12 @@
 
 /* The planning stage covers the chat header, so its own title bar moves the window. */
 .companion-admiral-stage .admiral-stage-helm {
-  -webkit-app-region: drag;
+  -webkit-app-region: var(--companion-chat-drag, no-drag);
   user-select: none;
 }
 
 .companion-admiral-stage {
+  --admiral-chat-vh: 1cqh;
   position: relative;
   top: auto;
   bottom: auto;
@@ -368,11 +371,11 @@
 
 /* 맡길 일이 길거나 많아도 승인 단추와 입력창은 남는다. */
 .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck {
-  max-height: calc(100vh - 306px - var(--companion-server-switch, 0px));
+  max-height: calc(100 * var(--admiral-chat-vh, 1vh) - 306px - var(--companion-server-switch, 0px));
   overflow-y: auto;
 }
 .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items {
-  max-height: max(56px, calc(100vh - 420px - var(--companion-server-switch, 0px)));
+  max-height: max(56px, calc(100 * var(--admiral-chat-vh, 1vh) - 420px - var(--companion-server-switch, 0px)));
   overflow-y: auto;
 }
 
@@ -388,11 +391,11 @@
 
 /* 질문을 고르면 선택지가 바로 보이게 대화 몫까지 쓴다. 뺀 값은 제독 이름, 접은 줄, 입력창의 키다. */
 .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
-  max-height: max(var(--decision-cap, 40vh), calc(100vh - 306px - var(--companion-server-switch, 0px)));
+  max-height: max(var(--decision-cap, calc(40 * var(--admiral-chat-vh, 1vh))), calc(100 * var(--admiral-chat-vh, 1vh) - 306px - var(--companion-server-switch, 0px)));
 }
 
 /* 연결된 서버가 둘 이상일 때만 이름 아래에 서버 줄이 선다. */
-.companion-chat-shell:has(.has-server-switch) { --companion-server-switch: 24px; }
+.companion-admiral-stage:has(.has-server-switch) { --companion-server-switch: 24px; }
 .companion-admiral.conversation-column.has-server-switch { --conversation-avatar-overlay-top: 132px; }
 .companion-admiral.conversation-column.has-server-switch > .companion-chat-pill-row {
   flex-direction: column;
@@ -433,17 +436,17 @@
 .companion-server-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .companion-server-chip-count { flex: none; font-variant-numeric: tabular-nums; }
 
-@media (max-height: 560px) {
+@container companion-chat (max-height: 560px) {
   .companion-admiral.conversation-column.has-avatar-header { --conversation-avatar-overlay-top: 82px; }
   .companion-admiral .objectives-commodore-foot .commodore-decision-shell .commodore-decision-line { min-height: 32px; padding-block: 0; }
   /* 이름이 제독 옆에 서므로, 서버 줄은 그 이름 아래 빈자리에 들어간다. */
-  .companion-chat-shell:has(.has-server-switch) { --companion-server-switch: 0px; }
+  .companion-admiral-stage:has(.has-server-switch) { --companion-server-switch: 0px; }
   .companion-admiral.has-server-switch .companion-server-switch { max-width: calc(100% - 144px); margin: -34px 0 0 84px; }
   .companion-admiral.conversation-column.has-server-switch > .companion-chat-pill-row { align-items: flex-start; }
   .companion-server-chip { max-width: 92px; }
   .companion-notice-cards { max-height: calc(100% - var(--companion-dock-height, 0px)); }
   .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
-    max-height: max(96px, calc(100vh - 252px));
+    max-height: max(96px, calc(100 * var(--admiral-chat-vh, 1vh) - 252px));
   }
 
   /* 낮은 창에서는 고를 것과 단추를 먼저 보이고, 덧붙인 말은 뒤로 미룬다. */
@@ -457,8 +460,8 @@
   .companion-notice-cards-list :is(.approval-actions, .group-card-foot) { padding-block: 2px; }
   /* 제안마다 단추가 있으면 돌려주기보다 그 단추가 먼저다. */
   .companion-notice-cards-list > [data-tall] .commodore-person-inbox-detail:has(.commodore-person-inbox-acts) .group-card-foot { position: static; }
-  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck { max-height: calc(100vh - 252px); }
-  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100vh - 340px)); }
+  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck { max-height: calc(100 * var(--admiral-chat-vh, 1vh) - 252px); }
+  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100 * var(--admiral-chat-vh, 1vh) - 340px)); }
 }
 
 @media (forced-colors: active) {

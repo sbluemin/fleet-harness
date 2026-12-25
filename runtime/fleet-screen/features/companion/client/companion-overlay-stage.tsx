@@ -52,6 +52,8 @@ const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const NOTICE_LIST_CLOSE_DELAY_MS = 180;
 /** 위임이 끝나고 3.5초 뒤 제독이 보고를 쓰며 잠깐 일하는 모습으로 돌아간다. 그 전에 띄우면 깜빡인다. */
 const REPORT_READY_DELAY_MS = 5_000;
+/** 비켜야 할 자리(입력창, 말풍선)가 새로 생겼는지 살피는 간격. */
+const KEEP_OUT_CHECK_MS = 1_200;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
 const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 280;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
@@ -236,7 +238,21 @@ export interface CompanionOverlayMountState {
   readonly batteryStillActive?: boolean | undefined;
   /** 메뉴에 보여 줄 채팅 단축키. 쓸 수 없으면 null. */
   readonly chatShortcut?: string | null | undefined;
+  /**
+   * 포인터를 받는 곳. `surface`는 화면 전체를 덮는 투명 창이라 빈자리의 클릭을 창이 통과시킨다.
+   * `actor`는 다른 화면 위에 얹힌 자리라 제독의 몸(단추)과 배지, 메뉴만 받는다.
+   */
+  readonly pointerTarget?: "surface" | "actor" | undefined;
+  /** 메뉴에 둘 켜고 끄는 설정. 이 자리에서 뜻이 없는 것은 뺀다. */
+  readonly menuToggles?: readonly CompanionMenuToggle[] | undefined;
+  /** 콘솔의 가벼운 모션처럼 호스트가 움직임을 줄였다. 운영체제의 동작 줄이기와 똑같이 선다. */
+  readonly reducedMotion?: boolean | undefined;
+  /** 솜결을 호스트가 정할 때만 준다. 없으면 집 서버의 설정을 읽는다. */
+  readonly avatarFuzz?: number | undefined;
 }
+
+export type CompanionMenuToggle = "stillOnBattery" | "hideOnFullScreen";
+const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["stillOnBattery", "hideOnFullScreen"];
 
 export interface CompanionOverlayStageProps extends CompanionOverlayMountState {
   readonly transport: CompanionHostTransport;
@@ -262,12 +278,19 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     behaviorPreferences,
     batteryStillActive = false,
     chatShortcut = null,
+    pointerTarget = "surface",
+    menuToggles = ALL_MENU_TOGGLES,
+    avatarFuzz,
+    reducedMotion = false,
     callbacks,
   } = props;
   const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 포인터를 받는 면. 캔버스는 이 안에서 제독을 따라다닌다. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  /** `actor`일 때 제독의 몸을 덮는 단추. */
+  const hitRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const displayTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -464,6 +487,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
       event.preventDefault();
+      // 콘솔 안에서는 뒤 화면도 Esc를 듣는다. 메뉴만 닫는다.
+      event.stopPropagation();
       closeContextMenu();
     };
     const onPointerDownOutside = (event: PointerEvent): void => {
@@ -471,11 +496,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         && (menuRef.current?.contains(event.target) || submenuRef.current?.contains(event.target))) return;
       closeContextMenu();
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, { capture: true });
     window.addEventListener("pointerdown", onPointerDownOutside, { capture: true });
     window.addEventListener("blur", closeContextMenu);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
       window.removeEventListener("pointerdown", onPointerDownOutside, { capture: true });
       window.removeEventListener("blur", closeContextMenu);
     };
@@ -487,19 +512,30 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     if (!canvas || !surface) return undefined;
 
     const initial = initialPropsRef.current;
+    const actorOnly = initial.pointerTarget === "actor";
     const runtime = createCompanion3dRuntime({
       canvas,
       workArea: initial.workArea,
       theme: initial.theme,
       visible: initial.visible,
       paused: initial.paused,
-      fuzz: DEFAULT_AVATAR_FUZZ,
+      fuzz: initial.avatarFuzz ?? DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
       roamConfig: { ...initial.roamConfig, initialPosition: initial.initialPosition },
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
       onOverlayMarkerChange: setMarker,
+      onActorHitChange: actorOnly ? (hit) => {
+        const button = hitRef.current;
+        if (!button) return;
+        button.hidden = hit === null;
+        if (!hit) return;
+        const area = latestPropsRef.current.workArea;
+        button.style.left = `${((hit.hitX - hit.hitRadius) / area.width) * 100}%`;
+        button.style.top = `${((hit.hitY - hit.hitRadius) / area.height) * 100}%`;
+        button.style.width = button.style.height = `${hit.hitRadius * 2}px`;
+      } : undefined,
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           setIsHoveringActor(!passthrough);
@@ -534,7 +570,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         runtime.setNotices(next);
         setNotices(next);
       },
-      onAvatarFuzzChanged: runtime.setFuzz,
+      onAvatarFuzzChanged: (fuzz) => {
+        if (latestPropsRef.current.avatarFuzz === undefined) runtime.setFuzz(fuzz);
+      },
     });
     sourceRef.current = source;
     latestPropsRef.current.onSourceReady?.(source);
@@ -567,6 +605,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
 
     const onWindowPointerMove = (event: PointerEvent): void => {
+      // 다른 화면이 제독 위를 덮었거나 그 화면이 끌기를 쥐고 있으면 커서가 제독에 닿은 것이 아니다.
+      if (actorOnly && capturedPointerId === null && !(event.target instanceof Node && stageRef.current?.contains(event.target))) {
+        runtime.handlePointerLeave();
+        return;
+      }
       runtime.handlePointerMove(...localPoint(event), event.pointerId);
     };
 
@@ -634,6 +677,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       });
     };
 
+    // 제독을 누르거나 끌어도 쓰던 입력창이 초점을 잃지 않는다.
+    const keepFocus = (event: MouseEvent): void => { if (actorOnly) event.preventDefault(); };
+    // 포인터 클릭은 위에서 처리한다. 여기에는 키보드로 누른 것만 온다.
+    const onHitClick = (event: MouseEvent): void => { if (event.detail === 0) runtime.openChat(); };
+    const hitButton = hitRef.current;
+    hitButton?.addEventListener("click", onHitClick);
+    surface.addEventListener("mousedown", keepFocus);
+
+    const keepOutTimer = initial.roamConfig?.keepOut ? window.setInterval(() => runtime.leaveKeepOut(), KEEP_OUT_CHECK_MS) : undefined;
+
     window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
     window.addEventListener("pointerup", onWindowPointerUp);
     window.addEventListener("pointercancel", onWindowPointerCancel);
@@ -643,6 +696,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     surface.addEventListener("contextmenu", onCanvasContextMenu);
 
     return () => {
+      window.clearInterval(keepOutTimer);
+      hitButton?.removeEventListener("click", onHitClick);
+      surface.removeEventListener("mousedown", keepFocus);
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", onWindowPointerUp);
       window.removeEventListener("pointercancel", onWindowPointerCancel);
@@ -713,6 +769,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setBatteryStillActive(batteryStillActive);
   }, [batteryStillActive]);
 
+  useEffect(() => {
+    runtimeRef.current?.setReducedMotion(reducedMotion);
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    if (avatarFuzz !== undefined) runtimeRef.current?.setFuzz(avatarFuzz);
+  }, [avatarFuzz]);
+
   const motionOptions: readonly { readonly value: CompanionMotionMode; readonly label: string }[] = [
     { value: "still", label: t("companion.menu.motionStill") },
     { value: "calm", label: t("companion.menu.motionCalm") },
@@ -747,8 +811,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       {hint && <span className="companion-overlay-menu-chevron" aria-hidden="true">{hint}</span>}
     </button>
   );
-  const menuToggle = (key: "stillOnBattery" | "hideOnFullScreen", label: string) => (
+  const menuToggle = (key: CompanionMenuToggle, label: string) => (
     <button
+      key={key}
       type="button"
       role="menuitemcheckbox"
       aria-checked={preferences[key]}
@@ -779,7 +844,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   return (
     <div
+      ref={stageRef}
       className="companion-overlay-stage"
+      data-pointer-target={pointerTarget}
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
@@ -789,8 +856,21 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         <canvas
           ref={canvasRef}
           className="companion-overlay-canvas"
-          aria-label={t("companion.overlay.canvasAria")}
+          aria-label={pointerTarget === "actor" ? undefined : t("companion.overlay.canvasAria")}
+          aria-hidden={pointerTarget === "actor" || undefined}
         />
+        {pointerTarget === "actor" && (
+          <button
+            ref={hitRef}
+            type="button"
+            className="companion-overlay-hit"
+            hidden
+            aria-label={t("companion.admiral")}
+            aria-haspopup="dialog"
+            aria-expanded={chatOpen}
+            data-testid="companion-actor"
+          />
+        )}
       </div>
       {visible && marker && markerLayout && (
         <div className="companion-overlay-markers">
@@ -932,8 +1012,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
               </div>
             </div>
             <div className="companion-overlay-menu-sep" role="separator" />
-            {menuToggle("stillOnBattery", t("companion.menu.stillOnBattery"))}
-            {menuToggle("hideOnFullScreen", t("companion.menu.hideOnFullScreen"))}
+            {menuToggles.map((key) => menuToggle(key, t(`companion.menu.${key}`)))}
             {displays && displays.length > 1 && callbacks?.onSelectDisplay && (
               <button
                 ref={displayTriggerRef}

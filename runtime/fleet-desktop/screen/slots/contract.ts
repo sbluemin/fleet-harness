@@ -4,6 +4,7 @@ export type {
   AppUpdateState,
   ConnectionSlot,
   ConnectionStatus,
+  DesktopCompanionBehavior,
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
   DesktopCompanionShortcutStatus,

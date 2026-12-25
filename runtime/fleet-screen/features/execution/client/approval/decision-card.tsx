@@ -74,13 +74,13 @@ export function ApprovalDecisionCard({ decision, ...fold }: { readonly decision:
   switch (decision.kind) {
     case "launch":
       return (
-        <DecisionFrame {...fold} decision={decision} subject={decision.approval.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation(); }}>
+        <DecisionFrame {...fold} decision={decision} subject={decision.approval.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation({ notice: { kind: "approval", id: decision.approval.id } }); }}>
           <AdmiralApprovalDeck approvals={[decision.approval]} language={language} onEnded={onEnded} />
         </DecisionFrame>
       );
     case "wave":
       return (
-        <DecisionFrame {...fold} decision={decision} subject={decision.task.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation(); }}>
+        <DecisionFrame {...fold} decision={decision} subject={decision.task.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation({ openMode: "chat" }); }}>
           <AdmiralOperationHold task={decision.task} language={language} onEnded={onEnded} />
         </DecisionFrame>
       );

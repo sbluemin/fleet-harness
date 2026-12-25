@@ -10,6 +10,7 @@ import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { openAdmiralPlanningInConsole } from "./admiral-planning.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
@@ -26,7 +27,6 @@ import {
   loadAdmiralState,
   loadAdmiralTranscript,
   openAdmiralConversation,
-  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
@@ -2673,14 +2673,6 @@ export function openAdmiralInConsole(): void {
   openAdmiralConversation();
 }
 
-export function openAdmiralPlanningInConsole(): void {
-  clearCommandBoardWorldReturn();
-  closeCommandBoard();
-  closeStageView();
-  suspendTheWorld();
-  openAdmiralPlanning();
-}
-
 export function openTaskforceInConsole(taskforceId: string): void {
   clearCommandBoardWorldReturn();
   openTaskforce(taskforceId);
@@ -2714,13 +2706,6 @@ export function syncSelectedCommodoreInConsole(commodoreId: string, askId?: stri
 export function syncSelectedTaskforceInConsole(taskforceId: string): void {
   if (!taskforceId) return;
   openTaskforce(taskforceId, { focusComposer: false });
-}
-
-export function syncSelectedAdmiralInConsole(): void {
-  clearCommandBoardWorldReturn();
-  closeCommandBoard();
-  closeStageView();
-  openAdmiralConversation({ focusComposer: false });
 }
 
 export function syncSelectedObjectiveInWorld(commodoreId: string, objectiveId: string): void {

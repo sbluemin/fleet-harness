@@ -5,7 +5,7 @@ import { useT } from "../../../../../core/client/src/i18n/index.js";
 import type { ContextRailSession } from "../../../shared/context-rail.js";
 import { useAvatarAccent } from "../../avatar-accent.js";
 import { ContextArc, ContextCard, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
-import { getContextRailState, setContextFlyout, useContextRailState } from "./store.js";
+import { useContextFlyout, useContextRailState } from "./store.js";
 import "./avatar-context-pill.css";
 
 /** 이름표가 앵커다. 아바타의 실제 캔버스와 상단 도구는 열고 닫을 때도 옮기지 않는다. */
@@ -23,15 +23,16 @@ export function AvatarContextPill({
   const accent = useAvatarAccent(avatarKey);
   const t = useT();
   const state = useContextRailState();
+  const { flyout, read: readFlyout, set: setContextFlyout } = useContextFlyout();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [hintDismissed, setHintDismissed] = useState(false);
   const id = useId();
-  const open = state.flyout === session.id;
+  const open = flyout === session.id;
   const { present, surfaceRef } = useAnchoredPopover({
     side: "top",
     active: open && anchor ? { id: session.id, anchor, value: session } : null,
     onSuperseded: () => {
-      if (getContextRailState().flyout === session.id) setContextFlyout(null);
+      if (readFlyout() === session.id) setContextFlyout(null);
     },
   });
   const visible = present !== null;

@@ -8,10 +8,11 @@ export type AdmiralLanguage = "en" | "ko";
 
 const EN = {
   "admiral.name": "Admiral",
-  "admiral.sidebarSubtitle.idle": "Ready",
-  "admiral.sidebarSubtitle.working": "Working",
-  "admiral.sidebarSubtitle.complete": "Report ready",
-  "admiral.sidebarSubtitle.attention": "Needs attention",
+  "admiral.statusLine.working": "Working",
+  "admiral.statusLine.complete": "Report ready",
+  "admiral.statusLine.attention": "Needs attention",
+  "admiral.popover.aria": "Admiral chat",
+  "admiral.popover.close": "Close Admiral chat",
   "admiral.star.idle": "Idle",
   "admiral.star.working": "Understanding request",
   "admiral.star.workingTasks": "{n} operations in progress",
@@ -196,10 +197,11 @@ export type AdmiralMessageKey = keyof typeof EN;
 
 const KO: Record<AdmiralMessageKey, string> = {
   "admiral.name": "제독",
-  "admiral.sidebarSubtitle.idle": "대기 중",
-  "admiral.sidebarSubtitle.working": "진행 중",
-  "admiral.sidebarSubtitle.complete": "보고 완료",
-  "admiral.sidebarSubtitle.attention": "확인 필요",
+  "admiral.statusLine.working": "진행 중",
+  "admiral.statusLine.complete": "보고 완료",
+  "admiral.statusLine.attention": "확인 필요",
+  "admiral.popover.aria": "제독 대화창",
+  "admiral.popover.close": "제독 대화창 닫기",
   "admiral.star.idle": "대기 중",
   "admiral.star.working": "요청 파악 중",
   "admiral.star.workingTasks": "작전 {n}건 진행 중",

@@ -684,7 +684,8 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.setPreferences",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay"],
+    // 본 창 안에 선 제독도 같은 크기와 움직임을 쓴다.
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateSetPreferencesArgs,
   }),
   selectDisplay: defineCompanionAction<
