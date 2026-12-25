@@ -233,7 +233,7 @@ pub async fn mount_veil_view(
                     }
                 });
                 // Keep transparent Windows caption buttons above and hit-testable over the veil.
-                window_windows::resubclass_children_and_refresh();
+                window_windows::raise_caption_overlay();
                 finish(Ok(()));
                 Ok(())
             })),
@@ -270,7 +270,7 @@ pub async fn mount_veil_view(
             for delay_ms in [150u64, 500] {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 let _ = app.run_on_main_thread(|| {
-                    window_windows::resubclass_children_and_refresh();
+                    window_windows::raise_caption_overlay();
                 });
             }
         });
@@ -329,6 +329,7 @@ pub fn dismiss_veil(app: &AppHandle) {
                 }
             }
         });
+        window_windows::raise_caption_overlay();
     });
 }
 
