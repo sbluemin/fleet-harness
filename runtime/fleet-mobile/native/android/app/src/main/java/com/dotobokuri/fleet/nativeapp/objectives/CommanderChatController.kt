@@ -392,9 +392,9 @@ internal object CommanderChatProjector {
     )
   }
 
-  /** A copy tells this session what the person said to someone else. */
+  /** A copy that names a target tells this session what the person said to someone else. Words to everyone are copies without one. */
   private val AgentChatOrigin.isAddressedByPerson: Boolean
-    get() = this is AgentChatOrigin.Human && !isCopy
+    get() = this is AgentChatOrigin.Human && (!isCopy || targetObjectiveId == null)
 
   private fun buildDispatchBubble(
     id: String,

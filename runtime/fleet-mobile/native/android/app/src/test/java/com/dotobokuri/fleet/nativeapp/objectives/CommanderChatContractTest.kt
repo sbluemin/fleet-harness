@@ -168,6 +168,7 @@ class CommanderChatContractTest {
     val obj = sampleObjective(members = listOf(member))
     val relay = """"by":{"kind":"plugin","pluginId":"objectives"}"""
     val person = """"by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"22222222-2222-4222-8222-222222222222"}}"""
+    val everyone = """"by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"33333333-3333-4333-8333-333333333333","copy":true}}"""
     val rawHistory = """
       {
         "entries": [
@@ -188,7 +189,11 @@ class CommanderChatContractTest {
           {"seq":15,"at":150,"event":{"kind":"text","text":"notice reply"}},
           {"seq":16,"at":160,"event":{"kind":"turn-inject","text":"Also this",$person}},
           {"seq":17,"at":170,"event":{"kind":"text","text":"joined reply"}},
-          {"seq":18,"at":180,"event":{"kind":"turn-end","ok":true,"answer":"joined reply"}}
+          {"seq":18,"at":180,"event":{"kind":"turn-end","ok":true,"answer":"joined reply"}},
+          {"seq":19,"at":190,"event":{"kind":"dispatch","text":"Status, everyone",$everyone}},
+          {"seq":20,"at":200,"event":{"kind":"turn-start"}},
+          {"seq":21,"at":210,"event":{"kind":"text","text":"reply to everyone"}},
+          {"seq":22,"at":220,"event":{"kind":"turn-end","ok":true,"answer":"reply to everyone"}}
         ]
       }
     """.trimIndent()
@@ -196,11 +201,11 @@ class CommanderChatContractTest {
       .project(obj, mapOf(member.id to CommanderChatProtocol.parseHistory(rawHistory, member.id)), korean = false)
 
     assertEquals(
-      listOf("answer to person", "joined reply"),
+      listOf("answer to person", "joined reply", "reply to everyone"),
       projection.timeline.filterIsInstance<CommanderChatTimelineItem.AgentBubble>().map { it.text },
     )
     assertEquals(
-      listOf("How far?", "Also this"),
+      listOf("How far?", "Also this", "Status, everyone"),
       projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().map { it.text },
     )
     // Questions and failures reach the person whoever opened the turn.
