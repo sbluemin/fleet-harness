@@ -143,11 +143,11 @@ function createCompanionFixture({ admiral = false }: { readonly admiral?: boolea
 /** What the owner of the chat window does: runs the shared rules on what happened and hands over only the result. */
 function nextTarget(from: CompanionChatTarget, event: AdmiralTalkEvent, connectionId = from.connectionId): CompanionChatTarget {
   const talk = connectionId === from.connectionId ? from.talk : stepAdmiralTalk(from.talk, { type: "server" });
-  return { talk: stepAdmiralTalk(talk, event), connectionId };
+  return { talk: stepAdmiralTalk(talk, event), connectionId, card: from.card };
 }
 
 function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "chat" }): CompanionChatTarget {
-  return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId }, event);
+  return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);
 }
 
 async function flushUi(ms = 40): Promise<void> {

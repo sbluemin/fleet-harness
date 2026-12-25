@@ -30,7 +30,7 @@ function fakeWindow() {
     isFocused: () => visible,
     getBounds: () => bounds,
     setBounds: (next: CompanionBounds) => { bounds = next; },
-    setMinimumSize() {}, setResizable() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
+    setShape() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
     show: () => { visible = true; },
     showInactive: () => { visible = true; },
     focus() {}, blur() {},
@@ -83,6 +83,7 @@ function desktopHost() {
     },
     talk: () => controller.getChatBootstrapData().talk,
     isShown: chat.isVisible,
+    consoleShown: () => controller.setMainWindowVisible(true),
     dispose: () => controller.dispose(),
   };
 }
@@ -96,7 +97,12 @@ describe("Admiral talk contract on the desktop", () => {
         host.does(does);
         return { does, view: admiralTalkContractView(host.talk()), window: host.isShown() };
       });
-      expect(seen).toEqual(steps.map(({ does, ...view }) => ({ does, view, window: view.shows !== "away" })));
+      // 콘솔을 열 때는 카드만 비운다. 창까지 숨기면 콘솔 창이 늦게 떠서, 투명한 창은 콘솔이 보일 때까지 남는다.
+      expect(seen).toEqual(steps.map(({ does, ...view }) => ({ does, view, window: view.shows !== "away" || does.type === "console" })));
+      if (steps.at(-1)?.does.type === "console") {
+        host.consoleShown();
+        expect(host.isShown()).toBe(false);
+      }
     } finally {
       host.dispose();
       vi.useRealTimers();

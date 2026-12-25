@@ -19,6 +19,8 @@ import themeBootSource from "./public/theme-boot.js?raw";
 const COMMODORE_B = "22222222-2222-4222-8222-222222222222";
 const CHAT = { ...ADMIRAL_TALK_AWAY, form: "chat" } as const;
 const CHAT_ASK = { ...CHAT, openAsk: true } as const;
+const CARD = { x: 28, y: 22, width: 460, height: 620 } as const;
+const MOVED_CARD = { x: 28, y: 60, width: 530, height: 485 } as const;
 
 afterEach(() => {
   delete (window as unknown as Record<string, unknown>).fleetDesktop;
@@ -166,6 +168,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       homeConnectionId: "home",
       talk: CHAT,
       connectionId: "home",
+      card: CARD,
       theme: "dark",
       locale: "en",
     };
@@ -205,17 +208,17 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     expect(document.documentElement.style.colorScheme).toBe("dark");
 
     // Initial selection is recovered from bootstrap even before any companionChatTargetChanged arrives.
-    expect(captured.options?.initialTarget).toEqual({ talk: CHAT, connectionId: "home" });
+    expect(captured.options?.initialTarget).toEqual({ talk: CHAT, connectionId: "home", card: CARD });
     expect(captured.options?.initialTheme).toBe("dark");
     expect(captured.options?.initialLocale).toBe("en");
 
     // Non-home connectionId target events are rejected (strict homeConnectionId-only boundary).
-    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-server-99" });
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-server-99", card: MOVED_CARD });
     expect(targetUpdates).toEqual([]);
 
     // Valid home target change updates the mounted screen.
-    fake.emitTargetChanged({ talk: CHAT_ASK, connectionId: "home" });
-    expect(targetUpdates).toEqual([{ talk: CHAT_ASK, connectionId: "home" }]);
+    fake.emitTargetChanged({ talk: CHAT_ASK, connectionId: "home", card: MOVED_CARD });
+    expect(targetUpdates).toEqual([{ talk: CHAT_ASK, connectionId: "home", card: MOVED_CARD }]);
 
     fake.emitThemeChanged("light");
     fake.emitLocaleChanged("ko");
@@ -249,6 +252,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       ],
       talk: CHAT_ASK,
       connectionId: "wsl-ubuntu",
+      card: CARD,
     });
     let slots!: ScreenSlots;
     let options!: CompanionChatOptions;
@@ -269,9 +273,9 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     });
     const labels = (): string[] => slots.connections.all.get().map((c) => c.label.get());
 
-    expect(options.initialTarget).toEqual({ talk: CHAT_ASK, connectionId: "wsl-ubuntu" });
+    expect(options.initialTarget).toEqual({ talk: CHAT_ASK, connectionId: "wsl-ubuntu", card: CARD });
     expect(labels()).toEqual(["This computer", "Ubuntu"]);
-    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab" });
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab", card: CARD });
     expect(targets).toEqual([]);
 
     fake.emitStateChanged({
@@ -281,8 +285,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
         { id: "remote-lab", kind: "remote", label: "Lab Server" },
       ],
     });
-    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab" });
-    expect(targets).toEqual([{ talk: CHAT, connectionId: "remote-lab" }]);
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab", card: CARD });
+    expect(targets).toEqual([{ talk: CHAT, connectionId: "remote-lab", card: CARD }]);
     fake.emitLocaleChanged("ko");
     expect(labels()).toEqual(["이 컴퓨터", "Lab Server"]);
 
@@ -299,7 +303,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     const preload = createScreenPreloadApi({
       sendSync: () => ({
         schemaVersion: 1, document: "companion-chat", platform: "darwin", locale: "en", theme: "dark", enabled: true,
-        mainWindowVisible: false, homeConnectionId: "home", talk: CHAT, connectionId: "home",
+        mainWindowVisible: false, homeConnectionId: "home", talk: CHAT, connectionId: "home", card: CARD,
         connections: [{ id: "home", kind: "home", label: "Home" }, { id: "lab", kind: "remote", label: "Lab" }],
       }),
       invoke,

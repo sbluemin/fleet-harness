@@ -743,13 +743,15 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.getState",
       "companion.openExternal",
       "companion.openMainWindow",
+      "companion.pickImages",
       "companion.resetPosition",
+      "companion.resizeChat",
       "companion.savePosition",
       "companion.selectDisplay",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
-      "companion.setQuickHeight",
+      "companion.setQuickSize",
       "companion.setShortcut",
       "companion.setSnoozed",
       "companion.summonChat",
@@ -1546,14 +1548,25 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
-    exercisedActions.add("companion.setQuickHeight");
-    const setQuickHeightResult = await ipc.invokeCall(
+    exercisedActions.add("companion.setQuickSize");
+    const setQuickSizeResult = await ipc.invokeCall(
       companionChatDoc.contents,
       companionChatDoc.mainFrame,
-      "companion.setQuickHeight",
-      { height: 120 },
+      "companion.setQuickSize",
+      { height: 120, top: 0, bottom: 0 },
     );
-    documentBoundSamples.push({ label: "action:companion.setQuickHeight", value: setQuickHeightResult });
+    documentBoundSamples.push({ label: "action:companion.setQuickSize", value: setQuickSizeResult });
+    exercisedActions.add("companion.resizeChat");
+    const resizeChatResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.resizeChat",
+      { edge: "se", dx: 0, dy: 0, phase: "start" },
+    );
+    documentBoundSamples.push({ label: "action:companion.resizeChat", value: resizeChatResult });
+    exercisedActions.add("companion.pickImages");
+    const pickImagesResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.pickImages", {});
+    documentBoundSamples.push({ label: "action:companion.pickImages", value: pickImagesResult });
     exercisedActions.add("companion.talk");
     const talkResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
@@ -1577,6 +1590,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.chatTargetChanged", {
       talk: ADMIRAL_TALK_AWAY,
       connectionId: "home",
+      card: { x: 28, y: 22, width: 460, height: 620 },
     });
     bridge.emit("companion.themeChanged", { theme: "dark" });
     bridge.emit("companion.localeChanged", { locale: "ko" });
