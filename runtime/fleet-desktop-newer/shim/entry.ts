@@ -18,7 +18,7 @@ function decode(value: unknown): unknown {
   return value;
 }
 
-if (native && window === window.top && location.protocol === "fleet-desktop:") {
+if (native && window === window.top && location.protocol === "fleet-desktop:" && location.pathname !== "/__fleet/blank") {
   let listener: ((event: unknown, envelope: unknown) => void) | null = null;
   Object.defineProperty(window, "__fleetDesktopDeliver", { value: (envelope: unknown) => listener?.(null, decode(envelope)) });
   const api = createScreenPreloadApi({

@@ -16,6 +16,7 @@ use super::{bridge::{Bridge, Caller}, hub::Hub, log::Logger, types::Role};
 pub const APP_ORIGIN: &str = "fleet-desktop://app";
 const SCHEME: &str = "fleet-desktop";
 const HANDLER: &str = "fleetDesktop";
+const BLANK: &str = "fleet-desktop://app/__fleet/blank";
 const MAX_CHUNK: usize = 256 * 1024;
 
 /// One request a Fleet document made to `fleet-desktop://app`. Header names are lower case.
@@ -136,6 +137,11 @@ impl Scheme {
             tauri::async_runtime::spawn(async move { reply.chunk(body).await; reply.finish(); });
             return;
         }
+        if url == BLANK {
+            reply.head(200, vec![("Content-Type".into(), "text/html; charset=utf-8".into()), ("Content-Security-Policy".into(), "default-src 'none'".into())]);
+            tauri::async_runtime::spawn(async move { reply.chunk(Bytes::from_static(b"<!doctype html><title></title>")).await; reply.finish(); });
+            return;
+        }
         let body = request.HTTPBody().map(|data| Bytes::from(data.to_vec())).unwrap_or_default();
         let is_document = headers.contains_key("upgrade-insecure-requests");
         let method = request.HTTPMethod().map(|method| method.to_string()).unwrap_or_else(|| "GET".into());
@@ -202,7 +208,21 @@ impl WebHost {
     /// Start a window for one Fleet document. The owner adds size, chrome and level, then builds it on the main thread.
     /// Call `closed` when the window is destroyed.
     pub fn window<'a>(&'a self, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-        let url = format!("{APP_ORIGIN}/{}", role.document());
+        self.window_at(format!("{APP_ORIGIN}/{}", role.document()), label, role, hub, shim)
+    }
+
+    /// Same window with an empty page. The bootstrap is read once at document start, so a document that must see the home
+    /// Console starts here and is opened with `open_document` when the Console is ready (Electron loads the screen then too).
+    pub fn window_blank<'a>(&'a self, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+        self.window_at(BLANK.into(), label, role, hub, shim)
+    }
+
+    pub fn open_document(&self, label: &str, role: Role) -> super::Result<()> {
+        let window = self.app.get_webview_window(label).ok_or("no such window")?;
+        Ok(window.navigate(format!("{APP_ORIGIN}/{}", role.document()).parse()?)?)
+    }
+
+    fn window_at<'a>(&'a self, url: String, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
         self.shared.bridge.attach(label, role);
         let owner = label.to_owned();
         let log = self.shared.log.clone();
