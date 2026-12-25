@@ -24,7 +24,7 @@ import {
   type BrowserPluginOptions,
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
-import { SHARED_CHROME_GROUP, createChromeSharedGroup } from "./chrome-shared-group.js";
+import { createChromeSharedGroup } from "./chrome-shared-group.js";
 import type { BrowserCondition } from "./semantic.js";
 
 export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
@@ -38,6 +38,8 @@ export interface FleetChromeBridge {
 export interface ChromeMcpDeps extends BrowserMcpDeps {
   readonly chrome: FleetChromeBridge;
   readonly commodoreLabel?: (id: string) => string | undefined;
+  /** Stable across restarts. One Desktop can connect several Consoles to the same Chrome. */
+  readonly consoleId: () => string;
 }
 
 interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" | "groupLabel"> {
@@ -699,6 +701,8 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const pluginConnections = new Map<string, BrowserPluginConnection>();
   const activeCalls = new Map<AbortController, ChromeCaller>();
   const sharedGroup = createChromeSharedGroup();
+  // Claims are per Console, so the group is too. As the tabs' owner, it also keeps them out of an Objective's cleanup.
+  const sharedKey = () => `fleet:shared:${deps.consoleId()}`;
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
   const language = () => deps.language?.() ?? "en";
 
@@ -719,7 +723,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const fireRelease = (owner: string, participant: string, reason = "turn") => {
     abortCalls((caller) => caller.owner === owner && caller.participant === participant);
     // A turn end stops operating shared tabs but keeps the claim, so a person can sign in between turns.
-    if (sharedGroup.holds(participant)) void releaseTabs(SHARED_CHROME_GROUP, participant, reason);
+    if (sharedGroup.holds(participant)) void releaseTabs(sharedKey(), participant, reason);
     void releaseTabs(owner, participant, reason);
   };
 
@@ -731,14 +735,14 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const returnShared = (owner: string, participant: string) => {
     if (sharedGroup.holds(participant)) {
       abortCalls((caller) => caller.owner === owner && caller.participant === participant);
-      void releaseTabs(SHARED_CHROME_GROUP, participant, "returned");
+      void releaseTabs(sharedKey(), participant, "returned");
     }
     sharedGroup.giveBack(participant);
   };
 
   const forgetShared = (id: string) => {
     const participant = sharedGroup.forget(id);
-    if (participant) void releaseTabs(SHARED_CHROME_GROUP, participant, "released");
+    if (participant) void releaseTabs(sharedKey(), participant, "released");
   };
 
   const executeTool = async (
@@ -760,7 +764,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           ...(claim.holder ? { holder: claim.holder } : {}), retryAfterSeconds: claim.retryAfterSeconds,
         });
       }
-      if (claim.previous) await releaseTabs(SHARED_CHROME_GROUP, claim.previous, "taken_over");
+      if (claim.previous) await releaseTabs(sharedKey(), claim.previous, "taken_over");
+      // Its own group's tab would stay busy for others while every call goes to the shared group.
+      if (claim.entered) await releaseTabs(caller.owner, caller.participant, "shared");
     }
     if (sharedGroup.lost(caller.participant)) return refuse("chrome_shared_lost", language());
     sharedGroup.renew(caller.participant);
@@ -787,7 +793,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const inShared = sharedGroup.holds(caller.participant);
       // Restricted for everyone, so an agent cannot move a user tab where other commodores reach it.
       const group = inShared
-        ? { owner: SHARED_CHROME_GROUP, groupKey: SHARED_CHROME_GROUP, groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
+        ? { owner: sharedKey(), groupKey: sharedKey(), groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
         : { owner: caller.owner, groupKey: caller.groupKey, groupLabel: caller.groupLabel, restrictToGroup: caller.restrictToGroup };
       const result = await deps.chrome.run({
         action: spec.id,

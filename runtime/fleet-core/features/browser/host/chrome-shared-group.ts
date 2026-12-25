@@ -1,6 +1,3 @@
-/** Group identity for shared tabs. As their owner too, it keeps them out of any Objective's own cleanup. */
-export const SHARED_CHROME_GROUP = "fleet:shared";
-
 /** Long enough for a person to sign in between turns, short enough that a forgotten claim frees itself. */
 const IDLE_MS = 10 * 60_000;
 
@@ -11,7 +8,7 @@ interface Holder {
 }
 
 type Claim =
-  | { readonly held: true; readonly previous?: string }
+  | { readonly held: true; readonly entered: boolean; readonly previous?: string }
   | { readonly held: false; readonly holder: string; readonly retryAfterSeconds: number };
 
 /**
@@ -35,11 +32,12 @@ export function createChromeSharedGroup() {
       if (current && !holds(caller.participant) && current.expiresAt > now) {
         return { held: false, holder: current.label, retryAfterSeconds: Math.ceil((current.expiresAt - now) / 1000) };
       }
-      const previous = current && !holds(caller.participant) ? current : null;
+      const entered = !holds(caller.participant);
+      const previous = entered ? current : null;
       if (previous) lost.set(previous.participant, previous.owner);
       lost.delete(caller.participant);
       lease = { owner: caller.owner, participant: caller.participant, label: caller.label, expiresAt: now + IDLE_MS };
-      return { held: true, ...(previous ? { previous: previous.participant } : {}) };
+      return { held: true, entered, ...(previous ? { previous: previous.participant } : {}) };
     },
 
     renew(participant: string): void {

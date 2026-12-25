@@ -76,6 +76,7 @@ function makeFixture(options: {
     useContext: (id) => ({ contextId: id === "member" ? "obj-a" : id, participantId: `part:${id}` }),
     commodoreExists: (id) => id === "cmd-1" || id === "cmd-2",
     commodoreLabel: () => "크롬",
+    consoleId: () => "console-1",
     language: () => options.language ?? "en",
   });
   return { host, chrome, calls, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
@@ -251,19 +252,21 @@ describe("fleet-chrome MCP host", () => {
         JSON.parse(String((await execTool(session.tools.find((tool) => tool.name === name)!, args)).content[0]?.text));
       return { session, call, participant: `commodore-session:commodore:${id}` };
     };
-    const shared = { owner: "fleet:shared", groupKey: "fleet:shared", restrictToGroup: true };
+    const shared = { owner: "fleet:shared:console-1", groupKey: "fleet:shared:console-1", restrictToGroup: true };
     try {
       const a = connect("cmd-1");
       const b = connect("cmd-2");
+      await a.call("navigate", { url: "https://a.example" });
       expect(await a.call("tabs_context", { shared: true })).toEqual({ tabs: [], shared: true });
       expect(calls.at(-1)).toMatchObject({ ...shared, action: "tabs_context", input: {}, participant: a.participant });
+      expect(calls).toContainEqual({ action: "release", input: { reason: "shared" }, owner: "commodore:cmd-1", participant: a.participant });
       expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use", holder: "크롬 · Agent", retryAfterSeconds: 600 });
       await b.call("navigate", { url: "https://b.example" });
       expect(calls.at(-1)).toMatchObject({ owner: "commodore:cmd-2", groupKey: "commodore:cmd-2", restrictToGroup: false });
 
       // The claim outlives a turn and an uncontended idle period.
       a.session.endTurn();
-      expect(calls).toContainEqual({ action: "release", input: { reason: "turn" }, owner: "fleet:shared", participant: a.participant });
+      expect(calls).toContainEqual({ action: "release", input: { reason: "turn" }, owner: "fleet:shared:console-1", participant: a.participant });
       vi.advanceTimersByTime(601_000);
       await a.call("observe");
       expect(calls.at(-1)).toMatchObject(shared);
