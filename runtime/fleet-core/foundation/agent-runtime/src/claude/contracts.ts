@@ -148,6 +148,8 @@ export interface ClaudeToolPermissionContext {
   readonly toolUseId: string;
   /** 턴이 끊기면 신호가 온다. 대기 중인 질문을 정리하는 근거다. */
   readonly signal: AbortSignal;
+  /** The call comes from a subagent, not the main thread. */
+  readonly subagent?: boolean;
 }
 
 /**

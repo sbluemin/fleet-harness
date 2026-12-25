@@ -47,6 +47,7 @@ describe("commander chat CLI failure classification", () => {
     for (const [refusal, code] of [
       [new RuntimeError("unsupported", "This Codex model does not support the selected reasoning effort."), "chat_model_unsupported"],
       [new RuntimeError("authentication-required", "Sign in to Codex to continue."), "chat_cli_signed_out"],
+      [new RuntimeError("busy", "A Claude turn is already running"), "chat_turn_failed"],
     ] as const) {
       const events: AgentChatStreamEvent[] = [];
       const registry = new AgentChatRegistry(vi.fn() as never);

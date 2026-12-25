@@ -3853,10 +3853,12 @@ export class AgentChatRegistry {
  * 세션을 열거나 보낼 때 런타임이 이 좌표를 거절한 사유. 사람이 고칠 수 있는 거절만 가른다 — 로그인이 없거나(계정 홈),
  * 고른 모델·강도·속도를 그 공급자·계정이 받지 않는다. 사유 문장은 런타임이 쓴 사람용 문장이며 자격 증명 모양은 가린다.
  */
-function runtimeRefusal(error: unknown): { readonly code: "chat_cli_signed_out" | "chat_model_unsupported"; readonly failure: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnFailure } | null {
+function runtimeRefusal(error: unknown): { readonly code: "chat_cli_signed_out" | "chat_model_unsupported" | "chat_turn_failed"; readonly failure: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnFailure } | null {
   if (!(error instanceof RuntimeError)) return null;
   const details = maskSecrets(error.message).slice(0, 2_000);
   if (error.code === "authentication-required") return { code: "chat_cli_signed_out", failure: { error: "authentication_failed", error_details: details } };
+  // 모델 탓이 아니다 — 턴 보고에만 사유를 남기고 화면에는 일반 실패로 선다.
+  if (error.code === "busy") return { code: "chat_turn_failed", failure: { error: "session_busy", error_details: details } };
   if (error.code === "unsupported" || error.code === "invalid-request") return { code: "chat_model_unsupported", failure: { error: "model_unsupported", error_details: details } };
   return null;
 }
