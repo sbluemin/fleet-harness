@@ -691,6 +691,7 @@ impl VeilController {
         {
             let my_gen = self.veil_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let veil_gen_cb = self.veil_gen.clone();
+            let software_rendering = crate::core::webhost::software_rendering(self.ctx.env.packaged);
             let html_path = std::fs::canonicalize(&self.entry_html_path)
                 .unwrap_or_else(|_| self.entry_html_path.clone());
             let dir_path = html_path
@@ -735,6 +736,9 @@ impl VeilController {
                     .unwrap_or_default();
 
                 let config = WKWebViewConfiguration::new(mtm);
+                if software_rendering {
+                    crate::core::webhost::switch_off(&config, &crate::core::webhost::HARDWARE_DRAWING);
+                }
                 let world = WKContentWorld::defaultClientWorld(mtm);
                 let handler = macos_drag::VeilDragHandler::new(mtm, window_ctrl, expected_url);
                 let ucc = config.userContentController();

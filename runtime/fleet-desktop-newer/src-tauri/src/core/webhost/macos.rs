@@ -207,15 +207,22 @@ fn configuration(shared: &Arc<Shared>, label: &str, role: Role) -> Retained<WKWe
             off.extend(["HiddenPageDOMTimerThrottlingEnabled", "HiddenPageDOMTimerThrottlingAutoIncreases", "PageVisibilityBasedProcessSuppressionEnabled"]);
         }
         if shared.software_rendering {
-            off.extend(["AcceleratedDrawingEnabled", "CanvasUsesAcceleratedDrawing", "UseGPUProcessForDOMRenderingEnabled", "UseGPUProcessForCanvasRenderingEnabled", "UseGPUProcessForWebGLEnabled"]);
+            off.extend(HARDWARE_DRAWING);
         }
-        let features: Retained<NSArray<AnyObject>> = msg_send![objc2::class!(WKPreferences), _features];
-        for feature in features.iter() {
-            let key: Retained<NSString> = msg_send![&*feature, key];
-            if off.contains(&key.to_string().as_str()) {
-                let _: () = msg_send![&*configuration.preferences(), _setEnabled: false, forFeature: &*feature];
-            }
-        }
+        switch_off(&configuration, &off);
         configuration
+    }
+}
+
+/// Off in test runs on a VM whose WebKit cannot draw with the GPU.
+pub const HARDWARE_DRAWING: [&str; 5] = ["AcceleratedDrawingEnabled", "CanvasUsesAcceleratedDrawing", "UseGPUProcessForDOMRenderingEnabled", "UseGPUProcessForCanvasRenderingEnabled", "UseGPUProcessForWebGLEnabled"];
+
+pub unsafe fn switch_off(configuration: &WKWebViewConfiguration, keys: &[&str]) {
+    let features: Retained<NSArray<AnyObject>> = msg_send![objc2::class!(WKPreferences), _features];
+    for feature in features.iter() {
+        let key: Retained<NSString> = msg_send![&*feature, key];
+        if keys.contains(&key.to_string().as_str()) {
+            let _: () = msg_send![&*configuration.preferences(), _setEnabled: false, forFeature: &*feature];
+        }
     }
 }

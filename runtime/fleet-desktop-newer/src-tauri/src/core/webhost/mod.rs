@@ -17,6 +17,12 @@ mod platform;
 mod platform;
 
 pub use platform::AppReply;
+#[cfg(target_os = "macos")]
+pub use platform::{switch_off, HARDWARE_DRAWING};
+
+pub fn software_rendering(packaged: bool) -> bool {
+    !packaged && std::env::var("FLEET_E2E_DESKTOP_SOFTWARE_RENDERING").as_deref() == Ok("1")
+}
 
 pub const APP_ORIGIN: &str = "fleet-desktop://app";
 const SCHEME: &str = "fleet-desktop";
@@ -95,7 +101,7 @@ pub struct WebHost { shared: Arc<Shared>, platform: platform::Host }
 
 impl WebHost {
     pub fn new(app: AppHandle, bridge: Arc<Bridge>, log: Logger, env: &super::env::DesktopEnv) -> Arc<Self> {
-        let software_rendering = !env.packaged && std::env::var("FLEET_E2E_DESKTOP_SOFTWARE_RENDERING").as_deref() == Ok("1");
+        let software_rendering = software_rendering(env.packaged);
         let target = app.clone();
         bridge.set_deliver(Box::new(move |label, envelope| platform::deliver(&target, label, envelope)));
         let shared = Arc::new(Shared { app, bridge, scheme: OnceLock::new(), download: OnceLock::new(), log, profile: env.user_data.join("webview"), software_rendering });
