@@ -95,7 +95,7 @@ struct TaskForceTopicChange: View {
         }
       }
     }
-    .fleetFont(.caption1)
+    .fleetText(.aux)
     .foregroundStyle(FleetPalette.secondary)
     .frame(maxWidth: .infinity)
     .padding(.horizontal, 10)

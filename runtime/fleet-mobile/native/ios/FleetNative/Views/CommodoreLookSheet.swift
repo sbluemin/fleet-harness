@@ -165,7 +165,7 @@ struct CommodoreLookSheet: View {
           nameField
           if let errorText {
             Label(errorText, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(.red)
               .accessibilityIdentifier("commodoreLookError")
           }
@@ -328,7 +328,7 @@ struct CommodoreLookHero: View {
         .accessibilityLabel(strings.preview)
         .accessibilityIdentifier("commodoreLookPreview")
         Text(strings.baseName(base, spec: spec))
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(.secondary)
       }
     }
@@ -432,7 +432,7 @@ struct CommodoreLookPicker: View {
       .opacity(isPromoted ? 0.4 : 1)
       if isPromoted {
         Text(strings.toneLocked)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(.secondary)
       }
     }
@@ -507,7 +507,7 @@ struct CommodoreLookEditing: ViewModifier {
         Text(applied.failed ? strings.lookFailed : applied.previous == nil ? applied.message : strings.applied)
           .fleetFont(.subheadline, weight: .semibold)
         if !applied.failed, applied.previous != nil, applied.message == strings.voiceNextTurn {
-          Text(applied.message).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+          Text(applied.message).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)

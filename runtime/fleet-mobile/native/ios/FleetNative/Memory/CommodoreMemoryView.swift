@@ -55,7 +55,6 @@ struct CommodoreMemoryView: View {
             query: store.query,
             previousTitle: store.previousEntryTitle,
             strings: store.strings,
-            onBack: { store.popTrail() },
             onBackToRoot: { store.clearTrail() },
             onSelectEntry: { store.openEntry($0) },
             onSelectSource: { store.selectedSource = $0 },
@@ -384,7 +383,6 @@ private struct MemoryEntryDetailView: View {
   let query: String
   let previousTitle: String?
   let strings: MemoryStrings
-  let onBack: () -> Void
   let onBackToRoot: () -> Void
   let onSelectEntry: (String) -> Void
   let onSelectSource: (MemorySource) -> Void
@@ -405,23 +403,15 @@ private struct MemoryEntryDetailView: View {
 
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        // Inline trail back control (never replaces host close button)
-        HStack(spacing: 12) {
-          Button(action: onBack) {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.left")
-                .font(.system(size: 13, weight: .semibold))
-              Text(previousTitle ?? strings.title)
-                .fleetText(.aux, weight: .medium)
-                .lineLimit(1)
-            }
+        if previousTitle != nil {
+          Button(action: onBackToRoot) {
+            Text(strings.backToList)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: FleetSpace.touch)
+              .contentShape(Rectangle())
           }
-          Spacer()
-          if previousTitle != nil {
-            Button(strings.title, action: onBackToRoot)
-              .fleetText(.aux)
-              .foregroundStyle(FleetPalette.secondary)
-          }
+          .buttonStyle(.plain)
         }
 
         // Breadcrumb: Memory / Branch / Topic

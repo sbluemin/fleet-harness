@@ -221,7 +221,7 @@ private struct AttachmentEditor: View {
     VStack(spacing: 4) {
       Image(systemName: choice.symbol).frame(height: 21)
       HStack(spacing: 3) {
-        Text(choice.title(ko)).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+        Text(choice.title(ko)).fleetText(.aux).lineLimit(1).minimumScaleFactor(0.75)
         if menu { Image(systemName: "chevron.down").font(.caption2) }
       }
     }

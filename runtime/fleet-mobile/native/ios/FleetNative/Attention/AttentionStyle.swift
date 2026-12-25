@@ -131,29 +131,3 @@ extension AttentionDestination {
     }
   }
 }
-
-// MARK: - Shared Count Badge
-
-/// Console-wide identical attention row count badge. Hidden when count <= 0.
-struct AttentionCountBadge: View {
-  let count: Int
-  var strings: AttentionStrings = .current
-  var emphasized: Bool = true
-
-  var body: some View {
-    if count > 0 {
-      Text(count > 99 ? "99+" : "\(count)")
-        .font(.caption2.weight(.bold).monospacedDigit())
-        .foregroundStyle(emphasized ? AttentionPalette.awaitingForeground : .secondary)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .frame(minWidth: 22, minHeight: 20)
-        .background(
-          emphasized ? AttentionPalette.awaitingBackground : AttentionPalette.subtleFill,
-          in: Capsule()
-        )
-        .accessibilityLabel(strings.attentionCountAccessibility(count))
-        .accessibilityIdentifier("attentionCountBadge")
-    }
-  }
-}

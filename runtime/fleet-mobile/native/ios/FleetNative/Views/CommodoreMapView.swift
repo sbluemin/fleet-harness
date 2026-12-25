@@ -14,6 +14,7 @@ struct CommodoreMapView: View {
   let onRequest: (OwnerConversationRequest) -> Void
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dismiss) private var dismiss
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   @Environment(\.objectiveReferenceModes) private var referenceModes
 
@@ -111,17 +112,6 @@ struct CommodoreMapView: View {
     .onChange(of: selectedId) { _, next in
       if next != "desc" { profile.closeDescription() }
     }
-    .navigationBarBackButtonHidden(hasPanelBack)
-    .toolbar {
-      if hasPanelBack {
-        ToolbarItem(placement: .topBarLeading) {
-          Button(action: stepBack) {
-            Image(systemName: "chevron.left").frame(width: 44, height: 44)
-          }
-          .accessibilityLabel(isKorean ? "뒤로" : "Back")
-        }
-      }
-    }
     .onChange(of: derived.fullGraph.branchOrder) { _, order in
       let valid = Set(order)
       let pruned = picks.filter { chip in
@@ -133,6 +123,11 @@ struct CommodoreMapView: View {
     .onChange(of: picks) { _, _ in dropHiddenSelection(derived) }
     .onChange(of: statusFilter) { _, _ in dropHiddenSelection(derived) }
     .accessibilityIdentifier("commodoreMapView")
+    .fleetPushedBar(onSwipeBack: hasPanelBack ? stepBack : nil) {
+      CommodoreBar(title: strings.title, backLabel: isKorean ? "뒤로" : "Back") {
+        if hasPanelBack { stepBack() } else { dismiss() }
+      }
+    }
   }
 
   private var hasPanelBack: Bool {

@@ -56,11 +56,11 @@ struct AttachmentDraftStripView: View {
         if let errorMessage = store.errorMessage {
           HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(.red)
               .accessibilityHidden(true)
             Text(errorMessage)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(.red)
               .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -110,7 +110,7 @@ struct AttachmentDraftStripView: View {
               maxTotalBytes: store.limits.maxTotalBytes
             )
           )
-          .fleetFont(.caption2)
+          .fleetText(.aux)
           .foregroundStyle(.secondary)
           .padding(.horizontal, 14)
           .accessibilityIdentifier("attachmentBudgetSummary")
@@ -307,7 +307,7 @@ private struct AttachmentRemoteThumbnailView: View {
                   .foregroundStyle(.secondary)
                 if failed {
                   Text(strings.previewUnavailableLabel)
-                    .fleetFont(.caption2)
+                    .fleetText(.aux)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -469,7 +469,7 @@ private struct AttachmentGalleryImage: View {
         }
         .clipped()
         if let notice {
-          Text(notice).font(.footnote).multilineTextAlignment(.center).padding(.horizontal)
+          Text(notice).fleetText(.aux).multilineTextAlignment(.center).padding(.horizontal)
         }
         HStack(spacing: 28) {
           Button(action: toggleZoom) {
