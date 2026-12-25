@@ -7,7 +7,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    os::unix::fs::PermissionsExt,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -23,7 +24,6 @@ use crate::core::{log::Logger, types::ConnectionInfo};
 
 pub const HOME_CONNECTION_ID: &str = "home";
 pub const MAX_CONNECTION_LABEL_LENGTH: usize = 120;
-#[allow(dead_code)]
 pub const MAX_ACCESS_LABEL_LENGTH: usize = 48;
 pub const COOKIE_FILE_MODE: u32 = 0o600;
 
@@ -120,7 +120,6 @@ pub fn parse_origin_host_port(origin: &str) -> Option<(String, u16)> {
     Some((pin_hostname(host), port))
 }
 
-#[allow(dead_code)]
 pub fn sanitize_access_label(value: &str) -> String {
     let filtered: String = value
         .chars()
@@ -155,7 +154,6 @@ fn collapse_whitespace(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-#[allow(dead_code)]
 fn is_disallowed_access_label_char(cp: u32) -> bool {
     cp <= 0x1f
         || (0x7f..=0x9f).contains(&cp)
@@ -721,7 +719,6 @@ impl ConnectionRegistry {
         self.inner.lock().find(id).map(InternalEntry::to_registered)
     }
 
-    #[allow(dead_code)]
     pub fn find_by_origin(&self, origin: &str) -> Option<RegisteredConnection> {
         self.inner
             .lock()
@@ -729,6 +726,13 @@ impl ConnectionRegistry {
             .iter()
             .find(|e| e.origin.as_deref() == Some(origin))
             .map(InternalEntry::to_registered)
+    }
+
+    pub fn home_origin(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .find(HOME_CONNECTION_ID)
+            .and_then(|e| e.origin.clone())
     }
 
     pub fn register_home(&self, origin: &str, label: Option<&str>) -> Result<RegisteredConnection, &'static str> {
@@ -1018,6 +1022,214 @@ impl ConnectionRegistry {
         mutated
     }
 
+    pub async fn commit_join_cookies(
+        &self,
+        id: &str,
+        set_cookie_headers: &[String],
+        reject_if_closed: bool,
+        clear_closed: bool,
+    ) -> (bool, bool) {
+        let lock = self.cookie_lock_for(id);
+        let _guard = lock.lock().await;
+        let (committed, closed, closed_changed) = {
+            let mut inner = self.inner.lock();
+            let Some(entry) = inner.find_mut(id) else {
+                return (false, false);
+            };
+            if reject_if_closed && entry.closed {
+                return (false, true);
+            }
+            apply_set_cookie_lines_locked(entry, set_cookie_headers);
+            entry.cookie_generation += 1;
+            let mut closed_changed = false;
+            if clear_closed && entry.closed {
+                entry.closed = false;
+                closed_changed = true;
+            }
+            (true, entry.closed, closed_changed)
+        };
+        if committed {
+            self.persist_cookies();
+            if closed_changed {
+                self.persist_state();
+                self.notify_if_changed();
+            }
+        }
+        (committed, closed)
+    }
+
+    /// Atomically validates remote join Set-Cookie headers, registers/repairs the remote server,
+    /// and persists both state and cookies. Rolls back completely on persistence failure.
+    pub async fn commit_remote_pairing(
+        &self,
+        origin: &str,
+        hostname: &str,
+        port: u16,
+        fingerprint_raw: &str,
+        label_raw: &str,
+        set_cookie_headers: &[String],
+        clear_closed: bool,
+    ) -> Result<(RegisteredConnection, bool), &'static str> {
+        if !is_remote_console_origin(origin) {
+            return Err("remote_target_persist_failed");
+        }
+        let (parsed_host, parsed_port) =
+            parse_origin_host_port(origin).ok_or("remote_target_persist_failed")?;
+        if parsed_host != pin_hostname(hostname) || parsed_port != port {
+            return Err("remote_target_persist_failed");
+        }
+        let fingerprint = normalize_fingerprint(fingerprint_raw);
+        if !is_valid_fingerprint(&fingerprint) {
+            return Err("remote_target_persist_failed");
+        }
+
+        // 1. Pre-validate all Set-Cookie headers before mutating memory or disk.
+        if set_cookie_headers.is_empty() {
+            return Err("remote_link_cookie_failed");
+        }
+        let current_ms = now_ms();
+        let mut parsed_cookies = Vec::with_capacity(set_cookie_headers.len());
+        let mut set_count = 0usize;
+        for line in set_cookie_headers {
+            let parsed = parse_set_cookie_for_port(line, Some(parsed_port), current_ms)
+                .ok_or("remote_link_cookie_failed")?;
+            if let ParsedSetCookie::Set(ref c) = parsed {
+                if !c.secure {
+                    return Err("remote_link_cookie_failed");
+                }
+                set_count += 1;
+            }
+            parsed_cookies.push(parsed);
+        }
+        if set_count == 0 {
+            return Err("remote_link_cookie_failed");
+        }
+
+        let lock_key = {
+            let inner = self.inner.lock();
+            inner
+                .entries
+                .iter()
+                .find(|e| e.origin.as_deref() == Some(origin) && e.kind == "remote")
+                .map(|e| e.id.clone())
+                .unwrap_or_else(|| format!("new:{origin}"))
+        };
+        let lock = self.cookie_lock_for(&lock_key);
+        let _guard = lock.lock().await;
+
+        let norm_origin = Url::parse(origin)
+            .ok()
+            .and_then(|u| canonical_origin_string(&u))
+            .unwrap_or_else(|| origin.to_owned());
+
+        // Snapshot full mutable state before edit for exact rollback if persistence fails.
+        let (rollback_entries, rollback_id_by_origin, rollback_forgotten, result_reg, repaired) = {
+            let mut inner = self.inner.lock();
+            let snap_entries = inner.entries.clone();
+            let snap_id_by_origin = inner.id_by_origin.clone();
+            let snap_forgotten = inner.forgotten_known_origins.clone();
+
+            inner.forgotten_known_origins.remove(origin);
+            inner.forgotten_known_origins.remove(&norm_origin);
+
+            if let Some(existing) = inner
+                .entries
+                .iter_mut()
+                .find(|e| e.origin.as_deref() == Some(origin) && e.kind == "remote")
+            {
+                let fp_changed = existing
+                    .fingerprint
+                    .as_deref()
+                    .is_some_and(|fp| fp != fingerprint);
+                existing.hostname = Some(parsed_host.clone());
+                existing.port = Some(parsed_port);
+                existing.fingerprint = Some(fingerprint.clone());
+                existing.approved = true;
+                if clear_closed {
+                    existing.closed = false;
+                }
+                if fp_changed {
+                    existing.cookies.clear();
+                }
+                for item in &parsed_cookies {
+                    match item {
+                        ParsedSetCookie::Delete(name) => {
+                            existing.cookies.remove(name);
+                        }
+                        ParsedSetCookie::Set(c) => {
+                            existing.cookies.insert(c.name.clone(), c.clone());
+                        }
+                    }
+                }
+                existing.cookie_generation += 1;
+                let reg = existing.to_registered();
+                (snap_entries, snap_id_by_origin, snap_forgotten, reg, true)
+            } else {
+                let id = inner.allocate_remote_id(origin, None);
+                let safe_label = {
+                    let s = sanitize_access_label(label_raw);
+                    sanitize_label(if s.is_empty() { label_raw } else { &s }, &parsed_host)
+                };
+                let mut new_cookies = BTreeMap::new();
+                for item in &parsed_cookies {
+                    match item {
+                        ParsedSetCookie::Delete(name) => {
+                            new_cookies.remove(name);
+                        }
+                        ParsedSetCookie::Set(c) => {
+                            new_cookies.insert(c.name.clone(), c.clone());
+                        }
+                    }
+                }
+                let entry = InternalEntry {
+                    id,
+                    kind: "remote".to_owned(),
+                    label: safe_label,
+                    origin: Some(origin.to_owned()),
+                    hostname: Some(parsed_host),
+                    port: Some(parsed_port),
+                    fingerprint: Some(fingerprint),
+                    approved: true,
+                    closed: false,
+                    requires_join: true,
+                    managed_key: None,
+                    known_host_id: None,
+                    cookie_generation: 1,
+                    cookies: new_cookies,
+                };
+                let reg = entry.to_registered();
+                inner.entries.push(entry);
+                (snap_entries, snap_id_by_origin, snap_forgotten, reg, false)
+            }
+        };
+
+        let mut state_written = false;
+        let persist_result: Result<(), String> = (|| {
+            self.persist_state_strict()?;
+            state_written = true;
+            self.persist_cookies_strict()?;
+            Ok(())
+        })();
+
+        if persist_result.is_err() {
+            self.log
+                .info("connection-registry commitRemotePairing persist failed; rolling back");
+            {
+                let mut inner = self.inner.lock();
+                inner.entries = rollback_entries;
+                inner.id_by_origin = rollback_id_by_origin;
+                inner.forgotten_known_origins = rollback_forgotten;
+            }
+            if state_written {
+                let _ = self.persist_state_strict();
+            }
+            return Err("remote_target_persist_failed");
+        }
+
+        self.notify_if_changed();
+        Ok((result_reg, repaired))
+    }
+
     pub fn flush(&self) {
         self.persist_state();
         self.persist_cookies();
@@ -1181,8 +1393,8 @@ impl ConnectionRegistry {
         inner.last_signature = inner.projection_signature();
     }
 
-    fn persist_state(&self) {
-        let Some(ref state_path) = self.state_path else { return };
+    fn persist_state_strict(&self) -> Result<(), String> {
+        let Some(ref state_path) = self.state_path else { return Ok(()) };
         let payload = {
             let inner = self.inner.lock();
             PersistedRegistryFile {
@@ -1212,13 +1424,17 @@ impl ConnectionRegistry {
                 forgotten_known_origins: inner.forgotten_known_origins.iter().cloned().collect(),
             }
         };
-        if let Err(err) = write_atomic_json(state_path, &payload, None) {
+        write_atomic_json(state_path, &payload, None).map_err(|e| e.to_string())
+    }
+
+    fn persist_state(&self) {
+        if let Err(err) = self.persist_state_strict() {
             self.log.info(format!("connection-registry state save failed: {err}"));
         }
     }
 
-    fn persist_cookies(&self) {
-        let Some(ref cookies_path) = self.cookies_path else { return };
+    fn persist_cookies_strict(&self) -> Result<(), String> {
+        let Some(ref cookies_path) = self.cookies_path else { return Ok(()) };
         let by_id: BTreeMap<String, PersistedCookieBucketV2> = {
             let inner = self.inner.lock();
             let current_ms = now_ms();
@@ -1246,30 +1462,24 @@ impl ConnectionRegistry {
         if by_id.is_empty() {
             // Never access keychain or create an empty file when there are no cookies to persist.
             if !cookies_path.exists() {
-                return;
+                return Ok(());
             }
             let empty = PersistedCookiesFile {
                 schema_version: 2,
                 encrypted: false,
                 data: json!({}),
             };
-            if write_atomic_json(cookies_path, &empty, Some(COOKIE_FILE_MODE)).is_err() {
-                self.log.info("connection-registry cookie save failed");
-            }
-            return;
+            return write_atomic_json(cookies_path, &empty, Some(COOKIE_FILE_MODE))
+                .map_err(|_| "cookie_save_failed".to_owned());
         }
 
         let payload = if let Some(ref cipher) = self.cookie_cipher {
-            match serde_json::to_string(&by_id).ok().and_then(|plain| cipher.encrypt(&plain).ok()) {
-                Some(ct) => PersistedCookiesFile {
-                    schema_version: 2,
-                    encrypted: true,
-                    data: Value::String(ct),
-                },
-                None => {
-                    self.log.info("connection-registry cookie encryption failed");
-                    return;
-                }
+            let plain = serde_json::to_string(&by_id).map_err(|_| "cookie_serialize_failed".to_owned())?;
+            let ct = cipher.encrypt(&plain)?;
+            PersistedCookiesFile {
+                schema_version: 2,
+                encrypted: true,
+                data: Value::String(ct),
             }
         } else {
             PersistedCookiesFile {
@@ -1279,7 +1489,12 @@ impl ConnectionRegistry {
             }
         };
 
-        if write_atomic_json(cookies_path, &payload, Some(COOKIE_FILE_MODE)).is_err() {
+        write_atomic_json(cookies_path, &payload, Some(COOKIE_FILE_MODE))
+            .map_err(|_| "cookie_save_failed".to_owned())
+    }
+
+    fn persist_cookies(&self) {
+        if self.persist_cookies_strict().is_err() {
             self.log.info("connection-registry cookie save failed");
         }
     }
@@ -1385,7 +1600,15 @@ fn write_atomic_json<T: Serialize>(path: &Path, payload: &T, mode: Option<u32>) 
     let mut content = serde_json::to_string_pretty(payload)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     content.push('\n');
-    fs::write(&tmp, content.as_bytes())?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    if let Some(m) = mode {
+        opts.mode(m);
+    }
+    let mut file = opts.open(&tmp)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     if let Some(m) = mode {
         fs::set_permissions(&tmp, fs::Permissions::from_mode(m))?;
     }

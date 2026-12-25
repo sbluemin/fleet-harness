@@ -3,7 +3,9 @@
 //! `ports::Connections`, connection registry, device storage, and bridge handlers/bootstrap keys.
 
 mod app_scheme;
+mod cookie_cipher;
 mod device_storage;
+mod join;
 mod registry;
 mod relay;
 mod socket_relay;
@@ -23,10 +25,14 @@ use crate::core::{
 };
 
 use app_scheme::AppSchemeHandler;
+use cookie_cipher::build_cookie_cipher;
 use device_storage::{validate_storage_set_args, DeviceStorage};
+use join::{
+    validate_add_args, validate_join_args, validate_rename_args, validate_set_closed_args,
+    ConnectionJoinExecutor, ExternalLinkCoordinator,
+};
 use registry::{
     is_valid_connection_id, ConnectionRegistry, RegisterManagedTarget, HOME_CONNECTION_ID,
-    MAX_CONNECTION_LABEL_LENGTH,
 };
 use relay::{is_safe_opaque_token, ConnectionRelay};
 use socket_relay::{
@@ -38,7 +44,6 @@ use socket_relay::{
 const MAX_RELAY_ID_LENGTH: usize = 128;
 
 pub struct Deps {
-    #[allow(dead_code)]
     pub dialogs: Arc<dyn ports::Dialogs>,
     pub managed: Arc<dyn ports::ManagedConsoles>,
     pub state: Arc<dyn ports::ShellState>,
@@ -50,6 +55,7 @@ struct ConnectionsImpl {
     storage: Arc<DeviceStorage>,
     relay: Arc<ConnectionRelay>,
     socket_relay: Arc<ConnectionSocketRelay>,
+    external_links: Arc<ExternalLinkCoordinator>,
 }
 
 impl ports::Connections for ConnectionsImpl {
@@ -85,8 +91,8 @@ impl ports::Connections for ConnectionsImpl {
         self.socket_relay.close_for_connection(connection_id);
     }
 
-    fn external_link(&self, _link: String) {
-        // Slice 3: external fleet:// link queue and join flow.
+    fn external_link(&self, link: String) {
+        self.external_links.enqueue(link);
     }
 
     fn fetch(
@@ -120,11 +126,12 @@ impl ports::Connections for ConnectionsImpl {
 pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
     let storage = DeviceStorage::open(ctx.env.user_data.join("desktop-device-storage.json"));
     let known_hosts_path = ctx.env.console_dir.join("remote").join("known-hosts.json");
+    let cookie_cipher = build_cookie_cipher(ctx.env.packaged);
     let registry = ConnectionRegistry::open(
         Some(ctx.env.user_data.join("desktop-connections.json")),
         Some(ctx.env.user_data.join("desktop-relay-cookies.json")),
         Some(known_hosts_path),
-        None, // Slice 3 wires the lazy keychain/mock AES-GCM cookie cipher.
+        Some(cookie_cipher),
         deps.state.locale(),
         ctx.log.clone(),
     );
@@ -139,6 +146,22 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
     let socket_relay = ConnectionSocketRelay::new(
         Arc::clone(&registry),
         Arc::clone(&relay),
+        Arc::clone(&ctx.bridge),
+        ctx.log.clone(),
+    );
+
+    let join_executor = ConnectionJoinExecutor::new(
+        Arc::clone(&registry),
+        Arc::clone(&relay),
+        Arc::clone(&socket_relay),
+        Arc::clone(&storage),
+        Arc::clone(&deps.dialogs),
+        Arc::clone(&ctx.bridge),
+        ctx.log.clone(),
+    );
+
+    let external_links = ExternalLinkCoordinator::new(
+        Arc::clone(&join_executor),
         Arc::clone(&ctx.bridge),
         ctx.log.clone(),
     );
@@ -170,8 +193,16 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
     }
     {
         let reg_snap = Arc::clone(&registry);
+        let ext_ready = Arc::clone(&external_links);
         ctx.bridge
-            .section(Role::Main, "connections", move |_| reg_snap.bootstrap_json());
+            .section(Role::Main, "connections", move |_| {
+                let ext = Arc::clone(&ext_ready);
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    ext.mark_ready();
+                });
+                reg_snap.bootstrap_json()
+            });
     }
 
     // Bridge action: `shell.storageSet`
@@ -204,76 +235,51 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         });
     }
 
-    // Bridge action: `connections.rename`
+    // Bridge actions: `connections.add`, `join`, `rename`, `setClosed`, `forget`
     {
-        let reg_h = Arc::clone(&registry);
+        let exec_h = Arc::clone(&join_executor);
+        ctx.bridge.on("connections.add", move |args, _caller| {
+            let exec = Arc::clone(&exec_h);
+            async move {
+                let access_link = validate_add_args(&args)?;
+                Ok(exec.add(&access_link).await)
+            }
+        });
+    }
+    {
+        let exec_h = Arc::clone(&join_executor);
+        ctx.bridge.on("connections.join", move |args, _caller| {
+            let exec = Arc::clone(&exec_h);
+            async move {
+                let (id, cause) = validate_join_args(&args)?;
+                Ok(exec.join(&id, cause).await)
+            }
+        });
+    }
+    {
+        let exec_h = Arc::clone(&join_executor);
         ctx.bridge.on("connections.rename", move |args, _caller| {
-            let reg = Arc::clone(&reg_h);
+            let exec = Arc::clone(&exec_h);
             async move {
-                let obj = args.as_object().ok_or(BridgeError::InvalidArgs)?;
-                let id = obj
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| is_valid_connection_id(s))
-                    .ok_or(BridgeError::InvalidArgs)?;
-                let raw_label = obj
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .ok_or(BridgeError::InvalidArgs)?;
-                if raw_label.bytes().any(|b| b <= 0x1f || b == 0x7f) {
-                    return Err(BridgeError::InvalidArgs);
-                }
-                let trimmed = raw_label.trim();
-                if trimmed.is_empty() || trimmed.encode_utf16().count() > MAX_CONNECTION_LABEL_LENGTH {
-                    return Err(BridgeError::InvalidArgs);
-                }
-                reg.rename(id, trimmed);
-                Ok(json!({ "ok": true }))
+                let (id, label) = validate_rename_args(&args)?;
+                exec.rename(&id, &label)
             }
         });
     }
-
-    // Bridge action: `connections.setClosed`
     {
-        let reg_h = Arc::clone(&registry);
-        let relay_h = Arc::clone(&relay);
-        let sock_h = Arc::clone(&socket_relay);
+        let exec_h = Arc::clone(&join_executor);
         ctx.bridge.on("connections.setClosed", move |args, _caller| {
-            let reg = Arc::clone(&reg_h);
-            let relay = Arc::clone(&relay_h);
-            let sock = Arc::clone(&sock_h);
+            let exec = Arc::clone(&exec_h);
             async move {
-                let obj = args.as_object().ok_or(BridgeError::InvalidArgs)?;
-                let id = obj
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| is_valid_connection_id(s))
-                    .ok_or(BridgeError::InvalidArgs)?;
-                if obj.get("closed").and_then(Value::as_bool) != Some(true) {
-                    return Err(BridgeError::InvalidArgs);
-                }
-                if reg.mark_closed(id) {
-                    relay.cancel_connection(id, None);
-                    sock.close_for_connection(id);
-                }
-                Ok(json!({ "ok": true }))
+                let (id, closed) = validate_set_closed_args(&args)?;
+                exec.set_closed(&id, closed)
             }
         });
     }
-
-    // Bridge action: `connections.forget` (Slice 3 adds remote shell clear)
     {
-        let reg_h = Arc::clone(&registry);
-        let relay_h = Arc::clone(&relay);
-        let sock_h = Arc::clone(&socket_relay);
-        let storage_h = Arc::clone(&storage);
-        let bridge_h = Arc::clone(&ctx.bridge);
+        let exec_h = Arc::clone(&join_executor);
         ctx.bridge.on("connections.forget", move |args, _caller| {
-            let reg = Arc::clone(&reg_h);
-            let relay = Arc::clone(&relay_h);
-            let sock = Arc::clone(&sock_h);
-            let storage = Arc::clone(&storage_h);
-            let bridge = Arc::clone(&bridge_h);
+            let exec = Arc::clone(&exec_h);
             async move {
                 let id = args
                     .as_object()
@@ -281,18 +287,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                     .and_then(Value::as_str)
                     .filter(|s| is_valid_connection_id(s))
                     .ok_or(BridgeError::InvalidArgs)?;
-                if reg.forget(id).is_some() {
-                    relay.cancel_connection(id, None);
-                    sock.close_for_connection(id);
-                    let prefix = format!("c:{id}:");
-                    storage.remove_prefix(&prefix);
-                    bridge.emit(
-                        "shell.storagePrefixRemoved",
-                        json!({ "prefix": prefix }),
-                        To::Audience,
-                    );
-                }
-                Ok(json!({ "ok": true }))
+                exec.forget(id)
             }
         });
     }
@@ -368,6 +363,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         storage: Arc::clone(&storage),
         relay: Arc::clone(&relay),
         socket_relay: Arc::clone(&socket_relay),
+        external_links: Arc::clone(&external_links),
     });
 
     // Follow Hub facts (HomeOrigin, ManagedSynced, LocaleChanged, Wake, ConnectionTornDown, DocumentGone, Quitting).
@@ -379,6 +375,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         let sock_f = Arc::clone(&socket_relay);
         let storage_f = Arc::clone(&storage);
         let bridge_f = Arc::clone(&ctx.bridge);
+        let ext_f = Arc::clone(&external_links);
         tauri::async_runtime::spawn(async move {
             loop {
                 match rx.recv().await {
@@ -414,6 +411,9 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                         sock_f.close_for_connection(&id);
                     }
                     Ok(Fact::DocumentGone(label)) => {
+                        if label == "main" {
+                            ext_f.mark_not_ready();
+                        }
                         relay_f.cancel_for_label(&label);
                         sock_f.close_for_label(&label);
                     }
