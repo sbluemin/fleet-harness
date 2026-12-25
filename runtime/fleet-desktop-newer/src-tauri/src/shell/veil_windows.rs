@@ -22,7 +22,8 @@ use url::Url;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller2,
-        ICoreWebView2Settings3, COREWEBVIEW2_COLOR, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+        ICoreWebView2Settings3, ICoreWebView2Settings9, COREWEBVIEW2_COLOR,
+        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
     },
     take_pwstr, CreateCoreWebView2ControllerCompletedHandler, ExecuteScriptCompletedHandler,
     WebMessageReceivedEventHandler,
@@ -122,6 +123,20 @@ fn file_url_for(path: &Path) -> Option<String> {
     Url::from_file_path(cleaned).ok().map(|u| u.to_string())
 }
 
+fn is_expected_entry_source(source_url: &str, expected_canonical: &Path) -> bool {
+    let Ok(url) = Url::parse(source_url) else {
+        return false;
+    };
+    if url.scheme() != "file" {
+        return false;
+    }
+    let Ok(path) = url.to_file_path() else {
+        return false;
+    };
+    let actual = std::fs::canonicalize(&path).unwrap_or(path);
+    actual == expected_canonical
+}
+
 /// Mounts the child WebView2 veil on top of `window`'s client area.
 pub async fn mount_veil_view(
     window: &WebviewWindow,
@@ -131,6 +146,8 @@ pub async fn mount_veil_view(
     log: &Logger,
 ) -> bool {
     dismiss_veil(&window.app_handle().clone());
+    let expected_canonical =
+        std::fs::canonicalize(entry_html).unwrap_or_else(|_| entry_html.to_path_buf());
     let Some(file_url) = file_url_for(entry_html) else {
         log.error(format!(
             "windows veil failed to build file URL for {}",
@@ -153,6 +170,7 @@ pub async fn mount_veil_view(
         let env = view.environment();
         let tx_done = tx_slot.clone();
         let url_clone = file_url.clone();
+        let expected_path = expected_canonical.clone();
         let res = env.CreateCoreWebView2Controller(
             hwnd,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |status, controller| {
@@ -186,6 +204,12 @@ pub async fn mount_veil_view(
                     let _ = settings.SetIsZoomControlEnabled(false);
                     if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
                         let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+                    }
+                    // Honor CSS `-webkit-app-region: drag / no-drag` on the entry/farewell veil
+                    // (matching `wry` on the main WebView2 and Electron's `.drag-strip`), while
+                    // the raised Win32 top-resize strip and caption overlay stay above the veil.
+                    if let Ok(s9) = settings.cast::<ICoreWebView2Settings9>() {
+                        let _ = s9.SetIsNonClientRegionSupportEnabled(true);
                     }
                 }
                 if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
@@ -230,10 +254,20 @@ pub async fn mount_veil_view(
                 }
 
                 // Private reply channel for `wait_for_retry_action` and `choose_startup_console`.
+                // `ICoreWebView2::add_WebMessageReceived` fires for the top-level document only;
+                // verify its source URL matches the local entry HTML file before accepting replies.
                 let mut token = 0i64;
+                let expected_source_path = expected_path.clone();
                 let _ = webview.add_WebMessageReceived(
                     &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                         let Some(args) = args else { return Ok(()) };
+                        let mut src_raw = PWSTR::null();
+                        let trusted = args.Source(&mut src_raw).is_ok()
+                            && !src_raw.is_null()
+                            && is_expected_entry_source(&take_pwstr(src_raw), &expected_source_path);
+                        if !trusted {
+                            return Ok(());
+                        }
                         let mut raw = PWSTR::null();
                         if args.TryGetWebMessageAsString(&mut raw).is_ok() && !raw.is_null() {
                             let text = take_pwstr(raw);
