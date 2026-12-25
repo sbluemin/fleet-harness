@@ -5,6 +5,69 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.373.0] - 2026-12-25
+
+### fleet-console
+
+#### Added
+- Commodores can take turns in one shared Chrome tab group, continuing in the same tabs and sign-in instead of signing each other out of services that allow a single session.
+- Add your own MCP servers from Plugins, by address or command, and use them in every Admiral, Commodore, Commander and member session like any other plugin. Values you enter are stored on the Console computer and never shown again.
+- See when installed plugins have updates, including those from marketplaces you added, and update them together from the notice.
+- With two or more shared screens in a chat, move to the previous or next one without leaving the expanded view.
+
+#### Changed
+- While operations are in progress, Admiral now looks around, gives directions, thinks, paces, takes notes and stretches instead of only breathing.
+- Admiral now walks over the Console instead of taking a sidebar row and the center screen: drag it anywhere, and click it to chat in a floating window while the Commodore, objective or World you were viewing stays as it is.
+- Opening or reloading Console starts from your most recent objective conversation instead of Admiral.
+- When an agent returns to a page in Chrome, it continues in the tab that is already open instead of opening a duplicate, keeping what was typed there.
+- Claude usage now appears automatically for every signed-in account, including accounts where usage checks were turned off. The separate permission switch is gone.
+- A target icon now marks standard objectives, including promoted Swarms, wherever Swarm objectives show their formation icon.
+- The World is now three times as wide, with villages spread along new roads and four regions to explore: a deep forest with ancient ruins, a seaside harbor, a snowy mountain you can climb, and a red canyon. Villages move once to their new spots, then stay put as Commodores come and go.
+- The World villages now have gates of jointed warm stone, walls that differ by village theme and grow more ornate with tier, houses in varied plaster colors, and shaded eaves. Wooden gate roofs show the Commodore color, and gate name plaques are no longer covered.
+- The World's meadow no longer repeats the same pattern, snowy hills show ridges and woods, and arches cast shadows only under their posts.
+- The World's distant mountains, daytime sky and rainy views are clearer and more colorful.
+- The World pauses for much less time when a Commodore is added or removed, or when a village's theme or tier changes.
+
+#### Fixed
+- A Claude account that has been idle for a while no longer asks you to sign in again just because its usage could not be read.
+- Lamp light on the ground at night in The World no longer goes missing in some villages or gets cut off on slopes.
+- Distant roads in The World now fade with the ground around them in rain and haze.
+- Photos larger than about 3 MB no longer fail when you send them to Admiral or a Commodore after Console has been running for a long time.
+- When Admiral can't process a message, it marks that message, skips it and answers the ones after it instead of going silent.
+- Group recovered interruptions into collapsible timeline stages, replace raw internal codes with plain error copy, and stop flagging user-stopped objectives as failed turns.
+- Ground in The World keeps its color in the rain instead of turning pale.
+- Rainy sunsets in The World keep the green meadows and red canyon readable, and paths blend into the ground at sunset.
+- Gates, houses, and plaza buildings in The World no longer vanish for a moment when a Commodore is added or removed, or when a village's theme or tier changes.
+
+#### Removed
+- Removed Antigravity's Orchestrator-Argon, which Antigravity no longer offers. Saved choices continue with Orchestrator-Carbon.
+
+### fleet-desktop
+
+#### Added
+- Try Fleet, a lighter desktop app for Mac and Windows, by downloading `Fleet-Desktop` from the release. It uses the same Console, chats, and objectives as Fleet Console, but one of the two apps can be open at a time, and it does not include Fleet Browser. The Windows installer is unsigned, so Windows may warn you before it runs.
+- Get a notice when a new Fleet Chrome extension version is available and update it in one click.
+
+#### Changed
+- Admiral looks and behaves the same inside Console and on the desktop: size and motion settings are shared, and each place remembers its own position.
+
+#### Fixed
+- The desktop Admiral no longer looks washed out: its yellow and glow now match Admiral in Console.
+
+### fleet-mobile
+
+#### Changed
+- Claude usage appears without a permission switch in the iOS and Android apps.
+- The Android app is calmer: home is a plain list, destinations live in a side drawer instead of bottom tabs, and less-used actions open from each screen's menu.
+- Commander chats on Android now show only the conversation, without tool calls, deliveries between members, or system rows.
+- The iPhone and iPad app is calmer: chats show only what you and your agents say, questions you need to answer and failures, and lists show one name with at most one mark.
+- Move around the iPhone app from one drawer instead of bottom tabs; actions that left the screen are in each screen's menu.
+
+#### Fixed
+- The text size you choose in the Android app now applies to sheets, dialogs, menus, and Commodore details too.
+- The Android list of things that need you now stays open when you fold or unfold the phone.
+- Questions opened from Flow on iPhone can now be answered in the Commodore's chat.
+
 ## [1.372.0] - 2026-12-25
 
 ### fleet-console

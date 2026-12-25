@@ -1,6 +1,6 @@
 {
   "name": "@dotobokuri/fleet-desktop-newer",
-  "version": "0.94.0",
+  "version": "0.95.0",
   "description": "Fleet Desktop on Rust and Tauri.",
   "private": true,
   "type": "module",
