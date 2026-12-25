@@ -118,27 +118,23 @@ export function paintSnowRock(x: number, y: number, z: number, _nx: number, ny: 
   out.copy(cRockDark).lerp(cRockLight, strata * 0.6 + Math.max(0, ny) * 0.5);
 }
 
-/** 반지름 약 1인 각진 바위. */
+/** 반지름 약 1인 바위. 공을 여러 평면으로 깎아 면 크기가 고르지 않다. */
 export function buildRockGeometry(variant: number): BufferGeometry {
-  const geo = new IcosahedronGeometry(1, 2);
+  const geo = new IcosahedronGeometry(1, 1);
   const pos = geo.getAttribute("position");
-  const tall = [1.35, 0.95, 1.6][variant]!;
+  const v = new Vector3();
+  const cut = new Vector3();
   for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n = 0.66 + alpineNoise(x * 1.9 + variant * 17 + 5, z * 1.9 + 11) * 0.7;
-    // 층마다 턱을 져서 눈이 앉는 층진 절벽으로 만든다.
-    const lift = (y * 0.5 + 0.5) * 3;
-    const step = Math.floor(lift) + Math.min(1, (lift - Math.floor(lift)) * 2.6);
-    const inset = 1.12 - Math.floor(lift) * 0.17;
-    // 아래쪽은 벽기둥처럼 길게 내려 가파른 비탈에서도 밑동이 드러나지 않는다.
-    const flat = Math.hypot(x, z) || 1;
-    const wide = y < 0 ? Math.min(3, 1 / flat) : 1;
-    const sy = (step / 1.5 - 1) * tall * (0.8 + n * 0.25);
-    pos.setXYZ(i, x * n * inset * wide, y < 0 ? sy * 3.1 : sy, z * n * inset * wide * (variant === 2 ? 0.78 : 1));
+    v.fromBufferAttribute(pos, i);
+    for (let k = 0; k < 8; k += 1) {
+      const a = k * 2.4 + variant * 1.7;
+      cut.set(Math.cos(a), (k % 4) * 0.42 - 0.3, Math.sin(a)).normalize();
+      const past = v.dot(cut) - (0.56 + alpineNoise(k * 3.7 + 0.5, variant * 5.3 + 0.5) * 0.36);
+      if (past > 0) v.addScaledVector(cut, -past);
+    }
+    pos.setXYZ(i, v.x * 1.2, v.y * 1.05, v.z);
   }
-  return new PaintedMeshBuilder().add(geo, null, paintSnowRock).build();
+  return geo;
 }
 
 /** 봉우리 뿔: 밑면 반지름 1, 높이 1인 각진 첨봉. 골을 따라 눈이 흘러내린다. */
