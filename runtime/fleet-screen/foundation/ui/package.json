@@ -21,6 +21,14 @@
       "types": "./console-area.ts",
       "default": "./console-area.ts"
     },
+    "./live-sweep": {
+      "types": "./live-sweep.tsx",
+      "default": "./live-sweep.tsx"
+    },
+    "./loop-strip": {
+      "types": "./loop-strip.ts",
+      "default": "./loop-strip.ts"
+    },
     "./store": {
       "types": "./store.ts",
       "default": "./store.ts"

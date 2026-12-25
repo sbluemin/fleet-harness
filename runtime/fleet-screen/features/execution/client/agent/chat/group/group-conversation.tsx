@@ -3,6 +3,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
 import { flushSync } from "react-dom";
+import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
@@ -1672,7 +1673,7 @@ function TurnNotes({ item, language, rowKey, onStickyStateChange }: {
           {shown.map((note) => (
             <div key={note.id} className="group-chat-notes-item">
               {note.text.trim().length === 0
-                ? <span className="agent-chat-live-text">{t("group.streaming")}</span>
+                ? <span className="agent-chat-live-text">{t("group.streaming")}<LiveSweep /></span>
                 : <StreamedMarkdown text={note.text} streaming={note.streaming} className="group-chat-md markdown-body" language={language} />}
             </div>
           ))}
@@ -1949,7 +1950,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
   const markdown = content?.body ?? (text.trim().length === 0
-    ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null
+    ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}<LiveSweep /></span> : null
     : <StreamedMarkdown text={text} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />);
   const body = content?.fileTarget
     ? <CommodoreMessageLinks target={content.fileTarget} language={language}>{markdown}</CommodoreMessageLinks>
@@ -2370,9 +2371,9 @@ function WorkingText({ working, phrases, t }: {
   if (working.length === 1) {
     const speaker = working[0]!;
     const label = t("group.working.one", { name: speaker.name });
-    return <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
+    return <span className="group-chat-working-text agent-chat-live-text">{label}<LiveSweep /></span>;
   }
-    return <span className="group-chat-working-text agent-chat-live-text">{t("group.working.many", { names: working.map((speaker) => speaker.name).join(" · ") })}</span>;
+    return <span className="group-chat-working-text agent-chat-live-text">{t("group.working.many", { names: working.map((speaker) => speaker.name).join(" · ") })}<LiveSweep /></span>;
 }
 
 function WorkingActivityText({ working, phrases, t }: {
@@ -2383,7 +2384,7 @@ function WorkingActivityText({ working, phrases, t }: {
   if (working.length === 1) {
     const speaker = working[0]!;
     const label = t("group.working.activity", { name: speaker.name, activity: phrases[0] ?? "" });
-    return <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
+    return <span className="group-chat-working-text agent-chat-live-text">{label}<LiveSweep /></span>;
   }
   const [before = "", middle = "", after = ""] = t("group.working.activity", { name: WORKING_NAME_SLOT, activity: WORKING_NAME_SLOT }).split(WORKING_NAME_SLOT);
   const between = t("group.working.activitySeparator");
@@ -2399,6 +2400,7 @@ function WorkingActivityText({ working, phrases, t }: {
           </React.Fragment>
         );
       })}
+      <LiveSweep />
     </span>
   );
 }

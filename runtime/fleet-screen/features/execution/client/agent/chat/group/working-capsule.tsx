@@ -51,7 +51,8 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
   // 진행 신호만은 동작 줄이기와 무관하게 계속 움직인다. 상태 변경 때 시계나 프레임 루프를 다시 만들지 않는다.
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
+    // 작은 그림이라 CPU로 그린다. GPU로 매 프레임 그리면 macOS의 그래픽 드라이버가 수백 MB를 잡아 둔다.
+    const ctx = canvas?.getContext("2d", { willReadFrequently: true });
     if (!canvas || !ctx) return;
 
     const doc = canvas.ownerDocument;

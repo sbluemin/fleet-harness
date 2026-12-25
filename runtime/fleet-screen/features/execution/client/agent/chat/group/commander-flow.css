@@ -398,6 +398,23 @@
 .commander-flow-board-scroll[data-fade-start] { mask-image: linear-gradient(90deg, transparent, black 40px, black); }
 .commander-flow-board-scroll[data-fade-start][data-fade-end] { mask-image: linear-gradient(90deg, transparent, black 40px, black calc(100% - 40px), transparent); }
 
+/* 콘솔에서는 마스크 대신 카드의 바탕을 가장자리에 덮는다. 결과는 같다. 마스크 안에서 선과 표식이 움직이면 화면을 매 프레임
+   GPU로 다시 합성하지만, 멈춰 있는 덮개는 그렇지 않다. 바탕이 비치는 더 월드의 카드는 마스크를 그대로 쓴다. */
+.commander-flow-shell:not(.the-world-root *) > .commander-flow-board-scroll { mask-image: none; }
+.commander-flow-shell:not(.the-world-root *):has(> .commander-flow-board-scroll:is([data-fade-start], [data-fade-end]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: inherit;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, var(--flow-fade-start, transparent), transparent 40px, transparent calc(100% - 40px), var(--flow-fade-end, transparent));
+}
+.commander-flow-shell:has(> .commander-flow-board-scroll[data-fade-start]) { --flow-fade-start: black; }
+.commander-flow-shell:has(> .commander-flow-board-scroll[data-fade-end]) { --flow-fade-end: black; }
+/* 덮개는 보드에만 닿는다. */
+.commander-flow-shell > :is(.commander-flow-head, .commander-flow-inspector) { position: relative; z-index: 6; }
+
 .commander-flow-board {
   position: relative;
   margin: 0 auto;
@@ -435,6 +452,19 @@
   stroke-width: 1.85;
   stroke-dasharray: 5 7;
   animation: commander-flow-wire 1.1s linear infinite;
+}
+
+/* 미리 그린 점선(FlowWireDashes)이 얹혀 있는 동안 — 원래 점선은 자리를 재는 데만 쓰고 그리지 않는다. */
+.commander-flow-wire-flow[data-live-strip] {
+  animation: none;
+  visibility: hidden;
+}
+
+.commander-flow-wire-strip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
 }
 
 .commander-flow-wire.is-error {
