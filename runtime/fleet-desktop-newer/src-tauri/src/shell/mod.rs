@@ -66,6 +66,7 @@ use self::{
     update_sync::ManagedUpdateSync,
     veil::{EntryState, VeilController, SIGNAL_READY_TIMEOUT_MS},
     window::WindowController,
+    wsl::{ManagedWslPort, WslConsoleManager},
 };
 
 static ACTIVE_BASE: OnceLock<Arc<Base>> = OnceLock::new();
@@ -78,6 +79,7 @@ pub struct Base {
     state: Arc<DesktopStateStore>,
     window_ctrl: Arc<WindowController>,
     veil: Arc<VeilController>,
+    wsl: Option<Arc<WslConsoleManager>>,
     managed: Arc<ManagedManager>,
     managed_ops: Arc<ManagedOps>,
     update_sync: Arc<ManagedUpdateSync>,
@@ -151,21 +153,70 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         uses_managed_runtime,
         ctx.log.clone(),
     ));
+    let confirm_state = state.clone();
+    let confirm_win = window_ctrl.clone();
+    let confirm_maintenance: wsl::MaintenanceConfirmer = Arc::new(move |label, offer| {
+        let locale = confirm_state.locale();
+        let parent = confirm_win.main_window();
+        Box::pin(async move {
+            let spec = dialogs::describe_wsl_maintenance_dialog(
+                &label,
+                offer.kind.as_str(),
+                &offer.installed,
+                &offer.target,
+                &locale,
+            );
+            // Buttons are [Cancel, Update]; response 1 means Update.
+            dialogs::show_alert(spec, parent).await == 1
+        })
+    });
+    let wsl = match WslConsoleManager::from_desktop_env(
+        ctx.env.clone(),
+        owner_id.clone(),
+        app_version.clone(),
+        Some(confirm_maintenance),
+        None,
+        ctx.log.clone(),
+    ) {
+        Ok(mgr) => mgr,
+        Err(err) => {
+            ctx.log
+                .error(format!("WSL console manager initialization failed: {err}"));
+            None
+        }
+    };
+
     let managed = ManagedManager::new(
         supervisor.clone(),
+        wsl.clone(),
         ctx.hub.clone(),
         ctx.bridge.clone(),
         ctx.log.clone(),
     );
-    let managed_ops = ManagedOps::new(ctx.clone(), managed.clone());
+    let managed_ops = ManagedOps::new(
+        ctx.clone(),
+        managed.clone(),
+        wsl.clone().map(ManagedWslPort::new),
+    );
     let update_sync = ManagedUpdateSync::new(ctx.env.clone(), supervisor, ctx.log.clone());
+
+    if let Some(ref wsl_mgr) = wsl {
+        let m = managed.clone();
+        let o = managed_ops.clone();
+        wsl_mgr.set_on_change(Arc::new(move || {
+            let m = m.clone();
+            let o = o.clone();
+            tauri::async_runtime::spawn(async move {
+                m.sync_now().await;
+                o.sync_managed_wsl(None).await;
+            });
+        }));
+    }
 
     let ops_for_sync = managed_ops.clone();
     let upd_for_sync = update_sync.clone();
-    let managed_for_sync = managed.clone();
-    managed.set_on_sync(Arc::new(move || {
-        let conns = managed_for_sync.current();
-        upd_for_sync.sync(&conns);
+    managed.set_on_sync(Arc::new(move |report| {
+        upd_for_sync.sync(&report.connections);
         let ops = ops_for_sync.clone();
         tauri::async_runtime::spawn(async move {
             let _ = ops.refresh_and_emit_home_details().await;
@@ -207,6 +258,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         state,
         window_ctrl,
         veil,
+        wsl,
         managed,
         managed_ops,
         update_sync,
@@ -241,6 +293,7 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
     );
     base.managed.supervisor().set_service_env(full_env);
     base.managed.attach_connections(deps.connections.clone());
+    base.managed_ops.attach_connections(deps.connections.clone());
 
     let connections_for_links = deps.connections.clone();
     let _ = base.deps.set(deps);
@@ -454,6 +507,7 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
         base.managed.set_home_origin(Some(origin), Some("boot"));
         base.managed.sync_now().await;
         let _ = base.managed_ops.refresh_and_emit_home_details().await;
+        base.managed_ops.sync_managed_wsl(None).await;
         base.managed.start_observation_loop();
     }
 
@@ -788,6 +842,9 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
     }
     base.ctx.log.info("starting graceful quit");
     base.update_sync.stop();
+    if let Some(ref wsl) = base.wsl {
+        wsl.begin_quit();
+    }
     base.window_ctrl.mark_quitting();
     base.ctx.hub.announce(Fact::Quitting);
     if let Some(win) = base.window_ctrl.main_window() {
@@ -805,7 +862,7 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
                     deps.agents.shutdown().await;
                     deps.connections.shutdown().await;
                 }
-                base_stop.managed.stop_home().await;
+                base_stop.managed.stop_all().await;
                 Ok(())
             })
             .await;
@@ -953,6 +1010,7 @@ impl Lifecycle for Base {
     fn prepare_restart(&self) -> BoxFuture<Result<()>> {
         let veil = self.veil.clone();
         let managed = self.managed.clone();
+        let wsl = self.wsl.clone();
         let update_sync = self.update_sync.clone();
         let wc = self.window_ctrl.clone();
         let hub = self.ctx.hub.clone();
@@ -962,6 +1020,9 @@ impl Lifecycle for Base {
         });
         Box::pin(async move {
             update_sync.stop();
+            if let Some(ref wsl) = wsl {
+                wsl.begin_quit();
+            }
             wc.mark_quitting();
             hub.announce(Fact::Quitting);
             let _ = veil
@@ -972,7 +1033,7 @@ impl Lifecycle for Base {
                         agents.shutdown().await;
                         connections.shutdown().await;
                     }
-                    managed.stop_home().await;
+                    managed.stop_all().await;
                     Ok(())
                 })
                 .await;
