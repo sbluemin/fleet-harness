@@ -81,6 +81,7 @@ struct ObjectiveMissionsListView: View {
         .padding(.vertical, FleetSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(mission.id)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("objectiveMissionRow_\(mission.id)")
       }
     }

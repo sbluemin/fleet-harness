@@ -98,7 +98,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private var window: UUID { activation ?? ownWindow }
   private var isActive: Bool { isVisible && scenePhase == .active && session.isValid }
   private var showHistory: Bool { isActive && viewModel.canPresentHistory(in: window) }
-  private var fontSize: CGFloat { fontScale.preferredFont(for: .subheadline, dynamicTypeSize: dynamicTypeSize).pointSize }
+  private var fontSize: CGFloat { fontScale.preferredFont(for: .callout, dynamicTypeSize: dynamicTypeSize).pointSize }
   private var motion: Animation { reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.2) }
   private var catalog: ConversationReferenceCatalog {
     ConversationReferenceCatalog(ownerId: objective.commodoreId, roster: store.rosterCommodores, objectives: store.objectivesByCommodore)
@@ -230,7 +230,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.height > 60 { setOpen(false) } })
       ScrollViewReader { proxy in
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
+          LazyVStack(alignment: .leading, spacing: FleetSpace.xl) {
             if decisionsOnly {
               Text(strings.summary(conversation.decisionCount)).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
             } else { older }
@@ -336,44 +336,51 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       }
       let time = viewModel.strings.clockTime(ms: line.at)
       if line.speaker == .human {
-        VStack(alignment: .trailing, spacing: 3) {
-          Text([label, time].compactMap { $0 }.joined(separator: " · ")).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-          VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .trailing, spacing: FleetSpace.xs) {
+          if let label { Text(label).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+          VStack(alignment: .leading, spacing: FleetSpace.s) {
             if !line.quotes.isEmpty {
-              ConversationQuoteList(quotes: line.quotes, strings: viewModel.strings, ink: FleetPalette.inverse)
+              ConversationQuoteList(quotes: line.quotes, strings: viewModel.strings, ink: FleetPalette.text)
             }
             if !text.isEmpty {
-              Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.inverse).textSelection(.enabled)
+              Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.text)
             }
           }
-          .padding(.horizontal, 13).padding(.vertical, 9)
-          .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .fleetPersonBubble()
+          .contextMenu { lineMenu(text, time: time) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 48)
+        .padding(.leading, FleetSpace.touch)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(time)
       } else {
-        HStack(alignment: .top, spacing: 8) {
-          portrait(line.speaker).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-              Text(name(line.speaker)).fontWeight(.semibold).foregroundStyle(FleetPalette.text)
-              if let label { Text(label).foregroundStyle(FleetPalette.secondary) }
-              if kind == .consult(isAnswered: false) { Text(strings.unanswered).foregroundStyle(FleetPalette.warn) }
-              if let mission = missionLabel(missionId) { Text(mission).foregroundStyle(FleetPalette.secondary) }
-              if !line.isStreaming { Text(time).monospacedDigit().foregroundStyle(FleetPalette.secondary) }
-            }
-            .fleetFont(.caption1)
-            .lineLimit(1)
-            FleetMessageBodyView(raw: text, isStreaming: line.isStreaming, openui: true, isKorean: isKorean, fontSize: fontSize,
-                                 foreground: FleetPalette.text, ports: ports)
-              .padding(.horizontal, 13).padding(.vertical, 10)
-              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+        VStack(alignment: .leading, spacing: FleetSpace.xs) {
+          HStack(spacing: FleetSpace.s) {
+            portrait(line.speaker).accessibilityHidden(true)
+            Text([name(line.speaker), label, missionLabel(missionId)].compactMap { $0 }.joined(separator: " · "))
+              .foregroundStyle(FleetPalette.secondary)
+            if kind == .consult(isAnswered: false) { Text(strings.unanswered).foregroundStyle(FleetPalette.warn) }
           }
-          Spacer(minLength: 12)
+          .fleetText(.aux)
+          .lineLimit(1)
+          .accessibilityElement(children: .combine)
+          .accessibilityValue(line.isStreaming ? "" : time)
+          FleetMessageBodyView(raw: text, isStreaming: line.isStreaming, openui: true, isKorean: isKorean, fontSize: fontSize,
+                               foreground: FleetPalette.text, ports: ports)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .contextMenu { if !line.isStreaming { lineMenu(text, time: time) } }
         }
         .accessibilityElement(children: .contain)
       }
+    }
+  }
+
+  @ViewBuilder
+  private func lineMenu(_ text: String, time: String) -> some View {
+    Text(time)
+    if !text.isEmpty {
+      Button { UIPasteboard.general.string = text } label: { Label(viewModel.strings.copyActionLabel, systemImage: "doc.on.doc") }
     }
   }
 

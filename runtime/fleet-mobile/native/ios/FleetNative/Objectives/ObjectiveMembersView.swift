@@ -558,7 +558,7 @@ struct ObjectiveModelLaunchSheet: View {
               .foregroundStyle(isWorking ? FleetPalette.text : FleetPalette.secondary)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           if isMemberTarget {
@@ -632,11 +632,7 @@ struct ObjectiveModelLaunchSheet: View {
                     }
                   }
                 }
-                .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                  RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-                )
+                .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               }
             }
           }
@@ -704,11 +700,7 @@ struct ObjectiveModelLaunchSheet: View {
         Spacer(minLength: 4)
       }
       .padding(12)
-      .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(useRouting ? FleetPalette.text : MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("objectiveModelOption_routing")
