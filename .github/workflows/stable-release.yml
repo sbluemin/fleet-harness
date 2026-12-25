@@ -564,6 +564,23 @@ jobs:
       tag: ${{ needs.resolve.outputs.next_tag }}
     secrets: inherit
 
+  # Fleet(Rust/Tauri 데스크톱). 같은 revision과 버전으로 desktop-build와 함께 시작하지만 publish-release의 needs에 넣지
+  # 않는다. 빌드가 오래 걸리거나 실패해도 Console과 Electron 데스크톱의 공개는 기다리지 않고, 설치본은 공개 뒤에 붙는다.
+  fleet-desktop-build:
+    needs: [resolve, verify]
+    if: >-
+      !cancelled() &&
+      needs.resolve.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      needs.resolve.outputs.should_release == 'true' &&
+      needs.resolve.outputs.desktop_changed == 'true'
+    uses: ./.github/workflows/fleet-desktop-release.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      desktop_version: ${{ needs.resolve.outputs.desktop_version }}
+      tag: ${{ needs.resolve.outputs.next_tag }}
+    secrets: inherit
+
   # 모바일 배포(mobile-build, mobile-tag)는 구 RN·Expo·WebView 셸 제거와 함께 비활성화되었다.
   # 네이티브 모바일 릴리스 및 앱 ID·서명 승계는 사람의 명시적 결정 전까지 재개하지 않는다.
 

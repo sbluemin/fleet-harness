@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -170,8 +170,7 @@ async function waitForRelease(tag) {
   const deadline = Date.now() + RELEASE_WAIT_MS;
   for (;;) {
     try {
-      await execFileAsync("gh", ["release", "view", tag, "--json", "tagName"]);
-      return;
+      return JSON.parse((await execFileAsync("gh", ["release", "view", tag, "--json", "isDraft,assets"])).stdout);
     } catch (error) {
       if (Date.now() >= deadline) {
         throw new Error(`GitHub Release ${tag} did not appear within ${RELEASE_WAIT_MS / 60_000} minutes`, { cause: error });
@@ -188,12 +187,11 @@ async function main() {
       version: { type: "string" },
       tag: { type: "string" },
       dir: { type: "string" },
-      "keep-existing": { type: "boolean", default: false },
     },
   });
   if (!PLATFORMS[values.platform] || !values.version || !values.tag || !values.dir) {
     throw new Error(
-      "Usage: node upload-release-assets.mjs --platform <mac|win> --version <x.y.z> --tag <vX.Y.Z> --dir <release directory> [--keep-existing]",
+      "Usage: node upload-release-assets.mjs --platform <mac|win> --version <x.y.z> --tag <vX.Y.Z> --dir <release directory>",
     );
   }
 
@@ -202,14 +200,17 @@ async function main() {
     version: values.version,
     dir: values.dir,
   });
-  await waitForRelease(values.tag);
-  await execFileAsync("gh", [
-    "release",
-    "upload",
-    values.tag,
-    ...files,
-    ...(values["keep-existing"] ? [] : ["--clobber"]),
-  ]);
+  const release = await waitForRelease(values.tag);
+  const feed = PLATFORMS[values.platform].metadata;
+  // People may be updating from a published set. A rebuilt installer has other bytes, so a complete set stays as it is.
+  if (!release.isDraft && release.assets.some((asset) => asset.name === feed)) {
+    console.log(`${values.tag} is published and already has ${feed}; keeping its assets`);
+    return;
+  }
+  // The feed goes last: on a published release it must never name an installer that is not there yet.
+  const installers = files.filter((file) => basename(file) !== feed);
+  await execFileAsync("gh", ["release", "upload", values.tag, ...installers, "--clobber"]);
+  await execFileAsync("gh", ["release", "upload", values.tag, ...files.filter((file) => basename(file) === feed), "--clobber"]);
   console.log(`uploaded ${files.length} Fleet Desktop (${values.platform}) assets to ${values.tag}`);
 }
 
