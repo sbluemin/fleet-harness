@@ -1,6 +1,7 @@
-import type { Color } from "three";
-import { Group, Mesh } from "three";
+import { Color, Group, Mesh } from "three";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
+import { REGION_BLEND } from "../region-field.js";
+import { REGION_RADIUS } from "../region-layout.js";
 import { buildBridgeGeometry, createBridgeMaterial } from "./canyon-bridge.js";
 import { buildDressing } from "./canyon-dressing.js";
 import {
@@ -28,6 +29,8 @@ import {
 } from "./canyon-shape.js";
 import { buildFallsGeometry, buildRiverGeometry, createWaterMaterial } from "./canyon-water.js";
 
+const DRY_SAND = new Color(0xecc77c);
+
 /** 고원은 볕에 익은 살구빛 흙, 벽 자리는 붉은 바위색, 물 밑은 짙은 청록이다. */
 function canyonTint(x: number, z: number, y: number, out: Color): number {
   if (y < (canyonWaterLevel(x, z) ?? -Infinity)) {
@@ -44,7 +47,13 @@ function canyonTint(x: number, z: number, y: number, out: Color): number {
   );
   const outside = Math.hypot(x, z) - mesaRadius(Math.atan2(z, x));
   // 붉은 흙이 낮은 언덕을 따라 초원으로 흘러나간다.
-  return Math.max(1 - smooth(11, 27, outside + patch * 7), looseSoil(x, z), smooth(0.2, 1.7, hillRise(x, z) + (speck - 0.5) * 0.6));
+  const soil = Math.max(1 - smooth(11, 27, outside + patch * 7), looseSoil(x, z), smooth(0.2, 1.7, hillRise(x, z) + (speck - 0.5) * 0.6));
+  // 틀이 지역 가장자리에서 한 번 더 옅게 하므로 그 몫까지 보고 섞이는 띠를 좁힌다.
+  // 초록과 붉은 흙이 바로 섞이면 올리브색으로 탁해져, 사이는 마른 모래색으로 잇는다.
+  const edge = smooth(0, REGION_BLEND, REGION_RADIUS - Math.hypot(x, z));
+  const shown = smooth(0.4, 0.62, soil * edge + (speck - 0.5) * 0.12);
+  out.lerp(DRY_SAND, 1 - smooth(0.45, 1, shown));
+  return edge > 0 ? Math.min(1, shown / edge) : 0;
 }
 
 function rockMesh(geometry: ReturnType<typeof buildFarRockGeometry>, material: Mesh["material"], castShadow: boolean): Mesh {
