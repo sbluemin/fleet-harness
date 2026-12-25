@@ -1,12 +1,15 @@
 //! Owner: 네이티브 셸 개발. App lifecycle, main window, menus, dialogs, veils, managed Node/Console.
 
 pub mod bridge;
+pub mod dialogs;
 pub mod environment;
 pub mod lifecycle;
 pub mod managed;
+pub mod menu;
 pub mod single_instance;
 pub mod state;
 pub mod supervisor;
+pub mod tray;
 pub mod veil;
 pub mod window;
 
@@ -35,6 +38,7 @@ use self::{
     managed::ManagedManager,
     state::DesktopStateStore,
     supervisor::{origin_from_endpoint, SidecarSupervisor},
+    tray::TrayController,
     veil::{EntryState, VeilController, SIGNAL_READY_TIMEOUT_MS},
     window::WindowController,
 };
@@ -49,6 +53,7 @@ pub struct Base {
     window_ctrl: Arc<WindowController>,
     veil: Arc<VeilController>,
     managed: Arc<ManagedManager>,
+    tray: Arc<TrayController>,
     deps: OnceLock<Deps>,
     quit_started: AtomicBool,
     quit_finished: AtomicBool,
@@ -57,7 +62,6 @@ pub struct Base {
 pub struct Deps {
     pub connections: Arc<dyn ports::Connections>,
     pub agents: Arc<dyn ports::Agents>,
-    #[allow(dead_code)]
     pub updates: Arc<dyn ports::Updates>,
     pub companion: Arc<dyn ports::Companion>,
 }
@@ -71,6 +75,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
     let state = Arc::new(DesktopStateStore::new(&ctx.env.user_data));
     let window_ctrl = WindowController::new(ctx.clone(), state.clone());
     let veil = VeilController::new(ctx.clone(), state.clone(), window_ctrl.clone());
+    let tray = TrayController::new();
     let owner_id = environment::resolve_owner_id(&ctx.env.user_data)?;
     let app_version = ctx.app.package_info().version.to_string();
     let (fixed_runtime, service_root, service_version) = if ctx.env.packaged {
@@ -113,6 +118,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         window_ctrl,
         veil,
         managed,
+        tray,
         deps: OnceLock::new(),
         quit_started: AtomicBool::new(false),
         quit_finished: AtomicBool::new(false),
@@ -156,6 +162,19 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
         base.window_ctrl.clone(),
         base.veil.clone(),
     );
+
+    // Install Dock icon, native application menu, tray icon, and menu event handler.
+    tray::apply_dock_icon(ctx);
+    let base_menu_events = base.clone();
+    ctx.app.on_menu_event(move |_app, event| {
+        menu::handle_menu_event(&base_menu_events, &event);
+    });
+    refresh_native_menus(&base);
+    if let Err(err) = install_tray(&base) {
+        ctx.log.error(format!("tray icon setup failed: {err}"));
+    }
+    spawn_menu_refresh_listener(base.clone());
+    install_termination_signal_handlers(base.clone());
 
     let wc_activate = base.window_ctrl.clone();
     single_instance::attach_handlers(
@@ -206,10 +225,100 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
                 .wait_for_signal_ready(SIGNAL_READY_TIMEOUT_MS)
                 .await;
             base_boot.veil.handoff_and_dismiss().await;
+            refresh_native_menus_on_main(base_boot.clone());
         }
     });
 
     Ok(())
+}
+
+fn install_tray(base: &Arc<Base>) -> Result<()> {
+    let locale = base.state.locale();
+    let ready = base.window_ctrl.console_ready();
+    let (comp, upd) = read_menu_deps(base);
+    base.tray.install(base, &locale, ready, &comp, upd.as_ref())
+}
+
+pub fn refresh_native_menus(base: &Arc<Base>) {
+    let locale = base.state.locale();
+    let ready = base.window_ctrl.console_ready();
+    let (comp, upd) = read_menu_deps(base);
+    if let Err(err) = menu::install_app_menu(&base.ctx, &locale, ready, &comp, upd.as_ref()) {
+        base.ctx.log.error(format!("menu install failed: {err}"));
+    }
+    base.tray
+        .refresh_menu(base, &locale, ready, &comp, upd.as_ref());
+}
+
+fn refresh_native_menus_on_main(base: Arc<Base>) {
+    #[cfg(target_os = "macos")]
+    {
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            refresh_native_menus(&base);
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        refresh_native_menus(&base);
+    }
+}
+
+fn read_menu_deps(base: &Base) -> (Value, Option<Value>) {
+    match base.deps.get() {
+        Some(deps) => (deps.companion.menu_state(), deps.updates.state()),
+        None => (serde_json::json!({ "enabled": false }), None),
+    }
+}
+
+fn spawn_menu_refresh_listener(base: Arc<Base>) {
+    let mut rx = base.ctx.hub.follow();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(Fact::LocaleChanged(_) | Fact::CompanionChanged | Fact::UpdateChanged) => {
+                    refresh_native_menus_on_main(base.clone());
+                }
+                Ok(Fact::Quitting) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    refresh_native_menus_on_main(base.clone());
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Handles POSIX SIGTERM, SIGINT, and SIGHUP via the same graceful quit flow as Cmd+Q
+/// (matching Electron's before-quit path; SIGKILL remains uncatchable so Console adoption works).
+fn install_termination_signal_handlers(base: Arc<Base>) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        tauri::async_runtime::spawn(async move {
+            let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
+                base.ctx.log.error("failed to install SIGTERM handler");
+                return;
+            };
+            let Ok(mut sigint) = signal(SignalKind::interrupt()) else {
+                base.ctx.log.error("failed to install SIGINT handler");
+                return;
+            };
+            let Ok(mut sighup) = signal(SignalKind::hangup()) else {
+                base.ctx.log.error("failed to install SIGHUP handler");
+                return;
+            };
+            let name = tokio::select! {
+                _ = sigterm.recv() => "SIGTERM",
+                _ = sigint.recv() => "SIGINT",
+                _ = sighup.recv() => "SIGHUP",
+            };
+            base.ctx
+                .log
+                .info(format!("received {name}; starting graceful quit"));
+            begin_graceful_quit(base.clone(), base.ctx.app.clone());
+        });
+    }
 }
 
 pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
@@ -228,6 +337,8 @@ pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
                 single_instance::receive_access_link(url.as_str());
             }
         }
+        // Covers Cmd+Q, Dock Quit, AppleScript Quit, macOS Logout, and System Shutdown
+        // (all route through NSApplicationDelegate::applicationShouldTerminate:).
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             if code.is_some() {
                 return;
@@ -253,6 +364,7 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
     if base.quit_started.swap(true, Ordering::SeqCst) {
         return;
     }
+    base.ctx.log.info("starting graceful quit");
     base.window_ctrl.mark_quitting();
     base.ctx.hub.announce(Fact::Quitting);
     if let Some(win) = base.window_ctrl.main_window() {
@@ -276,6 +388,7 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
             .await;
         single_instance::cleanup_socket();
         base.quit_finished.store(true, Ordering::SeqCst);
+        base.ctx.log.info("graceful quit complete");
         app.exit(0);
     });
 }
@@ -355,8 +468,14 @@ impl ManagedConsoles for Base {
 }
 
 impl Dialogs for Base {
-    fn confirm_remote(&self, _prompt: RemoteApprovalPrompt) -> BoxFuture<bool> {
-        Box::pin(async { false })
+    fn confirm_remote(&self, prompt: RemoteApprovalPrompt) -> BoxFuture<bool> {
+        let locale = self.state.locale();
+        let parent = self.window_ctrl.main_window();
+        Box::pin(async move {
+            let spec = dialogs::describe_remote_approval(&prompt, &locale);
+            // Buttons are [Cancel, Connect]; index 1 is Connect.
+            dialogs::show_alert(spec, parent).await == 1
+        })
     }
 }
 

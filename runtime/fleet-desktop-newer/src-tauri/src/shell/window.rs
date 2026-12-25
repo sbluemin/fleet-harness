@@ -353,7 +353,6 @@ impl WindowController {
         }
     }
 
-    #[allow(dead_code)]
     pub fn zoom_in(&self) {
         if !self.console_ready() {
             return;
@@ -361,7 +360,6 @@ impl WindowController {
         self.apply_zoom_level(self.zoom_level() + ZOOM_STEP, true);
     }
 
-    #[allow(dead_code)]
     pub fn zoom_out(&self) {
         if !self.console_ready() {
             return;
@@ -369,7 +367,6 @@ impl WindowController {
         self.apply_zoom_level(self.zoom_level() - ZOOM_STEP, true);
     }
 
-    #[allow(dead_code)]
     pub fn actual_size(&self) {
         if !self.console_ready() {
             return;
@@ -377,7 +374,6 @@ impl WindowController {
         self.apply_zoom_level(0.0, true);
     }
 
-    #[allow(dead_code)]
     pub fn reload_console(&self) {
         if !self.console_ready() {
             return;
