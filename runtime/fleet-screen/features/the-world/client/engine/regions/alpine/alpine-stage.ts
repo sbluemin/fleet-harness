@@ -1,16 +1,20 @@
 import {
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
+  ExtrudeGeometry,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
   PlaneGeometry,
+  Shape,
   SphereGeometry,
   TorusGeometry,
+  Vector2,
   Vector3,
   type Material,
 } from "three";
@@ -18,7 +22,6 @@ import type { RegionStage, RegionStageContext } from "../region-contract.js";
 import {
   buildHornGeometry,
   buildIceGeometry,
-  buildRockGeometry,
   buildSpruceGeometry,
   PaintedMeshBuilder,
   paintSnowRock,
@@ -33,6 +36,7 @@ import {
   ALPINE_GALLERY,
   ALPINE_GATE_FEET,
   ALPINE_HUT,
+  ALPINE_HUT_YAW,
   ALPINE_ICE,
   ALPINE_ICE_ARCH,
   ALPINE_ICE_ARCH_FEET,
@@ -42,7 +46,6 @@ import {
   ALPINE_REST_BENCHES,
   ALPINE_REST_S,
   ALPINE_RIDGE_SPAN,
-  ALPINE_ROCKS,
   ALPINE_ROPE_SPANS,
   ALPINE_SNOWMEN,
   ALPINE_SHELTER_S,
@@ -51,6 +54,8 @@ import {
   PAVILION_POSTS,
   type AlpinePlacement,
 } from "./alpine-layout.js";
+import { addFarCliffs, buildCliffGeometry } from "./alpine-cliffs.js";
+import { addTrailIce, buildTrailSurfaceGeometry } from "./alpine-trail-surface.js";
 import {
   createAlpineFlagMaterial,
   createAlpineIceMaterial,
@@ -80,6 +85,7 @@ const TIMBER_DARK = 0x6b4029;
 const ROOF_BLUE = 0x2f6fc4;
 const ROPE = 0xe9d9b4;
 const GOLD = 0xf2b632;
+const TRAIL_NIGHT = new Color(0x6d8ab8);
 /** 하늘·눈·불·숲·땅을 뜻하는 다섯 빛 깃발. */
 const FLAG_COLORS = [0x2f7de0, 0xffffff, 0xe8433f, 0x2fae63, 0xf7c52b] as const;
 
@@ -310,7 +316,7 @@ function buildFlagLines(ctx: RegionStageContext): readonly FlagLine[] {
   // 대피소 지붕에서 바깥 기둥으로.
   const post = besideTrail(ALPINE_SHELTER_S + 7, -6.4);
   const post2 = besideTrail(ALPINE_SHELTER_S - 7, -6.4);
-  const ridge = new Vector3(ALPINE_HUT.x, ALPINE_HUT.y + 4.7, ALPINE_HUT.z);
+  const ridge = new Vector3(ALPINE_HUT.x, ALPINE_HUT.y + 3.9, ALPINE_HUT.z);
   lines.push({ a: ridge, b: new Vector3(post.x, post.y + 4.2, post.z), sag: 0.9 });
   lines.push({ a: ridge, b: new Vector3(post2.x, post2.y + 4.2, post2.z), sag: 0.9 });
   return lines;
@@ -373,35 +379,74 @@ function addRopes(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   }
 }
 
+const HUT_HALF_WIDTH = 1.75;
+const HUT_HALF_LENGTH = 1.95;
+const HUT_WALL = 1.75;
+const HUT_RIDGE = 3.55;
+
+/** 통나무 대피소. 박공·문·창이 있는 정면이 올라오는 길을 본다. */
 function addHut(b: PaintedMeshBuilder): void {
-  const { x, y, z } = ALPINE_HUT;
-  // 산길과 나란한 A자 지붕 대피소. 문은 산길 쪽을 본다.
-  const door = Math.atan2(-x + besideTrail(ALPINE_SHELTER_S, 0).x, -z + besideTrail(ALPINE_SHELTER_S, 0).z);
-  const m = transformOf(x, y, z, door);
-  const at = (lx: number, ly: number, lz: number, roll = 0, pitch = 0): Matrix4 => m.clone().multiply(transformOf(lx, ly, lz, 0, 1, 1, 1, pitch, roll));
-  const slab = (w: number, h: number, d: number): BufferGeometry => new CylinderGeometry(Math.SQRT1_2, Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).scale(w, h, d);
-  b.add(slab(4.5, 0.5, 4.3), at(0, 0.1, 0), paintSnowRock);
-  // 앞뒤 삼각 벽
-  for (const side of [-1, 1]) {
-    const wall = new CylinderGeometry(2.05, 2.05, 0.16, 3, 1).rotateX(Math.PI / 2).rotateZ(Math.PI);
-    wall.scale(1.0, 1.22, 1);
-    b.add(wall, at(0, 1.55, side * 1.75), TIMBER);
+  const m = transformOf(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z, ALPINE_HUT_YAW);
+  const at = (lx: number, ly: number, lz: number, roll = 0): Matrix4 => m.clone().multiply(transformOf(lx, ly, lz, 0, 1, 1, 1, 0, roll));
+  const slab = (w: number, h: number, d: number): BufferGeometry => new BoxGeometry(w, h, d);
+  b.add(slab(HUT_HALF_WIDTH * 2 + 0.5, 0.5, HUT_HALF_LENGTH * 2 + 1.3), at(0, 0.02, 0.3), paintSnowRock);
+  // 앞뒤 박공벽과 그 사이 속벽
+  const face = new Shape([
+    new Vector2(-HUT_HALF_WIDTH, 0.2), new Vector2(HUT_HALF_WIDTH, 0.2), new Vector2(HUT_HALF_WIDTH, HUT_WALL),
+    new Vector2(0, HUT_RIDGE - 0.1), new Vector2(-HUT_HALF_WIDTH, HUT_WALL),
+  ]);
+  b.add(new ExtrudeGeometry(face, { depth: HUT_HALF_LENGTH * 2, bevelEnabled: false }), at(0, 0, -HUT_HALF_LENGTH), 0xa8693f);
+  // 옆벽 통나무와 모서리에 엇갈려 나온 끝
+  for (let i = 0; i < 5; i += 1) {
+    const y = 0.42 + i * 0.31;
+    const tone = i % 2 ? 0xb87846 : TIMBER;
+    for (const side of [-1, 1]) {
+      b.add(new CylinderGeometry(0.17, 0.17, HUT_HALF_LENGTH * 2 + 0.5, 7).rotateX(Math.PI / 2), at(side * HUT_HALF_WIDTH, y, 0), tone);
+      b.add(new CylinderGeometry(0.15, 0.15, HUT_HALF_WIDTH * 2 + 0.5, 7).rotateZ(Math.PI / 2), at(0, y + 0.13, side * (HUT_HALF_LENGTH - 0.04)), tone);
+    }
   }
-  const roofLen = 4.75;
-  const lean = 0.55;
+  // 처마가 넓은 지붕. 눈은 처마 끝을 조금 남기고 두껍게 앉는다.
+  const run = HUT_HALF_WIDTH + 0.6;
+  const pitch = Math.atan2(HUT_RIDGE - HUT_WALL, HUT_HALF_WIDTH);
+  const slope = run / Math.cos(pitch);
   for (const side of [-1, 1]) {
-    b.add(slab(0.18, roofLen, 4.5), at(side * 1.22, 2.25, 0, side * lean), ROOF_BLUE);
-    b.add(slab(0.2, roofLen * 0.72, 4.56), at(side * 1.0, 2.85, 0, side * lean), (_x, _y, _z, _nx, ny, _nz, out) => out.setHex(ny > 0.1 ? SNOW : SNOW_SHADE));
+    const mid = (k: number, up: number): Matrix4 => at(side * (run * k + Math.sin(pitch) * up), HUT_RIDGE - Math.tan(pitch) * run * k + Math.cos(pitch) * up, 0.25, -side * pitch);
+    b.add(slab(slope, 0.13, HUT_HALF_LENGTH * 2 + 1.5), mid(0.5, 0.06), ROOF_BLUE);
+    b.add(slab(slope * 0.86, 0.24, HUT_HALF_LENGTH * 2 + 1.36), mid(0.43, 0.24), (_x, _y, _z, _nx, ny, _nz, out) => out.setHex(ny > 0.1 ? SNOW : SNOW_SHADE));
+    // 박공 널
+    b.add(slab(slope + 0.06, 0.24, 0.1), mid(0.5, -0.02).multiply(transformOf(0, 0, HUT_HALF_LENGTH + 0.78)), 0xe9d9b4);
   }
-  b.add(slab(0.95, 1.7, 0.12), at(0, 1.15, 1.88), TIMBER_DARK);
-  b.add(slab(0.5, 1.5, 0.5), at(-0.8, 3.9, -1.0), paintSnowRock);
-  // 장작더미와 벤치
+  const front = HUT_HALF_LENGTH + 0.13;
+  // 문과 문틀, 창틀. 창 유리는 등불 메쉬에 있다.
+  b.add(slab(1.06, 1.5, 0.12), at(-0.55, 0.98, front), 0xe9d9b4);
+  b.add(slab(0.84, 1.36, 0.14), at(-0.55, 0.94, front + 0.03), 0xc9493f);
+  b.add(new SphereGeometry(0.06, 6, 5), at(-0.26, 0.95, front + 0.13), GOLD);
+  for (const [x, y, w, h] of HUT_WINDOWS) b.add(slab(w + 0.2, h + 0.2, 0.1), at(x, y, front), 0xe9d9b4);
+  for (const side of [-1, 1]) b.add(slab(0.1, 0.92, 1.12), at(side * (HUT_HALF_WIDTH + 0.13), 1.18, 0), 0xe9d9b4);
+  // 굴뚝
+  b.add(slab(0.55, 1.5, 0.55), at(0.8, 3.35, -1.0), paintSnowRock);
+  b.add(slab(0.68, 0.14, 0.68), at(0.8, 4.12, -1.0), SNOW);
+  // 처마 밑 장작과 긴 의자
   for (let i = 0; i < 6; i += 1) {
-    b.add(new CylinderGeometry(0.16, 0.16, 1.1, 6).rotateX(Math.PI / 2), at(1.9 + (i % 3) * 0.33, 0.45 + Math.floor(i / 3) * 0.29, 2.1), i % 2 ? TIMBER : 0xc98a55);
+    b.add(new CylinderGeometry(0.14, 0.14, 0.9, 6).rotateX(Math.PI / 2), at(1.05 + (i % 3) * 0.29, 0.4 + Math.floor(i / 3) * 0.25, front + 0.45), i % 2 ? TIMBER : 0xc98a55);
   }
-  b.add(slab(1.6, 0.1, 0.45), at(-1.9, 0.62, 2.35), 0xc98a55);
-  b.add(slab(0.12, 0.45, 0.4), at(-2.5, 0.35, 2.35), TIMBER_DARK);
-  b.add(slab(0.12, 0.45, 0.4), at(-1.3, 0.35, 2.35), TIMBER_DARK);
+  // 문은 정면 왼쪽이고 산길은 오른쪽이라, 의자는 산길을 보는 옆벽에 붙인다.
+  const trailSide = hutTrailSide();
+  const seat = trailSide * (HUT_HALF_WIDTH + 0.55);
+  b.add(slab(0.42, 0.1, 1.5), at(seat, 0.55, -0.1), 0xc98a55);
+  for (const dz of [-0.7, 0.5]) b.add(slab(0.34, 0.4, 0.12), at(seat, 0.32, dz), TIMBER_DARK);
+}
+
+/** 정면 창: [가로, 높이, 너비, 키]. */
+const HUT_WINDOWS: readonly (readonly [number, number, number, number])[] = [
+  [0.72, 1.2, 0.78, 0.66],
+  [0, 2.4, 0.5, 0.46],
+];
+
+/** 산길이 대피소 기준 왼쪽(-1)인지 오른쪽(1)인지. */
+function hutTrailSide(): number {
+  const front = besideTrail(ALPINE_SHELTER_S, 0);
+  return (front.x - ALPINE_HUT.x) * Math.cos(ALPINE_HUT_YAW) - (front.z - ALPINE_HUT.z) * Math.sin(ALPINE_HUT_YAW) > 0 ? 1 : -1;
 }
 
 /** 납작한 돌을 쌓은 탑. */
@@ -608,10 +653,15 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
   }
   // 종각 처마 밑 네 등과 대피소 창
   for (const [ox, oz] of PAVILION_POSTS) b.box(ALPINE_PAVILION.x + ox * 0.82, ALPINE_OVERLOOK.y + 2.75, ALPINE_PAVILION.z + oz * 0.82, 0.24, 0.34, 0.24, 0xffffff);
-  const front = besideTrail(ALPINE_SHELTER_S, 0);
-  const yaw = Math.atan2(front.x - ALPINE_HUT.x, front.z - ALPINE_HUT.z);
-  const m = transformOf(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z, yaw);
-  b.add(new CylinderGeometry(0.34, 0.34, 0.1, 10).rotateX(Math.PI / 2), m.clone().multiply(transformOf(0, 2.75, 1.86)), 0xffffff);
+  const hut = transformOf(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z, ALPINE_HUT_YAW);
+  const pane = (x: number, y: number, z: number, w: number, h: number, d: number): void => {
+    b.add(new BoxGeometry(w, h, d), hut.clone().multiply(transformOf(x, y, z)), 0xffffff);
+  };
+  // 창살을 남기고 유리를 넷으로 나눈다.
+  for (const [x, y, w, h] of HUT_WINDOWS) {
+    for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) pane(x + (i * w) / 4, y + (j * h) / 4, HUT_HALF_LENGTH + 0.17, w / 2 - 0.05, h / 2 - 0.05, 0.08);
+  }
+  for (const side of [-1, 1]) for (const dz of [-0.24, 0.24]) pane(side * (HUT_HALF_WIDTH + 0.17), 1.18, dz, 0.08, 0.72, 0.42);
   const geo = b.build();
   geo.deleteAttribute("color");
   return geo;
@@ -628,13 +678,9 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
       root.add(instanced(geo, solid, list, (t, m) => transformOf(t.x, ctx.groundHeight(t.x, t.z) - 0.25, t.z, t.yaw, t.scale, t.scale, t.scale, 0, 0, m), true));
     }
   }
-  for (const variant of [0, 1, 2]) {
-    root.add(instanced(buildRockGeometry(variant), solid, ALPINE_ROCKS.filter((r) => r.variant === variant), (r, m) => {
-      // 비탈 안으로 반쯤 묻어 산에서 솟은 암반으로 보이게 한다.
-      const lift = r.scale > 2.4 ? -0.62 : 0.1;
-      transformOf(r.x, ctx.groundHeight(r.x, r.z) + r.scale * lift, r.z, r.yaw, r.scale, r.scale, r.scale, 0, 0, m);
-    }, true));
-  }
+  root.add(solidMesh(buildCliffGeometry(ctx), solid));
+  const trailMat = createAlpineSolidMaterial();
+  root.add(solidMesh(buildTrailSurfaceGeometry(ctx), trailMat, false));
   for (const variant of [0, 1]) {
     root.add(instanced(buildIceGeometry(variant), ice, ALPINE_ICE.filter((r) => r.variant === variant), (r, m) => {
       transformOf(r.x, ctx.groundHeight(r.x, r.z) - 0.3 * r.scale, r.z, r.yaw, r.scale, r.scale, r.scale, 0, 0, m);
@@ -667,6 +713,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   addIceArch(arch, ctx);
   addIceGallery(arch, ctx);
   addFrozenFall(arch, ctx);
+  addTrailIce(arch, ctx);
   root.add(solidMesh(arch.build(), ice));
 
   root.add(buildFlags(lines, createAlpineFlagMaterial(ctx.uniforms)));
@@ -681,11 +728,13 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
     root,
     update(frame) {
       (waterMat.uniforms["uSunDir"]!.value as Vector3).copy(frame.sunDir);
+      // 땅 재질처럼 밤에 푸르게 가라앉혀 길만 떠 보이지 않게 한다.
+      trailMat.color.setHex(0xffffff).lerp(TRAIL_NIGHT, frame.night * 0.72);
     },
   };
 }
 
-/** 멀리서 보이는 실루엣: 정상 바위 왕관, 전망대 깃대와 종각 지붕, 듬성한 숲과 큰 암반. */
+/** 멀리서 보이는 실루엣: 정상 바위 왕관, 전망대 깃대와 종각 지붕, 듬성한 숲과 암벽. */
 export function createAlpineFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const solid = createAlpineSolidMaterial();
@@ -710,12 +759,7 @@ export function createAlpineFar(ctx: RegionStageContext): RegionStage {
       out.setHex(py > y + 4 * t.scale ? 0xdfeefa : 0x2b8373);
     });
   }
-  // 근경 바위의 거친 덩어리. 다가갈 때 바위가 갑자기 돋아나지 않게 자리와 크기를 맞춘다.
-  for (const r of ALPINE_ROCKS) {
-    if (r.scale < 3.1) continue;
-    const height = r.scale * 3.4;
-    forestGeo.add(new CylinderGeometry(r.scale * 0.72, r.scale * 0.98, height, 5, 1), transformOf(r.x, ctx.groundHeight(r.x, r.z) + r.scale * 0.55 - height / 2, r.z, r.yaw), paintSnowRock);
-  }
+  addFarCliffs(forestGeo, ctx);
   const forest = solidMesh(forestGeo.build(), solid, false);
   root.add(forest);
 
