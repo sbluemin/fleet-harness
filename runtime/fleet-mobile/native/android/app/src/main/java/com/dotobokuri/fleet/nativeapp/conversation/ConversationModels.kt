@@ -26,11 +26,6 @@ internal fun commodoreCliCause(code: String?): CommodoreCliFailureCause? = when 
   else -> null
 }
 
-data class ConversationReadMedia(
-  val id: String,
-  val recording: Boolean = false,
-)
-
 data class TranscriptAskQuestion(
   val text: String,
   val options: List<String> = emptyList(),
@@ -41,18 +36,6 @@ data class TranscriptAskAnswer(
   val question: String,
   val selected: List<String> = emptyList(),
   val text: String = "",
-)
-
-data class ConversationConsultation(
-  val id: String,
-  val objectiveId: String,
-  val objectiveTitle: String,
-  val question: String,
-  val askedAt: Long,
-  val replyText: String?,
-  val repliedAt: Long?,
-  val noAdvice: Boolean = false,
-  val executionMode: String? = null,
 )
 
 enum class ConversationReferenceKind { OBJECTIVE, PEER_OBJECTIVE, COMMODORE, PLUGIN, FILE, UNKNOWN }
@@ -305,7 +288,6 @@ sealed interface ConversationTimelineItem {
   val anchorKey: String
   val at: Long
 
-  data class TimeDivider(override val anchorKey: String, override val at: Long, val label: String) : ConversationTimelineItem
   data class SystemNote(override val anchorKey: String, override val at: Long, val text: String, val isWarning: Boolean) : ConversationTimelineItem
   data class MessageBubble(
     override val anchorKey: String,
@@ -323,7 +305,6 @@ sealed interface ConversationTimelineItem {
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
     val messageId: String? = null,
     val attachments: List<ConversationMessageAttachment> = emptyList(),
-    val readMedia: List<ConversationReadMedia> = emptyList(),
   ) : ConversationTimelineItem
 
   data class PeerRelayCard(
@@ -336,17 +317,6 @@ sealed interface ConversationTimelineItem {
     val text: String,
     val ok: Boolean,
     val errorNote: String? = null,
-  ) : ConversationTimelineItem
-
-  data class ConsultationCard(
-    override val anchorKey: String,
-    override val at: Long,
-    val objectiveId: String,
-    val objectiveTitle: String,
-    val isReply: Boolean,
-    val text: String,
-    val noAdvice: Boolean = false,
-    val executionMode: String? = null,
   ) : ConversationTimelineItem
 
   data class AskRecordCard(
@@ -827,7 +797,6 @@ internal object TranscriptMerger {
 }
 
 internal object ConversationTimelineProjector {
-  private const val TIME_GAP_MS = 5L * 60L * 1000L
   private val FALLBACK_REASON_REGEX = Regex("^fallback:(model_off|roster_empty):(.+)$")
 
   /**
@@ -891,17 +860,6 @@ internal object ConversationTimelineProjector {
     return null
   }
 
-  private fun fallbackNote(reason: String?, strings: ConversationStrings): String? {
-    if (reason.isNullOrBlank()) return null
-    val match = FALLBACK_REASON_REGEX.matchEntire(reason) ?: return null
-    val model = match.groupValues[2]
-    return if (match.groupValues[1] == "roster_empty") {
-      strings.fallbackRosterEmpty(model)
-    } else {
-      strings.fallbackModelOff(model)
-    }
-  }
-
   private fun mergeArchives(
     report: List<ConversationObjectiveRef>,
     tools: List<TranscriptEntry.ArchivedTool>,
@@ -919,16 +877,30 @@ internal object ConversationTimelineProjector {
     return goals
   }
 
+  /** Messages between Commodores. They are read from the chat's menu, never in the chat itself. */
+  fun relays(entries: List<TranscriptEntry>): List<ConversationTimelineItem.PeerRelayCard> =
+    entries.mapNotNull { (it as? TranscriptEntry.PeerRelay)?.toCard() }
+
+  private fun TranscriptEntry.PeerRelay.toCard() = ConversationTimelineItem.PeerRelayCard(
+    anchorKey = "c$seq",
+    seq = seq,
+    at = at,
+    isReceived = isReceived,
+    peerId = peerId,
+    peerAlias = peerAlias,
+    text = text,
+    ok = ok,
+    errorNote = if (!ok) error else null,
+  )
+
   fun project(
     entries: List<TranscriptEntry>,
     strings: ConversationStrings,
     locale: Locale,
     liveText: String = "",
     nowMs: Long = System.currentTimeMillis(),
-    consultations: List<ConversationConsultation> = emptyList(),
-    hasMore: Boolean = false,
   ): List<ConversationTimelineItem> {
-    if (entries.isEmpty() && liveText.isBlank() && consultations.isEmpty()) return emptyList()
+    if (entries.isEmpty() && liveText.isBlank()) return emptyList()
 
     val delivered = HashSet<Long>()
     val undelivered = HashSet<Long>()
@@ -972,15 +944,7 @@ internal object ConversationTimelineProjector {
     val raw = ArrayList<ConversationTimelineItem>(entries.size)
     var lastHuman: Boolean? = null
 
-    val cal = Calendar.getInstance()
-    cal.timeInMillis = nowMs
-    val todayYear = cal.get(Calendar.YEAR)
-    val todayDay = cal.get(Calendar.DAY_OF_YEAR)
-    cal.add(Calendar.DAY_OF_YEAR, -1)
-    val yesterdayYear = cal.get(Calendar.YEAR)
-    val yesterdayDay = cal.get(Calendar.DAY_OF_YEAR)
     val clockFmt = SimpleDateFormat("HH:mm", locale)
-    var dateFmt: DateFormat? = null
     val reusableDate = Date()
 
     fun formatClockFast(ms: Long): String {
@@ -988,37 +952,15 @@ internal object ConversationTimelineProjector {
       return clockFmt.format(reusableDate)
     }
 
-    fun formatDividerFast(ms: Long, itemYear: Int, itemDay: Int): String {
-      val clock = formatClockFast(ms)
-      return when {
-        itemYear == todayYear && itemDay == todayDay -> clock
-        itemYear == yesterdayYear && itemDay == yesterdayDay -> strings.yesterday(clock)
-        else -> {
-          val fmt = dateFmt ?: DateFormat.getDateInstance(DateFormat.MEDIUM, locale).also { dateFmt = it }
-          reusableDate.time = ms
-          "${fmt.format(reusableDate)} $clock"
-        }
-      }
-    }
-
     val pendingArchives = mutableListOf<TranscriptEntry.ArchivedTool>()
-    var lastReplyTurnId: String? = null
     for ((index, e) in entries.withIndex()) {
       // Don't infer an association across a missing turn boundary during backfill.
       if (pendingArchives.isNotEmpty() && index > 0 && entries[index - 1].seq != e.seq - 1) {
         pendingArchives.clear()
       }
-      // A turn closed without reply text still owns its archive targets.
-      if (pendingArchives.isNotEmpty() && (e is TranscriptEntry.Result || e is TranscriptEntry.ErrorEntry ||
-          e is TranscriptEntry.Session || e is TranscriptEntry.Wake)) {
-        for (tool in pendingArchives) {
-          raw.add(ConversationTimelineItem.MessageBubble(
-            anchorKey = "c${tool.seq}", seq = tool.seq, at = tool.at, isHuman = false, text = "",
-            isContinuedFromSameSpeaker = lastHuman == false,
-            reportObjectives = tool.targets.distinctBy { it.id },
-          ))
-          lastHuman = false
-        }
+      // A turn closed without reply text has nothing to attach its archive targets to.
+      if (e is TranscriptEntry.Result || e is TranscriptEntry.ErrorEntry ||
+        e is TranscriptEntry.Session || e is TranscriptEntry.Wake) {
         pendingArchives.clear()
       }
       when (e) {
@@ -1058,8 +1000,8 @@ internal object ConversationTimelineProjector {
           lastHuman = true
         }
         is TranscriptEntry.CommodoreText -> {
-          lastReplyTurnId = e.turnId
-          raw.add(
+          // A goal touched without a word to the person is a step, not a reply.
+          if (e.text.isNotBlank()) raw.add(
             ConversationTimelineItem.MessageBubble(
               anchorKey = "c${e.seq}",
               seq = e.seq,
@@ -1071,43 +1013,10 @@ internal object ConversationTimelineProjector {
             ),
           )
           if (e.text.isNotBlank()) pendingArchives.clear()
-          lastHuman = false
+          if (e.text.isNotBlank()) lastHuman = false
         }
-        is TranscriptEntry.ReadMedia -> {
-          val media = ConversationReadMedia(e.id, e.recording)
-          val lastItem = raw.lastOrNull() as? ConversationTimelineItem.MessageBubble
-          if (lastItem != null && !lastItem.isHuman && e.turnId != null && lastReplyTurnId == e.turnId) {
-            raw[raw.lastIndex] = lastItem.copy(readMedia = lastItem.readMedia + media)
-          } else {
-            raw.add(
-              ConversationTimelineItem.MessageBubble(
-                anchorKey = "c${e.seq}",
-                seq = e.seq,
-                at = e.at,
-                isHuman = false,
-                text = "",
-                isContinuedFromSameSpeaker = lastHuman == false,
-                readMedia = listOf(media),
-              ),
-            )
-            lastHuman = false
-          }
-          lastReplyTurnId = e.turnId
-        }
-        is TranscriptEntry.PeerRelay -> {
-          raw.add(
-            ConversationTimelineItem.PeerRelayCard(
-              anchorKey = "c${e.seq}",
-              seq = e.seq,
-              at = e.at,
-              isReceived = e.isReceived,
-              peerId = e.peerId,
-              peerAlias = e.peerAlias,
-              text = e.text,
-              ok = e.ok,
-              errorNote = if (!e.ok) e.error else null,
-            ),
-          )
+        is TranscriptEntry.PeerRelay -> if (!e.ok) {
+          raw.add(e.toCard())
           lastHuman = null
         }
         is TranscriptEntry.AskLogged -> {
@@ -1157,95 +1066,19 @@ internal object ConversationTimelineProjector {
             lastHuman = null
           }
         }
-        is TranscriptEntry.Session -> {
-          fallbackNote(e.reason, strings)?.let { note ->
-            raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, note, false))
-            lastHuman = null
-          }
-        }
         is TranscriptEntry.DeliveryMarker -> if (e.kind == "skipped") {
           raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, strings.skippedNote(e.detail ?: e.code ?: "skipped"), true))
           lastHuman = null
         }
+        is TranscriptEntry.ReadMedia, is TranscriptEntry.Session,
         is TranscriptEntry.Wake, is TranscriptEntry.Other -> Unit
       }
     }
 
-    // Interleave board consultations chronologically (matching web `withConsultations` & `commodoreConsultationCutoff`).
-    val mergedRaw: List<ConversationTimelineItem> = if (consultations.isEmpty()) {
-      raw
-    } else {
-      val pageCutoff = if (hasMore) entries.firstOrNull()?.at?.let { it - 1L } else null
-      val consultItems = ArrayList<ConversationTimelineItem.ConsultationCard>(consultations.size * 2)
-      for (c in consultations) {
-        if (pageCutoff == null || c.askedAt > pageCutoff) {
-          consultItems.add(
-            ConversationTimelineItem.ConsultationCard(
-              anchorKey = "consult:${c.objectiveId}:${c.id}:ask",
-              at = c.askedAt,
-              objectiveId = c.objectiveId,
-              objectiveTitle = c.objectiveTitle,
-              isReply = false,
-              text = c.question,
-              executionMode = c.executionMode,
-            ),
-          )
-        }
-        val replyAt = c.repliedAt
-        if (replyAt != null && (pageCutoff == null || replyAt > pageCutoff)) {
-          consultItems.add(
-            ConversationTimelineItem.ConsultationCard(
-              anchorKey = "consult:${c.objectiveId}:${c.id}:reply",
-              at = replyAt,
-              objectiveId = c.objectiveId,
-              objectiveTitle = c.objectiveTitle,
-              isReply = true,
-              text = c.replyText.orEmpty(),
-              noAdvice = c.noAdvice,
-              executionMode = c.executionMode,
-            ),
-          )
-        }
-      }
-      if (consultItems.isEmpty()) {
-        raw
-      } else {
-        consultItems.sortBy { it.at }
-        val interleaved = ArrayList<ConversationTimelineItem>(raw.size + consultItems.size)
-        var next = 0
-        for (item in raw) {
-          while (next < consultItems.size && consultItems[next].at < item.at) {
-            interleaved.add(consultItems[next++])
-          }
-          interleaved.add(item)
-        }
-        while (next < consultItems.size) interleaved.add(consultItems[next++])
-        interleaved
-      }
-    }
-
-    val out = ArrayList<ConversationTimelineItem>(mergedRaw.size + 8)
-    var prevAt: Long? = null
-    var prevYear = -1
-    var prevDay = -1
-    for (item in mergedRaw) {
-      cal.timeInMillis = item.at
-      val itemYear = cal.get(Calendar.YEAR)
-      val itemDay = cal.get(Calendar.DAY_OF_YEAR)
-      if (prevAt == null || item.at - prevAt >= TIME_GAP_MS || itemYear != prevYear || itemDay != prevDay) {
-        out.add(ConversationTimelineItem.TimeDivider("t:${item.anchorKey}", item.at, formatDividerFast(item.at, itemYear, itemDay)))
-        out.add(if (item is ConversationTimelineItem.MessageBubble && item.isContinuedFromSameSpeaker) item.copy(isContinuedFromSameSpeaker = false) else item)
-      } else {
-        out.add(item)
-      }
-      prevAt = item.at
-      prevYear = itemYear
-      prevDay = itemDay
-    }
     if (liveText.isNotBlank()) {
-      val cont = (mergedRaw.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
-      out.add(ConversationTimelineItem.MessageBubble("live:stream", Long.MAX_VALUE, nowMs, false, liveText, isContinuedFromSameSpeaker = cont, isStreaming = true))
+      val cont = (raw.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+      raw.add(ConversationTimelineItem.MessageBubble("live:stream", Long.MAX_VALUE, nowMs, false, liveText, isContinuedFromSameSpeaker = cont, isStreaming = true))
     }
-    return out
+    return raw
   }
 }

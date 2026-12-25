@@ -151,36 +151,8 @@ internal fun AdmiralWelcome(
 ) {
   val ko = isAppKorean()
   val state = store.state
-  val prompts = remember(ko) {
-    if (ko) listOf(
-      "알맞은 사령관을 찾아 일을 나눠 맡겨 드려요" to "알맞은 사령관에게 이 작업을 위임하고 진행 상황을 알려 줘. ",
-      "여럿이 필요한 일은 태스크포스로 조율해요" to "여러 사령관이 함께 다뤄야 하는 일이라 태스크포스로 조율해 줘. ",
-      "결정할 질문을 한곳에 모아 드려요" to "지금 확인이나 결정이 필요한 사령관 요청을 정리해 줘",
-      "진행 중인 일과 완료 보고를 챙겨 드려요" to "진행 중인 위임과 목표 상태를 한눈에 요약해 줘",
-      "반복할 일은 루틴으로 챙겨 드려요" to "평일 오전 9시마다 함대 진행 상황을 점검하는 루틴을 만들어 줘",
-    ) else listOf(
-      "I can find the right Commodore for the job" to "Delegate this to the right Commodore and keep me updated. ",
-      "I can bring a TaskForce together" to "Coordinate a TaskForce across Commodores for this. ",
-      "I gather decisions in one place" to "Summarize any questions or decisions waiting on me",
-      "I track work and summarize progress" to "Give me a quick overview of everything in progress",
-      "I can schedule recurring checks" to "Set up a weekday 9am routine to check fleet progress",
-    )
-  }
-  var index by remember(reducedMotion) { mutableIntStateOf(0) }
-  LaunchedEffect(reducedMotion) {
-    if (!reducedMotion) while (true) {
-      delay(4200)
-      index = (index + 1) % prompts.size
-    }
-  }
   Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-    Crossfade(index, label = "thought") { i ->
-      Surface(onClick = { store.fill(prompts[i].second) }, shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 5.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
-        Text(prompts[i].first, Modifier.padding(16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-      }
-    }
     val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
     Box(
       modifier = Modifier
@@ -210,5 +182,8 @@ internal fun AdmiralWelcome(
       fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     Text(ko.word("요청을 맡기고 진행 상황과 결정을\n한곳에서 확인하세요.", "Delegate work and follow progress and decisions in one place."),
       Modifier.padding(12.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onClick = {
+      store.fill(ko.word("지금 확인이나 결정이 필요한 사령관 요청을 정리해 줘", "Summarize any questions or decisions waiting on me"))
+    }) { Text(ko.word("결정할 일 모아 보기", "Gather my decisions")) }
   }
 }

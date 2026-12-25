@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.material.icons.outlined.AlternateEmail
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
+import com.dotobokuri.fleet.nativeapp.ui.WorkingLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -63,10 +68,18 @@ internal fun TaskForceComposer(
         store.edit(state.document.remove(id))
       }
     }
+    val busy = remember(state.room, state.entries) {
+      state.room?.let { computeTaskforceMemberStatuses(it.members, state.entries, it.status, it.chainPaused) }.orEmpty()
+    }.filterKeys { it == TaskForceProgress.REVIEWING || it == TaskForceProgress.WAITING }.values.flatten()
+    if (busy.isNotEmpty()) {
+      val names = busy.joinToString(", ", transform = memberLabel)
+      WorkingLine(if (strings.isKorean) "$names 작업 중" else "$names working")
+    }
     ConversationQuoteTray(state.quotes, strings.isKorean, editors, store::setQuotes)
     AttachmentDraftStrip(state = attachmentComposer, strings = attachmentStrings, onEdit = { editors.imageId = it })
     val launch = onLaunchPicker ?: rememberComposerPicker(attachmentComposer, attachmentStrings)
     val replacing = state.supersedesSeq != null
+    var pickNonce by remember { mutableLongStateOf(0L) }
     ReferenceComposer(
       imageInput = attachmentComposer,
       document = state.document, candidates = candidates, onEdit = store::edit,
@@ -74,6 +87,8 @@ internal fun TaskForceComposer(
       composerLabel = strings.composerAria, pickLabel = strings.pickRecipientAria, canSend = state.canSend,
       onSend = onSend,
       onPickerVisibility = onPickerVisibility,
+      showAtButton = false,
+      triggerAtNonce = pickNonce,
       avatar = { member, size ->
         MongleAvatarView(member.id, avatarLooks, null, null, member.label.take(1), size = size)
       },
@@ -81,25 +96,23 @@ internal fun TaskForceComposer(
       leading = {
         var expanded by remember { mutableStateOf(false) }
         Box {
-          IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Outlined.Add, attachmentStrings.addImageLabel)
+          IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Add, if (strings.isKorean) "추가 동작" else "More actions")
           }
-          DropdownMenu(expanded, { expanded = false }, properties = PopupProperties(focusable = false)) {
+          FleetPopover(expanded, { expanded = false }) {
+            FleetMenuItem(Icons.Outlined.AlternateEmail, strings.pickRecipientAria) { expanded = false; pickNonce += 1L }
+            if (replacing || state.entries.any { it.kind == "person" }) {
+              FleetMenuItem(Icons.Outlined.SwapHoriz, if (replacing) strings.cancelReplacement else strings.replacePrevious) {
+                expanded = false
+                store.toggleSupersedes()
+              }
+            }
             ImageMenuItems(attachmentComposer, attachmentStrings, launch) { expanded = false }
             PasteQuoteItem(strings.isKorean, store::addQuote) { expanded = false }
           }
         }
       },
       trailing = {
-        if (replacing || state.entries.any { it.kind == "person" }) {
-          IconButton(onClick = store::toggleSupersedes, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Outlined.SwapHoriz, if (replacing) strings.cancelReplacement else strings.replacePrevious,
-              modifier = Modifier.clip(CircleShape)
-                .background(if (replacing) accent.button else MaterialTheme.colorScheme.surfaceVariant)
-                .padding(6.dp).size(20.dp),
-              tint = if (replacing) accent.icon else MaterialTheme.colorScheme.onSurfaceVariant)
-          }
-        }
         com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
           canSend = state.canSend, isSending = state.isSending, sendLabel = strings.sendAria, sendingLabel = strings.sendAria, onSend = onSend,
         )
@@ -120,19 +133,17 @@ private fun TaskforceComposerTray(
   val groups = remember(room, state.entries) {
     computeTaskforceMemberStatuses(room.members, state.entries, room.status, room.chainPaused)
   }
-  if (groups.isEmpty() && state.supersedesSeq == null && state.unread == 0L) return
+  val failed = groups[TaskForceProgress.FAILED].orEmpty()
+  if (failed.isEmpty() && state.supersedesSeq == null && state.unread == 0L) return
   Row(
     Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, end = 10.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    if (groups.isNotEmpty()) {
-      Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for ((kind, ids) in groups) {
-          Text("${ids.joinToString(", ", transform = memberLabel)} · ${strings.progress(kind)}",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (kind == TaskForceProgress.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-      }
+    if (failed.isNotEmpty()) {
+      Text(
+        "${failed.joinToString(", ", transform = memberLabel)} · ${strings.progress(TaskForceProgress.FAILED)}",
+        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+      )
     } else if (state.supersedesSeq == null) Spacer(Modifier.weight(1f))
     state.supersedesSeq?.let { seq ->
       val excerpt = state.entries.find { it.seq == seq }?.let { extractTaskforceExcerpt(it.text, 24) }

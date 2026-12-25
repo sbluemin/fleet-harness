@@ -116,14 +116,16 @@ private fun AdmiralSheetFrame(
 }
 
 @Composable
-internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (AskKey) -> Unit, close: () -> Unit) {
+internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (AskKey) -> Unit, close: () -> Unit, openDelegation: String? = null) {
   val store = nav.store
   val state = store.state
   val ko = isAppKorean()
   var query by remember { mutableStateOf("") }
   val text = query.trim()
   var filter by remember { mutableStateOf<Section?>(null) }
-  var openId by remember { mutableStateOf<String?>(null) }
+  var openId by remember {
+    mutableStateOf(openDelegation?.let { id -> operations(state.tasks, state.delegations).firstOrNull { row -> row.links.any { it.str("id") == id } }?.id })
+  }
   val prefs = LocalContext.current.let { context -> remember(context) { context.getSharedPreferences("admiral-activity", Context.MODE_PRIVATE) } }
   val folded = remember(prefs) {
     mutableStateMapOf<Section, Boolean>().apply { Section.entries.forEach { put(it, prefs.getBoolean(it.name, false)) } }

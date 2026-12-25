@@ -1,5 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.WorkingLine
+import com.dotobokuri.fleet.nativeapp.ui.label
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -85,6 +93,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
   var clear by remember { mutableStateOf(false) }
   var panel by remember { mutableStateOf<Panel?>(null) }
   var decision by remember { mutableStateOf<AskKey?>(null) }
+  var operationOf by remember { mutableStateOf<String?>(null) }
   val openDecision: (AskKey) -> Unit = {
     focus.clearFocus()
     panel = null
@@ -119,42 +128,24 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
       else -> 200.dp
     } + (if (state.plan != null) 48.dp else 0.dp)
     val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, maxHeight * .6f)
-    Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
-      if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, ko.word("뒤로", "Back"), tint = foreground) }
-        // The first screen already introduces Admiral at full size.
-        if (welcome) Spacer(Modifier.weight(1f)) else {
-          val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
-          Box(
-            modifier = Modifier
-              .clip(CircleShape)
-              .clickable(role = Role.Button) { focus.clearFocus(); panel = Panel.LOOK }
-              .semantics { contentDescription = lookLabel }
-              .padding(2.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            AdmiralAvatarView(
-              style = state.style,
-              state = state.status,
-              activity = state.activityStep,
-              attentionTone = state.attentionTone,
-              sizeDp = 38.dp,
-              reducedMotion = reduced,
-            )
-          }
-          Column(Modifier.weight(1f).clickable(onClick = drawer).padding(horizontal = 6.dp)) {
-            Text(ko.word("제독", "Admiral"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(state.subtitle(ko), color = MaterialTheme.colorScheme.onSurfaceVariant,
-              style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-        IconButton(onClick = { focus.clearFocus(); panel = Panel.ACTIVITY }) {
-          BadgedBox(badge = { if (state.status != "idle") StatusDot(state) }) {
-            Icon(Icons.Rounded.Timeline, ko.word("작전", "Operations"), tint = foreground)
-          }
-        }
-        IconButton(onClick = { focus.clearFocus(); panel = Panel.TOOLS }) {
-          Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"), tint = foreground)
+    Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp).navigationBarsPadding()) {
+      if (showHeader) ChatTopBar(
+        name = ko.word("제독", "Admiral"),
+        backLabel = ko.word("뒤로", "Back"),
+        onBack = back,
+        openLabel = ko.word("제독 도구", "Admiral tools"),
+        onOpen = { focus.clearFocus(); panel = Panel.TOOLS },
+        avatar = {
+          AdmiralAvatarView(
+            style = state.style, state = state.status, activity = state.activityStep,
+            attentionTone = state.attentionTone, sizeDp = 32.dp, reducedMotion = reduced,
+          )
+        },
+      ) {
+        FleetMenuButton(ko.word("대화 메뉴", "Conversation menu")) { dismiss ->
+          FleetMenuItem(Icons.Rounded.Timeline, ko.word("작전", "Operations")) { dismiss(); focus.clearFocus(); operationOf = null; panel = Panel.ACTIVITY }
+          FleetMenuItem(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools")) { dismiss(); focus.clearFocus(); panel = Panel.TOOLS }
+          FleetMenuItem(Icons.Rounded.Forum, ko.word("대화 목록", "All conversations")) { dismiss(); drawer() }
         }
       }
       val content = Modifier.weight(1f).fillMaxWidth()
@@ -163,7 +154,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
           if (store.loading) CircularProgressIndicator()
         }
         welcome -> AdmiralWelcome(store, reduced, content) { focus.clearFocus(); panel = Panel.LOOK }
-        else -> Transcript(nav, visible, content, openDecision)
+        else -> Transcript(nav, visible, content) { id -> focus.clearFocus(); operationOf = id; panel = Panel.ACTIVITY }
       }
       // The @ and / decks need this room while they are open.
       if (!deck) Column(Modifier.heightIn(max = extrasHeight)) {
@@ -180,7 +171,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
       AttachmentDraftStrip(store.attachments, imageStrings)
       Column(Modifier.padding(vertical = 6.dp)) {
         AdmiralComposer(nav, accent, compact, onDeck = { deck = it },
-          openActivity = { focus.clearFocus(); panel = Panel.ACTIVITY }, clear = { focus.clearFocus(); clear = true })
+          openActivity = { focus.clearFocus(); operationOf = null; panel = Panel.ACTIVITY }, clear = { focus.clearFocus(); clear = true })
       }
     }
   }
@@ -190,7 +181,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
     ko.word("지우기", "Clear"), danger = true, dismiss = { clear = false }) { store.change(ConsoleRoute.ADMIRAL_CLEAR) }
   decision?.let { DecisionSheet(nav, it, openDecision, close) }
   when (panel) {
-    Panel.ACTIVITY -> ActivitySheet(nav, reduced, openDecision, close)
+    Panel.ACTIVITY -> ActivitySheet(nav, reduced, openDecision, close, openDelegation = operationOf)
     Panel.TOOLS -> ToolsSheet(
       store = store,
       close = close,
@@ -217,7 +208,7 @@ internal fun ErrorNotice(store: AdmiralStore) {
 }
 
 @Composable
-private fun Transcript(nav: AdmiralNavigation, entries: List<JSONObject>, modifier: Modifier, decision: (AskKey) -> Unit) {
+private fun Transcript(nav: AdmiralNavigation, entries: List<JSONObject>, modifier: Modifier, openOperation: (String) -> Unit) {
   val store = nav.store
   val feed = store.feed
   val live = feed.live.chatText
@@ -240,19 +231,14 @@ private fun Transcript(nav: AdmiralNavigation, entries: List<JSONObject>, modifi
     if (sent || (pinned && !list.isScrollInProgress)) list.scrollToItem(0)
   }
   LazyColumn(modifier, state = list, reverseLayout = true, contentPadding = PaddingValues(vertical = 10.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
+    verticalArrangement = Arrangement.Bottom) {
     if (live.isNotEmpty()) item(key = "live") { AdmiralBubble(nav, live, null) }
     if (working) item(key = "working") {
-      Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(ko.word("제독이 처리 중이에요", "Admiral is working"), style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
+      WorkingLine(ko.word("제독이 처리 중이에요", "Admiral is working"))
     }
     items(entries.asReversed(), key = { it.optLong("seq") }) { entry ->
       when (entry.str("kind")) {
-        "delegation" -> DelegationStrip(nav, entry.str("delegationId"), entry, emptyList(), decision)
+        "delegation" -> DelegationRow(nav, entry, openOperation)
         "tool" -> Note(localizeAdmiralError(entry.str("error"), ko), failed = true)
         "result" -> if (entry.str("outcome") == "cancelled") Note(ko.word("응답을 중지했어요.", "Response stopped."), failed = false)
           else Note(localizeAdmiralError(entry.str("detail").ifEmpty { entry.str("error") }.ifEmpty { "admiral_turn_error" }, ko), failed = true)
@@ -311,7 +297,7 @@ internal fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObje
   val plain = if (!human) text else remember(segments) {
     segments.joinToString("") { if (it is ConversationMessageSegment.Reference) "@${it.title}" else (it as ConversationMessageSegment.Text).text }
   }
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
     MessageBubbleRow(
       item = ConversationTimelineItem.MessageBubble(
         anchorKey = "admiral", seq = entry?.optLong("seq") ?: Long.MAX_VALUE, at = entry?.optLong("at") ?: 0,
@@ -321,13 +307,40 @@ internal fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObje
       ),
       commodoreId = "", commodoreName = ko.word("제독", "Admiral"),
       strings = ConversationStrings(locale), attachmentTransport = store.session, attachmentStrings = AttachmentStrings(locale),
-      isDarkTheme = dark, maxBubbleWidth = if (human) maxWidth * .88f else maxWidth,
+      isDarkTheme = dark, maxBubbleWidth = if (human) maxWidth * PERSON_BUBBLE_FRACTION else maxWidth,
       bubbleBodyStyle = MaterialTheme.typography.bodyLarge,
       accent = conversationAccent(dark), admiralSessionKey = store.session.sessionKey,
       onOpenCommodore = nav.commodore, onOpenPeerObjective = nav.objective,
       openUiPorts = admiralPorts(nav, ko, actions && !human && entry != null && store.pending == null),
     )
   }
+}
+
+/** Where the work went, in one line. Its reports, goals and members are in the operation it opens. */
+@Composable
+private fun DelegationRow(nav: AdmiralNavigation, entry: JSONObject, open: (String) -> Unit) {
+  val ko = isAppKorean()
+  val id = entry.str("delegationId")
+  val row = nav.store.state.delegations[id] ?: entry
+  val cid = row.str("commodoreId")
+  val tf = row.str("taskforceId").ifBlank { cid.removePrefix(TASKFORCE).takeIf { it != cid }.orEmpty() }
+  val target = if (tf.isEmpty()) cid else TASKFORCE + tf
+  val name = nav.crewName(target).ifBlank { if (tf.isEmpty()) row.str("commodoreAlias") else row.str("taskforceName") }
+    .ifBlank { if (tf.isEmpty()) ko.word("사령관", "Commodore") else ko.word("태스크포스", "TaskForce") }
+  val status = delegationStatus(row) { nav.store.state.delegations[it] }
+  val mark = when {
+    nav.store.asks.any { it.key.delegationId == id } || status == "waiting_input" -> FleetMark.NEEDS_YOU
+    status == "failed" -> FleetMark.FAILED
+    else -> null
+  }
+  FleetRow(
+    title = name,
+    onClick = { open(id) },
+    modifier = Modifier.padding(top = FleetSpace.Paragraph),
+    inPage = true,
+    leading = { CrewAvatar(nav, target, name, 32.dp) },
+    trailing = mark?.let { { FleetRowMark(it, it.label(ko)) } },
+  )
 }
 
 @Composable

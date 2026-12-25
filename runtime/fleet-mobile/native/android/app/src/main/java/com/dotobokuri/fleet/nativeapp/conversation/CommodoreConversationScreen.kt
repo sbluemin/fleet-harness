@@ -1,5 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.stateDescription
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.WorkingLine
+import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import com.dotobokuri.fleet.nativeapp.objectives.appendSwarmGlyph
 
 import android.content.Context
@@ -302,7 +310,6 @@ fun CommodoreConversationScreen(
   activeObjectives: List<HomeActiveObjectiveItem> = emptyList(),
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
-  consultations: List<ConversationConsultation> = emptyList(),
   objectivesById: Map<String, ObjectiveItem> = emptyMap(),
   isBoardMutating: Boolean = false,
   onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)? = null,
@@ -317,7 +324,7 @@ fun CommodoreConversationScreen(
     CommodoreConversationBody(
       scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
       canOpenObjective, resolveObjective, canOpenCommodore, onOpenCommodore,
-      commodores, activeObjectives, avatarLooks, onOpenPeerObjective, consultations,
+      commodores, activeObjectives, avatarLooks, onOpenPeerObjective,
       objectivesById, isBoardMutating,
       onApproveCriterionProposal, onApproveAllCriterionProposals, onRejectCriterionProposal,
       onCompleteObjective,
@@ -343,7 +350,6 @@ private fun CommodoreConversationBody(
   activeObjectives: List<HomeActiveObjectiveItem>,
   avatarLooks: Map<String, AvatarLook>,
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
-  consultations: List<ConversationConsultation>,
   objectivesById: Map<String, ObjectiveItem>,
   isBoardMutating: Boolean,
   onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
@@ -351,6 +357,7 @@ private fun CommodoreConversationBody(
   onRejectCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
   onCompleteObjective: (suspend (objectiveId: String) -> Unit)?,
 ) {
+  val chatSheet = LocalCommodoreChatSheet.current
   val readOnly = session.accessGrade != "full"
   val chatFileLinks = LocalChatFileLinks.current
   val context = LocalContext.current
@@ -446,19 +453,20 @@ private fun CommodoreConversationBody(
   LaunchedEffect(controller, attachmentItems.map { it.id }) { controller.onImagesChanged() }
   val showHistory = isActive && resumed && session.isValid && uiState.historyVerified &&
     uiState.historyEpoch == controller.uiState.value.historyEpoch
-  val baseTimeline = remember(showHistory, uiState.entries, strings, locale, consultations, uiState.hasMore) {
+  val baseTimeline = remember(showHistory, uiState.entries, strings, locale) {
     if (showHistory) {
       ConversationTimelineProjector.project(
         entries = uiState.entries,
         strings = strings,
         locale = locale,
-        consultations = consultations,
-        hasMore = uiState.hasMore,
       )
     } else emptyList()
   }
   val liveBlocks = remember(showHistory, uiState.liveReplies) {
     if (showHistory) uiState.liveReplies.filter { it.text.isNotBlank() } else emptyList()
+  }
+  val lastReplyKey = remember(baseTimeline) {
+    (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.takeIf { !it.isHuman }?.anchorKey
   }
   val totalTimelineItems = baseTimeline.size + liveBlocks.size
   val lastListIndex = (totalTimelineItems - 1 + if (uiState.hasMore) 1 else 0).coerceAtLeast(0)
@@ -604,6 +612,29 @@ private fun CommodoreConversationBody(
     ownerRequest.value = null
   }
 
+  if (showHistory && chatSheet?.value == CommodoreChatSheet.RELAYS) {
+    val relays = remember(uiState.entries) { ConversationTimelineProjector.relays(uiState.entries) }
+    RecordSheet(
+      title = if (strings.isKo) "사령관 간 메시지" else "Messages between Commodores",
+      empty = if (strings.isKo) "불러온 대화에는 아직 없어요." else "None in the loaded conversation yet.",
+      items = relays,
+      key = { it.anchorKey },
+      onDismiss = { chatSheet.value = null },
+    ) { relay ->
+      val peer = commodores.firstOrNull { it.id == relay.peerId }
+      PeerRelayRow(
+        item = relay,
+        peerName = peer?.name?.takeIf(String::isNotBlank) ?: relay.peerAlias,
+        avatarLooks = avatarLooks,
+        peerItem = peer,
+        strings = strings,
+        full = true,
+        onOpenPeer = onOpenCommodore?.takeIf { !readOnly && session.isValid && canOpenCommodore(relay.peerId) }
+          ?.let { open -> { chatSheet.value = null; open(relay.peerId) } },
+      )
+    }
+  }
+
   // Composer @ / / deck data (lazily loaded only when a deck opens).
   var deckVisible by remember { mutableStateOf(false) }
   var decisionExpanded by remember { mutableStateOf(false) }
@@ -745,7 +776,6 @@ private fun CommodoreConversationBody(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeTop + 12.dp, bottom = dockHeight + 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             if (uiState.hasMore) {
               item(key = "__load_older__", contentType = "load_older") {
@@ -781,10 +811,8 @@ private fun CommodoreConversationBody(
               key = { it.anchorKey },
               contentType = { item ->
                 when (item) {
-                  is ConversationTimelineItem.TimeDivider -> "time"
                   is ConversationTimelineItem.SystemNote -> "note"
                   is ConversationTimelineItem.PeerRelayCard -> "relay"
-                  is ConversationTimelineItem.ConsultationCard -> "consult"
                   is ConversationTimelineItem.AskRecordCard -> "ask_record"
                   is ConversationTimelineItem.AskAnswerCard -> "ask_answer"
                   is ConversationTimelineItem.MessageBubble -> if (item.isHuman) "human" else "agent"
@@ -792,23 +820,12 @@ private fun CommodoreConversationBody(
               },
             ) { item ->
               when (item) {
-                is ConversationTimelineItem.TimeDivider -> Box(
-                  Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).semantics { heading() },
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(item.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                is ConversationTimelineItem.SystemNote -> Box(
-                  Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(
-                    item.text,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (item.isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                  )
-                }
+                is ConversationTimelineItem.SystemNote -> Text(
+                  item.text,
+                  modifier = Modifier.fillMaxWidth().padding(top = FleetSpace.Paragraph),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (item.isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 is ConversationTimelineItem.PeerRelayCard -> {
                   val peerItem = commodoresById[item.peerId]
                   val peerName = peerItem?.name?.takeIf(String::isNotBlank) ?: item.peerAlias
@@ -822,16 +839,6 @@ private fun CommodoreConversationBody(
                     peerItem = peerItem,
                     strings = strings,
                     onOpenPeer = openPeer?.let { opener -> { opener(item.peerId) } },
-                  )
-                }
-                is ConversationTimelineItem.ConsultationCard -> {
-                  val openGoal = onOpenObjective?.takeIf {
-                    !readOnly && session.isValid && canOpenObjective(item.objectiveId)
-                  }
-                  ConsultationRow(
-                    item = item,
-                    strings = strings,
-                    onOpenObjective = openGoal?.let { opener -> { opener(item.objectiveId) } },
                   )
                 }
                 is ConversationTimelineItem.AskRecordCard -> {
@@ -901,6 +908,7 @@ private fun CommodoreConversationBody(
                   )
                   MessageBubbleRow(
                     item = item,
+                    isLastReply = !item.isHuman && !uiState.isWorking && liveBlocks.isEmpty() && item.anchorKey == lastReplyKey,
                     openUiPorts = OpenUiPorts(
                       send = if (openUiLive) controller::sendOpenUiReply else null,
                       draft = if (openUiLive) ({ controller.fillDraftFromOpenUi(it) }) else null,
@@ -987,16 +995,16 @@ private fun CommodoreConversationBody(
               scrollToTrueBottom(listState, lastListIndex)
             }
           },
-          shape = RoundedCornerShape(999.dp),
-          color = MaterialTheme.colorScheme.surface,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          shadowElevation = 3.dp,
-          modifier = Modifier.defaultMinSize(minHeight = 40.dp).semantics { contentDescription = strings.jumpLatestAria },
+          shape = CircleShape,
+          color = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.surfaceCapsule,
+          border = BorderStroke(1.dp, com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.surfaceCapsuleRim),
+          modifier = Modifier.size(48.dp).semantics {
+            contentDescription = strings.jumpLatestAria
+            if (unreadCount > 0) stateDescription = strings.unreadJump(unreadCount)
+          },
         ) {
-          Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.width(4.dp))
-            Text(strings.unreadJump(unreadCount), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
+          Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
           }
         }
       }
@@ -1061,24 +1069,9 @@ private fun CommodoreConversationBody(
         )
       }
       if (showHistory && uiState.isWorking) {
-        uiState.midTurnFollowup?.let { followup ->
-          MidTurnFollowupBanner(
-            text = if (followup.steered) {
-              strings.midTurnFollowupSteered(followup.preview)
-            } else {
-              strings.midTurnFollowupQueued(followup.preview)
-            },
-            accent = accent,
-          )
-        }
-        WorkingIndicatorRow(
-          label = strings.working(uiState.commodoreDisplayName, uiState.runStep),
-          reducedMotion = reducedMotion,
-          canStop = false,
-          isStopping = uiState.isStoppingTurn,
-          strings = strings,
-          onStop = controller::stopTurn,
-          modifier = Modifier.fillMaxWidth(),
+        WorkingLine(
+          strings.working(uiState.commodoreDisplayName),
+          Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
       }
       val showReadOnlyEmpty = uiState.readOnly && !uiState.isRemoved && uiState.loadError == null &&
@@ -1463,6 +1456,7 @@ internal fun MessageBubbleRow(
   openUiPorts: OpenUiPorts = OpenUiPorts(),
   modifier: Modifier = Modifier,
   admiralSessionKey: String? = null,
+  isLastReply: Boolean = false,
 ) {
   val clipboard = LocalClipboardManager.current
   var menuExpanded by remember { mutableStateOf(false) }
@@ -1488,7 +1482,7 @@ internal fun MessageBubbleRow(
       append(speaker).append(": ")
       item.reportObjectives.forEachIndexed { index, goal ->
         if (index > 0) append(", ")
-        append(strings.reportObjectiveText(goal))
+        append(goal.title)
       }
       if (item.reportObjectives.isNotEmpty() && item.text.isNotEmpty()) append(", ")
       append(item.text)
@@ -1500,7 +1494,8 @@ internal fun MessageBubbleRow(
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(top = if (item.isContinuedFromSameSpeaker && !item.isHuman) 0.dp else 6.dp),
+      // A change of speaker opens a new turn; the same speaker goes on as a paragraph.
+      .padding(top = if (item.isContinuedFromSameSpeaker) FleetSpace.Paragraph else FleetSpace.Turn),
     horizontalAlignment = if (item.isHuman) Alignment.End else Alignment.Start,
   ) {
     val previewTargets = remember(item.messageId, item.attachments, commodoreId, admiralSessionKey) {
@@ -1519,6 +1514,7 @@ internal fun MessageBubbleRow(
         if (hasBubbleActions) {
           it.combinedClickable(
             onClick = {},
+            onLongClickLabel = strings.composerMoreAria,
             onLongClick = { menuExpanded = true },
           )
         } else it
@@ -1565,22 +1561,10 @@ internal fun MessageBubbleRow(
               )
               val line = remember(goal, goalId, goalIsSwarm, strings, isDarkTheme) {
                 buildAnnotatedString {
-                  if (goalIsSwarm) {
-                    appendSwarmGlyph(strings.isKo)
-                  }
                   val titleStart = length
-                  append(strings.reportObjectiveText(goal))
-                  val titleEnd = titleStart + goal.title.length
+                  append(goal.title)
                   if (goalId != null) {
-                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), titleStart, titleEnd)
-                  }
-                  if (length > titleEnd) {
-                    val color = when (goal.state) {
-                      "planning", "started", "steer", "extend", "followup_retry" ->
-                        if (isDarkTheme) Color(0xFF85D1FF) else Color(0xFF00528C)
-                      else -> if (isDarkTheme) Color(0xFFC7C7C7) else Color(0xFF575757)
-                    }
-                    addStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium), titleEnd, length)
+                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), titleStart, length)
                   }
                 }
               }
@@ -1736,73 +1720,12 @@ internal fun MessageBubbleRow(
             }
           }
         }
-        if (!item.isHuman && item.readMedia.isNotEmpty()) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            for (media in item.readMedia) {
-              Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = inkColor.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, inkColor.copy(alpha = 0.16f)),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = if (media.recording) Icons.Outlined.Videocam else Icons.Outlined.Image,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = inkColor.copy(alpha = 0.78f),
-                  )
-                  Text(
-                    text = if (media.recording) strings.readMediaRecording else strings.readMediaImage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = inkColor.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
-          }
-        }
       }
       }
-      if (hasBubbleActions) {
-        DropdownMenu(
-          expanded = menuExpanded,
-          onDismissRequest = { menuExpanded = false },
-          properties = PopupProperties(focusable = false),
-        ) {
-          if (onQuote != null) {
-            DropdownMenuItem(
-              text = { Text(strings.quoteAction) },
-              leadingIcon = { Icon(Icons.Outlined.FormatQuote, null, Modifier.size(18.dp)) },
-              onClick = {
-                menuExpanded = false
-                onQuote(
-                  ConversationQuote(
-                    excerpt = item.text,
-                    sourceLabel = if (item.isHuman) strings.humanLabel else commodoreName,
-                  ),
-                )
-              },
-            )
-          }
-          DropdownMenuItem(
-            text = { Text(strings.copyAction) },
-            leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
-            onClick = {
-              menuExpanded = false
-              clipboard.setText(AnnotatedString(item.text))
-            },
-          )
-        }
-      }
+      if (hasBubbleActions) MessageMenu(menuExpanded, item.at, item.text, speaker, onQuote) { menuExpanded = false }
+    }
+    if (isLastReply && hasBubbleActions) {
+      ReplyActions(item.at, item.text, speaker, onQuote)
     }
     if (item.isHuman && item.deliveryNote != null) {
       Spacer(Modifier.height(3.dp))
@@ -1829,7 +1752,6 @@ private fun CommodoreCliFailureCard(
     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
     shape = RoundedCornerShape(14.dp),
     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
   ) {
     Column(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1877,123 +1799,46 @@ private fun PeerRelayRow(
   peerItem: CommodoreItem?,
   strings: ConversationStrings,
   onOpenPeer: (() -> Unit)?,
+  full: Boolean = false,
 ) {
-  Surface(
+  Column(
     modifier = Modifier
       .fillMaxWidth()
-      .padding(vertical = 2.dp)
-      .let { if (onOpenPeer != null) it.clickable(role = Role.Button, onClick = onOpenPeer) else it },
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-    border = BorderStroke(
-      1.dp,
-      if (item.ok) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
-    ),
+      .let { if (onOpenPeer != null) it.clickable(role = Role.Button, onClick = onOpenPeer) else it }
+      .padding(top = FleetSpace.Paragraph),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-      verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        MongleAvatarView(
-          commodoreId = item.peerId,
-          avatarLooks = avatarLooks,
-          runPhase = peerItem?.runPhase,
-          runStep = peerItem?.runStep,
-          fallbackInitial = peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C",
-          size = 22.dp,
-        )
-        Text(
-          text = if (item.isReceived) strings.peerReceivedPrefix else strings.peerSentPrefix,
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1,
-        )
-        Text(
-          text = peerName,
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-      }
-      if (item.text.isNotBlank()) {
-        Text(
-          text = item.text,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 4,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      if (!item.ok && !item.errorNote.isNullOrBlank()) {
-        Text(
-          text = item.errorNote,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.error,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun ConsultationRow(
-  item: ConversationTimelineItem.ConsultationCard,
-  strings: ConversationStrings,
-  onOpenObjective: (() -> Unit)?,
-) {
-  Surface(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(vertical = 2.dp)
-      .let { if (onOpenObjective != null) it.clickable(role = Role.Button, onClick = onOpenObjective) else it },
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = if (item.isReply) strings.consultReplyLabel else strings.consultAskLabel,
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1,
-        )
-        val consultIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-          objectiveId = item.objectiveId,
-          explicitMode = item.executionMode,
-        )
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-          title = item.objectiveTitle,
-          isSwarm = consultIsSwarm,
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = FontWeight.Medium,
-            textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
-          ),
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          korean = strings.isKo,
-          modifier = Modifier.weight(1f),
-        )
-      }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      MongleAvatarView(
+        commodoreId = item.peerId,
+        avatarLooks = avatarLooks,
+        runPhase = peerItem?.runPhase,
+        runStep = peerItem?.runStep,
+        fallbackInitial = peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C",
+        size = 24.dp,
+      )
       Text(
-        text = if (item.noAdvice) strings.consultNoAdvice else item.text,
+        text = "${if (item.isReceived) strings.peerReceivedPrefix else strings.peerSentPrefix} $peerName",
         style = MaterialTheme.typography.bodySmall,
-        color = if (item.noAdvice) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-        maxLines = 4,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (item.text.isNotBlank()) {
+      Text(
+        text = item.text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (full) Int.MAX_VALUE else 4,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (!item.ok) {
+      Text(
+        text = item.errorNote?.takeIf(String::isNotBlank) ?: strings.undelivered,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
       )
     }
   }
@@ -2005,14 +1850,9 @@ private fun AskRecordRow(
   strings: ConversationStrings,
   onOpenObjective: (() -> Unit)?,
 ) {
-  Surface(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
+  Column(Modifier.fillMaxWidth().padding(top = FleetSpace.Turn)) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
       verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       Row(
@@ -2021,8 +1861,8 @@ private fun AskRecordRow(
       ) {
         Text(
           text = strings.askLoggedLabel,
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.primary,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         item.objective?.let { goal ->
           val askGoalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
@@ -2059,7 +1899,7 @@ private fun AskRecordRow(
         }
         Text(
           text = if (opts != null) "$prefix${q.text} — $opts" else "$prefix${q.text}",
-          style = MaterialTheme.typography.bodySmall,
+          style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurface,
         )
       }
@@ -2072,20 +1912,15 @@ private fun AskAnswerRow(
   item: ConversationTimelineItem.AskAnswerCard,
   strings: ConversationStrings,
 ) {
-  Surface(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-  ) {
+  Column(Modifier.fillMaxWidth().padding(top = FleetSpace.Turn)) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       Text(
         text = strings.askAnsweredLabel,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       item.answers.forEachIndexed { idx, ans ->
         val reply = listOfNotNull(
@@ -2095,119 +1930,9 @@ private fun AskAnswerRow(
         val prefix = if (item.answers.size > 1) "${idx + 1}. " else ""
         Text(
           text = if (ans.question.isNotBlank()) "$prefix${ans.question} → $reply" else "$prefix$reply",
-          style = MaterialTheme.typography.bodySmall,
+          style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurface,
         )
-      }
-    }
-  }
-}
-
-@Composable
-private fun MidTurnFollowupBanner(
-  text: String,
-  accent: ConversationAccent,
-) {
-  Surface(
-    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-    shape = RoundedCornerShape(12.dp),
-    color = accent.bubble.copy(alpha = 0.14f),
-    border = BorderStroke(1.dp, accent.bubble.copy(alpha = 0.35f)),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Box(Modifier.size(7.dp).clip(CircleShape).background(accent.button))
-      Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-    }
-  }
-}
-
-@Composable
-private fun WorkingIndicatorRow(
-  label: String,
-  reducedMotion: Boolean,
-  canStop: Boolean,
-  isStopping: Boolean,
-  strings: ConversationStrings,
-  onStop: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val dotAlpha = if (reducedMotion) 0.75f else {
-    rememberInfiniteTransition(label = "working").animateFloat(
-      initialValue = 0.35f,
-      targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
-      label = "dot",
-    ).value
-  }
-  Row(
-    modifier = modifier
-      .defaultMinSize(minHeight = 32.dp)
-      .padding(horizontal = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Row(
-      modifier = Modifier
-        .weight(1f, fill = false)
-        .semantics(mergeDescendants = true) {
-          liveRegion = LiveRegionMode.Polite
-          contentDescription = label
-        },
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Box(Modifier.size(8.dp).clip(CircleShape).alpha(dotAlpha).background(MaterialTheme.colorScheme.primary))
-      Spacer(Modifier.width(8.dp))
-      Text(
-        label,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    if (canStop) {
-      Surface(
-        onClick = onStop,
-        enabled = !isStopping,
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (isStopping) {
-            CircularProgressIndicator(
-              Modifier.size(12.dp),
-              strokeWidth = 1.8.dp,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-          } else {
-            Icon(
-              Icons.Rounded.Stop,
-              contentDescription = null,
-              modifier = Modifier.size(13.dp),
-              tint = MaterialTheme.colorScheme.onErrorContainer,
-            )
-          }
-          Text(
-            text = if (isStopping) strings.stoppingTurn else strings.stopTurn,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onErrorContainer,
-          )
-        }
       }
     }
   }

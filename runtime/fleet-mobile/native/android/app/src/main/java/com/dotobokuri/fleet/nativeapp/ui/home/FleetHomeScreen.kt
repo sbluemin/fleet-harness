@@ -8,6 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreChatSheet
+import com.dotobokuri.fleet.nativeapp.conversation.LocalCommodoreChatSheet
 import com.dotobokuri.fleet.nativeapp.more.MoreProjection
 import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
 import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
@@ -136,7 +138,6 @@ import com.dotobokuri.fleet.nativeapp.more.MoreRegistrations
 import com.dotobokuri.fleet.nativeapp.more.MoreSessionSnapshot
 import com.dotobokuri.fleet.nativeapp.more.MoreSplitScreen
 import com.dotobokuri.fleet.nativeapp.more.MoreStrings
-import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesSheet
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceMemberInfo
@@ -750,11 +751,8 @@ internal fun FleetHomeScreen(
       var isCreateSheetOpen by remember { mutableStateOf(false) }
       var createSheetInitialKind by remember { mutableStateOf(HomeCreateKind.COMMODORE) }
       var createSheetInitialMembers by remember { mutableStateOf<List<String>>(emptyList()) }
-      var isPresenceSheetOpen by remember { mutableStateOf(false) }
       var pendingCreatedCommodoreId by remember { mutableStateOf<String?>(null) }
       var pendingCreatedTaskForceId by remember { mutableStateOf<String?>(null) }
-      val presenceFlow = remember(session) { session.conversationEvents?.presenceDevices }
-      val presenceDevices = presenceFlow?.collectAsState()?.value?.takeIf { session.isValid }
       val canCreateHomeEntity = session.isValid &&
         session.accessGrade == ConsoleEntry.ACCESS_FULL &&
         model.connectionStatus == HomeConnectionStatus.LIVE
@@ -792,13 +790,8 @@ internal fun FleetHomeScreen(
         isCreateSheetOpen = false
         createSheetInitialKind = HomeCreateKind.COMMODORE
         createSheetInitialMembers = emptyList()
-        isPresenceSheetOpen = false
         pendingCreatedCommodoreId = null
         pendingCreatedTaskForceId = null
-      }
-
-      LaunchedEffect(presenceDevices == null) {
-        if (presenceDevices == null) isPresenceSheetOpen = false
       }
 
       LaunchedEffect(model.commodores, pendingCreatedCommodoreId) {
@@ -921,7 +914,7 @@ internal fun FleetHomeScreen(
         LocalComposerOverlaySlot provides composerOverlaySlot,
         LocalPreviewVisible provides (previewEnabled && scopeState.activeTab == HomeTab.CONVERSATION &&
           !baseHiddenFromA11y && !isCoveredByOverlay && activeTaskForceVisit == null &&
-          !isCreateSheetOpen && !isPresenceSheetOpen && attentionBridge?.isFullListOpen != true),
+          !isCreateSheetOpen && attentionBridge?.isFullListOpen != true),
       ) {
       Box(
         modifier = Modifier
@@ -1235,15 +1228,6 @@ internal fun FleetHomeScreen(
                 if (handleOpenTaskForce(tf.id, tfGeneration) && isCoveredByOverlay) onDismissOverlay?.invoke()
               }
             } else null,
-            connectedDeviceCount = presenceDevices?.devices?.size,
-            onOpenConnectedDevices = if (presenceDevices != null) {
-              {
-                clearFocusAndKeyboard()
-                moreController.cancelPendingDrawerAction()
-                drawerController.close(reducedMotion = reducedMotion)
-                isPresenceSheetOpen = true
-              }
-            } else null,
             onOpenFlow = handleOpenObjectivesFromHome?.let { open ->
               {
                 moreController.cancelPendingDrawerAction()
@@ -1329,16 +1313,6 @@ internal fun FleetHomeScreen(
         commodoreAvatar = commodoreAvatar,
         onAfterDelete = onRefresh,
       )
-
-      val activePresence = presenceDevices
-      if (isPresenceSheetOpen && activePresence != null && session.isValid) {
-        PresenceDevicesSheet(
-          consoleLabel = model.consoleLabel,
-          payload = activePresence,
-          reducedMotion = reducedMotion,
-          onDismiss = { isPresenceSheetOpen = false },
-        )
-      }
 
       composerOverlaySlot.value?.invoke()
       }
@@ -1535,15 +1509,16 @@ private fun HomeConversationPane(
   var headerHeightPx by remember { mutableIntStateOf(0) }
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
+    val chatSheet = remember(commodore.id) { mutableStateOf<CommodoreChatSheet?>(null) }
     CompositionLocalProvider(
       LocalChatChromeTop provides with(density) { headerHeightPx.toDp() },
+      LocalCommodoreChatSheet provides chatSheet,
     ) {
       Box(modifier = Modifier.fillMaxSize()) {
         key(consoleId, commodore.id) {
           conversationContent(consoleId, commodore.id, onBack, ownerRequest)
         }
       }
-    }
     Column(Modifier.align(Alignment.TopCenter).onSizeChanged { headerHeightPx = it.height }.chatTopFade(pageColor)) {
       HomeConversationHeader(
         onRequest = { ownerRequest.value = it },
@@ -1557,6 +1532,7 @@ private fun HomeConversationPane(
         onOpenDrawer = onOpenDrawer,
       )
       ConversationComputer(profileSession, commodore.id)
+    }
     }
   }
 }

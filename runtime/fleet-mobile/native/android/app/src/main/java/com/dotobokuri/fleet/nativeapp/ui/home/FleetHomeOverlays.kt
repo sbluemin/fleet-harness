@@ -1,7 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Settings
 import com.dotobokuri.fleet.nativeapp.ui.FleetMark
 import com.dotobokuri.fleet.nativeapp.ui.FleetRow
@@ -153,8 +152,6 @@ internal fun HomeGlassDrawerOverlay(
   selectedTaskForceId: String? = null,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
-  connectedDeviceCount: Int? = null,
-  onOpenConnectedDevices: (() -> Unit)? = null,
   onOpenFlow: (() -> Unit)? = null,
   sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
   canManageSidebar: Boolean = false,
@@ -263,9 +260,6 @@ internal fun HomeGlassDrawerOverlay(
         }
       }
 
-      if (connectedDeviceCount != null && connectedDeviceCount > 0 && onOpenConnectedDevices != null) {
-        DrawerDestination(Icons.Outlined.Devices, if (isKorean) "접속 기기" else "Connected devices", false, onOpenConnectedDevices)
-      }
       DrawerDestination(Icons.Rounded.Search, if (isKorean) "검색" else "Search", false, onOpenSearch)
       if (onOpenSettings != null) {
         DrawerDestination(Icons.Outlined.Settings, if (isKorean) "설정" else "Settings", false, onOpenSettings)

@@ -281,10 +281,8 @@ class ConversationObjectiveReferenceTest {
     assertEquals("next", sameTurn.text)
     for (kind in listOf("session", "wake", "error", "result")) {
       val rows = replies(archive, """{"seq":2,"at":2,"kind":"$kind"}""", reply)
-      assertEquals(listOf(1L, 3L), rows.map { it.seq })
-      assertEquals("archive", rows.first().reportObjectives.single().state)
-      assertEquals(OBJ_ID_1, rows.first().reportObjectives.single().openableObjectiveId)
-      assertTrue(rows.last().reportObjectives.isEmpty())
+      assertEquals(listOf(3L), rows.map { it.seq })
+      assertTrue(rows.single().reportObjectives.isEmpty())
     }
   }
 
@@ -392,7 +390,7 @@ class ConversationObjectiveReferenceTest {
   }
 
   @Test
-  fun b3AndB4_projectPeerRelayConsultationsReadMediaAsksFallbackAndCliBlocked() {
+  fun chatKeepsWordsAsksAndFailuresWhileRelaysStayReadable() {
     val json = """
       {
         "commodoreId": "$COMMODORE_ID",
@@ -400,6 +398,7 @@ class ConversationObjectiveReferenceTest {
         "clearedThrough": 0,
         "entries": [
           {"seq": 1, "at": 1000, "kind": "sent", "messageId": "m1", "to": {"id": "$PEER_UUID", "alias": "서윤"}, "text": "현황 공유", "ok": true},
+          {"seq": 11, "at": 1500, "kind": "sent", "messageId": "m3", "to": {"id": "$PEER_UUID", "alias": "서윤"}, "text": "못 간 말", "ok": false, "error": "peer_unavailable"},
           {"seq": 2, "at": 2000, "kind": "received", "messageId": "m2", "from": {"id": "$PEER_UUID", "alias": "서윤"}, "text": "확인 완료"},
           {"seq": 3, "at": 3000, "kind": "text", "turnId": "t1", "text": "차트를 봤습니다."},
           {"seq": 4, "at": 3100, "kind": "read-media", "turnId": "t1", "id": "img-1", "recording": false},
@@ -413,26 +412,14 @@ class ConversationObjectiveReferenceTest {
       }
     """.trimIndent()
     val page = ConversationJsonParser.parseTranscriptPage(json, COMMODORE_ID)
-    val consults = listOf(
-      ConversationConsultation(
-        id = "c-1",
-        objectiveId = OBJ_ID_1,
-        objectiveTitle = "모바일",
-        question = "기준 확인 부탁",
-        askedAt = 2500L,
-        replyText = "승인 기준 유지",
-        repliedAt = 2600L,
-      ),
-    )
-    val items = ConversationTimelineProjector.project(page.entries, ConversationStrings(Locale.KOREAN), Locale.KOREAN, consultations = consults)
+    val items = ConversationTimelineProjector.project(page.entries, ConversationStrings(Locale.KOREAN), Locale.KOREAN)
 
-    assertEquals(2, items.filterIsInstance<ConversationTimelineItem.PeerRelayCard>().size)
-    assertEquals(2, items.filterIsInstance<ConversationTimelineItem.ConsultationCard>().size)
+    // Delivered relays leave the chat for its menu; one that never arrived stays where the person sees it.
+    assertEquals(listOf("못 간 말"), items.filterIsInstance<ConversationTimelineItem.PeerRelayCard>().map { it.text })
+    assertEquals(3, ConversationTimelineProjector.relays(page.entries).size)
     assertEquals(1, items.filterIsInstance<ConversationTimelineItem.AskRecordCard>().size)
     assertEquals(1, items.filterIsInstance<ConversationTimelineItem.AskAnswerCard>().size)
-    val textBubble = items.filterIsInstance<ConversationTimelineItem.MessageBubble>().first { !it.isHuman }
-    assertEquals(1, textBubble.readMedia.size)
-    assertTrue(items.filterIsInstance<ConversationTimelineItem.SystemNote>().any { it.text.contains("claude-sonnet") })
+    assertEquals(1, items.count { it is ConversationTimelineItem.MessageBubble && !it.isHuman })
     // CLI error suppresses duplicate generic error SystemNote and marks message seq 8 as CLI_BLOCKED
     assertFalse(items.filterIsInstance<ConversationTimelineItem.SystemNote>().any { it.isWarning })
     val blockedHuman = items.filterIsInstance<ConversationTimelineItem.MessageBubble>().first { it.seq == 8L }

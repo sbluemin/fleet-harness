@@ -1,5 +1,23 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.semantics.heading
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -35,6 +53,41 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
 import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
 import com.dotobokuri.fleet.nativeapp.ui.home.CommodoreToolsMenu
 import com.dotobokuri.fleet.nativeapp.ui.home.OwnerConversationRequest
+
+internal enum class CommodoreChatSheet { RELAYS }
+
+/** Lets the bar's menu open a sheet the conversation below fills from what it has already read. */
+internal val LocalCommodoreChatSheet = compositionLocalOf<MutableState<CommodoreChatSheet?>?> { null }
+
+/** Original records that the chat itself leaves out, newest first. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun <T> RecordSheet(
+  title: String,
+  empty: String,
+  items: List<T>,
+  key: (T) -> Any,
+  onDismiss: () -> Unit,
+  row: @Composable (T) -> Unit,
+) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    shape = FleetShape.Sheet,
+    containerColor = LocalFleetTokens.current.surfacePanel,
+    contentColor = LocalFleetTokens.current.textPrimary,
+  ) {
+    FleetTitle(title, Modifier.fillMaxWidth().wrapContentWidth().padding(bottom = 8.dp).semantics { heading() })
+    if (items.isEmpty()) {
+      Text(empty, Modifier.padding(horizontal = 20.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = LocalFleetTokens.current.textSecondary)
+    } else {
+      LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+        items(items.asReversed(), key = { key(it) }) { row(it) }
+      }
+    }
+    Spacer(Modifier.navigationBarsPadding())
+  }
+}
 
 /** Every chat bar: back, who it is, one menu. Who it is opens their details when there are any. */
 @Composable
@@ -87,6 +140,7 @@ internal fun HomeConversationHeader(
   modifier: Modifier = Modifier,
 ) {
   val korean = profileKorean
+  val chatSheet = LocalCommodoreChatSheet.current
   FleetTopBar(
     modifier = modifier
       .statusBarsPadding()
@@ -102,6 +156,12 @@ internal fun HomeConversationHeader(
       FleetMenuButton(if (korean) "대화 메뉴" else "Conversation menu") { dismiss ->
         if (onOpenDrawer != null) {
           FleetMenuItem(Icons.Outlined.Forum, if (korean) "대화 목록" else "All conversations") { dismiss(); onOpenDrawer() }
+        }
+        if (chatSheet != null) {
+          FleetMenuItem(Icons.Outlined.SwapHoriz, if (korean) "사령관 간 메시지" else "Messages between Commodores") {
+            dismiss()
+            chatSheet.value = CommodoreChatSheet.RELAYS
+          }
         }
       }
     },

@@ -103,6 +103,7 @@ class CommanderChatContractTest {
       projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().map { it.text },
     )
     assertEquals(2, projection.timeline.size)
+    assertEquals(listOf("Commodore steer"), projection.commodoreOrders.map { it.text })
     assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.AgentBubble && it.text == "Working on it" })
 
     assertEquals(1, projection.openAsks.size)

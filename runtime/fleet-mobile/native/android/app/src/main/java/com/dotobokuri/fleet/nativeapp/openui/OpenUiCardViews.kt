@@ -143,7 +143,7 @@ internal fun toneColor(tone: OpenUiTone?): Color {
     OpenUiTone.GOOD -> if (dark) Color(0xFF6FCF97) else Color(0xFF1E8E4E)
     OpenUiTone.WARN -> if (dark) Color(0xFFF2C94C) else Color(0xFFB7791F)
     OpenUiTone.BAD -> MaterialTheme.colorScheme.error
-    OpenUiTone.WAIT -> if (dark) Color(0xFF7FB3FF) else Color(0xFF2B6CB0)
+    OpenUiTone.WAIT -> MaterialTheme.colorScheme.onSurfaceVariant
     null -> MaterialTheme.colorScheme.onSurface
   }
 }
@@ -214,11 +214,7 @@ private fun StatsView(node: OpenUiNode.Stats) {
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
     node.items.forEach { stat ->
       Column(
-        modifier = Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(8.dp))
-          .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-          .padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         MutedText(stat.label, small = true)
@@ -504,11 +500,7 @@ private fun FactsView(node: OpenUiNode.Facts) {
 private fun CalloutView(node: OpenUiNode.Callout) {
   val accent = if (node.tone == null) MaterialTheme.colorScheme.outline else toneColor(node.tone)
   Row(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(8.dp))
-      .background(accent.copy(alpha = 0.10f))
-      .padding(10.dp),
+    Modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Box(Modifier.width(3.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(accent))

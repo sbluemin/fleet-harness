@@ -68,12 +68,15 @@ internal sealed interface TaskForceRow {
   data object Boundary : TaskForceRow { override val key = "new-replies" }
 }
 
+/** Joins, topic changes and the like are records. A paused discussion is the one the person must know. */
+internal val TaskForceEntry.isChatRow: Boolean get() = kind != "system" || code == "chain-paused"
+
 internal fun TaskForceSupersedes.rows(
   entries: List<TaskForceEntry>, expanded: Set<Long>, boundarySeq: Long?,
 ): List<TaskForceRow> = buildList {
   fun append(entry: TaskForceEntry) {
     if (entry.seq == boundarySeq) add(TaskForceRow.Boundary)
-    add(TaskForceRow.Entry(entry))
+    if (entry.isChatRow) add(TaskForceRow.Entry(entry))
   }
   for (entry in entries) {
     if (entry.seq in foldedEntryToTarget) continue

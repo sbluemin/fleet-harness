@@ -1,5 +1,17 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.outlined.SwapHoriz
+import com.dotobokuri.fleet.nativeapp.conversation.ChatTopBar
+import com.dotobokuri.fleet.nativeapp.conversation.HoldForMessageMenu
+import com.dotobokuri.fleet.nativeapp.conversation.PERSON_BUBBLE_FRACTION
+import com.dotobokuri.fleet.nativeapp.conversation.RecordSheet
+import com.dotobokuri.fleet.nativeapp.conversation.ReplyActions
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.WorkingLine
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -245,9 +257,36 @@ internal fun CommanderChatScreen(
   }
 
   val listState = rememberLazyListState()
-  LaunchedEffect(uiState.timeline.size) {
-    if (uiState.timeline.isNotEmpty()) {
-      listState.animateScrollToItem(uiState.timeline.lastIndex)
+  // Follow the newest line only while the reader is already there.
+  var pinned by remember { mutableStateOf(true) }
+  LaunchedEffect(listState) {
+    snapshotFlow { listState.isScrollInProgress }.collect { moving -> if (!moving) pinned = !listState.canScrollForward }
+  }
+  LaunchedEffect(uiState.timeline.size, (uiState.timeline.lastOrNull() as? CommanderChatTimelineItem.AgentBubble)?.text?.length) {
+    val last = uiState.timeline.lastOrNull()
+    if (last != null && (pinned || last is CommanderChatTimelineItem.HumanBubble)) {
+      listState.scrollToItem(uiState.timeline.lastIndex, Int.MAX_VALUE / 2)
+      pinned = true
+    }
+  }
+  var showOrders by remember { mutableStateOf(false) }
+  if (showOrders) {
+    RecordSheet(
+      title = if (korean) "사령관 지시" else "Commodore instructions",
+      empty = "",
+      items = uiState.commodoreOrders,
+      key = { it.id },
+      onDismiss = { showOrders = false },
+    ) { order ->
+      HoldForMessageMenu(order.at, order.text, commodoreName, null, Modifier.padding(top = FleetSpace.Paragraph)) {
+        Column {
+          Text(
+            if (korean) "받는 이 ${order.targetLabel}" else "To ${order.targetLabel}",
+            style = MaterialTheme.typography.bodySmall, color = palette.secondaryText,
+          )
+          MarkdownBody(order.text, MaterialTheme.typography.bodyLarge, palette.primaryText)
+        }
+      }
     }
   }
 
@@ -377,60 +416,34 @@ internal fun CommanderChatScreen(
       .imePadding(),
   ) { viewportHeight ->
     val activeAsk = uiState.openAsks.firstOrNull().takeIf { !readOnly }
-    // Compact single-line header (safe on 360~393dp)
-    Surface(
-      color = pageColor,
-      modifier = Modifier.fillMaxWidth().statusBarsPadding(),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 52.dp)
-          .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = if (korean) "뒤로" else "Back",
-            tint = palette.primaryText,
-          )
-        }
+    ChatTopBar(
+      name = objective.title,
+      backLabel = if (korean) "뒤로" else "Back",
+      onBack = onBack,
+      modifier = Modifier.statusBarsPadding(),
+      avatar = {
         MongleObjectiveAvatarView(
           objectiveId = objective.id,
           avatarLooks = avatarLooks,
           fallbackInitial = objective.title.firstOrNull()?.uppercaseChar()?.toString() ?: "O",
-          size = 28.dp,
+          size = 32.dp,
           state = objective.commanderAvatarState(),
           role = MongleSpec.ROLE_COMMANDER,
         )
-        SwarmTitleText(
-          title = objective.title,
-          isSwarm = objective.isSwarm,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          korean = korean,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = controller::refresh, modifier = Modifier.size(38.dp)) {
-          Icon(
-            imageVector = Icons.Outlined.Refresh,
-            contentDescription = if (korean) "새로고침" else "Refresh",
-            tint = palette.secondaryText,
-            modifier = Modifier.size(20.dp),
-          )
+      },
+    ) {
+      FleetMenuButton(if (korean) "대화 메뉴" else "Conversation menu") { dismiss ->
+        if (uiState.commodoreOrders.isNotEmpty()) {
+          FleetMenuItem(Icons.Outlined.SwapHoriz, if (korean) "사령관 지시" else "Commodore instructions") { dismiss(); showOrders = true }
         }
+        FleetMenuItem(Icons.Outlined.Refresh, if (korean) "새로고침" else "Refresh") { dismiss(); controller.refresh() }
       }
     }
-    HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
 
     // Scrollable timeline
     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-      val available = maxWidth - 32.dp
-      val maxBubbleWidth = minOf(CHAT_MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(120.dp)
+      val available = maxWidth - 40.dp
+      val maxBubbleWidth = minOf(CHAT_MAX_BUBBLE_DP, available * PERSON_BUBBLE_FRACTION)
       when {
         uiState.isInitialLoading && uiState.timeline.isEmpty() -> {
           Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -456,17 +469,25 @@ internal fun CommanderChatScreen(
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
           ) {
-            items(uiState.timeline, key = { it.id }) { item ->
+            itemsIndexed(uiState.timeline, key = { _, item -> item.id }) { index, item ->
+              // Only a change of speaker is worth naming; a lone Commander never is.
+              val before = uiState.timeline.subList(0, index).lastOrNull { it is CommanderChatTimelineItem.AgentBubble }
+              val named = item is CommanderChatTimelineItem.AgentBubble &&
+                (if (before == null) !item.isCommander else before.sessionId != item.sessionId)
               CommanderChatTimelineRow(
                 item = item,
+                continues = uiState.timeline.getOrNull(index - 1)?.let {
+                  it::class == item::class && it.sessionId == item.sessionId
+                } == true,
+                named = named,
+                isLastReply = index == uiState.timeline.lastIndex && item is CommanderChatTimelineItem.AgentBubble &&
+                  !item.isStreaming && uiState.activeWorkingCount == 0,
                 onQuote = if (readOnly) null else ::addQuote,
                 avatarLooks = avatarLooks,
                 accentBubble = accent.bubble,
                 accentInk = accent.ink,
-                isDark = isDark,
                 maxBubbleWidth = maxBubbleWidth,
                 korean = korean,
               )
@@ -527,16 +548,16 @@ internal fun CommanderChatScreen(
       } else {
         // Working indicator
         if (workingLabel != null) {
-          CommanderWorkingRow(label = workingLabel, reducedMotion = reducedMotion)
+          WorkingLine(workingLabel)
         }
 
-        // Active recipient pill + selected plugin chips
-        Row(
+        // The placeholder already names the Commander; a chip appears only when the words go elsewhere.
+        if (uiState.target !is CommanderChatTarget.Commander || selectedPluginIds.isNotEmpty()) Row(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          RecipientChip(
+          if (uiState.target !is CommanderChatTarget.Commander) RecipientChip(
             target = uiState.target,
             objective = objective,
             commodore = commodore,
@@ -1000,94 +1021,44 @@ private fun RecipientChip(
 }
 
 @Composable
-private fun CommanderWorkingRow(
-  label: String,
-  reducedMotion: Boolean,
-) {
-  val dotAlpha = if (reducedMotion) 0.75f else {
-    rememberInfiniteTransition(label = "cmdWorking").animateFloat(
-      initialValue = 0.35f,
-      targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
-      label = "cmdWorkingDot",
-    ).value
-  }
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Box(Modifier.size(8.dp).clip(CircleShape).alpha(dotAlpha).background(MaterialTheme.colorScheme.primary))
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
-}
-
-@Composable
 private fun CommanderChatTimelineRow(
-  onQuote: ((ConversationQuote) -> Unit)?,
   item: CommanderChatTimelineItem,
+  continues: Boolean,
+  named: Boolean,
+  isLastReply: Boolean,
+  onQuote: ((ConversationQuote) -> Unit)?,
   avatarLooks: Map<String, AvatarLook>,
   accentBubble: Color,
   accentInk: Color,
-  isDark: Boolean,
   maxBubbleWidth: Dp,
   korean: Boolean,
 ) {
   val palette = rememberHomePalette()
-  val shape = remember(isDark) { ChatBubbleShape }
-  val clockText = remember(item.at) { formatCommanderClock(item.at) }
+  val top = Modifier.padding(top = if (continues) FleetSpace.Paragraph else FleetSpace.Turn)
 
   when (item) {
     is CommanderChatTimelineItem.HumanBubble -> {
       val (body, quotes) = remember(item.text) { ConversationQuoteCodec.split(item.text) }
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Column(
-          horizontalAlignment = Alignment.End,
-          modifier = Modifier.widthIn(max = maxBubbleWidth),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          val caption = if (item.isCommander) null else if (korean) "받는 이 ${item.targetLabel}" else "To ${item.targetLabel}"
-          if (caption != null || clockText.isNotEmpty()) {
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              if (caption != null) {
-                Text(
-                  text = caption,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = palette.mutedText,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f, fill = false),
-                )
-              }
-              if (clockText.isNotEmpty()) {
-                Text(
-                  text = clockText,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = palette.mutedText,
-                  maxLines = 1,
-                )
-              }
-            }
-          }
-          Surface(color = accentBubble, shape = shape, modifier = Modifier.quoteOnHold(
-            body, if (korean) "사람" else "You", onQuote)) {
+      Column(top.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!item.isCommander) {
+          Text(
+            text = if (korean) "받는 이 ${item.targetLabel}" else "To ${item.targetLabel}",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.secondaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        HoldForMessageMenu(item.at, body, if (korean) "사람" else "You", onQuote, Modifier.widthIn(max = maxBubbleWidth)) {
+          Surface(color = accentBubble, shape = ChatBubbleShape) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
               if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyLarge, color = accentInk)
               SentQuotes(quotes, korean)
               if (item.attachmentCount > 0) {
                 Text(
                   text = if (korean) "이미지 ${item.attachmentCount}장 첨부" else "${item.attachmentCount} image(s) attached",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = accentInk.copy(alpha = 0.85f),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = accentInk,
                 )
               }
             }
@@ -1095,66 +1066,39 @@ private fun CommanderChatTimelineRow(
         }
       }
     }
-    is CommanderChatTimelineItem.AgentBubble -> {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Start,
-        verticalAlignment = Alignment.Top,
-      ) {
-        MongleObjectiveAvatarView(
-          objectiveId = item.sessionId,
-          avatarLooks = avatarLooks,
-          fallbackInitial = item.speakerName.firstOrNull()?.uppercaseChar()?.toString() ?: "A",
-          size = 26.dp,
-          state = if (item.isStreaming) MongleSpec.STATE_RUNNING else MongleSpec.STATE_IDLE,
-          role = if (item.isCommander) MongleSpec.ROLE_COMMANDER else MongleSpec.ROLE_MEMBER,
-          modifier = Modifier.padding(top = 2.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Column(
-          modifier = Modifier.widthIn(max = maxBubbleWidth),
-          verticalArrangement = Arrangement.spacedBy(3.dp),
+    is CommanderChatTimelineItem.AgentBubble -> Column(top.fillMaxWidth()) {
+      if (named) {
+        Row(
+          Modifier.padding(bottom = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = item.speakerName,
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = palette.secondaryText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false),
-            )
-            if (clockText.isNotEmpty()) {
-              Text(
-                text = clockText,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.mutedText,
-                maxLines = 1,
-              )
-            }
-          }
-          MarkdownBody(
-            text = item.text,
-            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-            color = palette.primaryText,
-            modifier = Modifier.quoteOnHold(item.text, item.speakerName, onQuote.takeUnless { item.isStreaming }),
+          MongleObjectiveAvatarView(
+            objectiveId = item.sessionId,
+            avatarLooks = avatarLooks,
+            fallbackInitial = item.speakerName.firstOrNull()?.uppercaseChar()?.toString() ?: "A",
+            size = 24.dp,
+            state = if (item.isStreaming) MongleSpec.STATE_RUNNING else MongleSpec.STATE_IDLE,
+            role = if (item.isCommander) MongleSpec.ROLE_COMMANDER else MongleSpec.ROLE_MEMBER,
           )
+          Text(item.speakerName, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
-    }
-    is CommanderChatTimelineItem.StatusNote -> {
-      Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
-        Text(
+      HoldForMessageMenu(item.at, item.text, item.speakerName, onQuote, enabled = !item.isStreaming) {
+        MarkdownBody(
           text = item.text,
-          style = MaterialTheme.typography.labelSmall,
-          color = if (item.isError) palette.statusError else palette.mutedText,
-          textAlign = TextAlign.Center,
+          style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+          color = palette.primaryText,
         )
       }
+      if (isLastReply) ReplyActions(item.at, item.text, item.speakerName, onQuote)
     }
+    is CommanderChatTimelineItem.StatusNote -> Text(
+      text = item.text,
+      modifier = top.fillMaxWidth(),
+      style = MaterialTheme.typography.bodySmall,
+      color = if (item.isError) palette.statusError else palette.secondaryText,
+    )
     is CommanderChatTimelineItem.SettledAskRow -> {
       val outcomeLabel = when (item.ask.outcome) {
         "approved" -> if (korean) "계획 승인됨" else "Plan approved"
@@ -1162,50 +1106,13 @@ private fun CommanderChatTimelineRow(
         "dismissed" -> if (korean) "답하지 않음" else "Skipped"
         else -> if (korean) "답변 완료" else "Answered"
       }
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = palette.subtleSurface,
-        border = BorderStroke(0.5.dp, palette.hairline),
-        modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
-      ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "${item.speakerName} · $outcomeLabel",
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-            if (clockText.isNotEmpty()) {
-              Text(clockText, style = MaterialTheme.typography.labelSmall, color = palette.mutedText, maxLines = 1)
-            }
-          }
-          for (ans in item.ask.answers) {
-            val line = listOf(ans.header, ans.value).filter(String::isNotBlank).joinToString(" → ")
-            if (line.isNotBlank()) {
-              Text(line, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
-            }
-          }
+      Column(top.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("${item.speakerName} · $outcomeLabel", style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+        for (ans in item.ask.answers) {
+          val line = listOf(ans.header, ans.value).filter(String::isNotBlank).joinToString(" → ")
+          if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
         }
       }
     }
   }
 }
-
-private fun formatCommanderClock(atMs: Long): String {
-  if (atMs <= 0L) return ""
-  return SimpleDateFormat("HH:mm", Locale.US).format(Date(atMs))
-}
-
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Modifier.quoteOnHold(text: String, source: String, onQuote: ((ConversationQuote) -> Unit)?): Modifier =
-  if (onQuote == null || text.isBlank()) this else combinedClickable(
-    onClick = {}, onLongClick = { onQuote(ConversationQuote(excerpt = text, sourceLabel = source)) },
-  )
