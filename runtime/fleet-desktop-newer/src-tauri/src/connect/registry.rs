@@ -10,7 +10,10 @@ use std::{
     io::Write,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +29,8 @@ pub const HOME_CONNECTION_ID: &str = "home";
 pub const MAX_CONNECTION_LABEL_LENGTH: usize = 120;
 pub const MAX_ACCESS_LABEL_LENGTH: usize = 48;
 pub const COOKIE_FILE_MODE: u32 = 0o600;
+const PRIVATE_DIR_MODE: u32 = 0o700;
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Single source of truth for opaque connection IDs (matches `bridge/connections.ts` `CONNECTION_ID_PATTERN`).
 pub fn is_valid_connection_id(value: &str) -> bool {
@@ -621,6 +626,10 @@ pub struct ConnectionRegistry {
     cookie_cipher: Option<Arc<dyn CookieCipher>>,
     log: Logger,
     inner: Mutex<Inner>,
+    /// Serializes disk snapshots + atomic renames (lock order: ALWAYS `persist_lock` -> `inner`)
+    /// so concurrent saves (e.g. `shutdown()` + `Fact::Quitting`) never race on `.tmp` or overwrite
+    /// a newer connection list with an older snapshot.
+    persist_lock: Mutex<()>,
     cookie_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     listeners: Mutex<Vec<ChangeListener>>,
 }
@@ -649,6 +658,7 @@ impl ConnectionRegistry {
                 current_locale: initial_locale,
                 last_signature: String::new(),
             }),
+            persist_lock: Mutex::new(()),
             cookie_locks: Mutex::new(HashMap::new()),
             listeners: Mutex::new(Vec::new()),
         });
@@ -1395,6 +1405,7 @@ impl ConnectionRegistry {
 
     fn persist_state_strict(&self) -> Result<(), String> {
         let Some(ref state_path) = self.state_path else { return Ok(()) };
+        let _persist_guard = self.persist_lock.lock();
         let payload = {
             let inner = self.inner.lock();
             PersistedRegistryFile {
@@ -1435,6 +1446,7 @@ impl ConnectionRegistry {
 
     fn persist_cookies_strict(&self) -> Result<(), String> {
         let Some(ref cookies_path) = self.cookies_path else { return Ok(()) };
+        let _persist_guard = self.persist_lock.lock();
         let by_id: BTreeMap<String, PersistedCookieBucketV2> = {
             let inner = self.inner.lock();
             let current_ms = now_ms();
@@ -1592,28 +1604,45 @@ fn apply_set_cookie_lines_locked(entry: &mut InternalEntry, lines: &[String]) ->
     mutated
 }
 
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    let existed = dir.exists();
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    if !existed {
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_DIR_MODE));
+    }
+    Ok(())
+}
+
 fn write_atomic_json<T: Serialize>(path: &Path, payload: &T, mode: Option<u32>) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_private_dir(parent)?;
     }
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = PathBuf::from(format!("{}.{}.{}.tmp", path.display(), std::process::id(), seq));
     let mut content = serde_json::to_string_pretty(payload)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     content.push('\n');
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    if let Some(m) = mode {
-        opts.mode(m);
+    let result = (|| -> std::io::Result<()> {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        if let Some(m) = mode {
+            opts.mode(m);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if let Some(m) = mode {
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(m))?;
+        }
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    let mut file = opts.open(&tmp)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    if let Some(m) = mode {
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(m))?;
-    }
-    fs::rename(&tmp, path)?;
-    Ok(())
+    result
 }
 
 #[cfg(test)]
@@ -1658,5 +1687,88 @@ mod tests {
             }
             _ => panic!("expected set cookie"),
         }
+    }
+
+    #[test]
+    fn creates_missing_data_dir_with_0700_and_survives_concurrent_flushes() {
+        let root = std::env::temp_dir().join(format!("fleet-reg-persist-{}", uuid::Uuid::new_v4()));
+        let user_data = root.join("nested").join("Fleet Console Newer");
+        let state_path = user_data.join("desktop-connections.json");
+        let cookies_path = user_data.join("desktop-relay-cookies.json");
+        let log_dir = root.join("logs");
+
+        // Directory does NOT exist before opening registry.
+        assert!(!user_data.exists());
+        let reg = ConnectionRegistry::open(
+            Some(state_path.clone()),
+            Some(cookies_path.clone()),
+            None,
+            None,
+            "en".to_owned(),
+            Logger::new(&log_dir),
+        );
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (entry, _) = rt
+            .block_on(reg.commit_remote_pairing(
+                "https://127.0.0.1:8443",
+                "127.0.0.1",
+                8443,
+                &"AB".repeat(32),
+                "Remote Box",
+                &["fleet_console_session_8443=secret123; Path=/; HttpOnly; Secure".to_owned()],
+                false,
+            ))
+            .expect("commit remote pairing into non-existent data dir");
+
+        assert!(state_path.exists());
+        assert!(cookies_path.exists());
+        #[cfg(unix)]
+        {
+            assert_eq!(fs::metadata(&user_data).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&cookies_path).unwrap().permissions().mode() & 0o777, COOKIE_FILE_MODE);
+        }
+
+        // Concurrent flushes + renames must never fail with ENOENT or lose state.
+        let mut threads = Vec::new();
+        for i in 0..8 {
+            let r = Arc::clone(&reg);
+            let id = entry.id.clone();
+            threads.push(std::thread::spawn(move || {
+                for j in 0..10 {
+                    let _ = r.rename(&id, &format!("Remote-{i}-{j}"));
+                    r.flush();
+                }
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        let final_entry = reg.rename(&entry.id, "Final Remote Label").unwrap();
+        assert_eq!(final_entry.label, "Final Remote Label");
+        reg.flush();
+
+        // Reload from disk and verify connection + cookie survived intact with zero leftover .tmp files.
+        let reloaded = ConnectionRegistry::open(
+            Some(state_path),
+            Some(cookies_path),
+            None,
+            None,
+            "en".to_owned(),
+            Logger::new(&log_dir),
+        );
+        let loaded = reloaded.get(&entry.id).expect("persisted remote connection");
+        assert_eq!(loaded.label, "Final Remote Label");
+        let creds = reloaded.snapshot_request_credentials(&entry.id).unwrap();
+        assert_eq!(creds.cookie_header.as_deref(), Some("fleet_console_session_8443=secret123"));
+
+        let leftover_tmps: Vec<_> = fs::read_dir(&user_data)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
