@@ -18,10 +18,9 @@ import { gunzipSync } from "node:zlib";
 
 import {
   CONSOLE_PACKAGE_NAME,
-  CONSOLE_RELEASE_CHECKSUMS_ASSET,
-  CONSOLE_RELEASE_MANIFEST_ASSET,
+  CONSOLE_RELEASE_ASSETS,
   CONSOLE_RELEASE_SCHEMA_VERSION,
-  CONSOLE_RELEASE_TARBALL_ALIAS,
+  FLEET_CORE_RELEASE_ASSETS,
   MAX_CONSOLE_RELEASE_MANIFEST_BYTES,
   MAX_CONSOLE_RELEASE_TARBALL_BYTES,
   consoleReleaseTagForVersion,
@@ -50,6 +49,7 @@ const CLIENT_INDEX_MISSING_REASON =
  */
 export const FROZEN_V1_324_0_SURFACE = Object.freeze({
   baselineTag: "v1.324.0",
+  release: CONSOLE_RELEASE_ASSETS,
   manifest: Object.freeze({
     name: CONSOLE_PACKAGE_NAME,
     type: "module",
@@ -275,6 +275,32 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
 });
 
 /**
+ * `@dotobokuri/fleet-core`의 게시 표면. Console 패키지에서 브라우저 화면(`dist/client`)과 설치 끝 자동 기동,
+ * 전환용 `fleet-console` 명령을 뺀 것이다. 같은 core 빌드를 담으므로 나머지 기준은 위 표를 그대로 따른다.
+ */
+export const FLEET_CORE_SURFACE = Object.freeze({
+  ...FROZEN_V1_324_0_SURFACE,
+  release: FLEET_CORE_RELEASE_ASSETS,
+  manifest: Object.freeze({
+    ...FROZEN_V1_324_0_SURFACE.manifest,
+    name: FLEET_CORE_RELEASE_ASSETS.package,
+    bin: Object.freeze({ fleet: "./dist/fleet.mjs" }),
+    files: Object.freeze(["dist", "README.md"]),
+    scripts: undefined,
+  }),
+  archive: Object.freeze({
+    ...FROZEN_V1_324_0_SURFACE.archive,
+    clientIndexPath: null,
+    requiredNonAssetPaths: Object.freeze(FROZEN_V1_324_0_SURFACE.archive.requiredNonAssetPaths.filter((entry) =>
+      !entry.startsWith("dist/client/") && entry !== "postinstall.mjs" && entry !== "AGENTS.md")),
+    forbiddenPathRules: Object.freeze([
+      ...FROZEN_V1_324_0_SURFACE.archive.forbiddenPathRules,
+      { label: "browser screen in the core package", test: (p) => p === "dist/client" || p.startsWith("dist/client/") },
+    ]),
+  }),
+});
+
+/**
  * gzip된 USTAR/PAX/GNU-LongName tar 버퍼를 외부 tar CLI 없이 플랫폼 무관하게 파싱한다.
  */
 export function readTarGzEntries(tarGzBuffer) {
@@ -444,9 +470,9 @@ export function inspectDtsSurface(dtsText, expectedExports, label) {
   };
 }
 
-export function checkPublishedManifest(pkg, { expectedVersion } = {}) {
+export function checkPublishedManifest(pkg, { expectedVersion, surface = FROZEN_V1_324_0_SURFACE } = {}) {
   const problems = [];
-  const expected = FROZEN_V1_324_0_SURFACE.manifest;
+  const expected = surface.manifest;
 
   if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) {
     return { ok: false, problems: ["package.json is not a JSON object"] };
@@ -628,21 +654,21 @@ async function verifyExportPair({ contract, jsText, dtsText, importPath }) {
   };
 }
 
-export async function checkTarballSurface(tarballPath, { expectedVersion, repoRoot = REPO_ROOT } = {}) {
+export async function checkTarballSurface(tarballPath, { expectedVersion, repoRoot = REPO_ROOT, surface = FROZEN_V1_324_0_SURFACE } = {}) {
   const problems = [];
   const resolvedTarball = path.resolve(tarballPath);
   const rawBuffer = readFileSync(resolvedTarball);
   const tarballBytes = rawBuffer.length;
   const tarballSha256 = sha256Buffer(rawBuffer);
 
-  if (tarballBytes <= 0 || tarballBytes > FROZEN_V1_324_0_SURFACE.archive.maxTarballBytes) {
-    problems.push(`tarball size ${tarballBytes} exceeds allowed range 1..${FROZEN_V1_324_0_SURFACE.archive.maxTarballBytes}`);
+  if (tarballBytes <= 0 || tarballBytes > surface.archive.maxTarballBytes) {
+    problems.push(`tarball size ${tarballBytes} exceeds allowed range 1..${surface.archive.maxTarballBytes}`);
   }
 
   const entries = readTarGzEntries(rawBuffer);
   const fileEntries = entries.filter((entry) => entry.type === "file");
   const byRelativePath = new Map();
-  const rootPrefix = FROZEN_V1_324_0_SURFACE.archive.rootPrefix;
+  const rootPrefix = surface.archive.rootPrefix;
 
   for (const entry of fileEntries) {
     if (!entry.normalizedPath.startsWith(rootPrefix)) {
@@ -659,36 +685,36 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   const allRelativePaths = [...byRelativePath.keys()].sort();
   const pathSet = new Set(allRelativePaths);
 
-  if (!pathSet.has(FROZEN_V1_324_0_SURFACE.archive.clientIndexPath)) {
+  if (surface.archive.clientIndexPath !== null && !pathSet.has(surface.archive.clientIndexPath)) {
     problems.push(CLIENT_INDEX_MISSING_REASON);
   }
-  for (const required of FROZEN_V1_324_0_SURFACE.archive.requiredNonAssetPaths) {
-    if (required === FROZEN_V1_324_0_SURFACE.archive.clientIndexPath) continue;
+  for (const required of surface.archive.requiredNonAssetPaths) {
+    if (required === surface.archive.clientIndexPath) continue;
     if (!pathSet.has(required)) {
       problems.push(`tarball missing required file "${required}"`);
     }
   }
 
-  const allowedMjs = new Set(FROZEN_V1_324_0_SURFACE.archive.allowedTopLevelDistMjs);
+  const allowedMjs = new Set(surface.archive.allowedTopLevelDistMjs);
   for (const rel of allRelativePaths) {
     if (/^dist\/[^/]+\.mjs$/.test(rel) && !allowedMjs.has(rel)) {
       problems.push(`tarball contains unexpected top-level dist bundle "${rel}"`);
     }
-    for (const rule of FROZEN_V1_324_0_SURFACE.archive.forbiddenPathRules) {
+    for (const rule of surface.archive.forbiddenPathRules) {
       if (rule.test(rel)) {
         problems.push(`tarball contains forbidden entry "${rel}" (${rule.label})`);
       }
     }
   }
 
-  for (const mjsPath of FROZEN_V1_324_0_SURFACE.archive.allowedTopLevelDistMjs) {
+  for (const mjsPath of surface.archive.allowedTopLevelDistMjs) {
     const entry = byRelativePath.get(mjsPath);
     if (!entry) continue;
     if ((entry.mode & 0o111) === 0) {
       problems.push(`tarball bundle "${mjsPath}" is not executable (mode 0${entry.mode.toString(8)})`);
     }
   }
-  for (const binPath of FROZEN_V1_324_0_SURFACE.archive.shebangBins) {
+  for (const binPath of surface.archive.shebangBins) {
     const entry = byRelativePath.get(binPath);
     if (!entry) continue;
     const firstLine = entry.content.subarray(0, 64).toString("utf8").split("\n")[0];
@@ -697,9 +723,11 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
     }
   }
 
-  const assetPaths = allRelativePaths.filter((rel) => rel.startsWith(FROZEN_V1_324_0_SURFACE.archive.clientAssetsPrefix));
-  if (assetPaths.length === 0) {
-    problems.push(`tarball has no client assets under "${FROZEN_V1_324_0_SURFACE.archive.clientAssetsPrefix}"`);
+  const assetPaths = allRelativePaths.filter((rel) => rel.startsWith(surface.archive.clientAssetsPrefix));
+  if (surface.archive.clientIndexPath === null) {
+    // The core package has no screen; the forbidden rule above reports any that slipped in.
+  } else if (assetPaths.length === 0) {
+    problems.push(`tarball has no client assets under "${surface.archive.clientAssetsPrefix}"`);
   } else {
     if (!assetPaths.some((rel) => rel.endsWith(".js"))) {
       problems.push("tarball client assets contain no .js bundle");
@@ -710,7 +738,7 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   }
 
   let htmlReferencedAssets = [];
-  const indexEntry = byRelativePath.get(FROZEN_V1_324_0_SURFACE.archive.clientIndexPath);
+  const indexEntry = byRelativePath.get(surface.archive.clientIndexPath);
   if (indexEntry) {
     const refCheck = checkClientBundleRefs(indexEntry.content.toString("utf8"), pathSet);
     htmlReferencedAssets = refCheck.referenced;
@@ -723,7 +751,7 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   if (pkgEntry) {
     try {
       parsedPkg = JSON.parse(pkgEntry.content.toString("utf8"));
-      manifestCheck = checkPublishedManifest(parsedPkg, { expectedVersion });
+      manifestCheck = checkPublishedManifest(parsedPkg, { expectedVersion, surface });
     } catch (error) {
       manifestCheck = {
         ok: false,
@@ -745,7 +773,7 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   const exportsReport = {};
   const tempImportDir = mkdtempSync(path.join(os.tmpdir(), "fleet-surface-exports-"));
   try {
-    for (const [key, contract] of Object.entries(FROZEN_V1_324_0_SURFACE.exports)) {
+    for (const [key, contract] of Object.entries(surface.exports)) {
       const jsEntry = byRelativePath.get(contract.jsPath);
       const dtsEntry = byRelativePath.get(contract.dtsPath);
       if (!jsEntry || !dtsEntry) {
@@ -780,7 +808,7 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
 
   return {
     ok: problems.length === 0,
-    baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
+    baselineTag: surface.baselineTag,
     tarball: {
       path: resolvedTarball,
       bytes: tarballBytes,
@@ -797,56 +825,57 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   };
 }
 
-export async function checkReleaseDirSurface(releaseDir, { expectedVersion, repoRoot = REPO_ROOT } = {}) {
+export async function checkReleaseDirSurface(releaseDir, { expectedVersion, repoRoot = REPO_ROOT, surface = FROZEN_V1_324_0_SURFACE } = {}) {
   const problems = [];
+  const assets = surface.release;
   const resolvedDir = path.resolve(releaseDir);
   if (!existsSync(resolvedDir)) {
     return {
       ok: false,
-      baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
+      baselineTag: surface.baselineTag,
       releaseDir: resolvedDir,
       problems: [`release directory does not exist: ${resolvedDir}`],
     };
   }
 
   const entries = readdirSync(resolvedDir).sort();
-  const manifestPath = path.join(resolvedDir, CONSOLE_RELEASE_MANIFEST_ASSET);
-  const checksumsPath = path.join(resolvedDir, CONSOLE_RELEASE_CHECKSUMS_ASSET);
-  const aliasPath = path.join(resolvedDir, CONSOLE_RELEASE_TARBALL_ALIAS);
+  const manifestPath = path.join(resolvedDir, assets.manifest);
+  const checksumsPath = path.join(resolvedDir, assets.checksums);
+  const aliasPath = path.join(resolvedDir, assets.tarballAlias);
 
   let releaseManifest = null;
   if (!existsSync(manifestPath)) {
-    problems.push(`release dir missing "${CONSOLE_RELEASE_MANIFEST_ASSET}"`);
+    problems.push(`release dir missing "${assets.manifest}"`);
   } else {
     const manifestRaw = readFileSync(manifestPath);
-    if (manifestRaw.length > FROZEN_V1_324_0_SURFACE.archive.maxManifestBytes) {
-      problems.push(`${CONSOLE_RELEASE_MANIFEST_ASSET} exceeds ${FROZEN_V1_324_0_SURFACE.archive.maxManifestBytes} bytes (${manifestRaw.length})`);
+    if (manifestRaw.length > surface.archive.maxManifestBytes) {
+      problems.push(`${assets.manifest} exceeds ${surface.archive.maxManifestBytes} bytes (${manifestRaw.length})`);
     }
     try {
       const json = JSON.parse(manifestRaw.toString("utf8"));
       const version = expectedVersion ?? json?.version;
       const expectedTag = typeof version === "string" ? consoleReleaseTagForVersion(version) : null;
-      const parsed = parseConsoleReleaseManifest(json, expectedTag && !isStableConsoleVersion(version) ? { tag: expectedTag } : {});
+      const parsed = parseConsoleReleaseManifest(json, { assets, ...(expectedTag && !isStableConsoleVersion(version) ? { tag: expectedTag } : {}) });
       if (!parsed.ok) {
-        problems.push(`${CONSOLE_RELEASE_MANIFEST_ASSET} rejected by parseConsoleReleaseManifest: ${parsed.reason}`);
+        problems.push(`${assets.manifest} rejected by parseConsoleReleaseManifest: ${parsed.reason}`);
       } else {
         releaseManifest = parsed.manifest;
         if (expectedVersion !== undefined && releaseManifest.version !== expectedVersion) {
-          problems.push(`${CONSOLE_RELEASE_MANIFEST_ASSET} version is "${releaseManifest.version}", expected "${expectedVersion}"`);
+          problems.push(`${assets.manifest} version is "${releaseManifest.version}", expected "${expectedVersion}"`);
         }
         if (releaseManifest.schema !== CONSOLE_RELEASE_SCHEMA_VERSION) {
-          problems.push(`${CONSOLE_RELEASE_MANIFEST_ASSET} schema is ${releaseManifest.schema}, expected ${CONSOLE_RELEASE_SCHEMA_VERSION}`);
+          problems.push(`${assets.manifest} schema is ${releaseManifest.schema}, expected ${CONSOLE_RELEASE_SCHEMA_VERSION}`);
         }
       }
     } catch (error) {
-      problems.push(`${CONSOLE_RELEASE_MANIFEST_ASSET} is invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+      problems.push(`${assets.manifest} is invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   const resolvedVersion = expectedVersion ?? releaseManifest?.version;
-  const canonicalTarballName = resolvedVersion ? consoleTarballName(resolvedVersion) : null;
+  const canonicalTarballName = resolvedVersion ? consoleTarballName(resolvedVersion, assets) : null;
   const expectedFiles = canonicalTarballName
-    ? [canonicalTarballName, CONSOLE_RELEASE_TARBALL_ALIAS, CONSOLE_RELEASE_MANIFEST_ASSET, CONSOLE_RELEASE_CHECKSUMS_ASSET].sort()
+    ? [canonicalTarballName, assets.tarballAlias, assets.manifest, assets.checksums].sort()
     : null;
 
   if (expectedFiles && !deepEqualJson(entries, expectedFiles)) {
@@ -856,66 +885,66 @@ export async function checkReleaseDirSurface(releaseDir, { expectedVersion, repo
   let tarballReport = null;
   const canonicalTarballPath = canonicalTarballName ? path.join(resolvedDir, canonicalTarballName) : null;
   if (!canonicalTarballPath || !existsSync(canonicalTarballPath)) {
-    problems.push(`release dir missing versioned tarball "${canonicalTarballName ?? "fleet-console-<version>.tgz"}"`);
+    problems.push(`release dir missing versioned tarball "${canonicalTarballName ?? `${assets.tarballPrefix}<version>.tgz`}"`);
   } else {
-    tarballReport = await checkTarballSurface(canonicalTarballPath, { expectedVersion: resolvedVersion, repoRoot });
+    tarballReport = await checkTarballSurface(canonicalTarballPath, { expectedVersion: resolvedVersion, repoRoot, surface });
     problems.push(...tarballReport.problems);
 
     if (releaseManifest) {
       if (tarballReport.tarball.bytes !== releaseManifest.tarball.size) {
         problems.push(
-          `${CONSOLE_RELEASE_MANIFEST_ASSET} tarball.size (${releaseManifest.tarball.size}) != actual (${tarballReport.tarball.bytes})`,
+          `${assets.manifest} tarball.size (${releaseManifest.tarball.size}) != actual (${tarballReport.tarball.bytes})`,
         );
       }
       if (tarballReport.tarball.sha256 !== releaseManifest.tarball.sha256) {
         problems.push(
-          `${CONSOLE_RELEASE_MANIFEST_ASSET} tarball.sha256 (${releaseManifest.tarball.sha256}) != actual (${tarballReport.tarball.sha256})`,
+          `${assets.manifest} tarball.sha256 (${releaseManifest.tarball.sha256}) != actual (${tarballReport.tarball.sha256})`,
         );
       }
       if (tarballReport.manifest.enginesNode && releaseManifest.engines?.node !== tarballReport.manifest.enginesNode) {
         problems.push(
-          `${CONSOLE_RELEASE_MANIFEST_ASSET} engines.node (${releaseManifest.engines?.node}) != packed package.json (${tarballReport.manifest.enginesNode})`,
+          `${assets.manifest} engines.node (${releaseManifest.engines?.node}) != packed package.json (${tarballReport.manifest.enginesNode})`,
         );
       }
     }
   }
 
   if (!existsSync(aliasPath)) {
-    problems.push(`release dir missing alias tarball "${CONSOLE_RELEASE_TARBALL_ALIAS}"`);
+    problems.push(`release dir missing alias tarball "${assets.tarballAlias}"`);
   } else if (tarballReport) {
     const aliasBuffer = readFileSync(aliasPath);
     const aliasSha = sha256Buffer(aliasBuffer);
     if (aliasBuffer.length !== tarballReport.tarball.bytes || aliasSha !== tarballReport.tarball.sha256) {
-      problems.push(`${CONSOLE_RELEASE_TARBALL_ALIAS} is not byte-identical to ${canonicalTarballName}`);
+      problems.push(`${assets.tarballAlias} is not byte-identical to ${canonicalTarballName}`);
     }
   }
 
   if (!existsSync(checksumsPath)) {
-    problems.push(`release dir missing "${CONSOLE_RELEASE_CHECKSUMS_ASSET}"`);
+    problems.push(`release dir missing "${assets.checksums}"`);
   } else if (canonicalTarballName) {
     const rawSums = readFileSync(checksumsPath, "utf8");
     const lines = rawSums.trimEnd().split("\n");
-    const expectedOrder = [canonicalTarballName, CONSOLE_RELEASE_TARBALL_ALIAS, CONSOLE_RELEASE_MANIFEST_ASSET];
+    const expectedOrder = [canonicalTarballName, assets.tarballAlias, assets.manifest];
     if (lines.length !== expectedOrder.length) {
-      problems.push(`${CONSOLE_RELEASE_CHECKSUMS_ASSET} expected ${expectedOrder.length} lines, received ${lines.length}`);
+      problems.push(`${assets.checksums} expected ${expectedOrder.length} lines, received ${lines.length}`);
     } else {
       for (let i = 0; i < expectedOrder.length; i += 1) {
         const expectedName = expectedOrder[i];
         const match = /^([0-9a-f]{64})  (.+)$/.exec(lines[i]);
         if (!match) {
-          problems.push(`${CONSOLE_RELEASE_CHECKSUMS_ASSET} line ${i + 1} has invalid format: ${JSON.stringify(lines[i])}`);
+          problems.push(`${assets.checksums} line ${i + 1} has invalid format: ${JSON.stringify(lines[i])}`);
           continue;
         }
         const [, recordedSha, recordedName] = match;
         if (recordedName !== expectedName) {
-          problems.push(`${CONSOLE_RELEASE_CHECKSUMS_ASSET} line ${i + 1} names "${recordedName}", expected "${expectedName}"`);
+          problems.push(`${assets.checksums} line ${i + 1} names "${recordedName}", expected "${expectedName}"`);
           continue;
         }
         const target = path.join(resolvedDir, expectedName);
         if (existsSync(target)) {
           const actualSha = sha256Buffer(readFileSync(target));
           if (recordedSha !== actualSha) {
-            problems.push(`${CONSOLE_RELEASE_CHECKSUMS_ASSET} mismatch for "${expectedName}": recorded ${recordedSha}, actual ${actualSha}`);
+            problems.push(`${assets.checksums} mismatch for "${expectedName}": recorded ${recordedSha}, actual ${actualSha}`);
           }
         }
       }
@@ -924,7 +953,7 @@ export async function checkReleaseDirSurface(releaseDir, { expectedVersion, repo
 
   return {
     ok: problems.length === 0,
-    baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
+    baselineTag: surface.baselineTag,
     releaseDir: resolvedDir,
     version: resolvedVersion ?? null,
     releaseAssets: {
@@ -1054,7 +1083,7 @@ export async function checkWorkspacePackageSurface(rootDir = REPO_ROOT) {
  * 격리된 임시 데이터 폴더와 동적 포트(0)로 게시 타볼을 전역 설치·기동·검증하고,
  * 성공/실패/시그널 어느 경로에서든 자식 프로세스와 임시 폴더를 반드시 정리한다.
  */
-export async function runTarballSmokeServe(tarballPath, expectedVersion) {
+export async function runTarballSmokeServe(tarballPath, expectedVersion, surface = FROZEN_V1_324_0_SURFACE) {
   const resolvedTarball = path.resolve(tarballPath);
   const sandbox = mkdtempSync(path.join(os.tmpdir(), "fleet-console-smoke-"));
   const prefix = path.join(sandbox, "prefix");
@@ -1091,25 +1120,25 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
     const fleetBin = process.platform === "win32" ? path.join(prefix, "fleet.cmd") : path.join(prefix, "bin", "fleet");
     const consoleBin = process.platform === "win32" ? path.join(prefix, "fleet-console.cmd") : path.join(prefix, "bin", "fleet-console");
     const installedPkgRoot = process.platform === "win32"
-      ? path.join(prefix, "node_modules", "@dotobokuri", "fleet-console")
-      : path.join(prefix, "lib", "node_modules", "@dotobokuri", "fleet-console");
+      ? path.join(prefix, "node_modules", ...surface.manifest.name.split("/"))
+      : path.join(prefix, "lib", "node_modules", ...surface.manifest.name.split("/"));
 
     const reportedVersion = execFileSync(fleetBin, ["--version"], {
       encoding: "utf8",
       env,
       shell: process.platform === "win32",
     }).split("\n")[0].trim();
-    const expectedBanner = `${CONSOLE_PACKAGE_NAME} ${expectedVersion} (${isExperimentConsoleVersion(expectedVersion) ? "experiment" : "stable"})`;
+    const expectedBanner = `${surface.manifest.name} ${expectedVersion} (${isExperimentConsoleVersion(expectedVersion) ? "experiment" : "stable"})`;
     if (reportedVersion !== expectedBanner) {
       throw new Error(`smoke fleet --version reported "${reportedVersion}", expected "${expectedBanner}"`);
     }
 
     execFileSync(fleetBin, ["--help"], { stdio: "ignore", env, shell: process.platform === "win32" });
-    execFileSync(consoleBin, ["--help"], { stdio: "ignore", env, shell: process.platform === "win32" });
+    if (surface.manifest.bin["fleet-console"]) execFileSync(consoleBin, ["--help"], { stdio: "ignore", env, shell: process.platform === "win32" });
 
     // 설치된 패키지의 3개 export를 실제 런타임에서 import해 외부 의존 해석까지 증명한다.
     const importedExports = {};
-    for (const [key, contract] of Object.entries(FROZEN_V1_324_0_SURFACE.exports)) {
+    for (const [key, contract] of Object.entries(surface.exports)) {
       const target = path.join(installedPkgRoot, contract.jsPath);
       const loaded = await import(`${pathToFileURL(target).href}?smoke=${Date.now()}`);
       const actual = Object.keys(loaded).sort();
@@ -1140,7 +1169,7 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
     const { lock, health } = await waitForSmokeServerReady(
       serveChild,
       lockFile,
-      FROZEN_V1_324_0_SURFACE.smoke.startupTimeoutMs,
+      surface.smoke.startupTimeoutMs,
       stderrChunks,
     );
 
@@ -1153,11 +1182,11 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
     if (health.ok !== true || health.pid !== lock.pid) {
       throw new Error(`unexpected /api/v1/health payload: ${JSON.stringify(health)}`);
     }
-    if (health.lifecycleWire !== FROZEN_V1_324_0_SURFACE.smoke.expectedLifecycleWire) {
-      throw new Error(`/api/v1/health lifecycleWire=${health.lifecycleWire}, expected ${FROZEN_V1_324_0_SURFACE.smoke.expectedLifecycleWire}`);
+    if (health.lifecycleWire !== surface.smoke.expectedLifecycleWire) {
+      throw new Error(`/api/v1/health lifecycleWire=${health.lifecycleWire}, expected ${surface.smoke.expectedLifecycleWire}`);
     }
-    if (health.stopRequest !== FROZEN_V1_324_0_SURFACE.smoke.expectedStopRequest) {
-      throw new Error(`/api/v1/health stopRequest=${health.stopRequest}, expected ${FROZEN_V1_324_0_SURFACE.smoke.expectedStopRequest}`);
+    if (health.stopRequest !== surface.smoke.expectedStopRequest) {
+      throw new Error(`/api/v1/health stopRequest=${health.stopRequest}, expected ${surface.smoke.expectedStopRequest}`);
     }
 
     const contractRes = await fetch(new URL("api/v1/contract", lock.endpoint));
@@ -1165,7 +1194,7 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
       throw new Error(`GET /api/v1/contract returned ${contractRes.status}`);
     }
     const contractBody = await contractRes.json();
-    if (contractBody?.contract?.major !== FROZEN_V1_324_0_SURFACE.smoke.expectedContractMajor) {
+    if (contractBody?.contract?.major !== surface.smoke.expectedContractMajor) {
       throw new Error(`unexpected /api/v1/contract body: ${JSON.stringify(contractBody)}`);
     }
 
@@ -1187,7 +1216,9 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
     const consoleRes = await fetch(new URL("console/", lock.endpoint));
     const consoleContentType = consoleRes.headers.get("content-type") ?? "";
     const consoleHtml = await consoleRes.text();
-    if (consoleRes.status !== 200 || !consoleContentType.includes("text/html") || !/<html\b/i.test(consoleHtml)) {
+    if (surface.archive.clientIndexPath === null) {
+      if (consoleRes.status !== 404) throw new Error(`GET /console/ returned ${consoleRes.status}, expected 404 from a package without a screen`);
+    } else if (consoleRes.status !== 200 || !consoleContentType.includes("text/html") || !/<html\b/i.test(consoleHtml)) {
       throw new Error(`GET /console/ failed: status=${consoleRes.status}, content-type=${consoleContentType}`);
     }
 
@@ -1205,10 +1236,10 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
 
     const exit = await Promise.race([
       exitedPromise,
-      delay(FROZEN_V1_324_0_SURFACE.smoke.stopTimeoutMs).then(() => null),
+      delay(surface.smoke.stopTimeoutMs).then(() => null),
     ]);
     if (exit === null) {
-      throw new Error(`serve did not exit within ${FROZEN_V1_324_0_SURFACE.smoke.stopTimeoutMs}ms after lifecycle/stop`);
+      throw new Error(`serve did not exit within ${surface.smoke.stopTimeoutMs}ms after lifecycle/stop`);
     }
     if (exit.code !== 0 || exit.signal !== null) {
       throw new Error(`serve exited abnormally after lifecycle/stop: code=${exit.code}, signal=${exit.signal}`);
@@ -1526,6 +1557,7 @@ function parseCliArgs(argv) {
     smokeServe: false,
     repoSync: true,
     jsonOut: undefined,
+    surface: FROZEN_V1_324_0_SURFACE,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -1538,9 +1570,10 @@ function parseCliArgs(argv) {
     else if (flag === "--smoke-serve") options.smokeServe = true;
     else if (flag === "--no-repo-sync") options.repoSync = false;
     else if (flag === "--json") options.jsonOut = value();
+    else if (flag === "--core") options.surface = FLEET_CORE_SURFACE;
     else {
       throw new Error(
-        `Unknown argument: ${arg}\nUsage: check-dist-package-surface.mjs (--workspace | --release-dir <dir> | --tarball <tgz>) [--version <ver>] [--smoke-serve] [--no-repo-sync] [--json <file|->]`,
+        `Unknown argument: ${arg}\nUsage: check-dist-package-surface.mjs (--workspace | --release-dir <dir> | --tarball <tgz>) [--version <ver>] [--smoke-serve] [--core] [--no-repo-sync] [--json <file|->]`,
       );
     }
   }
@@ -1560,9 +1593,9 @@ async function runCli() {
   if (options.workspace) {
     report = await checkWorkspacePackageSurface(REPO_ROOT);
   } else if (options.releaseDir) {
-    report = await checkReleaseDirSurface(options.releaseDir, { expectedVersion: options.version, repoRoot });
+    report = await checkReleaseDirSurface(options.releaseDir, { expectedVersion: options.version, repoRoot, surface: options.surface });
   } else {
-    report = await checkTarballSurface(options.tarball, { expectedVersion: options.version, repoRoot });
+    report = await checkTarballSurface(options.tarball, { expectedVersion: options.version, repoRoot, surface: options.surface });
   }
 
   if (options.smokeServe && report.ok) {
@@ -1575,7 +1608,7 @@ async function runCli() {
       report.problems.push("--smoke-serve requires --tarball or --release-dir with a valid version");
     } else {
       try {
-        report.smoke = await runTarballSmokeServe(tarballToSmoke, versionToSmoke);
+        report.smoke = await runTarballSmokeServe(tarballToSmoke, versionToSmoke, options.surface);
       } catch (error) {
         report.ok = false;
         report.problems.push(`smoke serve failed: ${error instanceof Error ? error.message : String(error)}`);

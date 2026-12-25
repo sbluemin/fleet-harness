@@ -37,6 +37,18 @@ export function createPublishedFleetConsoleManifest(originalPkg) {
   return pkg;
 }
 
+/** The same server for a computer without a browser screen: no client bundle, no start at the end of an install, one command. */
+export function createPublishedFleetCoreManifest(consolePkg) {
+  const pkg = createPublishedFleetConsoleManifest(consolePkg);
+  pkg.name = "@dotobokuri/fleet-core";
+  pkg.description = "Fleet Console server without the browser screen, for a computer other Fleet apps connect to.";
+  pkg.repository = { ...pkg.repository, directory: "runtime/fleet-core" };
+  pkg.bin = { fleet: pkg.bin.fleet };
+  pkg.files = ["dist", "README.md"];
+  delete pkg.scripts;
+  return pkg;
+}
+
 function prepack() {
   if (existsSync(BACKUP_PATH)) {
     postpack();

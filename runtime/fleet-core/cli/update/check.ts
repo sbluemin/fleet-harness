@@ -42,7 +42,7 @@ export async function checkUpdateStatus(release: FleetCliRelease | undefined, op
       return isVersionGreater(cached, release.version) ? { status: "update", latest: cached } : { status: "current", latest: cached };
     }
   }
-  const lookup = await fetchFleetCliRelease(env);
+  const lookup = await fetchFleetCliRelease(env, release.packageName);
   if (!lookup.ok) {
     return { status: "unavailable", reason: lookup.reason };
   }

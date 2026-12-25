@@ -1,3 +1,4 @@
+import { isFleetPackageName } from "@fleet-console/protocol/release";
 import crypto from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
@@ -78,7 +79,6 @@ export interface RemoteStreamTransport {
   close(): void;
 }
 
-const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 const TICKET_BODY_MAX_BYTES = 4 * 1024;
 
 function resolveConsolePackageRequire(currentFile: string, fallback: ReturnType<typeof createRequire>) {
@@ -105,7 +105,7 @@ function isFleetConsolePackage(packageJson: string): boolean {
   if (!existsSync(packageJson)) return false;
   try {
     const manifest = JSON.parse(readFileSync(packageJson, "utf8")) as { readonly name?: unknown };
-    return manifest.name === FLEET_CONSOLE_PACKAGE_NAME;
+    return isFleetPackageName(manifest.name);
   } catch {
     return false;
   }

@@ -1,10 +1,10 @@
+import { isFleetPackageName } from "@fleet-console/protocol/release";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
 type NodeRequire = ReturnType<typeof createRequire>;
 
-const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 
 // 외부 의존성(ws 등)은 배포된 Console 패키지를 기준으로 해석한다.
 export function resolveConsolePackageRequire(currentFile: string, fallback: NodeRequire): NodeRequire {
@@ -37,7 +37,7 @@ function isFleetConsolePackage(packageJson: string): boolean {
   if (!existsSync(packageJson)) return false;
   try {
     const manifest = JSON.parse(readFileSync(packageJson, "utf8")) as { readonly name?: unknown };
-    return manifest.name === FLEET_CONSOLE_PACKAGE_NAME;
+    return isFleetPackageName(manifest.name);
   } catch {
     return false;
   }

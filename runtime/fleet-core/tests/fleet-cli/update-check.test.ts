@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fetchConsoleRelease } from "@fleet-console/updates";
+
 import { readCachedLatestVersion, writeCachedLatestVersion } from "../../cli/update/cache.js";
 import { checkForUpdate, checkUpdateStatus } from "../../cli/update/check.js";
 import { fetchFleetCliRelease } from "../../cli/update/registry.js";
@@ -66,4 +68,18 @@ describe("update check status", () => {
     expect(mockedReadCachedLatestVersion).not.toHaveBeenCalled();
     expect(mockedWriteCachedLatestVersion).not.toHaveBeenCalled();
   });
+});
+
+it("updates an installed fleet-core only from the core assets of a release", async () => {
+  const core = { ...RELEASE_1_3_0, package: "@dotobokuri/fleet-core", tarball: { ...RELEASE_1_3_0.tarball, name: "fleet-core-1.3.0.tgz" } };
+  const asked: string[] = [];
+  const lookup = (packageName: string, manifest: unknown) => fetchConsoleRelease({ env: {}, packageName, fetch: async (url) => {
+    asked.push(url);
+    return new Response(JSON.stringify(manifest));
+  } });
+
+  await expect(lookup("@dotobokuri/fleet-core", core)).resolves.toEqual({ ok: true, manifest: core });
+  expect(asked[0]).toMatch(/\/fleet-core-release\.json$/u);
+  await expect(lookup("@dotobokuri/fleet-core", RELEASE_1_3_0)).resolves.toEqual({ ok: false, reason: "invalid_manifest" });
+  await expect(lookup("@dotobokuri/fleet-console", core)).resolves.toEqual({ ok: false, reason: "invalid_manifest" });
 });

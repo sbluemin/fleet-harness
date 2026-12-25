@@ -2,7 +2,7 @@
 
 ## 1. Architectural Split
 
-`@dotobokuri/fleet-console` (`runtime/fleet-console/`) is the sole published package for the `fleet` CLI launcher and web product; it holds no source files and packs `runtime/fleet-core/` and `runtime/fleet-web/`. Private workspace identities are implementation boundaries, not separately published products.
+`@dotobokuri/fleet-console` (`runtime/fleet-console/`) is the published package for the `fleet` CLI launcher and web product; it holds no source files and packs `runtime/fleet-core/` and `runtime/fleet-web/`. `@dotobokuri/fleet-core` publishes the same core without the web build. Private workspace identities are implementation boundaries, not separately published products.
 
 - `runtime/fleet-core/cli/` owns `fleet` argv and process lifecycle for Console management and read-only model listing. It does not launch Claude Code.
 - `runtime/fleet-core/core/host/` owns bootstrap, transport, feature composition, and native-shell composition.
