@@ -58,9 +58,7 @@ pub struct ManagedSettlement {
 #[derive(Clone)]
 pub struct SyncReport {
     pub connections: Vec<ManagedConnection>,
-    #[allow(dead_code)]
     pub kept: Vec<String>,
-    #[allow(dead_code)]
     pub wsl_lookup_failed: bool,
 }
 
@@ -317,7 +315,15 @@ impl ManagedManager {
             return;
         }
         let generation = self.sync_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let home_entries = self.supervisor.managed_browser_lookup().await;
+        let (home_entries, wsl_lookup) = tokio::join!(
+            self.supervisor.managed_browser_lookup(),
+            async {
+                match self.wsl.as_ref() {
+                    Some(wsl) => Some(wsl.managed_browser_lookup().await),
+                    None => None,
+                }
+            }
+        );
 
         let mut results = vec![ManagedLookupResult {
             owns: |k| k == HOME_CONNECTION_KEY,
@@ -325,8 +331,8 @@ impl ManagedManager {
         }];
 
         let mut wsl_lookup_failed = false;
-        if let Some(ref wsl) = self.wsl {
-            match wsl.managed_browser_lookup().await {
+        if let Some(wsl_res) = wsl_lookup {
+            match wsl_res {
                 Ok(entries) => {
                     results.push(ManagedLookupResult {
                         owns: is_wsl_connection_key,

@@ -85,6 +85,9 @@ pub struct Base {
     update_sync: Arc<ManagedUpdateSync>,
     tray: Arc<TrayController>,
     deps: OnceLock<Deps>,
+    startup_id: Mutex<Option<String>>,
+    choosing_startup: AtomicBool,
+    skip_next_release_check: Arc<AtomicBool>,
     quit_started: AtomicBool,
     quit_finished: AtomicBool,
 }
@@ -198,7 +201,12 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         managed.clone(),
         wsl.clone().map(ManagedWslPort::new),
     );
-    let update_sync = ManagedUpdateSync::new(ctx.env.clone(), supervisor, ctx.log.clone());
+    let update_sync = ManagedUpdateSync::new(
+        ctx.env.clone(),
+        supervisor,
+        wsl.clone(),
+        ctx.log.clone(),
+    );
 
     if let Some(ref wsl_mgr) = wsl {
         let m = managed.clone();
@@ -215,8 +223,25 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
 
     let ops_for_sync = managed_ops.clone();
     let upd_for_sync = update_sync.clone();
+    let is_packaged = ctx.env.packaged;
     managed.set_on_sync(Arc::new(move |report| {
-        upd_for_sync.sync(&report.connections);
+        let proven: Vec<ManagedConnection> = report
+            .connections
+            .iter()
+            .filter(|c| !report.kept.contains(&c.key) && (c.key != HOME_CONNECTION_KEY || is_packaged))
+            .cloned()
+            .collect();
+        let retained_wsl: Vec<ManagedConnection> = if report.wsl_lookup_failed {
+            report
+                .connections
+                .iter()
+                .filter(|c| wsl::is_wsl_connection_key(&c.key))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        upd_for_sync.sync(&proven, &retained_wsl);
         let ops = ops_for_sync.clone();
         tauri::async_runtime::spawn(async move {
             let _ = ops.refresh_and_emit_home_details().await;
@@ -225,22 +250,63 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
 
     let managed_for_upd = managed.clone();
     let bridge_for_upd = ctx.bridge.clone();
+    let hub_for_upd = ctx.hub.clone();
     let ops_for_upd = managed_ops.clone();
     let ops_for_upd_state = managed_ops.clone();
     update_sync.set_callbacks(
-        Arc::new(move |next_origin| {
-            managed_for_upd.set_home_origin(Some(next_origin), Some("update"));
-            bridge_for_upd.emit(
-                "connections.wake",
-                json!({ "reason": "online", "id": HOME_CONNECTION_KEY }),
-                To::Label("main"),
-            );
-            let m = managed_for_upd.clone();
-            let o = ops_for_upd.clone();
-            tauri::async_runtime::spawn(async move {
-                m.sync_now().await;
-                let _ = o.refresh_and_emit_home_details().await;
-            });
+        Arc::new(move |key, next_origin| {
+            if key == HOME_CONNECTION_KEY {
+                managed_for_upd.set_home_origin(Some(next_origin), Some("update"));
+                hub_for_upd.announce(Fact::WakeConnection {
+                    reason: "online",
+                    id: HOME_CONNECTION_KEY.to_string(),
+                });
+                bridge_for_upd.emit(
+                    "connections.wake",
+                    json!({ "reason": "online", "id": HOME_CONNECTION_KEY }),
+                    To::Label("main"),
+                );
+                let m = managed_for_upd.clone();
+                let o = ops_for_upd.clone();
+                tauri::async_runtime::spawn(async move {
+                    m.sync_now().await;
+                    let _ = o.refresh_and_emit_home_details().await;
+                });
+            } else if let Some(wsl_key) = key.strip_prefix("wsl:") {
+                let wsl_key = wsl_key.to_string();
+                let m = managed_for_upd.clone();
+                let o = ops_for_upd.clone();
+                let hub = hub_for_upd.clone();
+                let bridge = bridge_for_upd.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(base) = ACTIVE_BASE.get() {
+                        if let Some(deps) = base.deps.get() {
+                            if let Some(conn) = deps
+                                .connections
+                                .list()
+                                .into_iter()
+                                .find(|c| c.managed_key.as_deref() == Some(wsl_key.as_str()))
+                            {
+                                deps.connections.cancel(&conn.id);
+                                o.sync_managed_wsl(None).await;
+                                m.sync_now().await;
+                                hub.announce(Fact::WakeConnection {
+                                    reason: "online",
+                                    id: conn.id.clone(),
+                                });
+                                bridge.emit(
+                                    "connections.wake",
+                                    json!({ "reason": "online", "id": conn.id }),
+                                    To::Label("main"),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    o.sync_managed_wsl(None).await;
+                    m.sync_now().await;
+                });
+            }
         }),
         Arc::new(move |updating, failed| {
             ops_for_upd_state.set_update_status(updating, failed);
@@ -264,6 +330,9 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         update_sync,
         tray,
         deps: OnceLock::new(),
+        startup_id: Mutex::new(None),
+        choosing_startup: AtomicBool::new(false),
+        skip_next_release_check: Arc::new(AtomicBool::new(false)),
         quit_started: AtomicBool::new(false),
         quit_finished: AtomicBool::new(false),
     });
@@ -311,7 +380,20 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
         base.window_ctrl.clone(),
         base.veil.clone(),
     );
-    managed_ops::register_managed_bridge_handlers(ctx, base.managed_ops.clone());
+    let base_choose = base.clone();
+    managed_ops::register_managed_bridge_handlers(
+        ctx,
+        base.managed_ops.clone(),
+        Arc::new(move || {
+            let b = base_choose.clone();
+            Box::pin(async move {
+                if !b.window_ctrl.console_ready() {
+                    return None;
+                }
+                select_startup_console(&b, false).await
+            })
+        }),
+    );
     managed_ops::install_wake_observer(ctx);
 
     // Install Dock icon, native application menu, tray icon, and menu event handler.
@@ -377,14 +459,16 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
         let env_res = base.ctx.env.clone();
         let veil_res = base.veil.clone();
         let log_res = base.ctx.log.clone();
+        let skip_release = base.skip_next_release_check.clone();
         base.managed.supervisor().set_runtime_resolver(Arc::new(move || {
             let env = env_res.clone();
             let veil = veil_res.clone();
             let log = log_res.clone();
+            let skip_check = skip_release.swap(false, Ordering::SeqCst);
             Box::pin(async move {
                 let rt = runtime::resolve_packaged_runtime(
                     &env,
-                    false,
+                    skip_check,
                     |state, detail, progress| {
                         let v = veil.clone();
                         async move {
@@ -399,6 +483,23 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
                 Ok(rt)
             })
         }));
+    }
+
+    // Windows startup Console chooser (matches Electron `main.ts:2745-2757`):
+    // When registered WSL distributions exist, choose/start the remembered or picked Console first,
+    // and skip the packaged home release check if opening directly into WSL.
+    if base.wsl.is_some() {
+        let chosen = select_startup_console(&base, true).await;
+        if base.window_ctrl.is_quitting() {
+            return;
+        }
+        *base.startup_id.lock() = chosen.clone();
+        if chosen
+            .as_deref()
+            .is_some_and(|id| id != HOME_CONNECTION_KEY)
+        {
+            base.skip_next_release_check.store(true, Ordering::SeqCst);
+        }
     }
 
     let mut console_url = String::new();
@@ -521,6 +622,115 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
     let _ = base.veil.wait_for_signal_ready(SIGNAL_READY_TIMEOUT_MS).await;
     base.veil.handoff_and_dismiss().await;
     refresh_native_menus_on_main(base);
+}
+
+async fn select_startup_console(base: &Arc<Base>, launching: bool) -> Option<String> {
+    let wsl = base.wsl.as_ref()?.clone();
+    if base.window_ctrl.is_quitting() || base.window_ctrl.main_window().is_none() {
+        return None;
+    }
+    if base.choosing_startup.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+
+    let targets_failed = Arc::new(AtomicBool::new(false));
+    let remembered = if launching {
+        base.state.load_startup_console()
+    } else {
+        None
+    };
+
+    let wsl_targets = wsl.clone();
+    let tf = targets_failed.clone();
+    let log_targets = base.ctx.log.clone();
+    let base_choose = base.clone();
+    let base_start = base.clone();
+    let wsl_start = wsl.clone();
+    let state_remember = base.state.clone();
+    let base_closing = base.clone();
+
+    let result = windows_startup::choose_windows_startup(
+        remembered,
+        move || {
+            let wsl = wsl_targets.clone();
+            let tf = tf.clone();
+            let log = log_targets.clone();
+            async move {
+                match wsl.startup_targets().await {
+                    Ok(list) => list.into_iter().map(Into::into).collect(),
+                    Err(err) => {
+                        log.info(format!("Could not load Windows startup choices: {err}"));
+                        tf.store(true, Ordering::SeqCst);
+                        Vec::new()
+                    }
+                }
+            }
+        },
+        move |choices| {
+            let b = base_choose.clone();
+            async move {
+                if launching {
+                    b.veil
+                        .choose_startup_console(
+                            &choices.distros,
+                            choices.reason.map(|r| r.as_str()),
+                        )
+                        .await
+                } else {
+                    let locale = b.state.locale();
+                    let spec = dialogs::describe_startup_console_dialog(
+                        &choices.distros,
+                        choices.reason.map(|r| r.as_str()),
+                        &locale,
+                    );
+                    let cancel_id = spec.cancel_id;
+                    let response = dialogs::show_alert(spec, b.window_ctrl.main_window()).await;
+                    if response == cancel_id {
+                        None
+                    } else {
+                        Some(response as i32 - 1)
+                    }
+                }
+            }
+        },
+        move |target| {
+            let b = base_start.clone();
+            let wsl = wsl_start.clone();
+            async move {
+                if launching {
+                    b.veil
+                        .push_entry_state(EntryState::Wsl, Some(&target.distro), None)
+                        .await;
+                }
+                let origin = wsl.start(&target.key).await?;
+                b.managed_ops.sync_managed_wsl(None).await;
+                b.managed.sync_now().await;
+                let conn = b
+                    .deps
+                    .get()
+                    .and_then(|deps| {
+                        deps.connections
+                            .list()
+                            .into_iter()
+                            .find(|c| c.managed_key.as_deref() == Some(target.key.as_str()))
+                    })
+                    .filter(|c| c.origin.as_deref() == Some(origin.as_str()))
+                    .ok_or_else(|| "wsl_startup_unavailable".to_string())?;
+                Ok(conn.id)
+            }
+        },
+        move |key| {
+            state_remember.save_startup_console(key);
+        },
+        move || base_closing.window_ctrl.is_quitting() || base_closing.window_ctrl.main_window().is_none(),
+    )
+    .await;
+
+    base.choosing_startup.store(false, Ordering::SeqCst);
+    if targets_failed.load(Ordering::SeqCst) {
+        return launching.then(|| HOME_CONNECTION_KEY.to_string());
+    }
+    result
 }
 
 async fn start_home_with_lock_recover(
@@ -951,6 +1161,14 @@ impl ManagedConsoles for Base {
         Box::pin(async move {
             managed.sync_now().await;
         })
+    }
+
+    fn startup_id(&self) -> Option<String> {
+        if self.window_ctrl.console_ready() {
+            None
+        } else {
+            self.startup_id.lock().clone()
+        }
     }
 }
 

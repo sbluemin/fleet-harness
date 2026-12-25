@@ -20,6 +20,7 @@ use crate::core::{
     hub::Fact,
     ports,
     types::{ConnectionInfo, ManagedTarget},
+    BoxFuture,
 };
 use super::{
     environment::read_installed_version,
@@ -994,8 +995,14 @@ impl ManagedOps {
     }
 }
 
+pub type StartupChooser = Arc<dyn Fn() -> BoxFuture<Option<String>> + Send + Sync>;
+
 /// Registers all remaining `shell.managed*` and `shell.chooseStartupConsole` bridge actions.
-pub fn register_managed_bridge_handlers(ctx: &Ctx, ops: Arc<ManagedOps>) {
+pub fn register_managed_bridge_handlers(
+    ctx: &Ctx,
+    ops: Arc<ManagedOps>,
+    choose_startup: StartupChooser,
+) {
     // shell.managedRun
     {
         let ops = ops.clone();
@@ -1084,10 +1091,15 @@ pub fn register_managed_bridge_handlers(ctx: &Ctx, ops: Arc<ManagedOps>) {
     }
 
     // Windows / WSL managed Console actions (non-Windows returns the exact macOS answers from Electron):
-    ctx.bridge.on("shell.chooseStartupConsole", |args, _| async move {
-        super::bridge::validate_empty_object(&args)?;
-        Ok(json!({ "target": null }))
-    });
+    ctx.bridge
+        .on("shell.chooseStartupConsole", move |args, _| {
+            let choose = choose_startup.clone();
+            async move {
+                super::bridge::validate_empty_object(&args)?;
+                let target = choose().await;
+                Ok(json!({ "target": target }))
+            }
+        });
     {
         let ops = ops.clone();
         ctx.bridge.on("shell.managedWslList", move |args, _| {
