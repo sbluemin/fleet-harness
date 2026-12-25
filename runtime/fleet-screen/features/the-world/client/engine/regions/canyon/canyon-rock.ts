@@ -133,7 +133,8 @@ function addTiers(mesh: RockMesh, ground: GroundHeight, step: number, rows: numb
 
 function trailWallLine(): Point[] {
   const line: Point[] = [];
-  for (let s = TRAIL_START_S; s > -60; s -= 1) line.push(gorgePoint(s, true, trailInner(s) - MID));
+  // 골짜기 벽의 시작과 겹쳐 두 바위 사이가 벌어지지 않게 한다.
+  for (let s = TRAIL_START_S + 2; s > -60; s -= 1) line.push(gorgePoint(s, true, trailInner(s) - MID));
   return line;
 }
 
@@ -462,7 +463,8 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): MeshStandard
         rock *= mix(vec3(1.0), ${glsl(0x6d8ab8)}, uNight * up * 0.86);
         if (uSnow > 0.005) {
           float drift = sin(p.x * 0.5 + cos(p.z * 0.43) * 1.5) * 0.5 + 0.5;
-          float cover = smoothstep(0.38, 0.78, vRockUp + (drift - 0.5) * 0.22) * uSnow * 0.92;
+          // 눈은 턱과 윗면에만 앉는다. 벽의 굴곡까지 희게 하면 허공에 뜬 조각처럼 보인다.
+          float cover = smoothstep(0.64, 0.86, vRockUp + (drift - 0.5) * 0.14 + (fine - 0.5) * 0.1) * uSnow * 0.92;
           rock = mix(rock, mix(vec3(0.94, 0.97, 1.0), vec3(0.71, 0.82, 0.97), uNight), cover);
         }
         diffuseColor.rgb *= rock;
