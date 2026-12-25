@@ -468,8 +468,8 @@ async function boot(): Promise<void> {
     authenticate(reason: string): Promise<void>;
     isPointerPressed?(): boolean;
   }
-  /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 준다. */
-  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean };
+  /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean };
   let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
@@ -2186,6 +2186,7 @@ async function boot(): Promise<void> {
       isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      passFocusBelow: (chat) => windowsOverlayInput?.passFocusBelow?.((chat as unknown as BrowserWindow).getNativeWindowHandle()) === true,
       ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),

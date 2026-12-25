@@ -208,6 +208,8 @@ export interface CompanionControllerDeps {
   readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
   readonly restoreFrontmostApp?: (pid: number) => void;
+  /** Windows: 이 창을 앞에 둔 채 초점만 바로 아래 앱에 넘긴다. 넘겼으면 참이다. */
+  readonly passFocusBelow?: (chat: CompanionChatWindowLike) => boolean;
   /** macOS: 앱을 활성으로 만든다. 쓰던 앱은 위에서 기록해 두었다가 닫을 때 되살린다. */
   readonly activateApp?: () => void;
   /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
@@ -1391,9 +1393,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const folds = emit && wasOpen && next.words !== null && overlayVisible;
       const releases = !deps.showChatInactive && restoreFocus && wasOpen;
       // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리는 것으로
-      // 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 말이 그려진 뒤로 미룬다.
-      foldReleases = folds && releases && platform === "win32";
-      if (releases && !foldReleases && !(folds && platform === "darwin" && previousFrontAppPid !== null)) releaseChatFocus();
+      // 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 쓰지 않는다. 바로 넘기지 못했으면 말이 그려진 뒤로 미룬다.
+      foldReleases = folds && releases && platform === "win32" && deps.passFocusBelow?.(chatWindow) !== true;
+      if (releases && !(folds && (platform === "win32" || previousFrontAppPid !== null))) releaseChatFocus();
       if (folds) {
         // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();

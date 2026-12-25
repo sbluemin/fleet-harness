@@ -579,14 +579,17 @@
 @keyframes companion-quick-in {
   from { opacity: 0; transform: translateY(8px) scale(.97); }
 }
-/* 제독 곁의 말을 눌러 폈으면 그 말이 있던 자리에서 끊기지 않고 이어진다. */
-.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) { animation-name: companion-quick-unfold; }
+/* 제독 곁의 말을 눌러 폈으면 카드의 면은 그 말을 바로 덮고, 담긴 것만 떠오른다. 면까지 움직이면 뒤에 남은 말의 끝이 비어져 나온다. */
+.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) { animation: none; }
+.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: companion-quick-unfold 200ms ease-out; }
 @keyframes companion-quick-unfold {
-  from { transform: translateY(8px) scale(.97); }
+  from { opacity: .35; }
 }
-:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed] { animation: none; }
+:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed],
+:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .companion-chat-card[data-form="quick"][data-placed] { animation: none; }
+  .companion-chat-card[data-form="quick"][data-placed],
+  .companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: none; }
 }
 
 /* 질문 줄도 입력창과 한 면이다. */
