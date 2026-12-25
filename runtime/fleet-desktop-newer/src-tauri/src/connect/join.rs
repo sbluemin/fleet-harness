@@ -267,7 +267,6 @@ impl ConnectionJoinExecutor {
         })
     }
 
-    #[allow(dead_code)]
     pub fn set_hooks(&self, on_joined: OnJoinedHook, on_before_forget: OnBeforeForgetHook) {
         *self.on_joined.lock() = Some(on_joined);
         *self.on_before_forget.lock() = Some(on_before_forget);
