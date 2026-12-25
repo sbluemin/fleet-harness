@@ -33,7 +33,7 @@ export interface Rect {
 export const QUAY: Rect = { x0: -36, x1: -3, z0: -54, z1: -8 };
 /** 부두 상판. 첫 칸이 본 부두, 마지막 칸이 끝 광장, 나머지가 배를 대는 곁다리다. */
 export const PIER_DECKS: readonly Rect[] = [
-  { x0: -3.6, x1: 58, z0: -32.2, z1: -27.8 },
+  { x0: -3.6, x1: 56, z0: -32.2, z1: -27.8 },
   { x0: 20, x1: 23.4, z0: -27.8, z1: -11 },
   { x0: 38, x1: 41.4, z0: -48, z1: -32.2 },
   { x0: 56, x1: 70, z0: -38, z1: -22 },
@@ -374,7 +374,7 @@ function buildTrees(): TreeSpec[] {
     if (-shoreDistance(x, z) < 17) continue;
     if (Math.abs(z - brookProfile(PLACE.x + x).centerZ) < 5) continue;
     // 무리를 짓게 하고, 입구에서 바다 쪽으로 트인 시야는 남긴다.
-    if (Math.sin(x * 0.075 + 1.3) + Math.sin(z * 0.062 + x * 0.02) < 0.15 || (Math.abs(z + 29) < 13 && x > -100)) continue;
+    if (Math.sin(x * 0.075 + 1.3) + Math.sin(z * 0.062 + x * 0.02) < 0.15 || Math.abs(z + 29) < 14) continue;
     if (capsule(x, z, -124, -30, LIGHTHOUSE.x, LIGHTHOUSE.z, 9) < 0) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
     const pick = hash(i, 87);

@@ -166,10 +166,10 @@ void main() {
       float toward = dot(q, view);
       float side = abs(q.x * view.y - q.y * view.x) + chop * 0.7;
       float streak = exp(-side * side * 0.75) * smoothstep(-1.5, 1.0, toward) * exp(-max(toward, 0.0) / uLights[i].z);
-      float pool = exp(-dot(q, q) * 0.045) * 0.5;
-      warm += vec3(1.0, 0.68, 0.30) * uLights[i].w * (streak * (0.35 + 0.9 * sparkle) + pool);
+      float pool = exp(-dot(q, q) * 0.045) * 0.18;
+      warm += vec3(1.0, 0.55, 0.14) * uLights[i].w * (streak * (0.35 + 0.9 * sparkle) + pool);
     }
-    col += min(warm, vec3(0.80, 0.56, 0.27)) * lampGate * 0.72 * (1.0 - foam * 0.5);
+    col += min(warm, vec3(0.80, 0.44, 0.12)) * lampGate * 0.72 * (1.0 - foam * 0.5);
   }
 
   if (uRain > 0.01 && fine > 0.01) {

@@ -129,7 +129,7 @@ export function createLighthouseBeam(): LighthouseBeam {
         float soft = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.5);
         float a = uAlpha * along * soft;
         if (a < 0.002) discard;
-        fragColor = vec4(vec3(1.0, 0.74, 0.27) * (0.95 + 0.35 * vUv.y), a);
+        fragColor = vec4(vec3(1.0, 0.60, 0.13) * (0.95 + 0.35 * vUv.y), a);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     `,
