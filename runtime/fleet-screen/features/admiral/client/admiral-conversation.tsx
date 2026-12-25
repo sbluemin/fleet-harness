@@ -946,6 +946,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   }), [ct, nav]);
 
   const slashCommands = useMemo<AdmiralComposerSlashCommands>(() => ({
+    chatWidth: true,
     panelOpen: nav?.activityPanel ? nav.activityPanel.open : railVisible,
     onSetPanelOpen: (open) => {
       if (nav?.activityPanel) {

@@ -40,7 +40,7 @@ type AdmiralComposerMode = "ask" | "full" | "plan";
 const MODES: readonly AdmiralComposerMode[] = ["ask", "full", "plan"];
 
 /** 부르는 쪽이 더하는 `/` 명령. 넘기지 않은 명령은 목록에 없다. */
-export type AdmiralComposerSlashCommands = Pick<SlashCommandOverrides, "panelOpen" | "onSetPanelOpen" | "panelCopy" | "onSelectClear">;
+export type AdmiralComposerSlashCommands = Pick<SlashCommandOverrides, "chatWidth" | "panelOpen" | "onSetPanelOpen" | "panelCopy" | "onSelectClear">;
 
 interface AdmiralComposerControl {
   readonly inputRef: RefObject<CommodoreReferenceInputHandle | null>;

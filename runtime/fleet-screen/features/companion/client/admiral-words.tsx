@@ -47,13 +47,15 @@ export function computeFinishedLift(
 }
 
 /** 제독 곁에 뜨는 말. 보낸 말, 온 답, 보지 못한 채 지나간 답의 표시를 한 자리에서 이어 보인다. */
-export function AdmiralWords({ words, said, reply, anchor, workArea, t, onPress, onSeen, onPassed, onBounds }: {
+export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, onPress, onSeen, onPassed, onBounds }: {
   readonly words: AdmiralTalkWords;
   readonly said: string;
   readonly reply: string;
   readonly anchor: CompanionPlacementAnchor;
   readonly workArea: CompanionWorkArea;
   readonly t: Translate<CompanionMessageKey>;
+  /** 퀵 입력이 접히며 나왔으면 그 자리. */
+  readonly from: CompanionBounds | null;
   readonly onPress: () => void;
   readonly onSeen: () => void;
   readonly onPassed: () => void;
@@ -89,6 +91,14 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, onPress,
 
   const bounds = computeAdmiralQuickBounds({ ...workArea, x: 0, y: 0 }, anchor, phase === "passed" ? { width: DOT_PX, height: DOT_PX } : size);
   const { x, y, width, height } = bounds;
+  const [arriving, setArriving] = useState(from);
+  useEffect(() => {
+    if (!arriving) return undefined;
+    // 접힌 자리를 한 번 그린 뒤에야 줄어드는 움직임이 이어진다.
+    const frame = requestAnimationFrame(() => setArriving(null));
+    return () => cancelAnimationFrame(frame);
+  }, [arriving]);
+  const drawn = arriving ?? bounds;
   useLayoutEffect(() => { onBounds({ x, y, width, height }); }, [height, onBounds, width, x, y]);
   useLayoutEffect(() => () => onBounds(null), [onBounds]);
 
@@ -104,7 +114,8 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, onPress,
       data-testid="companion-admiral-words"
       aria-label={label}
       aria-live="polite"
-      style={{ left: x, top: y, width, height }}
+      data-arrived={from ? "from-quick" : undefined}
+      style={{ left: drawn.x, top: drawn.y, width: drawn.width, height: drawn.height }}
       onPointerEnter={() => { hovering.current = true; if (phase === "reply") onSeen(); }}
       onPointerLeave={() => { hovering.current = false; }}
       onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}

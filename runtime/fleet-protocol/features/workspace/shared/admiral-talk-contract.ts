@@ -10,6 +10,7 @@ export interface AdmiralTalkContractStep {
   /** 제독 곁에 남는 말. 없으면 아무것도 남지 않는다. */
   readonly words?: "sent" | "reply" | "passed";
   readonly planning?: true;
+  readonly ways?: true;
 }
 
 export interface AdmiralTalkContractCase {
@@ -113,6 +114,17 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
+    name: "Esc는 팝오버, 퀵 입력의 순서로 하나씩 닫는다",
+    steps: [
+      { does: { type: "press" }, shows: "quick" },
+      { does: { type: "ways", on: true }, shows: "quick", ways: true },
+      { does: { type: "close" }, shows: "quick" },
+      { does: { type: "close" }, shows: "away" },
+      { does: { type: "ways", on: true }, shows: "away", ways: true },
+      { does: { type: "press" }, shows: "quick" },
+    ],
+  },
+  {
     name: "콘솔 열기는 접고, 못 본 답은 남긴다",
     steps: [
       { does: { type: "press" }, shows: "quick" },
@@ -130,5 +142,6 @@ export function admiralTalkContractView(talk: AdmiralTalk): Omit<AdmiralTalkCont
     shows: talk.form,
     ...(talk.words ? { words: talk.words.phase } : {}),
     ...(talk.planning ? { planning: true } : {}),
+    ...(talk.ways ? { ways: true } : {}),
   };
 }

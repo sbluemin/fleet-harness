@@ -583,6 +583,10 @@
   animation: companion-finished-in 160ms ease-out;
 }
 
+/* 퀵 입력이 접히며 그 자리에서 줄어든다. 새로 나타난 것이 아니다. */
+.companion-admiral-words[data-arrived="from-quick"] { animation: none; }
+.companion-admiral-words[data-arrived="from-quick"] .companion-admiral-words-text { animation: companion-finished-in 200ms ease-out; }
+
 .companion-admiral-words-text {
   display: block;
   box-sizing: border-box;

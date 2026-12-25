@@ -388,6 +388,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [waysOpen, setWaysOpen] = useState(false);
   const waysRef = useRef<AdmiralWaysTracker | null>(null);
   const waysBoxRef = useRef<HTMLDivElement | null>(null);
+  /** 방금까지 퀵 입력이 있던 자리. 말은 여기서 줄어들며 나온다. */
+  const cameFrom = useRef<CompanionBounds | null>(null);
+  useLayoutEffect(() => {
+    if (talk.form === "quick") cameFrom.current = quickBounds;
+    else if (talk.form === "chat") cameFrom.current = null;
+  }, [quickBounds, talk.form]);
   const taken = showsWords ? wordsBounds : talk.form === "quick" ? quickBounds : null;
   const lift = taken && anchor ? computeFinishedLift(workArea, anchor, taken) : 0;
 
@@ -524,6 +530,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setInteractionLocked(contextMenu !== null);
     if (contextMenu !== null) waysRef.current?.close(true);
   }, [contextMenu]);
+
+  useEffect(() => {
+    tellRef.current({ type: "ways", on: waysOpen });
+  }, [waysOpen]);
+  const waysTold = useRef(false);
+  useEffect(() => {
+    // 다른 창에서 Esc를 눌러도 팝오버부터 접힌다.
+    if (waysTold.current && !talk.ways) waysRef.current?.close(true);
+    waysTold.current = talk.ways;
+  }, [talk.ways]);
 
   useEffect(() => {
     runtimeRef.current?.setHeld(waysOpen);
@@ -1136,6 +1152,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             onSeen={wordsSeen}
             onPassed={wordsPassed}
             onBounds={setWordsBounds}
+            from={cameFrom.current}
           />
         </div>
       )}

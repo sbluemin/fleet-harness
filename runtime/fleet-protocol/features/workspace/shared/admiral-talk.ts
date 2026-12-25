@@ -21,6 +21,8 @@ export interface AdmiralTalk {
   readonly form: AdmiralTalkForm;
   /** 채팅에 작전 입안 무대가 떠 있다. 바깥을 누르거나 제독을 다시 눌러도 닫지 않는다. */
   readonly planning: boolean;
+  /** 제독에게서 두 갈래 팝오버가 펴져 있다. */
+  readonly ways: boolean;
   readonly words: AdmiralTalkWords | null;
   /** 아직 보여 주지 않은 소식. */
   readonly notice: AdmiralTalkNotice | null;
@@ -45,6 +47,8 @@ export type AdmiralTalkEvent =
   | { readonly type: "chat"; readonly openAsk?: boolean; readonly mode?: "chat" | "ask" | "plan"; readonly notice?: AdmiralTalkNotice }
   /** 팝오버의 채팅 열기·닫기. */
   | { readonly type: "toggle-chat" }
+  /** 팝오버가 펴지거나 접혔다. */
+  | { readonly type: "ways"; readonly on: boolean }
   /** 배지, 목록, 끝난 일에서 하나를 골랐다. */
   | { readonly type: "pick"; readonly notice: AdmiralTalkNotice }
   /** 고른 소식을 보여 줬다. */
@@ -54,6 +58,7 @@ export type AdmiralTalkEvent =
   /** 콘솔 열기를 골랐다. */
   | { readonly type: "console" }
   | { readonly type: "outside" }
+  /** Esc나 닫기 단추. 열린 것부터 하나씩 물러난다. */
   | { readonly type: "close" }
   /** 다른 서버의 제독으로 바뀌었다. */
   | { readonly type: "server" }
@@ -70,6 +75,7 @@ export type AdmiralTalkEvent =
 export const ADMIRAL_TALK_AWAY: AdmiralTalk = {
   form: "away",
   planning: false,
+  ways: false,
   words: null,
   notice: null,
   openAsk: false,
@@ -85,6 +91,7 @@ function open(talk: AdmiralTalk, form: "quick" | "chat", selection: Selection): 
   return {
     ...talk,
     form,
+    ways: false,
     notice: null,
     openAsk: false,
     openPlan: false,
@@ -108,6 +115,7 @@ function close(talk: AdmiralTalk, kept: boolean): AdmiralTalk {
     ...talk,
     form: "away",
     planning: false,
+    ways: false,
     notice: null,
     openAsk: false,
     openPlan: false,
@@ -148,8 +156,10 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
     case "console":
     case "outside":
       return talk.planning && event.type === "outside" ? talk : close(talk, true);
+    case "ways":
+      return talk.ways === event.on ? talk : { ...talk, ways: event.on };
     case "close":
-      return close(talk, false);
+      return talk.ways ? { ...talk, ways: false } : close(talk, false);
     case "server":
       return { ...leaveStage(talk), notice: null, openAsk: false, openPlan: false, openComposer: false, words: null };
     case "sent": {
@@ -199,7 +209,7 @@ export function readAdmiralTalkEvent(raw: unknown): AdmiralTalkEvent | null {
   const { type, notice: rawNotice, mode, openAsk, on } = raw as Record<string, unknown>;
   if (typeof type !== "string") return null;
   if (PLAIN_EVENTS.has(type)) return { type } as AdmiralTalkEvent;
-  if (type === "planning") return typeof on === "boolean" ? { type, on } : null;
+  if (type === "planning" || type === "ways") return typeof on === "boolean" ? { type, on } : null;
   const notice = rawNotice === undefined ? undefined : readNotice(rawNotice);
   if (notice === null) return null;
   if (type === "pick") return notice ? { type, notice } : null;
@@ -226,6 +236,7 @@ export function readAdmiralTalk(raw: unknown): AdmiralTalk {
   return {
     form,
     planning: form === "chat" && value.planning === true,
+    ways: value.ways === true,
     words: phase === "sent" || phase === "reply" || phase === "passed" ? { phase, seen: words?.seen === true } : null,
     notice: readNotice(value.notice),
     openAsk: value.openAsk === true,

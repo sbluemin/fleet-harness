@@ -525,6 +525,23 @@
 
 .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
 
+/* 제독 쪽에서 자라며 나온다. 콘솔에서든 바탕화면의 창에서든 같은 움직임이다. */
+.companion-admiral-stage[data-form="quick"] { animation: companion-quick-in 260ms var(--ease-spring); }
+@keyframes companion-quick-in {
+  from { opacity: 0; transform: translateY(8px) scale(.97); }
+}
+:root[data-reduce-motion="on"] .companion-admiral-stage[data-form="quick"] { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-admiral-stage[data-form="quick"] { animation: none; }
+}
+
+/* 질문 줄도 입력창과 한 면이다. */
+.companion-admiral-stage[data-form="quick"] .commodore-decision-shell {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+
 /* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. */
 .companion-admiral-stage[data-form="quick"] .fc-composer-capsule {
   border-color: transparent;
