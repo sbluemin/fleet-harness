@@ -876,6 +876,12 @@ float terrainNoise(vec2 p) {
     f.y
   );
 }
+// 산비탈을 가르는 골(0 능선 .. 1 골바닥)
+float terrainGully(vec2 p) {
+  float a = 1.0 - abs(terrainNoise(p * 0.021 + 63.0) * 2.0 - 1.0);
+  float b = 1.0 - abs(terrainNoise(p * 0.054 + 9.0) * 2.0 - 1.0);
+  return a * a * a * 0.68 + b * b * b * 0.32;
+}
 `;
 
 export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
@@ -918,6 +924,7 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         float hAng = 0.0;
         float woods = 0.0;
         float gully = 0.0;
+        float spur = 0.0;
         if (hillMask > 0.001) {
           hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
           float ridgeFold = sin(hAng * 14.0 + outerDistColor * 0.022 + sin(hAng * 7.0) * 0.8) * 0.5 + 0.5;
@@ -943,10 +950,12 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           vec3 woodTint = mix(vec3(0.42, 0.62, 0.50), vec3(0.68, 0.86, 0.62), smoothstep(0.28, 0.78, woodCrowns));
           diffuseColor.rgb *= mix(vec3(1.0), woodTint, woods * 0.80);
           // 능선 사이로 갈라져 내려오는 골
-          float gullyA = 1.0 - abs(terrainNoise(tXZ * 0.021 + 63.0) * 2.0 - 1.0);
-          float gullyB = 1.0 - abs(terrainNoise(tXZ * 0.054 + 9.0) * 2.0 - 1.0);
-          gully = (gullyA * gullyA * gullyA * 0.68 + gullyB * gullyB * gullyB * 0.32) * hillMask;
+          float gullyDepth = terrainGully(tXZ);
+          gully = gullyDepth * hillMask;
           diffuseColor.rgb *= 1.0 - gully * 0.22;
+          // 해 쪽으로 몇 걸음 옮긴 골 깊이와 견주어 등성이의 볕면(+)과 그늘면(-)을 가른다.
+          spur = clamp((terrainGully(tXZ + vec2(9.0, 7.5)) - gullyDepth) * 2.6, -1.0, 1.0) * hillMask;
+          diffuseColor.rgb *= 1.0 + spur * 0.15;
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
@@ -1001,9 +1010,10 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           }
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
           // 눈 덮인 언덕에도 골의 푸른 그늘과 눈을 인 숲 띠가 남는다.
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.58, 0.74, 0.92), min(1.0, gully * 0.85) * uSnow);
-          vec3 snowWoods = mix(vec3(0.34, 0.50, 0.50), vec3(0.74, 0.84, 0.89), smoothstep(0.30, 0.72, terrainNoise(tXZ * 0.62)));
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowWoods * mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight), woods * 0.66 * uSnow);
+          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.26, 0.44, 0.74), vec3(0.42, 0.55, 0.78), uNight), min(1.0, gully * 0.60 + max(-spur, 0.0)) * uSnow);
+          diffuseColor.rgb *= 1.0 + max(spur, 0.0) * 0.10 * uSnow;
+          vec3 snowWoods = mix(vec3(0.05, 0.19, 0.15), vec3(0.40, 0.56, 0.59), smoothstep(0.36, 0.86, terrainNoise(tXZ * 0.36)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowWoods * mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight), woods * 0.86 * uSnow);
         }
         `;
 

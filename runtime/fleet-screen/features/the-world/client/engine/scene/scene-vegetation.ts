@@ -605,9 +605,9 @@ export function setupHorizonForest(ctx: SceneContext): void {
             vec3(hLuma) * mix(vec3(0.93, 0.97, 1.01), vec3(0.54, 0.66, 0.84), uNight),
             0.40
           );
-          diffuseColor.rgb = mix(diffuseColor.rgb, frostedCanopy, uSnow * 0.92);
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostedCanopy, uSnow * 0.55);
           // 눈은 위를 향한 잎에만 얹혀 아래쪽 초록과 나무 모양이 남는다.
-          float hSnowCap = smoothstep(0.34, 0.80, vHorizonNormalY + hLeaf * 0.24) * uSnow;
+          float hSnowCap = smoothstep(0.42, 0.92, vHorizonNormalY + hLeaf * 0.24) * uSnow * 0.82;
           vec3 hSnowCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.36, 0.49, 0.68), uNight);
           diffuseColor.rgb = mix(diffuseColor.rgb, hSnowCol, clamp(hSnowCap, 0.0, 0.90));
         }
