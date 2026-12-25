@@ -10,7 +10,7 @@ import type { WorldAssetRegistry } from "../world-asset-registry.js";
  * - `ground`와 정적 배열은 화면 없이도 읽힌다(길찾기·착지·미니맵). 난수는 좌표나 고정 시드로만 만든다.
  */
 
-export type WorldRegionId = "forest" | "harbor" | "alpine" | "canyon";
+export type WorldRegionId = "forest" | "harbor" | "alpine" | "canyon" | "maple" | "sunflower" | "wetland" | "springs";
 
 export interface RegionPlacement {
   readonly id: WorldRegionId;
@@ -21,6 +21,8 @@ export interface RegionPlacement {
   readonly radius: number;
   /** 월드 길이 지역에 닿는 입구(지역 기준). 안쪽 길은 여기서 시작한다. */
   readonly gate: RegionPoint;
+  /** 설정하면 지역 가장자리에서 이 거리(m) 밖에서는 원경도 숨겨 중앙 광장 드로우 증가를 막는다. */
+  readonly farHideDistance?: number | undefined;
 }
 
 export interface RegionPoint {

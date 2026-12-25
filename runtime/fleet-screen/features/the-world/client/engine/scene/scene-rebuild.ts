@@ -12,6 +12,7 @@ import { buildVillage, buildZoneStructures, placeGateWelcomeStones, pruneCourtya
 import type { SceneContext } from "./scene-context.js";
 import { mountInstanceRanges, rangeSpanFor, resetInstanceRanges } from "./scene-instance-range.js";
 import { rebuildMergedDynamicState, syncOutposts, syncVillageTrophies } from "./scene-dynamic-layers.js";
+import { rebuildFauna } from "./scene-fauna.js";
 import { mountFlowerbeds, placePlazaFlowerbeds } from "./scene-flowerbeds.js";
 import { applyHighlightMesh, syncHoverVisualTarget } from "./scene-highlight.js";
 import {
@@ -24,6 +25,7 @@ import {
 import { resetLiveInstances, syncLiveVillageStates } from "./scene-live-status.js";
 import { mountInstancedGlbSlots } from "./scene-lod.js";
 import { freezeStaticObjectTree } from "./scene-math.js";
+import { placeMeadowDressing } from "./scene-meadow-dressing.js";
 import type { PlacedField } from "./scene-placed-field.js";
 import { buildGrandGuildHall, buildPlazaCommons } from "./scene-plaza.js";
 import { placeHeroBoulders, placeInnerHayBales, placeOuterHayBales, placePergolas } from "./scene-props.js";
@@ -225,6 +227,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   placeWildflowerClusters(ctx, pass);
   placeFoothillCrags(ctx, pass);
   placeRuinArches(ctx, pass);
+  placeMeadowDressing(ctx, pass);
   placeOuterHayBales(ctx, pass);
   plantPlazaBushes(ctx, pass);
   placePlazaFlowerbeds(ctx, pass);
@@ -241,6 +244,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   rebuildColliderSpatialIndex(ctx);
   rebuildGrassClearSpatialIndices(ctx);
   rebuildOccluderSpatialIndex(ctx);
+  rebuildFauna(ctx, pass);
   resetLiveInstances(ctx);
 
   // 하이라이트 링 높이 재동기화

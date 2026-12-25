@@ -61,6 +61,7 @@ export function createRegionStages(
   const slots: RegionSlot[] = regions.map((region) => {
     const ctx = contextFor(region);
     const far = region.definition.createFar?.(ctx);
+    if (far && region.placement.farHideDistance !== undefined) far.root.visible = false;
     return {
       region,
       ctx,
@@ -115,7 +116,16 @@ export function createRegionStages(
           root.visible = edgeDistance <= (root.visible ? NEAR_HIDE_DISTANCE : NEAR_SHOW_DISTANCE);
           if (root.visible) slot.near.update?.(regionFrame);
         }
-        slot.far?.update?.(regionFrame);
+        if (slot.far) {
+          if (p.farHideDistance !== undefined) {
+            const { root } = slot.far;
+            const limit = root.visible ? p.farHideDistance + 20 : p.farHideDistance;
+            root.visible = edgeDistance <= limit;
+            if (root.visible) slot.far.update?.(regionFrame);
+          } else {
+            slot.far.update?.(regionFrame);
+          }
+        }
       }
     },
     dispose() {

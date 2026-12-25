@@ -18,6 +18,7 @@ import {
 import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel, meadowSunPatch, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
+import { sampleMeadowHillOffset } from "./scene-meadow-dressing.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { changedBounds, RebuildInputCollector, type RebuildInputs } from "./scene-rebuild-diff.js";
 import { sinkGroundUnderRoads } from "./scene-road-bed.js";
@@ -234,6 +235,7 @@ function computeTerrainBaseHeight(ctx: SceneContext, x: number, z: number): numb
     + Math.sin((x + z) * 0.11) * 0.14
     + Math.cos((x - z * 1.2) * 0.045) * 0.22;
   if (h < 0.24) h = 0.24;
+  h += sampleMeadowHillOffset(x, z);
 
   // 원경 목초지 언덕 & 산맥 실루엣 (이동 반경 밖에서 부드럽게 솟아오름)
   if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {

@@ -31,6 +31,7 @@ import type { AmbientState } from "./scene-ambient.js";
 import type { ArchitectureState } from "./scene-architecture.js";
 import type { CustomizerState } from "./scene-customizer-clearance.js";
 import type { DynamicLayersState } from "./scene-dynamic-layers.js";
+import type { FaunaState } from "./scene-fauna.js";
 import type { FlowerbedsState } from "./scene-flowerbeds.js";
 import type { HighlightState } from "./scene-highlight.js";
 import type { LandmarksState } from "./scene-landmarks.js";
@@ -120,6 +121,7 @@ export interface SceneContext {
   readonly highlight: HighlightState;
   readonly ambient: AmbientState;
   readonly wildlife: WildlifeState;
+  readonly fauna: FaunaState;
   readonly customizer: CustomizerState;
   readonly regions: RegionsState;
   readonly lod: LodState;
@@ -156,6 +158,7 @@ export function createSceneContext(
     highlight: {} as HighlightState,
     ambient: {} as AmbientState,
     wildlife: {} as WildlifeState,
+    fauna: {} as FaunaState,
     customizer: {} as CustomizerState,
     regions: {} as RegionsState,
     lod: {} as LodState,
