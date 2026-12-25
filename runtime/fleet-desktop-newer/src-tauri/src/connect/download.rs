@@ -214,6 +214,7 @@ pub struct DownloadManager {
     pending: Mutex<HashMap<(String, String), VecDeque<PendingDownload>>>,
     /// Tracks active Rust-managed custom-scheme temp files for ledger/shutdown cleanup.
     active_rust_temps: Mutex<HashMap<u64, PathBuf>>,
+    ledger_lock: Mutex<()>,
 }
 
 impl DownloadManager {
@@ -235,6 +236,7 @@ impl DownloadManager {
             next_seq: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             active_rust_temps: Mutex::new(HashMap::new()),
+            ledger_lock: Mutex::new(()),
         })
     }
 
@@ -271,6 +273,7 @@ impl DownloadManager {
     }
 
     fn persist_ledger(&self) {
+        let _ledger_guard = self.ledger_lock.lock();
         let mut temps: Vec<String> = self
             .pending
             .lock()
@@ -293,11 +296,29 @@ impl DownloadManager {
         };
         let Ok(content) = serde_json::to_string(&payload) else { return };
         if let Some(parent) = self.ledger_path.parent() {
-            let _ = fs::create_dir_all(parent);
+            let existed = parent.exists();
+            if fs::create_dir_all(parent).is_err() {
+                return;
+            }
+            #[cfg(unix)]
+            if !existed {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
-        let tmp = PathBuf::from(format!("{}.tmp", self.ledger_path.display()));
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        let tmp = PathBuf::from(format!(
+            "{}.{}.{}.tmp",
+            self.ledger_path.display(),
+            std::process::id(),
+            seq
+        ));
         if fs::write(&tmp, content.as_bytes()).is_ok() {
-            let _ = fs::rename(&tmp, &self.ledger_path);
+            if fs::rename(&tmp, &self.ledger_path).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = fs::remove_file(&tmp);
         }
     }
 
