@@ -435,7 +435,6 @@ internal class HomeSidebarLabels(val isKorean: Boolean) {
 @Composable
 internal fun SidebarSectionHeaderRow(
   section: CommodoreSidebarSection?,
-  itemCount: Int,
   collapsed: Boolean,
   compact: Boolean,
   canManage: Boolean,
@@ -451,7 +450,7 @@ internal fun SidebarSectionHeaderRow(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .heightIn(min = 38.dp)
+      .heightIn(min = 48.dp)
       .combinedClickable(
         role = Role.Button,
         onClick = onToggleCollapse,
@@ -477,16 +476,11 @@ internal fun SidebarSectionHeaderRow(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f).semantics { heading() },
     )
-    Text(
-      text = itemCount.toString(),
-      style = MaterialTheme.typography.labelSmall,
-      color = palette.mutedText,
-    )
     if (canManage && section != null && onManageSection != null) {
       IconButton(
         onClick = { onManageSection(section) },
         modifier = Modifier
-          .size(34.dp)
+          .size(48.dp)
           .semantics { contentDescription = labels.sectionActionsAria(section.name) },
       ) {
         Icon(

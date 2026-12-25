@@ -17,6 +17,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.label
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.delay
 import androidx.compose.animation.Crossfade
@@ -116,26 +120,25 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
     }
     val ko = isAppKorean()
     val state = nav.store.state
-    val tint = toneAccent(state.tone, LocalFleetDarkTheme.current).button
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-      .background(Brush.horizontalGradient(listOf(tint.copy(.18f), tint.copy(.05f))), RoundedCornerShape(22.dp))
-      .clickable(onClick = nav.open).padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      AdmiralAvatarView(
-        style = state.style,
-        state = state.status,
-        activity = state.activityStep,
-        attentionTone = state.attentionTone,
-        sizeDp = 46.dp,
-      )
-      Column(Modifier.weight(1f)) {
-        Text(ko.word("제독", "Admiral"), style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        Text(state.subtitle(ko), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      StatusDot(state)
-      Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val mark = when {
+      state.status == "attention" && (state.star.str("reason") == "admiral_turn_error" || state.phase == "error") -> FleetMark.FAILED
+      state.status == "attention" -> FleetMark.NEEDS_YOU
+      state.status == "complete" && state.unread -> FleetMark.UNREAD
+      else -> null
     }
+    FleetRow(
+      title = ko.word("제독", "Admiral"),
+      onClick = nav.open,
+      leading = {
+        // Still unless it is at work. Covering it would also skip its first frame.
+        AdmiralAvatarView(
+          style = state.style, state = state.status, activity = state.activityStep,
+          attentionTone = state.attentionTone, sizeDp = 36.dp,
+          reducedMotion = LocalAdmiralReducedMotion.current || state.status != "working",
+        )
+      },
+      trailing = mark?.let { { FleetRowMark(it, it.label(ko)) } },
+    )
   }
 }
 

@@ -1099,7 +1099,7 @@ private fun ConnectedHome(
               previewState = commodore.homeAvatarState(attentionBridge.counts.byOwnerId[commodore.id] ?: 0),
               runStep = commodore.runStep,
               fallbackInitial = commodore.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-              size = 44.dp,
+              size = 36.dp,
             )
           }
         },

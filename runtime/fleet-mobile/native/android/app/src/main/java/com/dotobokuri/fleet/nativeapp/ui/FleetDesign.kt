@@ -46,6 +46,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
@@ -57,6 +60,9 @@ internal object FleetSpace {
   val Paragraph = 16.dp
   val Turn = 24.dp
 }
+
+/** A grouped card on the page. The light panel is white, so without a rim it needs the raised tone. */
+internal val FleetTokens.card: Color get() = if (isDark) surfacePanel else surfaceRaised
 
 internal object FleetShape {
   val Large = RoundedCornerShape(26.dp)
@@ -75,6 +81,8 @@ internal object FleetMotion {
 internal val FleetTypography = Typography().let { base ->
   base.copy(
     titleLarge = base.titleLarge.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = base.bodyLarge.copy(letterSpacing = 0.sp),
+    bodyMedium = base.bodyMedium.copy(letterSpacing = 0.sp),
     bodySmall = base.bodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
     labelMedium = base.labelMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
     labelSmall = base.labelSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
@@ -172,6 +180,12 @@ internal fun FleetMenuItem(
 /** The one mark a row may carry at its end. */
 internal enum class FleetMark { NEEDS_YOU, FAILED, UNREAD }
 
+internal fun FleetMark.label(korean: Boolean): String = when (this) {
+  FleetMark.NEEDS_YOU -> if (korean) "답 필요" else "Needs you"
+  FleetMark.FAILED -> if (korean) "실패" else "Failed"
+  FleetMark.UNREAD -> if (korean) "읽지 않음" else "Unread"
+}
+
 @Composable
 internal fun FleetRowMark(mark: FleetMark, label: String) {
   val tokens = LocalFleetTokens.current
@@ -196,6 +210,8 @@ internal fun FleetRow(
   modifier: Modifier = Modifier,
   subtitle: String? = null,
   isSelected: Boolean = false,
+  /** True on a page that already pads its content: the row's text then lines up with that content. */
+  inPage: Boolean = false,
   onLongClick: (() -> Unit)? = null,
   onLongClickLabel: String? = null,
   leading: (@Composable () -> Unit)? = null,
@@ -206,7 +222,7 @@ internal fun FleetRow(
   Row(
     modifier
       .fillMaxWidth()
-      .padding(horizontal = 8.dp)
+      .then(if (inPage) Modifier.bleed(12.dp) else Modifier.padding(horizontal = 8.dp))
       .clip(FleetShape.Card)
       .background(if (isSelected) tokens.rowSelected else Color.Transparent)
       .semantics { selected = isSelected }
@@ -226,6 +242,13 @@ internal fun FleetRow(
     }
     trailing?.invoke()
   }
+}
+
+/** Lets the pressed background reach past the page padding while the text stays on it. */
+private fun Modifier.bleed(by: Dp): Modifier = layout { measurable, constraints ->
+  val extra = by.roundToPx() * 2
+  val placeable = measurable.measure(constraints.offset(horizontal = extra))
+  layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
 /** Shows send only when there is something to send. The same place stops a running turn. */

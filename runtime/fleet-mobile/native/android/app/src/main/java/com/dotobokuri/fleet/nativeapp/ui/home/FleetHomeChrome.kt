@@ -1,5 +1,22 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.runtime.compositionLocalOf
+import com.dotobokuri.fleet.nativeapp.attention.AttentionMotionSpecs
+import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
+import com.dotobokuri.fleet.nativeapp.attention.AttentionUiBridge
+import com.dotobokuri.fleet.nativeapp.attention.attentionSecondsLeft
+import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionClockMillis
+import com.dotobokuri.fleet.nativeapp.mongle.ListAvatar
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
+import com.dotobokuri.fleet.nativeapp.ui.label
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -208,20 +225,15 @@ internal fun HomeCircularIconButton(
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
-  val palette = rememberHomePalette()
-  Surface(
-    onClick = onClick,
+  Box(
     modifier = modifier
-      .size(44.dp)
+      .size(48.dp)
+      .clip(CircleShape)
+      .clickable(role = Role.Button, onClick = onClick)
       .semantics { contentDescription = contentDescriptionText },
-    shape = CircleShape,
-    color = palette.floatingSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+    contentAlignment = Alignment.Center,
   ) {
-    Box(contentAlignment = Alignment.Center) {
-      content()
-    }
+    content()
   }
 }
 
@@ -280,310 +292,39 @@ internal fun HomeFloatingBackButton(
   }
 }
 
+/** Menu, the console's name, create. The name says so only when the connection is not live. */
 @Composable
-internal fun HomeConsolePill(
-  consoleLabel: String,
-  connectionStatus: HomeConnectionStatus,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val palette = rememberHomePalette()
-  val initial = consoleLabel.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
-  val dotColor = connectionDotColor(connectionStatus, palette)
-  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
-  val a11yLabel = if (isKorean) {
-    "콘솔 관리, $consoleLabel, ${connectionStatus.labelKo}"
-  } else {
-    "Manage consoles, $consoleLabel, ${connectionStatus.labelEn}"
-  }
-
-  Surface(
-    onClick = onClick,
-    modifier = modifier
-      .heightIn(min = 44.dp)
-      .semantics {
-        contentDescription = a11yLabel
-      },
-    shape = CircleShape,
-    color = palette.floatingSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
-  ) {
-    Row(
-      modifier = Modifier
-        .padding(horizontal = 8.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-      val badgeSize = homeConsolePillBadgeSize(fontScale)
-      Box(
-        modifier = Modifier
-          .size(badgeSize)
-          .clip(CircleShape)
-          .background(palette.monogramBg),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = initial,
-          color = palette.monogramText,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-        )
-      }
-
-      Text(
-        text = consoleLabel.ifBlank { "Fleet Console" },
-        style = MaterialTheme.typography.titleSmall.copy(
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 15.sp,
-        ),
-        color = palette.primaryText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-
-      Box(
-        modifier = Modifier
-          .size(8.dp)
-          .clip(CircleShape)
-          .background(dotColor),
-      )
-
-      Icon(
-        imageVector = Icons.Rounded.KeyboardArrowDown,
-        contentDescription = null,
-        tint = palette.mutedText,
-        modifier = Modifier.size(18.dp),
-      )
-    }
-  }
-}
-
-private fun homeConsolePillBadgeSize(fontScale: Float): Dp = (28f * fontScale.coerceIn(1f, 1.55f)).dp
-
-/**
- * Height of [HomeFloatingTopBar] below the status bar: 10dp vertical padding around the
- * 44dp controls, or around the console pill once its badge (plus 6dp padding each side)
- * outgrows them at large font scales. Its top fade ends here.
- */
-internal fun homeFloatingTopBarHeight(fontScale: Float): Dp =
-  20.dp + maxOf(44.dp, homeConsolePillBadgeSize(fontScale) + 12.dp)
-
-@Composable
-internal fun HomeFloatingTopBar(
+internal fun HomeTopBar(
   consoleLabel: String,
   connectionStatus: HomeConnectionStatus,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenCreate: (() -> Unit)? = null,
-  onOpenSearch: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
-  val palette = rememberHomePalette()
-  val topFadeBrush = remember(palette) {
-    Brush.verticalGradient(
-      colors = listOf(
-        palette.canvas,
-        palette.canvas.copy(alpha = 0.94f),
-        palette.canvas.copy(alpha = 0f),
-      ),
-    )
-  }
-  Row(
-    modifier = modifier
-      .fillMaxWidth()
-      .background(topFadeBrush)
-      .statusBarsPadding()
-      .padding(horizontal = 16.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  val korean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+  FleetTopBar(
+    modifier = modifier.statusBarsPadding(),
+    leading = { FleetIconButton(Icons.Outlined.Menu, if (korean) "탐색 서랍 열기" else "Open navigation drawer", onOpenDrawer) },
+    trailing = {
+      if (onOpenCreate != null) FleetIconButton(Icons.Rounded.Add, if (korean) "새로 만들기" else "Create new", onOpenCreate)
+      else Spacer(Modifier.size(48.dp))
+    },
   ) {
-    val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
-    HomeFloatingMenuButton(
-      onClick = onOpenDrawer,
-      contentDescriptionText = if (isKorean) "탐색 서랍 열기" else "Open navigation drawer",
-    )
-
-    HomeConsolePill(
-      consoleLabel = consoleLabel,
-      connectionStatus = connectionStatus,
-      onClick = onOpenConsoleManager,
-      modifier = Modifier.weight(1f),
-    )
-
-    if (onOpenSearch != null) {
-      HomeCircularIconButton(
-        onClick = onOpenSearch,
-        contentDescriptionText = if (isKorean) "전체 검색" else "Search",
-      ) {
-        Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(21.dp))
-      }
-    }
-    if (onOpenCreate != null) {
-      HomeCircularIconButton(
-        onClick = onOpenCreate,
-        contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Add,
-          contentDescription = null,
-          tint = palette.primaryText,
-          modifier = Modifier.size(21.dp),
-        )
-      }
-    }
-  }
-}
-
-@Composable
-internal fun HomeHeroHeader(
-  consoleLabel: String,
-  commodoreCount: Int,
-  isLoading: Boolean,
-  hasError: Boolean,
-  selectedCommodore: CommodoreItem?,
-  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
-  onResumeSelected: (CommodoreItem) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val palette = rememberHomePalette()
-
-  Column(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(start = 20.dp, end = 20.dp, top = 42.dp, bottom = 30.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    if (selectedCommodore == null) {
-      Text(
-        text = consoleLabel.ifBlank { "Fleet Console" },
-        style = MaterialTheme.typography.headlineSmall.copy(
-          fontWeight = FontWeight.Bold,
-          letterSpacing = (-0.3).sp,
-        ),
-        color = palette.primaryText,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(modifier = Modifier.height(6.dp))
-      val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
-      val subtitle = when {
-        isLoading && commodoreCount == 0 -> if (isKorean) "사령관 목록을 불러오는 중" else "Loading Commodores"
-        hasError && commodoreCount == 0 -> if (isKorean) "사령관 목록을 불러오지 못했습니다" else "Could not load Commodores"
-        else -> if (isKorean) "사령관 · ${commodoreCount}명" else "Commodores · $commodoreCount"
-      }
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodyMedium,
-        color = palette.mutedText,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-    } else {
-      val recentSummary = homePreviewText(selectedCommodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
-
-      Column(
-        modifier = Modifier
-          .clip(RoundedCornerShape(20.dp))
-          .clickable(
-            role = Role.Button,
-            onClick = { onResumeSelected(selectedCommodore) },
-          )
-          .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Box(
-          modifier = Modifier.size(48.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          commodoreAvatar(selectedCommodore)
-        }
-        Spacer(modifier = Modifier.height(10.dp))
+    Column(
+      Modifier.heightIn(min = 48.dp).clip(FleetShape.Card)
+        .clickable(onClickLabel = if (korean) "콘솔 관리" else "Manage consoles", role = Role.Button, onClick = onOpenConsoleManager)
+        .padding(horizontal = 12.dp),
+      verticalArrangement = Arrangement.Center,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      FleetTitle(consoleLabel.ifBlank { "Fleet Console" })
+      if (connectionStatus != HomeConnectionStatus.LIVE) {
         Text(
-          text = selectedCommodore.name,
-          style = MaterialTheme.typography.headlineSmall.copy(
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp,
-          ),
-          color = palette.primaryText,
-          textAlign = TextAlign.Center,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
+          connectionStatus.label(korean), maxLines = 1, style = MaterialTheme.typography.bodySmall,
+          color = if (connectionStatus == HomeConnectionStatus.FAILED) tokens.coralInk else tokens.textSecondary,
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = recentSummary,
-          style = MaterialTheme.typography.bodyMedium,
-          color = palette.mutedText,
-          textAlign = TextAlign.Center,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Spacer(modifier = Modifier.height(16.dp))
-
-      Surface(
-        onClick = { onResumeSelected(selectedCommodore) },
-        modifier = Modifier
-          .fillMaxWidth()
-          .widthIn(max = 440.dp)
-          .heightIn(min = 68.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairlineStrong),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Box(
-            modifier = Modifier
-              .size(42.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .background(palette.summaryBadgeBg),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.ChatBubbleOutline,
-              contentDescription = null,
-              tint = palette.summaryBadgeIcon,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-          Spacer(modifier = Modifier.width(12.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = selectedCommodore.name,
-              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = palette.primaryText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-              text = recentSummary,
-              style = MaterialTheme.typography.bodySmall,
-              color = palette.mutedText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          Spacer(modifier = Modifier.width(8.dp))
-          Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "대화 이어가기" else "Continue chat",
-            tint = palette.mutedText,
-            modifier = Modifier.size(20.dp),
-          )
-        }
       }
     }
   }
@@ -608,450 +349,60 @@ internal fun HomeSectionHeader(
   )
 }
 
-// Both the rendered text and the merged accessibility label use this safe value.
-internal fun homePreviewText(commodore: CommodoreItem, isKorean: Boolean = true): String =
-  commodore.preview?.takeIf { it.isNotBlank() } ?: if (isKorean) "아직 대화가 없습니다" else "No messages yet"
+/** Commodores whose newest answer arrived after the person last had that conversation open. */
+internal val LocalUnreadCommodores = compositionLocalOf { emptySet<String>() }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeCommodoreRow(
   commodore: CommodoreItem,
   isSelected: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-  compact: Boolean = false,
-  objectiveChips: List<HomeActiveObjectiveItem> = emptyList(),
-  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
   onLongClick: (() -> Unit)? = null,
 ) {
-  val palette = rememberHomePalette()
-  val previewText = homePreviewText(commodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
-  val count = LocalAttentionUiBridge.current?.counts?.byOwnerId?.get(commodore.id) ?: 0
-  val statusDot = commodoreStatusDotColor(commodore.homeStatus(count), palette)
-  val horizontalOuterPadding = if (isSelected) 12.dp else 0.dp
-  val horizontalInnerPadding = (if (compact) 16.dp else 24.dp) - horizontalOuterPadding
-
-  val containerModifier = modifier
-    .fillMaxWidth()
-    .padding(horizontal = horizontalOuterPadding, vertical = if (isSelected) 2.dp else 0.dp)
-
-  val rowContent: @Composable () -> Unit = {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = if (compact) 64.dp else 76.dp)
-          .combinedClickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = ripple(),
-            role = Role.Button,
-            onClick = onClick,
-            onLongClick = onLongClick,
-          )
-          .padding(horizontal = horizontalInnerPadding, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box(
-          modifier = Modifier.size(44.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          commodoreAvatar(commodore)
-        }
-
-        Spacer(modifier = Modifier.width(14.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = commodore.name,
-              style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-              ),
-              color = palette.primaryText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false),
-            )
-            if (count > 0) AttentionCountBadge(count)
-            if (statusDot != null) {
-              Box(
-                modifier = Modifier
-                  .size(7.dp)
-                  .clip(CircleShape)
-                  .background(statusDot),
-              )
-            }
-          }
-          Spacer(modifier = Modifier.height(2.dp))
-          Text(
-            text = previewText,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-            color = palette.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      if (!compact && objectiveChips.isNotEmpty() && onOpenObjective != null) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-              start = horizontalInnerPadding + 58.dp,
-              end = horizontalInnerPadding,
-              bottom = 10.dp,
-            ),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          objectiveChips.forEach { chip ->
-            HomeCommodoreObjectiveChip(
-              item = chip,
-              onClick = { onOpenObjective(chip.commodoreId, chip.id) },
-            )
-          }
-        }
-      }
-    }
+  val korean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val waiting = LocalAttentionUiBridge.current?.counts?.byOwnerId?.get(commodore.id) ?: 0
+  val status = commodore.homeStatus(waiting)
+  val mark = when {
+    waiting > 0 || status == CommodoreStatus.WAITING -> FleetMark.NEEDS_YOU
+    status == CommodoreStatus.ERROR -> FleetMark.FAILED
+    commodore.id in LocalUnreadCommodores.current && !isSelected -> FleetMark.UNREAD
+    else -> null
   }
-
-  if (isSelected) {
-    Surface(
-      modifier = containerModifier,
-      shape = RoundedCornerShape(16.dp),
-      color = palette.selectedRowBg,
-      border = BorderStroke(1.dp, palette.hairline),
-    ) {
-      rowContent()
-    }
-  } else {
-    Box(modifier = containerModifier) {
-      rowContent()
-    }
-  }
-}
-
-private const val HOME_OBJECTIVE_CHIP_LIMIT = 3
-
-internal fun prioritizeHomeObjectiveChips(
-  items: List<HomeActiveObjectiveItem>,
-  limit: Int = HOME_OBJECTIVE_CHIP_LIMIT,
-): List<HomeActiveObjectiveItem> = HomeActiveObjectivesCodec.sort(items).take(limit)
-
-@Composable
-internal fun HomeFlowObjectivesCard(
-  activeObjectivesState: HomeActiveObjectivesState,
-  onOpenObjectives: () -> Unit,
-  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
-  modifier: Modifier = Modifier,
-) {
-  val palette = rememberHomePalette()
-  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
-  val flowTitle = if (isKorean) "플로우" else "Flow"
-  val allObjectivesLabel = if (isKorean) "전체 목표" else "All objectives"
-  val readyItems = (activeObjectivesState as? HomeActiveObjectivesState.Ready)?.items.orEmpty()
-  val displayedItems = remember(readyItems) {
-    readyItems.filter { it.tone == HomeObjectiveTone.RUNNING }.take(HOME_OBJECTIVE_CHIP_LIMIT)
-  }
-  val subtitle = if (activeObjectivesState == HomeActiveObjectivesState.Loading) {
-    if (isKorean) "진행 중인 목표를 확인하는 중…" else "Checking active objectives…"
-  } else allObjectivesLabel
-
-  Column(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 20.dp, vertical = 6.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Surface(
-      onClick = onOpenObjectives,
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .semantics { contentDescription = allObjectivesLabel },
-      shape = RoundedCornerShape(16.dp),
-      color = palette.subtleSurface,
-      border = BorderStroke(1.dp, palette.hairline),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box(
-          modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.tabIndicatorBg),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.TrackChanges,
-            contentDescription = null,
-            tint = palette.primaryText,
-            modifier = Modifier.size(19.dp),
-          )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = flowTitle,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.primaryText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        Icon(
-          imageVector = Icons.Rounded.ChevronRight,
-          contentDescription = null,
-          tint = palette.mutedText,
-          modifier = Modifier.size(20.dp),
-        )
-      }
-    }
-
-    if (displayedItems.isNotEmpty() && onOpenObjective != null) {
-      displayedItems.forEach { item ->
-        HomeCommodoreObjectiveChip(
-          item = item,
-          isKorean = isKorean,
-          showOwnerName = true,
-          onClick = { onOpenObjective(item.commodoreId, item.id) },
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun HomeCommodoreObjectiveChip(
-  item: HomeActiveObjectiveItem,
-  onClick: () -> Unit,
-  isKorean: Boolean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean(),
-  showOwnerName: Boolean = false,
-) {
-  val palette = rememberHomePalette()
-  val (pillLabel, pillBg, pillFg) = when {
-    item.tone == HomeObjectiveTone.RUNNING ->
-      Triple(if (isKorean) "진행" else "Active", palette.statusAuroraBg, palette.statusAurora)
-    item.tone == HomeObjectiveTone.AWAITING && item.reviewKind == "criteria" ->
-      Triple(if (isKorean) "응답" else "Criteria", palette.statusPositiveBg, palette.statusPositive)
-    item.tone == HomeObjectiveTone.AWAITING ->
-      Triple(if (isKorean) "검토" else "Review", palette.statusApexBg, palette.statusApex)
-    else ->
-      Triple(if (isKorean) "대기" else "Idle", palette.tabIndicatorBg, palette.secondaryText)
-  }
-  val toneLabel = item.tone.label(isKorean)
-  val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(item.executionMode)
-  val a11yText = buildList {
-    if (isSwarm) add(com.dotobokuri.fleet.nativeapp.objectives.swarmAccessibilityLabel(isKorean))
-    add(item.title)
-    if (showOwnerName) add(item.commodoreName)
-    add(toneLabel)
-    item.progressLabel?.takeIf(String::isNotBlank)?.let(::add)
-  }.joinToString(", ")
-
-  Surface(
+  FleetRow(
+    title = commodore.name,
     onClick = onClick,
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = 44.dp)
-      .semantics { contentDescription = a11yText },
-    shape = RoundedCornerShape(12.dp),
-    color = palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 9.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = pillBg,
-      ) {
-        Text(
-          text = pillLabel,
-          style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-          ),
-          color = pillFg,
-          maxLines = 1,
-          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-      }
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-        title = item.title,
-        isSwarm = isSwarm,
-        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-        color = palette.primaryText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        korean = isKorean,
-        modifier = Modifier.weight(1f),
-      )
-      if (showOwnerName) {
-        Text(
-          text = item.commodoreName,
-          style = MaterialTheme.typography.labelSmall,
-          color = palette.mutedText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      if (!item.progressLabel.isNullOrBlank()) {
-        Text(
-          text = item.progressLabel,
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-          color = palette.secondaryText,
-          maxLines = 1,
-        )
-      }
-      Icon(
-        imageVector = Icons.Rounded.ChevronRight,
-        contentDescription = null,
-        tint = palette.mutedText,
-        modifier = Modifier.size(16.dp),
-      )
-    }
-  }
+    onLongClick = onLongClick,
+    onLongClickLabel = if (korean) "사령관 메뉴" else "Commodore menu",
+    isSelected = isSelected,
+    modifier = Modifier.semantics { stateDescription = status.label(korean) },
+    leading = { ListAvatar(working = status == CommodoreStatus.WORKING) { commodoreAvatar(commodore) } },
+    trailing = mark?.let { { FleetRowMark(it, it.label(korean)) } },
+  )
 }
 
+/** What waits for the person, as one line. A request that runs out keeps its remaining time. */
 @Composable
-internal fun HomeBottomTabBar(
-  activeTab: HomeTab,
-  reducedMotion: Boolean,
-  onSelectTab: (HomeTab) -> Unit,
-  modifier: Modifier = Modifier,
-  applyNavigationBarPadding: Boolean = true,
-  moreBadgeCount: Int = 0,
-  moreBadgeUrgent: Boolean = false,
-  containerColor: Color? = null,
-  showTopHairline: Boolean = true,
-) {
-  val palette = rememberHomePalette()
-  val tabs = HomeTab.entries
-  val targetIndex = tabs.indexOf(activeTab).coerceAtLeast(0).toFloat()
-  val animatedIndex by animateFloatAsState(
-    targetValue = targetIndex,
-    animationSpec = if (reducedMotion) {
-      snap()
-    } else {
-      tween(durationMillis = HomeMotionSpecs.TAB_MS, easing = HomeMotionSpecs.EaseOut)
-    },
-    label = "homeTabIndicator",
-  )
-
-  val barModifier = modifier
-    .fillMaxWidth()
-    .background(containerColor ?: palette.canvas)
-    .let { if (applyNavigationBarPadding) it.navigationBarsPadding() else it }
-
-  Column(modifier = barModifier) {
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(0.5.dp)
-        .background(if (showTopHairline) palette.hairline else Color.Transparent),
-    )
-
-    BoxWithConstraints(
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(48.dp)
-        .padding(horizontal = 8.dp),
-    ) {
-      val slotWidthPx = constraints.maxWidth / tabs.size.toFloat()
-      val pillWidth = 64.dp
-      val pillHeight = 40.dp
-
-      // Sliding active capsule behind the active icon.
-      Box(
-        modifier = Modifier
-          .fillMaxHeight()
-          .width(maxWidth / tabs.size)
-          .offset {
-            IntOffset(x = (animatedIndex * slotWidthPx).roundToInt(), y = 0)
-          },
-        contentAlignment = Alignment.Center,
-      ) {
-        Box(
-          modifier = Modifier
-            .size(width = pillWidth, height = pillHeight)
-            .clip(CircleShape)
-            .background(palette.tabIndicatorBg),
+internal fun HomeAttentionRow(attention: AttentionUiBridge) {
+  val first = attention.rows.firstOrNull() ?: return
+  val korean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+  val total = attention.counts.total
+  val now = rememberAttentionClockMillis(active = attention.counts.hasUrgent, clock = attention.clock)
+  val left = first.expiresAt?.let { attentionSecondsLeft(it, now) }
+  FleetRow(
+    title = if (korean) "확인 필요 ${total}건" else "$total need you",
+    subtitle = first.detail.ifBlank { first.title },
+    onClick = { if (total == 1) attention.openRow(first) else attention.openFullList(AttentionReturnOrigin.HOME) },
+    trailing = {
+      if (left != null) {
+        Text(
+          if (korean) "${left}초" else "${left}s", maxLines = 1, style = MaterialTheme.typography.bodySmall,
+          color = if (left <= AttentionMotionSpecs.LOW_SECONDS) tokens.coralInk else tokens.warnInk,
         )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
-        tabs.forEach { tab ->
-          val isSelected = tab == activeTab
-          val icon = when (tab) {
-            HomeTab.HOME -> if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home
-            HomeTab.CONVERSATION -> if (isSelected) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline
-            HomeTab.MORE -> if (isSelected) Icons.Rounded.GridView else Icons.Outlined.GridView
-          }
-
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxHeight()
-              .semantics {
-                selected = isSelected
-                contentDescription = tab.label(isKorean)
-              }
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Tab,
-                onClick = { onSelectTab(tab) },
-              ),
-            contentAlignment = Alignment.Center,
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isSelected) palette.primaryText else palette.mutedText,
-                modifier = Modifier.size(23.dp),
-              )
-              if (tab == HomeTab.MORE && moreBadgeCount > 0) {
-                AttentionCountBadge(
-                  count = moreBadgeCount,
-                  urgent = moreBadgeUrgent,
-                  modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 12.dp, y = (-8).dp)
-                    .background(palette.subtleSurface, CircleShape),
-                )
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+      } else FleetRowMark(FleetMark.NEEDS_YOU, FleetMark.NEEDS_YOU.label(korean))
+    },
+  )
 }
 
 @Composable

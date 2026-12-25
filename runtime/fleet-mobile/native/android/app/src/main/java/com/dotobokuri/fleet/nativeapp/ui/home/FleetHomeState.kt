@@ -75,8 +75,6 @@ class HomeScopeState(
   initialSelectedCommodoreId: String? = null,
   initialHomeListIndex: Int = 0,
   initialHomeListOffset: Int = 0,
-  initialSplitOverviewIndex: Int = 0,
-  initialSplitOverviewOffset: Int = 0,
 ) {
   var activeTab: HomeTab by mutableStateOf(initialTab)
     private set
@@ -122,10 +120,6 @@ class HomeScopeState(
     firstVisibleItemScrollOffset = initialHomeListOffset,
   )
   val drawerListState: LazyListState = LazyListState()
-  val splitOverviewListState: LazyListState = LazyListState(
-    firstVisibleItemIndex = initialSplitOverviewIndex,
-    firstVisibleItemScrollOffset = initialSplitOverviewOffset,
-  )
 
   fun selectTab(tab: HomeTab) {
     if (tab != HomeTab.CONVERSATION) returnToAdmiral = false
@@ -190,8 +184,6 @@ class HomeNavigationStore {
         state.selectedCommodoreId.orEmpty(),
         state.homeListState.firstVisibleItemIndex.toString(),
         state.homeListState.firstVisibleItemScrollOffset.toString(),
-        state.splitOverviewListState.firstVisibleItemIndex.toString(),
-        state.splitOverviewListState.firstVisibleItemScrollOffset.toString(),
         state.admiralSelected.toString(),
         state.returnToAdmiral.toString(),
       )
@@ -199,7 +191,7 @@ class HomeNavigationStore {
 
   internal fun restoreEntries(entries: List<ArrayList<String>>) {
     for (row in entries) {
-      if (row.size < 8) continue
+      if (row.size < 6) continue
       val key = HomeScopeKey(activeConsoleId = row[0], accountKey = row[1])
       val tab = runCatching { HomeTab.valueOf(row[2]) }.getOrDefault(HomeTab.HOME)
       val selectedId = row[3].ifEmpty { null }
@@ -209,14 +201,12 @@ class HomeNavigationStore {
         initialSelectedCommodoreId = selectedId,
         initialHomeListIndex = row[4].toIntOrNull()?.coerceAtLeast(0) ?: 0,
         initialHomeListOffset = row[5].toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        initialSplitOverviewIndex = row[6].toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        initialSplitOverviewOffset = row[7].toIntOrNull()?.coerceAtLeast(0) ?: 0,
       )
-      if (row.getOrNull(8) == "true") {
+      if (row.getOrNull(6) == "true") {
         restored.openAdmiral()
         restored.selectTab(tab)
       }
-      if (row.getOrNull(9) == "true") restored.rememberAdmiralOrigin()
+      if (row.getOrNull(7) == "true") restored.rememberAdmiralOrigin()
       scopes[key] = restored
     }
   }

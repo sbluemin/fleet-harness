@@ -503,16 +503,6 @@ internal fun shouldShowCommodoreRecipients(
   return mentions.toSet() != others
 }
 
-internal fun taskForceRowTimestamp(summary: TaskForceSummary): Long =
-  summary.preview?.at ?: summary.createdAt
-
-internal fun taskForceRowPreview(summary: TaskForceSummary, emptyLabel: String): String {
-  val (body, quotes) = ConversationQuoteCodec.split(summary.preview?.text.orEmpty())
-  val plain = stripPreviewMarkdown(body.ifBlank { quotes.firstOrNull()?.excerpt.orEmpty() })
-  if (plain.isNotEmpty()) return plain
-  return summary.topic.trim().ifEmpty { emptyLabel }
-}
-
 internal fun stripPreviewMarkdown(raw: String): String {
   if (raw.isBlank()) return ""
   return raw
@@ -553,33 +543,3 @@ internal fun formatSystemEntryText(
   }
   return strings.systemMessage(entry.code, subject)
 }
-
-internal sealed interface TaskForceHomeMixedItem<out C> {
-  val rosterId: String
-  val activityAt: Long
-
-  data class Commodore<C>(
-    override val rosterId: String,
-    override val activityAt: Long,
-    val value: C,
-  ) : TaskForceHomeMixedItem<C>
-
-  data class TaskForce(val summary: TaskForceSummary) : TaskForceHomeMixedItem<Nothing> {
-    override val rosterId: String get() = summary.id
-    override val activityAt: Long get() = taskForceRowTimestamp(summary)
-  }
-}
-
-internal fun <C> sortMixedByRosterOrder(
-  items: List<TaskForceHomeMixedItem<C>>,
-  rosterOrder: List<String>,
-): List<TaskForceHomeMixedItem<C>> {
-  val rank = rosterOrder.withIndex().associate { (i, id) -> id to i }
-  return items.sortedBy { rank[it.rosterId] ?: rosterOrder.size }
-}
-
-internal fun <C> selectRecentMixedActivity(
-  items: List<TaskForceHomeMixedItem<C>>,
-  limit: Int = 8,
-): List<TaskForceHomeMixedItem<C>> =
-  items.filter { it.activityAt > 0L }.sortedByDescending { it.activityAt }.take(limit)

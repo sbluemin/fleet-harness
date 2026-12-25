@@ -1,5 +1,16 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.dotobokuri.fleet.nativeapp.more.MoreProjection
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
 import com.dotobokuri.fleet.nativeapp.conversation.HomeConversationHeader
 import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
 import androidx.activity.compose.PredictiveBackHandler
@@ -134,7 +145,6 @@ import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceRoomStore
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
-import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -322,7 +332,19 @@ internal fun FleetHomeScreen(
       )
     }
 
+    val context = LocalContext.current
+    val reads = remember(model.activeConsoleId) { SessionReadStore.forConversations(context, model.activeConsoleId) }
+    val openConversation = scopeState.selectedCommodoreId?.takeIf {
+      scopeState.activeTab == HomeTab.CONVERSATION && !isCoveredByOverlay && taskForceState?.visit == null
+    }
+    var unread by remember(reads) { mutableStateOf(emptySet<String>()) }
+    LifecycleResumeEffect(reads, model.commodores, openConversation) {
+      unread = reads.unread(model.commodores.associate { it.id to it.lastReplyAt }, openConversation)
+      onPauseOrDispose {}
+    }
+
     CompositionLocalProvider(
+      LocalUnreadCommodores provides unread,
       LocalAttentionPorts provides providedAttentionPorts,
       LocalAdmiralReducedMotion provides reducedMotion,
     ) {
@@ -391,7 +413,6 @@ internal fun FleetHomeScreen(
     val searchVisibility = remember { Animatable(if (scopeState.isSearchOpen) 1f else 0f) }
     val conversationBackAnimatable = remember { Animatable(0f) }
     var skipNextConversationPopAnim by remember { mutableStateOf(false) }
-    var showDrawerConversationHint by remember { mutableStateOf(false) }
     val isSearchVisible by remember(scopeState) {
       derivedStateOf { scopeState.isSearchOpen || searchVisibility.value > 0.001f }
     }
@@ -415,9 +436,6 @@ internal fun FleetHomeScreen(
 
     var wasDrawerVisible by remember { mutableStateOf(false) }
     LaunchedEffect(drawerController.isVisible) {
-      if (!drawerController.isVisible && showDrawerConversationHint) {
-        showDrawerConversationHint = false
-      }
       if (wasDrawerVisible && !drawerController.isVisible) {
         moreController.onDrawerClosed(
           liveSession = liveMoreSession,
@@ -655,7 +673,6 @@ internal fun FleetHomeScreen(
           scopeState.closeSearch()
           // Never expose the previous DM or the More pane if the room is removed.
           scopeState.returnToHome()
-          showDrawerConversationHint = false
           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           if (searchVisibility.value > 0f) {
             coroutineScope.launch { searchVisibility.snapTo(0f) }
@@ -678,7 +695,6 @@ internal fun FleetHomeScreen(
         if (activeTaskForceVisit != null && onCloseTaskForce?.invoke(activeTaskForceVisit) != true) return@select
         if (isCoveredByOverlay) onDismissOverlay?.invoke()
         clearFocusAndKeyboard()
-        showDrawerConversationHint = false
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         scopeState.openCommodoreConversation(commodore.id)
         if (searchVisibility.value > 0f) {
@@ -838,7 +854,6 @@ internal fun FleetHomeScreen(
           // Only select the owner's conversation if root live-session verification accepts opening detail.
           if (open(commodoreId, objectiveId)) {
             clearFocusAndKeyboard()
-            showDrawerConversationHint = false
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             scopeState.openCommodoreConversation(commodoreId)
             if (searchVisibility.value > 0f) {
@@ -887,7 +902,6 @@ internal fun FleetHomeScreen(
               scopeState.selectTab(HomeTab.CONVERSATION)
             } else {
               clearFocusAndKeyboard()
-              showDrawerConversationHint = true
               drawerController.open(reducedMotion = reducedMotion)
             }
           }
@@ -950,17 +964,10 @@ internal fun FleetHomeScreen(
                   onOpenDrawer = handleOpenDrawer,
                   railWidthDp = splitListWidthDp,
                   railHeader = {
-                    MoreHomeHeader(model, moreStrings, handleOpenConsoleManager, openUnifiedOrRosterSearch, onRefresh)
+                    HomeRailTitle(moreStrings.moreTitle, handleOpenDrawer)
                   },
                   railFooter = {
-                    HomeBottomTabBar(
-                      activeTab = scopeState.activeTab,
-                      reducedMotion = reducedMotion,
-                      onSelectTab = handleSelectTab,
-                      applyNavigationBarPadding = true,
-                      moreBadgeCount = attentionBridge?.counts?.moreTab(attentionBridge.isFullListOpen) ?: 0,
-                      moreBadgeUrgent = attentionBridge?.counts?.hasUrgent == true,
-                    )
+                    Spacer(Modifier.navigationBarsPadding())
                   },
                   rightPaneModifier = Modifier.coveredByObjectives(isCoveredByOverlay),
                   rightPaneOverride = if (attentionBridge?.isFullListOpen == true) {
@@ -1018,11 +1025,9 @@ internal fun FleetHomeScreen(
                   onOpenObjectiveFromTaskForce = onOpenObjective,
                   onOpenDrawer = handleOpenDrawer,
                   onOpenConsoleManager = handleOpenConsoleManager,
-                  onOpenSearch = openSearchAnimated,
                   onOpenCreate = handleOpenCreate,
                   onRefresh = onRefresh,
                   onRetry = onRetry,
-                  onRetryObjectives = if (model.errorMessage != null) onRetry else ({ objectivesRefreshNonce += 1 }),
                   onSelectCommodore = handleSelectCommodore,
                   onSelectTab = handleSelectTab,
                   onOpenObjectives = handleOpenObjectivesFromHome,
@@ -1169,6 +1174,10 @@ internal fun FleetHomeScreen(
               drawerWidthPx * (1f - drawerController.progress) > avatarEdgePx
           }
         }
+        val drawerShortcuts = remember(moreSession, moreRegistrations, moreCounts, moreStrings) {
+          MoreProjection.projectDrawerShortcuts(moreSession, moreRegistrations, moreCounts, moreStrings)
+        }
+        val settingsStamp = moreController.snapshotStamp(moreSession, MoreKeys.SETTINGS_RAIL_ENTRY_ID)
         MongleVisibilityGroup(covered = !drawerVisible || avatarsOffscreen) {
           HomeGlassDrawerOverlay(
             admiralNav = admiralNav,
@@ -1184,7 +1193,6 @@ internal fun FleetHomeScreen(
             reducedMotion = reducedMotion,
             activeTab = scopeState.activeTab,
             selectedCommodoreId = scopeState.selectedCommodoreId,
-            showConversationPickHint = showDrawerConversationHint,
             commodores = model.commodores,
             drawerListState = scopeState.drawerListState,
             commodoreAvatar = commodoreAvatar,
@@ -1196,19 +1204,6 @@ internal fun FleetHomeScreen(
               moreController.cancelPendingDrawerAction()
               handleSelectTab(HomeTab.HOME)
               drawerController.close(reducedMotion = reducedMotion)
-            },
-            onSelectConversation = {
-              if (activeTaskForceVisit != null || selectedCommodore != null || scopeState.admiralSelected) {
-                moreController.cancelPendingDrawerAction()
-                handleSelectTab(HomeTab.CONVERSATION)
-                drawerController.close(reducedMotion = reducedMotion)
-              } else {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                showDrawerConversationHint = true
-                coroutineScope.launch {
-                  scopeState.drawerListState.animateScrollToItem(0)
-                }
-              }
             },
             onSelectMore = {
               moreController.cancelPendingDrawerAction()
@@ -1222,34 +1217,15 @@ internal fun FleetHomeScreen(
             onOpenSearch = {
               moreController.cancelPendingDrawerAction()
               drawerController.close(reducedMotion = reducedMotion)
-              openSearchAnimated()
+              openUnifiedOrRosterSearch()
             },
-            onOpenConsoleManager = {
-              moreController.cancelPendingDrawerAction()
-              drawerController.close(reducedMotion = reducedMotion)
-              onOpenConsoleManager()
-            },
-            moreShortcutsContent = {
-              MoreDrawerShortcutFragment(
-                session = moreSession,
-                registrations = moreRegistrations,
-                counts = moreCounts,
-                controller = moreController,
-                onRequestCloseDrawer = { drawerController.close(reducedMotion = reducedMotion) },
-                strings = moreStrings,
-              )
-            },
-            moreFooterActions = {
-              MoreDrawerFooterActions(
-                session = moreSession,
-                registrations = moreRegistrations,
-                counts = moreCounts,
-                controller = moreController,
-                onRequestCloseDrawer = { drawerController.close(reducedMotion = reducedMotion) },
-                strings = moreStrings,
-              )
-            },
-            showRosterSearchInFooter = moreRegistrations.search?.onOpenGlobal == null,
+            onOpenSettings = if (drawerShortcuts.showSettingsButton) {
+              {
+                if (moreController.queueDrawerSettingsTap(settingsStamp, liveMoreSession, liveMoreRegistrations)) {
+                  drawerController.close(reducedMotion = reducedMotion)
+                }
+              }
+            } else null,
             taskForces = readyTaskForces,
             selectedTaskForceId = activeTaskForceVisit?.id,
             avatarLooks = avatarLooks,
@@ -1259,7 +1235,6 @@ internal fun FleetHomeScreen(
                 if (handleOpenTaskForce(tf.id, tfGeneration) && isCoveredByOverlay) onDismissOverlay?.invoke()
               }
             } else null,
-            onOpenCreate = handleOpenCreate,
             connectedDeviceCount = presenceDevices?.devices?.size,
             onOpenConnectedDevices = if (presenceDevices != null) {
               {
@@ -1373,35 +1348,14 @@ internal fun FleetHomeScreen(
 }
 
 @Composable
-private fun MoreHomeHeader(
-  model: HomeUiModel,
-  strings: MoreStrings,
-  openConsoleManager: () -> Unit,
-  openRosterSearch: () -> Unit,
-  refresh: () -> Unit,
-) {
-  val palette = rememberHomePalette()
+private fun HomeRailTitle(title: String, onOpenDrawer: () -> Unit) {
   Row(verticalAlignment = Alignment.CenterVertically) {
-    HomeConsolePill(
-      consoleLabel = model.consoleLabel,
-      connectionStatus = model.connectionStatus,
-      onClick = openConsoleManager,
-      modifier = Modifier.weight(1f),
+    FleetIconButton(
+      Icons.Outlined.Menu,
+      if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "탐색 서랍 열기" else "Open navigation drawer",
+      onOpenDrawer,
     )
-    IconButton(onClick = openRosterSearch) {
-      Icon(
-        Icons.Rounded.Search,
-        strings.searchAria,
-        tint = palette.primaryText,
-      )
-    }
-    IconButton(enabled = !model.isRefreshing, onClick = refresh) {
-      Icon(
-        Icons.Rounded.Refresh,
-        if (strings.isKorean) "목록 새로고침" else "Refresh list",
-        tint = palette.primaryText,
-      )
-    }
+    FleetTitle(title, Modifier.padding(start = 4.dp).semantics { heading() })
   }
 }
 
@@ -1429,14 +1383,11 @@ private fun Modifier.coveredByObjectives(covered: Boolean): Modifier =
 private fun LazyListScope.homeCommodoreListItems(
   model: HomeUiModel,
   selectedCommodoreId: String?,
-  sectionTitle: String,
   compact: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   onSelectCommodore: (CommodoreItem) -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
-  chipsByCommodore: Map<String, List<HomeActiveObjectiveItem>> = emptyMap(),
-  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
   taskForces: List<TaskForceSummary> = emptyList(),
   selectedTaskForceId: String? = null,
   taskForceUnavailable: Boolean = false,
@@ -1508,10 +1459,6 @@ private fun LazyListScope.homeCommodoreListItems(
         }
       }
 
-      item(key = "__list_section__") {
-        HomeSectionHeader(title = sectionTitle)
-      }
-
       val buckets = HomeSidebarLayoutLogic.buildBuckets(model.sidebarLayout, model.commodores)
       val canManage = sidebarController?.canManage == true
       buckets.forEach { bucket ->
@@ -1520,7 +1467,6 @@ private fun LazyListScope.homeCommodoreListItems(
           item(key = "__sec_header_${secId ?: "__none__"}__") {
             SidebarSectionHeaderRow(
               section = bucket.section,
-              itemCount = bucket.items.size,
               collapsed = bucket.collapsed,
               compact = compact,
               canManage = canManage,
@@ -1542,9 +1488,6 @@ private fun LazyListScope.homeCommodoreListItems(
               isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
               commodoreAvatar = commodoreAvatar,
               onClick = { onSelectCommodore(commodore) },
-              compact = compact,
-              objectiveChips = if (compact) emptyList() else chipsByCommodore[commodore.id].orEmpty(),
-              onOpenObjective = if (compact) null else onOpenObjective,
               onLongClick = if (canManage) ({ sidebarController?.openContextMenu(commodore) }) else null,
             )
           }
@@ -1560,12 +1503,9 @@ private fun LazyListScope.homeCommodoreListItems(
             summary = tf,
             avatarLooks = avatarLooks,
             memberName = tfMemberName,
-            timeLabel = formatHomeTaskForceTime(taskForceRowTimestamp(tf)),
             onClick = { onSelectTaskForce(tf) },
             selected = tf.id == selectedTaskForceId,
-            showSelectedDot = compact,
             strings = tfStrings,
-            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 2.dp),
           )
         }
       }
@@ -1666,16 +1606,8 @@ private fun SinglePaneHomeLayout(
   onReturnToHome: () -> Unit,
   sidebarController: HomeSidebarInteractionController? = null,
 ) {
-  val chipsByCommodore = remember(activeObjectivesState) {
-    (activeObjectivesState as? HomeActiveObjectivesState.Ready)
-      ?.items
-      ?.groupBy { it.commodoreId }
-      ?.mapValues { (_, chips) -> prioritizeHomeObjectiveChips(chips) }
-      .orEmpty()
-  }
   val attention = LocalAttentionUiBridge.current
   val attentionRows = attention?.rows.orEmpty()
-  val counts = attention?.counts
 
   if (attention?.isFullListOpen == true) {
     AttentionFullScreen(
@@ -1719,15 +1651,11 @@ private fun SinglePaneHomeLayout(
             Column(
               Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) {
-              HomeFloatingTopBar(
+              HomeTopBar(
                 consoleLabel = model.consoleLabel,
                 connectionStatus = model.connectionStatus,
                 onOpenDrawer = onOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
-                onOpenSearch = onOpenSearch.takeIf {
-                  moreSession.hasValidSession && (moreSession.accessLevel == MoreAccessLevel.READ_ONLY ||
-                    moreRegistrations.search?.onOpenGlobal != null || model.commodores.isNotEmpty())
-                },
                 onOpenCreate = onOpenCreate,
               )
               ComputerStatus()
@@ -1739,55 +1667,23 @@ private fun SinglePaneHomeLayout(
                 LazyColumn(
                   state = scopeState.homeListState,
                   modifier = Modifier.fillMaxSize(),
-                  contentPadding = PaddingValues(bottom = 24.dp),
+                  contentPadding = PaddingValues(
+                    top = 8.dp,
+                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                  ),
                 ) {
-                  admiralEntry(admiralNav)
                   if (attention != null && attentionRows.isNotEmpty()) {
-                    item(key = "__home_attention_summary__") {
-                      AttentionPhoneSummarySection(
-                        rows = attentionRows,
-                        counts = attention.counts,
-                        onOpenRow = attention.openRow,
-                        onSeeAll = { attention.openFullList(AttentionReturnOrigin.HOME) },
-                        clock = attention.clock,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                      )
-                    }
+                    item(key = "__home_attention_summary__") { HomeAttentionRow(attention) }
                   }
-
-                  item(key = "__home_hero__") {
-                    HomeHeroHeader(
-                      consoleLabel = model.consoleLabel,
-                      commodoreCount = model.commodores.size,
-                      isLoading = model.isLoading,
-                      hasError = model.errorMessage != null,
-                      selectedCommodore = selectedCommodore,
-                      commodoreAvatar = commodoreAvatar,
-                      onResumeSelected = onSelectCommodore,
-                    )
-                  }
-
-                  if (onOpenObjectives != null && activeObjectivesState != HomeActiveObjectivesState.Unavailable) {
-                    item(key = "__home_flow_objectives__") {
-                      HomeFlowObjectivesCard(
-                        activeObjectivesState = activeObjectivesState,
-                        onOpenObjectives = onOpenObjectives,
-                        onOpenObjective = onOpenObjective,
-                      )
-                    }
-                  }
-
+                  admiralEntry(admiralNav)
                   homeCommodoreListItems(
                     model = model,
                     selectedCommodoreId = selectedCommodore?.id,
-                    sectionTitle = if (tfStrings.isKorean) "사령관" else "Commodores",
                     compact = false,
                     commodoreAvatar = commodoreAvatar,
                     onSelectCommodore = onSelectCommodore,
                     onRefresh = onRefresh,
                     onRetry = onRetry,
-                    chipsByCommodore = chipsByCommodore,
-                    onOpenObjective = onOpenObjective,
                     taskForces = taskForces,
                     selectedTaskForceId = selectedTaskForceId,
                     taskForceUnavailable = taskForceUnavailable,
@@ -1841,14 +1737,13 @@ private fun SinglePaneHomeLayout(
 
           HomeTab.MORE -> {
             MorePhoneScreen(
+              modifier = Modifier.navigationBarsPadding(),
               session = moreSession,
               registrations = moreRegistrations,
               counts = moreCounts,
               controller = moreController,
               onOpenDrawer = onOpenDrawer,
-              topBarCenter = {
-                MoreHomeHeader(model, moreStrings, onOpenConsoleManager, onOpenSearch, onRefresh)
-              },
+              topBarCenter = { FleetTitle(moreStrings.moreTitle) },
               strings = moreStrings,
               reducedMotion = moreLightMotion,
               onOpenLocalSearch = onOpenSearch,
@@ -1858,18 +1753,6 @@ private fun SinglePaneHomeLayout(
       }
     }
 
-    // Under a conversation the bar continues the chat page without a seam, as in 6272638ac.
-    val underConversation = scopeState.activeTab == HomeTab.CONVERSATION && (selectedCommodore != null || scopeState.admiralSelected)
-    HomeBottomTabBar(
-      activeTab = scopeState.activeTab,
-      reducedMotion = reducedMotion,
-      onSelectTab = onSelectTab,
-      applyNavigationBarPadding = true,
-      moreBadgeCount = counts?.moreTab(summaryVisible = scopeState.activeTab == HomeTab.HOME) ?: 0,
-      moreBadgeUrgent = counts?.hasUrgent == true,
-      containerColor = if (underConversation) chatPageColor(LocalFleetDarkTheme.current) else null,
-      showTopHairline = !underConversation,
-    )
   }
 }
 
@@ -1911,11 +1794,9 @@ private fun SplitHomeLayout(
   onOpenObjectiveFromTaskForce: ((commodoreId: String, objectiveId: String) -> Boolean)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
-  onOpenSearch: () -> Unit,
   onOpenCreate: (() -> Unit)? = null,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
-  onRetryObjectives: () -> Unit,
   onSelectCommodore: (CommodoreItem) -> Unit,
   onSelectTab: (HomeTab) -> Unit,
   onOpenObjectives: (() -> Unit)?,
@@ -1925,7 +1806,6 @@ private fun SplitHomeLayout(
 ) {
   val palette = rememberHomePalette()
   val attention = LocalAttentionUiBridge.current
-  val counts = attention?.counts
 
   Row(
     modifier = Modifier.fillMaxSize(),
@@ -1935,46 +1815,13 @@ private fun SplitHomeLayout(
         .width(leftPaneWidthDp)
         .fillMaxHeight(),
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .statusBarsPadding()
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        HomeConsolePill(
-          consoleLabel = model.consoleLabel,
-          connectionStatus = model.connectionStatus,
-          onClick = onOpenConsoleManager,
-          modifier = Modifier.weight(1f),
-        )
-        if (onOpenCreate != null) {
-          Spacer(modifier = Modifier.width(8.dp))
-          HomeCircularIconButton(
-            onClick = onOpenCreate,
-            contentDescriptionText = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "새로 만들기" else "Create new",
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Add,
-              contentDescription = null,
-              tint = palette.primaryText,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        HomeCircularIconButton(
-          onClick = onOpenSearch,
-          contentDescriptionText = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "사령관 검색" else "Search Commodores",
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = palette.primaryText,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
+      HomeTopBar(
+        consoleLabel = model.consoleLabel,
+        connectionStatus = model.connectionStatus,
+        onOpenDrawer = onOpenDrawer,
+        onOpenConsoleManager = onOpenConsoleManager,
+        onOpenCreate = onOpenCreate,
+      )
 
       if (attention?.isFullListOpen != true) ComputerStatus()
       PullToRefreshBox(
@@ -1987,13 +1834,18 @@ private fun SplitHomeLayout(
         LazyColumn(
           state = scopeState.homeListState,
           modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+          contentPadding = PaddingValues(
+            top = 8.dp,
+            bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+          ),
         ) {
+          if (attention != null && attention.rows.isNotEmpty() && !attention.isFullListOpen) {
+            item(key = "__home_attention_summary__") { HomeAttentionRow(attention) }
+          }
           admiralEntry(admiralNav)
           homeCommodoreListItems(
             model = model,
             selectedCommodoreId = selectedCommodore?.id,
-            sectionTitle = if (tfStrings.isKorean) "전체 사령관" else "All Commodores",
             compact = true,
             commodoreAvatar = commodoreAvatar,
             onSelectCommodore = onSelectCommodore,
@@ -2015,15 +1867,6 @@ private fun SplitHomeLayout(
         }
       }
 
-      HomeBottomTabBar(
-        activeTab = scopeState.activeTab,
-        reducedMotion = reducedMotion,
-        onSelectTab = onSelectTab,
-        applyNavigationBarPadding = true,
-        moreBadgeCount = counts?.moreTab(summaryVisible = attention.isFullListOpen ||
-          (scopeState.activeTab == HomeTab.HOME && activeTaskForceVisit == null)) ?: 0,
-        moreBadgeUrgent = counts?.hasUrgent == true,
-      )
     }
 
     Box(
@@ -2093,27 +1936,12 @@ private fun SplitHomeLayout(
             )
           }
           else -> {
-            HomeSplitOverviewPane(
-              consoleLabel = model.consoleLabel,
-              connectionStatus = model.connectionStatus,
-              commodores = model.commodores,
-              isLoading = model.isLoading,
-              errorMessage = model.errorMessage,
-              activeObjectivesState = activeObjectivesState,
-              listState = scopeState.splitOverviewListState,
-              commodoreAvatar = commodoreAvatar,
-              onOpenDrawer = onOpenDrawer,
-              onSelectCommodore = onSelectCommodore,
-              onRetry = onRetry,
-              onRetryObjectives = onRetryObjectives,
-              onOpenObjectives = onOpenObjectives,
-              onOpenObjective = onOpenObjective,
-              onOpenCreate = onOpenCreate,
-              taskForces = taskForces,
-              selectedTaskForceId = activeTaskForceVisit?.id,
-              avatarLooks = avatarLooks,
-              onSelectTaskForce = onSelectTaskForce,
-            )
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+              Text(
+                if (tfStrings.isKorean) "왼쪽에서 대화를 고르세요." else "Choose a conversation on the left.",
+                style = MaterialTheme.typography.bodyLarge, color = palette.secondaryText,
+              )
+            }
           }
         }
       }
@@ -2155,3 +1983,6 @@ private fun singlePaneTabTransition(
     }
   }
 }
+
+private fun formatHomeTaskForceTime(epochMs: Long): String =
+  if (epochMs <= 0L) "" else java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(epochMs))
