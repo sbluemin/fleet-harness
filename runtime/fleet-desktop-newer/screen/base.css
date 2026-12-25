@@ -59,3 +59,9 @@ body,
   pointer-events: none;
   background: transparent;
 }
+
+/* Fleet Browser is omitted in fleet-desktop-newer: collapse the rail divider and empty chip slot. */
+.context-rail-divider.is-browser,
+.context-rail-chip-slot:empty {
+  display: none;
+}
