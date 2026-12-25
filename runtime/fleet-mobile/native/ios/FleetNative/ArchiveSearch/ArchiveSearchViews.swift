@@ -504,6 +504,7 @@ struct ArchiveListView: View {
   @State private var selecting = false
   @State private var selected: Set<String> = []
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   init(store: ArchiveSearchStore, embedded: Bool = false, onOpenSearch: (() -> Void)? = nil) {
@@ -618,7 +619,9 @@ struct ArchiveListView: View {
     let ko = strings.isKorean
     let visit = store.visitID
     let revision = store.data.archiveSnapshot?.revision
-    return HStack(spacing: 0) {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+    return layout {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           Picker(ko ? "사령관" : "Commodore", selection: $ownerID) {
