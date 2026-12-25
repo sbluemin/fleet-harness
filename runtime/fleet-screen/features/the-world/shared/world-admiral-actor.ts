@@ -7,7 +7,9 @@ import {
   type AdmiralStateView,
   type AdmiralStyle,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import { resolveAdmiralWorkKind } from "./admiral-work-motion.js";
 
 export { DEFAULT_ADMIRAL_STYLE };
 
@@ -22,6 +24,8 @@ interface DelegatedQuestions {
 
 export interface WorldAdmiralSnapshot {
   readonly star: AdmiralStarState;
+  /** 제독이 직접 일하는 중이면 지금 단계나 도구의 이름. */
+  readonly step: string | null;
   readonly style: AdmiralStyle;
   readonly questions: ReadonlyMap<string, DelegatedQuestions>;
 }
@@ -41,9 +45,15 @@ function parseStar(raw: unknown, fallback: AdmiralStarState): AdmiralStarState {
     ? value : fallback;
 }
 
+function parseStep(raw: unknown, fallback: string | null): string | null {
+  if (!isRecord(raw)) return fallback;
+  return typeof raw.step === "string" ? raw.step : null;
+}
+
 /** 상태 조회보다 늦게 도착한 소켓 변경만 기록한다. */
 export interface WorldAdmiralChanges {
   star?: AdmiralStarState;
+  step?: string | null;
   style?: AdmiralStyle;
   fullState: boolean;
   readonly questions: Map<string, DelegatedQuestions | null>;
@@ -64,6 +74,7 @@ export function readWorldAdmiralSnapshot(
   }
   return {
     star: changes?.star ?? parseStar(state.star, "idle"),
+    step: changes?.step !== undefined ? changes.step : parseStep(state.run, null),
     style: changes?.style ?? sanitizeAdmiralStyle(state.style, DEFAULT_ADMIRAL_STYLE),
     questions,
   };
@@ -92,15 +103,17 @@ export function applyWorldAdmiralEvent(
     case "activity":
     case "cleared": {
       const star = parseStar(event.star, current.star);
+      const step = parseStep(event.run, current.step);
       if (changes && isRecord(event.star)) changes.star = star;
+      if (changes && isRecord(event.run)) changes.step = step;
       const row = event.delegation;
       if (event.op === "delegation" && isRecord(row) && typeof row.id === "string") {
         const questions = new Map(current.questions);
         updateQuestions(questions, row);
         changes?.questions.set(row.id, questions.get(row.id) ?? null);
-        return { ...current, star, questions };
+        return { ...current, star, step, questions };
       }
-      return current.star === star ? current : { ...current, star };
+      return current.star === star && current.step === step ? current : { ...current, star, step };
     }
     default:
       return current;
@@ -115,6 +128,7 @@ export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot) {
   let count = 0;
   for (const item of snapshot.questions.values()) count += item.count;
   const star = count > 0 ? "attention" : snapshot.star;
+  const activity: MongleActivity | null = star === "working" ? resolveAdmiralWorkKind(snapshot.step) : null;
   return {
     role: "admiral",
     actorKind: "admiral",
@@ -126,7 +140,7 @@ export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot) {
     admiralStyle: snapshot.style,
     admiralStarState: star,
     state: STAR_STATES[star],
-    activity: null,
+    activity,
     workStep: null,
     askCount: star === "attention" ? Math.max(1, count) : 0,
     needsAttention: star === "attention",

@@ -7,7 +7,9 @@ import {
   planAtlasBatches,
   type AtlasBatch,
 } from "@fleet-console/ui/mongle-3d-renderer";
+import { admiralWorkSlot, admiralWorkTime } from "../../the-world/shared/admiral-work-motion.js";
 import {
+  ADMIRAL_AVATAR_WORK_LEVEL,
   ADMIRAL_CAPE_CODE,
   ADMIRAL_FRAG_SRC,
   ADMIRAL_HAT_CODE,
@@ -159,6 +161,9 @@ interface MountedAdmiral {
   prevState: AdmiralStarState;
   transProgress: number;
   transStartedAt: number;
+  /** 지금 칸을 시작할 때의 활동. 칸이 바뀔 때만 새 활동을 따른다. */
+  workActivity: string | null;
+  workSlot: number | null;
   activeTrick: AdmiralStarTrick;
   lastTrick: Exclude<AdmiralStarTrick, "none"> | null;
   trickStartedAt: number;
@@ -647,7 +652,7 @@ function fitSurface(activeEngine: SharedEngine, width: number, height: number, n
 
 function drawKey(res: number, p: DrawParams): string {
   const r = p.rig;
-  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
+  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.legStride.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
 }
 
 function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): void {
@@ -1023,6 +1028,7 @@ function renderEntries(
   const isLinking = programSlot?.status === "linking";
 
   const elapsedSec = (now - startTime) * 0.001;
+  const workTimeSec = admiralWorkTime();
   const lightBg = isLightTheme();
   const fuzz = currentAvatarFuzz();
   const motion = currentMotionMode();
@@ -1082,13 +1088,18 @@ function renderEntries(
       }
     }
 
+    const workSlot = spec.state === "working" ? admiralWorkSlot(workTimeSec, ADMIRAL_AVATAR_WORK_LEVEL) : null;
+    if (workSlot !== null && entry.workSlot !== workSlot) entry.workActivity = spec.activity;
+    entry.workSlot = workSlot;
+
     const rig = computeAdmiralRig(createEmptyAdmiralRig(), {
       state: spec.state,
       prevState: entry.prevState,
       transBlend: frozen ? 1 : entry.transProgress,
-      activity: spec.activity,
+      activity: entry.workActivity,
       attentionTone: spec.attentionTone,
       timeSec: frozen ? 0 : elapsedSec,
+      workTimeSec,
       frozen,
       trick: entry.activeTrick,
       trickProgress,
@@ -1164,6 +1175,8 @@ export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DS
     prevState: spec.state,
     transProgress: 1,
     transStartedAt: 0,
+    workActivity: null,
+    workSlot: null,
     activeTrick: "none",
     lastTrick: null,
     trickStartedAt: 0,

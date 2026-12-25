@@ -3869,6 +3869,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         admiralTrickScheduler.getTrickRemainingSec(),
         currentAdmiralTrail,
         userControlActive,
+        admiralRuntimeState.activity,
       );
     }
 

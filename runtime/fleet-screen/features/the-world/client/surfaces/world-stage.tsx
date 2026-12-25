@@ -2384,6 +2384,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setAdmiralLiveState({
       enabled: admiralLive.enabled,
       starState: admiralLive.starState,
+      activity: admiralLive.activity,
       hasError: admiralLive.hasError,
       openAsksCount: admiralLive.openAsksCount,
       openAsksByCommodoreId: admiralLive.openAsksByCommodoreId,
@@ -2391,6 +2392,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       suppressIdleTricks: store.sittingAtCampfire || store.photoMode || store.overviewMode,
     });
   }, [
+    admiralLive.activity,
     admiralLive.enabled,
     admiralLive.hasError,
     admiralLive.openAsksByCommodoreId,

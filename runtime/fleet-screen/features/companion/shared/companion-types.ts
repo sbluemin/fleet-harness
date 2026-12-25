@@ -228,6 +228,8 @@ export interface CompanionActorPoseState extends ActorPresentation {
   readonly isSelected: boolean;
   readonly isHovered: boolean;
   readonly dragging: boolean;
+  /** 서서 일할 때의 몸짓 세기. 메뉴와 동작 줄이기를 따른다. */
+  readonly workMotion: CompanionMotionMode;
   readonly behaviorKind: CompanionBehaviorKind;
 }
 

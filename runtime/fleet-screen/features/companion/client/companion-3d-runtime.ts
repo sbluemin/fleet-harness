@@ -1,6 +1,6 @@
 import {
-  ACESFilmicToneMapping,
   AmbientLight,
+  CustomToneMapping,
   DirectionalLight,
   DoubleSide,
   Matrix4,
@@ -9,6 +9,7 @@ import {
   PerspectiveCamera,
   RingGeometry,
   Scene,
+  ShaderChunk,
   SRGBColorSpace,
   Vector3,
   WebGLRenderer,
@@ -20,6 +21,7 @@ import {
   sanitizeAvatarFuzz,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import { ADMIRAL_TONE_CURVE_GLSL } from "../../admiral/client/admiral-3d-glsl.js";
 import {
   acquireSharedMongleRigResources,
   createMongleActorRig,
@@ -117,6 +119,7 @@ export interface CompanionSceneRendererAdapter {
     readonly info: CompanionRendererInfoSnapshot;
     readonly projection: CompanionActorProjection | null;
     readonly hasActiveTransition?: boolean | undefined;
+    readonly hasWorkMotion?: boolean | undefined;
   };
   dispose(): void;
 }
@@ -213,6 +216,14 @@ interface ActivePointerGesture {
   dragging: boolean;
 }
 
+/** 콘솔 아바타와 같은 톤 곡선을 three의 빈 `CustomToneMapping` 자리에 넣는다. 더 월드는 ACES를 쓰므로 바뀌지 않는다. */
+function installAdmiralToneCurve(): void {
+  ShaderChunk.tonemapping_pars_fragment = ShaderChunk.tonemapping_pars_fragment.replace(
+    "vec3 CustomToneMapping( vec3 color ) { return color; }",
+    `${ADMIRAL_TONE_CURVE_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return admiralToneCurve( color * toneMappingExposure ); }`,
+  );
+}
+
 function createThreeCompanionRendererAdapter(
   canvas: HTMLCanvasElement,
   initialArea: CompanionWorkArea,
@@ -226,8 +237,8 @@ function createThreeCompanionRendererAdapter(
     preserveDrawingBuffer: false,
   });
   renderer.setClearColor(0x000000, 0);
-  renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
+  installAdmiralToneCurve();
+  renderer.toneMapping = CustomToneMapping;
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.shadowMap.enabled = false;
   renderer.info.autoReset = false;
@@ -270,7 +281,6 @@ function createThreeCompanionRendererAdapter(
 
   let current: RigEntry | null = null;
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
-  const warmLightDir = new Vector3(0.68, 0.45, 0.58).normalize();
   const worldTint = new Vector3(1, 1, 1);
   const viewProj = new Matrix4();
   const rayScratch = new Vector3();
@@ -313,6 +323,7 @@ function createThreeCompanionRendererAdapter(
         tone: spec.tone,
         quaker: spec.quaker,
         starlight: true,
+        consoleAura: true,
         role: "commodore",
         scale: actorScale,
       });
@@ -443,6 +454,7 @@ function createThreeCompanionRendererAdapter(
 
       let projection: CompanionActorProjection | null = null;
       let hasActiveTransition = false;
+      let hasWorkMotion = false;
       selectionRingMesh.visible = pose?.isSelected === true;
 
       if (!pose) {
@@ -470,9 +482,6 @@ function createThreeCompanionRendererAdapter(
           isSelected: pose.isSelected,
           isNearPlayer: false,
           isHovered: pose.isHovered || pose.dragging,
-          sceneNight: isDarkTheme ? 0.38 : 0,
-          warmLightDir,
-          warmLightStrength: isDarkTheme ? 0.24 : 0,
           contactTilt,
           contactOffsetY: 0.014 * actorScale,
           elapsed: context.elapsedSec,
@@ -482,6 +491,8 @@ function createThreeCompanionRendererAdapter(
           viewProj,
           admiralStarState: pose.spec.admiralStarState,
           admiralTrail: pose.spec.admiralStyle.trail,
+          admiralWorkMotion: pose.workMotion,
+          lightBackground: !isDarkTheme,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
           blush: pose.blush,
@@ -490,6 +501,7 @@ function createThreeCompanionRendererAdapter(
           jumpVel: pose.jumpVel,
         });
         hasActiveTransition = rig.isHoverTransitioning();
+        hasWorkMotion = rig.isWorkMotionActive();
 
         // 주의를 끄는 동안에는 머리 위에 빛나는 구슬이 뜬다. 배지가 구슬을 가리지 않는 높이다.
         const topHeightFactor = pose.spec.admiralStarState === "attention" ? 1.94 : pose.spec.hat === "none" ? 1.38 : 1.62;
@@ -528,6 +540,7 @@ function createThreeCompanionRendererAdapter(
         },
         projection,
         hasActiveTransition,
+        hasWorkMotion,
       };
     },
 
@@ -603,6 +616,7 @@ export function createCompanion3dRuntime(
   let wokeFromThrottledTimer = false;
   let idleThrottled = false;
   let lastHasActiveTransition = false;
+  let lastHasWorkMotion = false;
   const resolveBaseDpr = (scaleFactor: number): number => {
     const raw = Number.isFinite(scaleFactor) && scaleFactor > 0
       ? scaleFactor
@@ -840,6 +854,7 @@ export function createCompanion3dRuntime(
     lastRendererInfo = result.info;
     projectedHit = result.projection;
     lastHasActiveTransition = result.hasActiveTransition === true;
+    lastHasWorkMotion = result.hasWorkMotion === true;
     framesRendered += 1;
     lastRenderAt = nowMs;
     const wallNowMs = now();
@@ -857,8 +872,11 @@ export function createCompanion3dRuntime(
   const needsHighRateRender = (): boolean =>
     dirty || hasActiveHighRateReason();
 
+  /** 걷기와 일하는 몸짓은 20Hz로 그린다. */
+  const hasCalmMotion = (): boolean => simulation.hasCalmMotion() || lastHasWorkMotion;
+
   const canThrottleIdle = (): boolean =>
-    !needsHighRateRender() && !simulation.hasCalmMotion();
+    !needsHighRateRender() && !hasCalmMotion();
 
   const ensureIdleRoamTimerScheduled = (): void => {
     if (roamTimer === null && activeGesture === null && !interactionLocked) {
@@ -960,6 +978,7 @@ export function createCompanion3dRuntime(
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       lastHasActiveTransition = false;
+      lastHasWorkMotion = false;
       clearIdleWakeTimer();
       clearRoamTimer();
       renderState = "empty-stopped";
@@ -970,7 +989,7 @@ export function createCompanion3dRuntime(
     // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 산책·유휴 동작(20Hz) / 사람이 부른 반응(60Hz 상한).
     const activeHighRateNow = hasActiveHighRateReason();
     const highRateNow = dirty || activeHighRateNow;
-    const calmNow = !highRateNow && simulation.hasCalmMotion();
+    const calmNow = !highRateNow && hasCalmMotion();
     const idleNow = !highRateNow && !calmNow;
 
     if (idleNow && framesRendered > 0 && lastRenderAt > 0) {
@@ -1048,7 +1067,7 @@ export function createCompanion3dRuntime(
       ensureIdleRoamTimerScheduled();
       ensureFrameScheduled();
     } else if (
-      simulation.hasCalmMotion()
+      hasCalmMotion()
       && activeGesture === null
       && !interactionLocked
       && !simulation.isHovered()

@@ -2423,6 +2423,7 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
     return {
       enabled: true,
       starState,
+      activity: sharedAdmiralActor.activity,
       starReason,
       hasError,
       activeTasks,

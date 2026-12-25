@@ -684,6 +684,7 @@ export function createCompanionRoamSimulation(
       if (
         prev.name === spec.name
         && prev.admiralStarState === spec.admiralStarState
+        && prev.activity === spec.activity
         && prev.askCount === spec.askCount
         && prev.admiralStyle.tone === spec.admiralStyle.tone
         && prev.admiralStyle.hat === spec.admiralStyle.hat
@@ -1053,6 +1054,7 @@ export function createCompanionRoamSimulation(
         isSelected: selected,
         isHovered: hovered,
         dragging: a.dragging,
+        workMotion: reducedMotion || a.dragging ? "still" : preferences.motionMode,
         behaviorKind: resolveBehaviorKind(a),
       };
     },

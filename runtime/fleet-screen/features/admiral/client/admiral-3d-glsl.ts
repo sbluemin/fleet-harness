@@ -7,6 +7,12 @@ import {
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MONGLE_SDF_MATH_GLSL, PLUSH_VIVID_TONES, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
 import { ADMIRAL_HATS_SDF_GLSL } from "@fleet-console/ui/mongle-3d-hat-glsl";
+import {
+  createAdmiralWorkPose,
+  resolveAdmiralWorkKind,
+  sampleAdmiralWorkPose,
+  type AdmiralWorkLevel,
+} from "../../the-world/shared/admiral-work-motion.js";
 
 /**
  * 더 월드 별빛 요정(`mongle-actor-rig.ts`, `ACTOR_KIND == 2`) + 5종 모자(`uHat`)·5종 망토(`uCape`) 기반
@@ -71,6 +77,16 @@ export const ADMIRAL_CAPE_CODE: Readonly<Record<AdmiralAvatarCape, number>> = {
 export const ADMIRAL_YAW = -0.18;
 export const ADMIRAL_PITCH = 0.08;
 export const ADMIRAL_POSE_TRANSITION_MS = 360;
+/** 콘솔 아바타에는 움직임 메뉴가 없어 컴패니언의 기본값과 같은 세기로 일한다. */
+export const ADMIRAL_AVATAR_WORK_LEVEL: AdmiralWorkLevel = "calm";
+
+/**
+ * 제독의 색을 정하는 톤 곡선. 컴패니언도 이 곡선으로 그린다.
+ * three의 ACES는 색 채널을 섞어 레몬색 몸을 베이지로 바랜다. 이 곡선은 채널마다 따로 눌러 채도를 지킨다.
+ */
+export const ADMIRAL_TONE_CURVE_GLSL = `vec3 admiralToneCurve(vec3 c) {
+  return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+}`;
 
 /**
  * 더 월드 별빛 요정 기본 색조.
@@ -88,6 +104,14 @@ export function resolveAdmiralStarRgb(tone: IdentityTone = "amber"): MongleRgb {
     rgb[2] * 0.82 + 0.18,
   ];
 }
+
+/** 상태별 후광 색(선형). 컴패니언도 이 색으로 그린다. `toLinear`가 먼저 있어야 한다. */
+export const ADMIRAL_STATE_AURA_GLSL = `vec3 admiralStateAura(int state, int attentionTone) {
+  if (state == 1) return toLinear(mix(vec3(1.0, 0.87, 0.34), vec3(0.30, 0.88, 0.98), 0.36));
+  if (state == 2) return toLinear(mix(vec3(1.0, 0.90, 0.40), vec3(0.28, 0.92, 0.56), 0.38));
+  if (state == 3) return toLinear(attentionTone == 1 ? vec3(0.99, 0.34, 0.36) : vec3(1.0, 0.70, 0.16));
+  return toLinear(vec3(1.0, 0.88, 0.40));
+}`;
 
 export interface AdmiralAnimRig {
   offX: number;
@@ -160,15 +184,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function normalizeActivity(activity: string | null | undefined): "think" | "read" | "edit" | "delegate" | "default" {
-  if (!activity) return "default";
-  const low = activity.toLowerCase();
-  if (low.includes("think") || low.includes("plan") || low.includes("reason")) return "think";
-  if (low.includes("read") || low.includes("search") || low.includes("fetch") || low.includes("inspect")) return "read";
-  if (low.includes("edit") || low.includes("write") || low.includes("code") || low.includes("tool")) return "edit";
-  if (low.includes("delegate") || low.includes("dispatch") || low.includes("commodore") || low.includes("steer")) return "delegate";
-  return "default";
-}
+const workPose = createAdmiralWorkPose();
 
 function computeBaseStateRig(
   out: AdmiralAnimRig,
@@ -177,6 +193,7 @@ function computeBaseStateRig(
   attentionTone: AdmiralAttentionTone,
   t: number,
   frozen: boolean,
+  workTime: number,
 ): void {
   out.offX = 0;
   out.offY = 0;
@@ -261,48 +278,8 @@ function computeBaseStateRig(
   }
 
   if (state === "working") {
-    // 경쾌한 고개·팔 리듬, 별빛 오라 맥동, 왕관 통통 바운스, 집중 표정
-    const kind = normalizeActivity(activity);
-    const beat = Math.sin(t * 5.2);
-    const bounce = Math.abs(beat);
-    const armSwing = Math.sin(t * 6.8);
-    out.offY = bounce * 0.058;
-    out.scaleX = 1.0 - (bounce - 0.45) * 0.06;
-    out.scaleY = 1.0 + (bounce - 0.45) * 0.075;
-    out.scaleZ = 1.0 - (bounce - 0.45) * 0.04;
-    out.roll = Math.sin(t * 3.2) * 0.11;
-    out.pitchAdd = 0.05 + Math.sin(t * 5.2) * 0.055;
-    out.yawAdd = Math.sin(t * 2.5) * 0.12;
-    out.wingFlapL = 0.18 + armSwing * 0.34;
-    out.wingFlapR = 0.18 - armSwing * 0.34;
-    out.hatBounce = Math.max(0, Math.sin(t * 5.2 - 0.55)) * 0.058;
-    out.auraBoost = 0.52 + 0.28 * (0.5 + 0.5 * Math.sin(t * 5.6));
-    out.eyeX = Math.sin(t * 2.6) * 0.045;
-    out.eyeY = -0.015 + Math.cos(t * 2.0) * 0.015;
-    out.exprMode = 4;
-
-    if (kind === "think") {
-      out.roll = -0.14 + Math.sin(t * 2.1) * 0.06;
-      out.pitchAdd = -0.05;
-      out.eyeX = Math.sin(t * 1.5) * 0.05;
-      out.eyeY = 0.045;
-    } else if (kind === "read") {
-      const scan = Math.sin(t * 3.0);
-      out.pitchAdd = 0.09 + Math.sin(t * 6.0) * 0.025;
-      out.yawAdd = scan * 0.14;
-      out.eyeX = scan * 0.058;
-      out.eyeY = -0.038;
-    } else if (kind === "edit") {
-      const tap = Math.sin(t * 9.2);
-      out.scaleX = 1.0 + tap * 0.055;
-      out.scaleY = 1.0 - tap * 0.065;
-      out.wingFlapR = 0.24 + Math.sin(t * 11.0) * 0.36;
-      out.hatBounce = Math.abs(Math.sin(t * 9.2 - 0.4)) * 0.052;
-    } else if (kind === "delegate") {
-      out.yawAdd = 0.14 + Math.sin(t * 3.4) * 0.08;
-      out.wingFlapR = 0.52 + Math.sin(t * 8.4) * 0.30;
-      out.fightPose = 0.25 + Math.max(0, Math.sin(t * 4.2)) * 0.22;
-    }
+    sampleAdmiralWorkPose(workPose, resolveAdmiralWorkKind(activity), workTime, ADMIRAL_AVATAR_WORK_LEVEL);
+    Object.assign(out, workPose);
     return;
   }
 
@@ -516,6 +493,8 @@ export interface ComputeAdmiralRigInput {
   readonly activity?: string | null;
   readonly attentionTone: AdmiralAttentionTone;
   readonly timeSec: number;
+  /** 일하는 몸짓의 시계. 넘기지 않으면 `timeSec`을 쓴다. */
+  readonly workTimeSec?: number;
   readonly frozen: boolean;
   readonly trick: AdmiralStarTrick;
   /** 현재 트릭 진행도(0..1). `trick === "none"`일 때는 무시된다. */
@@ -529,13 +508,13 @@ const rigPrevScratch = createEmptyAdmiralRig();
  * 현재 작업 상태·전이 블렌드·대기 랜덤 트릭을 합산해 3D 별빛 요정의 CPU 리그 값을 계산한다.
  */
 export function computeAdmiralRig(out: AdmiralAnimRig, input: ComputeAdmiralRigInput): AdmiralAnimRig {
-  computeBaseStateRig(rigCurrScratch, input.state, input.activity, input.attentionTone, input.timeSec, input.frozen);
+  computeBaseStateRig(rigCurrScratch, input.state, input.activity, input.attentionTone, input.timeSec, input.frozen, input.workTimeSec ?? input.timeSec);
 
   const blend = input.frozen || input.prevState === input.state ? 1 : smoothstep(0, 1, clamp(input.transBlend, 0, 1));
   if (blend >= 0.999) {
     Object.assign(out, rigCurrScratch);
   } else {
-    computeBaseStateRig(rigPrevScratch, input.prevState, input.activity, input.attentionTone, input.timeSec, false);
+    computeBaseStateRig(rigPrevScratch, input.prevState, input.activity, input.attentionTone, input.timeSec, false, input.workTimeSec ?? input.timeSec);
     out.offX = mix(rigPrevScratch.offX, rigCurrScratch.offX, blend);
     out.offY = mix(rigPrevScratch.offY, rigCurrScratch.offY, blend);
     out.offZ = mix(rigPrevScratch.offZ, rigCurrScratch.offZ, blend);
@@ -798,6 +777,7 @@ vec3 mapScene(vec3 p, AnimRig rig) {
 }
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
+${ADMIRAL_TONE_CURVE_GLSL}
 
 vec3 plushColorAt(vec3 q) {
   vec3 col = uBaseCol;
@@ -805,20 +785,7 @@ vec3 plushColorAt(vec3 q) {
   return mix(col, mix(col, vec3(1.0, 0.98, 0.78), 0.35), tipBright * 0.50);
 }
 
-vec3 stateAuraColor() {
-  if (uState == 1) {
-    return toLinear(mix(vec3(1.0, 0.87, 0.34), vec3(0.30, 0.88, 0.98), 0.36));
-  }
-  if (uState == 2) {
-    return toLinear(mix(vec3(1.0, 0.90, 0.40), vec3(0.28, 0.92, 0.56), 0.38));
-  }
-  if (uState == 3) {
-    return (uAttentionTone == 1)
-      ? toLinear(vec3(0.99, 0.34, 0.36))
-      : toLinear(vec3(1.0, 0.70, 0.16));
-  }
-  return toLinear(vec3(1.0, 0.88, 0.40));
-}
+${ADMIRAL_STATE_AURA_GLSL}
 
 void main() {
   vec2 uv = (vUv - 0.5) * 2.0;
@@ -834,7 +801,7 @@ void main() {
   ro.y += 0.11;
 
   AnimRig rig = unpackAnimRig();
-  vec3 auraColLin = stateAuraColor();
+  vec3 auraColLin = admiralStateAura(uState, uAttentionTone);
 
   // 바닥 접지 음영 + 상태 후광 반사 (소형 20px 미니 아이콘에서는 생략해 실루엣 선명도 확보)
   vec3 floorCol = vec3(0.0);
@@ -1280,8 +1247,7 @@ void main() {
   float outA = haloOutA + floorAlpha * (1.0 - haloOutA);
 
   vec3 outRgb = (outA > 0.001) ? (outPre / outA) : vec3(0.0);
-  outRgb = (outRgb * (2.51 * outRgb + 0.03)) / (outRgb * (2.43 * outRgb + 0.59) + 0.14);
-  outRgb = pow(clamp(outRgb, 0.0, 1.0), vec3(1.0 / 2.2));
+  outRgb = pow(admiralToneCurve(outRgb), vec3(1.0 / 2.2));
 
   fragColor = vec4(outRgb, clamp(outA, 0.0, 1.0));
 }
