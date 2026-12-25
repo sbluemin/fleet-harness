@@ -39,12 +39,30 @@ napi_value Install(napi_env env, napi_callback_info info) {
   }
   return nullptr;
 }
+
+// Hovering must not open anything while another app holds a button, and
+// forwarded mouse moves do not say so.
+napi_value IsPointerPressed(napi_env env, napi_callback_info) {
+  bool pressed = false;
+  for (int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) {
+    pressed = pressed || (GetAsyncKeyState(key) & 0x8000) != 0;
+  }
+  napi_value result = nullptr;
+  napi_get_boolean(env, pressed, &result);
+  return result;
+}
 }  // namespace
 
 NAPI_MODULE_INIT() {
   napi_value install;
+  napi_value pressed;
   if (napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &install) != napi_ok) {
     napi_throw_error(env, nullptr, "Cannot initialize companion overlay input");
+    return nullptr;
+  }
+  if (napi_create_function(env, "isPointerPressed", NAPI_AUTO_LENGTH, IsPointerPressed, nullptr, &pressed) != napi_ok ||
+      napi_set_named_property(env, install, "isPointerPressed", pressed) != napi_ok) {
+    napi_throw_error(env, nullptr, "Cannot initialize companion pointer state");
     return nullptr;
   }
   return install;

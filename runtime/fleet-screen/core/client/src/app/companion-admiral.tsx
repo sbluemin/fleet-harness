@@ -343,7 +343,7 @@ function CompanionAdmiralStageContent({
 }
 
 /** 퀵 입력은 담긴 만큼만 자란다. 창이나 껍데기가 맞출 높이를 알린다. */
-function useQuickHeight(element: HTMLElement | null, onHeight: ((height: number) => void) | undefined): void {
+export function useQuickHeight(element: HTMLElement | null, onHeight: ((height: number) => void) | undefined): void {
   useLayoutEffect(() => {
     if (!element || !onHeight || typeof ResizeObserver === "undefined") return undefined;
     const measure = (): void => onHeight(Math.ceil(element.offsetHeight));

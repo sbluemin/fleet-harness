@@ -12,11 +12,14 @@ import {
   ADMIRAL_QUICK_WIDTH,
   COMPANION_CHAT_DEFAULT_HEIGHT,
   COMPANION_CHAT_DEFAULT_WIDTH,
+  ADMIRAL_WAYS_SIZE,
   computeAdmiralQuickBounds,
+  computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
   computeCompanionPlanningBounds,
   fitCompanionBounds,
   resizeCompanionBounds,
+  type AdmiralWaysPlacement,
   type CompanionBounds,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import {
@@ -52,7 +55,7 @@ import {
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
-import { chatHitBounds, containsBounds, quickRoom, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
+import { chatHitBounds, containsBounds, NO_CHAT_OVERFLOW, quickRoom, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
@@ -84,6 +87,8 @@ const CHAT_PASSTHROUGH_POLL_MS = 16;
 const CHAT_IDLE_MS = 20_000;
 /** 콘솔 창이 끝내 뜨지 않으면 비워 둔 채팅 창을 거둔다. */
 const CONSOLE_HANDOFF_MS = 2_000;
+/** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
+const DRAWN_MS = 34;
 /** 보낸 말이 제독 곁에 그려질 때까지 채팅 창을 남겨 두는 시간. */
 const WORDS_HANDOFF_MS = 120;
 /** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
@@ -212,6 +217,8 @@ export interface CompanionControllerDeps {
   readonly globalShortcut?: CompanionGlobalShortcutAdapter;
   /** macOS: 이미지를 창에 붙이지 않고 고른다. 투명한 창에 붙이면 운영체제가 빈 곳까지 회색으로 덮는다. */
   readonly pickImages?: () => Promise<CompanionPickedImages>;
+  /** 어느 앱에서든 마우스 단추를 누르고 있는가. */
+  readonly isPointerPressed?: () => boolean;
   readonly getBridge: () => ScreenBridge | null;
   readonly onCloseSenderSockets?: (contents: BridgeWebContents) => void;
   readonly onStateChanged?: () => void;
@@ -246,6 +253,7 @@ export interface CompanionController {
   /** 채팅의 변이나 모서리를 끌고 있다. 손을 떼면 크기를 기억한다. */
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
+  pointerPressed(): { readonly pressed: boolean };
   /** 새로 만든 채팅 창이 글을 받을 준비가 됐다. */
   chatReady(): { readonly ok: true };
   savePosition(position: CompanionSavedPosition): { readonly ok: true };
@@ -465,8 +473,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
-  /** 이 창이 한 번이라도 글을 받을 준비를 마쳤다. */
-  let chatReadyOnce = false;
   let chatIdleTimer: ReturnType<typeof setTimeout> | null = null;
   /** 새로 만든 채팅 창을 투명하게 둔 동안에만 있다. */
   let chatVeilTimer: ReturnType<typeof setTimeout> | null = null;
@@ -476,7 +482,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatConnectionId: string | null = null;
   let chatAnchor: CompanionAnchor | null = null;
   let quickHeight = QUICK_DEFAULT_HEIGHT;
-  let chatOverflow: CompanionChatOverflow = { top: 0, bottom: 0 };
+  let chatOverflow: CompanionChatOverflow = NO_CHAT_OVERFLOW;
   /** 창 왼쪽 위에서 잰 카드의 자리. 창을 끌면 카드도 함께 간다. */
   let roomSize = { width: 0, height: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
@@ -803,6 +809,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const bounds = quickBounds();
     return { ...bounds, x: bounds.x - workArea.x, y: bounds.y - workArea.y };
   };
+  /** 키보드로 펴는 두 갈래가 설 자리. 오버레이가 펴는 자리와 같고, 창 왼쪽 위에서 잰다. */
+  const waysInRoom = (anchor: CompanionAnchor): AdmiralWaysPlacement => {
+    const { side, x, y } = computeAdmiralWaysPlacement(workArea, anchor, ADMIRAL_WAYS_SIZE);
+    const card = quickBounds();
+    return { side, x: workArea.x + x - card.x + cardInRoom.x, y: workArea.y + y - card.y + cardInRoom.y };
+  };
   const chatBounds = (): CompanionBounds => talk.form === "quick"
     ? quickBounds()
     : computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
@@ -818,6 +830,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     connectionId: chatConnectionId ?? serverConnectionId(),
     card: cardInRoom,
     ...(talk.form === "quick" ? { quickBounds: quickBoundsInWorkArea() } : {}),
+    ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
   });
 
   const emitStateChanged = (): void => {
@@ -1076,6 +1089,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
    * 띄우기를 미루지는 않는다. Windows에서는 앞 창이 되는 데도 시간이 걸려 그만큼 더 늦게 열린다.
    */
   const veilChat = (window: CompanionChatWindowLike): void => {
+    if (chatVeilTimer !== null) clearTimeout(chatVeilTimer);
     window.setOpacity?.(0);
     chatVeilTimer = setTimeout(unveilChat, CHAT_READY_TIMEOUT_MS);
   };
@@ -1285,6 +1299,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     quickShownTimer = null;
     if (quickShown || talk.form !== "quick") return;
     quickShown = true;
+    unveilChat();
     emitStateChanged();
   };
 
@@ -1395,7 +1410,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatWindow = created;
     chatContents = createdContents;
     chatLoaded = false;
-    chatReadyOnce = false;
     chatPassthrough = false;
 
     const bridge = deps.getBridge();
@@ -1512,7 +1526,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) createChat(bounds);
     if (!chatWindow) return;
     stopIdleChat();
-    if (!chatReadyOnce && !deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
+    // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
+    if (!deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
     placeCard(bounds, !chatWindow.isVisible());
 
     // 채팅창이 열리거나 이동할 때 오버레이 호버 이름표 잔상을 즉시 정리한다.
@@ -1732,7 +1747,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     else if (!wasOpen) chatAnchor = null;
     if (!wasOpen) {
       quickHeight = QUICK_DEFAULT_HEIGHT;
-      chatOverflow = { top: 0, bottom: 0 };
+      chatOverflow = NO_CHAT_OVERFLOW;
       quickShown = false;
       if (quickShownTimer !== null) clearTimeout(quickShownTimer);
       quickShownTimer = setTimeout(markQuickShown, QUICK_SHOWN_TIMEOUT_MS);
@@ -2100,10 +2115,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return runTalk(event, { ...(connectionId !== undefined ? { connectionId } : {}), ...(anchor ? { anchor } : {}) });
     },
 
-    setQuickSize({ height, top, bottom }: CompanionQuickSizeInput): { readonly ok: true } {
+    setQuickSize({ height, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
       if (talk.form !== "quick") return { ok: true };
-      if (height > 0) markQuickShown();
-      chatOverflow = { top, bottom };
+      if (height > 0 && !quickShown) {
+        // 이 높이로 다시 그린 카드가 화면에 오를 때까지 기다린다.
+        if (quickShownTimer !== null) clearTimeout(quickShownTimer);
+        quickShownTimer = setTimeout(markQuickShown, DRAWN_MS);
+      }
+      chatOverflow = overflow;
       if (height > 0 && height !== quickHeight) {
         quickHeight = height;
         placeCard(quickBounds());
@@ -2136,6 +2155,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
+    pointerPressed(): { readonly pressed: boolean } {
+      return { pressed: deps.isPointerPressed?.() === true };
+    },
+
     async pickImages(): Promise<CompanionPickedImages> {
       if (!deps.pickImages || !chatOpen) return { files: [] };
       const picked = await this.withNativeDialogFocusGuard(deps.pickImages);
@@ -2148,8 +2171,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     chatReady(): { readonly ok: true } {
-      chatReadyOnce = true;
-      unveilChat();
+      // 퀵 입력은 카드가 제자리에 선 뒤에 보인다.
+      if (talk.form !== "quick" || quickShown) setTimeout(unveilChat, DRAWN_MS);
       return { ok: true };
     },
 

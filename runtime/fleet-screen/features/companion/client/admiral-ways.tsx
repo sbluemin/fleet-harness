@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import {
+  ADMIRAL_WAYS_SIZE,
   computeAdmiralWaysPlacement,
   type AdmiralWaysPlacement,
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
+import "./admiral-ways.css";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 
@@ -18,7 +20,6 @@ const HOLD_MS = 450;
 /** 이보다 움직이면 누른 것이 아니라 끈 것이다. */
 const HOLD_SLOP_PX = 6;
 const PAD_PX = 8;
-const SIZE = { width: 156, height: 34 };
 
 interface Point { readonly x: number; readonly y: number }
 interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
@@ -70,8 +71,11 @@ export function createAdmiralWaysTracker(options: {
   readonly box: () => Box | null;
   /** 끌고 있거나 우클릭 메뉴가 떠 있으면 거짓이다. */
   readonly mayOpen: () => boolean;
+  /** 이 화면이 모르는 곳에서 단추를 누르고 있는지 묻는다. 물을 곳이 없으면 `null`이다. */
+  readonly isPressedElsewhere?: (() => Promise<boolean> | null) | undefined;
 }): AdmiralWaysTracker {
   let open = false;
+  let disposed = false;
   let pinned = false;
   let spent = false;
   let over = false;
@@ -95,7 +99,18 @@ export function createAdmiralWaysTracker(options: {
   };
   const show = (): void => {
     opening = null;
-    if (options.mayOpen()) setOpen(true);
+    if (!options.mayOpen()) return;
+    const asked = options.isPressedElsewhere?.() ?? null;
+    if (asked === null) {
+      setOpen(true);
+      return;
+    }
+    void asked.catch(() => false).then((pressed) => {
+      if (disposed || open || !over || spent || pressedAt || opening !== null) return;
+      // 다른 앱에서 끌던 것을 들고 머물러 있다. 손을 뗄 때까지 기다린다.
+      if (pressed) opening = setTimeout(show, OPEN_MS);
+      else if (options.mayOpen()) setOpen(true);
+    });
   };
   const waitToClose = (): void => { closing ??= setTimeout(() => setOpen(false), CLOSE_MS); };
 
@@ -159,6 +174,7 @@ export function createAdmiralWaysTracker(options: {
     },
     isPinned: () => pinned,
     dispose() {
+      disposed = true;
       opening = stop(opening);
       closing = stop(closing);
       holding = stop(holding);
@@ -166,12 +182,25 @@ export function createAdmiralWaysTracker(options: {
   };
 }
 
-/** 제독에서 펴지는 두 갈래. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
-export function AdmiralWays({ open, anchor, workArea, chatOpen, t, boxRef, onChat, onConsole, onLeave }: {
-  readonly open: boolean;
+/** 오버레이와 콘솔에서는 제독의 자리에서 설 곳을 정한다. */
+export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxProps, "placement" | "area"> & {
   /** 펴는 순간의 제독. 펴진 동안에는 제독이 움직이지 않는다. */
   readonly anchor: CompanionPlacementAnchor | null;
   readonly workArea: CompanionWorkArea;
+}) {
+  const width = props.onConsole ? ADMIRAL_WAYS_SIZE.width : ADMIRAL_WAYS_SIZE.width / 2;
+  const placement = useMemo<AdmiralWaysPlacement | null>(
+    () => anchor && computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }),
+    [anchor, width, workArea.height, workArea.width],
+  );
+  return placement && <AdmiralWaysBox {...props} placement={placement} area={workArea} />;
+}
+
+interface AdmiralWaysBoxProps {
+  readonly open: boolean;
+  readonly placement: AdmiralWaysPlacement;
+  /** `placement`를 잰 자리의 크기. */
+  readonly area: { readonly width: number; readonly height: number };
   readonly chatOpen: boolean;
   readonly t: Translate<CompanionMessageKey>;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
@@ -180,12 +209,10 @@ export function AdmiralWays({ open, anchor, workArea, chatOpen, t, boxRef, onCha
   readonly onConsole: (() => void) | undefined;
   /** 키보드로 나간다. 초점을 제독에게 돌려준다. */
   readonly onLeave: () => void;
-}) {
-  const size = onConsole ? SIZE : { ...SIZE, width: SIZE.width / 2 };
-  const placement = useMemo<AdmiralWaysPlacement | null>(
-    () => anchor && computeAdmiralWaysPlacement(workArea, anchor, size),
-    [anchor, size.width, workArea.height, workArea.width],
-  );
+}
+
+/** 제독에서 펴지는 두 갈래. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
+export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onConsole, onLeave }: AdmiralWaysBoxProps) {
   // 접히는 연출 동안 이름이 먼저 바뀌지 않게 한다.
   const [label, setLabel] = useState(chatOpen);
   useLayoutEffect(() => { if (open) setLabel(chatOpen); }, [chatOpen, open]);
@@ -213,7 +240,6 @@ export function AdmiralWays({ open, anchor, workArea, chatOpen, t, boxRef, onCha
     box.addEventListener("keydown", onKeyDown);
     return () => box.removeEventListener("keydown", onKeyDown);
   }, [boxRef, open]);
-  if (!placement) return null;
   return (
     <div
       ref={boxRef}
@@ -225,7 +251,12 @@ export function AdmiralWays({ open, anchor, workArea, chatOpen, t, boxRef, onCha
       data-side={placement.side}
       data-testid="companion-admiral-ways"
       inert={!open}
-      style={{ left: `${(placement.x / workArea.width) * 100}%`, top: `${(placement.y / workArea.height) * 100}%`, ...size }}
+      style={{
+        left: `${(placement.x / area.width) * 100}%`,
+        top: `${(placement.y / area.height) * 100}%`,
+        width: onConsole ? ADMIRAL_WAYS_SIZE.width : ADMIRAL_WAYS_SIZE.width / 2,
+        height: ADMIRAL_WAYS_SIZE.height,
+      }}
       // 쓰던 입력창이 초점을 잃지 않는다.
       onMouseDown={(event) => event.preventDefault()}
     >

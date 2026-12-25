@@ -669,6 +669,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
+      isPressedElsewhere: () => latestPropsRef.current.callbacks?.isPointerPressed?.() ?? null,
       mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible,
       box: () => {
         const box = waysBoxRef.current?.getBoundingClientRect();

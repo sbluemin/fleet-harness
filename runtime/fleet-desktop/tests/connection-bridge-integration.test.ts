@@ -744,6 +744,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.pickImages",
+      "companion.pointerPressed",
       "companion.resetPosition",
       "companion.resizeChat",
       "companion.savePosition",
@@ -1553,7 +1554,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       companionChatDoc.contents,
       companionChatDoc.mainFrame,
       "companion.setQuickSize",
-      { height: 120, top: 0, bottom: 0 },
+      { height: 120, top: 0, right: 0, bottom: 0, left: 0 },
     );
     documentBoundSamples.push({ label: "action:companion.setQuickSize", value: setQuickSizeResult });
     exercisedActions.add("companion.resizeChat");
@@ -1567,6 +1568,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     exercisedActions.add("companion.pickImages");
     const pickImagesResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.pickImages", {});
     documentBoundSamples.push({ label: "action:companion.pickImages", value: pickImagesResult });
+    exercisedActions.add("companion.pointerPressed");
+    const pointerPressedResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.pointerPressed", {});
+    documentBoundSamples.push({ label: "action:companion.pointerPressed", value: pointerPressedResult });
     exercisedActions.add("companion.talk");
     const talkResult = await ipc.invokeCall(
       companionOverlayDoc.contents,

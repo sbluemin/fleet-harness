@@ -1,5 +1,7 @@
 import {
+  ADMIRAL_WAYS_SIZE,
   computeAdmiralQuickBounds,
+  computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
   type CompanionBounds,
   type CompanionPlacementAnchor,
@@ -18,8 +20,12 @@ const QUICK_REACH = 640;
 
 export interface CompanionChatOverflow {
   readonly top: number;
+  readonly right: number;
   readonly bottom: number;
+  readonly left: number;
 }
+
+export const NO_CHAT_OVERFLOW: CompanionChatOverflow = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export function containsBounds(outer: CompanionBounds, inner: CompanionBounds): boolean {
   return inner.x >= outer.x && inner.y >= outer.y
@@ -57,10 +63,19 @@ export function quickRoom(
   const reach = computeAdmiralQuickBounds(workArea, anchor, { width: quickWidth, height: QUICK_REACH });
   // 자리가 모자라면 목록은 반대쪽으로 펴진다.
   const flipped = { ...reach, y: Math.max(workArea.y, reach.y - 40), height: Math.min(workArea.height, reach.height + 80) };
-  return unionBounds(roomAround(flipped), roomAround(computeCompanionChatBounds(workArea, anchor, chatSize)));
+  const room = unionBounds(roomAround(flipped), roomAround(computeCompanionChatBounds(workArea, anchor, chatSize)));
+  if (!anchor) return room;
+  // 키보드로 펴는 두 갈래는 제독 곁에 선다.
+  const ways = computeAdmiralWaysPlacement(workArea, anchor, ADMIRAL_WAYS_SIZE);
+  return unionBounds(room, roomAround({ ...ADMIRAL_WAYS_SIZE, x: workArea.x + ways.x, y: workArea.y + ways.y }));
 }
 
-/** 창 안에서 누를 수 있는 자리. 카드와, 카드 밖으로 펼친 목록이다. */
+/** 창 안에서 누를 수 있는 자리. 카드와, 카드 밖으로 편 것까지다. */
 export function chatHitBounds(card: CompanionBounds, overflow: CompanionChatOverflow): CompanionBounds {
-  return { x: card.x, y: card.y - overflow.top, width: card.width, height: card.height + overflow.top + overflow.bottom };
+  return {
+    x: card.x - overflow.left,
+    y: card.y - overflow.top,
+    width: card.width + overflow.left + overflow.right,
+    height: card.height + overflow.top + overflow.bottom,
+  };
 }

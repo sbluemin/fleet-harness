@@ -104,6 +104,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
     readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" | "flow" }) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
+    readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
     readonly savePosition?: ((args: CompanionSavedPosition) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly resetPosition?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
@@ -352,6 +353,7 @@ export function mountCompanionOverlayDocument(
         onOpenFlow: openMainWindow && ((connectionId) => {
           void openMainWindow({ connectionId, surface: "flow" }).catch(() => {});
         }),
+        isPointerPressed: bridge.companion.pointerPressed && (async () => (await bridge.companion.pointerPressed!()).pressed),
         onPositionChange(position) {
           void bridge.companion.savePosition?.(position).catch(() => {});
         },

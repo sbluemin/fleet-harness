@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type ReactNode,
   type RefObject,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -18,7 +19,7 @@ import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-con
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { ADMIRAL_API_PATHS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import "../styles/theme.css";
 import "../styles/layout.css";
@@ -35,7 +36,8 @@ import { connectWorldStoreEvents } from "../../../../features/the-world/client/w
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
-import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
+import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves } from "./companion-chat-card.js";
 import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
@@ -142,7 +144,9 @@ export interface CompanionMainWindowTarget {
 export interface CompanionQuickSize {
   readonly height: number;
   readonly top: number;
+  readonly right: number;
   readonly bottom: number;
+  readonly left: number;
 }
 
 /** 창을 가진 쪽이 정한 상태. */
@@ -151,6 +155,8 @@ export interface CompanionChatTarget {
   readonly connectionId: string | null;
   /** 투명한 창 안에서 카드가 설 자리. */
   readonly card: CompanionBounds;
+  /** 키보드로 펴는 두 갈래가 설 자리. 퀵 입력일 때만 있다. */
+  readonly ways?: AdmiralWaysPlacement | null;
 }
 
 type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
@@ -181,6 +187,7 @@ export interface CompanionChatHandle extends ScreenHandle {
 /** 별도 창 문서가 대상과 함께 들고 있는 것. */
 interface CompanionWindowState {
   readonly card: CompanionBounds;
+  readonly ways: AdmiralWaysPlacement | null;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -448,7 +455,8 @@ function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) 
 }
 
 /** 카드 밖으로 펼치는 것들. 창은 이만큼을 더 누를 수 있게 둔다. */
-const OVERFLOWING = ".fc-unified-deck, .fc-composer-menu, .console-area-popup-root > *";
+const BESIDE = ".companion-admiral-ways[data-open]";
+const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-root > *, ${BESIDE}`;
 
 function useQuickOverflow(
   shellRef: RefObject<HTMLElement | null>,
@@ -465,14 +473,19 @@ function useQuickOverflow(
       frame = 0;
       const card = shell.getBoundingClientRect();
       let top = 0;
+      let right = 0;
       let bottom = 0;
-      for (const element of shell.querySelectorAll(OVERFLOWING)) {
+      let left = 0;
+      for (const element of shell.parentElement!.querySelectorAll(OVERFLOWING)) {
         const box = element.getBoundingClientRect();
         if (box.width === 0 || box.height === 0) continue;
         top = Math.max(top, card.top - box.top);
         bottom = Math.max(bottom, box.bottom - card.bottom);
+        if (!element.matches(BESIDE)) continue;
+        right = Math.max(right, box.right - card.right);
+        left = Math.max(left, card.left - box.left);
       }
-      const size = { height, top: Math.ceil(top), bottom: Math.ceil(bottom) };
+      const size = { height, top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left) };
       const key = JSON.stringify(size);
       if (key === told) return;
       told = key;
@@ -480,7 +493,7 @@ function useQuickOverflow(
     };
     const later = (): void => { frame ||= requestAnimationFrame(measure); };
     const changes = new MutationObserver(later);
-    changes.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+    changes.observe(shell.parentElement!, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-open"] });
     measure();
     return () => {
       changes.disconnect();
@@ -650,10 +663,10 @@ function CompanionChatApp({
                 onSelectServer={onSelectServer}
               />
             ) : (
-              <section className="companion-chat-empty" data-companion-chat-state="no-connection">
+              <CompanionChatNotice state="no-connection" onQuickHeight={quick ? setQuickHeight : undefined}>
                 <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
                 <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
-              </section>
+              </CompanionChatNotice>
             ))}
           </ConversationPresenceSurface.Provider>
           <QuotaSignInHost />
@@ -662,9 +675,28 @@ function CompanionChatApp({
           <div className="console-area-popup-root" ref={bindPopupRootRef} />
           {ui.form === "chat" ? <CompanionChatEdges onResize={handleResize} /> : null}
         </div>
+        {quick && placed && ui.ways && activeServer ? (
+          <CompanionKeyboardWays
+            placement={ui.ways}
+            locale={locale}
+            onTalk={uiStore.send}
+            onOpenFlow={() => onOpenMainWindow({ connectionId: activeServer.id, screen: { surface: "flow" } })}
+          />
+        ) : null}
       </ObjectiveLinkOpenProvider>
     </OpenUIHttpsContext.Provider>
   );
+}
+
+/** 대화를 보일 수 없을 때의 안내. 퀵 입력에서도 담긴 만큼의 높이로 선다. */
+function CompanionChatNotice({ state, onQuickHeight, children }: {
+  readonly state: string;
+  readonly onQuickHeight: ((height: number) => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  useQuickHeight(element, onQuickHeight);
+  return <section ref={setElement} className="companion-chat-empty" data-companion-chat-state={state}>{children}</section>;
 }
 
 function CompanionServerBody({
@@ -730,7 +762,7 @@ function CompanionServerBody({
 
   if (unreachable) {
     return (
-      <section className="companion-chat-empty" data-companion-chat-state={status}>
+      <CompanionChatNotice state={status} onQuickHeight={talk.form === "quick" ? onQuickHeight : undefined}>
         <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
         <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
         {status === "unauthorized" ? null : (
@@ -738,7 +770,7 @@ function CompanionServerBody({
             {strings.reconnectLabel}
           </button>
         )}
-      </section>
+      </CompanionChatNotice>
     );
   }
 
@@ -796,6 +828,7 @@ export function mountCompanionChat(
     locale: initialLocale,
     connection: "connecting",
     card: options.initialTarget.card,
+    ways: options.initialTarget.ways ?? null,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1147,7 +1180,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card });
+    uiStore.update({ card: next.card, ways: next.ways ?? null });
     uiStore.follow(next);
   };
 

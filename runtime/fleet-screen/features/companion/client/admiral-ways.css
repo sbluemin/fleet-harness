@@ -1,0 +1,190 @@
+/* 제독에게서 펴지는 두 갈래와 제독 곁의 말. 바탕화면에서는 어떤 앱 위에도 뜨므로 면을 스스로 가진다. */
+.companion-admiral-ways,
+.companion-admiral-words {
+  --words-face: rgba(28, 28, 32, 0.97);
+  --words-ink: #f6f6f8;
+  --words-quiet: rgba(246, 246, 248, 0.62);
+  --words-wash: rgba(255, 255, 255, 0.1);
+  --words-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  --words-drop: 0 8px 22px rgba(0, 0, 0, 0.4);
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  background: var(--words-face);
+  color: var(--words-ink);
+  box-shadow: var(--words-edge), var(--words-drop);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  pointer-events: auto;
+}
+
+:root[data-theme="light"] .companion-keyboard-ways .companion-admiral-ways,
+.companion-overlay-stage[data-companion-theme="light"] :is(.companion-admiral-ways, .companion-admiral-words) {
+  --words-face: rgba(255, 255, 255, 0.98);
+  --words-ink: #141416;
+  --words-quiet: rgba(20, 20, 22, 0.62);
+  --words-wash: rgba(20, 20, 22, 0.07);
+  --words-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  --words-drop: 0 8px 20px rgba(0, 0, 0, 0.14);
+}
+
+.companion-admiral-ways {
+  display: flex;
+  padding: 3px;
+  border-radius: 17px;
+  opacity: 0;
+  visibility: hidden;
+  clip-path: inset(0 50% round 17px);
+  transform: translateY(-8px);
+  transition: opacity 120ms, transform 200ms var(--ease-spring), clip-path 240ms var(--ease-spring), visibility 0s 240ms;
+}
+
+.companion-admiral-ways[data-side="right"] {
+  clip-path: inset(0 100% 0 0 round 17px);
+  transform: translateX(-8px);
+}
+
+.companion-admiral-ways[data-side="left"] {
+  clip-path: inset(0 0 0 100% round 17px);
+  transform: translateX(8px);
+}
+
+.companion-admiral-ways[data-open] {
+  opacity: 1;
+  visibility: visible;
+  clip-path: inset(-30px round 17px);
+  transform: none;
+  transition: opacity 140ms, transform 260ms var(--ease-spring), clip-path 300ms var(--ease-spring), visibility 0s;
+}
+
+.companion-admiral-ways button {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.companion-admiral-ways button:hover,
+.companion-admiral-words:hover {
+  background-image: linear-gradient(var(--words-wash), var(--words-wash));
+}
+
+.companion-admiral-ways button:focus-visible,
+.companion-admiral-words:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.companion-admiral-words {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  font-size: var(--t-base);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring);
+  animation: companion-finished-in 160ms ease-out;
+}
+
+/* 퀵 입력이 접히며 그 자리에서 줄어든다. 새로 나타난 것이 아니다. */
+.companion-admiral-words[data-arrived="from-quick"] { animation: none; }
+.companion-admiral-words[data-arrived="from-quick"] .companion-admiral-words-text { animation: companion-finished-in 200ms ease-out; }
+
+.companion-admiral-words-text {
+  display: block;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 72px;
+  padding: 10px 17px;
+}
+
+.companion-admiral-words-text > span {
+  display: block;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.companion-admiral-words-text > .is-brief {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
+}
+
+.companion-admiral-words-text > small {
+  display: block;
+  margin-top: 4px;
+  color: var(--words-quiet);
+  font-size: var(--t-xs);
+}
+
+/* 답을 기다리는 말. 한 줄로 두고 물결로 쓰는 중임을 알린다. */
+.companion-admiral-words[data-phase="sent"] .companion-admiral-words-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(90deg, var(--words-quiet) 35%, var(--words-ink) 50%, var(--words-quiet) 65%) 0 0 / 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: companion-admiral-words-wait 2.2s linear infinite;
+}
+
+/* 지나간 답. 점 셋은 쓰는 중으로 읽히므로 글 두 줄로 그린다. */
+.companion-admiral-words[data-phase="passed"] {
+  border-radius: 14px;
+}
+
+.companion-admiral-words > i {
+  position: absolute;
+  left: 9px;
+  top: 10px;
+  width: 11px;
+  height: 7px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 0 / 11px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 100% / 7px 2px no-repeat;
+}
+
+/* 메뉴가 떠 있는 동안에는 말과 팝오버가 메뉴를 가리지 않는다. */
+.companion-overlay-stage:has([data-companion-context-menu]) :is(.companion-admiral-words, .companion-admiral-ways) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes companion-admiral-words-wait {
+  from { background-position: 100% 0; }
+  to { background-position: -50% 0; }
+}
+
+.companion-overlay-stage[data-companion-reduced="true"] :is(.companion-admiral-ways, .companion-admiral-words, .companion-admiral-words-text > span) {
+  transition: none;
+  animation: none;
+}
+
+.companion-overlay-stage[data-companion-reduced="true"] .companion-admiral-words[data-phase="sent"] .companion-admiral-words-text > span {
+  background: none;
+  color: var(--words-quiet);
+}
+
+:root[data-reduce-motion="on"] .companion-keyboard-ways .companion-admiral-ways { transition: none; }
+
+@media (forced-colors: active) {
+  .companion-admiral-ways,
+  .companion-admiral-words { border: 1px solid CanvasText; }
+  .companion-admiral-ways button:focus-visible,
+  .companion-admiral-words:focus-visible { outline: 2px solid Highlight; }
+}

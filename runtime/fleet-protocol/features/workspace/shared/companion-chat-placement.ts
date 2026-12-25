@@ -192,6 +192,9 @@ export interface AdmiralWaysPlacement {
   readonly y: number;
 }
 
+/** '채팅 열기'와 '콘솔 열기'가 함께 선 팝오버의 크기. */
+export const ADMIRAL_WAYS_SIZE = { width: 156, height: 34 } as const;
+
 /** 두 갈래 팝오버가 설 자리. `workArea` 왼쪽 위에서 잰다. */
 export function computeAdmiralWaysPlacement(
   workArea: Pick<CompanionPlacementArea, "width" | "height">,

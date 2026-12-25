@@ -257,6 +257,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
   /** 팝오버의 콘솔 열기. 함대 전체를 보는 플로우로 간다. */
   readonly onOpenFlow?: ((connectionId: string) => void) | undefined;
+  /** 이 화면이 모르는 곳에서 마우스 단추를 누르고 있는가. 화면 밖의 앱 위에도 뜨는 쪽만 준다. */
+  readonly isPointerPressed?: (() => Promise<boolean>) | undefined;
   readonly onPositionChange?: ((position: CompanionSavedPosition) => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;

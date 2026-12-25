@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <stddef.h>
@@ -163,12 +164,20 @@ napi_value Authenticate(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+// 다른 앱에서 누르고 있는 단추까지 본다. 권한을 묻지 않는다.
+napi_value IsPointerPressed(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  napi_get_boolean(env, [NSEvent pressedMouseButtons] != 0, &result);
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"authenticate", nullptr, Authenticate, nullptr, nullptr, nullptr, 0, nullptr},
+    {"isPointerPressed", nullptr, IsPointerPressed, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 2, descs);
+  napi_define_properties(env, exports, 3, descs);
   return exports;
 }
 

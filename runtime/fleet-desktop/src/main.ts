@@ -461,7 +461,11 @@ async function boot(): Promise<void> {
   interface MacLocalAuthAddon {
     canAuthenticate(): boolean;
     authenticate(reason: string): Promise<void>;
+    isPointerPressed?(): boolean;
   }
+  /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 준다. */
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean };
+  let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
     const req = createRequire(import.meta.url);
@@ -2174,6 +2178,7 @@ async function boot(): Promise<void> {
           }
         : {}),
       ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
+      isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
@@ -2196,8 +2201,8 @@ async function boot(): Promise<void> {
         if (process.platform === "win32") {
           try {
             // hookWindowMessage는 반환값을 바꿀 수 없어 이 창에만 네이티브 처리기를 붙인다.
-            const install = createRequire(import.meta.url)(`./companion-overlay-${process.arch}.node`) as (handle: Buffer) => void;
-            install(win.getNativeWindowHandle());
+            windowsOverlayInput ??= createRequire(import.meta.url)(`./companion-overlay-${process.arch}.node`) as WindowsOverlayInput;
+            windowsOverlayInput(win.getNativeWindowHandle());
           } catch (error) {
             logger.error(`companion overlay input unavailable: ${describeError(error)}`);
           }

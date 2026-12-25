@@ -48,7 +48,7 @@ import {
   type AdmiralTalk,
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import type { CompanionConnectionDescriptor, CompanionConnectionKind, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
@@ -80,6 +80,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly ways?: AdmiralWaysPlacement;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -251,11 +252,19 @@ function normalizeCard(raw: unknown): CompanionBounds {
 
 function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const ways = normalizeWays(rec.ways);
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     card: normalizeCard(rec.card),
+    ...(ways ? { ways } : {}),
   };
+}
+
+function normalizeWays(raw: unknown): AdmiralWaysPlacement | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { side, x, y } = raw as Record<string, unknown>;
+  return (side === "below" || side === "left" || side === "right") && typeof x === "number" && typeof y === "number" ? { side, x, y } : null;
 }
 
 /**
@@ -951,12 +960,13 @@ export function mountDesktopCompanionChat(
   const { setQuickSize, resizeChat } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, ways }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
       connectionId: allowed ? connectionId : currentHomeConnectionId,
       card,
+      ...(ways ? { ways } : {}),
     };
   };
 

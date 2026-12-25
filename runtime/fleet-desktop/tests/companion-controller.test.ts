@@ -547,7 +547,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     // A new window stays invisible until its composer can take keys, so nobody types into a page that drops them.
     expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
     controller.chatReady();
-    expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
+    await vi.waitFor(() => expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1));
 
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = cardOnScreen(chat, controller);
@@ -611,7 +611,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const room = chat.getBounds();
     const quickCard = cardOnScreen(chat, controller);
     const presented = [chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length];
-    controller.setQuickSize({ height: quickCard.height + 60, top: 0, bottom: 0 });
+    controller.setQuickSize({ height: quickCard.height + 60, top: 0, right: 0, bottom: 0, left: 0 });
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: quickCard.width, height: quickCard.height + 60 });
     expect(chat.getBounds()).toEqual(room);
     controller.talk({ event: { type: "chat" } });
@@ -1297,6 +1297,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
       "getState",
       "openMainWindow",
+      "pointerPressed",
       "resetPosition",
       "savePosition",
       "selectDisplay",

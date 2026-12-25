@@ -665,3 +665,16 @@
   .companion-quick-words:focus-visible,
   .companion-quick-words > button:focus-visible { outline: 2px solid Highlight; }
 }
+
+.companion-chat-card[data-form="quick"] > .companion-chat-empty { flex: none; }
+
+/* 바탕화면에서 퀵 입력 다음에 Tab이 닿는 제독. 모습은 뒤 창의 제독이 가진다. */
+.companion-keyboard-ways-stop {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

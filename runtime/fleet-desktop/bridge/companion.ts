@@ -16,6 +16,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   COMPANION_CHAT_EDGES,
+  type AdmiralWaysPlacement,
   type CompanionBounds,
   type CompanionChatEdge,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
@@ -150,13 +151,17 @@ export interface CompanionChatTarget {
   readonly card: CompanionBounds;
   /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds;
+  /** 키보드로 펴는 두 갈래가 설 자리. 창 왼쪽 위에서 잰다. */
+  readonly ways?: AdmiralWaysPlacement;
 }
 
-/** 퀵 입력의 높이와, 카드 위아래로 편 목록이 넘친 만큼. */
+/** 퀵 입력의 높이와, 카드 밖으로 편 것이 네 쪽으로 넘친 만큼. */
 export interface CompanionQuickSizeInput {
   readonly height: number;
   readonly top: number;
+  readonly right: number;
   readonly bottom: number;
+  readonly left: number;
 }
 
 export interface CompanionPickedImages {
@@ -387,9 +392,9 @@ const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is numb
 
 function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { height, top, bottom } = raw;
-  return isSpan(height) && isSpan(top) && isSpan(bottom)
-    ? { height: Math.ceil(height), top: Math.ceil(top), bottom: Math.ceil(bottom) }
+  const { height, top, right, bottom, left } = raw;
+  return isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left)
+    ? { height: Math.ceil(height), top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left) }
     : null;
 }
 
@@ -619,6 +624,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validateResizeChatArgs,
+  }),
+  /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
+  pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({
+    name: "companion.pointerPressed",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
   }),
   /** 채팅에 붙일 이미지를 고른다. 고른 파일의 내용만 돌려주고 경로는 싣지 않는다. */
   pickImages: defineCompanionAction<"companion.pickImages", Record<string, never>, CompanionPickedImages>({
