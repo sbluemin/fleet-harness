@@ -12,7 +12,7 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
   val menuLabel = pick("화면 메뉴", "Screen actions")
   val preferTitle = pick("먼저 쓸 공급자", "Preferred providers")
   val preferNone = pick("없음", "None")
-  val preferNote = pick("고른 차례대로 먼저 써요.", "Used first, in the order you pick them.")
+  val preferNote = pick("고른 순서대로 한 구독씩 써요. 다 쓰거나 쓸 수 없을 때만 다음으로 넘어가요.", "Use subscriptions in the order selected. Switch only when the current one runs out or becomes unavailable.")
   val addState = pick("담지 않음", "Not in the pool")
   val addedState = pick("담김", "In the pool")
   val orderLabel = pick("순서", "Order")

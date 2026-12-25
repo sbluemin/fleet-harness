@@ -11,6 +11,26 @@ export const QUOTA_PACE_ELEVATED = 1.1;
 /** The host's polling cadence is also the basis for routing freshness. */
 export const ANTIGRAVITY_POLL_INTERVAL_MS = 15 * 60_000;
 
+export const QUOTA_CACHE_TTL_MS = 5 * 60_000;
+
+/** Allow one minute for the next observation to arrive. */
+export function maxObservationAgeMs(provider?: string): number {
+  return (provider === "antigravity" ? ANTIGRAVITY_POLL_INTERVAL_MS : QUOTA_CACHE_TTL_MS) + 60_000;
+}
+
+/** Only a current, binding limit can rule out a model selected for first use. */
+export function isQuotaWindowExhausted(
+  provider: string,
+  quota: { readonly status: string; readonly fetchedAt?: number },
+  window: { readonly usedPercent?: number; readonly resetsAt?: number; readonly period?: { readonly startsAt?: number; readonly durationMs: number } },
+  now: number,
+): boolean {
+  const at = quota.fetchedAt;
+  if (quota.status !== "ok" || at === undefined || !Number.isFinite(at) || at < 0 || at > now || now - at > maxObservationAgeMs(provider)) return false;
+  const reset = window.resetsAt ?? (window.period?.startsAt === undefined ? undefined : window.period.startsAt + window.period.durationMs);
+  return window.usedPercent === 100 && (reset === undefined || reset > now);
+}
+
 export interface QuotaWindowRisk {
   /** Normalized reset-length class; window ids like `cycle` do not name one. */
   readonly cadence?: QuotaCadence;
