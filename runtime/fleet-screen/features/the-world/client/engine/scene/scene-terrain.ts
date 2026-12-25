@@ -148,7 +148,8 @@ export function syncTerrainTerraceCaches(
   const nextZones: TerrainTerraceCache[] = [];
   for (let i = 0; i < zones.length; i += 1) {
     const zone = zones[i]!;
-    if (zone.kind === "village") continue;
+    // 캠프는 길과 지형을 만든 뒤에도 생기고 사라진다. 땅 높이를 바꾸면 이미 깔린 길이 묻힌다.
+    if (zone.kind === "village" || zone.kind === "outpost") continue;
     const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
     const outerR = flatR + 5.5;
     nextZones.push({
