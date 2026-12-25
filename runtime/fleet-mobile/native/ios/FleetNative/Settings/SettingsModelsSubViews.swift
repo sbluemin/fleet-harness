@@ -78,11 +78,7 @@ struct ModelsUndoBannerView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
-    .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
-        .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-    )
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 }
 
@@ -196,7 +192,7 @@ struct SettingsModelsCatalogSheet: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var searchField: some View {
@@ -218,11 +214,7 @@ struct SettingsModelsCatalogSheet: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
-        .stroke(FleetPalette.hairline, lineWidth: 1)
-    )
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func providerFilterChips(providers: [SettingsModelCatalogProvider]) -> some View {
@@ -359,7 +351,7 @@ struct SettingsProviderConnectionsSheet: View {
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+            .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsProvidersNote)
@@ -507,7 +499,7 @@ struct SettingsProviderConnectionsSheet: View {
                   )
                 )
                 .labelsHidden()
-                .tint(FleetPalette.secondary)
+                .toggleStyle(SettingsSwitchStyle())
                 .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy || !isIdle)
               }
             }
@@ -606,7 +598,7 @@ struct SettingsProviderConnectionsSheet: View {
               .fleetText(.body)
               .padding(.horizontal, 12)
               .padding(.vertical, 10)
-              .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+              .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               .disabled(extrasStore.modelAuthBusy)
 
             Text(strings.modelsProvidersApiKeyHint)
@@ -861,7 +853,7 @@ struct SettingsProviderConnectionsSheet: View {
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
-          .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+          .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         }
 
         let remainingMs = max(0, expiresAt - nowMs)
@@ -909,7 +901,7 @@ struct SettingsProviderConnectionsSheet: View {
                 .fleetText(.aux)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+                .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
                 .disabled(claudePasteBusy)
                 .onChange(of: claudePasteCode) { _, _ in claudePasteError = nil }
 
@@ -1185,7 +1177,7 @@ struct SettingsCliRuntimesSheet: View {
         .foregroundStyle(FleetPalette.text)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+        .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -1311,7 +1303,7 @@ struct SettingsCompactTimingSheet: View {
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+            .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsCompactHelp)
@@ -1396,7 +1388,7 @@ struct SettingsCompactTimingSheet: View {
                 }
               }
             )
-            .tint(FleetPalette.secondary)
+            .tint(FleetPalette.text)
             .disabled(!extrasStore.canWrite || extrasStore.compactCeilingSaving)
           }
         }
@@ -1429,7 +1421,7 @@ struct SettingsCompactTimingSheet: View {
         .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(selected ? FleetPalette.raised : .clear, in: Capsule())
+        .background(selected ? SettingsSurface.inset : .clear, in: Capsule())
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

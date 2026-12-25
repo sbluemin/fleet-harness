@@ -88,6 +88,7 @@ struct ConsoleActionsSheet: View {
   var body: some View {
     NavigationStack {
       Form {
+        Group {
         Section {
           VStack(alignment: .leading, spacing: 2) {
             Text(console.label).fleetText(.body, weight: .medium)
@@ -188,6 +189,8 @@ struct ConsoleActionsSheet: View {
             .accessibilityIdentifier("forgetConsoleButton")
           }
         }
+        }
+        .listRowBackground(SettingsSurface.group)
       }
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)
@@ -238,6 +241,7 @@ struct AddConsoleSheet: View {
   var body: some View {
     NavigationStack {
       Form {
+        Group {
         Section {
           HStack(spacing: 8) {
             SecureField(
@@ -334,6 +338,8 @@ struct AddConsoleSheet: View {
           .disabled(!viewModel.canSubmitLink)
           .accessibilityIdentifier("sheetSubmitConnectButton")
         }
+        }
+        .listRowBackground(SettingsSurface.group)
       }
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)
@@ -430,7 +436,7 @@ struct ConsoleDevicesView: View {
     }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
-    .background(FleetPalette.canvas)
+    .background(FleetPalette.panel)
     .navigationTitle(strings.devicesTitle)
     .navigationBarTitleDisplayMode(.inline)
     .onChange(of: tracker.supported) { _, supported in

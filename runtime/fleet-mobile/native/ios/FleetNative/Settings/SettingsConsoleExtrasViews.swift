@@ -40,7 +40,7 @@ struct SettingsPrimaryLabel: View {
     .foregroundStyle(isEnabled || isBusy ? FleetPalette.inverse : FleetPalette.secondary)
     .padding(.horizontal, FleetSpace.l)
     .frame(maxWidth: fills ? .infinity : nil, minHeight: 44)
-    .background(isEnabled || isBusy ? FleetPalette.text : FleetPalette.raised, in: Capsule())
+    .background(isEnabled || isBusy ? FleetPalette.text : FleetPalette.hairline, in: Capsule())
   }
 }
 
@@ -277,7 +277,7 @@ struct SettingsUsageDetailView: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var usageLegendSheet: some View {
@@ -475,7 +475,7 @@ struct SettingsUsageDetailView: View {
             )
           )
           .labelsHidden()
-          .tint(FleetPalette.secondary)
+          .toggleStyle(SettingsSwitchStyle())
           .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy)
         }
       }
@@ -662,7 +662,7 @@ struct SettingsUsageDetailView: View {
         .fleetText(.body)
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+        .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         .disabled(budgetSaving || !extrasStore.canWrite)
         .onChange(of: budgetDraft) { _, _ in
           budgetError = nil
@@ -1200,7 +1200,7 @@ struct SettingsModelsDetailView: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   @ViewBuilder
@@ -1776,8 +1776,7 @@ struct SettingsWhatsNewDetailView: View {
       }
     }
     .padding(.horizontal, 14)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card))
-    .overlay(RoundedRectangle(cornerRadius: FleetRadius.card).strokeBorder(FleetPalette.hairline, lineWidth: 1))
+    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card))
   }
 
   private func productTabs(_ note: SettingsReleaseNote) -> some View {

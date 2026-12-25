@@ -280,7 +280,7 @@ struct ConnectView: View {
       .listStyle(.plain)
       .listSectionSpacing(0)
       .scrollContentBackground(.hidden)
-      .background(FleetPalette.canvas)
+      .background(isManagerSheet ? FleetPalette.panel : FleetPalette.canvas)
       .tint(FleetPalette.text)
       .navigationTitle(strings.consolesTitle)
       .navigationBarTitleDisplayMode(.inline)

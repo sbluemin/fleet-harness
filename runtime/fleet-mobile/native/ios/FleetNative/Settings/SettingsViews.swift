@@ -40,18 +40,50 @@ private struct FontScalePreview: ViewModifier {
 
 // MARK: - Shared parts
 
+enum SettingsSurface {
+  /// A card on the canvas. Light `panel` is white and disappears there, so light uses `raised`.
+  static let group = adaptive(light: FleetPalette.raised, dark: FleetPalette.panel)
+  /// A field or a chosen segment inside such a card.
+  static let inset = adaptive(light: FleetPalette.canvas, dark: FleetPalette.raised)
+
+  private static func adaptive(light: Color, dark: Color) -> Color {
+    let light = UIColor(light), dark = UIColor(dark)
+    return Color(uiColor: UIColor { ($0.userInterfaceStyle == .dark ? dark : light).resolvedColor(with: $0) })
+  }
+}
+
+/// On is the text color. The system switch keeps a white knob, which would vanish on it in dark mode.
+struct SettingsSwitchStyle: ToggleStyle {
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  func makeBody(configuration: Configuration) -> some View {
+    Button { configuration.isOn.toggle() } label: {
+      Capsule()
+        .fill(configuration.isOn ? FleetPalette.text : FleetPalette.strongHairline)
+        .frame(width: 52, height: 32)
+        .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+          Circle().fill(configuration.isOn ? FleetPalette.inverse : FleetPalette.canvas).padding(3)
+        }
+        .opacity(isEnabled ? 1 : 0.5)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .animation(FleetMotion.popover(reduceMotion), value: configuration.isOn)
+    }
+    .buttonStyle(.plain)
+    .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+  }
+}
+
 /// One surface for a group of setting rows; lines are allowed only between the rows inside it.
 struct SettingsGroup<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
     VStack(spacing: 0) { content }
-      .background(FleetPalette.panel)
+      .frame(maxWidth: .infinity)
+      .background(SettingsSurface.group)
       .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
-          .strokeBorder(FleetPalette.hairline, lineWidth: 1)
-      )
   }
 }
 
@@ -563,7 +595,7 @@ struct SettingsRootView: View {
           ProgressView().accessibilityLabel(strings.saving)
         } else {
           Toggle(strings.lightMotionTitle, isOn: isOn)
-            .tint(FleetPalette.secondary)
+            .toggleStyle(SettingsSwitchStyle())
             .labelsHidden()
             .disabled(isDisabled)
         }
@@ -913,7 +945,8 @@ struct SettingsChoiceSheetView: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(FleetPalette.panel)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             .accessibilityAddTraits(appearanceStore.colorMode == mode ? .isSelected : [])
           }
 
@@ -937,7 +970,8 @@ struct SettingsChoiceSheetView: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(FleetPalette.panel)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             .accessibilityAddTraits(appearanceStore.fontScale == scale ? .isSelected : [])
           }
 
@@ -969,14 +1003,16 @@ struct SettingsChoiceSheetView: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(FleetPalette.panel)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             .disabled(!displayStore.canWrite(.language))
             .accessibilityAddTraits(current == pref ? .isSelected : [])
           }
         }
       }
+      .listStyle(.plain)
       .scrollContentBackground(.hidden)
-      .background(FleetPalette.canvas)
+      .background(FleetPalette.panel)
       .tint(FleetPalette.text)
       .navigationTitle(sheetTitle)
       .navigationBarTitleDisplayMode(.inline)
