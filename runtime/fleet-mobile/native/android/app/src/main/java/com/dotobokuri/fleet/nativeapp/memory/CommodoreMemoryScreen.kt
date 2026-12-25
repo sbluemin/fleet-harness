@@ -1,5 +1,20 @@
 package com.dotobokuri.fleet.nativeapp.memory
 
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetSectionLabel
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetAction
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -21,29 +36,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,14 +72,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 
-private val StaleAmber = Color(0xFFD97706)
-private val FreshGreen = Color(0xFF15803D)
 private val HighlightYellow = Color(0x52FACC15)
 
 /**
@@ -116,7 +120,7 @@ fun CommodoreMemoryScreen(
         body()
       } else {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-          Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { header() }
+          Box(Modifier.padding(horizontal = FleetSpace.Page, vertical = 12.dp)) { header() }
           body()
         }
       }
@@ -169,7 +173,7 @@ fun CommodoreMemoryScreen(
     val sourceEntries = remember(selectedSource.objectiveId, state.entries) {
       MemoryProjection.entriesForSource(selectedSource.objectiveId, state.entries)
     }
-    ModalBottomSheet(onDismissRequest = { controller.selectSource(null) }) {
+    FleetSheet(selectedSource.title, { controller.selectSource(null) }) {
       MemorySourceSheetContent(
         source = selectedSource,
         entries = sourceEntries,
@@ -179,7 +183,6 @@ fun CommodoreMemoryScreen(
           controller.selectSource(null)
           controller.openEntry(ref)
         },
-        onClose = { controller.selectSource(null) },
       )
     }
   }
@@ -206,34 +209,7 @@ private fun MemoryLoadingState(strings: MemoryStrings) {
 
 @Composable
 private fun MemoryBlockedState(reason: MemoryBlockReason, strings: MemoryStrings) {
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(28.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Icon(
-      imageVector = Icons.Rounded.Lock,
-      contentDescription = null,
-      modifier = Modifier.size(32.dp),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(modifier = Modifier.height(12.dp))
-    Text(
-      text = strings.blockedTitle(reason),
-      style = MaterialTheme.typography.titleMedium,
-      fontWeight = FontWeight.SemiBold,
-      textAlign = TextAlign.Center,
-    )
-    Spacer(modifier = Modifier.height(6.dp))
-    Text(
-      text = strings.blockedBody(reason),
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-    )
-  }
+  MemoryMessage(strings.blockedTitle(reason), strings.blockedBody(reason))
 }
 
 @Composable
@@ -242,30 +218,22 @@ private fun MemoryFailedState(
   strings: MemoryStrings,
   onRetry: () -> Unit,
 ) {
+  MemoryMessage(message) { TextButton(onClick = onRetry) { Text(strings.retry) } }
+}
+
+@Composable
+private fun MemoryMessage(title: String, body: String? = null, action: (@Composable () -> Unit)? = null) {
+  val tokens = LocalFleetTokens.current
   Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(28.dp),
-    verticalArrangement = Arrangement.Center,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    Icon(
-      imageVector = Icons.Rounded.BookmarkBorder,
-      contentDescription = null,
-      modifier = Modifier.size(32.dp),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(modifier = Modifier.height(12.dp))
-    Text(
-      text = message,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-    Button(onClick = onRetry) {
-      Text(strings.retry)
+    Text(title, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary, textAlign = TextAlign.Center)
+    if (body != null) {
+      Text(body, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary, textAlign = TextAlign.Center)
     }
+    action?.invoke()
   }
 }
 
@@ -302,103 +270,31 @@ private fun MemoryTreeContent(
       Modifier.fillMaxSize().then(if (header != null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
       verticalArrangement = if (header == null) Arrangement.Center else Arrangement.Top,
     ) {
-      if (header != null) Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { header() }
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.BookmarkBorder,
-          contentDescription = null,
-          modifier = Modifier.size(32.dp),
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-          text = strings.empty,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        TextButton(onClick = onRefresh) {
-          Icon(
-            imageVector = Icons.Rounded.Refresh,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(strings.refresh)
-        }
-      }
+      if (header != null) Box(Modifier.padding(horizontal = FleetSpace.Page, vertical = 12.dp)) { header() }
+      Text(
+        strings.empty, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        style = MaterialTheme.typography.bodySmall, color = LocalFleetTokens.current.textSecondary, textAlign = TextAlign.Center,
+      )
     }
     return
   }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    contentPadding = PaddingValues(horizontal = FleetSpace.Page, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     if (header != null) {
       item(key = "owner-header") { header() }
     }
-    item(key = "header") {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = strings.meta(state.entries.size, state.latestUpdatedMs),
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        if (state.isRefreshing) {
-          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        } else {
-          IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-            Icon(
-              imageVector = Icons.Rounded.Refresh,
-              contentDescription = strings.refresh,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-      }
-    }
-
     if (state.inlineError != null) {
       item(key = "inline-error") {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.WarningAmber,
-              contentDescription = null,
-              tint = StaleAmber,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = state.inlineError,
-              style = MaterialTheme.typography.bodySmall,
-              modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onRefresh) {
-              Text(strings.retry, style = MaterialTheme.typography.labelMedium)
-            }
-          }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            state.inlineError, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = LocalFleetTokens.current.coralInk,
+          )
+          TextButton(onClick = onRefresh) { Text(strings.retry) }
         }
       }
     }
@@ -409,7 +305,13 @@ private fun MemoryTreeContent(
         onValueChange = onQueryChange,
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = CircleShape,
+        colors = OutlinedTextFieldDefaults.colors(
+          unfocusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
+          focusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
+          unfocusedBorderColor = LocalFleetTokens.current.surfaceCapsuleRim,
+          focusedBorderColor = LocalFleetTokens.current.surfaceCapsuleRim,
+        ),
         placeholder = { Text(strings.searchPlaceholder) },
         leadingIcon = {
           Icon(
@@ -441,20 +343,20 @@ private fun MemoryTreeContent(
           FilterChip(
             selected = state.statusFilter == null,
             onClick = { onToggleStatusFilter(null) },
-            label = { Text("${strings.filterAll} ${state.entries.size}") },
+            label = { Text(strings.filterAll) },
           )
           if (staleCount > 0) {
             FilterChip(
               selected = state.statusFilter == MemoryStatusFilter.STALE,
               onClick = { onToggleStatusFilter(MemoryStatusFilter.STALE) },
-              label = { Text("${strings.filterStale} $staleCount") },
+              label = { Text(strings.filterStale) },
             )
           }
           if (freshCount > 0) {
             FilterChip(
               selected = state.statusFilter == MemoryStatusFilter.FRESH,
               onClick = { onToggleStatusFilter(MemoryStatusFilter.FRESH) },
-              label = { Text("${strings.filterFresh} $freshCount") },
+              label = { Text(strings.filterFresh) },
             )
           }
         }
@@ -504,94 +406,49 @@ private fun MemoryBranchSection(
     label = "branch-chevron",
   )
 
+  val tokens = LocalFleetTokens.current
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 1.dp,
+    Row(
       modifier = Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(14.dp))
-        .clickable(onClick = onToggle),
+        .clip(FleetShape.Card)
+        .clickable(role = Role.Button, onClick = onToggle)
+        .semantics { strings.branchHint(group.branch)?.let { stateDescription = it } }
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = strings.branchLabel(group.branch),
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Surface(
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-              Text(
-                text = group.count.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-          }
-          strings.branchHint(group.branch)?.let { hint ->
-            Text(
-              text = hint,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.rotate(rotation),
-        )
-      }
+      Text(
+        strings.branchLabel(group.branch), Modifier.weight(1f),
+        style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary,
+      )
+      Text(group.count.toString(), style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+      Icon(
+        Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+        Modifier.size(20.dp).rotate(rotation), tint = tokens.textSecondary,
+      )
     }
 
     if (expanded) {
       group.topics.forEach { topicGroup ->
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           if (topicGroup.topic.isNotEmpty()) {
             Text(
-              text = highlightedAnnotatedString(topicGroup.topic, query),
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              highlightedAnnotatedString(topicGroup.topic, query), Modifier.padding(horizontal = 16.dp),
+              style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary,
             )
           }
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-          ) {
-            Column {
-              topicGroup.entries.forEachIndexed { index, entry ->
-                if (index > 0) {
-                  HorizontalDivider(
-                    modifier = Modifier.padding(start = 14.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                  )
-                }
-                MemoryEntryRow(
-                  entry = entry,
-                  query = query,
-                  stale = MemoryProjection.isStale(entry, nowMs),
-                  strings = strings,
-                  onClick = { onOpenEntry(entry.ref) },
-                )
-              }
+          FleetGroup {
+            topicGroup.entries.forEachIndexed { index, entry ->
+              if (index > 0) FleetGroupDivider()
+              MemoryEntryRow(
+                entry = entry,
+                query = query,
+                stale = MemoryProjection.isStale(entry, nowMs),
+                strings = strings,
+                onClick = { onOpenEntry(entry.ref) },
+              )
             }
           }
         }
@@ -600,6 +457,7 @@ private fun MemoryBranchSection(
   }
 }
 
+/** A title, the line that matched or describes it, and a word when it is due for a check. */
 @Composable
 private fun MemoryEntryRow(
   entry: MemoryEntry,
@@ -609,62 +467,37 @@ private fun MemoryEntryRow(
   onClick: () -> Unit,
 ) {
   val excerpt = remember(entry, query) { MemoryProjection.rowExcerpt(entry, query) }
+  val second = if (excerpt != null) {
+    buildAnnotatedString {
+      append("${strings.excerptFieldLabel(excerpt.field)} · ")
+      append(highlightedAnnotatedString(excerpt.text, query))
+    }
+  } else {
+    highlightedAnnotatedString(entry.description, query)
+  }
+  MemoryRow(highlightedAnnotatedString(entry.title, query), second, if (stale) strings.dueForCheck else null, onClick)
+}
+
+@Composable
+private fun MemoryRow(title: AnnotatedString, second: AnnotatedString, mark: String?, onClick: () -> Unit) {
+  val tokens = LocalFleetTokens.current
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .clickable(onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 12.dp),
-    verticalAlignment = Alignment.Top,
+      .clickable(role = Role.Button, onClick = onClick)
+      .heightIn(min = 54.dp)
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(
-        text = highlightedAnnotatedString(entry.title, query),
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      if (excerpt != null) {
-        Text(
-          text = buildAnnotatedString {
-            append("${strings.excerptFieldLabel(excerpt.field)} · ")
-            append(highlightedAnnotatedString(excerpt.text, query))
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      } else if (entry.description.isNotEmpty()) {
-        Text(
-          text = highlightedAnnotatedString(entry.description, query),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      if (second.isNotEmpty()) {
+        Text(second, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
-    Spacer(modifier = Modifier.width(8.dp))
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.padding(top = 2.dp),
-    ) {
-      if (stale) {
-        Box(
-          modifier = Modifier
-            .size(7.dp)
-            .clip(CircleShape)
-            .background(StaleAmber)
-            .semantics { contentDescription = strings.staleAccessibility },
-        )
-      }
-      Text(
-        text = MemoryProjection.formatDay(entry.updated),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
+    if (mark != null) Text(mark, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = tokens.textSecondary)
   }
 }
 
@@ -686,7 +519,6 @@ private fun MemoryEntryDetailContent(
 
   val nowMs = remember(entry.ref, allEntries) { System.currentTimeMillis() }
   val stale = MemoryProjection.isStale(entry, nowMs)
-  val fresh = MemoryProjection.isFresh(entry, nowMs)
   val links = remember(entry, allEntries) { MemoryProjection.relatedLinks(entry, allEntries) }
   val shared = remember(entry, allEntries, links) {
     val linkedRefs = links.mapTo(HashSet()) { it.ref }
@@ -704,8 +536,8 @@ private fun MemoryEntryDetailContent(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(scrollState)
-      .padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+      .padding(horizontal = FleetSpace.Page, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     // Inline trail back control (never replaces host close button)
     Row(
@@ -714,22 +546,23 @@ private fun MemoryEntryDetailContent(
     ) {
       Row(
         modifier = Modifier
-          .clip(RoundedCornerShape(8.dp))
-          .clickable(onClick = onBack)
-          .padding(vertical = 4.dp, horizontal = 2.dp),
+          .clip(CircleShape)
+          .clickable(role = Role.Button, onClick = onBack)
+          .heightIn(min = 48.dp)
+          .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
           contentDescription = strings.backLabel,
           modifier = Modifier.size(18.dp),
-          tint = MaterialTheme.colorScheme.primary,
+          tint = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
           text = previousTitle ?: strings.title,
           style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.primary,
+          color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -737,7 +570,7 @@ private fun MemoryEntryDetailContent(
       Spacer(modifier = Modifier.weight(1f))
       if (previousTitle != null) {
         TextButton(onClick = onBackToRoot) {
-          Text(strings.title, style = MaterialTheme.typography.labelMedium)
+          Text(strings.title, style = MaterialTheme.typography.bodySmall)
         }
       }
     }
@@ -750,7 +583,7 @@ private fun MemoryEntryDetailContent(
     }.joinToString(" / ")
     Text(
       text = crumbs,
-      style = MaterialTheme.typography.labelMedium,
+      style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
@@ -759,7 +592,6 @@ private fun MemoryEntryDetailContent(
       Text(
         text = highlightedAnnotatedString(entry.title, query),
         style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
       )
       if (entry.description.isNotEmpty()) {
         Text(
@@ -774,86 +606,24 @@ private fun MemoryEntryDetailContent(
       ) {
         Text(
           text = strings.updatedStamp(entry.updated),
-          style = MaterialTheme.typography.labelSmall,
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
           text = strings.verifiedStamp(entry.verified),
-          style = MaterialTheme.typography.labelSmall,
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (stale) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.semantics { contentDescription = strings.staleAccessibility },
-          ) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(StaleAmber),
-            )
-            Text(
-              text = strings.dueForCheck,
-              style = MaterialTheme.typography.labelSmall,
-              color = StaleAmber,
-              fontWeight = FontWeight.Medium,
-            )
-          }
-        } else if (fresh) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(FreshGreen),
-            )
-            Text(
-              text = strings.recentlyUpdated,
-              style = MaterialTheme.typography.labelSmall,
-              color = FreshGreen,
-              fontWeight = FontWeight.Medium,
-            )
-          }
+          Text(strings.dueForCheck, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
     }
 
     // Review draft action (read-only policy: fills chat draft, never executes consolidate)
     if (onRequestReview != null) {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(12.dp))
-          .clickable { onRequestReview(entry) },
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-          horizontalArrangement = Arrangement.Center,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.ChatBubbleOutline,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.primary,
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(
-            text = strings.requestReviewButton,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-          )
-        }
+      FleetGroup {
+        FleetGroupRow(strings.requestReviewButton, icon = Icons.Rounded.ChatBubbleOutline, onClick = { onRequestReview(entry) })
       }
     }
 
@@ -866,62 +636,10 @@ private fun MemoryEntryDetailContent(
     }
 
     if (entry.sources.isNotEmpty()) {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-          text = strings.sourcesLabel,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 1.dp,
-        ) {
-          Column {
-            entry.sources.forEachIndexed { index, source ->
-              val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(source.objectiveId)
-              if (index > 0) {
-                HorizontalDivider(
-                  modifier = Modifier.padding(start = 14.dp),
-                  color = MaterialTheme.colorScheme.outlineVariant,
-                )
-              }
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clickable { onSelectSource(source) }
-                  .padding(horizontal = 14.dp, vertical = 12.dp)
-                  .semantics {
-                    val swarmPrefix = if (isSwarm) {
-                      "${com.dotobokuri.fleet.nativeapp.objectives.swarmAccessibilityLabel(strings.isKorean)} "
-                    } else ""
-                    contentDescription = "${strings.openObjectiveLabel}: $swarmPrefix${source.title}"
-                  },
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = "◎",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-                  title = source.title,
-                  isSwarm = isSwarm,
-                  style = MaterialTheme.typography.bodyMedium,
-                  korean = strings.isKorean,
-                  modifier = Modifier.weight(1f),
-                )
-                Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          }
+      MemorySection(strings.sourcesLabel) {
+        entry.sources.forEachIndexed { index, source ->
+          if (index > 0) FleetGroupDivider()
+          MemoryRow(AnnotatedString(source.title), AnnotatedString(""), null) { onSelectSource(source) }
         }
       }
     }
@@ -930,7 +648,6 @@ private fun MemoryEntryDetailContent(
       MemoryLinkedSection(
         title = strings.linksLabel,
         items = links,
-        glyph = "↗",
         nowMs = nowMs,
         strings = strings,
         onSelectEntry = onSelectEntry,
@@ -940,9 +657,8 @@ private fun MemoryEntryDetailContent(
     if (shared.isNotEmpty()) {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MemoryLinkedSection(
-          title = "${strings.sharedObjectiveMemoriesLabel} ${shared.size}",
+          title = strings.sharedObjectiveMemoriesLabel,
           items = visibleShared,
-          glyph = "◎",
           nowMs = nowMs,
           strings = strings,
           onSelectEntry = onSelectEntry,
@@ -951,7 +667,7 @@ private fun MemoryEntryDetailContent(
           TextButton(onClick = { showAllShared = !showAllShared }) {
             Text(
               text = if (showAllShared) strings.showFewer else strings.showMore(remainingShared),
-              style = MaterialTheme.typography.labelMedium,
+              style = MaterialTheme.typography.bodySmall,
             )
           }
         }
@@ -961,7 +677,7 @@ private fun MemoryEntryDetailContent(
     // File path footer
     Text(
       text = highlightedAnnotatedString("commodore/memory/${entry.ref}.md", query),
-      style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+      style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
     )
@@ -969,28 +685,22 @@ private fun MemoryEntryDetailContent(
 }
 
 @Composable
+private fun MemorySection(title: String, content: @Composable ColumnScope.() -> Unit) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    FleetSectionLabel(title, Modifier.padding(horizontal = 16.dp))
+    FleetGroup(content = content)
+  }
+}
+
+/** Reading text sits on the page itself, without a card. */
+@Composable
 private fun MemoryDetailCard(title: String, body: String, query: String) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FleetSectionLabel(title)
     Text(
-      text = title,
-      style = MaterialTheme.typography.labelMedium,
-      fontWeight = FontWeight.SemiBold,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
+      highlightedAnnotatedString(body, query),
+      style = MaterialTheme.typography.bodyLarge, color = LocalFleetTokens.current.textPrimary,
     )
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 1.dp,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Text(
-        text = highlightedAnnotatedString(body, query),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(14.dp),
-      )
-    }
   }
 }
 
@@ -998,74 +708,17 @@ private fun MemoryDetailCard(title: String, body: String, query: String) {
 private fun MemoryLinkedSection(
   title: String,
   items: List<MemoryEntry>,
-  glyph: String,
   nowMs: Long,
   strings: MemoryStrings,
   onSelectEntry: (String) -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(
-      text = title,
-      style = MaterialTheme.typography.labelMedium,
-      fontWeight = FontWeight.SemiBold,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 1.dp,
-    ) {
-      Column {
-        items.forEachIndexed { index, linked ->
-          if (index > 0) {
-            HorizontalDivider(
-              modifier = Modifier.padding(start = 14.dp),
-              color = MaterialTheme.colorScheme.outlineVariant,
-            )
-          }
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { onSelectEntry(linked.ref) }
-              .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = glyph,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = linked.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-              )
-              Text(
-                text = strings.branchLabel(linked.branch),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            if (MemoryProjection.isStale(linked, nowMs)) {
-              Box(
-                modifier = Modifier
-                  .size(7.dp)
-                  .clip(CircleShape)
-                  .background(StaleAmber),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-            }
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
+  MemorySection(title) {
+    items.forEachIndexed { index, linked ->
+      if (index > 0) FleetGroupDivider()
+      MemoryRow(
+        AnnotatedString(linked.title), AnnotatedString(strings.branchLabel(linked.branch)),
+        strings.dueForCheck.takeIf { MemoryProjection.isStale(linked, nowMs) },
+      ) { onSelectEntry(linked.ref) }
     }
   }
 }
@@ -1077,67 +730,17 @@ private fun MemorySourceSheetContent(
   strings: MemoryStrings,
   onOpenObjective: ((String) -> Unit)?,
   onSelectEntry: (String) -> Unit,
-  onClose: () -> Unit,
 ) {
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(source.objectiveId)
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-        title = source.title,
-        isSwarm = isSwarm,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-        korean = strings.isKorean,
-        modifier = Modifier.weight(1f),
-      )
-      TextButton(onClick = onClose) {
-        Text(strings.closeLabel)
-      }
-    }
-    Text(
-      text = strings.sourceLead(entries.size),
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (onOpenObjective != null) {
-      TextButton(onClick = { onOpenObjective(source.objectiveId) }) { Text(strings.openObjectiveChat) }
-    }
-    entries.forEach { entry ->
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(12.dp))
-          .clickable { onSelectEntry(entry.ref) },
-      ) {
-        Column(
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-          )
-          Text(
-            text = "${strings.branchLabel(entry.branch)} · ${entry.topic}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-    }
-    Spacer(modifier = Modifier.height(16.dp))
+  FleetGroupNote(strings.sourceLead(entries.size), Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
+  if (onOpenObjective != null) {
+    FleetSheetAction(Icons.Rounded.ChatBubbleOutline, strings.openObjectiveChat) { onOpenObjective(source.objectiveId) }
+  }
+  entries.forEach { entry ->
+    MemoryRow(
+      AnnotatedString(entry.title),
+      AnnotatedString(listOf(strings.branchLabel(entry.branch), entry.topic).filter { it.isNotBlank() }.joinToString(" · ")),
+      null,
+    ) { onSelectEntry(entry.ref) }
   }
 }
 

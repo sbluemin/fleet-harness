@@ -1,5 +1,18 @@
 package com.dotobokuri.fleet.nativeapp.routines
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.style.TextAlign
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetAction
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.fleetSwitchColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,34 +27,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,10 +51,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -119,13 +115,6 @@ fun CommodoreRoutinesScreen(
           verticalArrangement = Arrangement.Center,
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Icon(
-            imageVector = Icons.Filled.ErrorOutline,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(32.dp),
-          )
-          Spacer(modifier = Modifier.height(12.dp))
           Text(
             text = state.errorMessage.orEmpty(),
             style = MaterialTheme.typography.bodyMedium,
@@ -146,14 +135,15 @@ fun CommodoreRoutinesScreen(
         ) {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = FleetSpace.Page, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             state.errorMessage?.let { errorText ->
               item(key = "error-banner") {
                 StatusBanner(
                   message = errorText,
                   isError = true,
+                  closeLabel = if (strings.isKorean) "닫기" else "Close",
                   onDismiss = controller::clearError,
                 )
               }
@@ -164,6 +154,7 @@ fun CommodoreRoutinesScreen(
                 StatusBanner(
                   message = noticeText,
                   isError = false,
+                  closeLabel = if (strings.isKorean) "닫기" else "Close",
                   onDismiss = controller::clearNotice,
                 )
               }
@@ -171,75 +162,33 @@ fun CommodoreRoutinesScreen(
 
             if (state.routines.isEmpty()) {
               item(key = "empty-card") {
-                Surface(
-                  shape = RoundedCornerShape(14.dp),
-                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                  modifier = Modifier.fillMaxWidth(),
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                  Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    Text(
-                      text = strings.emptyTitle,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                      text = strings.emptyExample,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
+                  Text(strings.emptyTitle, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                  Text(
+                    strings.emptyExample, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                  )
                 }
               }
             } else {
-              item(key = "summary-header") {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Text(
-                    text = strings.countSummary(
-                      enabled = state.snapshot?.enabledCount ?: 0,
-                      total = state.routines.size,
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                  state.snapshot?.routineTimeZone?.let { tz ->
-                    Text(
-                      text = tz,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+              item(key = "routines") {
+                FleetGroup {
+                  state.routines.forEachIndexed { index, routine ->
+                    if (index > 0) FleetGroupDivider()
+                    RoutineRow(
+                      routine = routine,
+                      scheduleText = RoutinesFormatter.scheduleWord(routine, strings, state.snapshot?.routineTimeZone),
+                      isBusy = state.isBusy,
+                      strings = strings,
+                      onSelect = { selectedRoutineId = routine.id },
+                      onToggle = { enabled -> scope.launch { controller.toggle(routine, enabled) } },
                     )
                   }
                 }
-              }
-
-              items(items = state.routines, key = { it.id }) { routine ->
-                val timeZone = state.snapshot?.routineTimeZone
-                val scheduleText = RoutinesFormatter.scheduleWord(routine, strings, timeZone)
-                val nextRunText = if (routine.enabled) {
-                  RoutinesFormatter.timeWord(state.snapshot?.nextRunAtMs(routine.id), strings, timeZone)
-                    .takeIf { it != "—" }
-                } else {
-                  null
-                }
-                RoutineRowCard(
-                  routine = routine,
-                  scheduleText = scheduleText,
-                  nextRunText = nextRunText,
-                  isBusy = state.isBusy,
-                  strings = strings,
-                  onSelect = { selectedRoutineId = routine.id },
-                  onToggle = { enabled ->
-                    scope.launch { controller.toggle(routine, enabled) }
-                  },
-                )
               }
             }
           }
@@ -249,11 +198,7 @@ fun CommodoreRoutinesScreen(
   }
 
   if (selectedRoutine != null) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-      onDismissRequest = { selectedRoutineId = null },
-      sheetState = sheetState,
-    ) {
+    FleetSheet(selectedRoutine.name, { selectedRoutineId = null }) {
       RoutineDetailSheetContent(
         routine = selectedRoutine,
         nextRunAtMs = state.snapshot?.nextRunAtMs(selectedRoutine.id),
@@ -290,134 +235,54 @@ fun CommodoreRoutinesScreen(
 private fun StatusBanner(
   message: String,
   isError: Boolean,
+  closeLabel: String,
   onDismiss: () -> Unit,
 ) {
-  val containerColor = if (isError) {
-    MaterialTheme.colorScheme.errorContainer
-  } else {
-    MaterialTheme.colorScheme.secondaryContainer
-  }
-  val contentColor = if (isError) {
-    MaterialTheme.colorScheme.onErrorContainer
-  } else {
-    MaterialTheme.colorScheme.onSecondaryContainer
-  }
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = containerColor,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = if (isError) Icons.Filled.ErrorOutline else Icons.Filled.CheckCircle,
-        contentDescription = null,
-        tint = contentColor,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(
-        text = message,
-        style = MaterialTheme.typography.bodySmall,
-        color = contentColor,
-        modifier = Modifier.weight(1f),
-      )
-      IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-        Icon(
-          imageVector = Icons.Filled.Close,
-          contentDescription = null,
-          tint = contentColor,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-    }
+  val tokens = LocalFleetTokens.current
+  Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(
+      message, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+      style = MaterialTheme.typography.bodySmall, color = if (isError) tokens.coralInk else tokens.textSecondary,
+    )
+    FleetIconButton(Icons.Filled.Close, closeLabel, onDismiss)
   }
 }
 
+/** A name, its schedule and the switch. Next and last runs are in the sheet. */
 @Composable
-private fun RoutineRowCard(
+private fun RoutineRow(
   routine: CommodoreRoutine,
   scheduleText: String,
-  nextRunText: String?,
   isBusy: Boolean,
   strings: RoutinesStrings,
   onSelect: () -> Unit,
   onToggle: (Boolean) -> Unit,
 ) {
+  val tokens = LocalFleetTokens.current
   val toggleLabel = "${routine.name} · ${if (routine.enabled) strings.turnOff else strings.turnOn}"
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surface,
-    tonalElevation = 1.dp,
+  Row(
     modifier = Modifier
       .fillMaxWidth()
-      .alpha(if (routine.enabled) 1f else 0.72f)
-      .clickable(onClick = onSelect),
+      .clickable(role = Role.Button, onClick = onSelect)
+      .heightIn(min = 64.dp)
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = routine.name,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = if (routine.enabled) {
-              MaterialTheme.colorScheme.onSurface
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (!routine.enabled) {
-            Surface(
-              shape = RoundedCornerShape(999.dp),
-              color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-              Text(
-                text = strings.offBadge,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-          }
-        }
-        Text(
-          text = scheduleText,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (nextRunText != null) {
-          Text(
-            text = "${strings.nextRunLabel} · $nextRunText",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-          )
-        }
-      }
-      Spacer(modifier = Modifier.width(12.dp))
-      Switch(
-        checked = routine.enabled,
-        onCheckedChange = onToggle,
-        enabled = !isBusy,
-        modifier = Modifier.semantics { contentDescription = toggleLabel },
+    Column(Modifier.weight(1f)) {
+      Text(
+        routine.name, style = MaterialTheme.typography.bodyLarge,
+        color = if (routine.enabled) tokens.textPrimary else tokens.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
+      Text(scheduleText, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
     }
+    Switch(
+      checked = routine.enabled,
+      onCheckedChange = onToggle,
+      enabled = !isBusy,
+      colors = fleetSwitchColors(),
+      modifier = Modifier.semantics { contentDescription = toggleLabel },
+    )
   }
 }
 
@@ -435,20 +300,9 @@ private fun RoutineDetailSheetContent(
   var armedForRemoval by remember(routine.id) { mutableStateOf(false) }
 
   Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .verticalScroll(rememberScrollState())
-      .padding(horizontal = 20.dp)
-      .padding(bottom = 28.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = FleetSpace.Page),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
-    Text(
-      text = routine.name,
-      style = MaterialTheme.typography.titleMedium,
-      fontWeight = FontWeight.SemiBold,
-      color = MaterialTheme.colorScheme.onSurface,
-    )
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
       DetailMetaRow(
         label = strings.scheduleLabel,
@@ -473,96 +327,35 @@ private fun RoutineDetailSheetContent(
       }
     }
 
-    HorizontalDivider()
-
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(
         text = strings.taskLabel,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Text(
         text = routine.task,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface,
       )
     }
 
-    HorizontalDivider()
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      FilledTonalButton(
-        onClick = {
-          armedForRemoval = false
-          onToggle(!routine.enabled)
-        },
-        enabled = !isBusy,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Icon(
-          imageVector = if (routine.enabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = if (routine.enabled) strings.turnOff else strings.turnOn)
-      }
-
-      OutlinedButton(
-        onClick = {
-          armedForRemoval = false
-          onRunNow()
-        },
-        enabled = !isBusy && routine.enabled,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Icon(
-          imageVector = Icons.Filled.Bolt,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = strings.runNow)
-      }
-
-      if (armedForRemoval) {
-        Button(
-          onClick = onRemove,
-          enabled = !isBusy,
-          colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.error,
-            contentColor = MaterialTheme.colorScheme.onError,
-          ),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Delete,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(text = strings.confirmRemove)
-        }
-      } else {
-        OutlinedButton(
-          onClick = { armedForRemoval = true },
-          enabled = !isBusy,
-          colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.error,
-          ),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Delete,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(text = strings.remove)
-        }
-      }
-    }
   }
+  Spacer(Modifier.height(8.dp))
+  FleetSheetAction(
+    if (routine.enabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+    if (routine.enabled) strings.turnOff else strings.turnOn, enabled = !isBusy,
+  ) {
+    armedForRemoval = false
+    onToggle(!routine.enabled)
+  }
+  FleetSheetAction(Icons.Filled.Bolt, strings.runNow, enabled = !isBusy && routine.enabled) {
+    armedForRemoval = false
+    onRunNow()
+  }
+  FleetSheetAction(
+    Icons.Filled.Delete, if (armedForRemoval) strings.confirmRemove else strings.remove, enabled = !isBusy, danger = true,
+  ) { if (armedForRemoval) onRemove() else armedForRemoval = true }
 }
 
 @Composable
