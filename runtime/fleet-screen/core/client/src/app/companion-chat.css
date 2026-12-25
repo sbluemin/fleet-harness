@@ -15,23 +15,25 @@
   background: var(--canvas-abyss);
   color: var(--text-primary);
   border: 0;
-  box-shadow: inset 0 0 0 1px var(--surface-rim);
+  --companion-chat-rim: inset 0 0 0 1px var(--surface-rim);
+  --companion-chat-drop: 0 0 #0000;
+  box-shadow: var(--companion-chat-rim), var(--companion-chat-drop);
 }
 
 /* V2: stronger 1px inset rim, top highlight, and shadow contrast over dark terminals (#0c0c0c)
    without pushing the centered 80×80 avatar down from y=0. */
 :root[data-theme="dark"] .companion-chat-shell {
-  box-shadow:
+  --companion-chat-rim:
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 32px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --companion-chat-drop: 0 12px 32px rgba(0, 0, 0, 0.52);
 }
 
 :root[data-theme="light"] .companion-chat-shell {
-  box-shadow:
+  --companion-chat-rim:
     inset 0 0 0 1px rgba(0, 0, 0, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    0 10px 28px rgba(0, 0, 0, 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --companion-chat-drop: 0 10px 28px rgba(0, 0, 0, 0.14);
 }
 
 .companion-chat-body > .companion-chat-pill-row {

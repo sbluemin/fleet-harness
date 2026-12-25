@@ -38,6 +38,7 @@ const KEEP_OUT_SELECTOR = [
   ".the-world-minimap",
   ".the-world-approval-card",
   ".the-world-bar",
+  ".the-world-overview-banner",
   ".the-world-chat-ambient-trigger",
 ].join(", ");
 
@@ -204,7 +205,12 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
     />
   );
   return (
-    <div ref={layerRef} className="console-admiral-layer">
+    <div
+      ref={layerRef}
+      className="console-admiral-layer"
+      // 월드는 창 전체의 Enter와 스페이스를 듣는다. 제독을 누르는 키는 넘기지 않는다.
+      onKeyDown={(event) => { if (inWorld && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); }}
+    >
       {ui.open ? (
         <ConsoleAdmiralPopover
           server={server}

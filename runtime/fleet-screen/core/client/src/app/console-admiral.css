@@ -23,6 +23,21 @@
   -webkit-app-region: no-drag;
 }
 
+.companion-chat-shell.console-admiral-popover {
+  box-shadow: var(--companion-chat-drop, none);
+}
+
+/* 대화와 입안 무대의 배경이 안쪽 테두리를 덮으므로 맨 위에 한 겹 두른다. */
+.console-admiral-popover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 62;
+  border-radius: inherit;
+  box-shadow: var(--companion-chat-rim, none);
+  pointer-events: none;
+}
+
 /* 데스크톱에서 대화 머리 줄은 창을 끄는 자리다. 여기서는 대화창을 옮겨야 하므로 창에 내어 주지 않는다. */
 html[data-window-drag="true"] .console-shell.is-objective-records-view .console-admiral-popover .conversation-pill-row.companion-chat-pill-row {
   -webkit-app-region: no-drag;
