@@ -134,6 +134,10 @@
 		A99FBBB00000000000000002 /* TaskForceConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000002 /* TaskForceConnection.swift */; };
 		A99FBBB00000000000000003 /* TaskForceDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000003 /* TaskForceDirectory.swift */; };
 		A99FBBB00000000000000004 /* TaskForceHomeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000004 /* TaskForceHomeRow.swift */; };
+		CA1A00000000000000000001 /* FleetMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1A10000000000000000001 /* FleetMetrics.swift */; };
+		CA1A00000000000000000002 /* FleetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1A10000000000000000002 /* FleetParts.swift */; };
+		CA1A00000000000000000003 /* ConversationMail.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1A10000000000000000003 /* ConversationMail.swift */; };
+		CA1A00000000000000000004 /* ConversationShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1A10000000000000000004 /* ConversationShellView.swift */; };
 		A99FBBB00000000000000005 /* TaskForceRoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000005 /* TaskForceRoomView.swift */; };
 		A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */; };
 		A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000007 /* TaskForceStrings.swift */; };
@@ -362,6 +366,10 @@
 		B99FBBB00000000000000002 /* TaskForceConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceConnection.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000003 /* TaskForceDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDirectory.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000004 /* TaskForceHomeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceHomeRow.swift; sourceTree = "<group>"; };
+		CA1A10000000000000000001 /* FleetMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetMetrics.swift; sourceTree = "<group>"; };
+		CA1A10000000000000000002 /* FleetParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetParts.swift; sourceTree = "<group>"; };
+		CA1A10000000000000000003 /* ConversationMail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationMail.swift; sourceTree = "<group>"; };
+		CA1A10000000000000000004 /* ConversationShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationShellView.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000005 /* TaskForceRoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomView.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomViewModel.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000007 /* TaskForceStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceStrings.swift; sourceTree = "<group>"; };
@@ -479,6 +487,7 @@
 		G10000020000000000000001 /* FleetNative */ = {
 			isa = PBXGroup;
 			children = (
+				CA1A20000000000000000001 /* Design */,
 				0222E34A71BF536AA7B41975 /* AttachmentComposerStore.swift */,
 				BD0000000000000000000001 /* AdmiralModels.swift */,
 				BD0000000000000000000002 /* AdmiralStrings.swift */,
@@ -771,6 +780,8 @@
 				B5FB00000000000000000000 /* ConversationComposerDeck.swift */,
 				B5FB00000000000000000001 /* ConversationHostContext.swift */,
 				B5FB00000000000000000002 /* ConversationHistoryCards.swift */,
+				CA1A10000000000000000003 /* ConversationMail.swift */,
+				CA1A10000000000000000004 /* ConversationShellView.swift */,
 				B5FB00000000000000000003 /* ConversationDecisionBar.swift */,
 				B5FC00000000000000000001 /* CommanderChatStrings.swift */,
 				B5FC00000000000000000002 /* CommanderChatModels.swift */,
@@ -807,6 +818,15 @@
 				D8F262CC2CA31FC300B2B0F9 /* ArchiveSearchViews.swift */,
 			);
 			path = ArchiveSearch;
+			sourceTree = "<group>";
+		};
+		CA1A20000000000000000001 /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				CA1A10000000000000000001 /* FleetMetrics.swift */,
+				CA1A10000000000000000002 /* FleetParts.swift */,
+			);
+			path = Design;
 			sourceTree = "<group>";
 		};
 		D9FBB0010000000000000001 /* TaskForce */ = {
@@ -1097,6 +1117,10 @@
 				A99FBBB00000000000000002 /* TaskForceConnection.swift in Sources */,
 				A99FBBB00000000000000003 /* TaskForceDirectory.swift in Sources */,
 				A99FBBB00000000000000004 /* TaskForceHomeRow.swift in Sources */,
+				CA1A00000000000000000001 /* FleetMetrics.swift in Sources */,
+				CA1A00000000000000000002 /* FleetParts.swift in Sources */,
+				CA1A00000000000000000003 /* ConversationMail.swift in Sources */,
+				CA1A00000000000000000004 /* ConversationShellView.swift in Sources */,
 				A99FBBB00000000000000005 /* TaskForceRoomView.swift in Sources */,
 				A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */,
 				A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */,
