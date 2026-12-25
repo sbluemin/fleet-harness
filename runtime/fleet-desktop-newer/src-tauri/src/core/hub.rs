@@ -26,6 +26,8 @@ pub enum Fact {
     OnBattery(bool),
     /// Machine woke up or network came back.
     Wake { reason: &'static str },
+    /// One managed connection came back.
+    WakeConnection { reason: &'static str, id: String },
     /// Home relay saw theme-world/companion appearance data change. `kind` as in connection-relay.ts.
     CompanionAppearanceInvalidated(String),
     /// A webview navigated away, crashed or closed. Everything it owned (sockets, captures) ends.

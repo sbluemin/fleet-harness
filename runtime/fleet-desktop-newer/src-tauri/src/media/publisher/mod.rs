@@ -2438,6 +2438,7 @@ mod tests {
     }
 
     impl ports::Connections for StubConnections {
+        fn sync_managed_targets(&self, _: Vec<crate::core::types::ManagedTarget>) -> Vec<(String, String)> { vec![] }
         fn list(&self) -> Vec<ConnectionInfo> {
             self.list.clone()
         }
