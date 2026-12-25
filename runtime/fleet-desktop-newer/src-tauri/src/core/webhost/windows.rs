@@ -301,18 +301,6 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         args.SetState(if allowed { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })
     })), &mut token)?;
 
-    // The request above needs a click, and the state stays "prompt" even after it was allowed. Electron answers "granted" at once,
-    // which the font picker relies on when the settings open, so our origin is allowed before the first document.
-    let host = shared.clone();
-    let granted = SetPermissionStateCompletedHandler::create(Box::new(move |status| {
-        if let Err(error) = status { host.log.error(format!("device fonts could not be allowed: {error}")); }
-        Ok(())
-    }));
-    if let Err(error) = web.cast::<ICoreWebView2_13>().and_then(|web| web.Profile()).and_then(|profile| profile.cast::<ICoreWebView2Profile4>())
-        .and_then(|profile| profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, &HSTRING::from(APP_ORIGIN), COREWEBVIEW2_PERMISSION_STATE_ALLOW, &granted)) {
-        shared.log.error(format!("device fonts could not be allowed: {error}"));
-    }
-
     let host = shared;
     web.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |web, args| {
         let (Some(web), Some(args)) = (web, args) else { return Ok(()) };

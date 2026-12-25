@@ -463,6 +463,7 @@ impl VeilController {
         {
             let Some(ptr) = self.active_veil.lock().take() else { return };
             let raw = ptr.0;
+            let window = self.window_ctrl.main_window();
             dispatch2::DispatchQueue::main().exec_async(move || unsafe {
                 use objc2::rc::Retained;
                 use objc2_web_kit::WKWebView;
@@ -470,6 +471,11 @@ impl VeilController {
                     .expect("valid retained veil WKWebView");
                 view.removeFromSuperview();
                 drop(view);
+                // The veil held the keyboard. Without this the window keeps it and shortcuts wait for a first click.
+                let _ = window.map(|window| window.with_webview(|main| {
+                    let ns_window: &objc2_app_kit::NSWindow = &*main.ns_window().cast();
+                    let _ = ns_window.makeFirstResponder(Some(&*main.inner().cast::<WKWebView>()));
+                }));
             });
         }
         #[cfg(target_os = "windows")]
