@@ -35,7 +35,6 @@ struct ConnectionStrings: Sendable {
   var clearInput: String { isKorean ? "입력 지우기" : "Clear input" }
   var linkPlaceholder: String { isKorean ? "액세스 링크 붙여넣기" : "Paste access link" }
   var repairPlaceholder: String { isKorean ? "새 액세스 링크 붙여넣기" : "Paste a new access link" }
-  var qrShort: String { "QR" }
   var pasteFooter: String {
     isKorean
       ? "일회용 링크 토큰과 세션은 저장하지 않으며, 페어링 정보는 이 기기의 Keychain에만 보관됩니다."

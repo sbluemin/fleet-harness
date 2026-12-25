@@ -74,7 +74,7 @@ struct ConnectView: View {
     }
   }
 
-  // MARK: - First-Run Empty View (Matches 6272638ac ios-before-empty.png)
+  // MARK: - First-Run Empty View
 
   private var emptyPairingView: some View {
     GeometryReader { geo in
@@ -89,28 +89,25 @@ struct ConnectView: View {
               .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
               .accessibilityHidden(true)
 
-            // Large centered title
             Text(strings.emptyTitle)
-              .font(.system(size: 28, weight: .bold))
+              .fleetText(.title, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .multilineTextAlignment(.center)
-              .lineSpacing(3)
               .fixedSize(horizontal: false, vertical: true)
-              .padding(.top, 20)
+              .accessibilityAddTraits(.isHeader)
+              .padding(.top, FleetSpace.l)
 
-            // Centered guidance copy
             Text(strings.emptyBody)
-              .font(.system(size: 15))
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
-              .lineSpacing(3)
               .fixedSize(horizontal: false, vertical: true)
-              .padding(.top, 16)
+              .padding(.top, FleetSpace.s)
 
             // Access link SecureField
             HStack(spacing: 8) {
               SecureField(strings.linkPlaceholder, text: $viewModel.linkInput)
-                .font(.system(size: 15))
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
@@ -131,20 +128,16 @@ struct ConnectView: View {
                 } label: {
                   Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(strings.clearInput)
               }
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 46)
-            .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(FleetPalette.strongHairline, lineWidth: 1)
-            )
-            .padding(.top, 22)
+            .padding(.horizontal, FleetSpace.l)
+            .frame(minHeight: 52)
+            .fleetComposerSurface()
+            .padding(.top, FleetSpace.xl)
 
             PasteButton(payloadType: String.self) { items in
               guard let link = items.first?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -154,42 +147,32 @@ struct ConnectView: View {
               isInputFocused = false
             }
             .buttonBorderShape(.capsule)
+            .tint(FleetPalette.tertiary)
             .disabled(viewModel.isConnecting)
-            .padding(.top, 10)
+            .padding(.top, FleetSpace.m)
 
             if let error = viewModel.connectError {
               Text(error)
-                .font(.system(size: 13, weight: .medium))
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.coral)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
+                .padding(.top, FleetSpace.m)
                 .accessibilityIdentifier("connectErrorBanner")
             }
 
-            // Side-by-side Add console & QR buttons
-            HStack(spacing: 10) {
+            VStack(spacing: FleetSpace.xs) {
               Button {
                 isInputFocused = false
                 Task { await viewModel.connect() }
               } label: {
-                HStack(spacing: 6) {
-                  if viewModel.isConnecting {
-                    ProgressView()
-                      .controlSize(.small)
-                      .tint(FleetPalette.inverse)
-                  }
-                  Text(viewModel.isConnecting ? strings.connecting : strings.addConsole)
-                    .font(.system(size: 14, weight: .semibold))
-                }
-                .foregroundStyle(FleetPalette.inverse)
-                .padding(.horizontal, 18)
-                .frame(minHeight: 40)
-                .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                SettingsPrimaryLabel(
+                  title: viewModel.isConnecting ? strings.connecting : strings.addConsole,
+                  isBusy: viewModel.isConnecting, fills: true
+                )
               }
               .buttonStyle(FleetPressButtonStyle(reduceMotion: reduceMotion))
               .disabled(!viewModel.canSubmitLink)
-              .opacity(viewModel.canSubmitLink || viewModel.isConnecting ? 1.0 : 0.45)
               .accessibilityIdentifier("connectButton")
 
               Button {
@@ -197,34 +180,21 @@ struct ConnectView: View {
                 viewModel.connectError = nil
                 showScanner = true
               } label: {
-                Text(strings.qrShort)
-                  .font(.system(size: 14, weight: .medium))
+                Text(strings.scanQR)
+                  .fleetText(.body)
                   .foregroundStyle(FleetPalette.text)
-                  .padding(.horizontal, 16)
-                  .frame(minHeight: 40)
-                  .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                      .stroke(FleetPalette.strongHairline, lineWidth: 1)
-                  )
+                  .frame(maxWidth: .infinity, minHeight: FleetSpace.touch)
+                  .contentShape(Rectangle())
               }
               .buttonStyle(FleetPressButtonStyle(reduceMotion: reduceMotion))
               .disabled(viewModel.isConnecting)
               .accessibilityIdentifier("scanQRButton")
             }
-            .padding(.top, 14)
+            .padding(.top, FleetSpace.xl)
           }
-          .padding(.horizontal, 22)
-          .padding(.vertical, 28)
+          .padding(.horizontal, FleetSpace.screen)
           .frame(maxWidth: 420)
-          .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-              .stroke(FleetPalette.hairline, lineWidth: 1)
-          )
-          .padding(.horizontal, 18)
           .opacity(reduceMotion || cardAppeared ? 1 : 0)
-          .offset(y: reduceMotion || cardAppeared ? 0 : 8)
 
           Spacer(minLength: 24)
         }
@@ -237,7 +207,7 @@ struct ConnectView: View {
       if reduceMotion {
         cardAppeared = true
       } else if !cardAppeared {
-        withAnimation(.easeOut(duration: 0.22)) {
+        withAnimation(FleetMotion.appear(false)) {
           cardAppeared = true
         }
       }
@@ -256,8 +226,8 @@ struct ConnectView: View {
                 .foregroundStyle(FleetPalette.coral)
                 .padding(.top, 2)
               Text(error)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
@@ -280,9 +250,10 @@ struct ConnectView: View {
               }
             )
           }
-          .listRowBackground(FleetPalette.panel)
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
         } footer: {
-          if !viewModel.isConnected { Text(strings.pasteFooter) }
+          if !viewModel.isConnected { Text(strings.pasteFooter).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
         }
 
         Section {
@@ -291,31 +262,23 @@ struct ConnectView: View {
             isRepairMode = false
             showAddSheet = true
           } label: {
-            Label(strings.addConsole, systemImage: "plus.circle.fill")
-              .fontWeight(.medium)
+            Label { Text(strings.addConsole).fleetText(.body) } icon: { Image(systemName: "plus").font(.system(size: 18)) }
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: 40)
           }
           .disabled(viewModel.isConnecting)
           .accessibilityIdentifier("addConsoleButton")
 
-          Button {
-            viewModel.connectError = nil
-            showScanner = true
-          } label: {
-            Label(strings.scanQR, systemImage: "qrcode.viewfinder")
-              .fontWeight(.medium)
+          if isManagerSheet, let session = viewModel.session, session.isValid {
+            ConsoleDevicesRow(tracker: session.conversationEvents.presence, strings: strings)
+              .id(ObjectIdentifier(session))
           }
-          .disabled(viewModel.isConnecting)
-          .accessibilityIdentifier("scanQRManagerButton")
         }
-        .listRowBackground(FleetPalette.panel)
-
-        if isManagerSheet, let session = viewModel.session, session.isValid {
-          ConsoleDevicesRow(tracker: session.conversationEvents.presence, strings: strings)
-            .id(ObjectIdentifier(session))
-            .listRowBackground(FleetPalette.panel)
-        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden, edges: .bottom)
       }
       .listStyle(.plain)
+      .listSectionSpacing(0)
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)
       .tint(FleetPalette.text)

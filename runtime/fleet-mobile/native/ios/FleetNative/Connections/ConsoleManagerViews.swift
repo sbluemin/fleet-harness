@@ -1,18 +1,5 @@
 import SwiftUI
 
-struct ConsoleMonogramBadge: View {
-  let monogram: String
-
-  var body: some View {
-    Text(monogram)
-      .font(.system(size: 14, weight: .semibold, design: .rounded))
-      .foregroundStyle(FleetPalette.inverse)
-      .frame(width: 38, height: 38)
-      .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-      .accessibilityHidden(true)
-  }
-}
-
 struct ConsoleRowView: View {
   let console: ConsoleEntry
   let isActive: Bool
@@ -20,93 +7,50 @@ struct ConsoleRowView: View {
   let strings: ConnectionStrings
   let onPrimaryTap: () -> Void
   let onManageTap: () -> Void
-  @Environment(\.dynamicTypeSize) private var typeSize
 
-  var body: some View {
-    Group {
-      if typeSize.isAccessibilitySize {
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            ConsoleMonogramBadge(monogram: console.monogram)
-            if isActive {
-              Label(strings.currentBadge, systemImage: "checkmark.circle.fill")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(FleetPalette.positive)
-            }
-            Spacer(minLength: 0)
-            manageButton
-          }
-          Button(action: onPrimaryTap) {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(console.label).font(.body.weight(.semibold))
-              Text(strings.stateLabel(console.state)).font(.caption).foregroundStyle(FleetPalette.secondary)
-              if let grade = console.accessGrade, console.state == .ready {
-                Text(strings.accessGradeLabel(grade)).font(.caption).foregroundStyle(FleetPalette.secondary)
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .disabled(isBusy)
-          .accessibilityAddTraits(isActive ? .isSelected : [])
-        }
-      } else {
-        compactRow
-      }
-    }
-    .padding(.vertical, 3)
+  /// Ready with full control is the normal state, so only a lost or limited connection is spelled out.
+  private var detail: String? {
+    if console.state != .ready { return strings.stateLabel(console.state) }
+    return console.accessGrade == .monitoring ? strings.accessGradeLabel(.monitoring) : nil
   }
 
-  private var compactRow: some View {
-    HStack(spacing: 12) {
+  private var spokenState: String {
+    [isActive ? strings.currentBadge : nil, strings.stateLabel(console.state),
+     console.state == .ready ? console.accessGrade.map(strings.accessGradeLabel) : nil]
+      .compactMap { $0 }.joined(separator: ", ")
+  }
+
+  var body: some View {
+    HStack(spacing: 0) {
       Button(action: onPrimaryTap) {
-        HStack(spacing: 12) {
-          ConsoleMonogramBadge(monogram: console.monogram)
-
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-              Text(console.label)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(FleetPalette.text)
-                .lineLimit(1)
-
-              if isActive {
-                Text(strings.currentBadge)
-                  .font(.caption2.weight(.semibold))
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 2)
-                  .background(FleetPalette.positive.opacity(0.14), in: Capsule())
-                  .foregroundStyle(FleetPalette.positive)
-              }
-            }
-
-            HStack(spacing: 6) {
-              Circle()
-                .fill(stateColor)
-                .frame(width: 7, height: 7)
-              Text(strings.stateLabel(console.state))
-                .font(.caption)
-                .foregroundStyle(FleetPalette.secondary)
-
-              if let grade = console.accessGrade, console.state == .ready {
-                Text("·")
-                  .font(.caption)
-                  .foregroundStyle(FleetPalette.tertiary)
-                Text(strings.accessGradeLabel(grade))
-                  .font(.caption)
-                  .foregroundStyle(FleetPalette.secondary)
-              }
+        HStack(spacing: FleetSpace.s) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(console.label)
+              .fleetText(.body, weight: isActive ? .medium : .regular)
+              .foregroundStyle(FleetPalette.text)
+            if let detail {
+              Text(detail)
+                .fleetText(.aux)
+                .foregroundStyle(console.state == .unpaired ? FleetPalette.warn : FleetPalette.secondary)
             }
           }
-
-          Spacer(minLength: 4)
+          .multilineTextAlignment(.leading)
+          Spacer(minLength: 0)
+          if isActive {
+            Image(systemName: "checkmark")
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(FleetPalette.text)
+          }
         }
+        .frame(minHeight: FleetSpace.touch)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .disabled(isBusy)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(console.label)
+      .accessibilityValue(spokenState)
+      .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
 
       manageButton
     }
@@ -114,10 +58,11 @@ struct ConsoleRowView: View {
 
   private var manageButton: some View {
     Button(action: onManageTap) {
-      Image(systemName: "ellipsis.circle")
-        .font(.title3)
+      Image(systemName: "ellipsis")
+        .font(.system(size: 18))
         .foregroundStyle(FleetPalette.secondary)
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(width: FleetSpace.touch, height: FleetSpace.touch)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(isBusy)
@@ -125,13 +70,6 @@ struct ConsoleRowView: View {
     .accessibilityIdentifier("manageConsole_\(console.id)")
   }
 
-  private var stateColor: Color {
-    switch console.state {
-    case .ready: return FleetPalette.positive
-    case .closed: return .secondary
-    case .unpaired: return FleetPalette.warn
-    }
-  }
 }
 
 /// Action sheet for a saved console, modeled on `ServerActionsSheet` & `ConsoleManagementSurface`.
@@ -151,25 +89,18 @@ struct ConsoleActionsSheet: View {
     NavigationStack {
       Form {
         Section {
-          HStack(spacing: 12) {
-            ConsoleMonogramBadge(monogram: console.monogram)
-            VStack(alignment: .leading, spacing: 3) {
-              Text(console.label)
-                .font(.headline)
-              Text(strings.stateLabel(console.state))
-                .font(.footnote)
-                .foregroundStyle(FleetPalette.secondary)
-            }
+          VStack(alignment: .leading, spacing: 2) {
+            Text(console.label).fleetText(.body, weight: .medium)
+            Text(strings.stateLabel(console.state)).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
           }
-          .padding(.vertical, 2)
 
           if console.state == .closed {
             Text(strings.closedHint)
-              .font(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           } else if console.state == .unpaired {
             Text(strings.unpairedHint)
-              .font(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.warn)
           }
         }
@@ -194,7 +125,7 @@ struct ConsoleActionsSheet: View {
               Button(strings.save) {
                 commitRename()
               }
-              .fontWeight(.semibold)
+              .fontWeight(.medium)
               .disabled(ConsoleLabelSanitizer.sanitize(draftName).isEmpty)
               .accessibilityIdentifier("saveRenameButton")
             }
@@ -345,6 +276,7 @@ struct AddConsoleSheet: View {
               }
             }
             .buttonBorderShape(.capsule)
+            .tint(FleetPalette.tertiary)
             .disabled(viewModel.isConnecting)
 
             Button {
@@ -353,7 +285,7 @@ struct AddConsoleSheet: View {
               showScanner = true
             } label: {
               Label(strings.scanQR, systemImage: "qrcode.viewfinder")
-                .font(.subheadline.weight(.medium))
+                .fleetText(.aux, weight: .medium)
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -373,7 +305,7 @@ struct AddConsoleSheet: View {
                 .foregroundStyle(FleetPalette.coral)
                 .padding(.top, 2)
               Text(error)
-                .font(.subheadline)
+                .fleetText(.aux)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
@@ -390,10 +322,10 @@ struct AddConsoleSheet: View {
                 ProgressView()
                   .padding(.trailing, 6)
                 Text(strings.connecting)
-                  .fontWeight(.semibold)
+                  .fontWeight(.medium)
               } else {
                 Text(isRepair ? strings.repair : strings.addConsole)
-                  .fontWeight(.semibold)
+                  .fontWeight(.medium)
               }
               Spacer()
             }
@@ -456,10 +388,11 @@ struct ConsoleDevicesRow: View {
       NavigationLink {
         ConsoleDevicesView(tracker: tracker, strings: strings)
       } label: {
-        Text(strings.devicesCount(list.devices.count))
-          .fleetText(.body)
-          .foregroundStyle(FleetPalette.text)
-          .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+        Label { Text(strings.devicesCount(list.devices.count)).fleetText(.body) } icon: {
+          Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 18))
+        }
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: 40)
       }
       .accessibilityIdentifier("consoleDevicesRow")
     }
