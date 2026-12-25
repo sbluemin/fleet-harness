@@ -13,6 +13,8 @@ export const SHEET_BUDGET_BYTES = 512 * 1024 * 1024;
  * 큰 제독까지 시트로 두면 그만큼 더 쓴다. 3D 제독이 매 프레임 그리지 않게 되면 192MB로 올린다.
  */
 export const SHEET_MAX_BYTES = 160 * 1024 * 1024;
+/** 자리를 떠난 시트를 다시 쓰려고 들고 있는 상한. 만드는 동안에도 직접 그리므로 많이 남겨 둘 까닭이 없다. */
+const SHEET_IDLE_BYTES = 64 * 1024 * 1024;
 const SHEET_MAX_SIDE = 8192;
 /** 한 번에 시트로 그리는 픽셀 수. 화면이 끊기지 않게 나눠 그린다. */
 const PIXELS_PER_STEP = 256 * 1024;
@@ -132,8 +134,19 @@ export function takeIdleSheet(key: string): FrameSheet | null {
 /** 다 쓴 시트를 돌려놓는다. `keep`이 거짓이면 버린다. */
 export function releaseSheet(sheet: FrameSheet, keep: boolean): void {
   if (!inUse.delete(sheet)) return;
-  if (!keep || idle.has(sheet.key)) discard(sheet);
-  else idle.set(sheet.key, sheet);
+  if (!keep || idle.has(sheet.key) || sheet.bytes > SHEET_IDLE_BYTES) {
+    discard(sheet);
+    return;
+  }
+  idle.set(sheet.key, sheet);
+  let held = 0;
+  for (const old of idle.values()) held += old.bytes;
+  for (const [key, old] of idle) {
+    if (held <= SHEET_IDLE_BYTES) break;
+    idle.delete(key);
+    discard(old);
+    held -= old.bytes;
+  }
 }
 
 export function clearIdleSheets(): void {
