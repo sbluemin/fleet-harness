@@ -7,8 +7,10 @@ import {
   Color,
   DoubleSide,
   Euler,
+  FileLoader,
   Group,
   InstancedMesh,
+  LoaderUtils,
   Material,
   Matrix3,
   Matrix4,
@@ -20,7 +22,7 @@ import {
   Texture,
   Vector3,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { type GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
@@ -1272,7 +1274,69 @@ export function createWorldAssetRegistry(
   let initialAssetsDone = 0;
   const initialAssetProgressListeners = new Set<(done: number, total: number) => void>();
   const initialAssetWaiters: (() => void)[] = [];
-  const pendingLoadQueue: { readonly slot: WorldModelSlot; priority: number; readonly start: () => void }[] = [];
+  const pendingLoadQueue: { readonly slot: WorldModelSlot; readonly url: string; priority: number; readonly start: () => void }[] = [];
+
+  // 셰이더를 준비하는 동안 모델 파일을 미리 받아 둔다. 파싱과 마운트는 메인 스레드를 쓰므로 지금처럼 셰이더가 끝난 뒤에 한다.
+  // 브라우저의 출처당 연결 6개를 다 쓰면 콘솔의 요청이 밀리므로 그보다 적게 받는다.
+  const MAX_CONCURRENT_PREFETCHES = 4;
+  const prefetchedFiles = new Map<string, Promise<ArrayBuffer>>();
+  const prefetcher = new FileLoader();
+  prefetcher.setResponseType("arraybuffer");
+  let activePrefetches = 0;
+  let prefetchScheduled = false;
+
+  function schedulePrefetch(): void {
+    if (prefetchScheduled || bootReady || disposed || typeof window === "undefined") return;
+    prefetchScheduled = true;
+    // 장면을 짓는 동안 요청이 한꺼번에 쌓이므로, 다 쌓인 뒤 중요한 것부터 받는다.
+    queueMicrotask(() => {
+      prefetchScheduled = false;
+      pumpPrefetch();
+    });
+  }
+
+  function pumpPrefetch(): void {
+    if (bootReady || disposed) return;
+    const waiting = pendingLoadQueue.filter((item) => !prefetchedFiles.has(item.url)).sort((a, b) => a.priority - b.priority);
+    for (const { url } of waiting) {
+      if (activePrefetches >= MAX_CONCURRENT_PREFETCHES) return;
+      if (prefetchedFiles.has(url)) continue;
+      activePrefetches += 1;
+      const file = prefetcher.loadAsync(url).then((data) => data as ArrayBuffer);
+      prefetchedFiles.set(url, file);
+      const settle = (): void => {
+        activePrefetches -= 1;
+        pumpPrefetch();
+      };
+      file.then(settle, settle);
+    }
+  }
+
+  let parseTurn: Promise<void> = Promise.resolve();
+  function yieldParseTurn(): Promise<void> {
+    parseTurn = parseTurn.then(() => new Promise((resolve) => {
+      window.setTimeout(resolve, 0);
+    }));
+    return parseTurn;
+  }
+
+  /** 미리 받은 파일이 있으면 그것을 파싱하고, 없거나 받지 못했으면 평소처럼 불러온다. */
+  function loadGltf(url: string): Promise<GLTF> {
+    const file = prefetchedFiles.get(url);
+    if (!file) return loader.loadAsync(url);
+    prefetchedFiles.delete(url);
+    return file.then(
+      async (data) => {
+        // 이미 받아 둔 파일은 기다림 없이 풀려 여러 개가 한 덩어리로 이어진다. 하나마다 차례를 넘겨 화면이 멈추지 않게 한다.
+        await yieldParseTurn();
+        return loader.parseAsync(data, LoaderUtils.extractUrlBase(url));
+      },
+      (error: unknown) => {
+        if (disposed) throw error;
+        return loader.loadAsync(url);
+      },
+    );
+  }
 
   function resolveInitialAssetWaiters(): void {
     initialFastDrainActive = false;
@@ -2078,6 +2142,7 @@ export function createWorldAssetRegistry(
     const promise = new Promise<LoadedTemplate | null>((resolve) => {
       pendingLoadQueue.push({
         slot,
+        url,
         priority: highPriority || PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
         start: () => {
           if (disposed) {
@@ -2086,8 +2151,7 @@ export function createWorldAssetRegistry(
             pumpLoadQueue();
             return;
           }
-          loader
-            .loadAsync(url)
+          loadGltf(url)
             .then((gltf) => {
               if (disposed) {
                 disposeFullTemplate(gltf.scene);
@@ -2103,6 +2167,7 @@ export function createWorldAssetRegistry(
               return entry;
             })
             .catch((error: unknown) => {
+              if (disposed) return null;
               console.warn(`[the-world] Failed to load custom GLB for slot "${slot}":`, error);
               return null;
             })
@@ -2114,6 +2179,7 @@ export function createWorldAssetRegistry(
         },
       });
       pumpLoadQueue();
+      schedulePrefetch();
     });
 
     cache.set(slot, promise);
@@ -2637,6 +2703,8 @@ export function createWorldAssetRegistry(
     },
     dispose() {
       disposed = true;
+      prefetcher.abort();
+      prefetchedFiles.clear();
       resolveInitialAssetWaiters();
       initialAssetProgressListeners.clear();
       pendingLoadQueue.length = 0;
