@@ -1,5 +1,14 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
+import androidx.compose.material3.MaterialTheme
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
+import com.dotobokuri.fleet.nativeapp.ui.fleetGroupColor
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.collectAsState
 import com.dotobokuri.fleet.nativeapp.remote.BrowserExtendStatus
@@ -29,17 +38,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,14 +56,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
@@ -177,152 +180,44 @@ internal fun AttentionPhoneSummarySection(
   palette: AttentionPalette = rememberAttentionPalette(),
 ) {
   if (rows.isEmpty()) return
-  val hasTimed = counts.hasUrgent
-  val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
+  val now = rememberAttentionClockMillis(active = counts.hasUrgent, clock = clock)
   val topRow = rows.first()
-  val isUrgent = topRow.expiresAt != null && attentionSecondsLeft(topRow.expiresAt, now) <= AttentionMotionSpecs.LOW_SECONDS
   val summary = if (topRow.detail.isBlank()) topRow.title else "${topRow.title} · ${topRow.detail}"
   val timeText = topRow.expiresAt?.let { formatRowTime(it, now, strings) }
-  val badgeFg = when {
-    isUrgent -> palette.urgentFg
-    topRow.isReview -> palette.reviewFg
-    else -> palette.awaitingFg
-  }
-  val badgeBg = when {
-    isUrgent -> palette.urgentBg
-    topRow.isReview -> palette.reviewBg
-    else -> palette.awaitingBg
-  }
-  val avatarLooks = LocalAttentionUiBridge.current?.avatarLooks.orEmpty()
   val openTarget = if (counts.total == 1) ({ onOpenRow(topRow) }) else onSeeAll
   val actionAria = if (counts.total == 1) destinationActionAria(topRow.destination, strings) else strings.seeAll
+  FleetRow(
+    title = strings.sectionTitle,
+    onClick = openTarget,
+    modifier = modifier.semantics {
+      contentDescription = "${strings.sectionTitle} ${counts.total}. $summary. ${timeText?.let { "$it. " }.orEmpty()}$actionAria"
+    },
+    leading = { AttentionRowIcon(topRow, palette) },
+    trailing = {
+      if (topRow.expiresAt != null && timeText != null) AttentionTime(topRow.expiresAt, now, strings, palette)
+      else AttentionCountBadge(counts.total, strings = strings, palette = palette)
+    },
+  )
+}
 
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = palette.cardSurface,
-    border = BorderStroke(1.dp, if (isUrgent) palette.urgentFg.copy(alpha = 0.45f) else palette.hairline),
-    modifier = modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(16.dp))
-      .clickable(role = Role.Button, onClick = openTarget)
-      .semantics(mergeDescendants = true) {
-        contentDescription = "${strings.sectionTitle} ${counts.total}. $summary. ${timeText?.let { "$it. " }.orEmpty()}$actionAria"
-      },
+@Composable
+private fun AttentionRowIcon(row: AttentionRow, palette: AttentionPalette) {
+  Box(
+    Modifier.size(34.dp).clip(CircleShape).background(palette.subtleSurface),
+    contentAlignment = Alignment.Center,
   ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-      val badgeLabel = topRow.badgeLabel?.takeIf { it.isNotBlank() }
-      val showInlineBadge = badgeLabel != null && maxWidth >= 420.dp && timeText == null
-      val displaySummary = if (badgeLabel != null && !showInlineBadge) "$badgeLabel · $summary" else summary
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 64.dp)
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        val ownerId = topRow.ownerId
-        if (!ownerId.isNullOrBlank()) {
-          MongleAvatarView(
-            commodoreId = ownerId,
-            avatarLooks = avatarLooks,
-            runPhase = null,
-            runStep = null,
-            fallbackInitial = topRow.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-            size = 34.dp,
-          )
-        } else {
-          Box(
-            modifier = Modifier
-              .size(34.dp)
-              .clip(CircleShape)
-              .background(badgeBg),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = destinationIcon(topRow.destination),
-              contentDescription = null,
-              tint = badgeFg,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-
-        Column(
-          modifier = Modifier.weight(1f),
-          verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = strings.sectionTitle,
-              color = palette.primaryText,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-            )
-            AttentionCountBadge(
-              count = counts.total,
-              urgent = hasTimed,
-              strings = strings,
-              palette = palette,
-            )
-            if (showInlineBadge) {
-              Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = badgeBg,
-              ) {
-                Text(
-                  text = badgeLabel,
-                  color = badgeFg,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  softWrap = false,
-                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-              }
-            }
-          }
-          val topObjectiveSwarm = if (topRow.objectiveId != null || topRow.executionMode != null) {
-            com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-              objectiveId = topRow.objectiveId,
-              explicitMode = topRow.executionMode,
-            )
-          } else false
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-            fullText = displaySummary,
-            needle = topRow.objectiveTitle ?: topRow.title,
-            isSwarm = topObjectiveSwarm,
-            color = palette.secondaryText,
-            style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            korean = strings.isKorean,
-          )
-        }
-
-        if (timeText != null) {
-          Text(
-            text = timeText,
-            color = if (isUrgent) palette.urgentFg else palette.awaitingFg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
-        Icon(
-          imageVector = Icons.Rounded.ChevronRight,
-          contentDescription = null,
-          tint = palette.mutedText,
-          modifier = Modifier.size(18.dp),
-        )
-      }
-    }
+    Icon(destinationIcon(row.destination), null, Modifier.size(18.dp), tint = palette.primaryText)
   }
+}
+
+/** Time left is never shortened away: it sits at the end of the row in its own space. */
+@Composable
+private fun AttentionTime(expiresAt: Long, now: Long, strings: AttentionStrings, palette: AttentionPalette) {
+  val isLow = attentionSecondsLeft(expiresAt, now) <= AttentionMotionSpecs.LOW_SECONDS
+  Text(
+    formatRowTime(expiresAt, now, strings), color = if (isLow) palette.urgentFg else palette.awaitingFg,
+    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
+  )
 }
 
 // --- 2. Split Home Summary (up to 5 rows) ---
@@ -360,7 +255,7 @@ internal fun AttentionSplitSummarySection(
         Text(
           text = strings.sectionTitle,
           color = palette.primaryText,
-          fontSize = 15.sp,
+          fontSize = 16.sp,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.semantics { heading() },
         )
@@ -381,7 +276,7 @@ internal fun AttentionSplitSummarySection(
           Text(
             text = strings.seeAll,
             color = palette.primaryText,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
           )
           Icon(
@@ -396,32 +291,12 @@ internal fun AttentionSplitSummarySection(
 
     if (visibleRows.isEmpty()) {
       Text(
-        text = strings.emptyList,
-        color = palette.mutedText,
-        fontSize = 14.sp,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+        strings.emptyList, Modifier.padding(horizontal = FleetSpace.Page, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall, color = palette.mutedText,
       )
     } else {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.cardSurface,
-        border = BorderStroke(1.dp, palette.hairline),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-          visibleRows.forEachIndexed { index, row ->
-            AttentionListRowItem(
-              row = row,
-              nowMillis = now,
-              onClick = { onOpenRow(row) },
-              strings = strings,
-              palette = palette,
-            )
-            if (index < visibleRows.lastIndex) {
-              HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-            }
-          }
-        }
+      visibleRows.forEach { row ->
+        AttentionListRowItem(row, now, onClick = { onOpenRow(row) }, strings = strings, palette = palette)
       }
     }
   }
@@ -454,113 +329,31 @@ internal fun AttentionFullScreen(
       .statusBarsPadding()
       .navigationBarsPadding(),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .padding(horizontal = 8.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      if (!embedded) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = strings.backContentDescription,
-            tint = palette.primaryText,
-          )
+    FleetTopBar(
+      leading = {
+        when {
+          !embedded -> FleetIconButton(Icons.AutoMirrored.Rounded.ArrowBack, strings.backContentDescription, onBack)
+          onOpenMenu != null -> FleetIconButton(Icons.Outlined.Menu, strings.menuContentDescription, onOpenMenu)
+          else -> Spacer(Modifier.width(48.dp))
         }
-      } else if (onOpenMenu != null) {
-        IconButton(onClick = onOpenMenu, modifier = Modifier.size(48.dp)) {
-          Icon(
-            imageVector = Icons.Outlined.Menu,
-            contentDescription = strings.menuContentDescription,
-            tint = palette.primaryText,
-          )
-        }
-      } else {
-        Spacer(modifier = Modifier.width(12.dp))
-      }
-
-      Row(
-        modifier = Modifier
-          .weight(1f)
-          .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = strings.sectionTitle,
-          color = palette.primaryText,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.semantics { heading() },
-        )
-        AttentionCountBadge(
-          count = counts.total,
-          urgent = hasTimed,
-          strings = strings,
-          palette = palette,
-        )
-      }
-    }
+      },
+      trailing = { Spacer(Modifier.width(48.dp)) },
+    ) { FleetTitle(strings.sectionTitle, Modifier.semantics { heading() }) }
 
     ComputerStatus()
-    HorizontalDivider(color = palette.hairline, thickness = 1.dp)
 
     if (rows.isEmpty()) {
-      Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(24.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = strings.emptyList,
-          color = palette.mutedText,
-          fontSize = 15.sp,
-        )
+      Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(strings.emptyList, style = MaterialTheme.typography.bodyLarge, color = palette.mutedText)
       }
     } else {
-      LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        item(key = "attention-group") {
-          Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = palette.cardSurface,
-            border = BorderStroke(1.dp, palette.hairline),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-              rows.forEachIndexed { index, row ->
-                AttentionListRowItem(
-                  row = row,
-                  nowMillis = now,
-                  onClick = { onOpenRow(row) },
-                  strings = strings,
-                  palette = palette,
-                )
-                if (index < rows.lastIndex) {
-                  HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-                }
-              }
-            }
-          }
+      LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+        items(rows, key = { it.id }) { row ->
+          AttentionListRowItem(row, now, onClick = { onOpenRow(row) }, strings = strings, palette = palette)
         }
-        val showApprovalOrderNote = rows.any { it.destination == AttentionDestination.Approvals && !it.browserHandoff }
-        if (showApprovalOrderNote) {
+        if (rows.any { it.destination == AttentionDestination.Approvals && !it.browserHandoff }) {
           item(key = "attention-note") {
-            Text(
-              text = strings.listNote,
-              color = palette.mutedText,
-              fontSize = 13.sp,
-              lineHeight = 18.sp,
-              modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            FleetGroupNote(strings.listNote, Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
           }
         }
       }
@@ -577,129 +370,39 @@ private fun AttentionListRowItem(
   palette: AttentionPalette,
 ) {
   if (row.browserHandoff) {
-    BrowserHandoffCard(row, nowMillis, strings, palette)
+    Box(Modifier.padding(horizontal = FleetSpace.Page, vertical = 6.dp)) {
+      BrowserHandoffCard(row, nowMillis, strings, palette)
+    }
     return
   }
-  val detailText = formatRowDetail(row, nowMillis, strings)
-  val isUrgent = row.expiresAt != null && attentionSecondsLeft(row.expiresAt, nowMillis) <= AttentionMotionSpecs.LOW_SECONDS
-  val accentBg = when {
-    isUrgent -> palette.urgentBg
-    row.isReview -> palette.reviewBg
-    else -> palette.awaitingBg
-  }
-  val accentFg = when {
-    isUrgent -> palette.urgentFg
-    row.isReview -> palette.reviewFg
-    else -> palette.awaitingFg
-  }
-  val actionAria = destinationActionAria(row.destination, strings)
+  val kind = row.badgeLabel?.takeIf { it.isNotBlank() }
+  val owner = row.ownerName?.takeIf { it.isNotBlank() && !row.title.startsWith(it) }
   val avatarLooks = LocalAttentionUiBridge.current?.avatarLooks.orEmpty()
-
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = 64.dp)
-      .clickable(role = Role.Button, onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 12.dp)
-      .semantics(mergeDescendants = true) {
-        val kindPart = row.badgeLabel?.takeIf { it.isNotBlank() }?.let { "$it. " }.orEmpty()
-        contentDescription = "$kindPart${row.title}. $detailText. $actionAria"
-      },
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    val ownerId = row.ownerId
-    if (!ownerId.isNullOrBlank()) {
-      MongleAvatarView(
-        commodoreId = ownerId,
-        avatarLooks = avatarLooks,
-        runPhase = null,
-        runStep = null,
-        fallbackInitial = row.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-        size = 34.dp,
-      )
-    } else {
-      Box(
-        modifier = Modifier
-          .size(34.dp)
-          .clip(CircleShape)
-          .background(accentBg),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = destinationIcon(row.destination),
-          contentDescription = null,
-          tint = accentFg,
-          modifier = Modifier.size(18.dp),
+  FleetRow(
+    title = row.title,
+    subtitle = listOfNotNull(kind, owner, row.detail.takeIf { it.isNotBlank() }).joinToString(" · "),
+    onClick = onClick,
+    modifier = Modifier.semantics {
+      val detail = formatRowDetail(row, nowMillis, strings)
+      contentDescription = "${kind?.let { "$it. " }.orEmpty()}${row.title}. $detail. ${destinationActionAria(row.destination, strings)}"
+    },
+    leading = {
+      val ownerId = row.ownerId
+      if (ownerId.isNullOrBlank()) {
+        AttentionRowIcon(row, palette)
+      } else {
+        MongleAvatarView(
+          commodoreId = ownerId,
+          avatarLooks = avatarLooks,
+          runPhase = null,
+          runStep = null,
+          fallbackInitial = row.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+          size = 34.dp,
         )
       }
-    }
-
-    Column(
-      modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        row.badgeLabel?.takeIf { it.isNotBlank() }?.let { label ->
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = accentBg,
-          ) {
-            Text(
-              text = label,
-              color = accentFg,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-          }
-        }
-        row.ownerName?.takeIf { it.isNotBlank() && !row.title.startsWith(it) }?.let { owner ->
-          Text(
-            text = owner,
-            color = palette.mutedText,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-      val rowObjectiveSwarm = if (row.objectiveId != null || row.executionMode != null) {
-        com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-          objectiveId = row.objectiveId,
-          explicitMode = row.executionMode,
-        )
-      } else false
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-        fullText = row.title,
-        needle = row.objectiveTitle ?: row.title,
-        isSwarm = rowObjectiveSwarm,
-        color = palette.primaryText,
-        style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        korean = strings.isKorean,
-      )
-      Text(
-        text = detailText,
-        color = if (isUrgent) accentFg else palette.secondaryText,
-        fontSize = 13.sp,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-
-    Icon(
-      imageVector = Icons.Rounded.ChevronRight,
-      contentDescription = null,
-      tint = palette.mutedText,
-      modifier = Modifier.size(18.dp),
-    )
-  }
+    },
+    trailing = row.expiresAt?.let { expiresAt -> { AttentionTime(expiresAt, nowMillis, strings, palette) } },
+  )
 }
 
 @Composable
@@ -719,24 +422,24 @@ internal fun BrowserHandoffCard(
   val isExtending = extendStatus == BrowserExtendStatus.EXTENDING
   val extendFailed = extendStatus == BrowserExtendStatus.FAILED
 
-  Surface(shape = RoundedCornerShape(16.dp), color = palette.cardSurface) {
-    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+  Surface(shape = FleetShape.Card, color = fleetGroupColor()) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(row.badgeLabel.orEmpty(), Modifier.weight(1f), color = palette.awaitingFg,
-          fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+          fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         row.expiresAt?.let {
           Text(formatRowTime(it, now, strings), color = if (low) palette.urgentFg else palette.primaryText,
             fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
       }
       row.ownerName?.let { Text(it, color = palette.primaryText, fontWeight = FontWeight.SemiBold) }
-      Text(row.title, color = palette.primaryText, fontSize = 15.sp)
+      Text(row.title, color = palette.primaryText, fontSize = 16.sp)
       if (row.detail.isNotBlank()) {
         Text((if (strings.isKorean) "탭 · " else "Tab · ") + row.detail, color = palette.secondaryText,
-          fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
       Text(if (strings.isKorean) "컴퓨터에서 처리해 주세요" else "Handle on your computer",
-        color = palette.mutedText, fontSize = 13.sp)
+        color = palette.mutedText, fontSize = 14.sp)
       if (remoteActions != null && spaceId != null && expiresAt != null) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -747,7 +450,7 @@ internal fun BrowserHandoffCard(
             onClick = { remoteActions.extendBrowserHandoff(spaceId, expiresAt) },
             enabled = !isExtending,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
           ) {
             if (isExtending) {
               CircularProgressIndicator(
@@ -758,7 +461,7 @@ internal fun BrowserHandoffCard(
             }
             Text(
               text = browserExtendButtonLabel(strings.isKorean),
-              fontSize = 13.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
             )
           }
@@ -766,7 +469,7 @@ internal fun BrowserHandoffCard(
             Text(
               text = browserExtendFailureMessage(strings.isKorean),
               color = palette.urgentFg,
-              fontSize = 12.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Medium,
             )
           }
@@ -851,9 +554,9 @@ internal fun AttentionRequestBanner(
     }
 
     Surface(
-      shape = RoundedCornerShape(18.dp),
+      shape = FleetShape.Large,
       color = palette.elevatedSurface,
-      border = BorderStroke(1.dp, if (low) palette.urgentFg.copy(alpha = 0.6f) else palette.hairlineStrong),
+      border = BorderStroke(1.dp, if (low) palette.urgentFg.copy(alpha = 0.6f) else palette.hairline),
       shadowElevation = 8.dp,
       modifier = Modifier
         .fillMaxWidth()
@@ -871,13 +574,13 @@ internal fun AttentionRequestBanner(
           modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (low) palette.urgentBg else palette.awaitingBg),
+            .background(palette.subtleSurface),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             imageVector = Icons.Outlined.Computer,
             contentDescription = null,
-            tint = if (low) palette.urgentFg else palette.awaitingFg,
+            tint = palette.primaryText,
             modifier = Modifier.size(18.dp),
           )
         }
@@ -886,24 +589,17 @@ internal fun AttentionRequestBanner(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          val bannerIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = active.objectiveId,
-            explicitMode = active.executionMode,
-          )
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-            fullText = strings.bannerTitle(active.title),
-            needle = active.title,
-            isSwarm = bannerIsSwarm && active.title.isNotBlank(),
+          Text(
+            strings.bannerTitle(active.title),
             color = palette.primaryText,
-            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.bodyLarge,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            korean = strings.isKorean,
           )
           Text(
             text = timeCopy,
             color = if (low) palette.urgentFg else palette.awaitingFg,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
           )
         }
@@ -915,18 +611,18 @@ internal fun AttentionRequestBanner(
             contentColor = palette.primaryActionFg,
           ),
           contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-          modifier = Modifier.heightIn(min = 40.dp),
+          modifier = Modifier.heightIn(min = 48.dp),
         ) {
           Text(
             text = strings.bannerOpen,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
           )
         }
 
         IconButton(
           onClick = onDismiss,
-          modifier = Modifier.size(40.dp),
+          modifier = Modifier.size(48.dp),
         ) {
           Icon(
             imageVector = Icons.Outlined.Close,
@@ -1025,56 +721,25 @@ internal fun AttentionApprovalPanel(
       contentAlignment = Alignment.BottomCenter,
     ) {
       Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = palette.canvas,
-        border = BorderStroke(1.dp, palette.hairlineStrong),
-        shadowElevation = 12.dp,
+        shape = FleetShape.Large,
+        color = palette.cardSurface,
         modifier = Modifier
           .fillMaxWidth()
           .widthIn(max = 520.dp)
           .heightIn(max = 680.dp),
       ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(start = 18.dp, top = 12.dp, bottom = 10.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+          FleetTopBar(
+            leading = { Spacer(Modifier.width(48.dp)) },
+            trailing = {
+              FleetIconButton(Icons.Outlined.Close, if (state.fromList) strings.backToList else strings.panelCloseAria, onClose)
+            },
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = if (question != null) question.targetLabel ?: strings.askTitle else strings.panelTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = palette.primaryText,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.semantics { heading() },
-              )
-              if (!state.fromList && (state.entries.isNotEmpty() || state.browserRows.isNotEmpty())) {
-                Text(
-                  text = strings.panelHeadCount(state.entries.size + state.browserRows.size),
-                  color = palette.mutedText,
-                  fontSize = 13.sp,
-                )
-              }
-            }
-            if (state.fromList) {
-              TextButton(onClick = onClose) { Text(strings.backToList) }
-            }
-            IconButton(
-              onClick = onClose,
-              modifier = Modifier.size(48.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.Close,
-                contentDescription = strings.panelCloseAria,
-                tint = palette.primaryText,
-              )
-            }
+            FleetTitle(
+              if (question != null) question.targetLabel ?: strings.askTitle else strings.panelTitle,
+              Modifier.semantics { heading() },
+            )
           }
-
-          HorizontalDivider(color = palette.hairline, thickness = 1.dp)
 
           if (state.readOnly) {
             AttentionNoticeStrip(
@@ -1097,7 +762,7 @@ internal fun AttentionApprovalPanel(
           }
 
           if (question != null) {
-            LazyColumn(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
               item(key = question.selection.request.id) {
                 AttentionQuestionCard(
                   selection = question.selection,
@@ -1108,6 +773,7 @@ internal fun AttentionApprovalPanel(
                   objectiveTitle = question.objectiveTitle,
                   objectiveExecutionMode = question.objectiveExecutionMode,
                   transitionGuardActive = locked,
+                  isFramed = false,
                 )
               }
             }
@@ -1134,8 +800,8 @@ internal fun AttentionApprovalPanel(
           } else {
             LazyColumn(
               modifier = Modifier.fillMaxWidth(),
-              contentPadding = PaddingValues(16.dp),
-              verticalArrangement = Arrangement.spacedBy(16.dp),
+              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+              verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
               if (orderedIds.isNotEmpty()) {
                 if (state.browserRows.isEmpty()) item(key = "group-now-header") {
@@ -1159,6 +825,7 @@ internal fun AttentionApprovalPanel(
                     onDecide = onDecide,
                     strings = strings,
                     palette = palette,
+                    isFramed = false,
                   )
                 }
               }
@@ -1184,6 +851,7 @@ internal fun AttentionApprovalPanel(
                     onDecide = onDecide,
                     strings = strings,
                     palette = palette,
+                    isFramed = false,
                   )
                 }
               }
@@ -1212,9 +880,30 @@ private fun AttentionGroupHeader(
     Text(
       text = note,
       color = palette.mutedText,
-      fontSize = 12.sp,
+      fontSize = 14.sp,
     )
   }
+}
+
+/** A card brings its own surface only where it stands alone. Inside the panel the panel is the one surface. */
+@Composable
+private fun AttentionFrame(
+  isFramed: Boolean,
+  palette: AttentionPalette,
+  modifier: Modifier,
+  isUrgent: Boolean = false,
+  content: @Composable () -> Unit,
+) {
+  if (!isFramed) {
+    Box(modifier.fillMaxWidth()) { content() }
+    return
+  }
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = FleetShape.Large,
+    color = palette.elevatedSurface,
+    border = BorderStroke(1.dp, if (isUrgent) palette.urgentFg.copy(alpha = 0.45f) else palette.hairline),
+  ) { Box(Modifier.padding(16.dp)) { content() } }
 }
 
 // --- 5a. Computer Use Request Card ---
@@ -1229,6 +918,7 @@ internal fun AttentionComputerCard(
   modifier: Modifier = Modifier,
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
+  isFramed: Boolean = true,
 ) {
   // Capture the exact rendered selection; never rebind by request ID on click.
   // key(renderedSelection) cancels any in-flight pointer gesture if selection/content/revision changes mid-press.
@@ -1257,16 +947,9 @@ internal fun AttentionComputerCard(
     val canDecline = !effectiveReadOnly && !isLockedOrBusy && !isExpired && !isTargetUnresolved &&
       renderedSelection.request.accepts(AttentionDecision.Declined, nowMillis)
 
-    Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = palette.cardSurface,
-    border = BorderStroke(1.dp, if (isLow || isExpired) palette.urgentFg.copy(alpha = 0.45f) else palette.hairline),
-    modifier = modifier.fillMaxWidth(),
-  ) {
+    AttentionFrame(isFramed, palette, modifier, isUrgent = isLow || isExpired) {
     Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
+      modifier = Modifier.fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(
@@ -1278,13 +961,13 @@ internal fun AttentionComputerCard(
           modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (isLow || isExpired) palette.urgentBg else palette.awaitingBg),
+            .background(palette.subtleSurface),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             imageVector = Icons.Outlined.Computer,
             contentDescription = null,
-            tint = if (isLow || isExpired) palette.urgentFg else palette.awaitingFg,
+            tint = palette.primaryText,
             modifier = Modifier.size(18.dp),
           )
         }
@@ -1296,25 +979,17 @@ internal fun AttentionComputerCard(
           Text(
             text = strings.computerTitle,
             color = palette.primaryText,
-            fontSize = 15.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
           )
-          val computerObjectiveSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = payload.objectiveId,
-            explicitMode = entry.objectiveExecutionMode,
-          )
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-            fullText = if (objectiveLabel != null) {
+          Text(
+            if (objectiveLabel != null) {
               strings.computerFrom(objectiveLabel)
             } else {
               strings.targetUnresolvedLabel
             },
-            needle = objectiveLabel,
-            isSwarm = objectiveLabel != null && computerObjectiveSwarm,
             color = if (objectiveLabel != null) palette.secondaryText else palette.mutedText,
-            style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-            softWrap = true,
-            korean = strings.isKorean,
+            style = MaterialTheme.typography.bodySmall,
           )
         }
 
@@ -1330,7 +1005,7 @@ internal fun AttentionComputerCard(
               strings.remainingTime(formatAttentionRemaining(payload.expiresAt - nowMillis))
             },
             color = if (isLow || isExpired) palette.urgentFg else palette.awaitingFg,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
           )
         }
@@ -1347,31 +1022,10 @@ internal fun AttentionComputerCard(
           Text(
             text = strings.computerToolsLabel,
             color = palette.mutedText,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
           )
-          FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            payload.tools.forEach { tool ->
-              Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = palette.subtleSurface,
-                border = BorderStroke(1.dp, palette.hairline),
-              ) {
-                Text(
-                  text = tool,
-                  color = palette.primaryText,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Medium,
-                  softWrap = true,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-              }
-            }
-          }
+          Text(payload.tools.joinToString(" · "), style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
         }
       }
 
@@ -1380,38 +1034,17 @@ internal fun AttentionComputerCard(
           Text(
             text = strings.computerRequestedByLabel,
             color = palette.mutedText,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
           )
           if (resolvedRequesters.isNotEmpty()) {
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              resolvedRequesters.forEach { requesterName ->
-                Surface(
-                  shape = RoundedCornerShape(8.dp),
-                  color = palette.subtleSurface,
-                  border = BorderStroke(1.dp, palette.hairline),
-                ) {
-                  Text(
-                    text = requesterName,
-                    color = palette.primaryText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    softWrap = true,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                  )
-                }
-              }
-            }
+            Text(resolvedRequesters.joinToString(" · "), style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
           }
           if (!allRequestersResolved) {
             Text(
               text = strings.requesterUnresolvedLabel,
               color = palette.mutedText,
-              fontSize = 13.sp,
+              fontSize = 14.sp,
               softWrap = true,
             )
           }
@@ -1421,8 +1054,8 @@ internal fun AttentionComputerCard(
       Text(
         text = strings.computerEffect,
         color = palette.mutedText,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
       )
 
       AttentionCardProtectionNotice(
@@ -1479,6 +1112,7 @@ internal fun AttentionDescriptionCard(
   modifier: Modifier = Modifier,
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
+  isFramed: Boolean = true,
 ) {
   // Capture the exact rendered selection; never rebind by request ID on click.
   // key(renderedSelection) cancels any in-flight pointer gesture if selection/content/revision changes mid-press.
@@ -1506,16 +1140,9 @@ internal fun AttentionDescriptionCard(
       if (before != null) computeAttentionWordDiff(before, payload.after) else null
     }
 
-    Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = palette.cardSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    modifier = modifier.fillMaxWidth(),
-  ) {
+    AttentionFrame(isFramed, palette, modifier, isUrgent = false) {
     Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
+      modifier = Modifier.fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(
@@ -1533,7 +1160,7 @@ internal fun AttentionDescriptionCard(
           Icon(
             imageVector = Icons.Outlined.Description,
             contentDescription = null,
-            tint = palette.awaitingFg,
+            tint = palette.primaryText,
             modifier = Modifier.size(18.dp),
           )
         }
@@ -1545,7 +1172,7 @@ internal fun AttentionDescriptionCard(
           Text(
             text = strings.descTitle,
             color = palette.primaryText,
-            fontSize = 15.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
@@ -1555,18 +1182,15 @@ internal fun AttentionDescriptionCard(
               strings.descriptionTargetUnresolvedLabel
             },
             color = if (proposer != null && target != null) palette.secondaryText else palette.mutedText,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             softWrap = true,
           )
         }
-
-        AttentionLifeRing(secondsLeft = null, palette = palette)
       }
 
       Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = FleetShape.Card,
         color = palette.subtleSurface,
-        border = BorderStroke(1.dp, palette.hairline),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(
@@ -1579,7 +1203,7 @@ internal fun AttentionDescriptionCard(
             Text(
               text = strings.nowLabel,
               color = palette.mutedText,
-              fontSize = 12.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
             )
             if (isLoadingBefore) {
@@ -1595,14 +1219,14 @@ internal fun AttentionDescriptionCard(
                 Text(
                   text = strings.descriptionLoading,
                   color = palette.mutedText,
-                  fontSize = 13.sp,
+                  fontSize = 14.sp,
                 )
               }
             } else if (payload.before.isEmpty()) {
               Text(
                 text = strings.noneLabel,
                 color = palette.mutedText,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
               )
             } else if (diff != null) {
               Text(
@@ -1620,14 +1244,14 @@ internal fun AttentionDescriptionCard(
             Text(
               text = strings.afterLabel,
               color = palette.mutedText,
-              fontSize = 12.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
             )
             if (payload.after.isEmpty()) {
               Text(
                 text = strings.noneLabel,
                 color = palette.mutedText,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
               )
             } else if (diff != null) {
               Text(
@@ -1652,7 +1276,7 @@ internal fun AttentionDescriptionCard(
         Text(
           text = strings.replacedNotice,
           color = palette.awaitingFg,
-          fontSize = 12.sp,
+          fontSize = 14.sp,
           fontWeight = FontWeight.Medium,
         )
       }
@@ -1724,13 +1348,14 @@ internal fun AttentionQuestionCard(
   readOnly: Boolean = false,
   errorMessage: String? = null,
   objectiveTitle: String? = null,
-  objectiveExecutionMode: String? = null,
+  @Suppress("UNUSED_PARAMETER") objectiveExecutionMode: String? = null,
   clock: () -> Long = { System.currentTimeMillis() },
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
   draft: QuestionDraft? = null,
   onOpenObjective: (() -> Unit)? = null,
   transitionGuardActive: Boolean = false,
+  isFramed: Boolean = true,
 ) {
   // Capture the exact rendered selection; never rebind by request ID on submit.
   // Cancel pointer gestures on every revision. A failed send may refresh an unchanged request.
@@ -1756,82 +1381,24 @@ internal fun AttentionQuestionCard(
     val candidateDecision = AttentionDecision.Answers(builtAnswers)
     val locked = rememberTransitionGuard(renderedSelection) || transitionGuardActive
     val canSubmit = !locked && isInteractive && renderedSelection.request.accepts(candidateDecision, clock())
-    val waitingPillLabel = if (strings.isKorean) "답을 기다림" else "Awaiting reply"
     val cleanObjectiveTitle = objectiveTitle?.trim()?.takeIf { it.isNotEmpty() }
 
-    Surface(
-      shape = RoundedCornerShape(16.dp),
-      color = palette.cardSurface,
-      border = BorderStroke(1.dp, palette.hairline),
-      modifier = modifier.fillMaxWidth(),
-    ) {
+    AttentionFrame(isFramed, palette, modifier) {
       Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Box(
-            modifier = Modifier
-              .size(24.dp)
-              .clip(CircleShape)
-              .background(palette.awaitingBg),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-              contentDescription = null,
-              tint = palette.awaitingFg,
-              modifier = Modifier.size(14.dp),
-            )
-          }
-          Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = strings.askTitle,
-              color = palette.primaryText,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              modifier = Modifier.semantics { heading() },
-            )
-            if (cleanObjectiveTitle != null) {
-              val askObjectiveSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-                objectiveId = payload.objectiveId,
-                explicitMode = objectiveExecutionMode,
-              )
-              com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-                fullText = "· $cleanObjectiveTitle",
-                needle = cleanObjectiveTitle,
-                isSwarm = askObjectiveSwarm,
-                color = palette.mutedText,
-                style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                korean = strings.isKorean,
-              )
-            }
-          }
-          Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = palette.awaitingBg,
-          ) {
-            Text(
-              text = waitingPillLabel,
-              color = palette.awaitingFg,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+        val done = builtAnswers.count { it.selectedOptionIds.isNotEmpty() || it.text.isNotBlank() }
+        val progress = strings.progress(done, payload.questions.size).takeIf { payload.questions.size > 1 }
+        val heading = listOfNotNull(cleanObjectiveTitle ?: strings.askTitle, progress).joinToString(" · ")
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            heading, Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.bodySmall, color = palette.mutedText,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+          )
+          if (onOpenObjective != null) {
+            TextButton(onClick = onOpenObjective) { Text(strings.openObjective) }
           }
         }
 
@@ -1839,24 +1406,13 @@ internal fun AttentionQuestionCard(
           Text(
             text = payload.reason,
             color = palette.secondaryText,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
           )
         }
 
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          val done = builtAnswers.count { it.selectedOptionIds.isNotEmpty() || it.text.isNotBlank() }
-          Text(strings.progress(done, payload.questions.size), color = palette.mutedText, fontSize = 12.sp,
-            modifier = Modifier.weight(1f))
-          if (onOpenObjective != null) {
-            TextButton(onClick = onOpenObjective) { Text(strings.openObjective) }
-          }
-        }
         if (payload.questions.any(answers::canFill)) {
-          OutlinedButton(onClick = { answers.fillPrevious(payload.questions) }, enabled = isInteractive) {
+          TextButton(onClick = { answers.fillPrevious(payload.questions) }, enabled = isInteractive) {
             Text(strings.fillPrevious)
           }
         }
@@ -1876,44 +1432,38 @@ internal fun AttentionQuestionCard(
               question.multiSelect -> strings.askMultiSelectHint
               else -> strings.askSingleSelectHint
             }
-            Text("$number$hint", color = palette.mutedText, fontSize = 12.sp)
+            Text("$number$hint", color = palette.mutedText, fontSize = 14.sp)
             if (!question.header.isNullOrBlank()) {
               Text(
                 text = question.header,
-                color = palette.awaitingFg,
-                fontSize = 11.sp,
+                color = palette.mutedText,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
               )
             }
             Text(
               text = question.text,
               color = palette.primaryText,
-              fontSize = 14.sp,
+              fontSize = 16.sp,
               fontWeight = FontWeight.Medium,
-              lineHeight = 20.sp,
+              lineHeight = 24.sp,
             )
 
             question.evidence?.let { evidence ->
               val labels = question.options.filter { it.id in evidence.selected }.joinToString { it.label }
-              Text(strings.evidence(labels, evidence.reason), color = palette.awaitingFg, fontSize = 12.sp,
+              Text(strings.evidence(labels, evidence.reason), color = palette.awaitingFg, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column {
               question.options.forEach { option ->
                 val isPicked = option.id in picked
                 val role = if (question.multiSelect) Role.Checkbox else Role.RadioButton
                 val optionEnabled = isInteractive && (!question.multiSelect || isPicked || picked.size < MAX_QUESTION_OPTIONS)
 
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = if (isPicked) palette.awaitingBg else palette.subtleSurface,
-                  border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isPicked) palette.awaitingFg.copy(alpha = 0.65f) else palette.hairline,
-                  ),
+                Row(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(FleetShape.Card)
                     .clickable(
                       enabled = optionEnabled,
                       role = role,
@@ -1930,45 +1480,39 @@ internal fun AttentionQuestionCard(
                     )
                     .semantics(mergeDescendants = true) {
                       selected = isPicked
-                    },
+                    }
+                    .heightIn(min = 48.dp)
+                    .padding(vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .heightIn(min = 44.dp)
-                      .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  Icon(
+                    imageVector = when {
+                      question.multiSelect && isPicked -> Icons.Rounded.CheckBox
+                      question.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
+                      isPicked -> Icons.Rounded.RadioButtonChecked
+                      else -> Icons.Rounded.RadioButtonUnchecked
+                    },
+                    contentDescription = null,
+                    tint = if (isPicked) palette.primaryText else palette.mutedText,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                   ) {
-                    Icon(
-                      imageVector = when {
-                        question.multiSelect && isPicked -> Icons.Rounded.CheckBox
-                        question.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
-                        isPicked -> Icons.Rounded.RadioButtonChecked
-                        else -> Icons.Rounded.RadioButtonUnchecked
-                      },
-                      contentDescription = null,
-                      tint = if (isPicked) palette.awaitingFg else palette.mutedText,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Column(
-                      modifier = Modifier.weight(1f),
-                      verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
+                    Text(
+                      text = option.label,
+                      color = palette.primaryText,
+                      fontSize = 16.sp,
+                                          )
+                    if (!option.description.isNullOrBlank()) {
                       Text(
-                        text = option.label,
-                        color = palette.primaryText,
+                        text = option.description,
+                        color = palette.mutedText,
                         fontSize = 14.sp,
-                        fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
+                        lineHeight = 20.sp,
                       )
-                      if (!option.description.isNullOrBlank()) {
-                        Text(
-                          text = option.description,
-                          color = palette.mutedText,
-                          fontSize = 12.sp,
-                          lineHeight = 16.sp,
-                        )
-                      }
                     }
                   }
                 }
@@ -1983,19 +1527,19 @@ internal fun AttentionQuestionCard(
                 }
               },
               enabled = isInteractive,
-              placeholder = { Text(strings.askCustomInputLabel, fontSize = 13.sp) },
+              placeholder = { Text(strings.askCustomInputLabel, fontSize = 14.sp) },
               supportingText = if (customText.isNotEmpty()) {
                 {
                   Text(
                     text = "${customText.length}/$MAX_QUESTION_TEXT_LENGTH",
                     color = palette.mutedText,
-                    fontSize = 11.sp,
+                    fontSize = 14.sp,
                   )
                 }
               } else null,
               minLines = 1,
               maxLines = 3,
-              shape = RoundedCornerShape(10.dp),
+              shape = FleetShape.Card,
               modifier = Modifier.fillMaxWidth(),
             )
           }
@@ -2012,14 +1556,14 @@ internal fun AttentionQuestionCard(
         Button(
           onClick = { onDecide(renderedSelection, candidateDecision) },
           enabled = canSubmit,
-          shape = RoundedCornerShape(10.dp),
+          shape = CircleShape,
           colors = ButtonDefaults.buttonColors(
             containerColor = palette.primaryActionBg,
             contentColor = palette.primaryActionFg,
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp),
+            .heightIn(min = 52.dp),
         ) {
           Text(
             text = if (status == AttentionCardStatus.SUBMITTING) strings.askSubmitting else strings.askSubmit,
@@ -2067,31 +1611,8 @@ private fun AttentionNoticeStrip(
   palette: AttentionPalette,
   modifier: Modifier = Modifier,
 ) {
-  Surface(
-    shape = RoundedCornerShape(10.dp),
-    color = if (urgent) palette.urgentBg else palette.subtleSurface,
-    border = BorderStroke(1.dp, if (urgent) palette.urgentFg.copy(alpha = 0.4f) else palette.hairline),
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.Lock,
-        contentDescription = null,
-        tint = if (urgent) palette.urgentFg else palette.mutedText,
-        modifier = Modifier.size(16.dp),
-      )
-      Text(
-        text = text,
-        color = if (urgent) palette.urgentFg else palette.secondaryText,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-      )
-    }
-  }
+  Text(
+    text, modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
+    color = if (urgent) palette.urgentFg else palette.secondaryText,
+  )
 }
