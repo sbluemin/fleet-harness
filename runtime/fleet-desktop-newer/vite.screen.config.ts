@@ -59,6 +59,10 @@ function noFleetBrowserPlugin(): Plugin {
       path.resolve(screenDir, "no-browser/global-link.ts"),
     ],
     [
+      path.resolve(fleetScreenDir, "features/browser/client/suggestion-settings.ts"),
+      path.resolve(screenDir, "no-browser/suggestion-settings.ts"),
+    ],
+    [
       path.resolve(fleetScreenDir, "features/execution/client/agent/link-open.tsx"),
       path.resolve(screenDir, "no-browser/link-open.tsx"),
     ],
