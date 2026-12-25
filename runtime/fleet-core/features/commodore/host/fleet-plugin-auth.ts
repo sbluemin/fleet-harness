@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { ClaudeExternalMcpServer } from "@fleet-console/agent-runtime/claude";
-import type { CommodorePluginAuthView, PluginAuthFailure, PluginOAuthClientInput, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import type { CommodorePluginAuthView, CustomMcpCheck, PluginAuthFailure, PluginOAuthClientInput, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { SessionMcpRelayPort } from "../../execution/host/runtime-inputs/mcp-relay-port.js";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodorePluginAuth, probeMcpServer, type CommodorePluginAuthOptions } from "./plugin-auth.js";
-import type { PluginAuthServer } from "./plugins.js";
+import type { PluginAuthServer, ResolvedPlugin } from "./plugins.js";
 import { isFigmaMcpUrl, type createMcpOAuth } from "./mcp-oauth.js";
 import type { createMcpRelay } from "./mcp-relay.js";
 
@@ -15,6 +18,11 @@ type Options = CommodorePluginAuthOptions & {
   readonly oauth: OAuth;
   readonly relay: ReturnType<typeof createMcpRelay>;
 };
+
+/** 연결 확인이 기다리는 상한. 명령으로 여는 서버는 첫 실행에서 패키지를 받을 수 있다. */
+const CHECK_HTTP_MS = 20_000;
+const CHECK_STDIO_MS = 60_000;
+const CHECK_POLL_MS = 300;
 
 function usesClaudeConnection(config: ClaudeExternalMcpServer) {
   // Streamable HTTP 이외의 전송과 동적 헤더 명령은 기존 Claude 자식이 처리한다.
@@ -224,8 +232,66 @@ export function createFleetPluginAuth(options: Options) {
     },
   };
 
+  /**
+   * 서버 하나에 세션과 같은 길(중계·키)로 붙어 도구 이름을 읽는다. 모델 턴이 없는 Claude 자식이 붙고, 끝나면 자식과 그 서버를 접는다.
+   * 서버가 낸 오류 글은 비밀 값을 담을 수 있어 돌려주지 않는다.
+   */
+  async function connectOnce(plugin: ResolvedPlugin): Promise<CustomMcpCheck> {
+    const [canonicalName, config] = Object.entries(plugin.mcpServers)[0] ?? [];
+    if (!canonicalName || !config) throw new CommodoreStoreError("plugin_not_found");
+    const failed = async (): Promise<CustomMcpCheck> =>
+      ({ state: config.type !== "stdio" && await probeMcpServer(config) === "needs-auth" ? "needs-auth" : "failed", tools: [] });
+    const lease = await mcpRelay.open({
+      sessionId: randomUUID(), label: `check:${plugin.id}`, runtime: "claude",
+      servers: [{ plugin: plugin.name, pluginId: plugin.id, server: plugin.name, canonicalName, config }],
+    });
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-mcp-check-"));
+    try {
+      const endpoint = lease.endpoints[0];
+      if (!endpoint && lease.handledCanonicalNames.length) return await failed();
+      const home = usesClaudeConnection(config) ? (await options.homes?.resolve("claude").catch(() => undefined))?.home : undefined;
+      const opened = await options.control.open(
+        { [canonicalName]: endpoint ? { type: "http", url: endpoint.url, ...(endpoint.headers ? { headers: endpoint.headers } : {}) } : config },
+        plugin.env, home ?? scratch, () => { if (disposed) throw new CommodoreStoreError("commodore_unavailable"); },
+      ).catch((error: unknown) => { throw error instanceof CommodoreStoreError ? error : new CommodoreStoreError("cli_unavailable"); });
+      try {
+        const until = Date.now() + (config.type === "stdio" ? CHECK_STDIO_MS : CHECK_HTTP_MS);
+        while (!disposed && opened.control.alive && Date.now() < until) {
+          const row = (await opened.control.status()).find((item) => item.name === canonicalName);
+          if (row?.status === "connected") return { state: "connected", tools: row.tools ?? [] };
+          if (row && row.status !== "pending") break;
+          await new Promise((resolve) => setTimeout(resolve, CHECK_POLL_MS));
+        }
+        return await failed();
+      } catch { return await failed(); }
+      finally { opened.control.close(); await opened.release().catch(() => undefined); }
+    } finally {
+      await lease.release();
+      await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+  const connecting = new Map<string, Promise<CustomMcpCheck>>();
+
   return {
     mcpRelay, status,
+    /** 같은 서버의 확인이 겹치면 하나로 합친다 — 명령으로 여는 서버를 여러 번 띄우지 않는다. */
+    check(plugin: ResolvedPlugin): Promise<CustomMcpCheck> {
+      const key = JSON.stringify([plugin.id, plugin.path]);
+      let task = connecting.get(key);
+      if (!task) {
+        task = connectOnce(plugin).finally(() => connecting.delete(key));
+        connecting.set(key, task);
+      }
+      return task;
+    },
+    /** 더는 어떤 플러그인도 쓰지 않는 주소의 로그인을 지운다. 토큰은 주소마다 하나라 함께 쓰는 플러그인이 있으면 둔다. */
+    async forget(url: string): Promise<void> {
+      const key = resource({ type: "http", url });
+      if (!key || options.servers(options.installed()).some((server) => resource(server.config)?.id === key.id)) return;
+      await cancelFlow(key.id);
+      await relay.revoke(key.id);
+      await oauth.disconnect(key.id, { clearClient: true }).catch(() => undefined);
+    },
     async start(scope: string, ids: readonly string[], plugin: string, server: string, client?: PluginOAuthClientInput) {
       const key = target(ids, plugin, server);
       let authUrl: string | undefined;

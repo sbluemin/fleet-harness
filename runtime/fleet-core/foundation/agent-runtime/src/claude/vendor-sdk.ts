@@ -646,9 +646,10 @@ const MCP_STATUSES: ReadonlySet<string> = new Set(["connected", "failed", "needs
 function readVendorMcpStatus(response: unknown): readonly ClaudeMcpServerState[] {
   if (!Array.isArray(response)) return [];
   return response.flatMap((row: unknown) => {
-    const entry = row as { name?: unknown; status?: unknown };
+    const entry = row as { name?: unknown; status?: unknown; tools?: unknown };
+    const tools = Array.isArray(entry?.tools) ? entry.tools.flatMap((tool: { name?: unknown } | null) => typeof tool?.name === "string" ? [tool.name] : []) : undefined;
     return typeof entry?.name === "string" && typeof entry.status === "string" && MCP_STATUSES.has(entry.status)
-      ? [{ name: entry.name, status: entry.status as ClaudeMcpServerState["status"] }]
+      ? [{ name: entry.name, status: entry.status as ClaudeMcpServerState["status"], ...(tools ? { tools } : {}) }]
       : [];
   });
 }

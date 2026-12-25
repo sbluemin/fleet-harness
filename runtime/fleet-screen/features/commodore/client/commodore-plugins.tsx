@@ -14,10 +14,12 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
-import { marketplaceIconPath, pluginIconPath, splitPluginId, type CommodorePluginAuthView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
+import { isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { COMMODORE_CHANNEL, postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
+import { CustomMcpConnection, CustomMcpForm, customMcpTarget, type CustomMcpCheckState } from "./custom-mcp.js";
 import "./commodore-routines.css";
 import "./global-plugins.css";
 import "../../settings/client/settings-modal.css";
@@ -204,6 +206,21 @@ async function applyCatalog(path: string, body: Record<string, unknown>): Promis
   invalidatePluginDetailsInBucket(bucket, server);
   setCatalogInBucket(bucket, server, { view, error: null });
 }
+/** 사용자 지정 MCP 서버를 추가하거나 고치고 그 id 를 돌려준다. 새 서버는 전역 목록에도 들어가므로 함께 다시 읽는다. */
+async function saveCustomMcp(server: CustomMcpInput, trusted: boolean, pluginId?: string): Promise<string> {
+  const { bucket, server: origin } = resolveCatalogBucket();
+  const saved = await postCommodorePlugins<CustomMcpSaved>("/commodore/plugins/custom/save", { server, ...(trusted ? { trusted } : {}), ...(pluginId ? { pluginId } : {}) });
+  if (!bucket.disposed) {
+    invalidatePluginDetailsInBucket(bucket, origin);
+    setCatalogInBucket(bucket, origin, { view: saved.view, error: null });
+  }
+  await loadGlobalPlugins();
+  return saved.pluginId;
+}
+async function enableCustomMcp(pluginId: string, enabled: boolean): Promise<void> {
+  await applyCatalog("/commodore/plugins/custom/enable", { pluginId, enabled });
+  await loadGlobalPlugins();
+}
 /**
  * 마켓플레이스 갱신 진행 — 이름이 없으면 전부. 서버는 CLI 가 끝난 뒤에야 최종 등록부를 돌려줘서 요청이 도는
  * 동안에는 등록부 상태가 바뀌지 않으므로, 비행 중 표시는 이 상태로 쥐고 응답·실패 뒤에 놓는다. 같은 자리에서
@@ -337,7 +354,16 @@ export function installCommodorePluginCatalog(events: ClientConsoleEventsCapabil
     bucket.catalog = EMPTY_CATALOG;
     emitKind(bucket, server, "catalog");
   });
-  return () => { offSwitch(); offReconnect?.(); };
+  // 다른 화면이 사용자 지정 MCP 서버를 추가·제거하거나 켜고 끄면 그 서버의 항목도 달라진다.
+  const offGlobal = events.subscribe(COMMODORE_CHANNEL, (payload) => {
+    const event = payload as CommodoreEvent | null;
+    const { bucket, server } = resolveCatalogBucket();
+    if (event?.op !== "global-plugins" || liveCatalogDemand === 0 || bucket.inflight || !bucket.catalog.view) return;
+    const on = event.plugins.filter(isCustomMcp);
+    const known = bucket.catalog.view.plugins.filter((entry) => entry.custom?.enabled).map((entry) => entry.id);
+    if (on.length !== known.length || on.some((id) => !known.includes(id))) void loadPluginCatalog(true, server);
+  });
+  return () => { offSwitch(); offReconnect?.(); offGlobal(); };
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
@@ -358,7 +384,7 @@ function useLiveCatalog(active: boolean): CatalogState {
   return state;
 }
 
-const ERROR_CODES: ReadonlySet<MarketplaceErrorCode> = new Set<MarketplaceErrorCode>(["invalid_source", "duplicate", "preset_name", "reserved_name", "name_taken", "not_found", "auth_failed", "no_manifest", "fetch_failed", "preset_locked", "limit", "disabled", "plugin_not_found", "install_failed", "update_failed", "source_missing", "trust_required", "unavailable", "cli_unavailable"]);
+const ERROR_CODES: ReadonlySet<MarketplaceErrorCode> = new Set<MarketplaceErrorCode>(["invalid_source", "duplicate", "preset_name", "reserved_name", "name_taken", "not_found", "auth_failed", "no_manifest", "fetch_failed", "preset_locked", "limit", "disabled", "plugin_not_found", "install_failed", "update_failed", "source_missing", "trust_required", "unavailable", "cli_unavailable", "custom_invalid_url", "custom_invalid_command", "custom_invalid_value", "custom_name_taken", "custom_value_required"]);
 /** 행 메타 줄에 붙이는 짧은 업데이트 실패 이유. 짧게 말할 수 없는 코드는 이유 없이 "업데이트 실패"만 둔다. */
 const UPDATE_REASONS: Readonly<Record<string, CommodoreMessageKey>> = {
   source_missing: "commodore.plugins.update.reason.source_missing",
@@ -1387,8 +1413,11 @@ function StageDetailView({
   authControls,
   authInlineForm,
   authFailure,
+  connection,
   dismissConfirm,
   onBack,
+  onEdit,
+  onEnable,
   onInstall,
   onRemove,
   onToggleReach,
@@ -1413,8 +1442,12 @@ function StageDetailView({
   readonly authControls?: ReactNode;
   readonly authInlineForm?: ReactNode;
   readonly authFailure?: string | null;
+  /** 사용자 지정 MCP 서버의 연결 확인. */
+  readonly connection?: ReactNode;
   readonly dismissConfirm: { current: () => boolean };
   readonly onBack: () => void;
+  readonly onEdit?: () => void;
+  readonly onEnable?: (enabled: boolean) => void;
   readonly onInstall: () => void;
   readonly onRemove: () => void;
   readonly onToggleReach: (on: boolean) => void;
@@ -1434,7 +1467,8 @@ function StageDetailView({
   const readme = detail?.readme ?? "";
   const readmeHtml = useMemo(() => (readme ? pluginReadmeHtml(readme) : ""), [readme]);
   const runs = detail?.runs ?? entry.runs;
-  const sections = trusting ? [] : detailSections(detail?.contents, runs);
+  // 직접 추가한 서버는 구성이 그 서버 하나뿐이다 — 주소·명령은 정보에, 도구는 연결 확인에 나온다.
+  const sections = trusting || entry.custom ? [] : detailSections(detail?.contents, runs);
   const homepage = shown.homepage ? httpUrl(shown.homepage) : null;
   const repository = shown.repository ? httpUrl(shown.repository) : null;
 
@@ -1442,7 +1476,9 @@ function StageDetailView({
   if (shown.version) facts.push(["commodore.plugins.detail.version", `v${shown.version}`]);
   if (shown.author) facts.push(["commodore.plugins.detail.author", shown.author]);
   if (shown.category) facts.push(["commodore.plugins.detail.category", shown.category]);
-  facts.push(["commodore.plugins.detail.marketplace", shown.marketplace]);
+  const { custom } = entry;
+  if (custom) facts.push([custom.type === "http" ? "commodore.plugins.custom.url" : "commodore.plugins.custom.command", <code>{customMcpTarget(custom)}</code>]);
+  else facts.push(["commodore.plugins.detail.marketplace", shown.marketplace]);
   if (shown.license) facts.push(["commodore.plugins.detail.license", shown.license]);
   if (homepage) facts.push(["commodore.plugins.homepage", <a href={homepage} target="_blank" rel="noopener noreferrer">{linkText(homepage)}</a>]);
   if (repository) facts.push(["commodore.plugins.detail.repository", <a href={repository} target="_blank" rel="noopener noreferrer">{linkText(repository)}</a>]);
@@ -1478,22 +1514,25 @@ function StageDetailView({
           <div className="commodore-stage-detail-heading">
             <h2 id={titleId} className="commodore-stage-detail-name">{title}</h2>
             <p className="commodore-stage-detail-meta">
-              {installed ? `${shown.marketplace} · ${t("commodore.plugins.palette.installed")}` : shown.marketplace}
+              {custom ? [t("commodore.plugins.custom.source"), custom.enabled ? null : t("commodore.plugins.custom.off")].filter(Boolean).join(" · ")
+                : installed ? `${shown.marketplace} · ${t("commodore.plugins.palette.installed")}` : shown.marketplace}
             </p>
           </div>
         </div>
         <div className="commodore-stage-detail-action">
           <div className="commodore-stage-row-actions">
-            {trusting ? null : installed ? (
+            {trusting ? null : installed || custom ? (
               <>
-                <ObjectiveReachButton
+                {custom && !custom.enabled ? null : <ObjectiveReachButton
                   t={t}
                   on={reachOn}
                   locked={working || disabled}
                   label={t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off")}
                   onToggle={() => onToggleReach(!reachOn)}
-                />
+                />}
+                {custom && onEnable ? <SettingsToggle checked={custom.enabled} disabled={working || disabled} label={t("commodore.plugins.custom.enable")} ariaLabel={t("commodore.plugins.custom.enableAria", { plugin: title })} onChange={onEnable} /> : null}
                 {!confirmRemove ? updateAction : null}
+                {onEdit ? <button type="button" className="fc-btn fc-btn--secondary" disabled={confirmRemove || working || disabled} onClick={onEdit}>{t("commodore.plugins.custom.edit")}</button> : null}
                 <button
                   type="button"
                   className="fc-btn fc-btn--secondary"
@@ -1523,7 +1562,7 @@ function StageDetailView({
 
       {confirmRemove ? (
         <div className="commodore-plugin-detail-notice" role="alert">
-          <p>{t("commodore.plugins.removeConfirm", { plugin: title })}</p>
+          <p>{t(custom ? "commodore.plugins.custom.removeConfirm" : "commodore.plugins.removeConfirm", { plugin: title })}</p>
           <div className="commodore-plugin-detail-notice-actions">
             <button ref={cancelRemoveRef} type="button" className="fc-btn fc-btn--secondary" onClick={() => setConfirmRemove(false)}>
               {t("commodore.plugins.removeCancel")}
@@ -1558,11 +1597,12 @@ function StageDetailView({
         <p className="commodore-plugin-detail-status is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</p>
       ) : null}
 
-      {installed && (authServers?.length || authControls) ? (
+      {installed && (authServers?.length || authControls || connection) ? (
         <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-auth`}>
           <h3 id={`${titleId}-auth`} className="commodore-plugin-detail-head">{t("commodore.plugins.auth.section")}</h3>
           <div className="commodore-plugin-detail-auth">
             {authServers?.some((server) => server.provider !== "claude") && <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>}
+            {connection}
             <div className="commodore-plugin-detail-auth-controls">{authControls}</div>
             {authFailure ? <p className="commodore-plugin-detail-status is-failed" role="alert">{authFailure}</p> : null}
             {authInlineForm}
@@ -1620,6 +1660,9 @@ export function GlobalPluginsStage(): ReactNode {
   const [marketFilter, setMarketFilter] = useState<string | null>(null);
   const [expandedCounts, setExpandedCounts] = useState<Readonly<Record<string, number>>>({});
   const [adding, setAdding] = useState(false);
+  /** 사용자 지정 MCP 서버 폼 — `id` 가 없으면 새로 추가한다. */
+  const [mcpForm, setMcpForm] = useState<{ readonly id?: string } | null>(null);
+  const [checks, setChecks] = useState<Readonly<Record<string, CustomMcpCheckState>>>({});
   const { refreshing, refresh } = useMarketplaceRefresh();
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [row, setRow] = useState<StageRowState | null>(null);
@@ -1649,6 +1692,8 @@ export function GlobalPluginsStage(): ReactNode {
     setMarketFilter(null);
     setExpandedCounts({});
     setAdding(false);
+    setMcpForm(null);
+    setChecks({});
     setRefreshError(null);
     setRow(null);
     setDetailError(null);
@@ -1911,15 +1956,46 @@ export function GlobalPluginsStage(): ReactNode {
     const opGen = ++opGenRef.current;
     pluginUpdates.setTrust(null);
     setRow({ pluginId, server: originServer, phase: "saving" });
-    void setGlobalPlugin(pluginId, false).then(
+    // 직접 추가한 서버는 제거하면 카탈로그에서도 사라진다.
+    void setGlobalPlugin(pluginId, false).then(() => entriesById.get(pluginId)?.custom ? loadPluginCatalog(true) : undefined).then(
       () => {
         if (!isCurrentOp(opGen, originServer)) return;
         setRow(null);
+        if (entriesById.get(pluginId)?.custom) setOpenedId(null);
       },
       (reason) => {
         if (!isCurrentOp(opGen, originServer)) return;
         setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(reason) });
       },
+    );
+  };
+
+  /** 세션과 같은 길로 한 번 붙어 본다. 저장한 직후와 「연결 확인」이 부른다. */
+  const checkMcp = (pluginId: string) => {
+    const originServer = getActiveServer();
+    const settle = (next: CustomMcpCheckState) => { if (mountedRef.current && getActiveServer() === originServer) setChecks((current) => ({ ...current, [pluginId]: next })); };
+    settle({ state: "checking" });
+    void postCommodorePlugins<CustomMcpCheck>("/commodore/plugins/custom/check", { pluginId }).then(settle, (reason) => settle({ state: "error", code: codeOf(reason) }));
+  };
+  const saveMcp = async (server: CustomMcpInput, trusted: boolean): Promise<void> => {
+    const editing = mcpForm?.id;
+    const opGen = ++opGenRef.current;
+    const originServer = getActiveServer();
+    const pluginId = await saveCustomMcp(server, trusted, editing);
+    if (!isCurrentOp(opGen, originServer)) return;
+    setMcpForm(null);
+    if (!editing) openDetail(pluginId, subview, "add");
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    checkMcp(pluginId);
+  };
+  const enableMcp = (pluginId: string, enabled: boolean) => {
+    if (busy) return;
+    const originServer = getActiveServer();
+    const opGen = ++opGenRef.current;
+    setRow({ pluginId, server: originServer, phase: "saving" });
+    void enableCustomMcp(pluginId, enabled).then(
+      () => { if (isCurrentOp(opGen, originServer)) setRow(null); },
+      (reason) => { if (isCurrentOp(opGen, originServer)) setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(reason) }); },
     );
   };
 
@@ -1937,6 +2013,11 @@ export function GlobalPluginsStage(): ReactNode {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (dismissConfirm.current()) { event.preventDefault(); return; }
+      if (mcpForm) {
+        // 입력하던 값을 잃지 않게, 칸 밖에서 누른 Esc 로만 닫는다.
+        if (!(event.target instanceof HTMLInputElement)) { setMcpForm(null); event.preventDefault(); }
+        return;
+      }
       if (auth.form) { auth.setForm(null); event.preventDefault(); return; }
       if (pluginUpdates.trust) { pluginUpdates.setTrust(null); event.preventDefault(); return; }
       if (row?.phase === "trust") { cancelPendingRow(); event.preventDefault(); return; }
@@ -1955,7 +2036,7 @@ export function GlobalPluginsStage(): ReactNode {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [auth, backToHome, backToList, cancelPendingRow, marketTab, openedId, pluginUpdates, row, selectTab, subview]);
+  }, [auth, backToHome, backToList, cancelPendingRow, marketTab, mcpForm, openedId, pluginUpdates, row, selectTab, subview]);
 
   // 업데이트 알림에서 왔으면 홈 미리보기에 가려지지 않게 전체 목록이나 확인할 플러그인에서 시작한다.
   const reviewOnOpenRef = useRef<string | null>(null);
@@ -2013,7 +2094,9 @@ export function GlobalPluginsStage(): ReactNode {
     return { id: pluginId, name: parts.plugin, marketplace: parts.marketplace };
   };
 
-  const myPluginIds = installed.filter((pluginId) => matchesEntry(entryOf(pluginId)));
+  // 꺼 둔 사용자 지정 서버는 전역 목록에 없지만 여기서 다시 켤 수 있어야 한다.
+  const mine = [...installed, ...(global.view ? (view?.plugins ?? []).filter((entry) => entry.custom && !installedSet.has(entry.id)).map((entry) => entry.id) : [])];
+  const myPluginIds = mine.filter((pluginId) => matchesEntry(entryOf(pluginId)));
   const pendingIds = installed.filter((id) => auth.authOf.get(id)?.some(serverNeedsAttention));
   const banner = pendingIds.length ? (
     <button type="button" className="commodore-stage-banner" data-trigger-key="auth-banner" onClick={() => openDetail(pendingIds[0]!, subview, "auth-banner")}>
@@ -2030,6 +2113,7 @@ export function GlobalPluginsStage(): ReactNode {
           <button type="button" disabled={busy} onClick={() => { openDetail(entry.id, subview, triggerKey); requestUpdate(entry); }}>{t("commodore.plugins.update.action")}</button>
         ) : null}
         {auth.authOf.get(entry.id)?.length ? <button type="button" onClick={() => openDetail(entry.id, subview, triggerKey)}>{t("commodore.plugins.auth.section")}</button> : null}
+        {entry.custom ? <button type="button" disabled={busy} onClick={() => { close(); setMcpForm({ id: entry.id }); }}>{t("commodore.plugins.custom.edit")}</button> : null}
         <RemovePluginAction t={t} disabled={busy} onRemove={() => { close(); removePlugin(entry.id); }} />
       </>}
     </StagePopup>
@@ -2039,14 +2123,17 @@ export function GlobalPluginsStage(): ReactNode {
     const entry = entryOf(pluginId);
     const title = titleOf(entry, entry.name);
     const source = marketplacesByName.get(entry.marketplace);
-    const statusMark = view && !source?.enabled
+    const { custom } = entry;
+    const statusMark = custom
+      ? custom.enabled ? null : <span className="commodore-plugins-state">{t("commodore.plugins.custom.off")}</span>
+      : view && !source?.enabled
       ? <span className="commodore-plugins-state is-warn">{t("commodore.plugins.marketplaceOff")}</span>
       : view && !entriesById.has(pluginId)
         ? <span className="commodore-plugins-state">{t("commodore.plugins.notListed")}</span>
         : null;
     const openKey = `my-open:${pluginId}`;
     const viewKey = `my-view:${pluginId}`;
-    const metadata = [entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
+    const metadata = custom ? [t("commodore.plugins.custom.source"), customMcpTarget(custom)] : [entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
     const reachOn = pluginReachOn(globalExcluded, pluginId);
     const reachLabel = t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off");
 
@@ -2076,13 +2163,14 @@ export function GlobalPluginsStage(): ReactNode {
             </span>
           </button>
           <span className="commodore-stage-row-actions">
-            <ObjectiveReachButton
+            {custom && !custom.enabled ? null : <ObjectiveReachButton
               t={t}
               on={reachOn}
               locked={busy}
               label={reachLabel}
               onToggle={() => toggleReach(pluginId, !reachOn)}
-            />
+            />}
+            {custom ? <SettingsToggle checked={custom.enabled} disabled={busy} label={t("commodore.plugins.custom.enable")} ariaLabel={t("commodore.plugins.custom.enableAria", { plugin: title })} onChange={(next) => enableMcp(pluginId, next)} /> : null}
             {pluginActions(entry, viewKey)}
           </span>
         </div>
@@ -2159,11 +2247,19 @@ export function GlobalPluginsStage(): ReactNode {
         <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true); void loadGlobalPlugins(); }}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 0 4M13 2v4H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
-        <button type="button" className="fc-btn fc-btn--primary" onClick={() => {
-          if (marketTab && adding) { scrollRef.current?.querySelector<HTMLInputElement>(".commodore-marketplaces-add input")?.focus(); return; }
-          selectTab("marketplaces");
-          setAdding(true);
-        }}><PlusGlyph />{t(marketTab ? "commodore.plugins.stage.addMarketplace" : "commodore.marketplaces.add.submit")}</button>
+        {marketTab ? (
+          <button type="button" className="fc-btn fc-btn--primary" onClick={() => {
+            if (adding) { scrollRef.current?.querySelector<HTMLInputElement>(".commodore-marketplaces-add input")?.focus(); return; }
+            setAdding(true);
+          }}><PlusGlyph />{t("commodore.plugins.stage.addMarketplace")}</button>
+        ) : (
+          <StagePopup triggerKey="add" triggerClass="fc-btn fc-btn--primary" label={t("commodore.marketplaces.add.submit")} icon={<><PlusGlyph />{t("commodore.marketplaces.add.submit")}</>}>
+            {(close) => <>
+              <button type="button" onClick={() => { close(); setMcpForm({}); }}>{t("commodore.plugins.custom.menu")}</button>
+              <button type="button" onClick={() => { close(); selectTab("marketplaces"); setAdding(true); }}>{t("commodore.plugins.custom.menuMarketplace")}</button>
+            </>}
+          </StagePopup>
+        )}
       </div>
   );
 
@@ -2200,12 +2296,16 @@ export function GlobalPluginsStage(): ReactNode {
   const openedUpdate = opened && installedSet.has(opened.id) ? pluginUpdates.updates[opened.id] : undefined;
   const updateTrust = pluginUpdates.trust?.pluginId === openedId ? pluginUpdates.trust : null;
   const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
+  const formEntry = mcpForm?.id ? entriesById.get(mcpForm.id) : undefined;
+  const formOpen = mcpForm !== null && (!mcpForm.id || formEntry !== undefined);
 
   return (
-    <section className="commodore-plugins-stage" aria-labelledby={opened ? detailTitleId : headingId}>
+    <section className="commodore-plugins-stage" aria-labelledby={opened && !formOpen ? detailTitleId : headingId}>
       <div ref={scrollRef} className="commodore-plugins-stage-scroll">
         <div key={activeServerId} className="commodore-plugins-stage-inner">
-          {opened ? (
+          {formOpen ? (
+            <CustomMcpForm key={mcpForm?.id ?? "new"} t={t} titleId={headingId} entry={formEntry} errorWord={(code) => errorWord(t, code)} onCancel={() => setMcpForm(null)} onSave={saveMcp} />
+          ) : opened ? (
             <StageDetailView
               t={t}
               titleId={detailTitleId}
@@ -2230,11 +2330,16 @@ export function GlobalPluginsStage(): ReactNode {
                   onUpdate={() => { if (!busy) void pluginUpdates.update(opened.id, updateTrust); }} /> : null}
               </> : null}
               authServers={auth.authOf.get(opened.id)}
-              authControls={auth.statusError || auth.renderControls(opened.id)}
+              // 직접 추가한 서버의 값은 「편집」에서 바꾼다. 로그인하거나 아직 없는 키를 넣을 때만 이 단추들이 필요하다.
+              authControls={auth.statusError || (opened.custom && auth.authOf.get(opened.id)?.every((server) => server.state === "key-set") ? null : auth.renderControls(opened.id))}
               authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name))}
               authFailure={auth.failure}
+              connection={opened.custom?.enabled ? (
+                <CustomMcpConnection t={t} check={checks[opened.id]} errorWord={(code) => errorWord(t, code)} disabled={busy} onCheck={() => checkMcp(opened.id)} />
+              ) : null}
               dismissConfirm={dismissConfirm}
               onBack={backToList}
+              {...(opened.custom ? { onEdit: () => setMcpForm({ id: opened.id }), onEnable: (next: boolean) => enableMcp(opened.id, next) } : {})}
               onInstall={() => installPlugin(opened)}
               onRemove={() => removePlugin(opened.id)}
               onToggleReach={(nextOn) => toggleReach(opened.id, nextOn)}
@@ -2253,7 +2358,7 @@ export function GlobalPluginsStage(): ReactNode {
               <header className="commodore-stage-head">
                 <div className="commodore-stage-head-main">
                   <h1 id={headingId} className="commodore-stage-title">{t("commodore.plugins.stage.myPlugins")}</h1>
-                  <p className="commodore-stage-lede">{t("commodore.plugins.stage.myPluginsLede", { n: installed.length })}</p>
+                  <p className="commodore-stage-lede">{t("commodore.plugins.stage.myPluginsLede", { n: mine.length })}</p>
                 </div>
               </header>
               {toolbar}
@@ -2331,7 +2436,7 @@ export function GlobalPluginsStage(): ReactNode {
                             <span>{t("commodore.plugins.stage.myPlugins")}</span>
                             <span className="commodore-stage-section-count">{myPluginIds.length}</span>
                           </h2>
-                          {installed.length > 0 ? (
+                          {mine.length > 0 ? (
                             <button type="button" className="commodore-plugins-text" data-stage-open-my="1" onClick={openMyPlugins}>
                               {t("commodore.plugins.stage.viewAll")} →
                             </button>
