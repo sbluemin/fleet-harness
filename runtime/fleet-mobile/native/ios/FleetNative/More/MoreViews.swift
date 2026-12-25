@@ -86,12 +86,9 @@ struct MoreHubView<ToolContent: View>: View {
 
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
-  /// `topBarCenter` and `attentionBadge` are no longer drawn; the home view still passes them.
-  init<Badge: View>(
+  init(
     coordinator: MoreCoordinator,
     onOpenMenu: (() -> Void)? = nil,
-    topBarCenter: (() -> AnyView)? = nil,
-    attentionBadge: (Int) -> Badge,
     @ViewBuilder toolSheetContent: @escaping (MoreActiveTool) -> ToolContent
   ) {
     self.coordinator = coordinator
@@ -206,12 +203,11 @@ struct MoreSplitView<SplitContent: View>: View {
   private let railFooter: (() -> AnyView)?
   private let splitContent: (MoreSplitContentRequest) -> SplitContent
 
-  init<Badge: View>(
+  init(
     coordinator: MoreCoordinator,
     railWidth: CGFloat = 300,
     railHeaderLeading: (() -> AnyView)? = nil,
     railFooter: (() -> AnyView)? = nil,
-    attentionBadge: (Int) -> Badge,
     @ViewBuilder splitContent: @escaping (MoreSplitContentRequest) -> SplitContent
   ) {
     self.coordinator = coordinator

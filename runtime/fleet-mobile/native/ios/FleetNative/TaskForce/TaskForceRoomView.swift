@@ -392,7 +392,7 @@ struct TaskForceRoomView: View {
         HStack(spacing: 6) {
           if viewModel.isLoadingOlder { ProgressView().controlSize(.small) }
           Text(viewModel.isLoadingOlder ? strings.loadingOlder : strings.earlierUtterances)
-            .fleetFont(.footnote, weight: .medium)
+            .fleetText(.aux, weight: .medium)
         }
         .foregroundStyle(FleetPalette.secondary)
         .frame(minHeight: FleetSpace.touch)
@@ -425,7 +425,7 @@ struct TaskForceRoomView: View {
       } label: {
         HStack(spacing: 6) {
           Text(strings.fold(count: replies.count, expanded: open, authors: authors.map(disambiguatedName).joined(separator: ", ")))
-            .fleetFont(.caption1, weight: .medium).lineLimit(2)
+            .fleetText(.aux, weight: .medium).lineLimit(2)
           Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
         }
         .foregroundStyle(FleetPalette.secondary)
@@ -437,7 +437,7 @@ struct TaskForceRoomView: View {
     case .boundary:
       HStack(spacing: 10) {
         Rectangle().frame(height: 0.5)
-        Text(strings.boundary).fleetFont(.caption1, weight: .semibold).fixedSize()
+        Text(strings.boundary).fleetText(.aux, weight: .medium).fixedSize()
         Rectangle().frame(height: 0.5)
       }
       .foregroundStyle(FleetPalette.secondary)
@@ -453,7 +453,7 @@ struct TaskForceRoomView: View {
           Text(suffix).fixedSize()
         }
       }
-      .fleetFont(.caption1, weight: .medium)
+      .fleetText(.aux, weight: .medium)
       .foregroundStyle(replaces ? accent.ink.opacity(0.8) : FleetPalette.secondary)
       .lineLimit(1)
       .accessibilityElement(children: .combine)
@@ -676,7 +676,7 @@ struct TaskForceRoomView: View {
               Image(systemName: "photo")
                 .font(.caption)
               Text(img.name)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .lineLimit(1)
             }
             .foregroundStyle(foreground)
@@ -759,7 +759,7 @@ struct TaskForceDetailsSheet: View {
                     Text(disambiguatedName(id)).fleetFont(.body, weight: .medium).foregroundStyle(FleetPalette.text)
                     Spacer()
                     if judging.contains(id) {
-                      Text(strings.judgingLabel(names: [])).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+                      Text(strings.judgingLabel(names: [])).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
                     }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(FleetPalette.tertiary)
                   }

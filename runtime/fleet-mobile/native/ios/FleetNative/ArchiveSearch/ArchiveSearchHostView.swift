@@ -549,7 +549,7 @@ struct ArchiveSearchHostView: View {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
           Text(searchStore.strings.loadingLabel)
-            .font(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         .padding(.horizontal, 16)
@@ -558,13 +558,13 @@ struct ArchiveSearchHostView: View {
       case .failed(let message):
         HStack(spacing: 10) {
           Text(message)
-            .font(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
           Spacer(minLength: 8)
           Button(searchStore.strings.retryLabel) {
             coordinator.loadArchivedFinishedList(for: commodoreId)
           }
-          .font(.footnote.weight(.medium))
+          .fleetText(.aux, weight: .medium)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

@@ -1485,10 +1485,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       MoreHubView(
         coordinator: moreCoordinator,
         onOpenMenu: { openDrawerFromTrigger(.menuButton) },
-        topBarCenter: {
-          AnyView(moreHeader(isSplit: false))
-        },
-        attentionBadge: { AttentionCountBadge(count: $0) },
         toolSheetContent: { activeTool in
           if let renderTool = morePorts?.renderToolContent {
             renderTool(activeTool)
@@ -1524,17 +1520,15 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Two-Pane Split Layout
 
-  /// More's bar. In the split the rail has no other way out, so it carries the menu as well.
-  private func moreHeader(isSplit: Bool) -> some View {
+  /// The rail's bar in the split. It has no other way out, so it carries the menu as well.
+  private var moreRailHeader: some View {
     HStack(spacing: FleetSpace.xs) {
-      if isSplit {
-        MobileHomeChromeButton(
-          action: { openDrawerFromTrigger(.menuButton) }, identifier: "mobileHomeSplitMenuButton",
-          name: FleetAppLanguage.isKorean ? "메뉴 열기" : "Open menu",
-          focus: .init(binding: $accessibilityFocus, target: .menuButton)
-        ) { FleetBarIcon(symbol: "line.3.horizontal") }
-          .buttonStyle(.plain)
-      }
+      MobileHomeChromeButton(
+        action: { openDrawerFromTrigger(.menuButton) }, identifier: "mobileHomeSplitMenuButton",
+        name: FleetAppLanguage.isKorean ? "메뉴 열기" : "Open menu",
+        focus: .init(binding: $accessibilityFocus, target: .menuButton)
+      ) { FleetBarIcon(symbol: "line.3.horizontal") }
+        .buttonStyle(.plain)
       Text(MobileHomeTab.more.koreanTitle)
         .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
@@ -1567,8 +1561,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       MoreSplitView(
         coordinator: moreCoordinator,
         railWidth: listWidth,
-        railHeaderLeading: { AnyView(moreHeader(isSplit: true)) },
-        attentionBadge: { AttentionCountBadge(count: $0) },
+        railHeaderLeading: { AnyView(moreRailHeader) },
         splitContent: { request in
           moreSplitDetailPane(request, attentionProjection: attentionProjection)
             .allowsHitTesting(!detailCovered)

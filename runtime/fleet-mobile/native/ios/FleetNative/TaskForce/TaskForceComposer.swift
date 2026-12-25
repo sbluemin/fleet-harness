@@ -53,7 +53,7 @@ struct TaskForceComposerView: View {
       } else if viewModel.canSendPermission, let errorText = currentErrorText {
         HStack(alignment: .top, spacing: 6) {
           Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(FleetPalette.coral)
-          Text(errorText).fleetFont(.footnote).foregroundStyle(FleetPalette.coral).fixedSize(horizontal: false, vertical: true)
+          Text(errorText).fleetText(.aux).foregroundStyle(FleetPalette.coral).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
         .accessibilityIdentifier("taskforceSendError")
@@ -61,7 +61,7 @@ struct TaskForceComposerView: View {
 
       if !viewModel.canSendPermission {
         Text(strings.readOnlyHint)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, FleetSpace.m)
@@ -92,17 +92,17 @@ struct TaskForceComposerView: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(failed.uncertain ? strings.unconfirmedSend : strings.sendFailedPreserved)
-          .fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
+          .fleetText(.aux).foregroundStyle(FleetPalette.coral)
         Spacer(minLength: 8)
         Button(expandFailedOriginal ? strings.close : strings.viewOriginal) {
           expandFailedOriginal.toggle()
         }
-        .fleetFont(.footnote, weight: .medium)
+        .fleetText(.aux, weight: .medium)
       }
       if expandFailedOriginal {
         ConversationQuoteList(quotes: failed.content.quotes, strings: shared, ink: FleetPalette.text)
         Text(verbatim: failed.text)
-          .fleetFont(.footnote).textSelection(.enabled).padding(8)
+          .fleetText(.aux).textSelection(.enabled).padding(8)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MobileHomePalette.hairline, lineWidth: 1))
@@ -111,13 +111,13 @@ struct TaskForceComposerView: View {
             expandFailedOriginal = false
             Task { await viewModel.retryFailedSend(names: names); onDidSend() }
           }
-          .fleetFont(.footnote, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .disabled(viewModel.pendingSend != nil || !Set(failed.mentions).isSubset(of: members))
           Button(strings.discardOriginal, role: .destructive) {
             expandFailedOriginal = false
             viewModel.discardFailedSend()
           }
-          .fleetFont(.footnote)
+          .fleetText(.aux)
         }
       }
     }
@@ -131,7 +131,7 @@ struct TaskForceComposerView: View {
       }, remove: { id in viewModel.quotes.removeAll { $0.id == id } })
       if let imgErr = viewModel.imageError, !imgErr.isEmpty {
         Text(imgErr)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 4)
           .accessibilityIdentifier("taskforceImageError")

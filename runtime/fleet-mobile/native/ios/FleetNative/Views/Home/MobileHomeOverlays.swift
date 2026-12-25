@@ -548,7 +548,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
                 .foregroundStyle(FleetPalette.coral)
                 .accessibilityHidden(true)
               Text(errorMessage)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -615,7 +615,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
         .padding(.bottom, 6)
 
       Text(isKorean ? "사령관 이름" : "Commodore name")
-        .fleetFont(.footnote, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
 
       TextField(
@@ -646,7 +646,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
           ? (isKorean ? "사령관 이름은 최대 \(nameLimit)자까지 쓸 수 있어요." : "Names can be up to \(nameLimit) characters.")
           : (isKorean ? "만들면 대화가 열리고, 이어서 작전 구역을 추가할 수 있어요." : "Opens its conversation, then lets you add a Theater.")
       )
-      .fleetFont(.footnote)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
 
       DisclosureGroup(isExpanded: $showsLook) {
@@ -677,11 +677,11 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text(isKorean ? "이름" : "Name")
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Spacer()
           Text("\(taskForceName.trimmingCharacters(in: .whitespacesAndNewlines).count)/\(MobileHomeCreationAPI.maxTaskForceNameLength)")
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.tertiary)
         }
@@ -704,7 +704,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
 
       VStack(alignment: .leading, spacing: 8) {
         Text(isKorean ? "주제" : "Topic")
-          .fleetFont(.footnote, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
 
         TextField(
@@ -728,7 +728,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text(isKorean ? "참여 사령관" : "Participating Commodores")
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Spacer()
           Text(
@@ -736,7 +736,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
               ? "\(selectedMemberIds.count)명 선택 (최소 2명)"
               : "\(selectedMemberIds.count) selected (min 2)"
           )
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(selectedMemberIds.count >= MobileHomeCreationAPI.minTaskForceMembers ? .secondary : .tertiary)
         }
 
@@ -746,7 +746,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
               ? "태스크포스를 만들려면 사령관이 2명 이상 필요합니다."
               : "At least 2 Commodores are required to create a TaskForce."
           )
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)

@@ -63,45 +63,6 @@ extension MobileHomeChromeButton {
   }
 }
 
-// MARK: - Floating Top Chrome
-
-struct MobileHomeMenuGlyph: View {
-  var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Capsule()
-        .frame(width: 16, height: 1.75)
-      Capsule()
-        .frame(width: 11, height: 1.75)
-    }
-    .foregroundStyle(FleetPalette.text)
-    .accessibilityHidden(true)
-  }
-}
-
-struct MobileHomeFloatingCircleButton<Icon: View>: View {
-  let accessibilityLabel: String
-  let accessibilityIdentifier: String
-  var focus: MobileHomeChromeFocus? = nil
-  let action: () -> Void
-  @ViewBuilder let icon: () -> Icon
-
-  var body: some View {
-    MobileHomeChromeButton(
-      action: action, identifier: accessibilityIdentifier, name: accessibilityLabel, focus: focus
-    ) {
-      icon()
-        .frame(width: 44, height: 44)
-        .background(MobileHomePalette.elevatedSurface, in: Circle())
-        .overlay(
-          Circle()
-            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-        )
-        .shadow(color: MobileHomePalette.floatingShadow, radius: 6, x: 0, y: 2)
-    }
-    .buttonStyle(MobileHomePressScaleStyle())
-  }
-}
-
 /// The console's name, which opens the console manager. It speaks up only when the connection is not fine.
 struct MobileHomeConsoleTitle: View {
   let console: MobileHomeConsoleInfo
