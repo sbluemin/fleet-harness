@@ -6,22 +6,19 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,15 +27,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,17 +53,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +67,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 
 /** A split Settings section returns to its owning More rail. */
 internal val LocalMoreSplitBack = compositionLocalOf<(() -> Unit)?> { null }
@@ -94,8 +93,8 @@ private fun MoreCardItem.withLiveSubtitle(
 }
 
 /**
- * Single-pane (phone) More screen: 2-column card grid + floating bottom search pill +
- * top menu/settings chrome + phone tool sheet overlay with detail-first back and full close.
+ * Single-pane (phone) More screen: a plain list + bottom search + menu and settings in the bar +
+ * phone tool sheet overlay with detail-first back and full close.
  * [reducedMotion] is the app's lightMotion request. False or null never overrides the system.
  */
 @Composable
@@ -106,10 +105,13 @@ fun MorePhoneScreen(
   controller: MoreNavigationController,
   onOpenDrawer: () -> Unit,
   modifier: Modifier = Modifier,
-  topBarCenter: (@Composable () -> Unit)? = null,
+  /** Not shown. Home still passes it; the console name lives in Home and Settings now. */
+  @Suppress("UNUSED_PARAMETER") topBarCenter: (@Composable () -> Unit)? = null,
   strings: MoreStrings = MoreStrings.forLocale(),
   reducedMotion: Boolean? = null,
   onOpenLocalSearch: (() -> Unit)? = null,
+  isRefreshing: Boolean = false,
+  onRefresh: (() -> Unit)? = null,
 ) {
   var stateVersion by remember(controller) { mutableIntStateOf(0) }
   val liveSession by rememberUpdatedState(session)
@@ -148,19 +150,18 @@ fun MorePhoneScreen(
     controller.snapshotStamp(session, MoreKeys.CORE_SEARCH, displayEpoch)
   }
 
-  BoxWithConstraints(
+  Box(
     modifier = modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .semantics { contentDescription = strings.moreTitle },
   ) {
-    val compactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
-
     Column(modifier = Modifier.fillMaxSize().semantics { if (openSheet != null) hideFromAccessibility() }) {
       MorePhoneTopBar(
         strings = strings,
         showSettingsButton = projection.showSettingsButton,
-        topBarCenter = topBarCenter,
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         onOpenDrawer = onOpenDrawer,
         onOpenSettings = {
           controller.executeSettingsRootTap(settingsDisplayStamp, liveSession, liveRegistrations)
@@ -183,17 +184,12 @@ fun MorePhoneScreen(
             )
           }
         } else {
-          LazyVerticalGrid(
-            columns = if (compactLandscape) GridCells.Adaptive(minSize = 164.dp) else GridCells.Fixed(2),
+          LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-              start = 16.dp,
-              end = 16.dp,
-              top = 12.dp,
-              bottom = if (projection.showBottomSearchPill || localSearch != null) (if (compactLandscape) 80.dp else 92.dp) else 24.dp,
+              top = 8.dp,
+              bottom = if (projection.showBottomSearchPill || localSearch != null) 96.dp else 24.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 10.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 10.dp else 12.dp),
           ) {
             items(items = projection.cards, key = { it.key }) { card ->
               val attentionBadgeSlot = if (card.kind == MoreItemKind.ATTENTION && card.badgeCount > 0) {
@@ -204,10 +200,9 @@ fun MorePhoneScreen(
               val cardDisplayStamp = remember(session, displayEpoch, card.key) {
                 controller.snapshotStamp(session, card.key, displayEpoch)
               }
-              MoreToolCard(
+              MoreToolRow(
                 card = card.withLiveSubtitle(session, registrations, isSplit = false),
                 strings = strings,
-                compact = compactLandscape,
                 customBadge = attentionBadgeSlot?.let { slot -> { slot(card.badgeCount) } },
                 onClick = {
                   if (controller.executePhoneCardTap(cardDisplayStamp, liveSession, liveRegistrations, liveCounts, liveStrings)) {
@@ -222,7 +217,6 @@ fun MorePhoneScreen(
         if (projection.showBottomSearchPill || localSearch != null) {
           MoreBottomSearchDock(
             strings = strings,
-            compact = compactLandscape,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
               if (localSearch != null) localSearch()
@@ -235,8 +229,8 @@ fun MorePhoneScreen(
 
     AnimatedVisibility(
       visible = openSheet != null,
-      enter = if (isReducedMotion) EnterTransition.None else fadeIn(),
-      exit = if (isReducedMotion) ExitTransition.None else fadeOut(),
+      enter = if (isReducedMotion) EnterTransition.None else fadeIn(tween(FleetMotion.APPEAR_MS, easing = FleetMotion.Ease)),
+      exit = if (isReducedMotion) ExitTransition.None else fadeOut(tween(FleetMotion.APPEAR_MS, easing = FleetMotion.Ease)),
     ) {
       val sheet = openSheet
       val tool = if (sheet != null) {
@@ -286,6 +280,8 @@ fun MoreSplitScreen(
   searchVisitVisible: Boolean = false,
   onSplitItemSelected: ((previousKey: String?, nextKey: String) -> Unit)? = null,
   strings: MoreStrings = MoreStrings.forLocale(),
+  isRefreshing: Boolean = false,
+  onRefresh: (() -> Unit)? = null,
 ) {
   var stateVersion by remember(controller) { mutableIntStateOf(0) }
   val liveSession by rememberUpdatedState(session)
@@ -353,6 +349,8 @@ fun MoreSplitScreen(
       strings = strings,
       railHeader = railHeader,
       railFooter = railFooter,
+      isRefreshing = isRefreshing,
+      onRefresh = onRefresh,
       onOpenSettings = {
         controller.executeSettingsRootTap(settingsDisplayStamp, liveSession, liveRegistrations)
       },
@@ -506,7 +504,7 @@ fun MoreDrawerShortcutFragment(
         )
         if (row.badge != null) {
           Spacer(modifier = Modifier.width(8.dp))
-          MoreBadgePill(badge = row.badge)
+          MoreBadgeText(row.badge)
         }
       }
     }
@@ -545,7 +543,7 @@ fun MoreDrawerFooterActions(
     controller.snapshotStamp(session, MoreKeys.SETTINGS_RAIL_ENTRY_ID, displayEpoch)
   }
 
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+  val tokens = LocalFleetTokens.current
   Row(
     modifier = modifier,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -563,7 +561,6 @@ fun MoreDrawerFooterActions(
           .semantics { contentDescription = strings.searchTitle },
         shape = CircleShape,
         color = tokens.surfaceCapsule,
-        border = BorderStroke(1.dp, tokens.hairline),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
@@ -587,7 +584,6 @@ fun MoreDrawerFooterActions(
           .semantics { contentDescription = strings.settingsAria },
         shape = CircleShape,
         color = tokens.surfaceCapsule,
-        border = BorderStroke(1.dp, tokens.hairline),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
@@ -606,238 +602,93 @@ fun MoreDrawerFooterActions(
 private fun MorePhoneTopBar(
   strings: MoreStrings,
   showSettingsButton: Boolean,
-  topBarCenter: (@Composable () -> Unit)?,
+  isRefreshing: Boolean,
+  onRefresh: (() -> Unit)?,
   onOpenDrawer: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .statusBarsPadding()
-      .padding(horizontal = 16.dp, vertical = 10.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  FleetTopBar(
+    modifier = Modifier.statusBarsPadding(),
+    leading = { FleetIconButton(MoreIconKey.MENU.toImageVector(), strings.openDrawerAria, onOpenDrawer) },
+    trailing = {
+      if (onRefresh != null) MoreRefreshMenu(strings, isRefreshing, onRefresh)
+      if (showSettingsButton) FleetIconButton(MoreIconKey.SETTINGS.toImageVector(), strings.settingsAria, onOpenSettings)
+      if (onRefresh == null && !showSettingsButton) Spacer(Modifier.width(48.dp))
+    },
   ) {
-    Surface(
-      onClick = onOpenDrawer,
-      modifier = Modifier
-        .size(44.dp)
-        .semantics { contentDescription = strings.openDrawerAria },
-      shape = CircleShape,
-      color = tokens.surfaceCapsule,
-      border = BorderStroke(1.dp, tokens.hairline),
-    ) {
-      Box(contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(18.dp)) {
-          val stroke = 1.9.dp.toPx()
-          val y1 = size.height * 0.34f
-          val y2 = size.height * 0.66f
-          drawLine(
-            color = tokens.textPrimary,
-            start = Offset(size.width * 0.12f, y1),
-            end = Offset(size.width * 0.88f, y1),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-          )
-          drawLine(
-            color = tokens.textPrimary,
-            start = Offset(size.width * 0.12f, y2),
-            end = Offset(size.width * 0.68f, y2),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-          )
-        }
-      }
-    }
-
-    Box(
-      modifier = Modifier.weight(1f),
-      contentAlignment = Alignment.Center,
-    ) {
-      topBarCenter?.invoke()
-    }
-
-    if (showSettingsButton) {
-      Surface(
-        onClick = onOpenSettings,
-        modifier = Modifier
-          .size(44.dp)
-          .semantics { contentDescription = strings.settingsAria },
-        shape = CircleShape,
-        color = tokens.surfaceCapsule,
-        border = BorderStroke(1.dp, tokens.hairline),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = MoreIconKey.SETTINGS.toImageVector(),
-            contentDescription = null,
-            tint = tokens.textPrimary,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
-    }
+    FleetTitle(strings.moreTitle, Modifier.semantics { heading() })
   }
 }
 
 @Composable
-private fun MoreToolCard(
+private fun MoreRefreshMenu(strings: MoreStrings, isRefreshing: Boolean, onRefresh: () -> Unit) {
+  FleetMenuButton(strings.moreActions) { dismiss ->
+    FleetMenuItem(Icons.Rounded.Refresh, strings.refresh, enabled = !isRefreshing) {
+      dismiss()
+      onRefresh()
+    }
+  }
+}
+
+/** The phone list and the split rail show the same row. */
+@Composable
+private fun MoreToolRow(
   card: MoreCardItem,
   strings: MoreStrings,
-  compact: Boolean,
   customBadge: (@Composable () -> Unit)?,
   onClick: () -> Unit,
+  isSelected: Boolean = false,
 ) {
-  val shape = RoundedCornerShape(if (compact) 20.dp else 24.dp)
-  val iconColors = moreToneColors(card.tone)
-  val subText = MoreProjection.formatCardSubtitle(card, strings)
-
-  Surface(
+  val tokens = LocalFleetTokens.current
+  FleetRow(
+    title = card.title,
+    subtitle = MoreProjection.formatCardSubtitle(card, strings),
+    isSelected = isSelected,
+    onClick = { if (!card.disabled) onClick() },
     modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = if (compact) 98.dp else 132.dp)
       .alpha(if (card.disabled || card.desktopOnly) 0.5f else 1f)
-      .clip(shape)
       .semantics {
         if (card.disabled) {
           disabled()
           card.disabledReason?.let { stateDescription = it }
         }
-      }
-      .clickable(
-        enabled = !card.disabled,
-        role = Role.Button,
-        onClick = onClick,
-      ),
-    shape = shape,
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(
-          start = if (compact) 14.dp else 16.dp,
-          end = if (compact) 14.dp else 16.dp,
-          top = if (compact) 14.dp else 18.dp,
-          bottom = if (compact) 12.dp else 16.dp,
-        ),
-      verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.Top,
-        ) {
-          Text(
-            text = card.title,
-            style = MaterialTheme.typography.titleSmall.copy(
-              fontWeight = FontWeight.SemiBold,
-              lineHeight = 20.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (customBadge != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            customBadge()
-          } else if (card.badge != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            MoreBadgePill(badge = card.badge)
-          }
-        }
-        if (subText != null) {
-          Text(
-            text = subText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(12.dp))
-
-      Box(
-        modifier = Modifier
-          .size(38.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(iconColors.container),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = card.icon.toImageVector(),
-          contentDescription = null,
-          tint = iconColors.content,
-          modifier = Modifier.size(22.dp),
-        )
-      }
-    }
-  }
+      },
+    leading = { Icon(card.icon.toImageVector(), null, Modifier.size(24.dp), tint = tokens.textPrimary) },
+    trailing = customBadge ?: card.badge?.let { badge -> { MoreBadgeText(badge) } },
+  )
 }
 
 @Composable
 private fun MoreBottomSearchDock(
   strings: MoreStrings,
-  compact: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val bg = MaterialTheme.colorScheme.background
+  val tokens = LocalFleetTokens.current
+  val bg = tokens.canvas
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .background(
-        Brush.verticalGradient(
-          colors = listOf(Color.Transparent, bg.copy(alpha = 0.92f), bg),
-        ),
-      )
+      .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.92f), bg)))
       .navigationBarsPadding()
-      .padding(
-        start = 16.dp,
-        end = 16.dp,
-        top = if (compact) 10.dp else 16.dp,
-        bottom = if (compact) 8.dp else 12.dp,
-      ),
+      .padding(start = FleetSpace.Page, end = FleetSpace.Page, top = 16.dp, bottom = 12.dp),
   ) {
     Surface(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = if (compact) 48.dp else 50.dp)
-        .clip(CircleShape)
-        .semantics { contentDescription = strings.searchAria }
-        .clickable(role = Role.Button, onClick = onClick),
+      onClick = onClick,
+      modifier = Modifier.fillMaxWidth().semantics { contentDescription = strings.searchAria },
       shape = CircleShape,
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      color = tokens.surfaceCapsule,
+      border = BorderStroke(1.dp, tokens.surfaceCapsuleRim),
     ) {
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Icon(
-          imageVector = MoreIconKey.SEARCH.toImageVector(),
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(20.dp),
-        )
+        Icon(MoreIconKey.SEARCH.toImageVector(), null, Modifier.size(20.dp), tint = tokens.textSecondary)
         Text(
-          text = strings.searchTitle,
-          style = MaterialTheme.typography.bodyLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .weight(1f)
-            .padding(end = 20.dp),
+          strings.searchTitle, style = MaterialTheme.typography.bodyLarge, color = tokens.textSecondary,
+          maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -853,6 +704,8 @@ private fun MoreSplitRail(
   strings: MoreStrings,
   railHeader: (@Composable () -> Unit)?,
   railFooter: (@Composable () -> Unit)?,
+  isRefreshing: Boolean,
+  onRefresh: (() -> Unit)?,
   onOpenSettings: () -> Unit,
   onSelectCard: (MoreCardItem) -> Unit,
   modifier: Modifier = Modifier,
@@ -866,9 +719,9 @@ private fun MoreSplitRail(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
+        .heightIn(min = 56.dp)
+        .padding(start = 16.dp, end = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Box(modifier = Modifier.weight(1f)) {
         if (railHeader != null) {
@@ -876,7 +729,7 @@ private fun MoreSplitRail(
         } else {
           Text(
             text = strings.moreTitle,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -886,108 +739,23 @@ private fun MoreSplitRail(
           )
         }
       }
-      if (showSettingsButton) {
-        IconButton(
-          onClick = onOpenSettings,
-          modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-        ) {
-          Icon(
-            imageVector = MoreIconKey.SETTINGS.toImageVector(),
-            contentDescription = strings.settingsAria,
-            tint = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-      }
+      if (onRefresh != null) MoreRefreshMenu(strings, isRefreshing, onRefresh)
+      if (showSettingsButton) FleetIconButton(MoreIconKey.SETTINGS.toImageVector(), strings.settingsAria, onOpenSettings)
     }
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
     LazyColumn(
       modifier = Modifier.weight(1f).fillMaxWidth(),
-      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      contentPadding = PaddingValues(vertical = 8.dp),
     ) {
       items(items = cards, key = { it.key }) { card ->
-        val isSelected = highlightedKey == card.key
-        val iconColors = moreToneColors(card.tone)
-        val subText = MoreProjection.formatCardSubtitle(card, strings)
-        val customBadge: (@Composable () -> Unit)? =
-          if (card.kind == MoreItemKind.ATTENTION && card.badgeCount > 0 && attentionBadgeSlot != null) {
-            { attentionBadgeSlot(card.badgeCount) }
-          } else {
-            null
-          }
-        Surface(
-          modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (card.disabled || card.desktopOnly) 0.5f else 1f)
-            .clip(RoundedCornerShape(14.dp))
-            .semantics {
-              selected = isSelected
-              if (card.disabled) {
-                disabled()
-                card.disabledReason?.let { stateDescription = it }
-              }
-            }
-            .clickable(
-              enabled = !card.disabled,
-              role = Role.Tab,
-              onClick = { onSelectCard(card) },
-            ),
-          shape = RoundedCornerShape(14.dp),
-          color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(min = 48.dp)
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Box(
-              modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(iconColors.container),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = card.icon.toImageVector(),
-                contentDescription = null,
-                tint = iconColors.content,
-                modifier = Modifier.size(18.dp),
-              )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = card.title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              if (subText != null) {
-                Text(
-                  text = subText,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-            if (customBadge != null) {
-              Spacer(modifier = Modifier.width(8.dp))
-              customBadge()
-            } else if (card.badge != null) {
-              Spacer(modifier = Modifier.width(8.dp))
-              MoreBadgePill(badge = card.badge)
-            }
-          }
-        }
+        MoreToolRow(
+          card = card,
+          strings = strings,
+          isSelected = highlightedKey == card.key,
+          customBadge = attentionBadgeSlot?.takeIf { card.kind == MoreItemKind.ATTENTION && card.badgeCount > 0 }
+            ?.let { slot -> { slot(card.badgeCount) } },
+          onClick = { onSelectCard(card) },
+        )
       }
     }
 
@@ -1145,46 +913,13 @@ private fun MoreToolSheet(
       }
       .semantics { contentDescription = title },
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .statusBarsPadding()
-        .padding(horizontal = 8.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
+    FleetTopBar(
+      modifier = Modifier.statusBarsPadding(),
+      leading = { FleetIconButton(MoreIconKey.BACK.toImageVector(), strings.back, onBack) },
+      trailing = { FleetIconButton(MoreIconKey.CLOSE.toImageVector(), strings.closeTool, onClose) },
     ) {
-      IconButton(
-        onClick = onBack,
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-      ) {
-        Icon(
-          imageVector = MoreIconKey.BACK.toImageVector(),
-          contentDescription = strings.back,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
-      }
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-          .weight(1f)
-          .semantics { heading() },
-      )
-      IconButton(
-        onClick = onClose,
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-      ) {
-        Icon(
-          imageVector = MoreIconKey.CLOSE.toImageVector(),
-          contentDescription = strings.closeTool,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
-      }
+      FleetTitle(title, Modifier.semantics { heading() })
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Box(
       modifier = Modifier
         .weight(1f)
@@ -1197,22 +932,9 @@ private fun MoreToolSheet(
 }
 
 @Composable
-private fun MoreBadgePill(badge: MoreBadge) {
-  val colors = moreBadgeColors(badge.tone)
-  Box(
-    modifier = Modifier
-      .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-      .clip(CircleShape)
-      .background(colors.container)
-      .padding(horizontal = 7.dp, vertical = 2.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = badge.text,
-      style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-      color = colors.content,
-      maxLines = 1,
-      softWrap = false,
-    )
-  }
+private fun MoreBadgeText(badge: MoreBadge) {
+  Text(
+    badge.text, style = MaterialTheme.typography.bodySmall, color = moreBadgeColor(badge.tone),
+    maxLines = 1, softWrap = false,
+  )
 }

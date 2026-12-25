@@ -1,6 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
-import androidx.compose.foundation.clickable
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,13 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,7 +55,6 @@ internal fun SettingsModelsDetailContent(
   val state by controller.state.collectAsState()
   val detail = strings.detail
   val settings = state.agentSettings
-  val refreshing = state.agentSettingsLoading || state.modelsLoading || state.quotaLoading
 
   WatchConsoleExtras(controller, state.sessionEpoch)
   LaunchedEffect(state.sessionEpoch) {
@@ -69,45 +67,9 @@ internal fun SettingsModelsDetailContent(
 
   Column(
     modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        text = when {
-          state.routingPoolSaving -> strings.savingStatus
-          settings != null -> {
-            val usable = settings.modelPool.models.count { entry ->
-              val providerId = settings.providerIdForModel(entry.id) ?: return@count false
-              if (!settings.isProviderVisible(providerId)) return@count false
-              val scopes = SettingsQuotaRules.quotaScopesForModel(entry.id, state.modelGroups)
-              !SettingsQuotaRules.isModelResting(state.quotaSummary?.provider(providerId), scopes)
-            }
-            strings.routingPoolSummary(settings.modelPool.models.size, usable)
-          }
-          else -> ""
-        },
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.weight(1f).padding(start = 4.dp),
-      )
-      RefreshIconButton(
-        label = strings.usageRefresh,
-        busy = refreshing,
-        enabled = !refreshing && !state.routingPoolSaving && !state.compactSaving,
-        onClick = {
-          controller.loadAgentSettings(force = true)
-          controller.loadQuotaSummary(force = true)
-          controller.loadModelRoster(force = true)
-        },
-      )
-    }
-
-    Text(
-      text = strings.routingPoolLede,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
+    FleetGroupNote(if (state.routingPoolSaving) strings.savingStatus else strings.routingPoolLede)
 
     if (state.isReadOnlySession) ExtrasNotice(detail.readOnlyBanner)
     if (state.routingPoolSaveError != null) ExtrasNotice(strings.routingPoolSaveFailed, NoticeTone.ERROR)
@@ -130,9 +92,9 @@ internal fun SettingsModelsDetailContent(
         controller = controller,
         onOpenProviders = onOpenProviders,
       )
-      Button(onClick = onOpenCatalog, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-        Text(text = strings.routingPoolAddHead, modifier = Modifier.padding(start = 8.dp))
+      ExtrasCard {
+        FleetGroupRow(strings.routingPoolAddHead, icon = Icons.Rounded.Add, onClick = onOpenCatalog)
+        PreferredProvidersRow(settings, state.canWriteSession, strings, controller)
       }
     } else if (state.agentSettingsLoading || state.agentSettingsError == null) {
       ExtrasNotice(strings.routingPoolLoading)
@@ -148,10 +110,10 @@ internal fun SettingsModelsDetailContent(
       } else {
         NavigationRow(detail.providersTitle, null, onOpenProviders)
       }
-      HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+      FleetGroupDivider()
       NavigationRow(detail.runtimesTitle, null, onOpenRuntimes)
       if (settings != null) {
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         NavigationRow(detail.compactTitle, detail.compactSummary(settings.compactCeiling), onOpenCompact)
       }
     }
@@ -159,32 +121,20 @@ internal fun SettingsModelsDetailContent(
 }
 
 @Composable
-private fun NavigationRow(title: String, value: String?, onClick: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(role = Role.Button, onClick = onClick)
-      .defaultMinSize(minHeight = 52.dp)
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text(
-      text = title,
-      style = MaterialTheme.typography.bodyLarge,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
-    if (value != null) {
-      Text(text = value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Icon(
-      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.size(18.dp),
-    )
-  }
+private fun NavigationRow(title: String, value: String?, onClick: () -> Unit) =
+  FleetGroupRow(title, value = value, onClick = onClick)
+
+/** Reload the pool, the limits and the roster, from the bar menu. */
+@Composable
+internal fun ModelsMenu(controller: SettingsConsoleExtrasController, strings: SettingsStrings) {
+  val state by controller.state.collectAsState()
+  val busy = state.agentSettingsLoading || state.modelsLoading || state.quotaLoading ||
+    state.routingPoolSaving || state.compactSaving
+  SectionMenu(strings, busy, onRefresh = {
+    controller.loadAgentSettings(force = true)
+    controller.loadQuotaSummary(force = true)
+    controller.loadModelRoster(force = true)
+  })
 }
 
 /** Launchable models only, read-only, while Console cannot return its routing settings. */
@@ -214,7 +164,7 @@ private fun RosterFallbackContent(state: SettingsConsoleExtrasState, strings: Se
       }
       ExtrasCard {
         group.rows.forEachIndexed { index, row ->
-          if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+          if (index > 0) FleetGroupDivider()
           Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -226,7 +176,7 @@ private fun RosterFallbackContent(state: SettingsConsoleExtrasState, strings: Se
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
               )
-              row.contextWindow?.takeIf { it > 0 }?.let { InfoPill(formatContextWindow(it)) }
+              row.contextWindow?.takeIf { it > 0 }?.let { StateText(formatContextWindow(it)) }
             }
             if (row.efforts.isNotEmpty()) {
               Text(
@@ -269,13 +219,8 @@ internal fun SettingsCompactContent(controller: SettingsConsoleExtrasController,
   val percent = CompactCeiling.shownPercent(window, trigger)
   val autoTrigger = CompactCeiling.Auto.triggerTokens(window)
 
-  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text(
-      text = detail.compactHelp,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    FleetGroupNote(detail.compactHelp)
     if (state.isReadOnlySession) ExtrasNotice(strings.readOnlyHint)
     if (state.compactSaveFailed) ExtrasNotice(detail.compactSaveFailed, NoticeTone.ERROR)
 
@@ -284,15 +229,15 @@ internal fun SettingsCompactContent(controller: SettingsConsoleExtrasController,
         CompactOption(detail.compactAuto, detail.compactAutoDetail, ceiling == CompactCeiling.Auto, enabled) {
           controller.saveCompactCeiling(CompactCeiling.Auto)
         }
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         CompactOption(detail.compactEarly, null, ceiling == CompactCeiling.Early, enabled) {
           controller.saveCompactCeiling(CompactCeiling.Early)
         }
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         CompactOption(detail.compactLate, null, ceiling == CompactCeiling.Late, enabled) {
           controller.saveCompactCeiling(CompactCeiling.Late)
         }
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         CompactOption(
           title = detail.compactCustom,
           value = (shown as? CompactCeiling.Percent)?.let { "${it.value}%" } ?: "70–99%",
@@ -324,9 +269,9 @@ internal fun SettingsCompactContent(controller: SettingsConsoleExtrasController,
     }
     ExtrasCard {
       ReadoutRow(detail.compactAt, formatTokens(trigger))
-      HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+      FleetGroupDivider()
       ReadoutRow(detail.compactRatio, "$percent%")
-      HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+      FleetGroupDivider()
       ReadoutRow(if (preview == null) detail.compactDefaultPreview else detail.compactWindow, formatTokens(window))
     }
     when {
@@ -401,10 +346,7 @@ private fun PreviewPicker(
         Text(selected?.let(::labelFor).orEmpty())
         Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
       }
-      DropdownMenu(
-        expanded = open,
-        onDismissRequest = { open = false },
-      ) {
+      FleetPopover(open, { open = false }) {
         models.forEach { item ->
           DropdownMenuItem(
             text = { Text("${labelFor(item)} · ${formatContextWindow(item.model.contextWindow ?: 0)}") },
@@ -420,24 +362,7 @@ private fun PreviewPicker(
 }
 
 @Composable
-private fun ReadoutRow(label: String, value: String) {
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f),
-    )
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurface,
-    )
-  }
-}
+private fun ReadoutRow(label: String, value: String) = FleetGroupRow(title = label, value = value)
 
 private fun formatTokens(tokens: Int): String =
   if (tokens >= 1_000_000) {

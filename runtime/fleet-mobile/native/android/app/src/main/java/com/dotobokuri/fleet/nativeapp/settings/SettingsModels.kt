@@ -373,6 +373,8 @@ data class SettingsSectionDestination(
   val isAccessible: (SettingsSessionBinding?) -> Boolean = { true },
   val phoneContent: (@Composable (SettingsSectionHostScope) -> Unit)? = null,
   val splitContent: (@Composable (SettingsSectionHostScope) -> Unit)? = null,
+  /** The bar's overflow menu for the section's own first page. */
+  val barMenu: (@Composable (ResolvedLanguage) -> Unit)? = null,
 ) {
   val hasPhoneContent: Boolean get() = phoneContent != null
   val hasSplitContent: Boolean get() = splitContent != null

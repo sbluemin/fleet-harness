@@ -1,15 +1,26 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.dotobokuri.fleet.nativeapp.ui.FleetChoiceRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetSectionLabel
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -17,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,12 +36,10 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,8 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -120,7 +126,6 @@ internal fun RoutingPoolContent(
     .groupBy { it.providerId }
     .entries
     .sortedBy { SettingsRoutingPoolCodec.providerRank(it.key) }
-  val activePriority = settings.modelPool.providerPriority.filter { id -> poolEntries.any { it.providerId == id } }
   val waiting = poolEntries.filter { it.waitingForLogin }
 
   if (waiting.isNotEmpty()) {
@@ -132,16 +137,6 @@ internal fun RoutingPoolContent(
       tone = NoticeTone.WARNING,
       actionLabel = strings.detail.openProviders,
       onAction = onOpenProviders,
-    )
-  }
-
-  if (activePriority.isNotEmpty()) {
-    val order = activePriority.withIndex().joinToString(" · ") { "${it.index + 1} ${strings.providerDisplayName(it.value)}" }
-    Text(
-      text = "${strings.routingPoolPreferFirst}: $order",
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
     )
   }
 
@@ -163,66 +158,97 @@ internal fun RoutingPoolContent(
     return
   }
 
+  var openId by rememberSaveable { mutableStateOf<String?>(null) }
   groupedPool.forEach { (providerId, items) ->
-    val priorityIndex = activePriority.indexOf(providerId)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      ProviderHeader(providerId, quotaSummary, strings) {
-        PreferFirstChip(
-          label = strings.routingPoolPreferFirst,
-          rank = if (priorityIndex >= 0) priorityIndex + 1 else null,
-          enabled = canEdit,
-          onClick = { controller.togglePoolProviderPriority(providerId) },
-        )
-      }
+      ProviderHeader(providerId, quotaSummary, strings)
       ExtrasCard {
         items.forEachIndexed { index, item ->
-          if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+          if (index > 0) FleetGroupDivider()
           PoolModelRow(
             item = item,
-            canMoveUp = index > 0,
-            canMoveDown = index < items.lastIndex,
-            showMoveControls = items.size > 1,
-            controlsEnabled = canEdit,
+            canMoveUp = canEdit && index > 0,
+            canMoveDown = canEdit && index < items.lastIndex,
+            canRemove = canEdit,
             strings = strings,
-            onMoveUp = { controller.movePoolModel(item.entry.id, RoutingPoolMoveDirection.UP) },
-            onMoveDown = { controller.movePoolModel(item.entry.id, RoutingPoolMoveDirection.DOWN) },
+            onMove = { controller.movePoolModel(item.entry.id, it) },
             onRemove = { controller.removePoolModel(item.entry.id) },
-            onToggleEffort = { level -> controller.togglePoolEffort(item.entry.id, level) },
-            onSelectSpeed = { speed -> controller.selectPoolSpeed(item.entry.id, speed) },
+            onOpen = { openId = item.entry.id },
           )
         }
       }
     }
   }
 
-  Text(
-    text = strings.routingPoolEffortsBaseHint,
-    style = MaterialTheme.typography.bodySmall,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.padding(horizontal = 4.dp),
+  // The sheet reads the live entry, so every change shows at once. A removed model closes it.
+  val open = poolEntries.firstOrNull { it.entry.id == openId } ?: return
+  val siblings = groupedPool.first { it.key == open.providerId }.value
+  val position = siblings.indexOf(open)
+  PoolModelSheet(
+    item = open,
+    canEdit = canEdit,
+    canMoveUp = position > 0,
+    canMoveDown = position < siblings.lastIndex,
+    strings = strings,
+    onMove = { controller.movePoolModel(open.entry.id, it) },
+    onRemove = {
+      openId = null
+      controller.removePoolModel(open.entry.id)
+    },
+    onToggleEffort = { controller.togglePoolEffort(open.entry.id, it) },
+    onSelectSpeed = { controller.selectPoolSpeed(open.entry.id, it) },
+    onDismiss = { openId = null },
   )
 }
 
+/** Which providers routing tries first. Each tap adds or removes one, and the value shows the order. */
 @Composable
-private fun ProviderHeader(
-  providerId: String,
-  quotaSummary: SettingsQuotaSummary?,
+internal fun PreferredProvidersRow(
+  settings: SettingsAgentSettings,
+  canEdit: Boolean,
   strings: SettingsStrings,
-  trailing: @Composable () -> Unit,
+  controller: SettingsConsoleExtrasController,
 ) {
+  val providers = settings.modelPool.models
+    .mapNotNull { settings.findCatalogModel(it.id)?.first?.id ?: settings.providerIdForModel(it.id) }
+    .distinct()
+    .sortedBy(SettingsRoutingPoolCodec::providerRank)
+  if (providers.isEmpty()) return
+  val order = settings.modelPool.providerPriority.filter { it in providers }
+  var open by rememberSaveable { mutableStateOf(false) }
+  FleetGroupDivider(start = 50.dp)
+  FleetGroupRow(
+    title = strings.detail.preferTitle,
+    icon = Icons.Rounded.SwapVert,
+    value = order.joinToString(" · ") { strings.providerDisplayName(it) }.ifEmpty { strings.detail.preferNone },
+    onClick = { open = true },
+  )
+  if (!open) return
+  FleetSheet(strings.detail.preferTitle, { open = false }) {
+    providers.forEach { id ->
+      val rank = order.indexOf(id)
+      FleetChoiceRow(
+        title = strings.providerDisplayName(id),
+        subtitle = if (rank >= 0 && order.size > 1) "${rank + 1}" else null,
+        isSelected = rank >= 0,
+        enabled = canEdit,
+        role = Role.Checkbox,
+        onClick = { controller.togglePoolProviderPriority(id) },
+      )
+    }
+    FleetGroupNote(strings.detail.preferNote, Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
+  }
+}
+
+@Composable
+private fun ProviderHeader(providerId: String, quotaSummary: SettingsQuotaSummary?, strings: SettingsStrings) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-    Text(
-      text = strings.providerDisplayName(providerId),
-      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    SettingsQuotaRules.badge(quotaSummary?.provider(providerId))?.let { QuotaBadgePill(it, strings) }
-    Spacer(modifier = Modifier.weight(1f))
-    trailing()
+    FleetSectionLabel(strings.providerDisplayName(providerId))
+    SettingsQuotaRules.badge(quotaSummary?.provider(providerId))?.let { QuotaBadgeText(it, strings) }
   }
 }
 
@@ -251,7 +277,7 @@ internal fun SettingsCatalogContent(
     }
     .filter { it.second.isNotEmpty() }
 
-  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
     if (state.isReadOnlySession) ExtrasNotice(detail.readOnlyBanner)
     if (state.routingPoolSaveError != null) ExtrasNotice(strings.routingPoolSaveFailed, NoticeTone.ERROR)
     if (available.isEmpty()) {
@@ -296,16 +322,10 @@ internal fun SettingsCatalogContent(
     if (visible.isEmpty()) ExtrasNotice(detail.searchEmpty)
     visible.forEach { (provider, models) ->
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ProviderHeader(provider.id, state.quotaSummary, strings) {
-          Text(
-            text = strings.modelsCountLabel(models.size),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
+        ProviderHeader(provider.id, state.quotaSummary, strings)
         ExtrasCard {
           models.forEachIndexed { index, model ->
-            if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+            if (index > 0) FleetGroupDivider()
             val isInPool = model.id in poolIds
             CatalogModelRow(
               model = model,
@@ -327,162 +347,122 @@ internal fun catalogMatches(query: String, vararg fields: String): Boolean {
   return query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).all { it in text }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private fun PoolEntryDisplay.exposedEfforts(): List<String> {
+  val exposed = entry.efforts ?: ladder
+  return ladder.filter { it in SettingsRoutingPoolCodec.baseEfforts || it in exposed }
+}
+
+/** The name and the strongest effort in use. A model that cannot run right now says why instead. */
 @Composable
 private fun PoolModelRow(
   item: PoolEntryDisplay,
   canMoveUp: Boolean,
   canMoveDown: Boolean,
-  showMoveControls: Boolean,
-  controlsEnabled: Boolean,
+  canRemove: Boolean,
   strings: SettingsStrings,
-  onMoveUp: () -> Unit,
-  onMoveDown: () -> Unit,
+  onMove: (RoutingPoolMoveDirection) -> Unit,
+  onRemove: () -> Unit,
+  onOpen: () -> Unit,
+) {
+  val tokens = LocalFleetTokens.current
+  val (value, color) = when {
+    item.waitingForLogin -> strings.routingPoolWaitingLogin to tokens.warnInk
+    item.resting -> strings.detail.routingPoolResting to tokens.coralInk
+    else -> listOfNotNull(
+      item.exposedEfforts().lastOrNull()?.uppercase(Locale.ROOT),
+      item.entry.speed.takeIf { it != RoutingPoolSpeed.STANDARD }?.let(strings::routingPoolSpeedText),
+    ).joinToString(" · ") to tokens.textSecondary
+  }
+  FleetGroupRow(
+    title = item.name,
+    value = value,
+    valueColor = color,
+    onClick = onOpen,
+    modifier = Modifier.semantics {
+      customActions = buildList {
+        if (canMoveUp) add(CustomAccessibilityAction(strings.routingPoolMoveUpLabel) { onMove(RoutingPoolMoveDirection.UP); true })
+        if (canMoveDown) add(CustomAccessibilityAction(strings.routingPoolMoveDownLabel) { onMove(RoutingPoolMoveDirection.DOWN); true })
+        if (canRemove) add(CustomAccessibilityAction(strings.routingPoolRemoveLabel) { onRemove(); true })
+      }
+    },
+  )
+}
+
+@Composable
+private fun PoolModelSheet(
+  item: PoolEntryDisplay,
+  canEdit: Boolean,
+  canMoveUp: Boolean,
+  canMoveDown: Boolean,
+  strings: SettingsStrings,
+  onMove: (RoutingPoolMoveDirection) -> Unit,
   onRemove: () -> Unit,
   onToggleEffort: (String) -> Unit,
   onSelectSpeed: (RoutingPoolSpeed) -> Unit,
+  onDismiss: () -> Unit,
 ) {
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-          itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = item.name,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          item.contextWindow?.takeIf { it > 0 }?.let { ctx ->
-            InfoPill(formatContextWindow(ctx))
-          }
-          if (item.waitingForLogin) {
-            InfoPill(
-              text = strings.routingPoolWaitingLogin,
-              container = LocalFleetTokens.current.warnGlow,
-              content = LocalFleetTokens.current.warnInk,
-            )
-          } else if (item.resting) {
-            InfoPill(
-              text = strings.detail.routingPoolResting,
-              container = LocalFleetTokens.current.coralGlow,
-              content = LocalFleetTokens.current.coralInk,
-            )
-          }
-        }
-      }
-
-      if (showMoveControls) {
-        IconButton(
-          onClick = onMoveUp,
-          enabled = controlsEnabled && canMoveUp,
-          modifier = Modifier.size(40.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.ArrowUpward,
-            contentDescription = strings.routingPoolMoveUpLabel,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-        IconButton(
-          onClick = onMoveDown,
-          enabled = controlsEnabled && canMoveDown,
-          modifier = Modifier.size(40.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.ArrowDownward,
-            contentDescription = strings.routingPoolMoveDownLabel,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
-
-      IconButton(
-        onClick = onRemove,
-        enabled = controlsEnabled,
-        modifier = Modifier.size(40.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Close,
-          contentDescription = strings.routingPoolRemoveLabel,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-    }
-
+  val label = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+  val window = item.contextWindow?.takeIf { it > 0 }?.let { " · ${formatContextWindow(it)}" }.orEmpty()
+  FleetSheet(item.name + window, onDismiss) {
     if (item.ladder.isNotEmpty()) {
-      val exposed = item.entry.efforts ?: item.ladder
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-          text = strings.routingPoolEffortsLabel,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      val exposed = item.exposedEfforts()
+      FleetSectionLabel(strings.routingPoolEffortsLabel, label)
+      item.ladder.forEach { level ->
+        FleetChoiceRow(
+          title = level.uppercase(Locale.ROOT),
+          isSelected = level in exposed,
+          enabled = canEdit && level !in SettingsRoutingPoolCodec.baseEfforts,
+          role = Role.Checkbox,
+          onClick = { onToggleEffort(level) },
         )
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          item.ladder.forEach { level ->
-            val isBase = level in SettingsRoutingPoolCodec.baseEfforts
-            val isSelected = isBase || level in exposed
-            SelectablePill(
-              text = level.uppercase(Locale.ROOT),
-              selected = isSelected,
-              locked = isBase,
-              enabled = controlsEnabled && !isBase,
-              onClick = { onToggleEffort(level) },
-            )
-          }
-        }
       }
+      FleetGroupNote(strings.routingPoolEffortsBaseHint, Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
     }
-
     if (item.fastSupported || item.ultrafastSupported) {
-      val speedOptions = buildList {
+      FleetSectionLabel(strings.routingPoolSpeedLabel, label)
+      val speeds = buildList {
         add(RoutingPoolSpeed.STANDARD)
         if (item.fastSupported) add(RoutingPoolSpeed.FAST)
         if (item.ultrafastSupported) add(RoutingPoolSpeed.ULTRAFAST)
       }
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-          text = strings.routingPoolSpeedLabel,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      speeds.forEach { speed ->
+        FleetChoiceRow(
+          title = strings.routingPoolSpeedText(speed),
+          isSelected = item.entry.speed == speed,
+          enabled = canEdit,
+          onClick = { onSelectSpeed(speed) },
         )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          speedOptions.forEach { option ->
-            SelectablePill(
-              text = strings.routingPoolSpeedText(option),
-              selected = item.entry.speed == option,
-              locked = false,
-              enabled = controlsEnabled,
-              onClick = { onSelectSpeed(option) },
-            )
-          }
-        }
       }
+    }
+    if (canEdit) {
+      if (canMoveUp || canMoveDown) {
+        FleetSectionLabel(strings.detail.orderLabel, label)
+        SheetAction(Icons.Rounded.ArrowUpward, strings.routingPoolMoveUpLabel, canMoveUp) { onMove(RoutingPoolMoveDirection.UP) }
+        SheetAction(Icons.Rounded.ArrowDownward, strings.routingPoolMoveDownLabel, canMoveDown) { onMove(RoutingPoolMoveDirection.DOWN) }
+      }
+      SheetAction(Icons.Rounded.Close, strings.routingPoolRemoveLabel, danger = true, onClick = onRemove)
     }
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SheetAction(icon: ImageVector, label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+  val tokens = LocalFleetTokens.current
+  val ink = (if (danger) tokens.coralInk else tokens.textPrimary).copy(alpha = if (enabled) 1f else 0.38f)
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+      .heightIn(min = 52.dp)
+      .padding(horizontal = 20.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(icon, null, Modifier.size(22.dp), tint = ink)
+    Text(label, style = MaterialTheme.typography.bodyLarge, color = ink)
+  }
+}
+
 @Composable
 private fun CatalogModelRow(
   model: RoutingCatalogModel,
@@ -491,150 +471,33 @@ private fun CatalogModelRow(
   strings: SettingsStrings,
   onToggle: () -> Unit,
 ) {
+  val tokens = LocalFleetTokens.current
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .toggleable(value = isInPool, enabled = controlsEnabled, role = Role.Checkbox, onValueChange = { onToggle() })
-      .padding(horizontal = 16.dp, vertical = 12.dp),
+      .semantics { stateDescription = if (isInPool) strings.detail.addedState else strings.detail.addState }
+      .alpha(if (controlsEnabled) 1f else 0.5f)
+      .heightIn(min = 54.dp)
+      .padding(horizontal = 16.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Column(
-      modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-      ) {
+    Column(Modifier.weight(1f)) {
+      Text(model.name, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
+      val fact = model.description?.takeIf { it.isNotBlank() }
+        ?: model.contextWindow?.takeIf { it > 0 }?.let(::formatContextWindow)
+      if (fact != null) {
         Text(
-          text = model.name,
-          style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        model.contextWindow?.takeIf { it > 0 }?.let { ctx ->
-          InfoPill(formatContextWindow(ctx))
-        }
-      }
-      if (!model.description.isNullOrBlank()) {
-        Text(
-          text = model.description,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      } else if (model.effortLevels.isNotEmpty()) {
-        Text(
-          text = model.effortLevels.joinToString(" · "),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          fact, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary,
+          maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
       }
     }
-
-    Surface(
-      shape = CircleShape,
-      color = if (isInPool) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-      modifier = Modifier.alpha(if (controlsEnabled) 1f else 0.45f),
-    ) {
-      Text(
-        text = if (isInPool) strings.routingPoolAddedButton else strings.routingPoolAddButton,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = if (isInPool) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-      )
-    }
-  }
-}
-
-@Composable
-private fun PreferFirstChip(
-  label: String,
-  rank: Int?,
-  enabled: Boolean,
-  onClick: () -> Unit,
-) {
-  val active = rank != null
-  Surface(
-    shape = CircleShape,
-    color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-    border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier
-      .alpha(if (enabled) 1f else 0.45f)
-      .clip(CircleShape)
-      .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      if (rank != null) {
-        Text(
-          text = rank.toString(),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-      }
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
-}
-
-@Composable
-private fun SelectablePill(
-  text: String,
-  selected: Boolean,
-  locked: Boolean,
-  enabled: Boolean,
-  onClick: () -> Unit,
-) {
-  val container = when {
-    selected && locked -> MaterialTheme.colorScheme.surfaceVariant
-    selected -> MaterialTheme.colorScheme.primaryContainer
-    else -> Color.Transparent
-  }
-  val content = when {
-    selected && locked -> MaterialTheme.colorScheme.onSurfaceVariant
-    selected -> MaterialTheme.colorScheme.onPrimaryContainer
-    else -> MaterialTheme.colorScheme.onSurfaceVariant
-  }
-  val border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-  val alpha = if (enabled || locked) 1f else 0.45f
-
-  Surface(
-    shape = RoundedCornerShape(8.dp),
-    color = container,
-    border = border,
-    modifier = Modifier
-      .alpha(alpha)
-      .clip(RoundedCornerShape(8.dp))
-      .then(
-        if (!locked) {
-          Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        } else {
-          Modifier
-        },
-      ),
-  ) {
-    Box(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(
-          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        ),
-        color = content,
-      )
-    }
+    Icon(
+      if (isInPool) Icons.Rounded.Check else Icons.Rounded.Add, null, Modifier.size(22.dp),
+      tint = if (isInPool) tokens.textPrimary else tokens.textSecondary,
+    )
   }
 }
 

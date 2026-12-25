@@ -1,5 +1,22 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetChoiceRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupGap
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.fleetSwitchColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -20,7 +37,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,7 +46,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -38,7 +53,6 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Extension
@@ -54,15 +68,11 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,8 +85,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -85,9 +93,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -208,6 +214,7 @@ fun SettingsPhoneScreen(
         onLeadingClick = handleBack,
         isSaving = uiState.isSavingAny,
         savingLabel = strings.savingStatus,
+        menu = activeSection?.barMenu?.takeIf { activeSubScreen == null }?.let { { it(uiState.resolvedLanguage) } },
       )
 
       val navTarget = Triple(activeSection?.id, if (activeSection != null) uiState.phoneSubScreens.size else 0, navLevel)
@@ -218,11 +225,11 @@ fun SettingsPhoneScreen(
           if (effectiveReducedMotion) {
             fadeIn(tween(60)) togetherWith fadeOut(tween(60))
           } else if (targetState.third >= initialState.third) {
-            (slideInHorizontally(tween(260)) { it / 3 } + fadeIn(tween(220))) togetherWith
-              (slideOutHorizontally(tween(230)) { -it / 4 } + fadeOut(tween(180)))
+            (slideInHorizontally(tween(FleetMotion.PANEL_MS, easing = FleetMotion.Ease)) { it / 3 } + fadeIn(tween(FleetMotion.APPEAR_MS))) togetherWith
+              (slideOutHorizontally(tween(FleetMotion.PANEL_MS, easing = FleetMotion.Ease)) { -it / 4 } + fadeOut(tween(FleetMotion.APPEAR_MS)))
           } else {
-            (slideInHorizontally(tween(230)) { -it / 4 } + fadeIn(tween(200))) togetherWith
-              (slideOutHorizontally(tween(230)) { it / 3 } + fadeOut(tween(180)))
+            (slideInHorizontally(tween(FleetMotion.PANEL_MS, easing = FleetMotion.Ease)) { -it / 4 } + fadeIn(tween(FleetMotion.APPEAR_MS))) togetherWith
+              (slideOutHorizontally(tween(FleetMotion.PANEL_MS, easing = FleetMotion.Ease)) { it / 3 } + fadeOut(tween(FleetMotion.APPEAR_MS)))
           }
         },
         label = "settings_phone_nav",
@@ -332,6 +339,7 @@ fun SettingsSplitPaneScreen(
         onLeadingClick = handleBack,
         isSaving = uiState.isSavingAny,
         savingLabel = strings.savingStatus,
+        menu = activeSection.barMenu?.takeIf { activeSubScreen == null }?.let { { it(uiState.resolvedLanguage) } },
       )
 
       Box(modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
@@ -373,59 +381,25 @@ private fun SettingsTopBar(
   onLeadingClick: () -> Unit,
   isSaving: Boolean,
   savingLabel: String,
+  menu: (@Composable () -> Unit)?,
 ) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .statusBarsPadding()
-      .padding(horizontal = 12.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  val tokens = LocalFleetTokens.current
+  FleetTopBar(
+    modifier = Modifier.statusBarsPadding(),
+    leading = {
+      FleetIconButton(
+        if (leadingIsMenu) Icons.Rounded.Menu else Icons.AutoMirrored.Rounded.ArrowBack,
+        leadingContentDescription, onLeadingClick,
+      )
+    },
+    trailing = { if (menu != null) menu() else Spacer(Modifier.width(48.dp)) },
   ) {
-    Surface(
-      shape = CircleShape,
-      color = MaterialTheme.colorScheme.surfaceVariant,
-      modifier = Modifier.size(40.dp),
-    ) {
-      IconButton(onClick = onLeadingClick) {
-        Icon(
-          imageVector = if (leadingIsMenu) Icons.Rounded.Menu else Icons.AutoMirrored.Rounded.ArrowBack,
-          contentDescription = leadingContentDescription,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
-      }
-    }
-    Text(
-      text = title,
-      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurface,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier
-        .weight(1f)
-        .padding(horizontal = 12.dp)
-        .semantics { heading() },
-    )
-    if (isSaving) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-          .padding(end = 4.dp)
-          .semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = savingLabel
-          },
-      ) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(16.dp),
-          strokeWidth = 2.dp,
-          color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      FleetTitle(title, Modifier.semantics { heading() })
+      if (isSaving) {
         Text(
-          text = savingLabel,
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
+          savingLabel, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+          style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary, maxLines = 1,
         )
       }
     }
@@ -463,8 +437,8 @@ private fun SettingsListContent(
     LazyColumn(
       state = listState,
       modifier = Modifier.weight(1f).fillMaxWidth(),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      contentPadding = PaddingValues(horizontal = FleetSpace.Page, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(FleetGroupGap),
     ) {
       // Load error or non-read-only unavailable owner status banner.
       // Read-only reason is shown concisely once next to the locked display group rather than as a screen banner.
@@ -506,63 +480,47 @@ private fun SettingsListContent(
       // Settings groups
       projected.groups.forEach { group ->
         item(key = "group_${group.key}") {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Surface(
-              shape = RoundedCornerShape(16.dp),
-              color = MaterialTheme.colorScheme.surface,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-              Column(modifier = Modifier.fillMaxWidth()) {
-                group.rows.forEachIndexed { index, row ->
-                  if (index > 0) {
-                    HorizontalDivider(
-                      color = MaterialTheme.colorScheme.outlineVariant,
-                      modifier = Modifier.padding(start = 52.dp),
-                    )
-                  }
-                  SettingsRowItem(
-                    row = row,
-                    strings = strings,
-                    onOpenChoice = { kind ->
-                      coordinator.updateFocusedRowId(row.id)
-                      coordinator.openChoicePopup(kind, expectedVisitEpoch = uiState.visitEpoch)
-                    },
-                    onToggleLightMotion = { next ->
-                      coordinator.updateFocusedRowId(row.id)
-                      coordinator.setLightMotion(next, expectedVisitEpoch = uiState.visitEpoch)
-                    },
-                    onRetryField = { field ->
-                      coordinator.retryField(field, expectedVisitEpoch = uiState.visitEpoch)
-                    },
-                    onOpenSection = { sectionId ->
-                      coordinator.updateFocusedRowId(sectionId)
-                      coordinator.openSettingsSection(
-                        sectionId = sectionId,
-                        openedFromList = true,
-                        expectedRegistrationVersion = uiState.registry.registrationVersion,
-                        expectedVisitEpoch = uiState.visitEpoch,
-                      )
-                    },
-                    onTriggerAction = { actionId ->
-                      coordinator.updateFocusedRowId(actionId)
-                      coordinator.triggerActionRow(
-                        actionId = actionId,
-                        expectedRegistrationVersion = uiState.registry.registrationVersion,
-                        expectedVisitEpoch = uiState.visitEpoch,
-                      )
-                    },
-                  )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FleetGroup {
+              group.rows.forEachIndexed { index, row ->
+                if (index > 0) {
+                  FleetGroupDivider(start = 50.dp)
                 }
+                SettingsRowItem(
+                  row = row,
+                  strings = strings,
+                  onOpenChoice = { kind ->
+                    coordinator.updateFocusedRowId(row.id)
+                    coordinator.openChoicePopup(kind, expectedVisitEpoch = uiState.visitEpoch)
+                  },
+                  onToggleLightMotion = { next ->
+                    coordinator.updateFocusedRowId(row.id)
+                    coordinator.setLightMotion(next, expectedVisitEpoch = uiState.visitEpoch)
+                  },
+                  onRetryField = { field ->
+                    coordinator.retryField(field, expectedVisitEpoch = uiState.visitEpoch)
+                  },
+                  onOpenSection = { sectionId ->
+                    coordinator.updateFocusedRowId(sectionId)
+                    coordinator.openSettingsSection(
+                      sectionId = sectionId,
+                      openedFromList = true,
+                      expectedRegistrationVersion = uiState.registry.registrationVersion,
+                      expectedVisitEpoch = uiState.visitEpoch,
+                    )
+                  },
+                  onTriggerAction = { actionId ->
+                    coordinator.updateFocusedRowId(actionId)
+                    coordinator.triggerActionRow(
+                      actionId = actionId,
+                      expectedRegistrationVersion = uiState.registry.registrationVersion,
+                      expectedVisitEpoch = uiState.visitEpoch,
+                    )
+                  },
+                )
               }
             }
-            group.note?.let { note ->
-              Text(
-                text = note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp),
-              )
-            }
+            group.note?.let { FleetGroupNote(it) }
           }
         }
       }
@@ -603,77 +561,33 @@ private fun ConsoleCardRow(
   contentDescription: String,
   onClick: () -> Unit,
 ) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(16.dp))
-      .clickable(
-        enabled = card.canOpenManager,
-        role = Role.Button,
-        onClickLabel = contentDescription,
-        onClick = onClick,
-      ),
-  ) {
+  val tokens = LocalFleetTokens.current
+  FleetGroup {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clickable(enabled = card.canOpenManager, role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
+        .heightIn(min = 64.dp)
+        .padding(horizontal = 16.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Box(
-        modifier = Modifier
-          .size(36.dp)
-          .clip(CircleShape)
-          .background(MaterialTheme.colorScheme.primaryContainer),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = card.summary.monogram,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-      }
-      Spacer(modifier = Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = card.summary.name,
-          style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          card.summary.name, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary,
+          maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        card.summary.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+        val second = card.statusText ?: card.summary.detail
+        if (!second.isNullOrBlank()) {
           Text(
-            text = detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            second, style = MaterialTheme.typography.bodySmall,
+            color = if (card.statusText != null) tokens.coralInk else tokens.textSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
           )
         }
       }
-      Spacer(modifier = Modifier.width(8.dp))
-      Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-      ) {
-        Text(
-          text = card.statusText,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSecondaryContainer,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-          maxLines = 1,
-        )
-      }
       if (card.canOpenManager) {
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(18.dp),
-        )
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = tokens.textSecondary)
       }
     }
   }
@@ -689,278 +603,64 @@ private fun SettingsRowItem(
   onOpenSection: (String) -> Unit,
   onTriggerAction: (String) -> Unit,
 ) {
+  val tokens = LocalFleetTokens.current
+  val icon = settingsIconVector(row.icon)
   when (row) {
-    is ProjectedSettingsRow.ChoiceRow -> {
-      val stackValue = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = row.enabled && !row.busy, role = Role.Button) {
-              onOpenChoice(row.popupKind)
-            }
-            .alpha(if (row.enabled) 1f else 0.55f)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = settingsIconVector(row.icon),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-          Spacer(modifier = Modifier.width(14.dp))
-          if (stackValue) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = row.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              if (!row.busy && row.valueText != null) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                  text = row.valueText,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-            if (row.busy) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-              )
-            }
-          } else {
-            Text(
-              text = row.title,
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.weight(1f),
-            )
-            if (row.busy) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-              )
-            } else if (row.valueText != null) {
-              Text(
-                text = row.valueText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-          Spacer(modifier = Modifier.width(4.dp))
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        if (row.errorText != null) {
-          FieldErrorInlineBar(
-            message = row.errorText,
-            retryLabel = strings.retryAction,
-            canRetry = row.canRetry,
-            onRetry = { onRetryField(DisplaySettingsField.LANGUAGE) },
-          )
-        }
+    is ProjectedSettingsRow.ChoiceRow -> Column {
+      FleetGroupRow(
+        title = row.title,
+        icon = icon,
+        value = row.valueText.takeIf { !row.busy },
+        enabled = row.enabled && !row.busy,
+        onClick = { onOpenChoice(row.popupKind) },
+        trailing = if (row.busy) {
+          { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
+        } else {
+          null
+        },
+      )
+      row.errorText?.let {
+        FieldErrorInlineBar(it, strings.retryAction, row.canRetry) { onRetryField(DisplaySettingsField.LANGUAGE) }
       }
     }
 
-    is ProjectedSettingsRow.ToggleRow -> {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (row.enabled) 1f else 0.55f)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = settingsIconVector(row.icon),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-          Spacer(modifier = Modifier.width(14.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = row.title,
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-              text = row.hint,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Spacer(modifier = Modifier.width(12.dp))
-          val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+    is ProjectedSettingsRow.ToggleRow -> Column {
+      FleetGroupRow(
+        title = row.title,
+        icon = icon,
+        enabled = row.enabled,
+        trailing = {
           Switch(
             checked = row.checked,
             enabled = row.enabled && !row.busy,
             onCheckedChange = onToggleLightMotion,
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = androidx.compose.ui.graphics.Color.White,
-              checkedTrackColor = tokens.settingsAccent,
-              checkedBorderColor = tokens.settingsAccent,
-              uncheckedThumbColor = tokens.switchOffKnob,
-              uncheckedTrackColor = tokens.switchOffTrack,
-              uncheckedBorderColor = tokens.switchOffRim,
-            ),
+            colors = fleetSwitchColors(),
             modifier = Modifier.semantics {
               contentDescription = "${row.title} ${if (row.checked) strings.toggleOn else strings.toggleOff}"
             },
           )
-        }
-        if (row.errorText != null) {
-          FieldErrorInlineBar(
-            message = row.errorText,
-            retryLabel = strings.retryAction,
-            canRetry = row.canRetry,
-            onRetry = { onRetryField(DisplaySettingsField.LIGHT_MOTION) },
-          )
-        }
+        },
+      )
+      row.errorText?.let {
+        FieldErrorInlineBar(it, strings.retryAction, row.canRetry) { onRetryField(DisplaySettingsField.LIGHT_MOTION) }
       }
     }
 
-    is ProjectedSettingsRow.SectionRow -> {
-      val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable(role = Role.Button) { onOpenSection(row.id) }
-          .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box {
-          Icon(
-            imageVector = settingsIconVector(row.icon),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-          if (row.showDot) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .align(Alignment.TopEnd)
-                .clip(CircleShape)
-                .background(tokens.settingsAccent),
-            )
-          }
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = row.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          if (!row.valueInline && !row.summaryText.isNullOrBlank()) {
-            Text(
-              text = row.summaryText,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        val trailing = row.trailingText ?: if (row.valueInline) row.summaryText else null
-        if (!trailing.isNullOrBlank()) {
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(
-            text = trailing,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (row.trailingFailed) {
-              MaterialTheme.colorScheme.error
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-        }
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(18.dp),
-        )
-      }
-    }
+    is ProjectedSettingsRow.SectionRow -> FleetGroupRow(
+      title = row.title,
+      icon = icon,
+      value = row.trailingText ?: row.summaryText,
+      valueColor = if (row.trailingFailed) tokens.coralInk else if (row.showDot) tokens.textPrimary else tokens.textSecondary,
+      onClick = { onOpenSection(row.id) },
+    )
 
-    is ProjectedSettingsRow.ActionRow -> {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable(role = Role.Button) { onTriggerAction(row.id) }
-          .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box {
-          Icon(
-            imageVector = settingsIconVector(row.icon),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-          if (row.showDot) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .align(Alignment.TopEnd)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.error),
-            )
-          }
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = row.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          if (!row.valueInline && !row.valueText.isNullOrBlank()) {
-            Text(
-              text = row.valueText,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        val trailing = row.trailingText ?: if (row.valueInline) row.valueText else null
-        if (!trailing.isNullOrBlank()) {
-          Text(
-            text = trailing,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (row.trailingFailed) {
-              MaterialTheme.colorScheme.error
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-        }
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(18.dp),
-        )
-      }
-    }
+    is ProjectedSettingsRow.ActionRow -> FleetGroupRow(
+      title = row.title,
+      icon = icon,
+      value = row.trailingText ?: row.valueText,
+      valueColor = if (row.trailingFailed) tokens.coralInk else if (row.showDot) tokens.textPrimary else tokens.textSecondary,
+      onClick = { onTriggerAction(row.id) },
+    )
   }
 }
 
@@ -973,70 +673,39 @@ private fun SettingsSearchDock(
   onQueryChange: (String) -> Unit,
   onClear: () -> Unit,
 ) {
+  val tokens = LocalFleetTokens.current
   Surface(
-    color = MaterialTheme.colorScheme.background,
+    shape = CircleShape,
+    color = tokens.surfaceCapsule,
+    border = BorderStroke(1.dp, tokens.surfaceCapsuleRim),
     modifier = Modifier
       .fillMaxWidth()
       .navigationBarsPadding()
-      .padding(horizontal = 16.dp, vertical = 10.dp),
+      .padding(start = FleetSpace.Page, end = FleetSpace.Page, top = 8.dp, bottom = 12.dp),
   ) {
-    Surface(
-      shape = RoundedCornerShape(999.dp),
-      color = MaterialTheme.colorScheme.surfaceVariant,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-      modifier = Modifier.fillMaxWidth(),
+    Row(
+      modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Search,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Box(modifier = Modifier.weight(1f)) {
-          if (query.isEmpty()) {
-            Text(
-              text = placeholder,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-              color = MaterialTheme.colorScheme.onSurface,
-            ),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            modifier = Modifier
-              .fillMaxWidth()
-              .semantics { contentDescription = searchContentDescription },
+      Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = tokens.textSecondary)
+      Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+        if (query.isEmpty()) {
+          Text(
+            placeholder, style = MaterialTheme.typography.bodyLarge, color = tokens.textSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
           )
         }
-        if (query.isNotEmpty()) {
-          Spacer(modifier = Modifier.width(6.dp))
-          IconButton(
-            onClick = onClear,
-            modifier = Modifier.size(28.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Close,
-              contentDescription = clearLabel,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(16.dp),
-            )
-          }
-        }
+        BasicTextField(
+          value = query,
+          onValueChange = onQueryChange,
+          singleLine = true,
+          textStyle = MaterialTheme.typography.bodyLarge.copy(color = tokens.textPrimary),
+          cursorBrush = SolidColor(tokens.textPrimary),
+          modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchContentDescription },
+        )
       }
+      if (query.isNotEmpty()) FleetIconButton(Icons.Rounded.Close, clearLabel, onClear)
     }
   }
 }
@@ -1057,93 +726,74 @@ private fun SettingsChoiceDialog(
     SettingsChoicePopupKind.LANGUAGE -> strings.languageTitle
   }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-      )
-    },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        when (kind) {
-          SettingsChoicePopupKind.COLOR_MODE -> {
-            val options = listOf(
-              Triple(DeviceColorMode.SYSTEM, strings.colorSystem, strings.colorSystemSub),
-              Triple(DeviceColorMode.LIGHT, strings.colorLight, null),
-              Triple(DeviceColorMode.DARK, strings.colorDark, null),
-            )
-            options.forEach { (mode, label, subtitle) ->
-              val isSelected = uiState.deviceAppearance.colorMode == mode
-              ChoiceOptionRow(
-                label = label,
-                subtitle = subtitle,
-                icon = when (mode) {
-                  DeviceColorMode.SYSTEM -> Icons.Rounded.PhoneAndroid
-                  DeviceColorMode.LIGHT -> Icons.Rounded.LightMode
-                  DeviceColorMode.DARK -> Icons.Rounded.DarkMode
-                },
-                previewFontSp = null,
-                isSelected = isSelected,
-                selectedLabel = strings.selectedState,
-                onClick = { onSelectColorMode(mode) },
-              )
-            }
-          }
-
-          SettingsChoicePopupKind.FONT_SCALE -> {
-            DeviceFontScale.entries.forEach { scale ->
-              val isSelected = uiState.deviceAppearance.fontScale == scale
-              ChoiceOptionRow(
-                label = strings.fontScaleLabel(scale),
-                subtitle = null,
-                icon = null,
-                previewFontSp = scale.previewSp,
-                isSelected = isSelected,
-                selectedLabel = strings.selectedState,
-                onClick = { onSelectFontScale(scale) },
-              )
-            }
-          }
-
-          SettingsChoicePopupKind.LANGUAGE -> {
-            val resolvedForAuto = resolveDisplayLanguage(
-              DisplayLanguagePreference.AUTO,
-              uiState.deviceLocaleTag,
-            )
-            val currentPref = uiState.serverDisplaySettings?.language
-            val options = listOf(
-              Triple(
-                DisplayLanguagePreference.AUTO,
-                strings.languageAuto,
-                strings.autoOptionSubtitle(resolvedForAuto),
-              ),
-              Triple(DisplayLanguagePreference.EN, strings.languageEnglish, null),
-              Triple(DisplayLanguagePreference.KO, strings.languageKorean, null),
-            )
-            options.forEach { (pref, label, subtitle) ->
-              val isSelected = currentPref == pref
-              ChoiceOptionRow(
-                label = label,
-                subtitle = subtitle,
-                icon = null,
-                previewFontSp = null,
-                isSelected = isSelected,
-                selectedLabel = strings.selectedState,
-                onClick = { onSelectLanguage(pref) },
-              )
-            }
-          }
+  FleetSheet(title, onDismiss, Modifier.selectableGroup()) {
+    when (kind) {
+      SettingsChoicePopupKind.COLOR_MODE -> {
+        val options = listOf(
+          Triple(DeviceColorMode.SYSTEM, strings.colorSystem, null),
+          Triple(DeviceColorMode.LIGHT, strings.colorLight, null),
+          Triple(DeviceColorMode.DARK, strings.colorDark, null),
+        )
+        options.forEach { (mode, label, subtitle) ->
+          val isSelected = uiState.deviceAppearance.colorMode == mode
+          ChoiceOptionRow(
+            label = label,
+            subtitle = subtitle,
+            icon = when (mode) {
+              DeviceColorMode.SYSTEM -> Icons.Rounded.PhoneAndroid
+              DeviceColorMode.LIGHT -> Icons.Rounded.LightMode
+              DeviceColorMode.DARK -> Icons.Rounded.DarkMode
+            },
+            previewFontSp = null,
+            isSelected = isSelected,
+            onClick = { onSelectColorMode(mode) },
+          )
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) {
-        Text(text = strings.cancelAction)
+
+      SettingsChoicePopupKind.FONT_SCALE -> {
+        DeviceFontScale.entries.forEach { scale ->
+          val isSelected = uiState.deviceAppearance.fontScale == scale
+          ChoiceOptionRow(
+            label = strings.fontScaleLabel(scale),
+            subtitle = null,
+            icon = null,
+            previewFontSp = scale.previewSp,
+            isSelected = isSelected,
+            onClick = { onSelectFontScale(scale) },
+          )
+        }
       }
-    },
-  )
+
+      SettingsChoicePopupKind.LANGUAGE -> {
+        val resolvedForAuto = resolveDisplayLanguage(
+          DisplayLanguagePreference.AUTO,
+          uiState.deviceLocaleTag,
+        )
+        val currentPref = uiState.serverDisplaySettings?.language
+        val options = listOf(
+          Triple(
+            DisplayLanguagePreference.AUTO,
+            strings.languageAuto,
+            strings.autoOptionSubtitle(resolvedForAuto),
+          ),
+          Triple(DisplayLanguagePreference.EN, strings.languageEnglish, null),
+          Triple(DisplayLanguagePreference.KO, strings.languageKorean, null),
+        )
+        options.forEach { (pref, label, subtitle) ->
+          val isSelected = currentPref == pref
+          ChoiceOptionRow(
+            label = label,
+            subtitle = subtitle,
+            icon = null,
+            previewFontSp = null,
+            isSelected = isSelected,
+            onClick = { onSelectLanguage(pref) },
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -1153,59 +803,18 @@ private fun ChoiceOptionRow(
   icon: ImageVector?,
   previewFontSp: Float?,
   isSelected: Boolean,
-  selectedLabel: String,
   onClick: () -> Unit,
 ) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(12.dp))
-      .clickable(role = Role.RadioButton, onClick = onClick)
-      .semantics {
-        selected = isSelected
-        if (isSelected) {
-          contentDescription = "$label, $selectedLabel"
-        }
-      }
-      .padding(horizontal = 10.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    if (icon != null) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(modifier = Modifier.width(10.dp))
-    }
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = label,
-        style = if (previewFontSp != null) {
-          MaterialTheme.typography.bodyLarge.copy(fontSize = previewFontSp.sp)
-        } else {
-          MaterialTheme.typography.bodyLarge
-        },
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      if (subtitle != null) {
-        Text(
-          text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-    }
-    if (isSelected) {
-      Icon(
-        imageVector = Icons.Rounded.Check,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(18.dp),
-      )
-    }
-  }
+  FleetChoiceRow(
+    title = label,
+    subtitle = subtitle,
+    icon = icon,
+    isSelected = isSelected,
+    onClick = onClick,
+    titleContent = previewFontSp?.let { size ->
+      { Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp), color = LocalFleetTokens.current.textPrimary) }
+    },
+  )
 }
 
 @Composable
@@ -1215,7 +824,7 @@ private fun SettingsErrorBanner(
   onRetry: () -> Unit,
 ) {
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = FleetShape.Card,
     color = MaterialTheme.colorScheme.errorContainer,
     modifier = Modifier
       .fillMaxWidth()
@@ -1248,7 +857,7 @@ private fun FieldErrorInlineBar(
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .padding(start = 48.dp, end = 12.dp, bottom = 10.dp)
+      .padding(start = 50.dp, end = 12.dp, bottom = 10.dp)
       .semantics { liveRegion = LiveRegionMode.Polite },
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -1269,7 +878,7 @@ private fun FieldErrorInlineBar(
 @Composable
 private fun SettingsInfoBanner(message: String) {
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = FleetShape.Card,
     color = MaterialTheme.colorScheme.surfaceVariant,
     modifier = Modifier.fillMaxWidth(),
   ) {

@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -67,13 +68,8 @@ internal fun SettingsProvidersContent(controller: SettingsConsoleExtrasControlle
     controller.loadAgentSettings()
   }
 
-  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text(
-      text = detail.providersNote,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    FleetGroupNote(detail.providersNote)
     if (state.isReadOnlySession) ExtrasNotice(detail.readOnlyBanner)
 
     AccountProviderCard(SettingsAccountProvider.CLAUDE, "Claude Code", state, connections, strings, controller)
@@ -85,17 +81,17 @@ internal fun SettingsProvidersContent(controller: SettingsConsoleExtrasControlle
   }
 }
 
-private enum class ConnectionTone { GOOD, NEEDED, UNKNOWN }
+private enum class ConnectionTone { QUIET, NEEDED }
 
 private fun antigravityStatus(state: SettingsConsoleExtrasState, detail: SettingsDetailStrings): Pair<String, ConnectionTone> {
   val status = state.quotaSummary?.provider("antigravity")?.status
     ?: state.agentSettings?.modelLogin?.get("antigravity")
   return when (status) {
-    "ok", "stale", "no_subscription" -> detail.connected to ConnectionTone.GOOD
+    "ok", "stale", "no_subscription" -> detail.connected to ConnectionTone.QUIET
     "expired" -> detail.expired to ConnectionTone.NEEDED
-    "signed_out" -> detail.disconnected to ConnectionTone.NEEDED
-    null -> detail.checking to ConnectionTone.UNKNOWN
-    else -> detail.statusUnknown to ConnectionTone.UNKNOWN
+    "signed_out" -> detail.disconnected to ConnectionTone.QUIET
+    null -> detail.checking to ConnectionTone.QUIET
+    else -> detail.statusUnknown to ConnectionTone.QUIET
   }
 }
 
@@ -110,15 +106,11 @@ private fun ProviderCard(name: String, status: Pair<String, ConnectionTone>, con
     ) {
       Text(
         text = name,
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.weight(1f),
       )
-      when (status.second) {
-        ConnectionTone.GOOD -> InfoPill(status.first, tokens.positiveGlow, tokens.positiveInk)
-        ConnectionTone.NEEDED -> InfoPill(status.first, tokens.warnGlow, tokens.warnInk)
-        ConnectionTone.UNKNOWN -> InfoPill(status.first)
-      }
+      StateText(status.first, if (status.second == ConnectionTone.NEEDED) tokens.warnInk else tokens.textSecondary)
     }
     content()
   }
@@ -181,9 +173,9 @@ private fun AnthropicKeyCard(
   val detail = strings.detail
   var confirmDelete by remember { mutableStateOf(false) }
   val status = when (connections.anthropicSignedIn) {
-    true -> detail.connected to ConnectionTone.GOOD
-    false -> detail.disconnected to ConnectionTone.NEEDED
-    null -> (if (connections.apiKeyLoadFailed) detail.statusUnknown else detail.checking) to ConnectionTone.UNKNOWN
+    true -> detail.connected to ConnectionTone.QUIET
+    false -> detail.disconnected to ConnectionTone.QUIET
+    null -> (if (connections.apiKeyLoadFailed) detail.statusUnknown else detail.checking) to ConnectionTone.QUIET
   }
   ProviderCard("Anthropic", status) {
     when {
@@ -245,13 +237,13 @@ private fun AccountProviderCard(
   var logoutTarget by remember { mutableStateOf<SettingsAccountRow?>(null) }
   val status = when {
     state.quotaSummary == null ->
-      (if (state.quotaError == null) detail.checking else detail.statusUnknown) to ConnectionTone.UNKNOWN
+      (if (state.quotaError == null) detail.checking else detail.statusUnknown) to ConnectionTone.QUIET
     // Older Consoles report one account without a list.
     accounts == null && state.quotaSummary?.provider(provider.wireId)?.status in setOf("ok", "stale") ->
-      detail.connected to ConnectionTone.GOOD
-    rows.any { !it.needsLogin } -> detail.connected to ConnectionTone.GOOD
+      detail.connected to ConnectionTone.QUIET
+    rows.any { !it.needsLogin } -> detail.connected to ConnectionTone.QUIET
     rows.any { it.quota.status == "expired" } -> detail.expired to ConnectionTone.NEEDED
-    else -> detail.disconnected to ConnectionTone.NEEDED
+    else -> detail.disconnected to ConnectionTone.QUIET
   }
 
   ProviderCard(name, status) {
@@ -307,7 +299,7 @@ private fun AccountProviderCard(
 
     val allowed = state.claudeUsageAllowed
     if (provider == SettingsAccountProvider.CLAUDE && allowed != null) {
-      HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+      FleetGroupDivider()
       ClaudeUsageSwitch(
         allowed = allowed,
         enabled = state.canWriteSession && !busy,
@@ -408,7 +400,7 @@ private fun PendingLogin(
   val now = rememberClock(1_000L)
   var browserFailed by remember(login.loginId) { mutableStateOf(false) }
 
-  HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+  FleetGroupDivider()
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -478,13 +470,8 @@ internal fun SettingsRuntimesContent(controller: SettingsConsoleExtrasController
 
   LaunchedEffect(state.sessionEpoch) { controller.connections.loadRuntimes() }
 
-  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text(
-      text = detail.runtimesNote,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    FleetGroupNote(detail.runtimesNote)
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
       Text(
         text = snapshot?.checkedAt?.takeIf { it > 0L }?.let { at ->
@@ -529,7 +516,7 @@ private fun RuntimeCard(runtime: SettingsCliRuntime, strings: SettingsStrings) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
           text = detail.runtimeName(runtime.id),
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
@@ -541,12 +528,8 @@ private fun RuntimeCard(runtime: SettingsCliRuntime, strings: SettingsStrings) {
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      val status = detail.runtimeStatus(runtime)
-      when {
-        runtime.activePhase != null -> InfoPill(status)
-        runtime.status == "installed" -> InfoPill(status, tokens.positiveGlow, tokens.positiveInk)
-        else -> InfoPill(status, tokens.warnGlow, tokens.warnInk)
-      }
+      val needsUpdate = runtime.activePhase == null && runtime.status == "unsupported"
+      StateText(detail.runtimeStatus(runtime), if (needsUpdate) tokens.warnInk else tokens.textSecondary)
     }
     if (keys.isEmpty()) return@ExtrasCard
     Row(

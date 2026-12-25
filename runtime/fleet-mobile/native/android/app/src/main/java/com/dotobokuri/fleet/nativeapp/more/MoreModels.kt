@@ -74,16 +74,6 @@ enum class MoreToolScope {
   FLEET,
 }
 
-enum class MoreTone {
-  AMBER,
-  AWAITING,
-  CERULEAN,
-  TEAL,
-  PLUM,
-  INDIGO,
-  NEUTRAL,
-}
-
 enum class MoreBadgeTone {
   NEUTRAL,
   AWAITING,
@@ -292,7 +282,6 @@ data class MoreCardItem(
   val kind: MoreItemKind,
   val targetId: String,
   val icon: MoreIconKey,
-  val tone: MoreTone,
   val title: String,
   val subtitle: String? = null,
   val badge: MoreBadge? = null,

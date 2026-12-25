@@ -8,6 +8,15 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
   private val isKo = language == ResolvedLanguage.KO
   private fun pick(ko: String, en: String) = if (isKo) ko else en
 
+  // ── Screen menus ──
+  val menuLabel = pick("화면 메뉴", "Screen actions")
+  val preferTitle = pick("먼저 쓸 공급자", "Preferred providers")
+  val preferNone = pick("없음", "None")
+  val preferNote = pick("고른 차례대로 먼저 써요.", "Used first, in the order you pick them.")
+  val addState = pick("담지 않음", "Not in the pool")
+  val addedState = pick("담김", "In the pool")
+  val orderLabel = pick("순서", "Order")
+
   // ── Usage ──
   val legendAction = pick("막대 읽는 법", "How to read these bars")
   val legendFill = pick("채움은 지금까지 쓴 양이에요.", "Filled — spent so far.")

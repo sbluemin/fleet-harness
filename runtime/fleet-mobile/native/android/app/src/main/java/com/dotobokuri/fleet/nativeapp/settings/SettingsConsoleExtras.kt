@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -205,6 +206,9 @@ interface SettingsConsoleExtrasPort {
     session: SettingsSessionBinding,
     request: SettingsProviderRequest,
   ): DisplaySettingsHttpResponse = throw UnsupportedOperationException("Provider requests are unavailable")
+
+  /** Devices on this Console, from the event stream that is already open. Null when the session has none. */
+  fun connectedDevices(session: SettingsSessionBinding): StateFlow<PresenceDevicesPayload?>? = null
 }
 
 internal object SettingsConsoleExtrasCodec {
@@ -658,6 +662,9 @@ class SettingsConsoleExtrasController(
       loadQuotaSummary(force = false)
     }
   }
+
+  internal fun connectedDevices(): StateFlow<PresenceDevicesPayload?>? =
+    boundSession?.takeIf { it.isReadableNow() }?.let(port::connectedDevices)
 
   fun quotaSummaryLine(strings: SettingsStrings): String? {
     val summary = _state.value.quotaSummary ?: return null

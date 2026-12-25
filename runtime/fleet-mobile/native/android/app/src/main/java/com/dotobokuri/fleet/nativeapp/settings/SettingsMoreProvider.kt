@@ -76,14 +76,14 @@ class SettingsMoreProvider(
         MoreSettingsSectionEntry(
           sectionId = section.id,
           title = section.title(lang),
-          subtitle = section.summary?.invoke(lang) ?: strings.usageSubtitle.takeIf { isUsage },
+          subtitle = section.summary?.invoke(lang),
           liveSubtitle = if (isUsage && extras != null) {
             {
               val live by extras.state.collectAsState()
               if (live.quotaSummary != null && activeSession?.isReadableNow() == true &&
                 coordinator.state.value.visitEpoch == visitEpoch) {
-                extras.quotaSummaryLine(strings) ?: strings.usageSubtitle
-              } else strings.usageSubtitle
+                extras.quotaSummaryLine(strings)
+              } else null
             }
           } else null,
           icon = when {
