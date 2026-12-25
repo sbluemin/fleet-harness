@@ -48,6 +48,13 @@ export function buildFrameLanePath(frameId: string): string | null {
   return `/__frame/${encodeURIComponent(frameId)}`;
 }
 
+const SRGB_VIDEO_FRAME_COLOR_SPACE = {
+  primaries: "bt709",
+  transfer: "iec61966-2-1",
+  matrix: "rgb",
+  fullRange: true,
+} as const;
+
 function drawBgraToCanvas(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
@@ -65,7 +72,13 @@ function drawBgraToCanvas(
   const VideoFrameCtor = (globalThis as {
     VideoFrame?: new (
       data: AllowSharedBufferSource,
-      init: { format: "BGRA"; codedWidth: number; codedHeight: number; timestamp: number },
+      init: {
+        format: "BGRA";
+        codedWidth: number;
+        codedHeight: number;
+        timestamp: number;
+        colorSpace?: VideoColorSpaceInit;
+      },
     ) => CanvasImageSource & { close(): void };
   }).VideoFrame;
   if (typeof VideoFrameCtor === "function") {
@@ -76,6 +89,7 @@ function drawBgraToCanvas(
         codedWidth: width,
         codedHeight: height,
         timestamp: timestampUs,
+        colorSpace: SRGB_VIDEO_FRAME_COLOR_SPACE,
       });
       ctx.drawImage(vf, 0, 0, width, height);
       vf.close();

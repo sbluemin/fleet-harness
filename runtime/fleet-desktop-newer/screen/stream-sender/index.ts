@@ -83,7 +83,15 @@ export interface RawVideoFrameInitLike {
   readonly codedWidth: number;
   readonly codedHeight: number;
   readonly timestamp: number;
+  readonly colorSpace?: VideoColorSpaceInit;
 }
+
+const SRGB_VIDEO_FRAME_COLOR_SPACE: VideoColorSpaceInit = {
+  primaries: "bt709",
+  transfer: "iec61966-2-1",
+  matrix: "rgb",
+  fullRange: true,
+};
 
 export interface RawVideoFrameConstructorLike {
   new (data: AllowSharedBufferSource, init: RawVideoFrameInitLike): VideoFrameLike;
@@ -513,6 +521,7 @@ export function createDesktopStreamSender(
                 codedWidth: nativeFrame.width,
                 codedHeight: nativeFrame.height,
                 timestamp: nativeFrame.timestampUs,
+                colorSpace: SRGB_VIDEO_FRAME_COLOR_SPACE,
               });
               enqueueFrame(vf);
             } catch {
@@ -638,6 +647,7 @@ export function createDesktopStreamSender(
         codedWidth: payload.width,
         codedHeight: payload.height,
         timestamp: payload.timestampUs,
+        colorSpace: SRGB_VIDEO_FRAME_COLOR_SPACE,
       });
     } catch {
       stopSlot(payload.streamKey);

@@ -191,7 +191,8 @@ mod macos {
     use objc2_app_kit::NSRunningApplication;
     use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFNumberType, CFType};
     use objc2_core_graphics::{
-        kCGWindowNumber, kCGWindowOwnerPID, CGWindowListCopyWindowInfo, CGWindowListOption,
+        kCGColorSpaceSRGB, kCGWindowNumber, kCGWindowOwnerPID, CGWindowListCopyWindowInfo,
+        CGWindowListOption,
     };
     use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
     use objc2_core_video::{
@@ -583,6 +584,7 @@ mod macos {
             config.setWidth(out_w as usize);
             config.setHeight(out_h as usize);
             config.setPixelFormat(kCVPixelFormatType_32BGRA);
+            config.setColorSpaceName(kCGColorSpaceSRGB);
             config.setScalesToFit(false);
             config.setPreservesAspectRatio(true);
             config.setShowsCursor(true);
