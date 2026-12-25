@@ -327,7 +327,7 @@ impl WindowController {
             .host
             .window_blank("main", Role::Main, self.ctx.hub.clone(), shim)
             .title("Fleet Console")
-            .position(initial.bounds.x, initial.bounds.y)
+            .position(initial.bounds.x - HIDDEN_FRAME_DIP, initial.bounds.y)
             .inner_size(initial.bounds.width, initial.bounds.height)
             .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
             .visible(false)
@@ -855,12 +855,16 @@ fn show_window_inactive(window: &WebviewWindow) {
     }
 }
 
+/// Windows positions a window by its invisible resize border, 8 DIP outside the edge a person sees. Bounds are kept by the
+/// visible edge, as in Electron: otherwise a window at the left edge counts as off screen and moves when it reopens.
+const HIDDEN_FRAME_DIP: f64 = if cfg!(target_os = "windows") { 8.0 } else { 0.0 };
+
 fn read_window_bounds_dip(window: &WebviewWindow) -> Option<Rect> {
     let scale = window.scale_factor().ok().filter(|&s| s > 0.0).unwrap_or(1.0);
     let pos = window.outer_position().ok()?;
     let size = window.inner_size().ok()?;
     Some(Rect {
-        x: pos.x as f64 / scale,
+        x: pos.x as f64 / scale + HIDDEN_FRAME_DIP,
         y: pos.y as f64 / scale,
         width: size.width as f64 / scale,
         height: size.height as f64 / scale,

@@ -476,9 +476,9 @@ impl VeilController {
         }
 
         let started = Instant::now();
-        // macOS keeps Electron's 600ms budget unchanged. Windows creates a new child WebView2
-        // controller on demand, so allow 2000ms for loaded VMs before falling back without a veil.
-        let show_timeout_ms: u64 = if cfg!(target_os = "windows") { 2_000 } else { 600 };
+        // Electron allows 600ms. A system webview starts slower: on a busy machine it just missed that (601 and 610ms on
+        // macOS, 858ms on Windows), and the Console then stopped behind a red "disconnected" band.
+        let show_timeout_ms: u64 = 2_000;
         let mounted = match tokio::time::timeout(
             Duration::from_millis(show_timeout_ms),
             self.mount_farewell_veil(&window),
