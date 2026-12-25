@@ -405,7 +405,9 @@ function createSeaGrid(
         const x = xs[i]!;
         const z = zs[j]!;
         const nearRiver = 1 - smooth(14, 40, Math.abs(z - 13));
-        ids[i]![j] = push(x, z, distances[i]![j]!, (1 - smooth(-26, 10, x)) * nearRiver);
+        // 격자 첫 줄의 물가 거리를 강 띠의 마지막 줄과 맞춰 이음매가 비치지 않게 한다.
+        const join = (RIVER_SHORE - 1) * brookProfile(PLACE.x + x).halfWidth * (1 - smooth(RIVER_GRID_START, -14, x)) * nearRiver;
+        ids[i]![j] = push(x, z, distances[i]![j]! + join, (1 - smooth(-26, 10, x)) * nearRiver);
       }
       return ids[i]![j]!;
     };
@@ -451,7 +453,7 @@ function createSeaGrid(
 export function createNearSeaGeometry(): BufferGeometry {
   return createSeaGrid([{
     xs: axis(INNER.x0, [[34, 1.8], [80, 2.6], [INNER.x1, 4.5]]),
-    zs: axis(-INNER.z, [[-130, 5], [-108, 3], [-60, 2.4], [-8, 3], [32, 1.6], [120, 2.4], [INNER.z, 5]]),
+    zs: axis(-INNER.z, [[-130, 5], [-108, 3], [-60, 2.4], [-8, 3], [4, 2.4], [24, 0.8], [32, 1.6], [120, 2.4], [INNER.z, 5]]),
   }], 1.6);
 }
 
