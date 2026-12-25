@@ -1,5 +1,5 @@
-import { Group } from "three";
-import type { Vector3 } from "three";
+import { Vector3 } from "three";
+import type { Group } from "three";
 import type { WorldGraphicsQuality } from "../../../shared/world-types.js";
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type {
@@ -38,6 +38,8 @@ interface RegionSlot {
   far: RegionStage | null;
   near: RegionStage | null;
   nearReady: boolean;
+  /** 매 프레임 다시 쓰는 버퍼. */
+  readonly frame: { -readonly [K in keyof RegionFrame]: RegionFrame[K] };
 }
 
 /** 켜진 지역의 원경은 늘 두고, 근경은 카메라가 처음 다가올 때 만든 뒤 거리로 켜고 끈다. */
@@ -59,7 +61,25 @@ export function createRegionStages(
   const slots: RegionSlot[] = regions.map((region) => {
     const ctx = contextFor(region);
     const far = region.definition.createFar?.(ctx);
-    return { region, ctx, far: far ? mount(region, far, "far") : null, near: null, nearReady: false };
+    return {
+      region,
+      ctx,
+      far: far ? mount(region, far, "far") : null,
+      near: null,
+      nearReady: false,
+      frame: {
+        dt: 0,
+        elapsed: 0,
+        night: 0,
+        snow: 0,
+        rain: 0,
+        sunDir: new Vector3(),
+        quality: "auto",
+        cameraX: 0,
+        cameraZ: 0,
+        edgeDistance: Infinity,
+      },
+    };
   });
 
   function buildNear(slot: RegionSlot): void {
@@ -80,12 +100,15 @@ export function createRegionStages(
 
   return {
     update(frame) {
-      for (const slot of slots) {
+      for (let i = 0; i < slots.length; i += 1) {
+        const slot = slots[i]!;
         const p = slot.region.placement;
-        const cameraX = frame.cameraX - p.x;
-        const cameraZ = frame.cameraZ - p.z;
-        const edgeDistance = Math.max(0, Math.hypot(cameraX, cameraZ) - p.radius);
-        const regionFrame: RegionFrame = { ...frame, cameraX, cameraZ, edgeDistance };
+        const regionFrame = slot.frame;
+        Object.assign(regionFrame, frame);
+        regionFrame.cameraX = frame.cameraX - p.x;
+        regionFrame.cameraZ = frame.cameraZ - p.z;
+        const edgeDistance = Math.max(0, Math.hypot(regionFrame.cameraX, regionFrame.cameraZ) - p.radius);
+        regionFrame.edgeDistance = edgeDistance;
         if (!slot.near && edgeDistance <= NEAR_SHOW_DISTANCE) buildNear(slot);
         if (slot.near && slot.nearReady) {
           const { root } = slot.near;
