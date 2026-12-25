@@ -1473,7 +1473,7 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
     const params = resolveDrawParams(entry, frozen, frozen ? 0 : elapsedSec, lightBg, fuzz);
     if (!frozen && !immediate && entry.transProgress >= 1 && params.loop > 0 && entry.observed && canPlaySheet(canvas)) {
       const due = considerSheet(entry, params, res, variant, now);
-      if (entry.placement) continue;
+      if (entry.placement && !entry.sheetRetired) continue;
       plain.target = Math.min(plain.target, Math.max(0, due));
     }
     const key = drawKey(res, params);
