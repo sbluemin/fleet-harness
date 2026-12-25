@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
+import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
@@ -26,6 +27,7 @@ import {
   type FlowRecoveredIncident,
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
+import { FlowWireDashes } from "./commander-flow-wire.js";
 import {
   buildRibbonAccessibleName,
   buildRibbonPlateText,
@@ -1365,13 +1367,11 @@ function N8nFlowBoard({
     >
       <div ref={boardRef} className="commander-flow-board" style={{ width: `${loop.width}px`, height: `${loop.height}px` }}>
         <svg className="commander-flow-svg" viewBox={`0 0 ${loop.width} ${loop.height}`} aria-hidden="true">
-          {loop.edges.map((edge) => (
-            <React.Fragment key={edge.id}>
-              <path d={edge.path} className={`commander-flow-wire is-${edge.status}`} />
-              {edge.status === "live" ? <path d={edge.path} className="commander-flow-wire-flow" /> : null}
-            </React.Fragment>
-          ))}
+          {loop.edges.map((edge) => <path key={edge.id} d={edge.path} className={`commander-flow-wire is-${edge.status}`} />)}
         </svg>
+        {loop.edges.map((edge) => (
+          edge.status === "live" ? <FlowWireDashes key={`${edge.id}:flow`} path={edge.path} width={loop.width} height={loop.height} /> : null
+        ))}
 
         {loop.edges.map((edge) => (
           edge.status === "live" || edge.status === "await"
@@ -1416,7 +1416,7 @@ function N8nFlowBoard({
                 </span>
                 {node.meta ? <span className="commander-flow-node-meta">{node.meta}</span> : null}
               </div>
-              <div className={`commander-flow-node-sub${isLive ? " agent-chat-live-text" : ""}`}>{node.subtitle}</div>
+              <div className="commander-flow-node-sub">{node.subtitle}</div>
             </button>
           );
         })}
@@ -1472,6 +1472,7 @@ function QuietThreadLoop({
               <span className={loop.status === "live" ? "agent-chat-live-text" : undefined}>
                 {t("group.flow.stepCount", { count: loop.steps.length })}
                 {actorNames ? ` · ${actorNames}` : ""}
+                {loop.status === "live" ? <LiveSweep /> : null}
               </span>
               <ChevronGlyph direction={isOpen ? "up" : "down"} />
             </button>
@@ -1861,7 +1862,7 @@ function FlowStageMessage({
             ) : null}
             {nameEl}
           </span>
-          <span className={`commander-flow-stage-kind${entry.streaming ? " is-live agent-chat-live-text" : ""}`}>
+          <span className={`commander-flow-stage-kind${entry.streaming ? " is-live" : ""}`}>
             {entry.streaming ? t("group.streaming") : stageLabel}
           </span>
           {clock ? <span className="commander-flow-stage-meta">{clock}</span> : null}
@@ -1886,7 +1887,7 @@ function FlowStageMessage({
         >
           {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
           {entry.text.trim().length === 0
-            ? (entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null)
+            ? (entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}<LiveSweep /></span> : null)
             : (
               <StreamedMarkdown
                 text={entry.text}

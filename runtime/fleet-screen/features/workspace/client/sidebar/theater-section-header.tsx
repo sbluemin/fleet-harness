@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
@@ -275,7 +276,7 @@ export function TheaterSectionHeader({
           <span className="side-bar-theater-text">
             <span className="unified-row-line">
               <SidebarToolUseTitle
-                text={displayName}
+                text={live && !rowTool ? <>{displayName}<LiveSweep /></> : displayName}
                 toolUsing={rowTool !== null}
                 titleClassName={`side-bar-theater-name${live && !rowTool ? " is-live" : ""}`}
                 waveKey={`theater:${theater.id}`}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 import { ConsoleManagementSurface } from "../../../../core/client/src/chrome/components/console-management-surface.js";
 import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
@@ -559,7 +560,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
       </span>
       <span className="side-bar-theater-text">
         <span className="unified-row-line">
-          <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={() => open(null)}>{row.name}</span>
+          <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={() => open(null)}>{row.name}{row.run === "working" ? <LiveSweep /> : null}</span>
           {machineChip}
         </span>
         {previewText !== null ? <span className="side-bar-theater-sub">{previewText}</span> : null}

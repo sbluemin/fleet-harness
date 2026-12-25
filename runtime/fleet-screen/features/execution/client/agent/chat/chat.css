@@ -647,7 +647,14 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  position: relative;
   animation: agent-chat-live-sweep 2.4s linear infinite; animation-name: var(--state-motion, agent-chat-live-sweep);
+}
+
+/* 미리 그린 물결(LiveSweep)이 얹혀 있는 동안 — 같은 그림이 위에서 돌므로 다시 칠하는 원래 물결은 쉰다. */
+.agent-chat-live-text[data-live-strip] {
+  background-image: none;
+  animation: none;
 }
 
 /* 되풀이는 이음매가 없어야 한다. 배경 위치 퍼센트는 상자 폭이 아니라 (상자 폭 - 이미지 폭)을
