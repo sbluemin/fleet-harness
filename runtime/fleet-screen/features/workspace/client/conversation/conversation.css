@@ -493,7 +493,6 @@
   border-radius: 0;
   background: transparent;
   flex-shrink: 0;
-  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 22%));
 }
 
 .side-bar-cluster-avatars.is-header .side-bar-cluster-avatars-mini + .side-bar-cluster-avatars-mini {
@@ -847,6 +846,8 @@ html[data-window-drag="true"] .conversation-roster-popover {
 :root:not([data-theme="light"]) .conversation-pill {
   --surface-glass-strong: var(--surface-capsule);
   --surface-rim-strong: var(--surface-capsule-rim);
+  /* 불투명한 면 뒤의 흐림은 보이지 않는데, 겹친 아바타가 움직이는 동안 화면을 계속 새로 그리게 한다. */
+  backdrop-filter: none;
 }
 
 /* 라이트 제목 pill — 흰 면, #ededed 링(#1c1c1c 8%), 높이 40. 다크 캡슐 재결박은 위 규칙 그대로다. */

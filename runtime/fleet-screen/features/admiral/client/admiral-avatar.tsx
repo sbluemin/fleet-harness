@@ -106,8 +106,7 @@ export function AdmiralAvatar({
   const style: CSSProperties = { width: `${size}px`, height: `${size}px` };
 
   return (
-    <canvas
-      ref={canvasRef}
+    <span
       className={classes}
       style={style}
       data-testid={testId}
@@ -118,6 +117,8 @@ export function AdmiralAvatar({
       data-star-cape={resolvedCape}
       data-star-attention-tone={state === "attention" ? attentionTone : undefined}
       {...a11y}
-    />
+    >
+      <canvas ref={canvasRef} />
+    </span>
   );
 }

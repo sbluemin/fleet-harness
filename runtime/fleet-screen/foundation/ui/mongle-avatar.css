@@ -6,3 +6,12 @@
   width: var(--mongle-size);
   height: var(--mongle-size);
 }
+/* 미리 그린 시트가 캔버스 위에 같은 자리로 올라온다. 자리마다 정한 position이 이긴다. */
+:where(.mongle-avatar) {
+  position: relative;
+}
+.mongle-avatar > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

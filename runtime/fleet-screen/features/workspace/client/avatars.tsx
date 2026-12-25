@@ -173,7 +173,7 @@ export function ObjectiveAvatar({ objectiveRecord, state, size, label, role, dec
   return <MongleAvatar base={look.base} tone={look.tone} role={role ?? objectiveRecordAvatarRole(objectiveRecord)} state={state} activity={activity} size={size} label={label} decorative={decorative} className={className} />;
 }
 
-export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size, label, decorative, className, figure, placement }: {
+export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size, label, decorative, className, figure, placement, shadow }: {
   readonly avatarKey: string;
   readonly role: MongleRole;
   readonly state: MongleState;
@@ -187,6 +187,7 @@ export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size,
   readonly figure?: boolean;
   /** 대화 기록 표식이면 `transcript` — `MongleAvatar` 의 같은 속성으로 넘긴다. */
   readonly placement?: MonglePlacement;
+  readonly shadow?: boolean;
 }) {
   const look = useMongleLook(avatarKey);
   const objectiveActivity = useObjectiveMongleActivity(state === "running" ? activityObjectiveId : null);
@@ -194,7 +195,7 @@ export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size,
   const commodoreId = role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null;
   const commodoreActivity = useCommodoreMongleActivity(state === "running" ? commodoreId : null);
   const hat = useCommodoreEffectiveHat(commodoreId);
-  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} hat={hat} size={size} label={label} decorative={decorative} className={className} figure={figure} placement={placement} />;
+  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} hat={hat} size={size} label={label} decorative={decorative} className={className} figure={figure} placement={placement} shadow={shadow} />;
 }
 
 function usePickerLabels(): MongleAvatarPickerLabels {

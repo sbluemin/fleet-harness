@@ -1022,7 +1022,7 @@ describe("openui hydrator containment", () => {
     expect(renderedButtons).toHaveLength(2);
     for (const button of renderedButtons) {
       expect(button.querySelector(".openui-entity-avatar.is-mongle")).toBeNull();
-      const canvas = button.querySelector<HTMLCanvasElement>(".openui-entity-avatar.is-commodore.is-custom canvas.mongle-avatar");
+      const canvas = button.querySelector<HTMLElement>(".openui-entity-avatar.is-commodore.is-custom .mongle-avatar");
       expect(canvas).not.toBeNull();
       expect(canvas!.classList.contains("is-commodore")).toBe(true);
       expect(canvas!.classList.contains("is-running")).toBe(true);
