@@ -17,6 +17,7 @@ import { createSceneContext, initCoreState, mountSceneRoot, setupSceneRoot } fro
 import { initCustomizerState, setCustomizerFoliageClearance } from "./scene/scene-customizer-clearance.js";
 import { disposeScene } from "./scene/scene-dispose.js";
 import { initDynamicLayersState } from "./scene/scene-dynamic-layers.js";
+import { createFarTreeModels } from "./scene/scene-far-trees.js";
 import { initFlowerbedsState, setupFlowerbeds } from "./scene/scene-flowerbeds.js";
 import {
   initHighlightState,
@@ -32,6 +33,7 @@ import {
   setupBanners,
   setupLiveStatusFx,
 } from "./scene/scene-live-status.js";
+import { initRangeState, rangeSpanFor } from "./scene/scene-instance-range.js";
 import { initLodState } from "./scene/scene-lod.js";
 import { initMaterialsState, setupMaterials } from "./scene/scene-materials.js";
 import {
@@ -130,6 +132,7 @@ export function createMeadowScene(
   initCustomizerState(ctx);
   initRegionsState(ctx);
   initLodState(ctx);
+  initRangeState(ctx);
 
   // 호출 순서가 곧 three 객체 생성 순서다(같은 깊이 정렬에 material.id·object.id가 쓰인다).
   setupSceneRoot(ctx);
@@ -163,6 +166,7 @@ export function createMeadowScene(
   setupGladeRock(ctx);
   setupRegionStages(ctx);
   mountSceneRoot(ctx);
+  if (rangeSpanFor() !== undefined) ctx.range.farTreeModels = createFarTreeModels(ctx);
 
   return {
     group: ctx.core.root,

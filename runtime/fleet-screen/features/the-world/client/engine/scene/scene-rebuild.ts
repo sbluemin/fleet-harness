@@ -8,6 +8,7 @@ import { WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { syncVillageBiomeParticlesInternal, triggerDistrictCelebration } from "./scene-ambient.js";
 import { buildVillage, buildZoneStructures, placeGateWelcomeStones } from "./scene-architecture.js";
 import type { SceneContext } from "./scene-context.js";
+import { mountInstanceRanges, rangeSpanFor, resetInstanceRanges } from "./scene-instance-range.js";
 import { rebuildMergedDynamicState, syncOutposts, syncVillageTrophies } from "./scene-dynamic-layers.js";
 import { mountFlowerbeds, placePlazaFlowerbeds } from "./scene-flowerbeds.js";
 import { applyHighlightMesh, syncHoverVisualTarget } from "./scene-highlight.js";
@@ -155,6 +156,7 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
 
   // 1. 광장 ↔ 사령관 마을 정문 자연 S자 시골 오솔길 + 외곽 순환 산책로(전 목교 연동) 생성
   ctx.roads.roadSegments = [];
+  resetInstanceRanges(ctx);
 }
 
 /** 광장·랜드마크·다리·마을·구역 구조물을 배칭 빌더에 쌓는다. */
@@ -162,7 +164,7 @@ function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { villages, worldEpochGroup, zones } = pass;
 
   // 3. InstancedBucketBuilder로 모든 정적 건물·마을·구역·자연물 배칭 (오솔길 리본은 가로등 앵커 수집 직후 생성)
-  const bucketBuilder = (pass.bucketBuilder = createInstancedBucketBuilder());
+  const bucketBuilder = (pass.bucketBuilder = createInstancedBucketBuilder({ rangeSpan: rangeSpanFor() }));
 
   buildGrandGuildHall(ctx, bucketBuilder, worldEpochGroup);
   buildPlazaCommons(ctx, bucketBuilder, worldEpochGroup);
@@ -180,10 +182,11 @@ function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
 }
 
 /** 배칭 빌더에 쌓인 정적 구조물을 InstancedMesh 묶음으로 올린다. */
-function mountInstancedWorld(pass: WorldRebuildPass): void {
+function mountInstancedWorld(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { bucketBuilder, worldEpochGroup } = pass;
 
   const instancedWorldGroup = bucketBuilder.build("meadow-instanced-world");
+  mountInstanceRanges(ctx, bucketBuilder.getRanged(), instancedWorldGroup);
   worldEpochGroup.add(instancedWorldGroup);
   freezeStaticObjectTree(instancedWorldGroup);
 }
@@ -219,13 +222,14 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   placePlazaFlowerbeds(ctx, pass);
   placeInnerParkFlora(ctx, pass);
   placeInnerHayBales(ctx, pass);
-  mountInstancedWorld(pass);
+  mountInstancedWorld(ctx, pass);
   mountFlowerbeds(ctx, pass);
   mountRoadRibbon(ctx, pass);
   collectBrookWarmLights(ctx);
   mountInstancedGlbSlots(ctx, pass);
   // 정적 실린더 카메라 차폐체는 player-controller가 2D 공간 격자(queryCameraOccludersInBox) +
   // 4-위스커 해석적 실린더 교차로 직접 검사하므로, 중복 4-사분면 InstancedMesh 삼각형 레이캐스트 프록시를 생략한다.
+  ctx.spatial.staticColliders = [...ctx.spatial.colliders];
   rebuildColliderSpatialIndex(ctx);
   rebuildGrassClearSpatialIndices(ctx);
   rebuildOccluderSpatialIndex(ctx);
@@ -240,7 +244,6 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   plantGrass(ctx, pass);
   plantWildflowers(ctx, pass);
   freezeStaticObjectTree(districtHitGroup);
-  ctx.spatial.staticColliders = [...ctx.spatial.colliders];
   ctx.spatial.staticCameraOccluders = [...ctx.spatial.cameraOccluders];
   ctx.spatial.staticCameraOccluderObjects = [...ctx.spatial.cameraOccluderObjects];
   ctx.live.staticAnimatedBanners = [...ctx.live.animatedBanners];

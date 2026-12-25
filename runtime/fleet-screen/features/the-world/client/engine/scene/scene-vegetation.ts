@@ -16,10 +16,10 @@ import {
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import {
-  WORLD_FLOWER_CHUNK_GRID,
+  WORLD_FLOWER_TILE_SPAN,
   WORLD_FOOTHILL_GROVE_COUNT,
   WORLD_FOOTHILL_GROVE_MIN_RADIUS,
-  WORLD_GRASS_CHUNK_GRID,
+  WORLD_GRASS_TILE_SPAN,
   WORLD_HORIZON_ATMO_END_RADIUS,
   WORLD_HORIZON_ATMO_START_RADIUS,
   WORLD_HORIZON_BACK_COUNT,
@@ -34,6 +34,9 @@ import {
   WORLD_MAX_GRASS_PER_CHUNK,
   WORLD_MID_GROVE_MIN_RADIUS,
   WORLD_MID_GROVE_SPAN,
+  WORLD_MEADOW_CORE_RADIUS,
+  WORLD_OUTER_FLOWER_DENSITY,
+  WORLD_OUTER_GRASS_DENSITY,
   WORLD_PLAY_RADIUS,
   worldGlslFloat,
 } from "../world-scale.js";
@@ -46,21 +49,32 @@ import { addContactShadow, addFenceRun } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { isThinnedByRegion } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
+import {
+  createFoliageLayer,
+  type FoliageLayer,
+  isFoliageTileFull,
+  pushFoliage,
+  resetFoliage,
+  sealFoliage,
+} from "./scene-foliage-tiles.js";
+import { addFarTree, type FarTree } from "./scene-instance-range.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import {
   addCameraOccluder,
   addGrassClearZone,
   hasPropOverlap,
-  hitsAnyCollider,
   hitsAnyGrassClearZone,
+  hitsStaticCollider,
   isClearPropSpot,
   isInsideAnyVillage,
   isInVillageEntranceSightCorridor,
   isPointInGrassClearBoxes,
 } from "./scene-spatial.js";
 import { getTerrainBaseHeight } from "./scene-terrain.js";
-import { type CircleCollider, OUTER_GAZEBO_POS, OUTER_LIGHTHOUSE_POS } from "./scene-types.js";
+import { OUTER_GAZEBO_POS, OUTER_LIGHTHOUSE_POS } from "./scene-types.js";
 import type { SceneFrame } from "./scene-update.js";
+
+type VillageList = Pick<WorldRebuildPass, "villages">;
 
 // 4a-7. 176m 대초원 다층 자연 숲 군락 (내곽·중곽·외곽·산기슭 전역 68개 군락, 자작·측백 포함 5수종 유기 배치)
 type GroveTreeKind = "oak" | "pine" | "blossom" | "birch" | "cypress";
@@ -68,22 +82,12 @@ type GroveTreeKind = "oak" | "pine" | "blossom" | "birch" | "cypress";
 export interface VegetationState {
   grassBladeGeo: BufferGeometry;
   grassMat: MeshStandardMaterial;
-  grassChunks: InstancedMesh[];
-  grassChunkFullCounts: Int32Array;
-  grassChunkCentersX: Float32Array;
-  grassChunkCentersZ: Float32Array;
-  grassChunkPosXZ: Float32Array[];
-  grassChunkBaseMatrices: Float32Array[];
-  grassMaskedChunks: Set<number>;
+  grassTiles: FoliageLayer;
   flowerHeadGeo: BufferGeometry;
   flowerMat: MeshStandardMaterial;
-  flowerChunks: InstancedMesh[];
-  flowerChunkFullCounts: Int32Array;
-  flowerChunkCentersX: Float32Array;
-  flowerChunkCentersZ: Float32Array;
-  flowerChunkPosXZ: Float32Array[];
-  flowerChunkBaseMatrices: Float32Array[];
-  flowerMaskedChunks: Set<number>;
+  flowerTiles: FoliageLayer;
+  /** 중심 초원 밖 들꽃 군락. 그 구획을 처음 채울 때 심는다. */
+  outerFlowerAnchors: WorldRebuildPass["gladeFlowerAnchors"];
   forestAudioAnchors: { readonly x: number; readonly z: number }[];
   horizonTrunkGeo: CylinderGeometry;
   horizonCanopyGeo: BufferGeometry;
@@ -101,14 +105,23 @@ export interface VegetationState {
 }
 
 // 5. GPU 바람 파동(Wind Gust) 8×8 프러스텀 컬링 청크 인스탄싱 풀잎(28,000개, 12-tri 2단 곡선 터프트) & 6×6 청크 들꽃(5,400개) & 야간 반딧불이(128개)
-export const GRASS_CHUNK_GRID = WORLD_GRASS_CHUNK_GRID;
-const GRASS_CHUNK_COUNT = GRASS_CHUNK_GRID * GRASS_CHUNK_GRID;
+export /** 구획 중심이 이보다 멀면 그리지 않는다(지상). 비행 중에는 `scene-lod.ts`가 더 줄인다. */
+const GRASS_HIDE_DISTANCE = 114;
+const FLOWER_HIDE_DISTANCE = 102;
+/** 이 원 안의 구획은 리빌드 때 다 심긴다. 이동 반경이 중심 초원과 같으면 바깥에 심을 것이 없다. */
+const CORE_COMPLETE_RADIUS = WORLD_PLAY_RADIUS > WORLD_MEADOW_CORE_RADIUS ? WORLD_MEADOW_CORE_RADIUS - 2 : Infinity;
 const MAX_GRASS = WORLD_MAX_GRASS;
-const MAX_GRASS_PER_CHUNK = WORLD_MAX_GRASS_PER_CHUNK;
-export const FLOWER_CHUNK_GRID = WORLD_FLOWER_CHUNK_GRID;
-const FLOWER_CHUNK_COUNT = FLOWER_CHUNK_GRID * FLOWER_CHUNK_GRID;
 const MAX_FLOWERS = WORLD_MAX_FLOWERS;
-const MAX_FLOWERS_PER_CHUNK = WORLD_MAX_FLOWERS_PER_CHUNK;
+/** 초원 색에 섞는 풀잎 색. */
+const GRASS_COLORS = [0x52c258, 0x6bd460, 0x42aa4e, 0x80dc67, 0x5db954] as const;
+const FLOWER_COLORS = [
+  0xf5f0e2, // 데이지 크림
+  0xf0e3b0, // 미나리아재비 파스텔 골드
+  0xebc6d4, // 은은한 코스모스 핑크
+  0xc2ddec, // 연한 물망초 하늘
+  0xe7b6be, // 차분한 로즈 블러시
+  0xd2c7e6, // 들라벤더 연보라
+] as const;
 const HORIZON_FRONT_COUNT = WORLD_HORIZON_FRONT_COUNT;
 const HORIZON_BACK_COUNT = WORLD_HORIZON_BACK_COUNT;
 const HORIZON_TREE_COUNT = HORIZON_FRONT_COUNT + HORIZON_BACK_COUNT;
@@ -117,20 +130,7 @@ const horizonPaletteFar = [0x6a9d94, 0x76a89f, 0x5f918b, 0x80b0a8, 0x6e9f93, 0x6
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initVegetationState(ctx: SceneContext): void {
-  ctx.vegetation.grassChunks = [];
-  ctx.vegetation.grassChunkFullCounts = new Int32Array(GRASS_CHUNK_COUNT);
-  ctx.vegetation.grassChunkCentersX = new Float32Array(GRASS_CHUNK_COUNT);
-  ctx.vegetation.grassChunkCentersZ = new Float32Array(GRASS_CHUNK_COUNT);
-  ctx.vegetation.grassChunkPosXZ = Array.from({ length: GRASS_CHUNK_COUNT }, () => new Float32Array(0));
-  ctx.vegetation.grassChunkBaseMatrices = Array.from({ length: GRASS_CHUNK_COUNT }, () => new Float32Array(0));
-  ctx.vegetation.grassMaskedChunks = new Set<number>();
-  ctx.vegetation.flowerChunks = [];
-  ctx.vegetation.flowerChunkFullCounts = new Int32Array(FLOWER_CHUNK_COUNT);
-  ctx.vegetation.flowerChunkCentersX = new Float32Array(FLOWER_CHUNK_COUNT);
-  ctx.vegetation.flowerChunkCentersZ = new Float32Array(FLOWER_CHUNK_COUNT);
-  ctx.vegetation.flowerChunkPosXZ = Array.from({ length: FLOWER_CHUNK_COUNT }, () => new Float32Array(0));
-  ctx.vegetation.flowerChunkBaseMatrices = Array.from({ length: FLOWER_CHUNK_COUNT }, () => new Float32Array(0));
-  ctx.vegetation.flowerMaskedChunks = new Set<number>();
+  ctx.vegetation.outerFlowerAnchors = [];
   ctx.vegetation.forestAudioAnchors = [];
   ctx.vegetation.horizonTrunkDayTint = new Color(0x6b5140);
   ctx.vegetation.horizonTrunkNightTint = new Color(0x273245);
@@ -190,7 +190,6 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
     customizerClearActiveUniform, customizerClearSegUniform, meadowNightUniform, meadowSnowUniform, root,
     windTimeUniform,
   } = ctx.core;
-  const { flowerChunks, grassChunks } = ctx.vegetation;
 
   const grassBladeGeo = (ctx.vegetation.grassBladeGeo = createGrassTuftGeometry());
   const grassMat = (ctx.vegetation.grassMat = new MeshStandardMaterial({
@@ -293,17 +292,18 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         `,
       );
   };
-  for (let ci = 0; ci < GRASS_CHUNK_COUNT; ci += 1) {
-    const chunk = new InstancedMesh(grassBladeGeo, grassMat, MAX_GRASS_PER_CHUNK);
-    chunk.receiveShadow = true;
-    chunk.frustumCulled = true;
-    chunk.count = 0;
-    chunk.visible = false;
-    chunk.matrixAutoUpdate = false;
-    chunk.updateMatrix();
-    root.add(chunk);
-    grassChunks.push(chunk);
-  }
+  const grassTiles = (ctx.vegetation.grassTiles = createFoliageLayer({
+    parent: root,
+    geometry: grassBladeGeo,
+    material: grassMat,
+    playRadius: WORLD_PLAY_RADIUS,
+    span: WORLD_GRASS_TILE_SPAN,
+    capacity: WORLD_MAX_GRASS_PER_CHUNK,
+    hideDistance: GRASS_HIDE_DISTANCE,
+    receiveShadow: true,
+    clearPad: 0.16,
+  }));
+  grassTiles.grow = (minX, minZ, span) => growOuterGrass(ctx, minX, minZ, span);
 
   const flowerHeadGeo = (ctx.vegetation.flowerHeadGeo = createWildflowerGeometry());
   const flowerMat = (ctx.vegetation.flowerMat = new MeshStandardMaterial({
@@ -372,16 +372,18 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         `,
       );
   };
-  for (let ci = 0; ci < FLOWER_CHUNK_COUNT; ci += 1) {
-    const fChunk = new InstancedMesh(flowerHeadGeo, flowerMat, MAX_FLOWERS_PER_CHUNK);
-    fChunk.frustumCulled = true;
-    fChunk.count = 0;
-    fChunk.visible = false;
-    fChunk.matrixAutoUpdate = false;
-    fChunk.updateMatrix();
-    root.add(fChunk);
-    flowerChunks.push(fChunk);
-  }
+  const flowerTiles = (ctx.vegetation.flowerTiles = createFoliageLayer({
+    parent: root,
+    geometry: flowerHeadGeo,
+    material: flowerMat,
+    playRadius: WORLD_PLAY_RADIUS,
+    span: WORLD_FLOWER_TILE_SPAN,
+    capacity: WORLD_MAX_FLOWERS_PER_CHUNK,
+    hideDistance: FLOWER_HIDE_DISTANCE,
+    receiveShadow: false,
+    clearPad: 0.20,
+  }));
+  flowerTiles.grow = (minX, minZ, span) => growOuterFlowers(ctx, minX, minZ, span);
 }
 
 // 경량 18-tri 2단 곡선 터프트 지오메트리를 그대로 유지해 70-tri GLB 대비 잔디 삼각형 부하를 74% 절감한다.
@@ -672,6 +674,18 @@ export function plantHorizonForest(ctx: SceneContext): void {
   root.add(horizonTrunkInst, horizonCanopyInst);
 }
 
+/** 단순 모델로 바뀔 때 윤곽과 색이 튀지 않도록 `addTree`가 만드는 수관의 높이와 가운데 색에 맞춘다. */
+const FAR_TREE_LOOKS = {
+  oak: { shape: "round", height: 3.05, color: 0x559e58 },
+  blossom: { shape: "round", height: 2.95, color: 0xebb0c5 },
+  autumn: { shape: "round", height: 3.1, color: 0xd97a32 },
+  birch: { shape: "round", height: 3.45, color: 0x72ad6e },
+  willow: { shape: "round", height: 2.85, color: 0x73ab6e },
+  pine: { shape: "pointed", height: 3.95, color: 0x3e7e53 },
+  "snow-pine": { shape: "pointed", height: 3.95, color: 0x528890 },
+  cypress: { shape: "pointed", height: 3.85, color: 0x4c885f },
+} as const satisfies Record<string, Pick<FarTree, "shape" | "height" | "color">>;
+
 export function addTree(
   ctx: SceneContext,
   b: InstancedBucketBuilder,
@@ -694,7 +708,7 @@ export function addTree(
   const lean = crownTiltZ * 4.5;
   const fullness = 0.91 + 0.18 * hash2(tz + 4.1, tx - 8.8);
   // 176m 확장 초원 전 수종을 하나의 은은한 동화풍 회화 질감(부드러운 다층 수관·자연 수피·야간 감광)으로 통일
-  b.withFrame(tx, gy, tz, rotY, scale, () => {
+  b.withRange("tree", () => b.withFrame(tx, gy, tz, rotY, scale, () => {
     if (kind === "pine" || kind === "snow-pine") {
       const isSnowPine = kind === "snow-pine";
       // 뿌리 플레어 + 자연 테이퍼링 수피 기둥
@@ -843,7 +857,8 @@ export function addTree(
         );
       }
     }
-  });
+  }));
+  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: gy, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
 
   addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale);
   addGrassClearZone(ctx, tx, tz, 1.22 * scale);
@@ -879,7 +894,7 @@ export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: n
   const seed = hash2(bx * 2.13, bz * 1.79);
   const rise = (seed - 0.5) * 0.16;
   // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
-  b.withFrame(bx, gy, bz, rotY, scale, () => {
+  b.withRange("detail", () => b.withFrame(bx, gy, bz, rotY, scale, () => {
     b.add("leafCrown", matBushCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
     b.add("leafCrown", matBushCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
     b.add("leafCrown", matBushCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
@@ -908,7 +923,7 @@ export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: n
     b.addDodeca(matGladeRock, [-0.60, 0.07, 0.34], [0.32, 0.18 + rise * 0.6, 0.26], [0.1, 1.4 - seed, 0.08], {
       flat: true, receiveShadow: true, color: 0xbfc9c1,
     });
-  });
+  }));
 }
 
 export function addBushAndRockCluster(ctx: SceneContext, b: InstancedBucketBuilder, bx: number, bz: number, scale = 1.0): void {
@@ -917,91 +932,6 @@ export function addBushAndRockCluster(ctx: SceneContext, b: InstancedBucketBuild
   addBushFrame(ctx, b, bx, gy, bz, scale);
   addContactShadow(ctx, b, bx, bz, 0.88 * scale, 0.78 * scale);
   addGrassClearZone(ctx, bx, bz, 0.96 * scale);
-}
-
-export function applyChunkVegetationMask(
-  chunks: readonly InstancedMesh[],
-  chunkFullCounts: Int32Array,
-  chunkPosXZ: readonly Float32Array[],
-  chunkBaseMatrices: readonly Float32Array[],
-  maskedChunks: Set<number>,
-  gridDim: number,
-  clearZones: readonly CircleCollider[],
-  extraPad: number,
-): void {
-  const chunkSpan = (WORLD_PLAY_RADIUS * 2) / gridDim;
-  const nextMasked = new Set<number>();
-  const affectedChunks = new Set<number>(maskedChunks);
-
-  for (let zi = 0; zi < clearZones.length; zi += 1) {
-    const z = clearZones[zi]!;
-    const r = z.r + extraPad;
-    const minCx = Math.max(0, Math.floor((z.x - r + WORLD_PLAY_RADIUS) / chunkSpan));
-    const maxCx = Math.min(gridDim - 1, Math.floor((z.x + r + WORLD_PLAY_RADIUS) / chunkSpan));
-    const minCz = Math.max(0, Math.floor((z.z - r + WORLD_PLAY_RADIUS) / chunkSpan));
-    const maxCz = Math.min(gridDim - 1, Math.floor((z.z + r + WORLD_PLAY_RADIUS) / chunkSpan));
-    for (let cz = minCz; cz <= maxCz; cz += 1) {
-      for (let cx = minCx; cx <= maxCx; cx += 1) {
-        const ci = cz * gridDim + cx;
-        nextMasked.add(ci);
-        affectedChunks.add(ci);
-      }
-    }
-  }
-
-  for (const ci of affectedChunks) {
-    const cnt = chunkFullCounts[ci]!;
-    if (cnt <= 0) continue;
-    const chunk = chunks[ci]!;
-    const baseArr = chunkBaseMatrices[ci]!;
-    const posArr = chunkPosXZ[ci]!;
-    const dstArr = chunk.instanceMatrix.array as Float32Array;
-    const len = cnt * 16;
-    if (baseArr.length < len) continue;
-    dstArr.set(baseArr.subarray(0, len), 0);
-
-    if (nextMasked.has(ci) && clearZones.length > 0) {
-      const cMinX = -WORLD_PLAY_RADIUS + (ci % gridDim) * chunkSpan;
-      const cMaxX = cMinX + chunkSpan;
-      const cMinZ = -WORLD_PLAY_RADIUS + Math.floor(ci / gridDim) * chunkSpan;
-      const cMaxZ = cMinZ + chunkSpan;
-      const localZones: CircleCollider[] = [];
-      for (let zi = 0; zi < clearZones.length; zi += 1) {
-        const z = clearZones[zi]!;
-        const r = z.r + extraPad;
-        if (z.x + r >= cMinX && z.x - r <= cMaxX && z.z + r >= cMinZ && z.z - r <= cMaxZ) {
-          localZones.push(z);
-        }
-      }
-      if (localZones.length > 0) {
-        for (let i = 0; i < cnt; i += 1) {
-          const px = posArr[i * 2]!;
-          const pz = posArr[i * 2 + 1]!;
-          let blocked = false;
-          for (let zi = 0; zi < localZones.length; zi += 1) {
-            const z = localZones[zi]!;
-            const dx = px - z.x;
-            const dz = pz - z.z;
-            const rr = z.r + extraPad;
-            if (dx * dx + dz * dz < rr * rr) {
-              blocked = true;
-              break;
-            }
-          }
-          if (blocked) {
-            const off = i * 16;
-            dstArr[off] = 0; dstArr[off + 1] = 0; dstArr[off + 2] = 0;
-            dstArr[off + 4] = 0; dstArr[off + 5] = 0; dstArr[off + 6] = 0;
-            dstArr[off + 8] = 0; dstArr[off + 9] = 0; dstArr[off + 10] = 0;
-          }
-        }
-      }
-    }
-    chunk.instanceMatrix.needsUpdate = true;
-  }
-
-  maskedChunks.clear();
-  for (const ci of nextMasked) maskedChunks.add(ci);
 }
 
 export function tryAddMeadowTree(
@@ -1465,27 +1395,79 @@ export function placeInnerParkFlora(ctx: SceneContext, pass: WorldRebuildPass): 
   );
 }
 
-/** 풀잎을 구획별 인스턴스로 심는다. */
-export function plantGrass(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const {
-    grassChunkBaseMatrices, grassChunkCentersX, grassChunkCentersZ, grassChunkFullCounts, grassChunkPosXZ,
-    grassChunks, grassMaskedChunks,
-  } = ctx.vegetation;
-  const { cGrassDeep, cGrassGold, tmpCol } = pass;
+/** 풀 한 포기가 설 수 있는 자리면 땅 높이를, 아니면 `null`을 돌려준다. */
+function grassGroundAt(ctx: SceneContext, villages: VillageList, x: number, z: number): number | null {
+  const plazaZ = z + 1.6;
+  if (x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
+  if (isInsideAnyVillage(villages, x, z, 0.90)) return null;
+  if (isThinnedByRegion(ctx, x, z)) return null;
+  const y = getTerrainBaseHeight(ctx, x, z);
+  if (y < 0.14) return null;
+  const rd = minRoadDistance(ctx, x, z);
+  if (rd.dist < rd.halfWidth + 0.45) return null;
+  if (hitsStaticCollider(ctx, x, z, 0.34)) return null;
+  if (hitsAnyGrassClearZone(ctx, x, z, 0.14)) return null;
+  if (isPointInGrassClearBoxes(ctx, x, z, 0.14)) return null;
+  return y;
+}
 
-  // 5. 풀잎(8×8 프러스텀·거리 LOD 청크) & 들꽃(6×6 청크) 배치 — 176m 전역 풍성함 + 비행 60fps
-  const dummy = (pass.dummy = new Object3D());
-  const grassColors = [
-    new Color(0x52c258),
-    new Color(0x6bd460),
-    new Color(0x42aa4e),
-    new Color(0x80dc67),
-    new Color(0x5db954),
-  ];
-  const chunkCounts = new Int32Array(GRASS_CHUNK_COUNT);
-  const chunkSpan = (WORLD_PLAY_RADIUS * 2) / GRASS_CHUNK_GRID;
-  const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
-  grassMaskedChunks.clear();
+/** 들꽃이 설 수 있는 자리면 땅 높이를, 아니면 `null`을 돌려준다. */
+function flowerGroundAt(
+  ctx: SceneContext,
+  villages: VillageList,
+  x: number,
+  z: number,
+  colliderPad: number,
+  clearPad: number,
+  avoidBrook: boolean,
+): number | null {
+  const plazaZ = z + 1.6;
+  if (x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
+  if (isInsideAnyVillage(villages, x, z, 0.95)) return null;
+  if (isThinnedByRegion(ctx, x, z)) return null;
+  const y = getTerrainBaseHeight(ctx, x, z);
+  if (y < 0.18 || (avoidBrook && isInBrookChannel(x, z, 0.8))) return null;
+  const rd = minRoadDistance(ctx, x, z);
+  if (rd.dist < rd.halfWidth + 0.58) return null;
+  if (hitsStaticCollider(ctx, x, z, colliderPad)) return null;
+  if (hitsAnyGrassClearZone(ctx, x, z, clearPad)) return null;
+  if (isPointInGrassClearBoxes(ctx, x, z, clearPad)) return null;
+  return y;
+}
+
+const foliageDummy = new Object3D();
+const foliageColor = new Color();
+const foliageTint = new Color();
+const grassDeep = new Color(0x348f48);
+const grassGold = new Color(0x95da5e);
+
+function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index: number, spread: number): void {
+  foliageDummy.position.set(x, y - 0.02, z);
+  foliageDummy.rotation.set((hash2(x, z) - 0.5) * 0.24, hash2(z, x) * Math.PI * 2, (hash2(x + 3, z) - 0.5) * 0.24);
+  const sc = (0.96 + hash2(x * 2, z * 2) * 0.88) * spread;
+  foliageDummy.scale.set(sc, sc * (0.90 + hash2(index, 3.1) * 0.56), sc);
+  foliageDummy.updateMatrix();
+  foliageColor
+    .copy(grassDeep)
+    .lerp(grassGold, meadowSunPatch(x, z))
+    .lerp(foliageTint.setHex(GRASS_COLORS[index % GRASS_COLORS.length]!), 0.56);
+  pushFoliage(ctx.vegetation.grassTiles, x, y, z, foliageDummy.matrix, foliageColor);
+}
+
+function plantFlowerAt(ctx: SceneContext, x: number, y: number, z: number, sc: number, colorIndex: number): boolean {
+  foliageDummy.position.set(x, y - 0.02, z);
+  const lean = hash2(z * 2.7, x) - 0.5;
+  foliageDummy.rotation.set(lean * 0.52, hash2(x, z) * Math.PI * 2, lean * 0.36);
+  foliageDummy.scale.set(sc, sc * (1.05 + lean * 0.4), sc);
+  foliageDummy.updateMatrix();
+  foliageColor.setHex(FLOWER_COLORS[colorIndex % FLOWER_COLORS.length]!);
+  return pushFoliage(ctx.vegetation.flowerTiles, x, y, z, foliageDummy.matrix, foliageColor);
+}
+
+/** 중심 초원의 풀잎을 심는다. 바깥 구획은 카메라가 다가갈 때 `growOuterGrass`가 채운다. */
+export function plantGrass(ctx: SceneContext, pass: WorldRebuildPass): void {
+  const { grassTiles } = ctx.vegetation;
+  resetFoliage(grassTiles);
   let gCount = 0;
 
   const INNER_GRASS_QUOTA = 6000;
@@ -1496,129 +1478,33 @@ export function plantGrass(ctx: SceneContext, pass: WorldRebuildPass): void {
     const rad =
       gCount < INNER_GRASS_QUOTA
         ? 4.4 + Math.pow(u1, 0.56) * 57.6
-        : Math.pow(u1, 0.51) * (WORLD_PLAY_RADIUS - 2.0);
-    // 최외곽(120m+) 초원도 풍성한 잔디 밀도 유지 (비행 시에는 청크 LOD가 자동 감축)
+        : Math.pow(u1, 0.51) * (WORLD_MEADOW_CORE_RADIUS - 2.0);
+    // 최외곽(120m+) 초원도 풍성한 잔디 밀도 유지 (비행 시에는 구획 LOD가 자동 감축)
     if (rad > 125.0 && hash2(attempt * 3.17, 11.9) < 0.08) continue;
     const ang = u2 * Math.PI * 2;
     const gx = Math.cos(ang) * rad;
     const gz = Math.sin(ang) * rad;
-    const cx = Math.max(0, Math.min(GRASS_CHUNK_GRID - 1, Math.floor((gx + WORLD_PLAY_RADIUS) / chunkSpan)));
-    const cz = Math.max(0, Math.min(GRASS_CHUNK_GRID - 1, Math.floor((gz + WORLD_PLAY_RADIUS) / chunkSpan)));
-    const cIdx = cz * GRASS_CHUNK_GRID + cx;
-    const curInChunk = chunkCounts[cIdx]!;
-    if (curInChunk >= MAX_GRASS_PER_CHUNK) continue;
-
-    const gzPlaza = gz + 1.6;
-    if (gx * gx + gzPlaza * gzPlaza < 4.4 * 4.4) continue;
-    if (isInsideAnyVillage(pass, gx, gz, 0.90)) continue;
-    if (isThinnedByRegion(ctx, gx, gz)) continue;
-    const gy = getTerrainBaseHeight(ctx, gx, gz);
-    if (gy < 0.14) continue;
-    const rd = minRoadDistance(ctx, gx, gz);
-    if (rd.dist < rd.halfWidth + 0.45) continue;
-    if (hitsAnyCollider(ctx, gx, gz, 0.34)) continue;
-    if (hitsAnyGrassClearZone(ctx, gx, gz, 0.14)) continue;
-    if (isPointInGrassClearBoxes(ctx, gx, gz, 0.14)) continue;
-
-    dummy.position.set(gx, gy - 0.02, gz);
-    dummy.rotation.set(
-      (hash2(gx, gz) - 0.5) * 0.24,
-      hash2(gz, gx) * Math.PI * 2,
-      (hash2(gx + 3, gz) - 0.5) * 0.24,
-    );
-    const sc = (0.96 + hash2(gx * 2, gz * 2) * 0.88) * (rad > 90.0 ? 1.12 : 1.0);
-    dummy.scale.set(sc, sc * (0.90 + hash2(attempt, 3.1) * 0.56), sc);
-    dummy.updateMatrix();
-    const chunk = grassChunks[cIdx]!;
-    chunk.setMatrixAt(curInChunk, dummy.matrix);
-    const patch = meadowSunPatch(gx, gz);
-    tmpCol.copy(cGrassDeep).lerp(cGrassGold, patch).lerp(grassColors[attempt % grassColors.length]!, 0.56);
-    chunk.setColorAt(curInChunk, tmpCol);
-    tempGrassPosXZ[cIdx]!.push(gx, gz);
-    chunkCounts[cIdx] = curInChunk + 1;
+    if (isFoliageTileFull(grassTiles, gx, gz)) continue;
+    const gy = grassGroundAt(ctx, pass, gx, gz);
+    if (gy === null) continue;
+    plantGrassAt(ctx, gx, gy, gz, attempt, rad > 90.0 ? 1.12 : 1.0);
     gCount += 1;
   }
-  for (let ci = 0; ci < grassChunks.length; ci += 1) {
-    const chunk = grassChunks[ci]!;
-    const cnt = chunkCounts[ci]!;
-    grassChunkFullCounts[ci] = cnt;
-    grassChunkPosXZ[ci] = new Float32Array(tempGrassPosXZ[ci]!);
-    grassChunkBaseMatrices[ci] = cnt > 0
-      ? new Float32Array((chunk.instanceMatrix.array as Float32Array).subarray(0, cnt * 16))
-      : new Float32Array(0);
-    const gxCell = ci % GRASS_CHUNK_GRID;
-    const gzCell = Math.floor(ci / GRASS_CHUNK_GRID);
-    grassChunkCentersX[ci] = -WORLD_PLAY_RADIUS + (gxCell + 0.5) * chunkSpan;
-    grassChunkCentersZ[ci] = -WORLD_PLAY_RADIUS + (gzCell + 0.5) * chunkSpan;
-    chunk.count = cnt;
-    chunk.visible = cnt > 0;
-    chunk.instanceMatrix.needsUpdate = true;
-    if (chunk.instanceColor) chunk.instanceColor.needsUpdate = true;
-    if (cnt > 0) chunk.computeBoundingSphere();
-  }
+  sealFoliage(grassTiles, CORE_COMPLETE_RADIUS);
 }
 
-/** 들꽃을 구획별 인스턴스로 심는다. */
+/** 중심 초원의 들꽃을 심는다. 바깥 구획은 카메라가 다가갈 때 `growOuterFlowers`가 채운다. */
 export function plantWildflowers(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const {
-    flowerChunkBaseMatrices, flowerChunkCentersX, flowerChunkCentersZ, flowerChunkFullCounts, flowerChunkPosXZ,
-    flowerChunks, flowerMaskedChunks,
-  } = ctx.vegetation;
-  const { dummy, gladeFlowerAnchors } = pass;
-
-  const flowerPalette = [
-    new Color(0xf5f0e2), // 데이지 크림
-    new Color(0xf0e3b0), // 미나리아재비 파스텔 골드
-    new Color(0xebc6d4), // 은은한 코스모스 핑크
-    new Color(0xc2ddec), // 연한 물망초 하늘
-    new Color(0xe7b6be), // 차분한 로즈 블러시
-    new Color(0xd2c7e6), // 들라벤더 연보라
-  ];
-  const flowerChunkCounts = new Int32Array(FLOWER_CHUNK_COUNT);
-  const flowerChunkSpan = (WORLD_PLAY_RADIUS * 2) / FLOWER_CHUNK_GRID;
-  const tempFlowerPosXZ: number[][] = Array.from({ length: FLOWER_CHUNK_COUNT }, () => []);
-  flowerMaskedChunks.clear();
+  const { flowerTiles } = ctx.vegetation;
+  const { gladeFlowerAnchors } = pass;
+  resetFoliage(flowerTiles);
+  ctx.vegetation.outerFlowerAnchors = gladeFlowerAnchors.filter((glade) => isOuterMeadow(glade.x, glade.z));
   let fCount = 0;
-  const placeFlower = (fx: number, fz: number, fy: number, sc: number, color: Color): boolean => {
-    const cx = Math.max(0, Math.min(FLOWER_CHUNK_GRID - 1, Math.floor((fx + WORLD_PLAY_RADIUS) / flowerChunkSpan)));
-    const cz = Math.max(0, Math.min(FLOWER_CHUNK_GRID - 1, Math.floor((fz + WORLD_PLAY_RADIUS) / flowerChunkSpan)));
-    const cIdx = cz * FLOWER_CHUNK_GRID + cx;
-    const cur = flowerChunkCounts[cIdx]!;
-    if (cur >= MAX_FLOWERS_PER_CHUNK) return false;
-    dummy.position.set(fx, fy - 0.02, fz);
-    const lean = hash2(fz * 2.7, fx) - 0.5;
-    dummy.rotation.set(lean * 0.52, hash2(fx, fz) * Math.PI * 2, lean * 0.36);
-    dummy.scale.set(sc, sc * (1.05 + lean * 0.4), sc);
-    dummy.updateMatrix();
-    const fChunk = flowerChunks[cIdx]!;
-    fChunk.setMatrixAt(cur, dummy.matrix);
-    fChunk.setColorAt(cur, color);
-    tempFlowerPosXZ[cIdx]!.push(fx, fz);
-    flowerChunkCounts[cIdx] = cur + 1;
-    fCount += 1;
-    return true;
-  };
   // 초원 쉼터·풍차 언덕·숲 군락·강변 주변에 화사한 들꽃 군락 우선 배치
   for (let gi = 0; gi < gladeFlowerAnchors.length && fCount < MAX_FLOWERS; gi += 1) {
     const glade = gladeFlowerAnchors[gi]!;
-    for (let k = 0; k < glade.count && fCount < MAX_FLOWERS; k += 1) {
-      const ang = (k / glade.count) * Math.PI * 2 + hash2(glade.x + k, glade.z) * 0.55;
-      const rad = glade.minR + hash2(glade.z + k * 1.7, glade.x) * glade.spread;
-      const fx = glade.x + Math.cos(ang) * rad;
-      const fz = glade.z + Math.sin(ang) * rad;
-      const fzPlaza = fz + 1.6;
-      if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
-      if (isInsideAnyVillage(pass, fx, fz, 0.95)) continue;
-      if (isThinnedByRegion(ctx, fx, fz)) continue;
-      const fy = getTerrainBaseHeight(ctx, fx, fz);
-      if (fy < 0.18 || isInBrookChannel(fx, fz, 0.8)) continue;
-      const rd = minRoadDistance(ctx, fx, fz);
-      if (rd.dist < rd.halfWidth + 0.58) continue;
-      if (hitsAnyCollider(ctx, fx, fz, 0.36)) continue;
-      if (hitsAnyGrassClearZone(ctx, fx, fz, 0.18)) continue;
-      if (isPointInGrassClearBoxes(ctx, fx, fz, 0.18)) continue;
-      placeFlower(fx, fz, fy, 0.88 + hash2(fz, fx) * 0.62, flowerPalette[(gi * 3 + k) % flowerPalette.length]!);
-    }
+    if (isOuterMeadow(glade.x, glade.z)) continue;
+    fCount += plantGladeFlowers(ctx, pass, glade, gi * 3, MAX_FLOWERS - fCount);
   }
   const innerFlowerStart = fCount;
   for (let attempt = 0; attempt < MAX_FLOWERS * 3 && fCount < MAX_FLOWERS; attempt += 1) {
@@ -1627,41 +1513,93 @@ export function plantWildflowers(ctx: SceneContext, pass: WorldRebuildPass): voi
     const rad =
       fCount - innerFlowerStart < 1100
         ? 4.6 + Math.sqrt(u1) * 57.4
-        : 4.6 + Math.sqrt(u1) * (WORLD_PLAY_RADIUS - 6.6);
+        : 4.6 + Math.sqrt(u1) * (WORLD_MEADOW_CORE_RADIUS - 6.6);
     const ang = u2 * Math.PI * 2;
     const fx = Math.cos(ang) * rad;
     const fz = Math.sin(ang) * rad;
-    const fzPlaza = fz + 1.6;
-    if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
-    if (isInsideAnyVillage(pass, fx, fz, 0.95)) continue;
-    if (isThinnedByRegion(ctx, fx, fz)) continue;
-    const fy = getTerrainBaseHeight(ctx, fx, fz);
-    if (fy < 0.18) continue;
-    const rd = minRoadDistance(ctx, fx, fz);
-    if (rd.dist < rd.halfWidth + 0.58) continue;
-    if (hitsAnyCollider(ctx, fx, fz, 0.38)) continue;
-    if (hitsAnyGrassClearZone(ctx, fx, fz, 0.20)) continue;
-    if (isPointInGrassClearBoxes(ctx, fx, fz, 0.20)) continue;
-    placeFlower(fx, fz, fy, 0.78 + hash2(fz, fx) * 0.62, flowerPalette[attempt % flowerPalette.length]!);
+    const fy = flowerGroundAt(ctx, pass, fx, fz, 0.38, 0.20, false);
+    if (fy === null) continue;
+    if (plantFlowerAt(ctx, fx, fy, fz, 0.78 + hash2(fz, fx) * 0.62, attempt)) fCount += 1;
   }
-  for (let ci = 0; ci < flowerChunks.length; ci += 1) {
-    const fChunk = flowerChunks[ci]!;
-    const cnt = flowerChunkCounts[ci]!;
-    flowerChunkFullCounts[ci] = cnt;
-    flowerChunkPosXZ[ci] = new Float32Array(tempFlowerPosXZ[ci]!);
-    flowerChunkBaseMatrices[ci] = cnt > 0
-      ? new Float32Array((fChunk.instanceMatrix.array as Float32Array).subarray(0, cnt * 16))
-      : new Float32Array(0);
-    const fxCell = ci % FLOWER_CHUNK_GRID;
-    const fzCell = Math.floor(ci / FLOWER_CHUNK_GRID);
-    flowerChunkCentersX[ci] = -WORLD_PLAY_RADIUS + (fxCell + 0.5) * flowerChunkSpan;
-    flowerChunkCentersZ[ci] = -WORLD_PLAY_RADIUS + (fzCell + 0.5) * flowerChunkSpan;
-    fChunk.count = cnt;
-    fChunk.visible = cnt > 0;
-    fChunk.instanceMatrix.needsUpdate = true;
-    if (fChunk.instanceColor) fChunk.instanceColor.needsUpdate = true;
-    if (cnt > 0) fChunk.computeBoundingSphere();
+  sealFoliage(flowerTiles, CORE_COMPLETE_RADIUS);
+}
+
+/** 군락 하나의 들꽃을 최대 `limit`송이 심고 심은 수를 돌려준다. `tile`을 주면 그 구획에 드는 것만 심는다. */
+function plantGladeFlowers(
+  ctx: SceneContext,
+  villages: VillageList,
+  glade: WorldRebuildPass["gladeFlowerAnchors"][number],
+  colorOffset: number,
+  limit: number,
+  tile?: { readonly minX: number; readonly minZ: number; readonly span: number },
+): number {
+  let planted = 0;
+  for (let k = 0; k < glade.count && planted < limit; k += 1) {
+    const ang = (k / glade.count) * Math.PI * 2 + hash2(glade.x + k, glade.z) * 0.55;
+    const rad = glade.minR + hash2(glade.z + k * 1.7, glade.x) * glade.spread;
+    const fx = glade.x + Math.cos(ang) * rad;
+    const fz = glade.z + Math.sin(ang) * rad;
+    if (tile && (fx < tile.minX || fx >= tile.minX + tile.span || fz < tile.minZ || fz >= tile.minZ + tile.span)) continue;
+    const fy = flowerGroundAt(ctx, villages, fx, fz, 0.36, 0.18, true);
+    if (fy === null) continue;
+    if (plantFlowerAt(ctx, fx, fy, fz, 0.88 + hash2(fz, fx) * 0.62, colorOffset + k)) planted += 1;
   }
+  return planted;
+}
+
+function isOuterMeadow(x: number, z: number): boolean {
+  return x * x + z * z > WORLD_MEADOW_CORE_RADIUS * WORLD_MEADOW_CORE_RADIUS;
+}
+
+/** 구획을 고르게 나눈 칸마다 한 자리를 뽑아, 중심 초원 밖이고 걸을 수 있는 반경 안인 자리만 넘긴다. */
+function forEachOuterSpot(
+  minX: number,
+  minZ: number,
+  span: number,
+  perSquareMeter: number,
+  margin: number,
+  visit: (x: number, z: number, index: number) => void,
+): void {
+  const inner = WORLD_MEADOW_CORE_RADIUS - margin;
+  const outer = WORLD_PLAY_RADIUS - margin;
+  if (outer <= inner) return;
+  const side = Math.max(1, Math.round(span * Math.sqrt(perSquareMeter)));
+  const cell = span / side;
+  for (let iz = 0; iz < side; iz += 1) {
+    for (let ix = 0; ix < side; ix += 1) {
+      const cx = minX + ix * cell;
+      const cz = minZ + iz * cell;
+      const x = cx + hash2(cx * 1.31, cz * 0.73 + 5.1) * cell;
+      const z = cz + hash2(cz * 1.17, cx * 0.91 + 8.7) * cell;
+      const d2 = x * x + z * z;
+      if (d2 <= inner * inner || d2 > outer * outer) continue;
+      visit(x, z, iz * side + ix);
+    }
+  }
+}
+
+function growOuterGrass(ctx: SceneContext, minX: number, minZ: number, span: number): void {
+  const villages = { villages: ctx.core.currentVillages };
+  forEachOuterSpot(minX, minZ, span, WORLD_OUTER_GRASS_DENSITY, 2.0, (x, z, index) => {
+    const y = grassGroundAt(ctx, villages, x, z);
+    if (y !== null) plantGrassAt(ctx, x, y, z, index, 1.12);
+  });
+}
+
+function growOuterFlowers(ctx: SceneContext, minX: number, minZ: number, span: number): void {
+  const villages = { villages: ctx.core.currentVillages };
+  const glades = ctx.vegetation.outerFlowerAnchors;
+  const tile = { minX, minZ, span };
+  for (let gi = 0; gi < glades.length; gi += 1) {
+    const glade = glades[gi]!;
+    const reach = glade.minR + glade.spread;
+    if (glade.x + reach < minX || glade.x - reach > minX + span || glade.z + reach < minZ || glade.z - reach > minZ + span) continue;
+    plantGladeFlowers(ctx, villages, glade, gi * 3, glade.count, tile);
+  }
+  forEachOuterSpot(minX, minZ, span, WORLD_OUTER_FLOWER_DENSITY, 2.0, (x, z, index) => {
+    const y = flowerGroundAt(ctx, villages, x, z, 0.38, 0.20, false);
+    if (y !== null) plantFlowerAt(ctx, x, y, z, 0.78 + hash2(z, x) * 0.62, index);
+  });
 }
 
 export function getNearestForestDist(ctx: SceneContext, x: number, z: number): number {

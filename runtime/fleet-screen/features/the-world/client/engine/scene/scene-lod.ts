@@ -13,6 +13,8 @@ import {
   type CustomizerGlbClearGroup,
 } from "./scene-customizer-clearance.js";
 import { hideOverlappingStaticPropsForMesh } from "./scene-dynamic-layers.js";
+import { type FoliageLayer, streamFoliage } from "./scene-foliage-tiles.js";
+import { updateInstanceRanges } from "./scene-instance-range.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { INSTANCED_SLOT_TARGET_HEIGHTS } from "./scene-slot-queue.js";
 
@@ -181,12 +183,41 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
   ctx.lod.lastPlacedModelSamples = placedModelSamples;
 }
 
+interface FoliageLod {
+  /** 이 거리까지 `near` 비율로, `mid` 거리까지 `far` 비율로 그리고 그 밖은 숨긴다. */
+  readonly full: number;
+  readonly mid: number;
+  readonly near: number;
+  readonly far: number;
+}
+
+const GRASS_LOD_GROUND: FoliageLod = { full: 76, mid: 114, near: 1, far: 0.55 };
+const GRASS_LOD_FLYING: FoliageLod = { full: 42, mid: 66, near: 0.28, far: 0.14 };
+const FLOWER_LOD_GROUND: FoliageLod = { full: 68, mid: 102, near: 1, far: 0.45 };
+const FLOWER_LOD_FLYING: FoliageLod = { full: 38, mid: 58, near: 0.30, far: 0.15 };
+
+function applyFoliageLod(layer: FoliageLayer, camX: number, camZ: number, lod: FoliageLod): void {
+  for (let i = 0; i < layer.slots.length; i += 1) {
+    const { mesh, fullCount, centerX, centerZ } = layer.slots[i]!;
+    const dx = centerX - camX;
+    const dz = centerZ - camZ;
+    const dSq = dx * dx + dz * dz;
+    mesh.visible = fullCount > 0 && dSq <= lod.mid * lod.mid;
+    if (mesh.visible) mesh.count = Math.max(1, Math.floor(fullCount * (dSq <= lod.full * lod.full ? lod.near : lod.far)));
+  }
+}
+
+function applyFoliageLods(ctx: SceneContext, camX: number, camZ: number, isFlying: boolean): void {
+  applyFoliageLod(ctx.vegetation.grassTiles, camX, camZ, isFlying ? GRASS_LOD_FLYING : GRASS_LOD_GROUND);
+  applyFoliageLod(ctx.vegetation.flowerTiles, camX, camZ, isFlying ? FLOWER_LOD_FLYING : FLOWER_LOD_GROUND);
+}
+
 export function applySceneLod(ctx: SceneContext, camX: number, camZ: number, flightAlt: number): void {
-  const {
-    flowerChunkCentersX, flowerChunkCentersZ, flowerChunkFullCounts, flowerChunks, grassChunkCentersX,
-    grassChunkCentersZ, grassChunkFullCounts, grassChunks,
-  } = ctx.vegetation;
+  const { flowerTiles, grassTiles } = ctx.vegetation;
   const { lodInstancedMeshes } = ctx.lod;
+  updateInstanceRanges(ctx, camX, camZ);
+  const grassChanged = streamFoliage(grassTiles, camX, camZ);
+  const flowersChanged = streamFoliage(flowerTiles, camX, camZ);
   ctx.lod.lodFrameTick += 1;
   const isFlying = flightAlt > 5.0;
   const movedSq =
@@ -197,61 +228,18 @@ export function applySceneLod(ctx: SceneContext, camX: number, camZ: number, fli
     && isFlying === ctx.lod.lastLodFlying
     && (movedSq < 0.04 || (movedSq < 2.25 && ctx.lod.lodFrameTick % 4 !== 0))
   ) {
+    // 새로 담긴 구획만 직전 판정 기준으로 켠다.
+    if (grassChanged || flowersChanged) applyFoliageLods(ctx, ctx.lod.lastLodCamX, ctx.lod.lastLodCamZ, isFlying);
     return;
   }
   ctx.lod.lastLodCamX = camX;
   ctx.lod.lastLodCamZ = camZ;
   ctx.lod.lastLodFlying = isFlying;
 
-  // 1) 8×8 잔디 청크 거리·밀도 LOD (지상: 근거리 100% 풍성, 중거리 55%, 원거리 숨김 / 비행: 고고도 초경량)
-  const grassFullSq = isFlying ? 42 * 42 : 76 * 76;
-  const grassMidSq = isFlying ? 66 * 66 : 114 * 114;
-  for (let ci = 0; ci < grassChunks.length; ci += 1) {
-    const full = grassChunkFullCounts[ci]!;
-    const chunk = grassChunks[ci]!;
-    if (full <= 0) {
-      chunk.visible = false;
-      continue;
-    }
-    const dx = grassChunkCentersX[ci]! - camX;
-    const dz = grassChunkCentersZ[ci]! - camZ;
-    const dSq = dx * dx + dz * dz;
-    if (dSq > grassMidSq) {
-      chunk.visible = false;
-    } else if (dSq <= grassFullSq) {
-      chunk.visible = true;
-      chunk.count = isFlying ? Math.max(1, Math.floor(full * 0.28)) : full;
-    } else {
-      chunk.visible = true;
-      chunk.count = Math.max(1, Math.floor(full * (isFlying ? 0.14 : 0.55)));
-    }
-  }
+  // 1) 풀잎·들꽃 구획 거리·밀도 LOD (지상: 근거리 100% 풍성, 중거리 감축, 원거리 숨김 / 비행: 고고도 초경량)
+  applyFoliageLods(ctx, camX, camZ, isFlying);
 
-  // 2) 6×6 들꽃 청크 거리·밀도 LOD
-  const flowerFullSq = isFlying ? 38 * 38 : 68 * 68;
-  const flowerMidSq = isFlying ? 58 * 58 : 102 * 102;
-  for (let ci = 0; ci < flowerChunks.length; ci += 1) {
-    const full = flowerChunkFullCounts[ci]!;
-    const chunk = flowerChunks[ci]!;
-    if (full <= 0) {
-      chunk.visible = false;
-      continue;
-    }
-    const dx = flowerChunkCentersX[ci]! - camX;
-    const dz = flowerChunkCentersZ[ci]! - camZ;
-    const dSq = dx * dx + dz * dz;
-    if (dSq > flowerMidSq) {
-      chunk.visible = false;
-    } else if (dSq <= flowerFullSq) {
-      chunk.visible = true;
-      chunk.count = isFlying ? Math.max(1, Math.floor(full * 0.30)) : full;
-    } else {
-      chunk.visible = true;
-      chunk.count = Math.max(1, Math.floor(full * (isFlying ? 0.15 : 0.45)));
-    }
-  }
-
-  // 3) 공간 청크 인스탠스 GLB 거리·그림자 LOD (신규 11종 + 기존 수목·소품·건물 통합 적용)
+  // 2) 공간 청크 인스탠스 GLB 거리·그림자 LOD (신규 11종 + 기존 수목·소품·건물 통합 적용)
   const microMaxDist = isFlying ? 78 : 110;
   const treeShadowDist = isFlying ? 70 : 88;
   const treeMaxDist = isFlying ? 220 : 250;
