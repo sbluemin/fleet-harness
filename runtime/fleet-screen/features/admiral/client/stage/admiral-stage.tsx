@@ -1766,7 +1766,6 @@ export function AdmiralStage({
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
-  const ringScanning = waiting?.kind === "consulting";
   const ringReady = plan.ships.length > 0 && phase === "talk";
   const ringUserTurn = !ringWorking && phase === "talk" && Boolean(plan.proposal?.options.length || plan.ships.length > 0);
 
@@ -2970,7 +2969,6 @@ export function AdmiralStage({
             hostRef={composerBoxRef}
             mode="plan"
             working={ringWorking}
-            scanning={ringScanning}
             ready={ringReady}
             userTurn={ringUserTurn}
             progress={ringProgress}

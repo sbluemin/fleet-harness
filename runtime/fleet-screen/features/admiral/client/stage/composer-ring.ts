@@ -1,7 +1,8 @@
 /**
  * 입력창 둘레 계기 눈금(작전 입안)과 제독 소매 금줄(전권 위임) 2D 캔버스 렌더러.
  *
- * 시안 `ring.js`의 기하·파동·빛 흐름을 그대로 옮겼다. 평소 대화(`talk`)에서는 그리지 않는다.
+ * 시안 `ring.js`의 기하·파동을 옮겼다. 평소 대화(`talk`)에서는 그리지 않는다.
+ * 대기 중에는 멈춘 테두리만 남고, 빛은 타이핑 파동과 요청 처리(`work`) 때만 흐른다.
  */
 import { isLightThemeDocument, isReducedMotionPreferred } from "./stage-theme.js";
 
@@ -18,6 +19,13 @@ interface RingWave {
 
 const PAD = 34;
 
+/** 금줄의 [입력창에서 떨어진 거리, 굵기]. 첫 줄이 굵은 띠다. */
+const GOLD_BAND = [4, 3.8] as const;
+const GOLD_LINES = [GOLD_BAND, [9, 1.2], [12, 1.2]] as const;
+const STREAK_LAYERS = 12;
+
+/** 목표값으로 다가가다 충분히 가까우면 딱 붙는다. 붙어야 그리기를 쉴 수 있다. */
+const ease = (a: number, b: number, k: number) => (Math.abs(a - b) < 0.002 ? b : mix(a, b, k));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const near = (a: number, b: number) => {
@@ -28,7 +36,6 @@ const near = (a: number, b: number) => {
 export interface ComposerRingController {
   mode: ComposerRingMode;
   work: boolean;
-  scan: boolean;
   ready: boolean;
   turn: boolean;
   heat: number;
@@ -38,7 +45,8 @@ export interface ComposerRingController {
   pulseMorse: () => void;
   pulseDeed: () => void;
   pulseBlast: () => void;
-  draw: (ms: number, dt: number, isDay?: boolean) => void;
+  /** 한 프레임을 그리고, 다음 프레임도 달라질 것이 있으면 true를 돌려준다. */
+  draw: (dt: number, isDay?: boolean) => boolean;
   layout: () => void;
   dispose: () => void;
 }
@@ -46,6 +54,8 @@ export interface ComposerRingController {
 export function createComposerRing(
   host: HTMLElement,
   canvas: HTMLCanvasElement,
+  /** 크기가 바뀌어 캔버스가 비워졌을 때 다시 그리게 한다. */
+  onLayout: () => void,
 ): ComposerRingController {
   const g = canvas.getContext("2d");
   const waves: RingWave[] = [];
@@ -63,8 +73,9 @@ export function createComposerRing(
   let glow = 0;
   let turn = 0;
   let turnTo = 0;
-  let scan = false;
   let work = false;
+  let flow = 0;
+  let sweep = 0;
   let ready = false;
   let morse = 0;
   let flare = 0;
@@ -115,57 +126,58 @@ export function createComposerRing(
     per = Math.max(1, 2 * (w + h - 4 * r) + 2 * Math.PI * r);
     n = Math.max(60, Math.round(per / 60) * 10);
     pts = Array.from({ length: n }, (_, i) => at(i / n));
+    onLayout();
   }
 
   const pushWave = (pos: number, dir: number, amp = 1, speed = 0.42, hot = 0) => {
     if (waves.length < 14) waves.push({ pos, dir, amp, speed, hot, life: 1 });
   };
 
-  function drawGold(ctx: CanvasRenderingContext2D, t: number, calm: boolean): void {
+  function drawGold(ctx: CanvasRenderingContext2D, calm: boolean): void {
     const path = (o: number) => {
       ctx.beginPath();
       ctx.roundRect(PAD - o, PAD - o, w + o * 2, h + o * 2, r + o);
     };
-    for (const [o, lw] of [[5, 5.5], [11.5, 1.8], [15.5, 1.8]] as const) {
+    for (const [o, lw] of GOLD_LINES) {
       const grad = ctx.createLinearGradient(0, PAD - o, 0, PAD + h + o);
-      grad.addColorStop(0, "#f0cf86");
-      grad.addColorStop(0.18, "#a87a30");
-      grad.addColorStop(0.5, "#6e4c19");
-      grad.addColorStop(0.84, "#b98a3c");
-      grad.addColorStop(1, "#4d3511");
+      grad.addColorStop(0, "#d8b974");
+      grad.addColorStop(0.18, "#98702f");
+      grad.addColorStop(0.5, "#654719");
+      grad.addColorStop(0.84, "#a57c38");
+      grad.addColorStop(1, "#4a3412");
       path(o);
       ctx.strokeStyle = grad;
       ctx.lineWidth = lw;
       ctx.stroke();
-      if (lw > 3) {
-        path(o + 2.2);
-        ctx.strokeStyle = "rgb(255 236 190 / 34%)";
+      if (o === GOLD_BAND[0]) {
+        path(o + lw / 2 - 0.5);
+        ctx.strokeStyle = "rgb(255 236 190 / 22%)";
         ctx.lineWidth = 0.8;
         ctx.stroke();
       }
     }
     ctx.globalCompositeOperation = "lighter";
-    ctx.lineCap = "butt";
-    const streak = (pos: number, len: number, width: number, col: string, amp: number, o = 5) => {
-      const N = 26;
-      for (let i = 0; i < N; i += 1) {
-        const u = i / N;
-        const a = Math.sin(u * Math.PI) ** 2 * amp;
-        const p = at(pos + u * len);
-        const q = at(pos + ((i + 1.15) / N) * len);
-        ctx.strokeStyle = `rgb(${col} / ${a * 100}%)`;
-        ctx.lineWidth = width;
-        ctx.beginPath();
-        ctx.moveTo(PAD + p[0] + p[2] * o, PAD + p[1] + p[3] * o);
-        ctx.lineTo(PAD + q[0] + q[2] * o, PAD + q[1] + q[3] * o);
+    // 길이가 다른 점선을 겹쳐 가운데가 밝은 빛줄기를 만든다. 토막을 이어 그리면 이음매가 눈금처럼 번쩍인다.
+    const streak = (pos: number, len: number, col: string, amp: number, [o, lw]: readonly [number, number]) => {
+      if (amp < 0.01) return;
+      const total = per + 2 * Math.PI * o;
+      path(o);
+      ctx.strokeStyle = `rgb(${col} / ${(amp / STREAK_LAYERS) * 100}%)`;
+      ctx.lineWidth = lw;
+      for (let i = 0; i < STREAK_LAYERS; i += 1) {
+        const inset = Math.asin(Math.sqrt((i + 0.5) / STREAK_LAYERS)) / Math.PI;
+        const dash = len * (1 - inset * 2) * total;
+        ctx.setLineDash([dash, total - dash]);
+        ctx.lineDashOffset = -(pos + len * inset) * total;
         ctx.stroke();
       }
     };
-    const sweep = calm ? 0.12 : t * (work ? 0.3 : 0.04);
-    streak(sweep, 0.16, 5, "255 232 178", work ? 0.85 : 0.5);
-    streak(sweep + 0.5, 0.12, 5, "255 226 168", work ? 0.5 : 0.26);
-    streak(sweep + 0.03, 0.14, 1.8, "255 232 178", work ? 0.8 : 0.4, 11.5);
-    for (const v of waves) streak(v.pos - 0.03, 0.06, 5, "255 246 220", v.life * 0.9);
+    const s = calm ? 0.12 : sweep;
+    streak(s, 0.16, "255 232 178", flow * 0.6, GOLD_BAND);
+    streak(s + 0.5, 0.12, "255 226 168", flow * 0.36, GOLD_BAND);
+    streak(s + 0.03, 0.14, "255 232 178", flow * 0.55, GOLD_LINES[1]);
+    for (const v of waves) streak(v.pos - 0.03, 0.06, "255 246 220", v.life * 0.6, GOLD_BAND);
+    ctx.setLineDash([]);
     ctx.globalCompositeOperation = "source-over";
   }
 
@@ -185,12 +197,6 @@ export function createComposerRing(
     },
     set work(v: boolean) {
       work = v;
-    },
-    get scan() {
-      return scan;
-    },
-    set scan(v: boolean) {
-      scan = v;
     },
     get ready() {
       return ready;
@@ -237,19 +243,20 @@ export function createComposerRing(
       blast = 1;
     },
     layout,
-    draw(ms: number, dt: number, isDay = isLightThemeDocument()) {
-      if (!g || w <= 0 || h <= 0) return;
+    draw(dt: number, isDay = isLightThemeDocument()) {
+      if (!g || w <= 0 || h <= 0) return false;
       const calm = isReducedMotionPreferred();
-      const t = ms / 1000;
-      show = mix(show, mode === "talk" ? 0 : 1, 1 - Math.exp(-dt * 5));
+      show = ease(show, mode === "talk" ? 0 : 1, 1 - Math.exp(-dt * 5));
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w + PAD * 2, h + PAD * 2);
-      if (show < 0.01) return;
+      if (show < 0.01) return mode !== "talk";
 
       g.globalAlpha = show;
-      lit = mix(lit, want, 1 - Math.exp(-dt * 2.2));
-      turn = mix(turn, turnTo, 1 - Math.exp(-dt * 3));
-      glow = mix(glow, ready ? 1 : 0, 1 - Math.exp(-dt * 1.5));
+      lit = ease(lit, want, 1 - Math.exp(-dt * 2.2));
+      turn = ease(turn, turnTo, 1 - Math.exp(-dt * 3));
+      glow = ease(glow, ready ? 1 : 0, 1 - Math.exp(-dt * 1.5));
+      flow = ease(flow, work ? 1 : 0, 1 - Math.exp(-dt * 4));
+      sweep = (sweep + dt * flow * (mode === "auto" ? 0.3 : 0.16)) % 1;
       flare = Math.max(0, flare - dt * 0.7);
       morse = Math.max(0, morse - dt);
       blast = Math.max(0, blast - dt * 1.2);
@@ -260,14 +267,18 @@ export function createComposerRing(
         if (v.life <= 0) waves.splice(i, 1);
       }
 
+      const moving = work || flow > 0 || waves.length > 0 || heat > 0
+        || flare > 0 || morse > 0 || blast > 0
+        || show !== (mode === "talk" ? 0 : 1) || lit !== want || turn !== turnTo || glow !== (ready ? 1 : 0);
+
       if (mode === "auto") {
-        drawGold(g, t, calm);
+        drawGold(g, calm);
         g.globalAlpha = 1;
-        return;
+        return moving;
       }
 
       const move = calm ? 0 : 1;
-      const breath = ready ? 0.5 + 0.5 * Math.sin(t * 1.9) * move : 0;
+      const breath = glow * 0.5;
       const code = morse > 0
         ? (((1.3 - morse) * 9) % 4 < (Math.floor(((1.3 - morse) * 9) / 4) % 2 ? 2.6 : 1))
         : false;
@@ -284,14 +295,14 @@ export function createComposerRing(
           swell += k;
           hot += k * v.hot;
         }
-        if (scan) {
-          const k = Math.exp(-(((near(u, (t * 0.16 * move) % 1) * per) / 90) ** 2));
+        if (flow > 0) {
+          const k = Math.exp(-(((near(u, sweep * move) * per) / 90) ** 2)) * flow;
           swell += k * 0.55;
           hot += k * 0.5;
         }
         const mine = turn
           * Math.exp(-((((u - 0.74) * per) / Math.max(1, w * 0.36)) ** 2))
-          * (0.55 + 0.45 * Math.sin(t * 2.6) * move);
+          * 0.55;
         const fl = flare * Math.exp(-(((near(u, flareAt) * per) / 120) ** 2));
         hot += fl * 1.2;
         swell += fl * 0.8;
@@ -334,6 +345,7 @@ export function createComposerRing(
         }
       }
       g.globalAlpha = 1;
+      return moving;
     },
     dispose() {
       ro?.disconnect();

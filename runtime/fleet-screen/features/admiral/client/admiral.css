@@ -1202,7 +1202,7 @@
   box-shadow: var(--focus-face);
 }
 
-/* 전권 위임 금줄(외곽 16.4px)과 작전 입안 눈금 링이 바로 위 질문 줄·승인 카드·거둬들이기 결과 아래쪽을
+/* 전권 위임 금줄(외곽 12.6px)과 작전 입안 눈금 링이 바로 위 질문 줄·승인 카드·거둬들이기 결과 아래쪽을
    덮지 않도록 링이 있는 입력창 바로 위에 형제가 있을 때만 위쪽 여유를 둔다. 평소 대화(금줄 없음)의 간격과 합체 모양은 그대로 둔다. */
 .admiral-conversation-shell .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
   margin-top: 12px;
