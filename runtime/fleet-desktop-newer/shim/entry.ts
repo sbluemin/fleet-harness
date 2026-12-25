@@ -65,7 +65,10 @@ function connectNative(deliver: (envelope: unknown) => void): ((call: string) =>
   }
   const webview = host.chrome?.webview;
   if (!webview) return null;
-  const streams = restoreEventStreams((id) => webview.postMessage({ cancelStream: id }));
+  // wry listens first, and its failure on anything but a string keeps the message from our listener. Tauri then reads the string:
+  // it answers what it cannot parse by running a script in the page, but drops a message without its key in silence.
+  const post = (body: object): void => webview.postMessage(JSON.stringify({ cmd: "", callback: 0, error: 0, payload: null, __TAURI_INVOKE_KEY__: "", ...body }));
+  const streams = restoreEventStreams((id) => post({ cancelStream: id }));
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let next = 0;
   webview.addEventListener("message", ({ data }) => {
@@ -77,7 +80,7 @@ function connectNative(deliver: (envelope: unknown) => void): ((call: string) =>
     waiting.delete(message.reply as number);
     if (message.error !== undefined) call.reject(new Error(String(message.error))); else call.resolve(message.value);
   });
-  return (call) => new Promise((resolve, reject) => { next += 1; waiting.set(next, { resolve, reject }); webview.postMessage({ fleet: next, call }); });
+  return (call) => new Promise((resolve, reject) => { next += 1; waiting.set(next, { resolve, reject }); post({ fleet: next, call }); });
 }
 
 function encode(_key: string, value: unknown): unknown {

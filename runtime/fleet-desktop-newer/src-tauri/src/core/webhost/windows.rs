@@ -1,5 +1,5 @@
-//! WebView2: a custom scheme registered in our own environment, `WebResourceRequested` with an `IStream` body, and object
-//! messages for the bridge (wry only reads string messages, so Tauri's IPC never sees them).
+//! WebView2: a custom scheme registered in our own environment, `WebResourceRequested` with an `IStream` body, and string
+//! messages for the bridge (wry's own listener runs first and fails on objects, see shim/entry.ts).
 //!
 //! WebView2 hands a response to the page only when its body has ended (measured: the head of a 6 s event stream arrived
 //! after 6 s). An event stream therefore answers at once with an empty body and `X-Fleet-Stream: <id>`, its bytes follow as
@@ -271,7 +271,7 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         let Some(args) = args else { return Ok(()) };
         // Only the top-level document raises this event; its address is checked all the same.
         let trusted = text(|out| args.Source(out)).starts_with(&format!("{APP_ORIGIN}/"));
-        let Ok(serde_json::Value::Object(message)) = serde_json::from_str(&text(|out| args.WebMessageAsJson(out))) else { return Ok(()) };
+        let Ok(serde_json::Value::Object(message)) = serde_json::from_str(&text(|out| args.TryGetWebMessageAsString(out))) else { return Ok(()) };
         if let (true, Some(id)) = (trusted, message.get("cancelStream").and_then(|id| id.as_u64())) { cancel_live(&owner.label, id); return Ok(()) }
         let (Some(id), Some(call)) = (message.get("fleet").and_then(|id| id.as_u64()), message.get("call").and_then(|call| call.as_str())) else { return Ok(()) };
         let (app, label) = (host.app.clone(), owner.label.clone());
