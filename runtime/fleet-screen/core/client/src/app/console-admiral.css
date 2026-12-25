@@ -4,7 +4,7 @@
   position: absolute;
   inset: 0;
   z-index: 70;
-  overflow: hidden;
+  overflow: clip;
   pointer-events: none;
 }
 
