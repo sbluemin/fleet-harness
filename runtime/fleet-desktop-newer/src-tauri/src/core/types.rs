@@ -58,3 +58,13 @@ pub struct RemoteApprovalPrompt {
     pub fingerprint: String,
     pub repairing: bool,
 }
+
+/// A Console other than home that this Desktop manages (a WSL distribution). Stopped ones stay listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedTarget {
+    /// Stable id without the `wsl:` prefix.
+    pub managed_key: String,
+    pub label: String,
+    /// Proven loopback origin while running, None when stopped or unproven.
+    pub origin: Option<String>,
+}

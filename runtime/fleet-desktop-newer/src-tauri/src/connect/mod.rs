@@ -69,6 +69,7 @@ struct ConnectionsImpl {
 }
 
 impl ports::Connections for ConnectionsImpl {
+    fn sync_managed_targets(&self, _: Vec<crate::core::types::ManagedTarget>) -> Vec<(String, String)> { vec![] }
     fn list(&self) -> Vec<ConnectionInfo> {
         self.registry.list_connection_info()
     }

@@ -53,6 +53,9 @@ pub trait Connections: Send + Sync {
     fn bootstrap(&self) -> Value;
     /// Register or refresh the home Console. Called by the shell once it is ready and on every recovery.
     fn home_ready(&self, origin: String, reason: &'static str);
+    /// The full list of managed targets besides home. Keeps stopped ones registered, tears down removed ones and those whose
+    /// origin changed. Returns `(managed_key, connection_id)` for what is registered now.
+    fn sync_managed_targets(&self, targets: Vec<ManagedTarget>) -> Vec<(String, String)>;
     /// Drop every relayed request of this connection.
     fn cancel(&self, connection_id: &str);
     /// OS-delivered fleet:// link. Queued until the screen is ready.

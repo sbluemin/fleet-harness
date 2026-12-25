@@ -37,7 +37,7 @@ pub fn run() {
 fn wire(app: &tauri::AppHandle, env: Arc<DesktopEnv>, log: Logger) -> crate::core::Result<()> {
     let bridge = Arc::new(Bridge::new(log.clone()));
     let hub = Arc::new(Hub::new());
-    let host = WebHost::new(app.clone(), bridge.clone(), log.clone());
+    let host = WebHost::new(app.clone(), bridge.clone(), log.clone(), env.user_data.join("webview"));
     let ctx = Ctx { app: app.clone(), env, log, bridge, hub, host };
 
     crate::core::e2e::start(&ctx);
