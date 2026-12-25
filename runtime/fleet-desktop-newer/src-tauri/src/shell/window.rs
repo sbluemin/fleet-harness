@@ -385,6 +385,8 @@ impl WindowController {
                 if !ctrl.is_quitting() {
                     api.prevent_close();
                     let _ = win_handle.hide();
+                    #[cfg(target_os = "windows")]
+                    super::window_windows::refresh_caption_overlay();
                     ctrl.ctx.hub.announce(Fact::MainWindowVisible(false));
                 }
             }
@@ -413,6 +415,8 @@ impl WindowController {
             let _ = window.set_focus();
         }
         self.place_traffic_lights_on(&window);
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.ctx.hub.announce(Fact::MainWindowVisible(true));
         self.emit_window_state_if_changed();
     }
@@ -426,12 +430,16 @@ impl WindowController {
             let _ = window.set_focus();
         }
         self.place_traffic_lights_on(&window);
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.ctx.hub.announce(Fact::MainWindowVisible(true));
     }
 
     pub fn hide_main_window(&self) {
         if let Some(window) = self.main_window() {
             let _ = window.hide();
+            #[cfg(target_os = "windows")]
+            super::window_windows::refresh_caption_overlay();
             self.ctx.hub.announce(Fact::MainWindowVisible(false));
         }
     }

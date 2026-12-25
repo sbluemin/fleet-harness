@@ -463,6 +463,7 @@ pub fn set_window_alpha(window: &WebviewWindow, alpha: f64) {
         }
         if let Some(ref mut st) = *overlay_lock().lock() {
             st.window_alpha = byte;
+            st.state_epoch = st.state_epoch.wrapping_add(1);
         }
         refresh_caption_overlay();
     }
@@ -516,6 +517,7 @@ struct OverlayState {
     last_dpi: u32,
     last_w: i32,
     last_h: i32,
+    state_epoch: u64,
     last_painted: Option<PaintedCaptionKey>,
 }
 
@@ -639,6 +641,7 @@ pub fn attach_main_window(
             last_dpi: dpi,
             last_w: 0,
             last_h: 0,
+            state_epoch: 0,
             last_painted: None,
         });
 
@@ -678,6 +681,7 @@ pub fn update_appearance(scheme: &str, symbol_color: &str) {
         let Some(ref mut st) = *guard else { return };
         st.dark_mode = dark;
         st.symbol_color = symbol_color.to_string();
+        st.state_epoch = st.state_epoch.wrapping_add(1);
         st.main_hwnd as Hwnd
     };
     unsafe {
@@ -698,6 +702,7 @@ pub fn set_startup_veil_state(active: bool, scheme: Option<&str>) {
         let Some(ref mut st) = *guard else { return };
         st.veil_active = active;
         st.veil_scheme = scheme.map(ToOwned::to_owned);
+        st.state_epoch = st.state_epoch.wrapping_add(1);
     }
     refresh_caption_overlay();
 }
@@ -707,6 +712,7 @@ pub fn set_fullscreen_state(fullscreen: bool) {
         let mut guard = overlay_lock().lock();
         let Some(ref mut st) = *guard else { return };
         st.fullscreen = fullscreen;
+        st.state_epoch = st.state_epoch.wrapping_add(1);
     }
     refresh_caption_overlay();
 }
@@ -760,6 +766,19 @@ pub fn refresh_caption_overlay() {
             ClientToScreen(main, &mut dst_screen);
         }
         let owner_visible = unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
+        let should_hide =
+            !owner_visible || st.fullscreen || st.window_alpha == 0 || strip_w <= 0 || strip_h <= 0;
+        if should_hide {
+            st.last_painted = None;
+            st.state_epoch = st.state_epoch.wrapping_add(1);
+            drop(guard);
+            unsafe {
+                if IsWindowVisible(overlay) != 0 {
+                    ShowWindow(overlay, SW_HIDE);
+                }
+            }
+            return;
+        }
         let maximized = unsafe { IsZoomed(main) != 0 };
         let resolved = resolve_windows_title_bar_overlay(
             Some(&st.symbol_color),
@@ -787,13 +806,9 @@ pub fn refresh_caption_overlay() {
             window_alpha: st.window_alpha,
         };
         let needs_repaint = st.last_painted.as_ref() != Some(&paint_key);
-        if needs_repaint {
-            st.last_painted = Some(paint_key);
-        }
+        let my_epoch = st.state_epoch;
         (
             overlay,
-            owner_visible,
-            st.fullscreen,
             st.window_alpha,
             dst_screen,
             strip_w,
@@ -806,13 +821,13 @@ pub fn refresh_caption_overlay() {
             st.hovered,
             st.pressed,
             needs_repaint,
+            paint_key,
+            my_epoch,
         )
     };
 
     let (
         overlay,
-        owner_visible,
-        fullscreen,
         window_alpha,
         dst_pt,
         w,
@@ -825,16 +840,9 @@ pub fn refresh_caption_overlay() {
         hovered,
         pressed,
         needs_repaint,
+        paint_key,
+        my_epoch,
     ) = snapshot;
-
-    if !owner_visible || fullscreen || window_alpha == 0 || w <= 0 || h <= 0 {
-        unsafe {
-            if IsWindowVisible(overlay) != 0 {
-                ShowWindow(overlay, SW_HIDE);
-            }
-        }
-        return;
-    }
 
     // Fast path for pure window moves: reposition the existing layered bitmap without re-rendering.
     if !needs_repaint {
@@ -867,9 +875,14 @@ pub fn refresh_caption_overlay() {
         pressed,
     );
 
+    let mut painted_ok = false;
     unsafe {
         let screen_dc = GetDC(ptr::null_mut());
-        let mem_dc = CreateCompatibleDC(screen_dc);
+        let mem_dc = if screen_dc.is_null() {
+            ptr::null_mut()
+        } else {
+            CreateCompatibleDC(screen_dc)
+        };
         let bmi = BitmapInfo {
             header: BitmapInfoHeader {
                 bi_size: std::mem::size_of::<BitmapInfoHeader>() as Dword,
@@ -883,7 +896,11 @@ pub fn refresh_caption_overlay() {
             colors: [0],
         };
         let mut bits: *mut std::ffi::c_void = ptr::null_mut();
-        let hbmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        let hbmp = if mem_dc.is_null() {
+            ptr::null_mut()
+        } else {
+            CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
+        };
         if !hbmp.is_null() && !bits.is_null() {
             ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
             let old = SelectObject(mem_dc, hbmp);
@@ -906,7 +923,12 @@ pub fn refresh_caption_overlay() {
                 &blend,
                 ULW_ALPHA,
             );
-            if ok == 0 {
+            if ok != 0 {
+                painted_ok = true;
+                if IsWindowVisible(overlay) == 0 {
+                    ShowWindow(overlay, SW_SHOWNOACTIVATE);
+                }
+            } else {
                 static LOGGED_ULW_ERR: Once = Once::new();
                 let err = GetLastError();
                 LOGGED_ULW_ERR.call_once(|| {
@@ -917,14 +939,36 @@ pub fn refresh_caption_overlay() {
                     }
                 });
             }
-            if IsWindowVisible(overlay) == 0 {
-                ShowWindow(overlay, SW_SHOWNOACTIVATE);
-            }
             SelectObject(mem_dc, old);
             DeleteObject(hbmp);
+        } else {
+            static LOGGED_DIB_ERR: Once = Once::new();
+            let err = GetLastError();
+            LOGGED_DIB_ERR.call_once(|| {
+                if let Some(ctrl) = overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) {
+                    ctrl.log_error(format!(
+                        "windows caption overlay CreateDIBSection failed (err={err})"
+                    ));
+                }
+            });
         }
-        DeleteDC(mem_dc);
-        ReleaseDC(ptr::null_mut(), screen_dc);
+        if !mem_dc.is_null() {
+            DeleteDC(mem_dc);
+        }
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
+    }
+
+    let mut guard = overlay_lock().lock();
+    if let Some(ref mut st) = *guard {
+        if st.overlay_hwnd == overlay as usize {
+            if painted_ok && st.state_epoch == my_epoch {
+                st.last_painted = Some(paint_key);
+            } else {
+                st.last_painted = None;
+            }
+        }
     }
 }
 
@@ -1090,6 +1134,7 @@ unsafe extern "system" fn main_subclass_proc(
                 if let Some(ref mut st) = *guard {
                     if st.hovered != next {
                         st.hovered = next;
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
                         true
                     } else {
                         false
@@ -1121,6 +1166,9 @@ unsafe extern "system" fn main_subclass_proc(
                     let was = st.hovered.is_some() || st.pressed.is_some();
                     st.hovered = None;
                     st.pressed = None;
+                    if was {
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
+                    }
                     was
                 } else {
                     false
@@ -1137,6 +1185,7 @@ unsafe extern "system" fn main_subclass_proc(
                     if let Some(ref mut st) = *guard {
                         st.pressed = Some(btn);
                         st.hovered = Some(btn);
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
                     }
                 }
                 refresh_caption_overlay();
@@ -1151,6 +1200,7 @@ unsafe extern "system" fn main_subclass_proc(
                     if let Some(ref mut st) = *guard {
                         let m = st.pressed == Some(btn);
                         st.pressed = None;
+                        st.state_epoch = st.state_epoch.wrapping_add(1);
                         m
                     } else {
                         false
@@ -1188,6 +1238,7 @@ unsafe extern "system" fn main_subclass_proc(
                         st.hovered = None;
                         st.pressed = None;
                     }
+                    st.state_epoch = st.state_epoch.wrapping_add(1);
                 }
             }
             refresh_caption_overlay();
