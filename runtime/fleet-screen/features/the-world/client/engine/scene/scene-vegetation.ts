@@ -50,7 +50,7 @@ import { addContactShadow, addFenceRun } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { changedBounds, RebuildInputCollector, type RebuildInputs, touchesAny } from "./scene-rebuild-diff.js";
 import { isMeadowGround, isThinnedByRegion } from "./scene-regions.js";
-import { minRoadDistance } from "./scene-road-query.js";
+import { addRoadInput, minRoadDistance } from "./scene-road-query.js";
 import {
   createFoliageLayer,
   type FoliageLayer,
@@ -1603,14 +1603,7 @@ function collectFoliageInputs(ctx: SceneContext): RebuildInputs {
   for (const b of grassClearBoxes) {
     inputs.addCircle(`b${b.cx},${b.cz},${b.halfW},${b.halfD},${b.cosY},${b.sinY}`, b.cx, b.cz, Math.hypot(b.halfW, b.halfD) + 0.5);
   }
-  for (const s of ctx.roads.roadSegments) {
-    // 더 좁은 길이 가까이 생기면 넓은 길의 여백 판정도 바뀐다. 가장 넓은 길의 여백까지 잡는다.
-    const pad = Math.abs(s.curveAmp) + Math.abs(s.curveAmp2 ?? 0) + s.width + 4.5;
-    inputs.add(
-      `r${s.ax},${s.az},${s.bx},${s.bz},${s.width},${s.curveAmp},${s.curvePhase},${s.curveAmp2 ?? 0},${s.curvePhase2 ?? 0}`,
-      Math.min(s.ax, s.bx) - pad, Math.min(s.az, s.bz) - pad, Math.max(s.ax, s.bx) + pad, Math.max(s.az, s.bz) + pad,
-    );
-  }
+  for (const segment of ctx.roads.roadSegments) addRoadInput(inputs, segment);
   // 꽃 색은 군락의 순번을 따르므로 순번도 내용에 넣는다.
   ctx.vegetation.outerFlowerAnchors.forEach((a, i) => {
     inputs.addCircle(`f${i},${a.x},${a.z},${a.count},${a.minR},${a.spread}`, a.x, a.z, a.minR + a.spread);

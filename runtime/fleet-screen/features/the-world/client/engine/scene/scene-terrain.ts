@@ -19,7 +19,8 @@ import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridge
 import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel, meadowSunPatch, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
-import { minRoadDistance } from "./scene-road-query.js";
+import { changedBounds, RebuildInputCollector, type RebuildInputs } from "./scene-rebuild-diff.js";
+import { addRoadInput, minRoadDistance } from "./scene-road-query.js";
 import type { MeadowFootstepSurface, MeadowSurfaceType } from "./scene-types.js";
 import { createTerrainTiles, type TerrainTiles } from "./scene-terrain-tiles.js";
 import type { SceneFrame } from "./scene-update.js";
@@ -36,6 +37,8 @@ interface TerrainTerraceCache {
 
 export interface TerrainState {
   terrainTiles: TerrainTiles;
+  /** `terrainTiles`를 마지막으로 칠할 때의 조건. */
+  paintedInputs: RebuildInputs;
   paintVertex: (x: number, z: number, y: number, out: Color) => void;
   terrainMat: MeshStandardMaterial;
   terrainZoneCache: TerrainTerraceCache[];
@@ -58,6 +61,7 @@ export function initTerrainState(ctx: SceneContext): void {
   ctx.terrain.terrainDayTint = new Color(0xffffff);
   ctx.terrain.terrainNightTint = new Color(0x6d8ab8);
   ctx.terrain.paintVertex = () => {};
+  ctx.terrain.paintedInputs = new Map();
   ctx.terrain.sampleBaseHeight = (x, z) => getTerrainBaseHeight(ctx, x, z);
 }
 
@@ -406,6 +410,17 @@ export function resolveMovement(ctx: SceneContext, curX: number, curZ: number, n
   return { x: rx, z: rz };
 }
 
+/** 땅의 높이와 색을 정하는 것 가운데 재건 때 바뀔 수 있는 것. */
+function collectTerrainInputs(ctx: SceneContext, villages: readonly WorldVillageSpec[]): RebuildInputs {
+  const inputs = new RebuildInputCollector();
+  for (const v of villages) {
+    inputs.addCircle(`v${v.x},${v.z},${v.radius},${v.gateAngle},${v.overallTier},${resolveEffectiveVillageTheme(v)}`, v.x, v.z, v.radius + 6);
+  }
+  for (const t of ctx.terrain.terrainZoneCache) inputs.addCircle(`t${t.x},${t.z},${t.outerR},${t.targetH}`, t.x, t.z, t.outerR);
+  for (const segment of ctx.roads.roadSegments) addRoadInput(inputs, segment);
+  return inputs.finish();
+}
+
 /** 마을·길에 맞춰 지형 색을 정하고 지형을 다시 만든다. */
 export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { regionField, regionTintScratch } = ctx.regions;
@@ -573,7 +588,9 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
 
     regionField.tint(vx, vz, vy, tmpCol, regionTintScratch);
   };
-  ctx.terrain.terrainTiles.rebuild();
+  const inputs = collectTerrainInputs(ctx, villages);
+  ctx.terrain.terrainTiles.refresh(changedBounds(ctx.terrain.paintedInputs, inputs));
+  ctx.terrain.paintedInputs = inputs;
 }
 
 export function getSurfaceType(ctx: SceneContext, x: number, z: number): MeadowSurfaceType {
