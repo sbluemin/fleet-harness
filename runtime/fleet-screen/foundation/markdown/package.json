@@ -41,6 +41,11 @@
       "types": "./openui.ts",
       "import": "./openui.ts",
       "default": "./openui.ts"
+    },
+    "./target-glyph": {
+      "types": "./target-glyph.ts",
+      "import": "./target-glyph.ts",
+      "default": "./target-glyph.ts"
     }
   },
   "dependencies": {

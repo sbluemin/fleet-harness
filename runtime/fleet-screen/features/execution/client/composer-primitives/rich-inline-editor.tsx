@@ -1023,7 +1023,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           const objective = slot.ref.kind === "objective" || slot.ref.kind === "peerObjective";
           return createPortal(<>
             <span className="fc-inline-ref-icon" aria-hidden="true">{content}</span>
-            {objective && <SwarmGlyph referenceId={slot.ref.id} />}
+            {objective && <SwarmGlyph referenceId={slot.ref.id} targetShown={custom === undefined && !slot.ref.emoji} />}
           </>, slot.node, slot.key);
         })}
       </>

@@ -42,6 +42,7 @@ export function ChatReferenceText({ text, references, language }: {
               label={label}
               title={label}
               tone={peer ? "amber" : computer ? "violet" : "blue"}
+              targetShown={peer && !host?.mark}
               icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : chrome ? "chrome" : "browser"} />}
             />
           );

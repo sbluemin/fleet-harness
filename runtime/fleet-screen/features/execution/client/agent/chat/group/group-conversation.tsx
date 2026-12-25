@@ -1,3 +1,4 @@
+import { TARGET_GLYPH_PATH } from "@fleet-console/markdown/target-glyph";
 import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -2037,10 +2038,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
 function ReportGoalGlyph() {
   return (
     <svg className="chat-inline-header-glyph group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1" />
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 8 13.4 2.6" />
-      <path d="M10.9 2.6h2.5v2.5" />
+      <path d={TARGET_GLYPH_PATH} />
     </svg>
   );
 }
@@ -2072,7 +2070,7 @@ function CommodoreReportGoals({ report, owner, open, language }: {
             stateClassName={objective.state ? `group-chat-goal-state is-state-${objective.state}` : "group-chat-goal-state"}
             dataAttributes={objective.state ? { "data-goal-state": objective.state } : undefined}
             glyph={<ReportGoalGlyph />}
-            label={<><SwarmGlyph referenceId={objective.id} />{objective.title}</>}
+            label={<><SwarmGlyph referenceId={objective.id} targetShown />{objective.title}</>}
             stateLabel={stateLabel}
             stateTone={active ? "active" : "default"}
             tone={toneOf(objectiveRecordAvatarKey(objective.id))}
