@@ -465,6 +465,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let quickHeight = QUICK_DEFAULT_HEIGHT;
   let chatOverflow: CompanionChatOverflow = { top: 0, bottom: 0 };
   /** 창 왼쪽 위에서 잰 카드의 자리. 창을 끌면 카드도 함께 간다. */
+  let roomSize = { width: 0, height: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
   let chatPassthrough = false;
@@ -705,9 +706,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const needed = talk.form === "quick"
       ? unionBounds(roomAround(card), quickRoom(workArea, chatAnchor, ADMIRAL_QUICK_WIDTH, preferredSize))
       : roomAround(card);
-    const current = chatWindow.getBounds();
+    // 배율이 정수가 아니면 창이 알려 주는 크기는 반올림된다. 되먹이면 부를 때마다 창이 자라므로 정한 크기를 쓴다.
+    const current = { ...chatWindow.getBounds(), ...roomSize };
     const room = fresh ? needed : containsBounds(current, roomAround(card)) ? current : unionBounds(current, needed);
     if (room !== current) chatWindow.setBounds(room);
+    roomSize = { width: room.width, height: room.height };
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
     applyChatHits();
   };
@@ -717,7 +720,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
       const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
-      const { width, height } = chatWindow.getBounds();
+      const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
       const y = Math.max(0, visible.y);
       chatWindow.setShape?.([{
