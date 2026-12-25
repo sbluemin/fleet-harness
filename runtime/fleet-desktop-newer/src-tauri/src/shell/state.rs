@@ -16,7 +16,6 @@ use crate::core::{types::Appearance, Result};
 pub const DEFAULT_ZOOM_LEVEL: f64 = 0.0;
 pub const MIN_ZOOM_LEVEL: f64 = -3.0;
 pub const MAX_ZOOM_LEVEL: f64 = 3.0;
-#[allow(dead_code)]
 pub const ZOOM_STEP: f64 = 0.5;
 
 pub const CANVAS_FAR_BACKGROUND_COLOR: &str = "#121212";
