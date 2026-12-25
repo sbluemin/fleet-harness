@@ -876,8 +876,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
     const onHitKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing || !latest.current.waysOpen) return;
-      if (event.key === "Escape") ways.close(true);
-      else if (/^Arrow/u.test(event.key)) waysBoxRef.current?.querySelector("button")?.focus({ preventScroll: true });
+      if (event.key === "Escape") {
+        ways.close(true);
+        if (latestPropsRef.current.talk.form !== "away") latestPropsRef.current.callbacks?.onResumeWriting?.();
+      } else if (/^Arrow/u.test(event.key)) waysBoxRef.current?.querySelector("button")?.focus({ preventScroll: true });
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -1058,6 +1060,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   };
   const leaveWays = (): void => {
     waysRef.current?.close(true);
+    if (chatOpen && callbacks?.onResumeWriting) {
+      callbacks.onResumeWriting();
+      return;
+    }
     const button = hitRef.current;
     if (!waysBoxRef.current?.contains(document.activeElement) || !button) return;
     returningFocus.current = true;

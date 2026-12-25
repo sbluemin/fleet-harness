@@ -17,9 +17,7 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
   readonly onOpenFlow: () => void;
 }) {
   const t = getCompanionT(locale);
-  const stopRef = useRef<HTMLButtonElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const leaving = useRef(false);
   const [open, setOpen] = useState(false);
   const area = { width: window.innerWidth, height: window.innerHeight };
 
@@ -43,13 +41,11 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
 
   const leave = (): void => {
     setOpen(false);
-    leaving.current = true;
-    stopRef.current?.focus({ preventScroll: true });
-    leaving.current = false;
+    focusAdmiralComposer();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     if (!open || event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") setOpen(false);
+    if (event.key === "Escape") leave();
     else if (event.key.startsWith("Arrow")) boxRef.current?.querySelector("button")?.focus({ preventScroll: true });
     else return;
     event.preventDefault();
@@ -62,12 +58,11 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
   return (
     <div className="companion-keyboard-ways" onBlur={onBlur}>
       <button
-        ref={stopRef}
         type="button"
         className="companion-keyboard-ways-stop"
         aria-label={t("companion.admiral")}
         aria-expanded={open}
-        onFocus={() => { if (!leaving.current) setOpen(true); }}
+        onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         onClick={() => onTalk({ type: "press" })}
       />

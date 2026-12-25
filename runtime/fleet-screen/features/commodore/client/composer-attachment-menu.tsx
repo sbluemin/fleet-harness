@@ -20,7 +20,6 @@ export function ComposerAttachmentMenu({ t, ct, id, referenceLabel, disabled, fi
   const menuId = id ?? generatedId;
   const [menuOpen, setMenuOpen] = useState(false);
   const plusRootRef = useRef<HTMLDivElement | null>(null);
-  const plusRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const plusAnchorRefs = useMemo(() => [plusRootRef] as const, []);
   usePopupDismiss({
@@ -30,7 +29,8 @@ export function ComposerAttachmentMenu({ t, ct, id, referenceLabel, disabled, fi
     outsidePolicy: "topmost",
     onDismiss: (reason) => {
       setMenuOpen(false);
-      if (reason === "escape") plusRef.current?.focus();
+      // 메뉴만 닫고 바로 이어서 쓸 수 있게 한다.
+      if (reason === "escape") inputRef.current?.focus();
     },
   });
   useEffect(() => {
@@ -64,7 +64,7 @@ export function ComposerAttachmentMenu({ t, ct, id, referenceLabel, disabled, fi
         <ComposerMenuItem glyph={<AttachImageIcon />} onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>{ct("composer.attach.image")}</ComposerMenuItem>
         <ComposerMenuItem glyph="@" keyHint="@" onClick={() => { setMenuOpen(false); inputRef.current?.openReferences(); }}>{referenceLabel ?? t("commodore.reference.menu")}</ComposerMenuItem>
       </ComposerMenu> : null}
-      <ComposerPlusButton ref={plusRef} aria-label={ct("composer.more")} title={ct("composer.more")} aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={disabled} onClick={() => setMenuOpen((open) => !open)} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }} />
+      <ComposerPlusButton aria-label={ct("composer.more")} title={ct("composer.more")} aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={disabled} onClick={() => setMenuOpen((open) => !open)} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }} />
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; inputRef.current?.focus(); }} />
     </div>
   );

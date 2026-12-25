@@ -5,6 +5,7 @@ import { admiralTalkReturnsFocus, type AdmiralTalkEvent } from "@fleet-console/p
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
 import type { CompanionAdmiralSource } from "../../../../features/companion/client/companion-admiral-source.js";
 import type { Companion3dRuntimeHandle } from "../../../../features/companion/client/companion-3d-runtime.js";
 import { CompanionOverlayStage, type CompanionMenuToggle } from "../../../../features/companion/client/companion-overlay-stage.js";
@@ -188,6 +189,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       else send(event);
     },
     onOpenFlow: () => openFleetFlow(),
+    onResumeWriting: focusAdmiralComposer,
     onPositionChange: (position) => rememberConsoleAdmiral(storage, { position }),
     onResetPosition() {
       rememberConsoleAdmiral(storage, { position: undefined, chatPosition: undefined });
