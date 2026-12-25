@@ -1,27 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  CONSOLE_PACKAGE_NAME,
-  CONSOLE_RELEASE_CHECKSUMS_ASSET,
-  CONSOLE_RELEASE_MANIFEST_ASSET,
-  CONSOLE_RELEASE_SCHEMA_VERSION,
-  CONSOLE_RELEASE_TARBALL_ALIAS,
-  consoleReleaseTagForVersion,
-  consoleTarballName,
-  isExperimentConsoleVersion,
-  isStableConsoleVersion,
-  parseConsoleReleaseManifest,
-} from "../runtime/fleet-protocol/release/index.ts";
+import { CONSOLE_PACKAGE_NAME, CONSOLE_RELEASE_ASSETS } from "../runtime/fleet-protocol/release/index.ts";
 import {
   checkReleaseDirSurface,
   formatSurfaceReportText,
   runTarballSmokeServe,
 } from "./check-dist-package-surface.mjs";
+import { prepareFreshOutDir, resolveReleaseTag, withoutNpmConfig, writeReleaseAssets } from "./release-assets.mjs";
 
 // GitHub Release에 올릴 Console 자산을 만든다. stable 릴리스(stable-release.yml의 console-assets)와
 // 지휘관이 로컬에서 게시하는 실험 prerelease가 같은 경로를 쓴다 — 두 경로의 자산이 갈라지면
@@ -65,18 +54,9 @@ async function main(options) {
   const original = readFileSync(PKG_PATH, "utf8");
   const pkg = JSON.parse(original);
   const version = options.version ?? pkg.version;
-  const tag = consoleReleaseTagForVersion(version);
-  if (tag === null) throw new Error(`Unsupported Console release version: ${version} (expected X.Y.Z or X.Y.Z-exp.N)`);
   if (pkg.name !== CONSOLE_PACKAGE_NAME) throw new Error(`${PKG_PATH} names ${pkg.name}, not ${CONSOLE_PACKAGE_NAME}`);
-  if (version !== pkg.version && !isExperimentConsoleVersion(version)) {
-    throw new Error(`Version ${version} differs from ${pkg.name}@${pkg.version}; only an experimental X.Y.Z-exp.N may override the tree version.`);
-  }
-
-  const outDir = path.resolve(options.out);
-  if (existsSync(outDir) && readdirSync(outDir).length > 0) {
-    throw new Error(`${outDir} is not empty; use a fresh directory so no stale asset is uploaded.`);
-  }
-  mkdirSync(outDir, { recursive: true });
+  const tag = resolveReleaseTag(version, pkg);
+  const outDir = prepareFreshOutDir(options.out);
 
   if (!options.skipBuild) {
     execFileSync("pnpm", ["--filter", `${CONSOLE_PACKAGE_NAME}...`, "build"], {
@@ -97,20 +77,8 @@ async function main(options) {
     writeFileSync(PKG_PATH, original);
   }
 
-  const tarballName = consoleTarballName(version);
-  const tarballPath = path.join(outDir, tarballName);
-  renameOrCopy(packed, tarballPath);
+  const tarballPath = writeReleaseAssets({ outDir, assets: CONSOLE_RELEASE_ASSETS, packed, version, tag, enginesNode: pkg.engines.node });
   rmSync(packDir, { recursive: true, force: true });
-  copyFileSync(tarballPath, path.join(outDir, CONSOLE_RELEASE_TARBALL_ALIAS));
-
-  const tarball = { name: tarballName, size: statSync(tarballPath).size, sha256: sha256(tarballPath) };
-  const manifest = { schema: CONSOLE_RELEASE_SCHEMA_VERSION, package: CONSOLE_PACKAGE_NAME, version, tag, tarball, engines: { node: pkg.engines.node } };
-  const parsed = parseConsoleReleaseManifest(manifest, isStableConsoleVersion(version) ? {} : { tag });
-  if (!parsed.ok) throw new Error(`Generated manifest is rejected by the release contract: ${parsed.reason}`);
-  writeFileSync(path.join(outDir, CONSOLE_RELEASE_MANIFEST_ASSET), `${JSON.stringify(manifest, null, 2)}\n`);
-  // GNU coreutils 형식(`<hex>␠␠<name>`)이라 `shasum -a 256 -c`와 `sha256sum -c`가 그대로 읽는다.
-  const sums = [tarballName, CONSOLE_RELEASE_TARBALL_ALIAS, CONSOLE_RELEASE_MANIFEST_ASSET].map((name) => `${sha256(path.join(outDir, name))}  ${name}`);
-  writeFileSync(path.join(outDir, CONSOLE_RELEASE_CHECKSUMS_ASSET), `${sums.join("\n")}\n`);
 
   // v1.324.0 고정 표면 대비 릴리스 자산 4종·타볼 엔트리·게시 manifest·3개 export/타입을 기계 대조한다.
   const surfaceReport = await checkReleaseDirSurface(outDir, { expectedVersion: version, repoRoot: REPO_ROOT });
@@ -139,21 +107,4 @@ function writeSurfaceJson(targetPath, report) {
   const resolved = path.resolve(targetPath);
   mkdirSync(path.dirname(resolved), { recursive: true });
   writeFileSync(resolved, `${JSON.stringify(report, null, 2)}\n`);
-}
-
-// pnpm이나 npm 스크립트 아래에서 실행되면 npm_config_*가 새어 들어와 pack·설치의 대상과 prefix를 바꾼다.
-function withoutNpmConfig(env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !key.toLowerCase().startsWith("npm_config_")));
-}
-
-function renameOrCopy(from, to) {
-  try {
-    renameSync(from, to);
-  } catch {
-    copyFileSync(from, to);
-  }
-}
-
-function sha256(filePath) {
-  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 }

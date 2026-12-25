@@ -5,9 +5,9 @@ import path from "node:path";
 
 import { resolvePathBinary, type ResolveBinaryOptions, type ResolvedBinary } from "@fleet-console/process";
 import {
-  CONSOLE_RELEASE_TARBALL_ALIAS,
   consoleReleaseLatestAssetUrl,
   consoleReleaseTarballUrl,
+  releaseAssetsOf,
   type ConsoleReleaseManifest,
 } from "@fleet-console/protocol/release";
 
@@ -101,8 +101,8 @@ export function globalTarballInstallArgs(prefixArgs: readonly string[], tarballP
  * Commands a person can run when Console cannot install for them. They point at the release asset
  * itself, never at the npm registry, so a manual update lands on the same build an automatic one would.
  */
-export function formatConsoleReleaseInstallCommands(manifest: Pick<ConsoleReleaseManifest, "tag" | "tarball"> | null): readonly string[] {
-  const url = manifest === null ? consoleReleaseLatestAssetUrl(CONSOLE_RELEASE_TARBALL_ALIAS) : consoleReleaseTarballUrl(manifest);
+export function formatConsoleReleaseInstallCommands(manifest: Pick<ConsoleReleaseManifest, "tag" | "tarball"> | null, packageName?: string): readonly string[] {
+  const url = manifest === null ? consoleReleaseLatestAssetUrl(releaseAssetsOf(packageName).tarballAlias) : consoleReleaseTarballUrl(manifest);
   return [`npm i -g ${url}`, `pnpm add -g ${url}`];
 }
 
@@ -176,14 +176,15 @@ function detectGlobalRoot(deps: ResolvedUpdaterDeps, command: GlobalPackageManag
       return createManagerDetection(deps, command, resolvedRoot, resolved);
     }
 
-    const expectedPackageDir = joinPathForPlatform(deps.platform, globalRoot, deps.packageNames[0]);
-    try {
-      const resolvedPackageDir = normalizePath(deps, deps.realpath(expectedPackageDir));
-      if (resolvedPackageDir === normalizedPackageRoot) {
-        return createManagerDetection(deps, command, resolvedRoot, resolved);
+    for (const packageName of deps.packageNames) {
+      try {
+        const resolvedPackageDir = normalizePath(deps, deps.realpath(joinPathForPlatform(deps.platform, globalRoot, packageName)));
+        if (resolvedPackageDir === normalizedPackageRoot) {
+          return createManagerDetection(deps, command, resolvedRoot, resolved);
+        }
+      } catch {
+        // pnpm 글로벌 루트에 패키지 심링크가 없으면 일반 미탐지로 처리한다.
       }
-    } catch {
-      // pnpm 글로벌 루트에 패키지 심링크가 없으면 일반 미탐지로 처리한다.
     }
   } catch (error) {
     deps.report?.(`Failed to detect global ${command} install: ${formatError(error)}`);

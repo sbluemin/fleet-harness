@@ -1,3 +1,4 @@
+import { isFleetPackageName } from "@fleet-console/protocol/release";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +12,6 @@ const CONSOLE_BIN = "fleet-console";
 // stop은 Console이 정리를 마칠 때까지 최대 10s 기다린 뒤에야 정체를 다시 증명하고 강제 종료한다. 정체 증명(health·ps)까지 더한
 // 최악 소요는 20s를 넘을 수 있다. 그보다 먼저 끊으면 Console이 살아 있는 채로 설치가 진행되어 이 정지의 목적(파일 잠금 해제)을 잃는다.
 const STOP_TIMEOUT_MS = 30_000;
-const CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 
 export interface StopRunningConsoleDeps {
   readonly env?: NodeJS.ProcessEnv;
@@ -74,7 +74,7 @@ export function resolveSiblingConsoleCliPath(moduleUrl: string = import.meta.url
       const packageJsonPath = path.join(dir, "package.json");
       if (fs.existsSync(packageJsonPath)) {
         const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as { name?: string };
-        if (pkg.name === CONSOLE_PACKAGE_NAME) {
+        if (isFleetPackageName(pkg.name)) {
           const candidate = path.join(dir, "dist", "cli.mjs");
           return fs.existsSync(candidate) ? candidate : undefined;
         }

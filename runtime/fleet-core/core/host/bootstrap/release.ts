@@ -1,6 +1,8 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { releaseAssetsOf } from "@fleet-console/protocol/release";
+
 import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 
 export type FleetConsoleChannel = "stable" | "local";
@@ -9,6 +11,8 @@ export interface FleetConsoleRelease {
   readonly channel: FleetConsoleChannel;
   readonly version: string;
   readonly packageRoot: string;
+  /** The published package at `packageRoot`. Its updates come from that package's own release assets. */
+  readonly packageName?: string;
 }
 
 export function readFleetConsoleRelease(env: NodeJS.ProcessEnv = process.env): FleetConsoleRelease {
@@ -28,8 +32,8 @@ function readPackageChannel(packageRoot: string, requireFromHere = createRequire
 
 function readReleaseAt(packageRoot: string, channel: FleetConsoleChannel, requireFromHere = createRequire(import.meta.url)): FleetConsoleRelease {
   const packageJsonPath = path.join(packageRoot, "package.json");
-  const pkg = requireFromHere(packageJsonPath) as { version?: string };
-  return { channel, version: pkg.version ?? "", packageRoot };
+  const pkg = requireFromHere(packageJsonPath) as { name?: string; version?: string };
+  return { channel, version: pkg.version ?? "", packageRoot, packageName: releaseAssetsOf(pkg.name).package };
 }
 
 function resolvePackageJsonPath(requireFromHere: NodeJS.Require): string {

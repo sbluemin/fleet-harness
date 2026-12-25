@@ -1,3 +1,4 @@
+import { isFleetPackageName } from "@fleet-console/protocol/release";
 import crypto from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
@@ -121,7 +122,6 @@ interface StoredEventsTicket {
 
 const DEFAULT_EVENTS_TICKET_TTL_MS = 10_000;
 const TICKET_BODY_MAX_BYTES = 4 * 1024;
-const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 
 function resolveConsolePackageRequire(currentFile: string, fallback: ReturnType<typeof createRequire>) {
   const explicitRoot = process.env.FLEET_CONSOLE_PACKAGE_ROOT;
@@ -147,7 +147,7 @@ function isFleetConsolePackage(packageJson: string): boolean {
   if (!existsSync(packageJson)) return false;
   try {
     const manifest = JSON.parse(readFileSync(packageJson, "utf8")) as { readonly name?: unknown };
-    return manifest.name === FLEET_CONSOLE_PACKAGE_NAME;
+    return isFleetPackageName(manifest.name);
   } catch {
     return false;
   }

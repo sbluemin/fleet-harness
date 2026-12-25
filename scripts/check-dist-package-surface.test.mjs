@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import {
+  FLEET_CORE_SURFACE,
   FROZEN_V1_324_0_SURFACE,
   checkExternalDependencyRangeSync,
   checkPublishedManifest,
@@ -18,6 +19,7 @@ import {
   inspectDtsSurface,
   prepareIsolatedSmokeEnv,
 } from "./check-dist-package-surface.mjs";
+import { createPublishedFleetCoreManifest } from "./pack-fleet-console-manifest.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECK_SCRIPT = path.join(__dirname, "check-dist-package-surface.mjs");
@@ -540,4 +542,21 @@ test("isolates smoke HOME, XDG, npm cache, and agent CLI stubs strictly inside t
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test("accepts a core package without the browser screen and rejects one that carries it", async () => {
+  const toCore = (files) => {
+    for (const name of [...files.keys()]) {
+      if (name.startsWith("package/dist/client/") || name === "package/postinstall.mjs" || name === "package/AGENTS.md") files.delete(name);
+    }
+    files.set("package/package.json", { content: JSON.stringify(createPublishedFleetCoreManifest(buildValidPackageJson())), mode: 0o644 });
+  };
+  const check = ({ tarballPath }) => checkTarballSurface(tarballPath, { expectedVersion: TEST_VERSION, repoRoot: null, surface: FLEET_CORE_SURFACE });
+
+  assert.deepEqual((await withReleaseFixture({ mutateTarball: toCore }, check)).problems, []);
+  const leaked = await withReleaseFixture({ mutateTarball: (files) => {
+    toCore(files);
+    files.set("package/dist/client/index.html", { content: "<html></html>", mode: 0o644 });
+  } }, check);
+  assert.ok(leaked.problems.some((problem) => problem.includes("dist/client/index.html")));
 });

@@ -1,3 +1,5 @@
+import { releaseAssetsOf } from "@fleet-console/protocol/release";
+
 import {
   command,
   commandRow,
@@ -17,7 +19,7 @@ export function isFleetVersionArg(value: string | undefined): boolean {
 }
 
 export function buildFleetVersionText(release: FleetCliRelease = readFleetCliRelease()): string {
-  return `@dotobokuri/fleet-console ${release.version} (${formatFleetCliReleaseLabel(release)})\n`;
+  return `${releaseAssetsOf(release.packageName).package} ${release.version} (${formatFleetCliReleaseLabel(release)})\n`;
 }
 
 export interface BuildFleetHelpTextOptions extends ResolveColorEnabledOptions {

@@ -529,6 +529,11 @@ jobs:
         env:
           NEXT_VERSION: ${{ needs.release.outputs.next_version }}
         run: node scripts/pack-fleet-console-release.mjs --version "$NEXT_VERSION" --out "$RUNNER_TEMP/console-assets" --smoke --skip-build
+      # 화면 없는 서버 패키지. 같은 빌드에서 만들어 같은 초안에 따로 올린다. Console 자산은 바뀌지 않는다.
+      - name: Pack Fleet core release assets
+        env:
+          NEXT_VERSION: ${{ needs.release.outputs.next_version }}
+        run: node scripts/pack-fleet-core-release.mjs --version "$NEXT_VERSION" --out "$RUNNER_TEMP/core-assets" --smoke --skip-build
       - name: Upload Console release assets to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -540,7 +545,7 @@ jobs:
             echo "Release $NEXT_TAG is already published. Keeping its Console assets."
             exit 0
           fi
-          gh release upload "$NEXT_TAG" "$RUNNER_TEMP"/console-assets/* --clobber
+          gh release upload "$NEXT_TAG" "$RUNNER_TEMP"/console-assets/* "$RUNNER_TEMP"/core-assets/* --clobber
 
   # release 잡과 동시에 시작한다. 빌드하는 것은 릴리스 커밋의 부모(검증한 revision)에 같은 셸 버전을 적은
   # 트리다 — 릴리스 커밋이 그 위에 더하는 다른 버전 필드와 changelog는 설치본에 들어가지 않는다.
