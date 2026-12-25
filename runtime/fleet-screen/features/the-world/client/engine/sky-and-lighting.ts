@@ -1005,6 +1005,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   // 노을·밤 모닥불 & 가로등 지면 호박빛 후광 풀 (맑은 낮 visible=false → Draw Call 0)
   const warmHaloGeo = new PlaneGeometry(1, 1);
   warmHaloGeo.rotateX(-Math.PI / 2);
+  // 땅 메시는 격자라서 계산한 높이보다 조금 솟는 곳이 있다. 깊이를 당겨 그 자리에서 빛이 각지게 잘리지 않게 한다.
   const campfireHaloMat = new MeshBasicMaterial({
     color: 0xffa042,
     map: warmGroundGlowTex,
@@ -1013,8 +1014,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
   const campfireHalos = createGroundHaloLayer(warmHaloGeo, campfireHaloMat, MAX_CAMPFIRE_GROUND_HALOS);
   group.add(campfireHalos.mesh);
@@ -1027,8 +1028,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
   const lampHalos = createGroundHaloLayer(warmHaloGeo, lampHaloMat, MAX_LAMP_GROUND_HALOS);
   group.add(lampHalos.mesh);
@@ -1042,8 +1043,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
   const windowHalos = createGroundHaloLayer(warmHaloGeo, windowHaloMat, MAX_WINDOW_GROUND_HALOS);
   group.add(windowHalos.mesh);
