@@ -921,6 +921,7 @@ pub fn attach_main_window(
     let dark = initial_scheme != "light";
     UI_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     let _ = APP_HANDLE.set(window.app_handle().clone());
+    let _ = window.with_webview(|view| forward_shortcuts(&view.controller()));
 
     unsafe {
         // Windows 11 rounded corners + dark/light border mode.
@@ -1610,6 +1611,26 @@ unsafe extern "system" fn main_subclass_proc(
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+/// The keyboard belongs to WebView2's own process, so the window never sees WM_KEYDOWN while a page has the focus.
+/// WebView2 offers Ctrl combinations and function keys here before the page gets them, as Electron does for menu accelerators.
+pub fn forward_shortcuts(controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller) {
+    use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*};
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && handle_windows_shortcut(key) {
+                args.SetHandled(true)?;
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    let _ = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) };
 }
 
 /// Handles menu-free Windows shortcuts matching `menu.ts nonDarwinConsoleActions` + `Ctrl+W`:

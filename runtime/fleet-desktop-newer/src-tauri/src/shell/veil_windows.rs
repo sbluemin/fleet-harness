@@ -149,6 +149,7 @@ pub async fn mount_veil_view(
                     finish(Err("CreateCoreWebView2Controller returned null controller".into()));
                     return Ok(());
                 };
+                window_windows::forward_shortcuts(&controller);
                 let webview = match controller.CoreWebView2() {
                     Ok(w) => w,
                     Err(err) => {
