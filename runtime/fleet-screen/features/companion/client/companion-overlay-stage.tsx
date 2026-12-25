@@ -1,9 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import {
+  type AdmiralTalk,
+  type AdmiralTalkEvent,
+} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
 import {
@@ -13,6 +19,7 @@ import {
   type CompanionActorSize,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
+  type CompanionChatRequest,
   type CompanionConnectionDescriptor,
   type CompanionFinishedWork,
   type CompanionDisplayDescriptor,
@@ -32,6 +39,9 @@ import {
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
+import { admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
+import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
+import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
 import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
@@ -211,6 +221,30 @@ function isOverHitTarget(
   });
 }
 
+/** 호스트나 운영체제가 움직임을 줄였는가. */
+function useReducedMotion(reduced: boolean): boolean {
+  const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const system = useSyncExternalStore(
+    (listener) => {
+      query?.addEventListener("change", listener);
+      return () => query?.removeEventListener("change", listener);
+    },
+    () => query?.matches === true,
+  );
+  return reduced || system;
+}
+
+/** 제독에게서 고른 것을 공용 규칙이 아는 일로 옮긴다. */
+function toTalkEvent({ notice, openMode, openAsk }: CompanionChatRequest): AdmiralTalkEvent {
+  // 제독 자신의 오류는 고를 소식이 따로 없어 대화에서 본다.
+  if (notice && notice.id !== "admiral") return { type: "pick", notice };
+  if (notice || openMode) return { type: "chat", mode: openMode ?? "chat", openAsk };
+  return { type: "press" };
+}
+
+const sameAnchor = (a: CompanionPlacementAnchor | null, b: CompanionPlacementAnchor, slackY: number): boolean =>
+  a !== null && Math.abs(a.x - b.x) <= 5 && Math.abs(a.y - b.y) <= slackY && Math.abs((a.actorSize ?? 0) - (b.actorSize ?? 0)) <= 1;
+
 interface OverlayContextMenuState {
   readonly clickX: number;
   readonly clickY: number;
@@ -231,7 +265,10 @@ export interface CompanionOverlayMountState {
   readonly paused?: boolean | undefined;
   readonly theme: "dark" | "light";
   readonly locale: string;
-  readonly chatOpen: boolean;
+  /** 제독과 말하는 자리의 상태. 대화 창이 다른 앱 뒤에 있으면 호스트가 접힌 것으로 알린다. */
+  readonly talk: AdmiralTalk;
+  /** 퀵 입력이 차지한 자리. 작업 영역 왼쪽 위에서 잰다. */
+  readonly quickBounds?: CompanionBounds | null | undefined;
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
@@ -274,7 +311,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     paused = false,
     theme,
     locale,
-    chatOpen,
+    talk,
+    quickBounds = null,
     behaviorPreferences,
     batteryStillActive = false,
     chatShortcut = null,
@@ -285,6 +323,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     callbacks,
   } = props;
   const t = getCompanionT(locale);
+  const still = useReducedMotion(reducedMotion);
+  const chatOpen = talk.form !== "away";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 포인터를 받는 면. 캔버스는 이 안에서 제독을 따라다닌다. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -328,9 +368,33 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [notices, setNotices] = useState<readonly CompanionNotice[]>([]);
   /** 몸과 목록 사이의 빈틈을 지나는 동안 닫히지 않게 조금 늦게 닫는다. */
   const [listOpen, setListOpen] = useState(false);
+
+  /** 말과 팝오버가 기대는 제독의 자리. 작은 깡충거림은 따라가지 않는다. */
+  const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
+  const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
+  const showsWords = visible && !chatOpen && talk.words !== null;
+  const [speech, setSpeech] = useState({ said: "", reply: "" });
+  const [wordsBounds, setWordsBounds] = useState<CompanionBounds | null>(null);
+  const tell = (event: AdmiralTalkEvent): void => {
+    const at = anchorRef.current;
+    const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
+    if (at && connectionId) latestPropsRef.current.callbacks?.onTalk?.(event, { connectionId, anchor: at });
+  };
+  const tellRef = useRef(tell);
+  tellRef.current = tell;
+  const [wordsPassed] = useState(() => () => tellRef.current({ type: "passed" }));
+  const [wordsSeen] = useState(() => () => tellRef.current({ type: "seen" }));
+
+  const [waysOpen, setWaysOpen] = useState(false);
+  const waysRef = useRef<AdmiralWaysTracker | null>(null);
+  const waysBoxRef = useRef<HTMLDivElement | null>(null);
+  const taken = showsWords ? wordsBounds : talk.form === "quick" ? quickBounds : null;
+  const lift = taken && anchor ? computeFinishedLift(workArea, anchor, taken) : 0;
+
   const finished = useFinishedWork({
     visible,
-    muted: chatOpen,
+    muted: talk.form === "chat",
+    held: lift === null,
     isPointerOnText: () => isOverHitTarget(
       surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea, "[data-companion-finished]",
     ),
@@ -441,6 +505,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     }
     activate();
   };
+  /** 한 번 만든 이벤트 처리기가 읽는 지금 모습. */
+  const latest = useRef({ menuOpen: false, dragging: false, waysOpen: false });
+  latest.current = { menuOpen: contextMenu !== null, dragging: isDraggingActor, waysOpen };
+  const externalPointer = useRef(false);
+  const returningFocus = useRef(false);
 
   const handleDisplaysTriggerClick = (): void => {
     cancelMenuHover();
@@ -453,7 +522,21 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   useEffect(() => {
     runtimeRef.current?.setInteractionLocked(contextMenu !== null);
+    if (contextMenu !== null) waysRef.current?.close(true);
   }, [contextMenu]);
+
+  useEffect(() => {
+    runtimeRef.current?.setHeld(waysOpen);
+    // 커서 밑에서 접히면 떠났다고 알릴 것이 남지 않는다.
+    if (!waysOpen && !isOverHitTarget(surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea)) {
+      runtimeRef.current?.setBadgeHovering(false);
+    }
+  }, [waysOpen]);
+
+  const waysEnabled = visible && !isDraggingActor;
+  useEffect(() => {
+    if (!waysEnabled) waysRef.current?.close();
+  }, [waysEnabled]);
 
   useEffect(() => {
     if (visible) return;
@@ -525,24 +608,39 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
+      onExternalPointer: (point, onActor) => {
+        externalPointer.current = point !== null;
+        if (point) waysRef.current?.move(point, onActor, false);
+        else waysRef.current?.leave();
+      },
       onOverlayMarkerChange: setMarker,
-      onActorHitChange: actorOnly ? (hit) => {
+      onActorHitChange: (hit) => {
+        if (hit) {
+          const next: CompanionPlacementAnchor = {
+            x: Math.round(hit.hitX),
+            y: Math.round(hit.hitY),
+            actorSize: runtimeRef.current?.getPerfStats().admiral?.actorSizePx,
+          };
+          anchorRef.current = next;
+          setAnchor((current) => sameAnchor(current, next, latestPropsRef.current.talk.words ? 18 : 5) ? current : next);
+        }
         const button = hitRef.current;
-        if (!button) return;
+        if (!actorOnly || !button) return;
         button.hidden = hit === null;
         if (!hit) return;
         const area = latestPropsRef.current.workArea;
         button.style.left = `${((hit.hitX - hit.hitRadius) / area.width) * 100}%`;
         button.style.top = `${((hit.hitY - hit.hitRadius) / area.height) * 100}%`;
         button.style.width = button.style.height = `${hit.hitRadius * 2}px`;
-      } : undefined,
+      },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           setIsHoveringActor(!passthrough);
           latestPropsRef.current.callbacks?.onPointerPassthroughChange?.(passthrough);
         },
         onOpenChat(request) {
-          latestPropsRef.current.callbacks?.onOpenChat?.(request);
+          waysRef.current?.close(true);
+          latestPropsRef.current.callbacks?.onTalk?.(toTalkEvent(request), { connectionId: request.connectionId, anchor: request.anchor });
         },
         onPositionChange(position) {
           latestPropsRef.current.callbacks?.onPositionChange?.(position);
@@ -551,7 +649,22 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     });
     runtimeRef.current = runtime;
     latestPropsRef.current.onRuntimeReady?.(runtime);
-    if (initial.chatOpen) runtime.setSelected(true);
+    if (initial.talk.form !== "away") runtime.setSelected(true);
+
+    const ways = createAdmiralWaysTracker({
+      onChange: setWaysOpen,
+      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible,
+      box: () => {
+        const box = waysBoxRef.current?.getBoundingClientRect();
+        const area = surface.getBoundingClientRect();
+        if (!box || !area.width || !area.height) return null;
+        const { width, height } = latestPropsRef.current.workArea;
+        const toX = (x: number): number => (x - area.left) * width / area.width;
+        const toY = (y: number): number => (y - area.top) * height / area.height;
+        return { left: toX(box.left), top: toY(box.top), right: toX(box.right), bottom: toY(box.bottom) };
+      },
+    });
+    waysRef.current = ways;
 
     const source = createCompanionAdmiralSource({
       homeConnectionId: initial.homeConnectionId,
@@ -566,6 +679,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         if (admiral?.admiralStarState === "idle" && sourceRef.current) finishedRef.current.clear();
       },
       onWorkFinished: (work, live) => finishedRef.current.add(work, live),
+      onSpeech: (next) => {
+        const language = resolveCompanionLocale(latestPropsRef.current.locale);
+        if (next.kind === "silent") {
+          tellRef.current({ type: "silent" });
+          return;
+        }
+        const text = admiralSummaryLines(next.text, language).join(next.kind === "said" ? " " : "\n");
+        setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
+        if (next.kind === "replied") tellRef.current({ type: "replied" });
+      },
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -578,6 +701,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     latestPropsRef.current.onSourceReady?.(source);
 
     let capturedPointerId: number | null = null;
+    let touching = false;
 
     const releasePointerCaptureSafe = (pointerId: number | null): void => {
       if (pointerId === null) return;
@@ -605,6 +729,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
 
     const onWindowPointerMove = (event: PointerEvent): void => {
+      const [x, y] = localPoint(event);
+      // 터치는 떠 있는 커서가 없다. 누른 동안의 움직임만 뜻이 있다.
+      if (event.pointerType !== "touch" || event.buttons !== 0) {
+        const covered = !(event.target instanceof Node && stageRef.current?.contains(event.target));
+        ways.move({ x, y }, !(actorOnly && covered) && runtime.pickAdmiralAt(x, y) !== null, event.buttons !== 0);
+      }
       // 다른 화면이 제독 위를 덮었거나 그 화면이 끌기를 쥐고 있으면 커서가 제독에 닿은 것이 아니다.
       if (actorOnly && capturedPointerId === null && !(event.target instanceof Node && stageRef.current?.contains(event.target))) {
         runtime.handlePointerLeave();
@@ -614,6 +744,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
 
     const onDocumentLeave = (): void => {
+      // 운영체제에서 커서를 읽어 오는 동안에는 그쪽이 떠남을 알린다.
+      if (!externalPointer.current) ways.leave();
       runtime.handlePointerLeave();
     };
 
@@ -625,6 +757,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
     const onCanvasPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
+      const { pointerId } = event;
+      const [downX, downY] = localPoint(event);
+      if (runtime.pickAdmiralAt(downX, downY)) {
+        ways.press({ x: downX, y: downY }, event.pointerType === "touch", () => {
+          // 길게 누른 손을 떼는 것은 제독을 누른 것이 아니다.
+          releasePointerCaptureSafe(pointerId);
+          runtime.handlePointerCancel(pointerId);
+        });
+      }
       const hit = runtime.handlePointerDown(...localPoint(event), event.pointerId);
       if (hit && typeof surface.setPointerCapture === "function") {
         try {
@@ -636,19 +777,30 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       }
     };
 
+    // 펴진 팝오버 밖을 누르면 접는다. 누른 것은 막지 않는다.
+    const onWindowPointerDown = (event: PointerEvent): void => {
+      touching = event.pointerType === "touch";
+      if (event.target instanceof Node && (waysBoxRef.current?.contains(event.target) || hitRef.current?.contains(event.target))) return;
+      ways.close();
+    };
+
     const onWindowPointerUp = (event: PointerEvent): void => {
+      ways.release();
       if (event.button !== 0 && capturedPointerId !== event.pointerId) return;
       releasePointerCaptureSafe(event.pointerId);
       runtime.handlePointerUp(...localPoint(event), event.pointerId);
     };
 
     const onWindowPointerCancel = (event: PointerEvent): void => {
+      ways.release();
       releasePointerCaptureSafe(event.pointerId);
       runtime.handlePointerCancel(event.pointerId);
     };
 
     const onCanvasContextMenu = (event: MouseEvent): void => {
       event.preventDefault();
+      // 길게 누르기는 팝오버를 편다. 우클릭 메뉴까지 부르지 않는다.
+      if (touching) return;
       const hit = runtime.pickAdmiralAt(...localPoint(event));
       if (!hit) {
         closeContextMenu();
@@ -682,7 +834,30 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     // 포인터 클릭은 위에서 처리한다. 여기에는 키보드로 누른 것만 온다.
     const onHitClick = (event: MouseEvent): void => { if (event.detail === 0) runtime.openChat(); };
     const hitButton = hitRef.current;
+    const onHitFocus = (): void => {
+      if (returningFocus.current) return;
+      if (hitButton?.matches(":focus-visible")) ways.pin();
+    };
+    const onHitKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || !latest.current.waysOpen) return;
+      if (event.key === "Escape") ways.close(true);
+      else if (/^Arrow/u.test(event.key)) waysBoxRef.current?.querySelector("button")?.focus({ preventScroll: true });
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // 초점이 제독과 팝오버를 모두 떠나면 접는다.
+    const onStageFocusOut = (event: FocusEvent): void => {
+      const next = event.relatedTarget;
+      if (!ways.isPinned() || (next instanceof Node && (hitButton?.contains(next) || waysBoxRef.current?.contains(next)))) return;
+      if (event.target instanceof Node && (hitButton?.contains(event.target) || waysBoxRef.current?.contains(event.target))) ways.close();
+    };
+    const stageElement = stageRef.current;
     hitButton?.addEventListener("click", onHitClick);
+    hitButton?.addEventListener("focus", onHitFocus);
+    hitButton?.addEventListener("keydown", onHitKeyDown);
+    stageElement?.addEventListener("focusout", onStageFocusOut);
+    window.addEventListener("pointerdown", onWindowPointerDown, { capture: true });
     surface.addEventListener("mousedown", keepFocus);
 
     const keepOutTimer = initial.roamConfig?.keepOut ? window.setInterval(() => runtime.leaveKeepOut(), KEEP_OUT_CHECK_MS) : undefined;
@@ -698,6 +873,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     return () => {
       window.clearInterval(keepOutTimer);
       hitButton?.removeEventListener("click", onHitClick);
+      hitButton?.removeEventListener("focus", onHitFocus);
+      hitButton?.removeEventListener("keydown", onHitKeyDown);
+      stageElement?.removeEventListener("focusout", onStageFocusOut);
+      window.removeEventListener("pointerdown", onWindowPointerDown, { capture: true });
+      ways.dispose();
+      waysRef.current = null;
+      setWaysOpen(false);
       surface.removeEventListener("mousedown", keepFocus);
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", onWindowPointerUp);
@@ -834,8 +1016,22 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   };
   const openFinished = (work: CompanionFinishedWork): void => {
     closeContextMenu();
+    finished.open(work);
     runtimeRef.current?.setBadgeHovering(false);
     runtimeRef.current?.openChat({ kind: "review", id: work.id, connectionId: work.connectionId });
+  };
+  const leaveWays = (): void => {
+    waysRef.current?.close(true);
+    const button = hitRef.current;
+    if (!waysBoxRef.current?.contains(document.activeElement) || !button) return;
+    returningFocus.current = true;
+    button.focus({ preventScroll: true });
+    returningFocus.current = false;
+  };
+  const chooseWay = (run: () => void): void => {
+    waysRef.current?.close(true);
+    runtimeRef.current?.setBadgeHovering(false);
+    run();
   };
   const noticeHover = {
     onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
@@ -851,6 +1047,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
       data-companion-theme={theme}
+      data-companion-reduced={still || undefined}
     >
       <div ref={surfaceRef} className="companion-overlay-surface">
         <canvas
@@ -879,7 +1076,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             data-companion-hovered={marker.isHovered ? "true" : "false"}
             data-edge-x={markerLayout.edgeX}
             data-edge-y={markerLayout.edgeY}
-            style={markerLayout.style}
+            style={speaks && lift ? { ...markerLayout.style, translate: `0 ${lift}px` } : markerLayout.style}
           >
             {finished.current ? (
               <div {...noticeHover}>
@@ -926,6 +1123,39 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           )}
         </div>
       )}
+      {showsWords && anchor && talk.words && (
+        <div {...noticeHover}>
+          <AdmiralWords
+            words={talk.words}
+            said={speech.said}
+            reply={speech.reply}
+            anchor={anchor}
+            workArea={workArea}
+            t={t}
+            onPress={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "words" }); }}
+            onSeen={wordsSeen}
+            onPassed={wordsPassed}
+            onBounds={setWordsBounds}
+          />
+        </div>
+      )}
+      <div {...noticeHover}>
+        <AdmiralWays
+          open={waysOpen}
+          anchor={anchor}
+          workArea={workArea}
+          chatOpen={talk.form === "chat"}
+          t={t}
+          boxRef={waysBoxRef}
+          onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
+          onConsole={callbacks?.onOpenFlow && (() => chooseWay(() => {
+            const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
+            tell({ type: "console" });
+            if (connectionId) callbacks.onOpenFlow?.(connectionId);
+          }))}
+          onLeave={leaveWays}
+        />
+      </div>
       {visible && contextMenu !== null && (
         <>
           <div

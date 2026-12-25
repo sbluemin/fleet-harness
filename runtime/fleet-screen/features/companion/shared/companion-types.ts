@@ -1,4 +1,5 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { projectWorldAdmiralActor } from "../../the-world/shared/world-admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -244,9 +245,18 @@ export interface CompanionHostTransport {
   readonly openEventsSocket: (connectionId: string) => Promise<SocketLike>;
 }
 
+/** 어느 서버의 제독이, 어디에 서서 불렸는가. */
+export interface CompanionTalkPlace {
+  readonly connectionId: string;
+  readonly anchor: CompanionAnchorPoint;
+}
+
 export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
-  readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
+  /** 제독에게서 일어난 일. 무엇이 열리고 닫힐지는 공용 규칙이 정한다. */
+  readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
+  /** 팝오버의 콘솔 열기. 함대 전체를 보는 플로우로 간다. */
+  readonly onOpenFlow?: ((connectionId: string) => void) | undefined;
   readonly onPositionChange?: ((position: CompanionSavedPosition) => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;

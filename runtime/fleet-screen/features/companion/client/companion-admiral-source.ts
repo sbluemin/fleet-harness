@@ -27,6 +27,7 @@ import {
   type WorldAdmiralSnapshot,
 } from "../../the-world/shared/world-admiral-actor.js";
 import { compareCompanionNotices, createCompanionNoticeCollector, type CompanionNoticeCollector } from "./companion-notices.js";
+import { createAdmiralSpeechReader, type AdmiralSpeech } from "./admiral-speech.js";
 import { admiralSummaryLine } from "../../admiral/client/admiral-summary-line.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 import {
@@ -72,6 +73,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
   /** 바탕화면에 선 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
   readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
+  /** 화면에 선 제독과 사람이 주고받은 말. */
+  readonly onSpeech?: ((speech: AdmiralSpeech) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
@@ -98,6 +101,7 @@ interface ConnectionBucket {
   admiral: WorldAdmiralSnapshot | null | undefined;
   admiralChanges: WorldAdmiralChanges | undefined;
   readonly notices: CompanionNoticeCollector;
+  readonly readSpeech: ReturnType<typeof createAdmiralSpeechReader>;
   settingsFetchSeq: number;
   eventsSocket: SocketLike | null;
   eventsOpenSeq: number;
@@ -358,6 +362,8 @@ export function createCompanionAdmiralSource(
     }
     if (bucket.notices.handleEvent(name, event)) emitNotices();
     if (name === ADMIRAL_CHANNEL && bucket.admiral) {
+      const speech = bucket.readSpeech(event);
+      if (speech && bucket === mainBucket()) options.onSpeech?.(speech);
       const next = applyWorldAdmiralEvent(bucket.admiral, event, bucket.admiralChanges);
       if (next !== bucket.admiral) {
         bucket.admiral = next;
@@ -470,6 +476,7 @@ export function createCompanionAdmiralSource(
             }, live);
           },
         ),
+        readSpeech: createAdmiralSpeechReader(),
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
