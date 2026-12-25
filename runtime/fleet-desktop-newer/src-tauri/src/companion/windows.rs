@@ -44,9 +44,10 @@ use windows::{
                 PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
                 SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DISPLAYCHANGE,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
-                WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
+                WM_POWERBROADCAST, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WNDCLASSW,
+                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT,
             },
         },
     },
@@ -247,6 +248,8 @@ pub fn cursor_screen_point() -> Option<(f64, f64)> {
     Some((pt.x as f64 / scale, pt.y as f64 / scale))
 }
 
+static LAST_FRONT_HWND: Mutex<Option<(i32, isize)>> = Mutex::new(None);
+
 pub fn frontmost_external_app_pid() -> Option<i32> {
     let self_pid = std::process::id();
     let hwnd = unsafe { GetForegroundWindow() };
@@ -256,6 +259,7 @@ pub fn frontmost_external_app_pid() -> Option<i32> {
     let mut pid: u32 = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid > 0 && pid != self_pid {
+        *LAST_FRONT_HWND.lock() = Some((pid as i32, hwnd.0 as isize));
         Some(pid as i32)
     } else {
         None
@@ -265,6 +269,21 @@ pub fn frontmost_external_app_pid() -> Option<i32> {
 pub fn restore_frontmost_app(pid: i32) {
     if pid <= 0 || pid as u32 == std::process::id() {
         return;
+    }
+    if let Some((saved_pid, raw_hwnd)) = LAST_FRONT_HWND.lock().take() {
+        if saved_pid == pid && raw_hwnd != 0 {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            unsafe {
+                if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                    let mut wpid: u32 = 0;
+                    GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+                    if wpid == pid as u32 {
+                        let _ = SetForegroundWindow(hwnd);
+                        return;
+                    }
+                }
+            }
+        }
     }
     struct Target {
         pid: u32,
@@ -294,7 +313,7 @@ pub fn restore_frontmost_app(pid: i32) {
 
 /// Exact Rust port of `runtime/fleet-desktop/native/companion-windows/overlay.cc`:
 /// Keep activation veto on a non-focusable overlay window, while letting Windows dispatch
-/// the initiating left mouse button press to WebView2.
+/// the initiating mouse button press (left/right/middle) to WebView2.
 unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     message: u32,
@@ -306,7 +325,12 @@ unsafe extern "system" fn overlay_subclass_proc(
     if message == WM_MOUSEACTIVATE {
         let hit_test = (lparam.0 as usize & 0xffff) as u32;
         let mouse_msg = ((lparam.0 as usize >> 16) & 0xffff) as u32;
-        if hit_test == HTCLIENT && (mouse_msg == WM_LBUTTONDOWN || mouse_msg == WM_LBUTTONDBLCLK) {
+        if hit_test == HTCLIENT
+            && matches!(
+                mouse_msg,
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN
+            )
+        {
             return LRESULT(MA_NOACTIVATE as isize);
         }
     }
@@ -316,6 +340,18 @@ unsafe extern "system" fn overlay_subclass_proc(
     DefSubclassProc(hwnd, message, wparam, lparam)
 }
 
+fn overlay_ex_style(current: isize, passthrough: bool) -> isize {
+    let base = (current & !(WS_EX_APPWINDOW.0 as isize))
+        | (WS_EX_NOACTIVATE.0 as isize)
+        | (WS_EX_TOOLWINDOW.0 as isize)
+        | (WS_EX_TOPMOST.0 as isize);
+    if passthrough {
+        base | (WS_EX_LAYERED.0 as isize) | (WS_EX_TRANSPARENT.0 as isize)
+    } else {
+        base & !((WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize)
+    }
+}
+
 pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: CompanionBounds) -> Result<(), String> {
     let win = window.clone();
     on_main_sync(move || {
@@ -323,13 +359,10 @@ pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: Companion
             return Err("overlay hwnd unavailable".into());
         };
         unsafe {
+            // Do NOT call win.set_ignore_cursor_events() on Windows: tao recomputes GWL_EXSTYLE
+            // from WindowFlags and wipes WS_EX_NOACTIVATE / WS_EX_TOOLWINDOW while restoring WS_EX_APPWINDOW.
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let desired = ex
-                | (WS_EX_LAYERED.0 as isize)
-                | (WS_EX_TRANSPARENT.0 as isize)
-                | (WS_EX_NOACTIVATE.0 as isize)
-                | (WS_EX_TOOLWINDOW.0 as isize)
-                | (WS_EX_TOPMOST.0 as isize);
+            let desired = overlay_ex_style(ex, true);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
             let _ = SetWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID, 0);
             let (px, py, pw, ph) = dip_bounds_to_physical(bounds);
@@ -343,7 +376,6 @@ pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: Companion
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
             );
         }
-        let _ = win.set_ignore_cursor_events(true);
         Ok(())
     })
 }
@@ -385,17 +417,12 @@ pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool)
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let next = if passthrough {
-                    ex | (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_LAYERED.0 as isize) | (WS_EX_NOACTIVATE.0 as isize)
-                } else {
-                    (ex & !(WS_EX_TRANSPARENT.0 as isize)) | (WS_EX_NOACTIVATE.0 as isize)
-                };
+                let next = overlay_ex_style(ex, passthrough);
                 if next != ex {
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
                 }
             }
         }
-        let _ = win.set_ignore_cursor_events(passthrough);
     });
 }
 
@@ -508,7 +535,11 @@ pub fn configure_chat_window(
         };
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_TOOLWINDOW.0 as isize));
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                (ex & !(WS_EX_APPWINDOW.0 as isize)) | (WS_EX_TOOLWINDOW.0 as isize),
+            );
             let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
