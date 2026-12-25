@@ -241,7 +241,8 @@ export type OwnScreenCompanionPort = Pick<
   | "selectDisplay"
   | "setPointerPassthrough"
   | "talk"
-  | "setQuickHeight"
+  | "setQuickSize"
+  | "resizeChat"
   | "chatReady"
   | "savePosition"
   | "openMainWindow"
@@ -808,8 +809,13 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.setQuickHeight": ({ height }) => {
-      if (deps.companion) return deps.companion.setQuickHeight(height);
+    "companion.setQuickSize": (size) => {
+      if (deps.companion) return deps.companion.setQuickSize(size);
+      return { ok: true as const };
+    },
+
+    "companion.resizeChat": (input) => {
+      if (deps.companion) return deps.companion.resizeChat(input);
       return { ok: true as const };
     },
 
@@ -1069,6 +1075,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         talk: ADMIRAL_TALK_AWAY,
         connectionId: null,
+        card: { x: 0, y: 0, width: 0, height: 0 },
       };
     },
 

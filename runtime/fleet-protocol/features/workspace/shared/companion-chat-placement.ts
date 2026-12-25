@@ -214,6 +214,35 @@ export function computeAdmiralWaysPlacement(
   return { side: x < anchor.x ? "left" : "right", x: clampX(x), y: Math.round(Math.max(edge, anchor.y - height / 2 - 4)) };
 }
 
+export const COMPANION_CHAT_EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+export type CompanionChatEdge = typeof COMPANION_CHAT_EDGES[number];
+
+/** 변이나 모서리를 끌어 바꾼 크기. 최소 크기와 작업 영역을 넘지 않는다. */
+export function resizeCompanionBounds(
+  start: CompanionBounds,
+  edge: CompanionChatEdge,
+  dx: number,
+  dy: number,
+  area: CompanionPlacementArea,
+): CompanionBounds {
+  const minWidth = Math.min(COMPANION_CHAT_MIN_WIDTH, start.width);
+  const minHeight = Math.min(COMPANION_CHAT_MIN_HEIGHT, start.height);
+  let { x, y, width, height } = start;
+  if (edge.includes("e")) width = Math.max(minWidth, Math.min(area.x + area.width - x, width + dx));
+  if (edge.includes("s")) height = Math.max(minHeight, Math.min(area.y + area.height - y, height + dy));
+  if (edge.includes("w")) {
+    const shift = Math.max(area.x - x, Math.min(width - minWidth, dx));
+    x += shift;
+    width -= shift;
+  }
+  if (edge.includes("n")) {
+    const shift = Math.max(area.y - y, Math.min(height - minHeight, dy));
+    y += shift;
+    height -= shift;
+  }
+  return { x, y, width, height };
+}
+
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;

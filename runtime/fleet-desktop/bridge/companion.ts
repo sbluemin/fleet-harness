@@ -14,7 +14,11 @@ import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import {
+  COMPANION_CHAT_EDGES,
+  type CompanionBounds,
+  type CompanionChatEdge,
+} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { isValidConnectionId } from "./connections.js";
 import {
@@ -142,8 +146,24 @@ export interface CompanionStateSnapshot {
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  /** 투명한 창 안에서 카드가 선 자리. 창 왼쪽 위에서 잰다. */
+  readonly card: CompanionBounds;
   /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds;
+}
+
+/** 퀵 입력의 높이와, 카드 위아래로 편 목록이 넘친 만큼. */
+export interface CompanionQuickSizeInput {
+  readonly height: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface CompanionResizeChatInput {
+  readonly edge: CompanionChatEdge;
+  readonly dx: number;
+  readonly dy: number;
+  readonly phase: "start" | "move" | "end";
 }
 
 export interface CompanionTalkInput {
@@ -237,6 +257,7 @@ export interface CompanionChatBootstrapData {
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  readonly card: CompanionBounds;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -356,11 +377,25 @@ function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   };
 }
 
-const MAX_QUICK_HEIGHT = 4_000;
+const MAX_QUICK_SPAN = 4_000;
+const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= from && value <= limit;
 
-function validateQuickHeightArgs(raw: unknown): { readonly height: number } | null {
-  if (!isPlainRecord(raw) || typeof raw.height !== "number" || !Number.isFinite(raw.height)) return null;
-  return raw.height >= 0 && raw.height <= MAX_QUICK_HEIGHT ? { height: Math.ceil(raw.height) } : null;
+function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { height, top, bottom } = raw;
+  return isSpan(height) && isSpan(top) && isSpan(bottom)
+    ? { height: Math.ceil(height), top: Math.ceil(top), bottom: Math.ceil(bottom) }
+    : null;
+}
+
+function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { edge, dx, dy, phase } = raw;
+  if (!isSpan(dx, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD) || !isSpan(dy, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD)) return null;
+  if (phase !== "start" && phase !== "move" && phase !== "end") return null;
+  const known = COMPANION_CHAT_EDGES.find((item) => item === edge);
+  return known ? { edge: known, dx: Math.round(dx), dy: Math.round(dy), phase } : null;
 }
 
 export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
@@ -566,12 +601,20 @@ export const COMPANION_BRIDGE_ACTIONS = {
     validate: validateTalkArgs,
   }),
   /** 퀵 입력에 담긴 것의 높이가 바뀌었다. 창의 크기와 자리는 메인 프로세스가 정한다. */
-  setQuickHeight: defineCompanionAction<"companion.setQuickHeight", { readonly height: number }, { readonly ok: true }>({
-    name: "companion.setQuickHeight",
+  setQuickSize: defineCompanionAction<"companion.setQuickSize", CompanionQuickSizeInput, { readonly ok: true }>({
+    name: "companion.setQuickSize",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
-    validate: validateQuickHeightArgs,
+    validate: validateQuickSizeArgs,
+  }),
+  /** 채팅의 변이나 모서리를 끌고 있다. */
+  resizeChat: defineCompanionAction<"companion.resizeChat", CompanionResizeChatInput, { readonly ok: true }>({
+    name: "companion.resizeChat",
+    budget: { capacity: 240, refillPerSecond: 120 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateResizeChatArgs,
   }),
   /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
   chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({

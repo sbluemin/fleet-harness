@@ -19,8 +19,6 @@ import { autoUpdater } from "electron-updater";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
-  COMPANION_CHAT_MIN_HEIGHT,
-  COMPANION_CHAT_MIN_WIDTH,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import {
   createCompanionController,
@@ -2194,12 +2192,9 @@ async function boot(): Promise<void> {
         });
         return win as unknown as CompanionOverlayWindowLike;
       },
-      createChatWindow: (bounds, chatTheme) => {
+      createChatWindow: (bounds) => {
         const win = createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
-          minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
-          minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
-          theme: chatTheme,
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           screenPreloadPath: desktopResources.screenPreloadPath,

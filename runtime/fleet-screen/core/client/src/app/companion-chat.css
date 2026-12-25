@@ -470,10 +470,49 @@
   .companion-notice-cards-list > :focus { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
+/* ── 카드 ──
+   콘솔에서는 화면 위에, 바탕화면에서는 투명한 창 안에 이 카드 하나가 선다. 퀵 입력에서 채팅으로 넓어지는 동안만 움직이고,
+   끌거나 크기를 바꿀 때는 손을 바로 따른다. */
+.companion-chat-shell.companion-chat-card {
+  position: absolute;
+  border-radius: 14px;
+}
+
+.companion-chat-card:not([data-gesture]) {
+  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
+}
+
+/* 높이를 재기 전의 모습은 보이지 않는다. */
+.companion-chat-card:not([data-placed]) { opacity: 0; transition: none; }
+
+:root[data-reduce-motion="on"] .companion-chat-card { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-card { transition: none; }
+}
+
+.companion-chat-edge {
+  position: absolute;
+  z-index: 61;
+  touch-action: none;
+}
+
+.companion-chat-edge:is(.is-n, .is-s) { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.companion-chat-edge:is(.is-e, .is-w) { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.companion-chat-edge.is-n { top: 0; }
+.companion-chat-edge.is-s { bottom: 0; }
+.companion-chat-edge.is-e { right: 0; }
+.companion-chat-edge.is-w { left: 0; }
+.companion-chat-edge:is(.is-ne, .is-nw, .is-se, .is-sw) { width: 12px; height: 12px; }
+.companion-chat-edge.is-ne { top: 0; right: 0; cursor: nesw-resize; }
+.companion-chat-edge.is-nw { top: 0; left: 0; cursor: nwse-resize; }
+.companion-chat-edge.is-se { bottom: 0; right: 0; cursor: nwse-resize; }
+.companion-chat-edge.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+
 /* ── 퀵 입력 ──
    채팅과 같은 화면에서 머리와 대화만 걷은 모습이다. 입력창을 새로 만들지 않아 넓어져도 쓰던 글, 커서, 조합이 이어진다.
    사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다. */
-.companion-chat-shell[data-form="quick"] {
+.companion-chat-shell.companion-chat-card[data-form="quick"] {
   border-radius: 22px;
   overflow: visible;
   background: var(--popover-face);

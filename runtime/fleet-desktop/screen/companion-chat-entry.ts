@@ -48,7 +48,8 @@ import {
   type AdmiralTalk,
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
+import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { CompanionConnectionDescriptor, CompanionConnectionKind, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -72,11 +73,13 @@ export interface CompanionChatBootstrapData {
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  readonly card: CompanionBounds;
 }
 
 export interface CompanionChatTargetChangedEvent {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  readonly card: CompanionBounds;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -88,7 +91,8 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
-    readonly setQuickHeight?: (args: { readonly height: number }) => Promise<unknown>;
+    readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
+    readonly resizeChat?: (args: CompanionResizeChatInput) => Promise<unknown>;
     readonly chatReady?: () => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
@@ -238,11 +242,18 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   };
 }
 
+function normalizeCard(raw: unknown): CompanionBounds {
+  const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const read = (value: unknown): number => typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return { x: read(rec.x), y: read(rec.y), width: read(rec.width), height: read(rec.height) };
+}
+
 function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
+    card: normalizeCard(rec.card),
   };
 }
 
@@ -276,6 +287,7 @@ export function createMemoryCompanionChatBridge(
     ...(overrides.connections !== undefined ? { connections: overrides.connections } : {}),
     talk: overrides.talk ?? ADMIRAL_TALK_AWAY,
     connectionId: overrides.connectionId ?? null,
+    card: overrides.card ?? { x: 0, y: 0, width: 460, height: 620 },
   };
 
   const talkEvents: AdmiralTalkEvent[] = [];
@@ -397,8 +409,11 @@ export function resolveCompanionChatBridge(
     ? rawCompanion.openMainWindow as CompanionChatBridgeClient["companion"]["openMainWindow"]
     : undefined;
 
-  const setQuickHeightFn = typeof rawCompanion.setQuickHeight === "function"
-    ? rawCompanion.setQuickHeight as CompanionChatBridgeClient["companion"]["setQuickHeight"]
+  const setQuickSizeFn = typeof rawCompanion.setQuickSize === "function"
+    ? rawCompanion.setQuickSize as CompanionChatBridgeClient["companion"]["setQuickSize"]
+    : undefined;
+  const resizeChatFn = typeof rawCompanion.resizeChat === "function"
+    ? rawCompanion.resizeChat as CompanionChatBridgeClient["companion"]["resizeChat"]
     : undefined;
 
   const chatReadyFn = typeof rawCompanion.chatReady === "function"
@@ -457,7 +472,8 @@ export function resolveCompanionChatBridge(
       talk: talkFn
         ? (args) => talkFn(args)
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
-      ...(setQuickHeightFn ? { setQuickHeight: (args) => setQuickHeightFn(args) } : {}),
+      ...(setQuickSizeFn ? { setQuickSize: (args) => setQuickSizeFn(args) } : {}),
+      ...(resizeChatFn ? { resizeChat: (args) => resizeChatFn(args) } : {}),
       ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
@@ -914,14 +930,15 @@ export function mountDesktopCompanionChat(
     },
   });
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
-  const { setQuickHeight } = bridge.companion;
+  const { setQuickSize, resizeChat } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
       connectionId: allowed ? connectionId : currentHomeConnectionId,
+      card,
     };
   };
 
@@ -932,9 +949,8 @@ export function mountDesktopCompanionChat(
     onTalk: (event) => {
       void bridge.companion.talk({ event }).catch(() => undefined);
     },
-    ...(setQuickHeight ? {
-      onQuickHeight: (height: number) => { void setQuickHeight({ height }).catch(() => undefined); },
-    } : {}),
+    ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
+    ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);
     },

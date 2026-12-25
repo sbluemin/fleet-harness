@@ -5,8 +5,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ComponentProps,
+  type RefObject,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +18,7 @@ import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-con
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { ADMIRAL_API_PATHS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import "../styles/theme.css";
 import "../styles/layout.css";
@@ -33,6 +36,7 @@ import { registerAdmiralContextRail } from "../../../../features/admiral/client/
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
@@ -134,10 +138,18 @@ export interface CompanionMainWindowTarget {
   readonly screen?: DesktopCompanionMainWindowScreen;
 }
 
+export interface CompanionQuickSize {
+  readonly height: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
 /** 창을 가진 쪽이 정한 상태. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  /** 투명한 창 안에서 카드가 설 자리. */
+  readonly card: CompanionBounds;
 }
 
 type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
@@ -148,8 +160,10 @@ export interface CompanionChatOptions {
   readonly initialLocale?: string;
   /** 이 창에서 일어난 일. 창을 가진 쪽이 공용 규칙을 돌려 `setTarget`으로 돌려준다. */
   readonly onTalk: (event: AdmiralTalkEvent) => void;
-  /** 퀵 입력의 높이가 바뀌었다. 창을 맞출 때다. */
-  readonly onQuickHeight?: (height: number) => void;
+  /** 퀵 입력의 높이나, 카드 밖으로 편 목록이 넘친 만큼이 바뀌었다. */
+  readonly onQuickSize?: (size: CompanionQuickSize) => void;
+  /** 카드의 변이나 모서리를 끌고 있다. */
+  readonly onResize?: (resize: CompanionChatResize) => void;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -165,6 +179,7 @@ export interface CompanionChatHandle extends ScreenHandle {
 
 /** 별도 창 문서가 대상과 함께 들고 있는 것. */
 interface CompanionWindowState {
+  readonly card: CompanionBounds;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -431,11 +446,54 @@ function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) 
   return <AgentDecisionCard {...props} scrollQuestions decision={decision} />;
 }
 
+/** 카드 밖으로 펼치는 것들. 창은 이만큼을 더 누를 수 있게 둔다. */
+const OVERFLOWING = ".fc-unified-deck, .fc-composer-menu, .console-area-popup-root > *";
+
+function useQuickOverflow(
+  shellRef: RefObject<HTMLElement | null>,
+  active: boolean,
+  height: number,
+  onSize: ((size: CompanionQuickSize) => void) | undefined,
+): void {
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!active || !shell || !onSize) return undefined;
+    let told = "";
+    let frame = 0;
+    const measure = (): void => {
+      frame = 0;
+      const card = shell.getBoundingClientRect();
+      let top = 0;
+      let bottom = 0;
+      for (const element of shell.querySelectorAll(OVERFLOWING)) {
+        const box = element.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) continue;
+        top = Math.max(top, card.top - box.top);
+        bottom = Math.max(bottom, box.bottom - card.bottom);
+      }
+      const size = { height, top: Math.ceil(top), bottom: Math.ceil(bottom) };
+      const key = JSON.stringify(size);
+      if (key === told) return;
+      told = key;
+      onSize(size);
+    };
+    const later = (): void => { frame ||= requestAnimationFrame(measure); };
+    const changes = new MutationObserver(later);
+    changes.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+    measure();
+    return () => {
+      changes.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [active, height, onSize, shellRef]);
+}
+
 function CompanionChatApp({
   uiStore,
   sseHub,
   openExternal,
-  onQuickHeight,
+  onQuickSize,
+  onResize,
   onReady,
   onOpenMainWindow,
   onSelectServer,
@@ -443,7 +501,8 @@ function CompanionChatApp({
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
   readonly openExternal: (url: string) => void;
-  readonly onQuickHeight: ((height: number) => void) | undefined;
+  readonly onQuickSize: ((size: CompanionQuickSize) => void) | undefined;
+  readonly onResize: ((resize: CompanionChatResize) => void) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
@@ -468,6 +527,15 @@ function CompanionChatApp({
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const popupRootReleaseRef = useRef<(() => void) | null>(null);
   const strings = companionStrings(locale);
+  const quick = ui.form === "quick";
+  const [quickHeight, setQuickHeight] = useState(0);
+  if (!quick && quickHeight !== 0) setQuickHeight(0);
+  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, onQuickSize);
+  const [resizing, setResizing] = useState(false);
+  const handleResize = (resize: CompanionChatResize): void => {
+    setResizing(resize.phase !== "end");
+    onResize?.(resize);
+  };
 
   const bindShellRef = useCallback((node: HTMLDivElement | null) => {
     shellRef.current = node;
@@ -552,7 +620,10 @@ function CompanionChatApp({
       <ObjectiveLinkOpenProvider value={handleObjectiveLinkOpen}>
         <div
           ref={bindShellRef}
-          className="companion-chat-shell console-area"
+          className="companion-chat-shell companion-chat-card console-area"
+          style={{ left: ui.card.x, top: ui.card.y, width: ui.card.width, height: ui.card.height }}
+          data-placed={(open && (!quick || quickHeight > 0)) || undefined}
+          data-gesture={resizing ? "resize" : undefined}
           role="region"
           aria-label={strings.chatRegionLabel}
           data-companion-chat-root="true"
@@ -568,7 +639,7 @@ function CompanionChatApp({
                 locale={locale}
                 talk={ui}
                 onTalk={uiStore.send}
-                onQuickHeight={onQuickHeight}
+                onQuickHeight={setQuickHeight}
                 events={sseHub}
                 onReady={onReady}
                 onOpenMainWindow={onOpenMainWindow}
@@ -585,6 +656,7 @@ function CompanionChatApp({
           <CommodoreCreateModal />
           <UnifiedMediaViewerHost language={locale} />
           <div className="console-area-popup-root" ref={bindPopupRootRef} />
+          {ui.form === "chat" ? <CompanionChatEdges onResize={handleResize} /> : null}
         </div>
       </ObjectiveLinkOpenProvider>
     </OpenUIHttpsContext.Provider>
@@ -719,6 +791,7 @@ export function mountCompanionChat(
     theme: initialTheme,
     locale: initialLocale,
     connection: "connecting",
+    card: options.initialTarget.card,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1070,6 +1143,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
+    uiStore.update({ card: next.card });
     uiStore.follow(next);
   };
 
@@ -1083,7 +1157,8 @@ export function mountCompanionChat(
               uiStore={uiStore}
               sseHub={sseHub}
               openExternal={(url) => slots.shell.openExternal(url)}
-              onQuickHeight={options.onQuickHeight}
+              onQuickSize={options.onQuickSize}
+              onResize={options.onResize}
               onReady={options.onReady}
               onOpenMainWindow={options.onOpenMainWindow}
               onSelectServer={options.onSelectServer}
