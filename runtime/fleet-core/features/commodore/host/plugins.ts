@@ -9,7 +9,10 @@ import type { AgentWorkspace } from "../../execution/host/agent/console-resident
 import { inside, staysInside } from "./contained-path.js";
 import { createPluginHomes, type PluginHome } from "./plugin-homes.js";
 import { CommodoreStoreError } from "./errors.js";
+import { createCustomMcpStore, customMcpId, customMcpServer, customMcpSlug, customMcpView, draftCustomMcp, movesOrigin } from "./custom-mcp.js";
 import {
+  CUSTOM_MCP_MARKETPLACE,
+  isCustomMcp,
   MAX_CUSTOM_MARKETPLACES,
   MAX_GLOBAL_PLUGINS,
   MAX_PLUGIN_CARD_DESCRIPTION,
@@ -20,6 +23,8 @@ import {
   MAX_PLUGIN_README_BYTES,
   PRESET_MARKETPLACES,
   splitPluginId,
+  type CustomMcpInput,
+  type CustomMcpSaved,
   type MarketplaceErrorCode,
   type MarketplaceSourceKind,
   type MarketplaceView,
@@ -40,7 +45,7 @@ import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
  * ```
  * <root>/registry.json   마켓플레이스 목록(기본 제공·커스텀, 켜짐·상태)과 신뢰한 플러그인 버전 — Fleet 의 진실
  * <root>/claude/          `claude plugin …` 이 쓰는 CLAUDE_CONFIG_DIR(known_marketplaces·installed_plugins·cache)
- * <root>/loaded/          marketplace.json 이 구성 요소를 선언하는(strict:false) 플러그인의 자립 사본
+ * <root>/loaded/          marketplace.json 이 구성 요소를 선언하는(strict:false) 플러그인의 자립 사본과, 사용자 지정 MCP 서버의 플러그인 폴더
  * ```
  *
  * 받기·설치는 Claude Code CLI 에 맡긴다(github·git·URL 출처, 인증, 캐시). 사용자 `~/.claude` 는 읽지도 쓰지도 않는다.
@@ -553,6 +558,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const loadedRoot = path.join(options.root, "loaded");
   const avatarCacheDir = path.join(options.root, AVATAR_CACHE_DIR);
   const registryFile = path.join(options.root, "registry.json");
+  const customMcp = createCustomMcpStore(options.root);
   const fetchAvatar = options.fetchAvatar ?? fetchGitHubOwnerAvatar;
   const avatarInflight = new Map<string, Promise<{ readonly bytes: Buffer; readonly mime: string } | null>>();
   const avatarFailedAt = new Map<string, number>();
@@ -703,6 +709,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     const tmp = `${globalFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, globalFile);
+  };
+  /** 꺼 둔 사용자 지정 MCP 서버를 뺀 목록 — 세션·인증·언급이 보는 전역 목록이다. 끈 서버의 자리와 토글은 파일에 남는다. */
+  const activeOf = (ids: readonly string[]): readonly string[] => {
+    const off = new Set(customMcp.list().filter((server) => !server.enabled).map((server) => customMcpId(server.slug)));
+    return off.size ? ids.filter((id) => !off.has(id)) : ids;
   };
   const patchMarketplace = (name: string, patch: Partial<RegistryMarketplace>, clearError = false) => update((registry) => ({
     ...registry,
@@ -922,6 +933,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
   const entryOf = (id: string): MarketplaceEntry | undefined => {
     const { plugin, marketplace } = splitPluginId(id);
+    // 표시 값은 그 서버의 plugin.json 이 가진다.
+    if (marketplace === CUSTOM_MCP_MARKETPLACE) return customMcp.find(plugin) ? { name: plugin } : undefined;
     return entriesOf(marketplace).find((entry) => entry.name === plugin);
   };
 
@@ -983,6 +996,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    * strict:false 이면 설치본을 `loaded/` 로 복사하고 항목의 구성 요소 선언을 plugin.json 으로 쓴다.
    */
   const loadDirOf = (id: string, install: InstallRecord | undefined = installed()[id]?.[0]): string | null => {
+    if (isCustomMcp(id)) return customMcp.dirOf(splitPluginId(id).plugin);
     if (!install?.installPath || !fs.existsSync(install.installPath)) return null;
     const entry = entryOf(id);
     const ownManifest = fs.existsSync(path.join(install.installPath, ".claude-plugin", "plugin.json"));
@@ -1113,7 +1127,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
   /** 표시에 쓸 폴더 — 받은 것은 설치본, 아니면 마켓플레이스 안의 상대 경로 폴더. */
   const displayDirOf = (id: string, document: MarketplaceDocument, entry: MarketplaceEntry, installs: ReturnType<typeof installed>): string | null =>
-    (installs[id] ? loadDirOf(id) : null) ?? bundledDirOf(document, entry);
+    (installs[id] || isCustomMcp(id) ? loadDirOf(id) : null) ?? bundledDirOf(document, entry);
 
   const view = (row: RegistryMarketplace): MarketplaceView => {
     const document = documentOf(row.name);
@@ -1175,6 +1189,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           ...(typeof entry.version === "string" ? { version: entry.version } : {}),
           ...(described ? { ...described, ...latestOf(id, entry, document, described.version, installs, registry.trusted) } : {}) });
       }
+    }
+    for (const server of customMcp.list()) {
+      const id = customMcpId(server.slug);
+      const dir = loadDirOf(id);
+      if (dir) plugins.push({ id, name: server.slug, marketplace: CUSTOM_MCP_MARKETPLACE, ...display({ name: server.slug }, dir), ...describe(id, dir), custom: customMcpView(server) });
     }
     const order = new Map<string, number>(PRESET_MARKETPLACES.map((preset, index) => [preset.name, index]));
     const marketplaces = [...registry.marketplaces].sort((a, b) => (a.preset === b.preset ? (order.get(a.name) ?? 0) - (order.get(b.name) ?? 0) : a.preset ? -1 : 1)).map(view);
@@ -1298,6 +1317,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       throw new CommodoreStoreError(errorCode(result));
     }
     const name = result.marketplace;
+    // 직접 추가한 MCP 서버의 자리다 — 같은 이름의 마켓플레이스는 그 서버들과 id 가 겹친다.
+    if (name.toLowerCase() === CUSTOM_MCP_MARKETPLACE) {
+      await runCli(["marketplace", "remove", name]).catch(() => undefined);
+      throw new CommodoreStoreError("name_taken");
+    }
     const isPresetName = PRESET_MARKETPLACES.some((item) => item.name === name);
     if (!preset && isPresetName) {
       // CLI 는 같은 이름의 마켓플레이스 출처를 바꿔 쓴다 — 기본 제공의 출처를 되돌려 놓고 거절한다.
@@ -1385,8 +1409,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    */
   const detail = (id: string): Promise<PluginDetail> => serial(async () => {
     const { plugin, marketplace } = splitPluginId(id);
-    const row = requireRow(marketplace);
-    if (!row.enabled) throw new CommodoreStoreError("disabled");
+    if (!isCustomMcp(id) && !requireRow(marketplace).enabled) throw new CommodoreStoreError("disabled");
     const entry = entryOf(id);
     if (!entry) throw new CommodoreStoreError("plugin_not_found");
     let dir = displayDirOf(id, documentOf(marketplace), entry, installed());
@@ -1462,7 +1485,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   /** 세션에 실을 수 있는 플러그인과 그 MCP 서버(`pluginMcpServers`). */
-  const loadable = (ids: readonly string[]) => {
+  const loadable = (all: readonly string[]) => {
+    const ids = activeOf(all);
     const found: { readonly id: string; readonly dir: string; readonly name: string; readonly servers: readonly PluginMcpServer[] }[] = [];
     for (const id of ids) {
       let dir: string | null = null;
@@ -1532,9 +1556,9 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       }
       return { checking: ensuring !== null, updates };
     },
-    /** 전역 설치 목록 — 파일이 없거나 형식이 틀리면 빈 목록이다. */
+    /** 전역 설치 목록 — 파일이 없거나 형식이 틀리면 빈 목록이다. 꺼 둔 사용자 지정 MCP 서버는 없다. */
     listGlobal(): readonly string[] {
-      return readGlobalRecord().plugins;
+      return activeOf(readGlobalRecord().plugins);
     },
     /** 목표 세션에서 뺀 전역 id. 필드가 없으면 빈 목록(모두 함께 싣기)이다. */
     listGlobalExcluded(): readonly string[] {
@@ -1550,10 +1574,69 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       const next = installed
         ? (current.plugins.includes(pluginId) ? current.plugins : [...current.plugins, pluginId])
         : (current.plugins.includes(pluginId) ? current.plugins.filter((id) => id !== pluginId) : current.plugins);
-      if (next === current.plugins) return { plugins: current.plugins, changed: false };
+      if (next === current.plugins) return { plugins: activeOf(current.plugins), changed: false };
       if (next.length > MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
       writeGlobal(next, current.objectiveExcluded);
-      return { plugins: next, changed: true };
+      return { plugins: activeOf(next), changed: true };
+    },
+    /**
+     * 사용자 지정 MCP 서버를 추가하거나(`pluginId` 없음) 고친다. 명령으로 여는 서버는 그 명령을 신뢰한 적이 없으면 저장하지 않고
+     * trust_required 로 거절한다 — 추가하는 사람이 곧 신뢰하는 사람이고, 관문은 플러그인 설치와 같다.
+     */
+    saveCustom(input: CustomMcpInput, trusted: boolean, pluginId?: string): CustomMcpSaved {
+      const servers = customMcp.list();
+      const before = pluginId === undefined ? undefined : isCustomMcp(pluginId) ? customMcp.find(splitPluginId(pluginId).plugin) : undefined;
+      if (pluginId !== undefined && !before) throw new CommodoreStoreError("plugin_not_found");
+      const record = readGlobalRecord();
+      if (!before && record.plugins.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
+      if (servers.some((server) => server.slug !== before?.slug && server.name.toLowerCase() === input.name.toLowerCase())) throw new CommodoreStoreError("custom_name_taken");
+      // 같은 이름의 플러그인이 있으면 세션이 먼저 고른 쪽만 싣는다 — 새 서버가 말없이 빠지지 않게 비킨다.
+      const slug = before?.slug ?? customMcpSlug(input.name, new Set([...servers.map((server) => server.slug), ...loadable(record.plugins).map((plugin) => plugin.name.toLowerCase())]));
+      const id = customMcpId(slug);
+      const draft = draftCustomMcp(slug, input.connection);
+      const keys = { ...readKeys() };
+      const stored = movesOrigin(before?.config, draft.config) ? {} : keys[id] ?? {};
+      if (draft.kept.some((key) => !stored[key])) throw new CommodoreStoreError("custom_value_required");
+      const next = customMcpServer(slug, input, draft.config, before?.enabled ?? true);
+      if (draft.config.type === "stdio") {
+        const { command, args = [] } = draft.config;
+        const approved = JSON.stringify([command, ...args]);
+        if (readRegistry().trusted[id] !== approved) {
+          if (!trusted) throw new CommodoreStoreError("trust_required", undefined, { runs: [{ kind: "mcp", label: input.name, command: [command, ...args].join(" ") }] });
+          update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: approved } }));
+        }
+      }
+      // 새 선언이 가리키는 값만 남긴다. 값을 먼저 써 두면 선언만 있고 값이 없는 서버가 생기지 않는다.
+      const own: Record<string, string> = {};
+      for (const key of keyNamesOf(draft.config)) { const value = draft.values.get(key) ?? stored[key]; if (value) own[key] = value; }
+      if (Object.keys(own).length) keys[id] = own; else delete keys[id];
+      writeKeys(keys);
+      customMcp.put(next);
+      if (!record.plugins.includes(id)) writeGlobal([...record.plugins, id], record.objectiveExcluded);
+      return { pluginId: id, view: catalog() };
+    },
+    /** 설정·값·토글은 두고 모든 세션에서 켜거나 끈다. 그대로면 `changed: false` 다. */
+    enableCustom(pluginId: string, enabled: boolean): { readonly view: PluginCatalogView; readonly changed: boolean } {
+      const server = isCustomMcp(pluginId) ? customMcp.find(splitPluginId(pluginId).plugin) : undefined;
+      if (!server) throw new CommodoreStoreError("plugin_not_found");
+      const changed = server.enabled !== enabled;
+      if (changed) customMcp.put({ ...server, enabled });
+      const record = readGlobalRecord();
+      if (enabled && !record.plugins.includes(pluginId)) writeGlobal([...record.plugins, pluginId], record.objectiveExcluded);
+      return { view: catalog(), changed };
+    },
+    /** 사용자 지정 MCP 서버의 주소 — 지우거나 고친 뒤 그 주소의 로그인을 정리할 때 쓴다. 명령으로 여는 서버는 없다. */
+    customUrl(pluginId: string): string | undefined {
+      const config = isCustomMcp(pluginId) ? customMcp.find(splitPluginId(pluginId).plugin)?.config : undefined;
+      return config?.type === "http" ? config.url : undefined;
+    },
+    /** 사용자 지정 MCP 서버와 저장한 값·신뢰 기록을 지운다. 전역 목록에서는 `setGlobal` 이 뺀다. */
+    removeCustom(pluginId: string): void {
+      const { [pluginId]: _keys, ...keys } = readKeys();
+      writeKeys(keys);
+      const { [pluginId]: _trusted, ...trusted } = readRegistry().trusted;
+      update((registry) => ({ ...registry, trusted }));
+      customMcp.remove(splitPluginId(pluginId).plugin);
     },
     /**
      * 그 전역 설치를 목표 세션에도 실을지. `plugins` 배열은 그대로 다시 쓴다.
@@ -1564,10 +1647,10 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       if (!current.plugins.includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
       const next = forObjectives ? current.objectiveExcluded.filter((id) => id !== pluginId) : current.objectiveExcluded.includes(pluginId) ? current.objectiveExcluded : [...current.objectiveExcluded, pluginId];
       if (next.length === current.objectiveExcluded.length && next.every((id, index) => id === current.objectiveExcluded[index])) {
-        return { plugins: current.plugins, objectiveExcluded: current.objectiveExcluded, changed: false };
+        return { plugins: activeOf(current.plugins), objectiveExcluded: current.objectiveExcluded, changed: false };
       }
       writeGlobal(current.plugins, next);
-      return { plugins: current.plugins, objectiveExcluded: next, changed: true };
+      return { plugins: activeOf(current.plugins), objectiveExcluded: next, changed: true };
     },
     async add(rawSource: string, ref?: string): Promise<MarketplaceView> {
       const source = detectMarketplaceSource(rawSource, ref);

@@ -577,6 +577,8 @@ export type ClaudeProcessSpawner = (request: ClaudeProcessSpawnRequest) => impor
 export interface ClaudeMcpServerState {
   readonly name: string;
   readonly status: "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+  /** 붙은 서버가 내놓은 도구 이름. */
+  readonly tools?: readonly string[];
 }
 
 /** `authenticate`가 돌려준 인증 시작점. `authUrl`은 사람이 브라우저에서 열 주소이고, 콜백은 자식이 직접 받는다. */

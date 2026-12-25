@@ -30,9 +30,9 @@ import { z } from "zod";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
-import { MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { isCustomMcp, MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
+import { customMcpEnableSchema, customMcpSaveSchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
 import { decisionAnswersSchema } from "./schemas/questions.js";
 import { commodoreChatState, type CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
@@ -351,6 +351,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         return globalView();
       }
       if (installed) {
+        // 직접 추가한 서버는 `custom/save` 로만 들어온다.
+        if (isCustomMcp(pluginId) && !installedNow) throw new CommodoreStoreError("plugin_not_found");
         const before = plugins().listGlobal();
         if (!before.includes(pluginId) && before.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
         await plugins().prepareInstall(pluginId, trusted === true);
@@ -358,9 +360,12 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         const latest = plugins().listGlobal();
         if (!latest.includes(pluginId) && latest.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
       }
+      const customUrl = plugins().customUrl(pluginId);
       const next = plugins().setGlobal(pluginId, installed);
+      if (!installed && isCustomMcp(pluginId)) plugins().removeCustom(pluginId);
       // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다. 플러그인은 세션마다 주입하므로 홈에 설치하지 않는다.
       if (next.changed) hooks.globalPluginsChanged?.(next.plugins);
+      if (!installed && customUrl) await hooks.pluginAuth?.forget(customUrl);
       if (forObjectives !== undefined && plugins().listGlobal().includes(pluginId)) {
         const reach = plugins().setGlobalObjective(pluginId, forObjectives);
         if (reach.changed) hooks.globalPluginReachChanged?.();
@@ -373,6 +378,23 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       hooks.pluginAuth?.invalidate();
       hooks.pluginsChanged?.([pluginId]);
       return result;
+    }, false) },
+    { name: "commodore/plugins/custom/save", method: "POST", summary: "Add or edit an MCP server the person entered, kept as a plugin Console generates; token, header and environment values are stored as plugin keys and never returned. A new command needs trust.", handler: json(customMcpSaveSchema, async ({ pluginId, server, trusted }) => {
+      const before = pluginId === undefined ? undefined : plugins().customUrl(pluginId);
+      const saved = plugins().saveCustom(server, trusted === true, pluginId);
+      hooks.globalPluginsChanged?.(plugins().listGlobal());
+      if (before && before !== plugins().customUrl(saved.pluginId)) await hooks.pluginAuth?.forget(before);
+      return saved;
+    }, false) },
+    { name: "commodore/plugins/custom/enable", method: "POST", summary: "Turn an added MCP server on or off for every session, keeping its settings and stored values.", handler: json(customMcpEnableSchema, ({ pluginId, enabled }) => {
+      const { view, changed } = plugins().enableCustom(pluginId, enabled);
+      if (changed) hooks.globalPluginsChanged?.(plugins().listGlobal());
+      return view;
+    }, false) },
+    { name: "commodore/plugins/custom/check", method: "POST", summary: "Connect once to an added MCP server the way a session does and list its tool names.", handler: json(pluginInspectSchema, ({ pluginId }) => {
+      const plugin = isCustomMcp(pluginId) && plugins().listGlobal().includes(pluginId) ? plugins().resolve([pluginId])[0] : undefined;
+      if (!plugin) throw new CommodoreStoreError("plugin_not_found");
+      return pluginAuth().check(plugin);
     }, false) },
     { name: "commodore/plugins/updates", method: "POST", summary: "List newer versions of globally installed plugins; fetches marketplaces older than a day in the background.", handler: json(z.object({}).strict(), () => plugins().updates(), false) },
     { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global plugin MCP servers need a sign-in or a key; checks Figma and native transports through Claude.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
