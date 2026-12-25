@@ -817,10 +817,9 @@ private fun EntryRow(
         color = ctx.ui.primaryText,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f, fill = false),
+        modifier = Modifier.weight(1f),
       )
       RowBadge(ctx, status)
-      Spacer(Modifier.weight(1f, fill = true).widthIn(min = 0.dp))
       if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText, maxLines = 1)
     }
     if (excerpt != null) {

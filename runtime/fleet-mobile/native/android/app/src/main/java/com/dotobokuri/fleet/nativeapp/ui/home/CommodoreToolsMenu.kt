@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.layout.width
@@ -338,11 +339,13 @@ internal fun CommodoreToolsMenu(
         val detach = session.onInvalidate { close() }
         onDispose { detach() }
       }
+      val density = LocalDensity.current
       Dialog(
         // System back: section → detail → conversation. Memory's own back handler (an open entry) runs first.
         onDismissRequest = { if (sectionKey != null) showSection(null) else close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
       ) {
+        KeepTextSize(density) {
         CommodoreDetailHost(
           description = description,
           session = session,
@@ -361,6 +364,7 @@ internal fun CommodoreToolsMenu(
             onRequest(request)
           },
         )
+        }
       }
     }
   }

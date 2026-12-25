@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import androidx.compose.ui.platform.LocalDensity
+import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -793,10 +795,12 @@ internal fun StandaloneCommodoreProfileDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = rememberHomePalette()
+  val density = LocalDensity.current
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
+    KeepTextSize(density) {
     Surface(
       modifier = Modifier.fillMaxSize(),
       color = palette.canvas,
@@ -843,6 +847,7 @@ internal fun StandaloneCommodoreProfileDialog(
           )
         }
       }
+    }
     }
   }
 }

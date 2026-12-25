@@ -140,7 +140,7 @@ internal fun ArchiveScreen(
 
   if (!embedded) {
     BackHandler {
-      callbacks.onClose(returnTarget)
+      if (selecting) selecting = false else callbacks.onClose(returnTarget)
     }
   }
 
@@ -358,7 +358,7 @@ internal fun ArchiveRecordRow(
       if (fact.isNotEmpty()) {
         Text(
           matcher?.highlight(fact, palette) ?: AnnotatedString(fact),
-          style = MaterialTheme.typography.bodySmall, color = palette.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodySmall, color = palette.mutedText, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
       }
     }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 internal data class CommodoreProfileUiState(
   val view: ProfileCommodoreView? = null,
   val summary: ProfileCommodoreListItem? = null,
+  val language: String,
   val isLoading: Boolean = false,
   val isSaving: Boolean = false,
   val isDeleted: Boolean = false,
@@ -24,7 +25,8 @@ internal data class CommodoreProfileUiState(
   val isLoadingDeletePreview: Boolean = false,
   val deleteErrorMessage: String? = null,
 ) {
-  val strings: ProfileStrings get() = ProfileStrings(view?.state?.language)
+  /** The app's language. The Commodore's own language does not decide what this screen speaks. */
+  val strings: ProfileStrings get() = ProfileStrings(language)
   val theaters: List<ProfileTheaterSummary> get() = summary?.theaters ?: emptyList()
 
   fun displayName(commodoreId: String): String =
@@ -36,9 +38,10 @@ internal data class CommodoreProfileUiState(
 internal class CommodoreProfileStateHolder(
   session: ConsoleSessionHandle,
   val commodoreId: String,
+  language: String,
 ) {
   private val api = ProfileApi(session)
-  private val _uiState = MutableStateFlow(CommodoreProfileUiState())
+  private val _uiState = MutableStateFlow(CommodoreProfileUiState(language = language))
   val uiState: StateFlow<CommodoreProfileUiState> = _uiState.asStateFlow()
 
   private var loadedOnce = false

@@ -1533,6 +1533,7 @@ private fun ConnectedHome(
         if (text != null) {
           androidx.compose.material3.Snackbar(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+            shape = com.dotobokuri.fleet.nativeapp.ui.FleetShape.Card,
           ) { androidx.compose.material3.Text(text) }
         }
       }

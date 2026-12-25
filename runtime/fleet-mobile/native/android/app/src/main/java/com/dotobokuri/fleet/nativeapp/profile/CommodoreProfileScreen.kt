@@ -1,5 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
+import androidx.compose.ui.platform.LocalDensity
+import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -107,8 +110,9 @@ fun CommodoreProfileScreen(
   reloadKey: Int = 0,
   onDeleted: (() -> Unit)? = null,
 ) {
-  val holder = remember(session, commodoreId) {
-    CommodoreProfileStateHolder(session = session, commodoreId = commodoreId)
+  val language = if (isAppKorean()) "ko" else "en"
+  val holder = remember(session, commodoreId, language) {
+    CommodoreProfileStateHolder(session = session, commodoreId = commodoreId, language = language)
   }
   val uiState by holder.uiState.collectAsState()
   val scope = rememberCoroutineScope()
@@ -576,10 +580,12 @@ private fun ProfileFolderBrowserSheet(
     if (needle.isEmpty()) entries else entries.filter { it.name.lowercase().contains(needle) }
   }
 
+  val density = LocalDensity.current
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
+    KeepTextSize(density) {
     Surface(
       modifier = Modifier.fillMaxSize(),
       color = MaterialTheme.colorScheme.background,
@@ -859,6 +865,7 @@ private fun ProfileFolderBrowserSheet(
           }
         }
       }
+    }
     }
   }
 

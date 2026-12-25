@@ -531,7 +531,8 @@ internal fun AttentionApprovalPanel(
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
 ) {
-  BackHandler(enabled = state.isOpen && !state.covered) { onClose() }
+  // Registered on opening, so it comes after the list under it and Back closes only this panel.
+  if (state.isOpen && !state.covered) BackHandler { onClose() }
 
   val hasTimed = remember(state.entries, state.browserRows) {
     state.browserRows.any { it.expiresAt != null } || state.entries.any { it.selection.request.payload is AttentionRequest.Payload.Computer }
