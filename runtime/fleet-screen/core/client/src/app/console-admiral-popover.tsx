@@ -28,6 +28,7 @@ import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { companionChatSignals, type CompanionChatSelection, type CompanionChatTargetStore } from "./companion-chat-target.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
+import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
 type Edge = typeof EDGES[number];
@@ -57,6 +58,12 @@ function resized(start: CompanionBounds, edge: Edge, dx: number, dy: number, are
   return { x, y, width, height };
 }
 
+/** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
+function keepVisible(area: CompanionWorkArea, bounds: CompanionBounds): CompanionBounds {
+  const visible = bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= area.width && bounds.y + bounds.height <= area.height;
+  return visible ? bounds : fitCompanionBounds(area, bounds);
+}
+
 /** 제독 옆에 세운다. 폭이 좁아 제독을 덮게 되면 위아래 빈 높이에 맞춰 줄여 제독을 남긴다. */
 function placeBesideAdmiral(
   area: CompanionWorkArea,
@@ -75,7 +82,7 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, area, anchor, initialSize, onPlanning, onResized, onClose }: {
+export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, area, anchor, initialSize, initialPosition, onPlanning, onPlaced, onClose }: {
   readonly server: ServerStore;
   readonly store: Pick<CompanionChatTargetStore<object>, "planning" | "setPlanning"> & { update(patch: { readonly notice: null }): void };
   readonly ui: CompanionChatSelection;
@@ -85,13 +92,19 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
   readonly area: CompanionWorkArea;
   readonly anchor: CompanionPlacementAnchor | null;
   readonly initialSize: { readonly width: number; readonly height: number } | undefined;
+  /** 사람이 놓은 자리. 없으면 제독 옆에 선다. */
+  readonly initialPosition: { readonly x: number; readonly y: number } | undefined;
   readonly onPlanning: (planning: boolean) => void;
-  readonly onResized: (size: { readonly width: number; readonly height: number }) => void;
+  readonly onPlaced: (placed: Pick<ConsoleAdmiralMemory, "chatPosition" | "chatSize">) => void;
   readonly onClose: () => void;
 }) {
   const shellRef = useRef<HTMLElement | null>(null);
   const sizeRef = useRef(initialSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT });
-  const [bounds, setBounds] = useState(() => placeBesideAdmiral(area, anchor, sizeRef.current));
+  /** 사람이 놓은 자리. 창이 좁아져 잠시 비켜선 자리로 덮지 않는다. */
+  const positionRef = useRef(initialPosition);
+  const [bounds, setBounds] = useState(() => positionRef.current
+    ? keepVisible(area, { ...positionRef.current, ...sizeRef.current })
+    : placeBesideAdmiral(area, anchor, sizeRef.current));
   /** 입안 무대를 펴기 전의 자리. 무대가 걷히면 돌아온다. */
   const beforePlanning = useRef<CompanionBounds | null>(null);
   const [gesture, setGesture] = useState<"move" | Edge | null>(null);
@@ -100,7 +113,9 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
   useLayoutEffect(() => {
     if (placedArea.current === area) return;
     placedArea.current = area;
-    setBounds((current) => fitCompanionBounds(area, beforePlanning.current ? current : { ...current, ...sizeRef.current }));
+    setBounds((current) => beforePlanning.current
+      ? fitCompanionBounds(area, current)
+      : keepVisible(area, { ...current, ...positionRef.current, ...sizeRef.current }));
   }, [area]);
 
   const onPlanStage = useCallback((planning: boolean) => {
@@ -114,7 +129,7 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       }
       const back = beforePlanning.current;
       beforePlanning.current = null;
-      return back ? fitCompanionBounds(placedArea.current, back) : current;
+      return back ? keepVisible(placedArea.current, { ...back, ...positionRef.current }) : current;
     });
   }, [anchor, onPlanning, store]);
 
@@ -172,9 +187,11 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       shell.removeEventListener("pointercancel", end);
       shell.removeEventListener("lostpointercapture", end);
       setGesture(null);
-      if (kind === "move" || beforePlanning.current) return;
-      sizeRef.current = { width: latest.width, height: latest.height };
-      onResized(sizeRef.current);
+      const changed = latest.x !== start.x || latest.y !== start.y || latest.width !== start.width || latest.height !== start.height;
+      if (!changed || beforePlanning.current) return;
+      positionRef.current = { x: latest.x, y: latest.y };
+      if (kind !== "move") sizeRef.current = { width: latest.width, height: latest.height };
+      onPlaced({ chatPosition: positionRef.current, ...(kind === "move" ? {} : { chatSize: sizeRef.current }) });
     };
     shell.setPointerCapture(pointerId);
     shell.addEventListener("pointermove", move);
