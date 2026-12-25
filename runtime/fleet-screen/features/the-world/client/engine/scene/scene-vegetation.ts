@@ -1027,7 +1027,8 @@ export function tryAddMeadowTree(
   if (isInVillageEntranceSightCorridor(ctx, tx, tz)) return false;
   const rd = minRoadDistance(ctx, tx, tz);
   if (rd.dist < rd.halfWidth + minRoadClear) return false;
-  if (placedTrees.some((p) => Math.hypot(tx - p.x, tz - p.z) < minTreeSpacing)) return false;
+  const spacingSq = minTreeSpacing * minTreeSpacing;
+  if (placedTrees.some((p) => (tx - p.x) * (tx - p.x) + (tz - p.z) * (tz - p.z) < spacingSq)) return false;
   // 가을 단풍 마을 인근에 배치되는 벚나무는 자동으로 가을 단풍수로 조화 통일
   const resolvedKind =
     kind === "blossom"

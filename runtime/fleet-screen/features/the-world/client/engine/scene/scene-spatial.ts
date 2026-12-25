@@ -183,8 +183,9 @@ export function isInVillageEntranceSightCorridor(ctx: SceneContext, tx: number, 
 export function hasPropOverlap(ctx: SceneContext, pass: WorldRebuildPass, px: number, pz: number, r: number): boolean {
   const { streetlampAnchors } = ctx.architecture;
   const { placedMicroProps } = pass;
-  return placedMicroProps.some((p) => Math.hypot(px - p.x, pz - p.z) < p.r + r)
-  || streetlampAnchors.some((a) => Math.hypot(px - a.x, pz - a.z) < r + 1.6);
+  const lampReachSq = (r + 1.6) * (r + 1.6);
+  return placedMicroProps.some((p) => (px - p.x) * (px - p.x) + (pz - p.z) * (pz - p.z) < (p.r + r) * (p.r + r))
+  || streetlampAnchors.some((a) => (px - a.x) * (px - a.x) + (pz - a.z) * (pz - a.z) < lampReachSq);
 }
 
 // 4a-8. 신규 환경 .glb 구역별 특화 배치 (파고라·마일스톤·들꽃군락·징검다리·산기슭암반·석조아치·건초더미)
