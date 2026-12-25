@@ -64,7 +64,7 @@ struct ObjectiveFollowupOriginBanner: View {
             Image(systemName: "arrow.up.right")
               .font(.system(size: 10, weight: .semibold))
           }
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         }
         .buttonStyle(.plain)
@@ -75,7 +75,7 @@ struct ObjectiveFollowupOriginBanner: View {
             .font(.system(size: 11, weight: .semibold))
           Text("\(strings.followupOriginLabel) · \(strings.followupOriginDeleted)")
         }
-        .fleetFont(.caption1, weight: .medium)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
         .accessibilityIdentifier("objectiveOriginDeletedLabel")
       }
@@ -83,10 +83,10 @@ struct ObjectiveFollowupOriginBanner: View {
       if let impact = origin.trimmedUserImpact {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
           Text(strings.followupUserImpactLabel)
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Text(ObjectiveLinkText.attributed(impact, pairedConsoleOrigin: pairedConsoleOrigin))
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
         }
       }
@@ -137,13 +137,13 @@ struct ObjectiveFollowupCandidateRow: View {
 
         VStack(alignment: .leading, spacing: 4) {
           Text(ObjectiveLinkText.attributed(title, pairedConsoleOrigin: pairedConsoleOrigin))
-            .fleetFont(.subheadline, weight: .semibold)
+            .fleetText(.body, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
 
           if let summary = candidate.trimmedSummary {
             Text(ObjectiveLinkText.attributed(summary, pairedConsoleOrigin: pairedConsoleOrigin))
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -151,10 +151,10 @@ struct ObjectiveFollowupCandidateRow: View {
           if let impact = candidate.trimmedUserImpact {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
               Text(strings.followupUserImpactLabel)
-                .fleetFont(.caption2, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
               Text(ObjectiveLinkText.attributed(impact, pairedConsoleOrigin: pairedConsoleOrigin))
-                .fleetFont(.caption2)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -172,7 +172,7 @@ struct ObjectiveFollowupCandidateRow: View {
           Button(action: onToggleExpand) {
             HStack(spacing: 4) {
               Text(strings.followupEvidenceCountLabel(candidate.evidence.count))
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
               Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
@@ -186,7 +186,7 @@ struct ObjectiveFollowupCandidateRow: View {
 
         if allowDiscard, let onDiscard {
           Button(strings.triageDiscardFollowupAction, action: onDiscard)
-            .fleetFont(.caption1, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .buttonStyle(.plain)
             .disabled(isBusy)
@@ -201,10 +201,10 @@ struct ObjectiveFollowupCandidateRow: View {
           if let brief = candidate.trimmedBrief {
             VStack(alignment: .leading, spacing: 4) {
               Text(strings.followupBriefLabel)
-                .fleetFont(.caption2, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
               Text(ObjectiveLinkText.attributed(brief, pairedConsoleOrigin: pairedConsoleOrigin))
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -213,14 +213,14 @@ struct ObjectiveFollowupCandidateRow: View {
           if !candidate.evidence.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
               Text(strings.followupEvidenceCountLabel(candidate.evidence.count))
-                .fleetFont(.caption2, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
 
               ForEach(Array(candidate.evidence.enumerated()), id: \.offset) { _, entry in
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(strings.followupEvidenceKindLabel(entry.kind))
-                      .fleetFont(.caption2, weight: .semibold)
+                      .fleetText(.aux, weight: .medium)
                       .foregroundStyle(FleetPalette.secondary)
                     Text(entry.displayCode)
                       .font(.system(.caption2, design: .monospaced))
@@ -229,7 +229,7 @@ struct ObjectiveFollowupCandidateRow: View {
                   }
                   if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
                     Text(ObjectiveLinkText.attributed(note, pairedConsoleOrigin: pairedConsoleOrigin))
-                      .fleetFont(.caption2)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                       .fixedSize(horizontal: false, vertical: true)
                   }
@@ -239,7 +239,7 @@ struct ObjectiveFollowupCandidateRow: View {
           }
 
           Text(strings.followupNoEditHint)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         .padding(.top, 2)
@@ -287,12 +287,12 @@ struct ObjectiveCompleteConfirmationSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           Text(strings.completeConfirmMessage)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.text)
 
           if selectable {
             Text(strings.completeSheetSubtitle)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
 
             ForEach(Array(openCandidates.enumerated()), id: \.offset) { index, candidate in
@@ -329,7 +329,7 @@ struct ObjectiveCompleteConfirmationSheet: View {
 
           if let errorMessage {
             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -453,29 +453,29 @@ struct ObjectiveCriterionProposalCard: View {
 
       if proposal.kind == "revise", let oldText = targetCriterion?.text {
         Text(ObjectiveLinkText.attributed(oldText, pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .strikethrough()
           .foregroundStyle(FleetPalette.secondary)
       }
 
       if proposal.kind == "retire" {
         Text(ObjectiveLinkText.attributed(targetCriterion?.text ?? proposal.text ?? "", pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .strikethrough()
           .foregroundStyle(FleetPalette.text)
       } else if proposal.kind == "recheck" {
         Text(ObjectiveLinkText.attributed(targetCriterion?.text ?? proposal.text ?? "", pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.text)
       } else if let text = proposal.text, !text.isEmpty {
         Text(ObjectiveLinkText.attributed(text, pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.text)
       }
 
       if let reason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
         Text(ObjectiveLinkText.attributed(reason, pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
 
@@ -486,7 +486,7 @@ struct ObjectiveCriterionProposalCard: View {
             .foregroundStyle(FleetPalette.secondary)
             .padding(.top, 2)
           Text(ObjectiveLinkText.attributed(savedNote, pairedConsoleOrigin: pairedConsoleOrigin))
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -528,7 +528,7 @@ struct ObjectiveCriterionProposalCard: View {
             axis: .vertical
           )
           .lineLimit(2...5)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .padding(8)
           .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .disabled(isBusy)
@@ -541,7 +541,7 @@ struct ObjectiveCriterionProposalCard: View {
 
           HStack(spacing: 8) {
             Text(remainingLimitText)
-              .fleetFont(.caption2)
+              .fleetText(.aux)
               .monospacedDigit()
               .foregroundStyle(FleetPalette.secondary)
 
@@ -566,7 +566,7 @@ struct ObjectiveCriterionProposalCard: View {
 
           if let annotationError {
             Label(annotationError, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .accessibilityIdentifier("objectiveProposalAnnotationError_\(proposal.id)")
           }

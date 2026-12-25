@@ -61,10 +61,9 @@ struct ObjectiveTriageListView: View {
   private func triageAskRow(_ entry: ObjectiveTriageAskEntry) -> some View {
     let canReply = canOpenCommodore(entry.ask.commodoreId)
     return Button { onStartPacket(entry.ask.stepKey) } label: {
-      FleetRow(title: entry.ask.oneLineSummary, detail: [entry.commodoreName, entry.objectiveTitle].compactMap { $0 }.joined(separator: " · ")) {
-        ObjectiveOwnerPortrait(commodore: store.scope?.commodore(for: entry.ask.commodoreId), avatarBook: avatarBook)
-      }
+      FleetRow(title: entry.ask.oneLineSummary, detail: entry.commodoreName, mark: .waiting(strings.triageAskKind)) { EmptyView() }
     }
+    .accessibilityValue(entry.objectiveTitle ?? "")
     .buttonStyle(FleetRowPressStyle())
     .padding(.horizontal, FleetSpace.s)
     .contextMenu {
@@ -80,17 +79,14 @@ struct ObjectiveTriageListView: View {
 
   private func triageObjectiveRow(_ objective: ObjectiveItem) -> some View {
     let ownerName = store.scope?.commodoreName(for: objective.commodoreId) ?? objective.commodoreId
-    let overdue = objective.isOverdue(today: today) ? objective.trimmedDueDate.map { strings.dueOverdueBadge(ObjectiveDueDate.shortLabel($0)) } : nil
+    let review = objective.pendingReview
+    let mark: FleetRowMark? = review.map { .waiting($0.title(ko: strings.isKorean)) } ?? (objective.isOverdue(today: today) ? .overdue : nil)
     return Button {
       onStartPacket(ObjectiveTriageStep.objectiveKey(commodoreId: objective.commodoreId, objectiveId: objective.id))
     } label: {
-      FleetRow(
-        title: objective.title,
-        detail: [ownerName, objective.pendingReview?.title(ko: strings.isKorean) ?? overdue].compactMap { $0 }.joined(separator: " · ")
-      ) {
-        ObjectiveOwnerPortrait(commodore: store.scope?.commodore(for: objective.commodoreId), avatarBook: avatarBook)
-      }
+      FleetRow(title: objective.title, detail: ownerName, mark: mark) { EmptyView() }
     }
+    .accessibilityValue(review?.summary(ko: strings.isKorean) ?? "")
     .buttonStyle(FleetRowPressStyle())
     .padding(.horizontal, FleetSpace.s)
     .contextMenu {
@@ -210,31 +206,60 @@ struct ObjectiveDecisionPacketView: View {
   // MARK: - Queue Navigation Bar
 
   private func queueNavBar(index: Int, total: Int, currentStep: ObjectiveTriageStep) -> some View {
+    // At large text sizes the words take their own line instead of breaking.
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        queueSteps(index: index, total: total)
+        Spacer(minLength: FleetSpace.s)
+        queueLinks(currentStep)
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        queueSteps(index: index, total: total)
+        queueLinks(currentStep)
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        queueSteps(index: index, total: total)
+        VStack(alignment: .leading, spacing: 0) { queueLinkButtons(currentStep) }
+      }
+    }
+  }
+
+  private func queueSteps(index: Int, total: Int) -> some View {
     HStack(spacing: 0) {
       queueButton("chevron.left", label: strings.triagePrevStep, id: "objectivePacketPrevButton", delta: -1, total: total)
       Text(strings.triageProgressLabel(current: index + 1, total: total))
         .fleetText(.aux)
         .monospacedDigit()
         .foregroundStyle(FleetPalette.secondary)
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityIdentifier("objectivePacketProgress")
       queueButton("chevron.right", label: strings.triageNextStep, id: "objectivePacketNextButton", delta: 1, total: total)
-      Spacer(minLength: FleetSpace.s)
+    }
+    // The arrow, not its touch area, stands on the screen's edge.
+    .padding(.leading, -FleetSpace.l)
+  }
+
+  private func queueLinks(_ currentStep: ObjectiveTriageStep) -> some View {
+    HStack(spacing: FleetSpace.l) { queueLinkButtons(currentStep) }
+  }
+
+  @ViewBuilder
+  private func queueLinkButtons(_ currentStep: ObjectiveTriageStep) -> some View {
+    Group {
       if case .objective(let item) = currentStep {
         Button(strings.triageOpenDetail) { onOpenObjectiveDetail(item) }
-          .buttonStyle(.plain)
-          .fleetText(.aux, weight: .medium)
-          .foregroundStyle(FleetPalette.text)
-          .frame(minHeight: FleetSpace.touch)
           .accessibilityIdentifier("objectivePacketOpenDetailButton")
       }
       Button(strings.triageBackToList, action: onBackToList)
-        .buttonStyle(.plain)
-        .fleetText(.aux, weight: .medium)
-        .foregroundStyle(FleetPalette.text)
-        .frame(minHeight: FleetSpace.touch)
-        .padding(.leading, FleetSpace.l)
         .accessibilityIdentifier("objectivePacketBackToListButton")
     }
+    .buttonStyle(.plain)
+    .fleetText(.aux, weight: .medium)
+    .foregroundStyle(FleetPalette.text)
+    .lineLimit(1)
+    .fixedSize()
+    .frame(minHeight: FleetSpace.touch)
   }
 
   private func queueButton(_ symbol: String, label: String, id: String, delta: Int, total: Int) -> some View {
@@ -258,7 +283,7 @@ struct ObjectiveDecisionPacketView: View {
         .foregroundStyle(FleetPalette.secondary)
         .font(.system(size: 14))
       Text(strings.triageAdvancedNotice)
-        .fleetFont(.caption1, weight: .medium)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.text)
       Spacer(minLength: 0)
     }
@@ -292,13 +317,13 @@ struct ObjectiveDecisionPacketView: View {
       }
 
       Text(entry.ask.oneLineSummary)
-        .fleetFont(.headline, weight: .semibold)
+        .fleetText(.title, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
 
       if let reason = entry.ask.distinctReason {
         Text(reason)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -310,12 +335,12 @@ struct ObjectiveDecisionPacketView: View {
           HStack(spacing: 6) {
             Image(systemName: "target")
               .font(.system(size: 12, weight: .medium))
-            SwarmTitleView(linkedObjective.title, mode: linkedObjective.executionMode, textStyle: .footnote)
+            SwarmTitleView(linkedObjective.title, mode: linkedObjective.executionMode, textStyle: .subheadline)
               .lineLimit(1)
             Image(systemName: "chevron.right")
               .font(.system(size: 11, weight: .semibold))
           }
-          .fleetFont(.footnote, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         }
         .buttonStyle(.plain)
@@ -331,7 +356,7 @@ struct ObjectiveDecisionPacketView: View {
         .accessibilityIdentifier("objectivePacketAskReplyButton")
       } else {
         Text(strings.triageAskUnavailableHint)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
     }
@@ -360,7 +385,7 @@ struct ObjectiveDecisionPacketView: View {
             )
           }
           Text(ownerName)
-            .fleetFont(.footnote, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
 
@@ -375,19 +400,19 @@ struct ObjectiveDecisionPacketView: View {
 
           if let age = strings.formatTimestamp(objective.effectiveUpdatedAt) {
             Text(age)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
 
         SwarmTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
-          .fleetFont(.title3, weight: .semibold)
+          .fleetText(.title, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
 
         if !objective.trimmedNote.isEmpty {
           Text(objective.trimmedNote)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(4)
         }
@@ -399,20 +424,12 @@ struct ObjectiveDecisionPacketView: View {
           if !activeHolds.isEmpty {
             ForEach(Array(activeHolds.enumerated()), id: \.offset) { _, hold in
               VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                  Text(strings.personHoldTargetLabel(hold.target))
-                    .fleetText(.aux, weight: .medium)
-                    .foregroundStyle(FleetPalette.warn)
-                  Spacer()
-                  if let age = strings.formatTimestamp(hold.at) {
-                    Text(age)
-                      .fleetFont(.caption2)
-                      .foregroundStyle(FleetPalette.secondary)
-                  }
-                }
+                Text(strings.personHoldTargetLabel(hold.target))
+                  .fleetText(.aux, weight: .medium)
+                  .foregroundStyle(FleetPalette.warn)
                 if !hold.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                   Text(hold.reason)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                 }
               }
@@ -428,17 +445,17 @@ struct ObjectiveDecisionPacketView: View {
               return strings.triageAttentionKind
             }()
             Text(fallbackText)
-              .fleetFont(.subheadline)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.text)
           }
 
           ForEach(linkedAsks) { linked in
             HStack(spacing: 8) {
               Text(strings.triageAskLinkedBadge)
-                .fleetFont(.caption2, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.warn)
               Text(linked.ask.oneLineSummary)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .lineLimit(1)
               Spacer(minLength: 4)
@@ -446,7 +463,7 @@ struct ObjectiveDecisionPacketView: View {
                 Button(strings.triageAskReplyAction) {
                   openCommodore(commodoreId: linked.ask.commodoreId, askId: linked.ask.id)
                 }
-                .fleetFont(.caption1, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
                 .buttonStyle(.plain)
               }
@@ -492,7 +509,7 @@ struct ObjectiveDecisionPacketView: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
       content()
     }
@@ -508,19 +525,19 @@ struct ObjectiveDecisionPacketView: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(strings.missionsTitle)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         Spacer()
         if !objective.missions.isEmpty {
           Text(strings.missionsDoneSummary(done: objective.completedMissionCount, total: objective.totalMissionCount))
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
         }
       }
       if visible.isEmpty {
         Text(strings.triageNoMissions)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       } else {
         ForEach(visible) { mission in
@@ -531,11 +548,11 @@ struct ObjectiveDecisionPacketView: View {
               .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
               Text(mission.displayTitle)
-                .fleetFont(.footnote, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(mission.done ? FleetPalette.secondary : FleetPalette.text)
               if let latest = mission.latestRecordLine {
                 Text(latest)
-                  .fleetFont(.caption2)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .lineLimit(1)
               }
@@ -546,7 +563,7 @@ struct ObjectiveDecisionPacketView: View {
           Button(showAllMissions ? strings.showLess : strings.triageShowAllMissions(ordered.count)) {
             showAllMissions.toggle()
           }
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .buttonStyle(.plain)
         }
@@ -558,35 +575,35 @@ struct ObjectiveDecisionPacketView: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(strings.criteriaTitle)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         Spacer()
         if !objective.criteria.isEmpty {
           Text(strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
         }
       }
       if objective.criteria.isEmpty {
         Text(strings.triageNoCriteria)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       } else {
         ForEach(Array(objective.criteria.enumerated()), id: \.element.id) { idx, criterion in
           HStack(alignment: .top, spacing: 8) {
             Text("\(idx + 1)")
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .monospacedDigit()
               .foregroundStyle(criterion.isMet ? FleetPalette.secondary : FleetPalette.secondary)
               .frame(width: 16, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
               Text(criterion.text)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
               if let evidence = criterion.trimmedEvidence {
                 Text(strings.criterionEvidence(evidence))
-                  .fleetFont(.caption2)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .lineLimit(2)
               }
@@ -600,12 +617,12 @@ struct ObjectiveDecisionPacketView: View {
   private func resultsSummaryBlock(_ objective: ObjectiveItem) -> some View {
     HStack {
       Text(strings.resultsTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.text)
       Spacer()
       if objective.results.isEmpty {
         Text(strings.triageNoResults)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       } else {
         Button {
@@ -618,7 +635,7 @@ struct ObjectiveDecisionPacketView: View {
             Image(systemName: "chevron.right")
               .font(.system(size: 10, weight: .semibold))
           }
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         }
         .buttonStyle(.plain)
@@ -631,24 +648,24 @@ struct ObjectiveDecisionPacketView: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(strings.decisionsTitle)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
         Spacer()
         Text("\(decisions.count)")
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .monospacedDigit()
           .foregroundStyle(FleetPalette.secondary)
       }
       ForEach(visible) { decision in
         VStack(alignment: .leading, spacing: 2) {
           Text(decision.question.text)
-            .fleetFont(.footnote, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(2)
           let answer = decision.formattedAnswer(declinedLabel: strings.declinedAnswer)
           if !answer.isEmpty {
             Text(answer)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .lineLimit(2)
           }
@@ -658,7 +675,7 @@ struct ObjectiveDecisionPacketView: View {
         Button(showAllDecisions ? strings.showLess : strings.triageShowAllDecisions(decisions.count)) {
           showAllDecisions.toggle()
         }
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .buttonStyle(.plain)
       }
@@ -682,21 +699,21 @@ struct ObjectiveDecisionPacketView: View {
     VStack(alignment: .leading, spacing: 12) {
       if packetState.isTransitionGuardActive && hasInlineAction && canWrite {
         Text(strings.triageGuardHint)
-          .fleetFont(.caption2)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .accessibilityIdentifier("objectivePacketTransitionGuardActive")
       }
 
       if let error = actionErrorByStep[stepKey] {
         Label(error, systemImage: "exclamationmark.triangle.fill")
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .accessibilityIdentifier("objectivePacketActionError")
       }
 
       if !canWrite {
         Text(strings.readOnlyBadge)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
       }
 
@@ -730,7 +747,7 @@ struct ObjectiveDecisionPacketView: View {
       if !hasInlineAction {
         VStack(alignment: .leading, spacing: 10) {
           Text(strings.triageNonHoldHint)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
           HStack(spacing: 8) {
             Button(strings.triageOpenDetail) {
@@ -852,7 +869,7 @@ struct ObjectiveDecisionPacketView: View {
 
     return VStack(alignment: .leading, spacing: 10) {
       Text(strings.triageDirectReviewHint)
-        .fleetFont(.caption1)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
 
       if !openCandidates.isEmpty {
@@ -867,11 +884,11 @@ struct ObjectiveDecisionPacketView: View {
 
       if blockedByProposals {
         Text(strings.criteriaPendingReason)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.warn)
       } else if blockedByEdits {
         Text(strings.steerRequiredReason)
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.warn)
       }
 

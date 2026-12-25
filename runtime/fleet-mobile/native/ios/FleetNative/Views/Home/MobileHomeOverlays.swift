@@ -215,7 +215,7 @@ struct MobileHomeDrawerView<Avatar: View>: View {
                     isSelected: isActive, headerFocus: headerFocus, onEscape: onClose)
     ) {
       FleetRow(title: title, mark: mark, isSelected: isActive) {
-        Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(FleetPalette.text).frame(width: 28)
+        Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(FleetPalette.text).frame(width: 40)
       }
     }
     .buttonStyle(FleetRowPressStyle())

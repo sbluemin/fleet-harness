@@ -89,9 +89,13 @@ struct ConversationForeground: ViewModifier {
           guard current(turn) == phase else { return }
           if failed { Task { if current(turn) == phase { await viewModel.refresh() } } }
           else { session.conversationEvents.retryConnection() }
-        }.buttonStyle(.borderedProminent)
+        }
+        .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: false))
       }
       Button(strings.consolesTitle) { if current(turn) == phase { viewModel.openConsoleManager() } }
+        .buttonStyle(.plain)
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: FleetSpace.touch)
     }
     .fleetFont(.body)
     .padding()

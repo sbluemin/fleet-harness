@@ -473,22 +473,8 @@ struct DirectObjectiveDetailContainer: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if showBackButton {
-          ToolbarItem(placement: .topBarLeading) {
-            Button { onReturnToOrigin?() } label: {
-              HStack(spacing: 4) {
-                Image(systemName: "chevron.backward")
-                Text(strings.backToOrigin)
-              }
-            }
-            .accessibilityIdentifier("objectiveDetailDirectBackButton")
-          }
-        }
-      }
       .accessibilityIdentifier("objectiveDetailLoading")
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .archived(let item), .unarchived(let item):
       ObjectiveDetailView(
@@ -510,21 +496,7 @@ struct DirectObjectiveDetailContainer: View {
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if showBackButton {
-          ToolbarItem(placement: .topBarLeading) {
-            Button { onReturnToOrigin?() } label: {
-              HStack(spacing: 4) {
-                Image(systemName: "chevron.backward")
-                Text(strings.backToOrigin)
-              }
-            }
-            .accessibilityIdentifier("objectiveDetailDirectBackButton")
-          }
-        }
-      }
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .blocked(let reason):
       ObjectiveBlockedStateView(
@@ -534,19 +506,7 @@ struct DirectObjectiveDetailContainer: View {
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
-            }
-          }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
-        }
-      }
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .failed(let message):
       ContentUnavailableView {
@@ -570,20 +530,8 @@ struct DirectObjectiveDetailContainer: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
-            }
-          }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
-        }
-      }
       .accessibilityIdentifier("objectiveDetailError")
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
     }
   }
 }
@@ -1151,9 +1099,9 @@ struct ObjectiveListView: View {
         } : nil
 
         ObjectiveRowView(
-          objective: item, commodore: store.scope?.commodore(for: item.commodoreId),
+          objective: item,
           commodoreName: store.scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId,
-          searchQuery: searchQuery, today: today, avatarBook: avatarBook, strings: strings
+          searchQuery: searchQuery, today: today, strings: strings
         ) {
           onSelectObjective(item)
         }
@@ -1187,7 +1135,6 @@ struct ObjectiveListView: View {
   ) -> some View {
     let rawItems = store.archivedFinishedObjectives(for: commodoreId)
     let ownerName = store.scope?.commodoreName(for: commodoreId) ?? commodoreId
-    let owner = store.scope?.commodore(for: commodoreId)
     let items: [ObjectiveItem] = searchQuery.isEmpty ? rawItems : rawItems.filter { item in
       ObjectiveSearchMatch.cardSearchText(
         title: item.title,
@@ -1254,8 +1201,7 @@ struct ObjectiveListView: View {
         if isArchivedCompletedExpanded {
           ForEach(items, id: \.targetKey) { item in
             ObjectiveRowView(
-              objective: item, commodore: owner, commodoreName: ownerName, searchQuery: searchQuery,
-              today: today, avatarBook: avatarBook, strings: strings
+              objective: item, commodoreName: ownerName, searchQuery: searchQuery, today: today, strings: strings
             ) {
               selectedArchivedCompleted = item
             }
@@ -1273,15 +1219,13 @@ struct ObjectiveListView: View {
 /// A title, whose it is, and at most one mark. Everything else is one tap away.
 private struct ObjectiveRowView: View {
   let objective: ObjectiveItem
-  let commodore: CommodoreSummary?
   let commodoreName: String
   let searchQuery: String
   let today: String
-  let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   let onTap: () -> Void
 
-  /// The owner, or while searching the words that matched; an overdue date is worth saying in the list.
+  /// The owner, or while searching the words that matched.
   private var detail: String {
     if let match = ObjectiveSearchMatch.cardContextExcerpt(
       title: objective.title, note: objective.trimmedNote, owner: commodoreName, query: searchQuery,
@@ -1289,22 +1233,18 @@ private struct ObjectiveRowView: View {
     ) {
       return "\(match.label) · \(match.hasLeadingEllipsis ? "…" : "")\(match.text)\(match.hasTrailingEllipsis ? "…" : "")"
     }
-    if objective.isOverdue(today: today), let due = objective.trimmedDueDate {
-      return "\(commodoreName) · \(strings.dueOverdueBadge(ObjectiveDueDate.shortLabel(due)))"
-    }
     return commodoreName
   }
 
   private var mark: FleetRowMark? {
     if objective.pendingReview != nil { return .needsReply }
-    return objective.commander.outcome == "failed" || objective.members.contains { $0.failure != nil } ? .failed : nil
+    if objective.commander.outcome == "failed" || objective.members.contains(where: { $0.failure != nil }) { return .failed }
+    return objective.isOverdue(today: today) ? .overdue : nil
   }
 
   var body: some View {
     Button(action: onTap) {
-      FleetRow(title: objective.title, detail: detail, mark: mark) {
-        ObjectiveOwnerPortrait(commodore: commodore, avatarBook: avatarBook)
-      }
+      FleetRow(title: objective.title, detail: detail, mark: mark, value: objective.isStopped ? strings.stoppedStatusLabel : nil) { EmptyView() }
     }
     .buttonStyle(FleetRowPressStyle())
     .padding(.horizontal, FleetSpace.s)
@@ -1321,6 +1261,9 @@ private struct ObjectiveRowView: View {
     parts.append(objective.title)
     parts.append(commodoreName)
     parts.append(objective.isStopped ? strings.stoppedStatusLabel : strings.flowColumnLabel(objective.flowColumn))
+    if objective.isOverdue(today: today), let due = objective.trimmedDueDate {
+      parts.append(strings.dueOverdueBadge(ObjectiveDueDate.shortLabel(due)))
+    }
     if let review = objective.pendingReview {
       parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
     }
@@ -1332,20 +1275,6 @@ private struct ObjectiveRowView: View {
 }
 
 // MARK: - Shared Objective UI Helpers
-
-struct ObjectiveOwnerPortrait: View {
-  let commodore: CommodoreSummary?
-  let avatarBook: [String: MongleLook]
-
-  var body: some View {
-    if let commodore {
-      MongleAvatarView(input: ObjectiveAvatarResolver.commodoreInput(for: commodore, book: avatarBook, size: 28))
-        .environment(\.fleetStillAvatars, true)
-    } else {
-      Color.clear.frame(width: 28, height: 28)
-    }
-  }
-}
 
 struct ObjectiveBlockedStateView: View {
   let reason: ObjectiveBlockReason

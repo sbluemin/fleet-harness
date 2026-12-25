@@ -19,6 +19,7 @@ struct ObjectiveStrings: Sendable {
 
   // MARK: - Navigation & Headers
 
+  var objectiveTitle: String { isKorean ? "목표" : "Objective" }
   var objectivesTitle: String { isKorean ? "목표" : "Objectives" }
   var flowTitle: String { isKorean ? "플로우" : "Flow" }
   var allObjectivesTitle: String { isKorean ? "전체 목표" : "All Objectives" }
@@ -77,7 +78,7 @@ struct ObjectiveStrings: Sendable {
 
   // MARK: - Board Review Queue & Decision Packet (B-13)
 
-  var triageStartContinuousAction: String { isKorean ? "연속 처리 시작" : "Start review queue" }
+  var triageStartContinuousAction: String { isKorean ? "차례로 답하기" : "Go through them one by one" }
   func triageBannerTitle(count: Int) -> String {
     if isKorean { return "확인할 일 \(count)건" }
     return count == 1 ? "1 item to review" : "\(count) items to review"
@@ -103,6 +104,7 @@ struct ObjectiveStrings: Sendable {
       : "There are no more items waiting in this review queue."
   }
   var triageAskReplyAction: String { isKorean ? "사령관 대화에서 답하기" : "Reply in Commodore chat" }
+  var triageAskKind: String { isKorean ? "질문" : "Question" }
   var triageAskLinkedBadge: String { isKorean ? "연결된 질문" : "Linked question" }
   var triageAskUnavailableHint: String {
     isKorean
@@ -283,6 +285,7 @@ struct ObjectiveStrings: Sendable {
   var memberStatusIdle: String { isKorean ? "쉬는 중" : "Idle" }
   var memberStatusDormant: String { isKorean ? "휴면" : "Dormant" }
   var memberStatusArchived: String { isKorean ? "보관됨" : "Archived" }
+  var memberStatusNotStarted: String { isKorean ? "시작 전" : "Not started" }
   var memberStatusFailed: String { isKorean ? "실패" : "Failed" }
   var memberNoReportToolNotice: String {
     isKorean
@@ -319,10 +322,6 @@ struct ObjectiveStrings: Sendable {
     isKorean
       ? "\"\(role)\" 구성원을 명단에서 삭제합니다. 맡고 있던 임무는 지휘관 직접 담당으로 돌아갑니다."
       : "Removes \"\(role)\" from the roster. Assigned missions return to the Commander."
-  }
-
-  func memberAssignedMissionsCount(_ count: Int) -> String {
-    isKorean ? "임무 \(count)개" : "\(count) \(count == 1 ? "mission" : "missions")"
   }
 
   func memberFailureSummary(count: Int) -> String {

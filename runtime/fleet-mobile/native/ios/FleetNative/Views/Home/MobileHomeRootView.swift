@@ -1046,6 +1046,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .environment(\.attentionCounts, attentionProjection.counts)
     .environment(\.unreadCommodores, unreadCommodores)
+    .environment(\.openConversationList, isSplit ? nil : openConversationList)
     .environment(\.computerUsers, computerUsers)
     .environment(\.remoteControlContext, remoteControlContext)
     .background(MobileHomePalette.canvas.ignoresSafeArea())
@@ -2022,6 +2023,14 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func openDrawerFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
     focusCoordinator.captureReturnTarget(trigger)
     store.openDrawer()
+  }
+
+  /// From a chat that covers Home, such as a commander's in Flow. The drawer lies under those, so they go first.
+  private func openConversationList() {
+    guard isScopeAligned else { return }
+    if store.isAttentionListOpen { store.closeAttentionList(returnToOrigin: false) }
+    if objectiveRouter.route != nil { objectiveRouter.closeImmediately() }
+    openDrawerFromTrigger(.menuButton)
   }
 
   private func dismissSearch() {

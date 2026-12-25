@@ -20,6 +20,55 @@ struct FleetTopBar<Leading: View, Center: View, Trailing: View>: View {
   }
 }
 
+extension View {
+  /// A pushed screen's bar in place of the system one, whose buttons stand on glass. Swiping back from the edge still works.
+  /// While `onSwipeBack` is set, that swipe calls it once and the screen stays: give it the step the back button takes
+  /// when a panel or an edit closes first, and nil when back leaves the screen.
+  func fleetPushedBar<Bar: View>(onSwipeBack: (() -> Void)? = nil, @ViewBuilder _ bar: () -> Bar) -> some View {
+    safeAreaInset(edge: .top, spacing: 0) {
+      bar().background { FleetPalette.canvas.ignoresSafeArea(.container, edges: .top) }
+    }
+    .toolbar(.hidden, for: .navigationBar)
+    .background { FleetSwipeBack(instead: onSwipeBack).accessibilityHidden(true) }
+  }
+}
+
+/// UIKit turns its edge swipe off together with the system bar, so the shown screen answers for it instead.
+private struct FleetSwipeBack: UIViewControllerRepresentable {
+  let instead: (() -> Void)?
+
+  func makeUIViewController(context: Context) -> Controller { Controller() }
+  func updateUIViewController(_ controller: Controller, context: Context) { controller.instead = instead }
+
+  final class Controller: UIViewController, UIGestureRecognizerDelegate {
+    var instead: (() -> Void)?
+    private weak var systemDelegate: UIGestureRecognizerDelegate?
+    private var gesture: UIGestureRecognizer? { navigationController?.interactivePopGestureRecognizer }
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      guard let gesture, gesture.delegate !== self else { return }
+      systemDelegate = gesture.delegate
+      gesture.delegate = self
+      gesture.isEnabled = true
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+      super.viewWillDisappear(animated)
+      if let gesture, gesture.delegate === self { gesture.delegate = systemDelegate }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard let navigationController, navigationController.viewControllers.count > 1,
+            navigationController.transitionCoordinator == nil else { return false }
+      guard let instead else { return true }
+      // Refusing the gesture ends it, so one swipe takes one step.
+      DispatchQueue.main.async(execute: instead)
+      return false
+    }
+  }
+}
+
 struct FleetBarIcon: View {
   let symbol: String
 
@@ -37,13 +86,18 @@ struct FleetBarIcon: View {
 /// At most one of these stands at the end of a row, in this order.
 enum FleetRowMark: Equatable {
   case needsReply
+  /// The same call for the person, saying what for where every row waits.
+  case waiting(String)
   case failed
+  case overdue
   case unread
 
   func label(isKorean: Bool) -> String {
     switch self {
     case .needsReply: return isKorean ? "답 필요" : "Needs reply"
+    case .waiting(let reason): return reason
     case .failed: return isKorean ? "실패" : "Failed"
+    case .overdue: return isKorean ? "기한 지남" : "Overdue"
     case .unread: return isKorean ? "읽지 않음" : "Unread"
     }
   }
@@ -60,7 +114,7 @@ struct FleetRowMarkView: View {
       } else {
         Text(mark.label(isKorean: isKorean))
           .fleetText(.aux, weight: .medium)
-          .foregroundStyle(mark == .failed ? FleetPalette.coral : FleetPalette.warn)
+          .foregroundStyle(mark == .failed || mark == .overdue ? FleetPalette.coral : FleetPalette.warn)
           .lineLimit(1)
           .fixedSize()
       }
@@ -76,9 +130,17 @@ struct FleetRow<Lead: View>: View {
   /// Only where people need it to choose: a search result's owner or a setting's value.
   var detail: String? = nil
   var mark: FleetRowMark? = nil
+  /// A quiet state at the end of the row, only while no mark stands there.
+  var value: String? = nil
   var isSelected = false
   @ViewBuilder let lead: Lead
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  /// A reason is as long as a title, so at the largest sizes it goes under it.
+  private var reasonBelow: Bool {
+    if case .waiting = mark { return dynamicTypeSize.isAccessibilitySize }
+    return false
+  }
 
   var body: some View {
     HStack(spacing: FleetSpace.m) {
@@ -94,9 +156,14 @@ struct FleetRow<Lead: View>: View {
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
         }
+        if let mark, reasonBelow { FleetRowMarkView(mark: mark) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      if let mark { FleetRowMarkView(mark: mark) }
+      if let mark {
+        if !reasonBelow { FleetRowMarkView(mark: mark) }
+      } else if let value {
+        Text(value).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(1).fixedSize()
+      }
     }
     .padding(.horizontal, FleetSpace.m)
     .padding(.vertical, FleetSpace.s)

@@ -38,6 +38,8 @@ struct CommanderConversationView: View {
   @State private var isVisible = false
   @State private var addressed = false
 
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.openConversationList) private var openConversationList
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -90,9 +92,6 @@ struct CommanderConversationView: View {
         }
     }
     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { totalHeight = $0 }
-    .navigationTitle(strings.title)
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar { header }
     .tint(FleetPalette.text)
     .sheet(isPresented: $showsDirectives) { CommanderDirectivesSheet(store: store, avatarBook: avatarBook) }
     .modifier(ContextCompactionConfirmation(isPresented: $confirmsCompaction, count: store.compactableCount, strings: strings) {
@@ -126,53 +125,80 @@ struct CommanderConversationView: View {
       awaitsQuestion = false
     }
     .accessibilityIdentifier("commanderConversation")
+    // Outside the identifier, or the bar's buttons would answer to it instead of their own.
+    .fleetPushedBar { header }
   }
 
   private func sync() { store.setActive(isVisible && scenePhase != .background) }
 
   // MARK: Header
 
-  @ToolbarContentBuilder
-  private var header: some ToolbarContent {
-    ToolbarItem(placement: .principal) {
-      HStack(spacing: 6) {
-        CommanderSpeakerMark(speaker: .participant(store.objective.id), objective: store.objective, avatarBook: avatarBook, size: 24)
-          .accessibilityHidden(true)
-        SwarmTitleView(
-          store.objective.title,
-          mode: store.objective.executionMode,
-          textStyle: .subheadline,
-          prefix: "\(strings.commander) · "
-        )
-          .fleetText(.body, weight: .medium)
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(1)
-          .truncationMode(.tail)
+  private var header: some View {
+    FleetTopBar {
+      Button { dismiss() } label: { FleetBarIcon(symbol: "chevron.left") }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.back)
+        .accessibilityIdentifier("commanderBackButton")
+    } center: {
+      if let onOpenObjective {
+        Button(action: onOpenObjective) { title }
+          .buttonStyle(.plain)
+          .accessibilityHint(strings.openObjective)
+      } else {
+        title
       }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(
-        (store.objective.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean)), " : "")
-          + "\(strings.title), \(store.objective.title)"
+    } trailing: {
+      if onOpenObjective != nil || !store.directives.isEmpty || openConversationList != nil {
+        menu
+      } else {
+        Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
+      }
+    }
+  }
+
+  private var title: some View {
+    HStack(spacing: FleetSpace.s) {
+      CommanderSpeakerMark(speaker: .participant(store.objective.id), objective: store.objective, avatarBook: avatarBook, size: 28)
+        .accessibilityHidden(true)
+      SwarmTitleView(
+        store.objective.title,
+        mode: store.objective.executionMode,
+        textStyle: .subheadline,
+        prefix: "\(strings.commander) · "
       )
-      .accessibilityAddTraits(.isHeader)
-      .accessibilityIdentifier("commanderConversationTitle")
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(1)
+        .truncationMode(.tail)
     }
-    if onOpenObjective != nil || !store.directives.isEmpty {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          if let onOpenObjective {
-            Button(action: onOpenObjective) { Label(strings.openObjective, systemImage: "scope") }
-              .accessibilityIdentifier("commanderOpenObjective")
-          }
-          if !store.directives.isEmpty {
-            Button { showsDirectives = true } label: { Label(strings.directives, systemImage: "text.bubble") }
-              .accessibilityIdentifier("commanderDirectives")
-          }
-        } label: { Image(systemName: "ellipsis").foregroundStyle(FleetPalette.text) }
-          .accessibilityLabel(strings.menu)
-          .accessibilityIdentifier("commanderMenu")
+    .frame(minHeight: FleetSpace.touch)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(
+      (store.objective.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean)), " : "")
+        + "\(strings.title), \(store.objective.title)"
+    )
+    .accessibilityAddTraits(.isHeader)
+    .accessibilityIdentifier("commanderConversationTitle")
+  }
+
+  private var menu: some View {
+    Menu {
+      if let onOpenObjective {
+        Button(action: onOpenObjective) { Label(strings.openObjective, systemImage: "scope") }
+          .accessibilityIdentifier("commanderOpenObjective")
       }
-    }
+      if !store.directives.isEmpty {
+        Button { showsDirectives = true } label: { Label(strings.directives, systemImage: "text.bubble") }
+          .accessibilityIdentifier("commanderDirectives")
+      }
+      if let openConversationList {
+        Button(action: openConversationList) { Label(strings.conversationList, systemImage: "list.bullet") }
+          .accessibilityIdentifier("commanderConversationList")
+      }
+    } label: { FleetBarIcon(symbol: "ellipsis") }
+      .accessibilityLabel(strings.menu)
+      .accessibilityIdentifier("commanderMenu")
   }
 
   // MARK: Timeline
@@ -529,4 +555,9 @@ private struct CommanderTimelineRowView: View, Equatable {
       Button { UIPasteboard.general.string = text } label: { Label(shared.copyActionLabel, systemImage: "doc.on.doc") }
     }
   }
+}
+
+extension EnvironmentValues {
+  /// Leaves whatever covers Home and opens the drawer. Nil where the list already stands beside the conversation.
+  @Entry var openConversationList: (() -> Void)? = nil
 }

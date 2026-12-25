@@ -1,6 +1,31 @@
 import Observation
 import SwiftUI
 
+/// The detail's bar, also over the states where there is no detail to show.
+struct ObjectiveDetailBar<Trailing: View>: View {
+  let strings: ObjectiveStrings
+  let onBack: (() -> Void)?
+  @ViewBuilder let trailing: Trailing
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    FleetTopBar {
+      Button { if let onBack { onBack() } else { dismiss() } } label: { FleetBarIcon(symbol: "chevron.left") }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.backToOrigin)
+        .accessibilityIdentifier("objectiveDetailDirectBackButton")
+    } center: {
+      Text(strings.objectiveTitle)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(1)
+        .accessibilityAddTraits(.isHeader)
+    } trailing: {
+      trailing.frame(minWidth: FleetSpace.touch)
+    }
+  }
+}
+
 /// One objective, always read live from the board by `(commodoreId, objectiveId)`: its title, one status line,
 /// one main action, and then the groups that open and close. Everything else is in the top menu.
 struct ObjectiveDetailView: View {
@@ -213,143 +238,9 @@ struct ObjectiveDetailView: View {
       }
     }
     .modifier(SessionReadObserver(board: store, target: target, session: isReadOnlyArchivedMode ? nil : store.detailSession))
-    .navigationTitle(objective == nil ? strings.objectivesTitle : "")
-    .navigationBarTitleDisplayMode(.inline)
     .tint(FleetPalette.text)
-    .toolbarBackground(FleetPalette.canvas, for: .navigationBar)
-    .toolbarBackground(.visible, for: .navigationBar)
-    .toolbar {
-      if showBackButton, let onBack {
-        ToolbarItem(placement: .topBarLeading) {
-          Button(action: onBack) {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
-            }
-          }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
-        }
-      }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          if let objective, store.detailSession != nil, !isReadOnlyArchivedMode, !objective.isArchived {
-            Button { showsGoalChat = true } label: {
-              Label(ObjectiveConversationStrings(isKorean: strings.isKorean).title, systemImage: "bubble.left.and.bubble.right")
-            }
-            .accessibilityIdentifier("objectiveChatOpen")
-          }
-          if let objective, canShowOverflowMenu(for: objective) {
-            Group {
-              if canMutateObjective {
-                if !objective.isDone {
-                  if !objective.awaitingReview, canChat(objective) {
-                    Button {
-                      pendingConfirmation = .commence(isResume: objective.commander.started && !objective.planning,
-                                                      memberCount: objective.members.count)
-                    } label: {
-                      Label(objective.commander.started && !objective.planning ? strings.resumeAction : strings.commenceAction,
-                            systemImage: "play")
-                    }
-                    .disabled(commenceBlockedReason(objective) != nil)
-                  }
-                  Button {
-                    activeSheet = .edit(objective)
-                  } label: {
-                    Label(strings.editObjectiveAction, systemImage: "pencil")
-                  }
-                  if objective.allowsPlanAction {
-                    Button {
-                      activeSheet = .plan(objective)
-                    } label: {
-                      Label(
-                        objective.commander.started ? strings.replanAction : strings.planAction,
-                        systemImage: "list.bullet.clipboard"
-                      )
-                    }
-                  }
-                  if objective.commander.started {
-                    Button {
-                      activeSheet = .steer(objective)
-                    } label: {
-                      Label(strings.steerAction, systemImage: "paperplane")
-                    }
-                  }
-                  if objective.allowsHandOffAction {
-                    Button {
-                      pendingConfirmation = .handOff
-                    } label: {
-                      Label(strings.handOffAction, systemImage: "arrow.right.circle")
-                    }
-                  }
-                  if objective.awaitingReview && objective.criteriaProposals.isEmpty && !objective.hasPendingEdits {
-                    Button {
-                      activeSheet = .complete(objective)
-                    } label: {
-                      Label(strings.completeAction, systemImage: "checkmark.circle")
-                    }
-                  }
-                }
-                if objective.allowsExtendAction {
-                  Button {
-                    activeSheet = .extend(objective)
-                  } label: {
-                    Label(strings.extendAction, systemImage: "plus.magnifyingglass")
-                  }
-                }
-                if objective.isDone {
-                  Button {
-                    pendingConfirmation = .reopen
-                  } label: {
-                    Label(strings.reopenAction, systemImage: "arrow.uturn.backward")
-                  }
-                }
-                if !objective.isDone {
-                  if objective.commander.started, !isRunning(objective) {
-                    Button(role: .destructive) {
-                      pendingConfirmation = .stop(memberCount: objective.members.count)
-                    } label: {
-                      Label(strings.stopAction, systemImage: "stop.circle")
-                    }
-                  }
-                  let sessions = ObjectiveContextCompaction.sessionCount(objective)
-                  Button {
-                    pendingConfirmation = .compact(count: sessions)
-                  } label: {
-                    Label(sessions > 0 ? chatStrings.compact : chatStrings.compactNone, systemImage: "arrow.down.right.and.arrow.up.left")
-                  }
-                  .disabled(sessions == 0)
-                }
-              }
-              if canArchive(objective) {
-                if canMutateObjective {
-                  Divider()
-                }
-                Button {
-                  pendingConfirmation = .archive
-                } label: {
-                  Label(strings.archiveAction, systemImage: "archivebox")
-                }
-                .disabled(isArchivingStandalone)
-              }
-            }
-            .disabled(store.isMutating || isArchivingStandalone)
-          }
-          Button {
-            sharedFolderReloadTick += 1
-            if let onRefreshReadOnly {
-              onRefreshReadOnly()
-            } else if !isReadOnlyArchivedMode {
-              store.refresh(reason: .manual)
-            }
-          } label: { Label(strings.refresh, systemImage: "arrow.clockwise") }
-            .disabled(isReadOnlyArchivedMode ? (onRefreshReadOnly == nil) : (store.isRefreshing || store.isContentHidden))
-            .accessibilityIdentifier("objectiveDetailRefreshButton")
-        } label: {
-          Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel(strings.isKorean ? "작업 메뉴" : "Objective menu")
-        .accessibilityIdentifier("objectiveDetailOverflowMenu")
-      }
+    .fleetPushedBar {
+      ObjectiveDetailBar(strings: strings, onBack: onBack) { overflowMenu }
     }
     .onChange(of: target) { _, _ in
       archiveInstanceToken = UUID()
@@ -367,6 +258,7 @@ struct ObjectiveDetailView: View {
       activeViewerPresentation = nil
       relatedObjectiveTarget = nil
       commanderChat = nil
+      showsGoalChat = false
       sharedFolderState = .loading
       sharedFolderReloadTick = 0
       foldState = ObjectiveDetailFoldState()
@@ -421,6 +313,127 @@ struct ObjectiveDetailView: View {
         activeViewerPresentation = nil
       }
     }
+  }
+
+  private var overflowMenu: some View {
+    Menu {
+      if let objective, store.detailSession != nil, !isReadOnlyArchivedMode, !objective.isArchived {
+        Button { showsGoalChat = true } label: {
+          Label(ObjectiveConversationStrings(isKorean: strings.isKorean).title, systemImage: "bubble.left.and.bubble.right")
+        }
+        .accessibilityIdentifier("objectiveChatOpen")
+      }
+      if let objective, canShowOverflowMenu(for: objective) {
+        Group {
+          if canMutateObjective {
+            if !objective.isDone {
+              if !objective.awaitingReview, canChat(objective) {
+                Button {
+                  pendingConfirmation = .commence(isResume: objective.commander.started && !objective.planning,
+                                                  memberCount: objective.members.count)
+                } label: {
+                  Label(objective.commander.started && !objective.planning ? strings.resumeAction : strings.commenceAction,
+                        systemImage: "play")
+                }
+                .disabled(commenceBlockedReason(objective) != nil)
+              }
+              Button {
+                activeSheet = .edit(objective)
+              } label: {
+                Label(strings.editObjectiveAction, systemImage: "pencil")
+              }
+              if objective.allowsPlanAction {
+                Button {
+                  activeSheet = .plan(objective)
+                } label: {
+                  Label(
+                    objective.commander.started ? strings.replanAction : strings.planAction,
+                    systemImage: "list.bullet.clipboard"
+                  )
+                }
+              }
+              if objective.commander.started {
+                Button {
+                  activeSheet = .steer(objective)
+                } label: {
+                  Label(strings.steerAction, systemImage: "paperplane")
+                }
+              }
+              if objective.allowsHandOffAction {
+                Button {
+                  pendingConfirmation = .handOff
+                } label: {
+                  Label(strings.handOffAction, systemImage: "arrow.right.circle")
+                }
+              }
+              if objective.awaitingReview && objective.criteriaProposals.isEmpty && !objective.hasPendingEdits {
+                Button {
+                  activeSheet = .complete(objective)
+                } label: {
+                  Label(strings.completeAction, systemImage: "checkmark.circle")
+                }
+              }
+            }
+            if objective.allowsExtendAction {
+              Button {
+                activeSheet = .extend(objective)
+              } label: {
+                Label(strings.extendAction, systemImage: "plus.magnifyingglass")
+              }
+            }
+            if objective.isDone {
+              Button {
+                pendingConfirmation = .reopen
+              } label: {
+                Label(strings.reopenAction, systemImage: "arrow.uturn.backward")
+              }
+            }
+            if !objective.isDone {
+              if objective.commander.started, !isRunning(objective) {
+                Button(role: .destructive) {
+                  pendingConfirmation = .stop(memberCount: objective.members.count)
+                } label: {
+                  Label(strings.stopAction, systemImage: "stop.circle")
+                }
+              }
+              let sessions = ObjectiveContextCompaction.sessionCount(objective)
+              Button {
+                pendingConfirmation = .compact(count: sessions)
+              } label: {
+                Label(sessions > 0 ? chatStrings.compact : chatStrings.compactNone, systemImage: "arrow.down.right.and.arrow.up.left")
+              }
+              .disabled(sessions == 0)
+            }
+          }
+          if canArchive(objective) {
+            if canMutateObjective {
+              Divider()
+            }
+            Button {
+              pendingConfirmation = .archive
+            } label: {
+              Label(strings.archiveAction, systemImage: "archivebox")
+            }
+            .disabled(isArchivingStandalone)
+          }
+        }
+        .disabled(store.isMutating || isArchivingStandalone)
+      }
+      Button {
+        sharedFolderReloadTick += 1
+        if let onRefreshReadOnly {
+          onRefreshReadOnly()
+        } else if !isReadOnlyArchivedMode {
+          store.refresh(reason: .manual)
+        }
+      } label: { Label(strings.refresh, systemImage: "arrow.clockwise") }
+        .disabled(isReadOnlyArchivedMode ? (onRefreshReadOnly == nil) : (store.isRefreshing || store.isContentHidden))
+        .accessibilityIdentifier("objectiveDetailRefreshButton")
+    } label: {
+      FleetBarIcon(symbol: "ellipsis")
+    }
+    .accessibilityLabel(strings.isKorean ? "작업 메뉴" : "Objective menu")
+    .accessibilityIdentifier("objectiveDetailOverflowMenu")
   }
 
   /// Only a live objective whose owner is on the roster gets the way back to that Commodore's conversation.

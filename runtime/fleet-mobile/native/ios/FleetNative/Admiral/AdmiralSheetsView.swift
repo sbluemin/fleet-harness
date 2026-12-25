@@ -132,13 +132,15 @@ struct AdmiralActivitySheetView: View {
             Button(strings.close, action: onDismiss)
               .foregroundStyle(FleetPalette.text)
           }
-          ToolbarItem(placement: .primaryAction) {
-            Button(strings.acknowledgeAll) {
-              Task { await store.acknowledge() }
+          if !visibleTasks.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+              Button(strings.acknowledgeAll) {
+                Task { await store.acknowledge() }
+              }
+              .foregroundStyle(canAcknowledge ? accent : FleetPalette.secondary)
+              .disabled(!canAcknowledge)
+              .accessibilityIdentifier("admiralAcknowledgeAllButton")
             }
-            .foregroundStyle(canAcknowledge ? accent : FleetPalette.secondary)
-            .disabled(!canAcknowledge)
-            .accessibilityIdentifier("admiralAcknowledgeAllButton")
           }
         }
       }
@@ -322,18 +324,7 @@ struct AdmiralActivitySheetView: View {
           }
 
           if !showAttention && !showActive && !showRecent && (!isSearching || (filteredHistoryTasks.isEmpty && !store.historyLoading)) {
-            VStack(spacing: 10) {
-              Image(systemName: "sparkles")
-                .font(.system(size: 28))
-                .foregroundStyle(FleetPalette.secondary)
-              Text(isSearching || filter != .all ? strings.activityEmptyFiltered : strings.activityEmpty)
-                .fleetFont(.subheadline)
-                .foregroundStyle(FleetPalette.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
+            FleetEmptyNote(title: isSearching || filter != .all ? strings.activityEmptyFiltered : strings.activityEmpty)
           }
         }
         .padding(.horizontal, 16)

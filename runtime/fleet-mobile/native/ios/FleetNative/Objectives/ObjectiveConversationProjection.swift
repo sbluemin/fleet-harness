@@ -134,7 +134,6 @@ struct ObjectiveConversationStrings {
   private func pick(_ ko: String, _ en: String) -> String { isKorean ? ko : en }
 
   var title: String { pick("목표 대화", "Goal chat") }
-  var collapse: String { pick("목표 대화 접기", "Collapse goal chat") }
   var decisionsOnly: String { pick("결정만", "Decisions only") }
   func summary(_ count: Int) -> String { pick("결정 \(count)개 · 시간순", "Decisions: \(count) · Oldest first") }
   var empty: String { pick("아직 대화가 없어요. 이 목표에 대해 사령관에게 물어보세요.", "No messages yet. Ask the Commodore about this goal.") }

@@ -87,7 +87,7 @@ struct ObjectiveMembersSectionView: View {
   private var commanderRow: some View {
     let rawState = ObjectiveMissionStates.shownActivity(participantActivities[objective.id] ?? "closed")
     let hasSession = objective.commander.started || objective.hasSession == true
-    let statusInfo = statusDisplay(state: rawState, outcome: objective.commander.outcome, failure: nil, assignedCount: nil)
+    let status = statusDisplay(state: rawState, outcome: objective.commander.outcome, failure: nil)
     let modelLabel = ObjectiveLaunchRosterParser.displayLabel(
       model: objective.commander.model,
       effort: objective.commander.effort,
@@ -99,7 +99,7 @@ struct ObjectiveMembersSectionView: View {
 
     return VStack(alignment: .leading, spacing: FleetSpace.s) {
       Button { opened = MemberSheetTarget(member: nil, model: hasSession ? modelLabel : nil) } label: {
-        FleetRow(title: strings.commanderRole, detail: statusInfo?.text, mark: statusInfo?.isFailed == true ? .failed : rawState == "awaiting" ? .needsReply : nil) {
+        FleetRow(title: strings.commanderRole, mark: status.isFailed ? .failed : rawState == "awaiting" ? .needsReply : nil, value: status.text) {
           MongleAvatarView(input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 32))
             .environment(\.fleetStillAvatars, rawState != "running")
         }
@@ -126,13 +126,7 @@ struct ObjectiveMembersSectionView: View {
       ? ObjectiveMissionStates.shownActivity(participantActivities[member.id] ?? "closed")
       : "closed"
     let launched = member.sessionName != nil && rawState != "closed"
-    let assignedCount = objective.missions.filter { $0.member == member.id }.count
-    let statusInfo = statusDisplay(
-      state: rawState,
-      outcome: member.outcome,
-      failure: member.failure,
-      assignedCount: assignedCount
-    )
+    let status = statusDisplay(state: rawState, outcome: member.outcome, failure: member.failure)
     let modelLabel: String = {
       if launched {
         return ObjectiveLaunchRosterParser.displayLabel(
@@ -158,7 +152,7 @@ struct ObjectiveMembersSectionView: View {
 
     return VStack(alignment: .leading, spacing: FleetSpace.s) {
       Button { opened = MemberSheetTarget(member: member, model: modelLabel) } label: {
-        FleetRow(title: member.role, detail: statusInfo?.text, mark: statusInfo?.isFailed == true ? .failed : rawState == "awaiting" ? .needsReply : nil) {
+        FleetRow(title: member.role, mark: status.isFailed ? .failed : rawState == "awaiting" ? .needsReply : nil, value: status.text) {
           MongleAvatarView(input: ObjectiveAvatarResolver.memberInput(for: member, objectiveDone: objective.isDone, book: avatarBook, size: 32))
             .environment(\.fleetStillAvatars, rawState != "running")
         }
@@ -231,6 +225,17 @@ struct ObjectiveMembersSectionView: View {
             Text(strings.memberProposedByCommander).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
           }
           VStack(spacing: 0) {
+            if let member {
+              HStack(spacing: FleetSpace.m) {
+                Text(strings.missionsTitle).foregroundStyle(FleetPalette.text)
+                Spacer(minLength: FleetSpace.s)
+                Text("\(objective.missions.filter { $0.member == member.id }.count)").monospacedDigit().foregroundStyle(FleetPalette.secondary)
+              }
+              .fleetText(.body)
+              .frame(minHeight: 52)
+              .accessibilityElement(children: .combine)
+              .accessibilityIdentifier("objectiveMemberMissionCount_\(id)")
+            }
             if canChat {
               sheetRow(strings.isKorean ? "대화" : "Chat", id: "objectiveOpenChat_\(id)") { leaveSheet { onOpenChat?(member?.id) } }
             }
@@ -416,9 +421,8 @@ struct ObjectiveMembersSectionView: View {
   private func statusDisplay(
     state: String,
     outcome: String?,
-    failure: ObjectiveMemberFailure?,
-    assignedCount: Int?
-  ) -> (text: String, isFailed: Bool)? {
+    failure: ObjectiveMemberFailure?
+  ) -> (text: String, isFailed: Bool) {
     let isWorkingOrAwaiting = (state == "running" || state == "awaiting")
     if (outcome == "failed" || failure != nil) && !isWorkingOrAwaiting {
       return (strings.memberStatusFailed, true)
@@ -429,11 +433,7 @@ struct ObjectiveMembersSectionView: View {
     case "running": return (strings.memberStatusWorking, false)
     case "awaiting": return (strings.memberStatusAwaiting, false)
     case "idle": return (strings.memberStatusIdle, false)
-    case "closed":
-      if let assignedCount {
-        return (strings.memberAssignedMissionsCount(assignedCount), false)
-      }
-      return nil
+    case "closed": return (strings.memberStatusNotStarted, false)
     default:
       return (strings.memberStatusIdle, false)
     }
