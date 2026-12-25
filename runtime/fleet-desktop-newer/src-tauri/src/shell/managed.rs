@@ -398,7 +398,8 @@ impl ManagedManager {
             .announce(Fact::ManagedSynced(settlement.connections.clone()));
 
         self.emit_targets_if_changed();
-        if let Some(cb) = self.on_sync.lock().clone() {
+        let cb = self.on_sync.lock().clone();
+        if let Some(cb) = cb {
             let report = SyncReport {
                 connections: settlement.connections,
                 kept: settlement.kept,

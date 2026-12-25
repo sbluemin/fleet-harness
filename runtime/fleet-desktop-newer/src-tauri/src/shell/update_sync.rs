@@ -508,7 +508,8 @@ impl ManagedUpdateSync {
         }
         let is_home = conn.key == HOME_CONNECTION_KEY;
         if is_home {
-            if let Some(cb) = self.on_home_state.lock().clone() {
+            let cb = self.on_home_state.lock().clone();
+            if let Some(cb) = cb {
                 cb(true, false);
             }
         }
@@ -574,7 +575,8 @@ impl ManagedUpdateSync {
         };
 
         if is_home {
-            if let Some(cb) = self.on_home_state.lock().clone() {
+            let cb = self.on_home_state.lock().clone();
+            if let Some(cb) = cb {
                 cb(false, failed);
             }
         }
@@ -596,11 +598,13 @@ impl ManagedUpdateSync {
             },
         );
         if let Ok(next_origin) = outcome {
-            if let Some(cb) = self.on_done.lock().clone() {
+            let cb = self.on_done.lock().clone();
+            if let Some(cb) = cb {
                 cb(conn.key.clone(), next_origin);
             }
         }
-        if let Some(cur) = self.subscriptions.lock().get(&conn.key).cloned() {
+        let cur = self.subscriptions.lock().get(&conn.key).cloned();
+        if let Some(cur) = cur {
             cur.flush_notify.notify_waiters();
         }
     }

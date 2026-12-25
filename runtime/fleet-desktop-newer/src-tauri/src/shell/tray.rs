@@ -81,8 +81,8 @@ impl TrayController {
         companion_state: &Value,
         update_state: Option<&Value>,
     ) {
-        let guard = self.tray.lock();
-        let Some(ref tray) = *guard else { return };
+        let tray = self.tray.lock().clone();
+        let Some(tray) = tray else { return };
         if let Ok(next_menu) = menu::build_tray_menu(
             &base.ctx.app,
             locale,
