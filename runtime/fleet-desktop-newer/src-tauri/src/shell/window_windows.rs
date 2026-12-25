@@ -458,6 +458,10 @@ pub fn query_work_areas() -> (Vec<Rect>, Rect) {
     (collect.areas, primary)
 }
 
+pub fn is_zoomed_or_iconic(window: &WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|hwnd| unsafe { IsZoomed(hwnd.0) != 0 || IsIconic(hwnd.0) != 0 })
+}
+
 pub fn show_window_inactive(window: &WebviewWindow) {
     if is_on_ui_thread() {
         if let Ok(hwnd) = window.hwnd() {
