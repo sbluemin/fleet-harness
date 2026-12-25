@@ -55,6 +55,22 @@ function restoreEventStreams(cancel: (id: number) => void): (id: number, message
   return (id, message) => { if (over.has(id)) { if (message.bytes === undefined) over.delete(id); return; } feed(id, entry(id), message); };
 }
 
+/** WebView2 ignores download links to our own scheme without raising any event, so the app fetches those itself. */
+function forwardDownloads(send: (url: string, name: string) => void): void {
+  const forward = (link: HTMLAnchorElement): boolean => {
+    if (!link.hasAttribute("download") || !link.href.startsWith("fleet-desktop://app/")) return false;
+    send(link.href, link.download);
+    return true;
+  };
+  document.addEventListener("click", (event) => {
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[download]") : null;
+    if (!event.defaultPrevented && link && forward(link)) event.preventDefault();
+  });
+  // A link outside the document (`createElement("a")`, then `click()`) never reaches the listener above.
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { if (this.isConnected || !forward(this)) click.call(this); };
+}
+
 /** macOS answers each message itself. WebView2 only has one-way messages, so calls carry a number and replies name it. */
 function connectNative(deliver: (envelope: unknown) => void): ((call: string) => Promise<unknown>) | null {
   const host = globalThis as unknown as { webkit?: { messageHandlers?: Record<string, Handler> }; chrome?: { webview?: WebView2 } };
@@ -69,6 +85,7 @@ function connectNative(deliver: (envelope: unknown) => void): ((call: string) =>
   // it answers what it cannot parse by running a script in the page, but drops a message without its key in silence.
   const post = (body: object): void => webview.postMessage(JSON.stringify({ cmd: "", callback: 0, error: 0, payload: null, __TAURI_INVOKE_KEY__: "", ...body }));
   const streams = restoreEventStreams((id) => post({ cancelStream: id }));
+  forwardDownloads((url, name) => post({ download: url, name }));
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let next = 0;
   webview.addEventListener("message", ({ data }) => {

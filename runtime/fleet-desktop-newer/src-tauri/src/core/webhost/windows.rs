@@ -273,6 +273,11 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         let trusted = text(|out| args.Source(out)).starts_with(&format!("{APP_ORIGIN}/"));
         let Ok(serde_json::Value::Object(message)) = serde_json::from_str(&text(|out| args.TryGetWebMessageAsString(out))) else { return Ok(()) };
         if let (true, Some(id)) = (trusted, message.get("cancelStream").and_then(|id| id.as_u64())) { cancel_live(&owner.label, id); return Ok(()) }
+        if let (true, Some(url)) = (trusted, message.get("download").and_then(|url| url.as_str())) {
+            let name = message.get("name").and_then(|name| name.as_str()).filter(|name| !name.is_empty()).map(str::to_owned);
+            if let (Ok(url), Some(handler)) = (tauri::Url::parse(url), host.download.get()) { handler.start(&owner, &url, name); }
+            return Ok(());
+        }
         let (Some(id), Some(call)) = (message.get("fleet").and_then(|id| id.as_u64()), message.get("call").and_then(|call| call.as_str())) else { return Ok(()) };
         let (app, label) = (host.app.clone(), owner.label.clone());
         if !trusted {
