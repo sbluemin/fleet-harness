@@ -1287,6 +1287,35 @@ describe("AgentChatRegistry — stopping a turn", () => {
     await registry.disposeAll();
   });
 
+  /** 턴이 끝난 뒤에도 백그라운드 서브에이전트의 프레임은 흐른다. 그 출력이 부모의 턴을 열면 다음 말이 "도는 중"으로 거절된다. */
+  it("delivers a new message while a background subagent keeps working after the turn ended", async () => {
+    const transcriptPath = writeTranscript("sess-bg-subagent", []);
+    const done = { type: "result", is_error: false, result: "ok" };
+    const { factory, sends, liveSession } = createFakeSdkFactory([{ messages: [done] }, { messages: [done] }]);
+    const registry = new AgentChatRegistry(factory);
+    const session = await registry.ensure("op-bg-subagent", () => seedFor(transcriptPath));
+    const seen: AgentChatJournalEvent[] = [];
+    session.subscribe((entry) => seen.push(entry));
+
+    session.send("작업자를 띄워줘");
+    await vi.waitFor(() => { expect(kinds(seen).filter((kind) => kind === "turn-end")).toHaveLength(1); });
+    const parent_tool_use_id = "toolu_agent";
+    liveSession()!.emit(
+      { type: "assistant", parent_tool_use_id, message: { content: [{ type: "tool_use", id: "toolu_child", name: "Bash", input: { command: "ls" } }] } },
+      { type: "user", parent_tool_use_id, message: { content: [{ type: "tool_result", tool_use_id: "toolu_child", content: "ok" }] } },
+      { type: "system", subtype: "task_progress", task_id: "bg-1", description: "still working" },
+    );
+    await vi.waitFor(() => { expect(kinds(seen)).toContain("job-progress"); });
+
+    session.send("방향을 바꿔줘");
+    await vi.waitFor(() => { expect(kinds(seen).filter((kind) => kind === "turn-end")).toHaveLength(2); });
+    expect(sends).toHaveLength(2);
+    expect(kinds(seen)).not.toContain("error");
+    expect(seen.at(-1)?.event).toMatchObject({ kind: "turn-end", ok: true });
+
+    await registry.disposeAll();
+  });
+
   /**
    * 채팅 중 모델·강도 변경은 자식을 살려 둔 채 적용된다. 턴이 도는 동안 고른 값은 그 턴의 경계로
    * 미뤄진다 — 턴 도중에는 자식이 control 채널을 닫아 둘 수 있고, 한 답이 두 모델에 걸치면 그 답을

@@ -274,6 +274,7 @@ function vendorCanUseTool(
       const decision = await canUseTool(toolName, input, {
         toolUseId: typeof options.toolUseID === "string" ? options.toolUseID : "",
         signal: options.signal instanceof AbortSignal ? options.signal : new AbortController().signal,
+        ...(typeof options.agentID === "string" ? { subagent: true } : {}),
       });
       if (decision.behavior === "allow") {
         return decision.updatedInput === undefined
