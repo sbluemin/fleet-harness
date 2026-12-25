@@ -14,7 +14,9 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use tauri::WebviewWindow;
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::Notify;
+#[cfg(target_os = "macos")]
+use tokio::sync::oneshot;
 
 use crate::core::{ctx::Ctx, log::Logger};
 use super::{
@@ -419,9 +421,10 @@ impl VeilController {
         }
     }
 
-    fn set_veil_zoom(&self, factor: f64) {
+    fn set_veil_zoom(&self, _factor: f64) {
         #[cfg(target_os = "macos")]
         {
+            let factor = _factor;
             let Some(raw) = self.active_veil.lock().as_ref().map(|p| p.0) else { return };
             dispatch2::DispatchQueue::main().exec_async(move || unsafe {
                 use objc2_web_kit::WKWebView;
