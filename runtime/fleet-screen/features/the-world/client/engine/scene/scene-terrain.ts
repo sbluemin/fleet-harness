@@ -18,7 +18,7 @@ import {
 import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel, meadowSunPatch, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
-import { sampleMeadowHillOffset } from "./scene-meadow-dressing.js";
+import { sampleMeadowHillOffset } from "./scene-meadow-hills.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { changedBounds, RebuildInputCollector, type RebuildInputs } from "./scene-rebuild-diff.js";
 import { sinkGroundUnderRoads } from "./scene-road-bed.js";

@@ -46,7 +46,7 @@ import type { SceneContext } from "./scene-context.js";
 import { PASTEL_BLOSSOM_PALETTE } from "./scene-flowerbeds.js";
 import { ownMat } from "./scene-materials.js";
 import { hash2, isInBrookChannel, meadowSunPatch } from "./scene-math.js";
-import { meadowFlowerColor } from "./scene-meadow-dressing.js";
+import { meadowFlowerColor } from "./scene-meadow-hills.js";
 import { addContactShadow, addFenceRun } from "./scene-props.js";
 import { PlacedField } from "./scene-placed-field.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
