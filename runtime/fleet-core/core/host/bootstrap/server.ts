@@ -14,7 +14,7 @@ import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commod
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded } from "../../../features/commodore/host/roster.js";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, objectiveProgress, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
 import { createWorkspaceActions } from "../../../features/workspace/host/actions.js";
@@ -1882,6 +1882,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isPendingDeletion: (objectiveId) => deletionCoordinator.hasPendingObjective(objectiveId),
     sensitiveFields: CORE_AGENT_SENSITIVE_FIELDS,
     executionModeOf: (id) => objectives?.executionModeOf(id),
+    onCreated: (id) => objectives?.adoptCreated(id),
     resolveLaunchCatalog: resolveObjectiveCatalog,
     publishRenameEvent: (event) => consoleFeaturePorts.events.publish(OBJECTIVE_RENAMED_EVENT_CHANNEL, event),
     broadcastObjectiveChanged,
@@ -3876,7 +3877,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const face = avatarStore.load().avatars[objectiveRecordAvatarKey(objective.id)];
             sources.push({
               id: objective.id, title: objective.title, activityAt: Math.max(...times),
-              done: objective.missions.filter((mission) => mission.done).length, total: objective.missions.length,
+              ...objectiveProgress(objective),
               run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activities.some((activity) => activity === "awaiting"),
               look: face ? { base: face.base, tone: face.tone } : null,
               ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),

@@ -1,4 +1,5 @@
 import type { ConsoleObjectiveObservation } from "../../execution/shared/control.js";
+import { runsWithoutMissions } from "./execution-mode.js";
 import type { Objective, ObjectivePersonHold, PersonHoldTarget, StoredPersonHold } from "./types.js";
 import { liftNestedActivity } from "./records/activity.js";
 
@@ -75,7 +76,7 @@ export function objectiveStatus(objective: Objective): ObjectiveStatus {
   if (objective.removed) return "removed";
   if (objective.done) return "done";
   if (objective.awaitingReview) return "review";
-  if (!objective.commenced) return objective.executionMode === "swarm" ? "pending" : objective.planning ? "planning" : objective.missions.length ? "planned" : "pending";
+  if (!objective.commenced) return runsWithoutMissions(objective.executionMode) ? "pending" : objective.planning ? "planning" : objective.missions.length ? "planned" : "pending";
   if (objective.awaitingHandoff) return "missions-done";
   return "running";
 }
@@ -85,7 +86,7 @@ export function objectiveStatus(objective: Objective): ObjectiveStatus {
  * 관측할 수 없는 세션을 유휴라고 추측하지 않는다.
  */
 export function stallGate(objective: Objective): boolean {
-  if (objective.executionMode === "swarm") {
+  if (runsWithoutMissions(objective.executionMode)) {
     return !!objective.commenced && !objective.done && !objective.removed && !objective.awaitingReview && objective.stoppedAt === null;
   }
   return !!objective.commenced && !objective.done && !objective.removed && !objective.planning && !objective.awaitingReview && !objective.awaitingHandoff && !objective.criteriaProposals.length && objective.missions.some((mission) => !mission.done);

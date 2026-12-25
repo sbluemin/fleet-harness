@@ -35,8 +35,8 @@ export interface ObjectiveMemberUnreported {
   /** 지휘관 통지가 전달되지 않았다. 호스트의 오류 코드와 메시지는 자르거나 요약하지 않는다. */
   readonly notificationFailure?: { readonly code: string; readonly message: string };
 }
-import type { ObjectiveResult, StoredEvidence } from "./results.js";
-export type { ObjectiveResult, PrObservation } from "./results.js";
+import type { ObjectiveResult, SealedVideo, StoredEvidence } from "./results.js";
+export type { ObjectiveResult, PrObservation, SealedVideo } from "./results.js";
 
 /**
  * 목표 도메인 — 저장 모양과 화면 모양을 가른다.
@@ -75,6 +75,25 @@ export function missionTitle(mission: { readonly title?: string; readonly text: 
 export const MAX_CRITERIA = 20;
 export const MAX_CRITERION_TEXT = 300;
 export const MAX_EVIDENCE = 300;
+/** 항해의 기준 — 한 회차에 세우는 수, 한 줄 길이, 필요한 증거 한 줄, 기준마다 봉인하는 증거 수, 바꾸거나 돌려보낸 이유. 옛 목표의 상한은 위 값 그대로다. */
+export const MAX_VOYAGE_CRITERIA = 5;
+export const MAX_VOYAGE_CRITERION_TEXT = 60;
+export const MAX_CRITERION_EVIDENCE_WHAT = 80;
+export const MAX_CRITERION_EVIDENCE = 3;
+export const MAX_CRITERION_REASON = 160;
+export const CRITERION_EVIDENCE_TYPES = ["image", "video", "text", "pr", "artifact"] as const;
+export type CriterionEvidenceType = (typeof CRITERION_EVIDENCE_TYPES)[number];
+/** 기준이 요구하는 증거 — 종류와 무엇을 보여야 하는지 한 줄. */
+export interface CriterionEvidenceNeed { readonly type: CriterionEvidenceType; readonly what: string }
+/** 사령관이 세우는 항해의 기준. */
+export interface VoyageCriterionInput { readonly text: string; readonly evidence: CriterionEvidenceNeed }
+/** 항해 기준의 변경 — 고친 기준만 봉인이 풀린다. */
+export interface VoyageCriteriaChange {
+  readonly add?: readonly VoyageCriterionInput[] | undefined;
+  readonly change?: readonly { readonly criterionId: string; readonly text?: string | undefined; readonly evidence?: CriterionEvidenceNeed | undefined }[] | undefined;
+  readonly remove?: readonly string[] | undefined;
+  readonly reason: string;
+}
 /** 사람이 지휘관에게 덧붙이는 말(구상·개시·스티어링) — 받는 상한과 프롬프트에 인용하는 상한이 같다. */
 export const MAX_CONTEXT = 2000;
 /** 지휘관에게 스티어링으로 덧붙여 전달한 공지 보관 상한(건수·본문 길이). */
@@ -373,8 +392,21 @@ export interface StoredMission {
   readonly seen?: number;
 }
 
+/**
+ * 항해의 기준에만 있는 칸. 옛 버전은 결과물·행위 기록의 모르는 칸에서 목표를 격리하지만 기준의 모르는 칸은 보존하므로 여기에만 더한다.
+ * 증거 본체는 `results`에 두고 id로 가리킨다. 봉인하는 동안 `met`에 확인 내용을 함께 두어 옛 앱도 읽는다.
+ */
+export interface VoyageCriterionFields {
+  readonly evidence?: CriterionEvidenceNeed;
+  /** 지휘관이 증거를 담은 봉인. `returned`가 있으면 풀린 봉인이고, 앞 증거는 다시 봉인할 때까지 비교용으로 남는다. */
+  readonly seal?: { readonly at: number; readonly summary: string; readonly resultIds: readonly string[]; readonly videos?: readonly SealedVideo[] };
+  readonly returned?: { readonly at: number; readonly by: ObjectiveReviewer; readonly reason: string };
+  /** 마지막으로 고친 때의 앞 문구와 이유. 지난 변경은 행위 기록에 있다. */
+  readonly revised?: { readonly at: number; readonly by: ObjectiveReviewer; readonly text: string; readonly evidence?: CriterionEvidenceNeed; readonly reason: string };
+}
+
 /** 승인된 달성 기준. `met` 은 지휘관이 스스로 따져 충족이라고 판단한 근거 한 줄이다. */
-export interface StoredCriterion {
+export interface StoredCriterion extends VoyageCriterionFields {
   readonly id: string;
   readonly text: string;
   readonly by: ObjectiveActor;
@@ -642,8 +674,8 @@ export interface PendingCommander {
   readonly effort?: string;
 }
 
-import { EXECUTION_MODES, isExecutionMode, type ExecutionMode } from "./execution-mode.js";
-export { EXECUTION_MODES, isExecutionMode, type ExecutionMode };
+import { EXECUTION_MODES, isExecutionMode, runsWithoutMissions, type ExecutionMode } from "./execution-mode.js";
+export { EXECUTION_MODES, isExecutionMode, runsWithoutMissions, type ExecutionMode };
 
 /** 목표 ID 목록으로 최신 수행 방식을 조회하는 공통 경로. 본문을 받지 않는 화면이 과거 기록·참조의 최신 모드를 읽는 데 쓴다. */
 export const OBJECTIVE_MODES_PATH = "/api/v1/objectives/modes";
@@ -739,9 +771,9 @@ export interface StoredObjective {
   readonly extensionActive?: true;
   /** 인계 기록 — 있으면 인계 대기를 지나 검토 대기다. */
   readonly handoff?: StoredHandoff;
-  /** Swarm 지휘관의 결과 보고 — 있으면 Swarm 검토 대기다. steer·commence·promote 가 거둔다. */
+  /** Swarm 지휘관의 결과 보고 — 있으면 Swarm 검토 대기다. steer·commence 가 거둔다. 항해로 승격하면 앞선 일의 기록으로 남는다. */
   readonly swarmReport?: SwarmReport;
-  /** Swarm에서 기존 목표 방식으로 승격된 시각(ms). */
+  /** Swarm에서 승격된 시각(ms). */
   readonly promotedAt?: number;
   readonly criteria?: readonly StoredCriterion[];
   readonly criteriaProposals?: readonly ObjectiveCriterionProposal[];
@@ -869,7 +901,7 @@ export interface MissionDispatch {
   readonly receivedAt: number | null;
 }
 
-export interface ObjectiveCriterion {
+export interface ObjectiveCriterion extends VoyageCriterionFields {
   readonly id: string;
   readonly text: string;
   readonly by: ObjectiveActor;
@@ -919,9 +951,9 @@ export interface Objective {
   readonly awaitingReview: boolean;
   /** 인계 기록 — 검토 대기와 완료된 목표에 남는다. */
   readonly handoff: ObjectiveHandoff | null;
-  /** Swarm 결과 보고 — Swarm 검토 대기와 완료된 Swarm 목표에 남는다. */
+  /** Swarm 결과 보고 — Swarm 검토 대기와 완료된 Swarm 목표, 그 Swarm에서 승격한 항해에 남는다. */
   readonly swarmReport?: SwarmReport | null;
-  /** Swarm에서 기존 목표로 승격된 시각(ms). */
+  /** Swarm에서 승격된 시각(ms). */
   readonly promotedAt?: number | null;
   readonly extensions: readonly ObjectiveExtension[];
   readonly extensionActive: boolean;
@@ -1050,16 +1082,31 @@ export function recordLines(summary: readonly string[]): readonly string[] | nul
 
 /** 할 일이 끝났다 — 임무가 하나 이상 있고 모두 끝났으며, 기준 제안이 없고 달성 기준이 모두 충족으로 표시됐다. 완료 여부는 보지 않는다. */
 export function settled(objective: Pick<StoredObjective, "missions" | "criteria" | "criteriaProposals" | "executionMode">): boolean {
-  if (objective.executionMode === "swarm") return false;
+  if (runsWithoutMissions(objective.executionMode)) return false;
   if (objective.missions.length === 0 || objective.criteriaProposals?.length) return false;
   return objective.missions.every((mission) => mission.done) && (objective.criteria ?? []).every((criterion) => !!criterion.met);
 }
 
+/** 항해의 기준이 봉인돼 있는가 — 돌려보낸 봉인은 풀린 것이다. */
+export const criterionSealed = (criterion: Pick<VoyageCriterionFields, "seal" | "returned">): boolean => !!criterion.seal && !criterion.returned;
+/** 항해의 모든 기준이 봉인됐는가. 봉인을 풀거나 기준을 더하면 곧바로 거짓이고, 남은 기준을 지우면 참이 된다. */
+export const voyageSealed = (objective: Pick<StoredObjective, "criteria" | "executionMode">): boolean =>
+  objective.executionMode === "voyage" && !!objective.criteria?.length && objective.criteria.every(criterionSealed);
+
+/** 화면과 목록이 세는 진척 — 항해는 봉인한 기준, 나머지는 끝난 임무. */
+export function objectiveProgress(objective: { readonly executionMode?: ExecutionMode | undefined; readonly missions: readonly { readonly done?: boolean }[]; readonly criteria?: readonly Pick<VoyageCriterionFields, "seal" | "returned">[] }): { readonly done: number; readonly total: number } {
+  const criteria = objective.criteria ?? [];
+  return objective.executionMode === "voyage"
+    ? { done: criteria.filter(criterionSealed).length, total: criteria.length }
+    : { done: objective.missions.filter((mission) => mission.done).length, total: objective.missions.length };
+}
+
 type ReviewShape = Pick<StoredObjective, "done" | "missions" | "criteria" | "criteriaProposals" | "handoff" | "planning" | "extensionActive" | "executionMode" | "swarmReport" | "promotedAt">;
 /** 인계 대기 — 끝나지 않은 목표의 할 일이 끝났고, 아직 아무도 검토로 넘기지 않았다. 확장·승격 뒤 구상 중에는 이전 임무가 모두 끝나 있어도 아니다. */
-export const awaitingHandoff = (objective: ReviewShape): boolean => objective.executionMode !== "swarm" && !objective.done && !(objective.planning && (objective.extensionActive || objective.promotedAt)) && !objective.handoff && settled(objective);
-/** 검토 대기 — 일반 목표는 할 일이 끝나고 인계 기록이 있으며, Swarm 목표는 지휘관 보고(`swarmReport`)가 있다. */
-export const awaitingReview = (objective: ReviewShape): boolean => !objective.done && (objective.executionMode === "swarm" ? !!objective.swarmReport : !!objective.handoff && settled(objective));
+export const awaitingHandoff = (objective: ReviewShape): boolean => !runsWithoutMissions(objective.executionMode) && !objective.done && !(objective.planning && (objective.extensionActive || objective.promotedAt)) && !objective.handoff && settled(objective);
+/** 검토 대기 — 옛 목표는 할 일이 끝나고 인계 기록이 있으며, Swarm은 지휘관 보고(`swarmReport`)가 있고, 항해는 모든 기준이 봉인됐다. */
+export const awaitingReview = (objective: ReviewShape): boolean => !objective.done && (objective.executionMode === "voyage" ? voyageSealed(objective)
+  : objective.executionMode === "swarm" ? !!objective.swarmReport : !!objective.handoff && settled(objective));
 
 /**
  * 인계 기록의 유효성 — 기록은 할 일이 끝난 동안에만 뜻이 있다. 끝나지 않은 목표에서 그 조건이 깨졌으면 기록을 거둔다
@@ -1072,7 +1119,9 @@ export function withValidHandoff<T extends ReviewShape>(objective: T): T {
 }
 
 /** 기준의 충족 표시를 모두 거둔다 — 새 작업이 생기면 앞선 판단은 옛 보드에 대한 것이다. */
-export function withoutMet<T extends Pick<StoredObjective, "criteria" | "extensions" | "extensionActive">>(objective: T): T {
+export function withoutMet<T extends Pick<StoredObjective, "criteria" | "extensions" | "extensionActive" | "executionMode">>(objective: T): T {
+  // 항해의 봉인은 기준을 고치거나 사령관이 돌려보낼 때만 풀린다.
+  if (objective.executionMode === "voyage") return objective;
   // 확장 시작 때 있던 기준은 사람이 승인한 recheck만 충족을 푼다. 이번 회차의 새 기준은 기존 무효화 규칙을 따른다.
   const kept = new Set(objective.extensionActive ? objective.extensions?.at(-1)?.criterionIds ?? [] : []);
   if (!objective.criteria?.some((criterion) => criterion.met && !kept.has(criterion.id))) return objective;

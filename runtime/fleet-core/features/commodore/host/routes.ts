@@ -135,8 +135,8 @@ function publishRosterCommodore(row: ConsoleRosterCommodore, sectionIds: Readonl
     const total = Number.isSafeInteger(commander.total) && commander.total >= 0 ? Math.min(commander.total, 100_000) : 0;
     const done = Math.min(Number.isSafeInteger(commander.done) && commander.done >= 0 ? commander.done : 0, total);
     const look = consoleRosterLook(commander.look);
-    const executionMode = isExecutionMode(commander.executionMode) ? commander.executionMode : undefined;
-    commanders.push({ id: commander.id, title, done, total, run: commander.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}) });
+    const executionMode = commander.executionMode !== "voyage" && isExecutionMode(commander.executionMode) ? commander.executionMode : undefined;
+    commanders.push({ id: commander.id, title, done, total, run: commander.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}), ...(commander.voyage ? { voyage: true as const } : {}) });
   }
   const moreCommanders = Math.min(100_000, (row.moreCommanders ?? 0) + Math.max(0, incoming.length - CONSOLE_ROSTER_MAX_COMMANDERS));
   const section = row.section && sectionIds.has(row.section) ? row.section : undefined;

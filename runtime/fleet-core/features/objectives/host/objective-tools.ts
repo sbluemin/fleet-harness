@@ -9,13 +9,13 @@ import { z } from "zod";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
-import { completionFileSchema, missionResults, missionResultsSchema, resultPatchSchema } from "./schemas/results.js";
-import { EvidenceError, readSharedEvidence, TEXT_EVIDENCE_EXTENSIONS } from "./evidence.js";
+import { completionFileSchema, linkKind, missionResults, missionResultsSchema, resultPatchSchema } from "./schemas/results.js";
+import { EvidenceError, readSealEvidence, readSharedEvidence, TEXT_EVIDENCE_EXTENSIONS } from "./evidence.js";
 import { inspectShared, isUnsafeSharedPath, listSharedFolder } from "./shared-folder.js";
-import { ObjectiveStoreError, onlyTitleEdited, type ObjectiveStore } from "./store.js";
+import { ObjectiveStoreError, onlyTitleEdited, type CriterionSealItem, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { MAX_CRITERION_TEXT, MAX_MISSIONS, MAX_PREREQUISITES, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, MAX_SWARM_REPORT_FILES, SWARM_REPORT_RECOMMENDATIONS, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionSealed, runsWithoutMissions, MAX_CRITERION_EVIDENCE, MAX_CRITERION_TEXT, MAX_MISSIONS, MAX_PREREQUISITES, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, MAX_SWARM_REPORT_FILES, SWARM_REPORT_RECOMMENDATIONS, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { criterionProposalSchema, followupBodySchema, followupReviseSchema, missionTextSchema, missionTitleSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
@@ -61,7 +61,7 @@ const withRoleDescriptions = (tools: readonly ConsoleMcpTool[], mineRole: string
 
 /** 지휘관 역할 서버 이름. 지휘관 세션에만 토큰을 낸다(예약 등록·역할 승인). */
 export const FLEET_COMMANDER_MCP_SERVER = "fleet-commander";
-/** Swarm 지휘관 역할 서버 이름. Swarm 지휘관 세션에만 토큰을 낸다(7도구). */
+/** Swarm·항해 지휘관 역할 서버 이름. 승격해도 같은 서버라 연결과 도구 목록이 바뀌지 않는다(8도구). */
 export const FLEET_SWARM_COMMANDER_MCP_SERVER = "fleet-swarm-commander";
 /** 구성원 역할 서버 이름. 구성원 세션에만 토큰을 낸다(예약 등록·역할 승인). */
 export const FLEET_MEMBER_MCP_SERVER = "fleet-member";
@@ -104,6 +104,7 @@ export const SWARM_COMMANDER_TOOL_RENAMES: Readonly<Record<string, string>> = {
   message: "member_message",
   consult_ask: "consult_ask",
   swarm_report: "swarm_report",
+  criterion_seal: "criterion_seal",
 };
 /** 광고 이름으로 옮긴다. 빠진 이름이 있으면 그대로 두지 않고 바로 실패한다. */
 const renamedTools = (tools: readonly ConsoleMcpTool[], renames: Readonly<Record<string, string>>): readonly ConsoleMcpTool[] =>
@@ -135,7 +136,7 @@ export const FLEET_MEMBER_TOOL_NAMES = [
 ] as const;
 
 export const FLEET_SWARM_COMMANDER_TOOL_NAMES = [
-  "objective_mine", "objective_read", "objective_search", "shared_dir", "member_message", "consult_ask", "swarm_report",
+  "objective_mine", "objective_read", "objective_search", "shared_dir", "member_message", "consult_ask", "swarm_report", "criterion_seal",
 ] as const;
 
 export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
@@ -200,7 +201,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       return { n, missionId, ...(title ? { title } : {}), done, prerequisites };
     });
     const criterionDetailsByN: Record<number, unknown> = {};
-    const status = criteria?.map(({ n, id, met, ...detail }) => {
+    // 확장 보기는 옛 목표만 쓴다. 항해의 회차는 이 서버로 오지 않는다.
+    const status = (criteria as readonly { n: number; id: string; met: string | null }[] | undefined)?.map(({ n, id, met, ...detail }) => {
       criterionDetailsByN[n] = { ...detail, ...(met ? { evidence: met } : {}) };
       return { n, id, met: !!met };
     });
@@ -231,7 +233,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     }
     const context = store.readCommanderContext(read, sessionLabel);
     // 연결 전의 봉인 파일도 공간을 쓴다. 빈 보드의 첫 조회에는 한도를 반복하지 않는다.
-    const remaining = read.executionMode === "swarm" ? undefined : store.evidenceRemaining(read.id);
+    const remaining = runsWithoutMissions(read.executionMode) ? undefined : store.evidenceRemaining(read.id);
     const notices = store.steerNotices(read.id).map((notice) => ({
       id: notice.id,
       at: new Date(notice.at).toISOString(),
@@ -324,11 +326,11 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       const assigned = store.findMember(caller.objectiveId);
       if (assigned) {
         const member = assigned.objective.members.find((candidate) => candidate.id === assigned.memberId)!;
-        if (assigned.objective.executionMode === "swarm") {
+        if (runsWithoutMissions(assigned.objective.executionMode)) {
           return text({
-            role: "member", access: "read-only", mode: "swarm", objectiveId: assigned.objective.id,
+            role: "member", access: "read-only", mode: assigned.objective.executionMode, objectiveId: assigned.objective.id,
             sharedDir: store.sharedDir(assigned.objective.commodoreId, assigned.objective.id),
-            note: "Swarm objective: save outputs in the shared folder (evidence_dir) and report to the Commander with message_commander. Do not call result_seal.",
+            note: "Save outputs in evidence_dir. Send relative paths via message_commander. Skip result_seal.",
             member: { id: member.id, role: member.role, ...(member.brief ? { brief: member.brief } : {}) },
             objective: objectiveView(assigned.objective),
           });
@@ -354,15 +356,15 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!objective.commodoreId) return refuse("commodore_required");
       return text(searchObjectives(store.records(objective.commodoreId), input));
     }),
-    tool("evidence_dir", "Shared directory and remaining capacity for new files. Use this root for result_seal.", z.object({}).strict(), (_args, caller) => {
+    tool("evidence_dir", "Shared output directory. Legacy objectives also show remaining capacity.", z.object({}).strict(), (_args, caller) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
-      return text({ root: store.sharedDir(objective.commodoreId, objective.id), ...(objective.executionMode !== "swarm" ? { evidenceRemaining: store.evidenceRemaining(objective.id) } : {}), note: "Only files under root can be sealed." });
+      return text({ root: store.sharedDir(objective.commodoreId, objective.id), ...(runsWithoutMissions(objective.executionMode) ? {} : { evidenceRemaining: store.evidenceRemaining(objective.id), note: "Only files under root can be sealed." }) });
     }),
-    tool("seal_evidence_from_path", `Seal an immutable copy relative to evidence_dir. PNG/JPEG/WebP/GIF ≤${RESULT_LIMITS.imageBytes / 1024 / 1024} MiB, UTF-8 MD/TXT/LOG/JSON ≤${RESULT_LIMITS.textBytes / 1024 / 1024} MiB. No links or concurrent changes. Only the Commander attaches evidence via mission_complete or result_update. Unattached copies expire after ${RESULT_LIMITS.pendingEvidenceTtlMs / 3_600_000} hours.`, z.object({ path: z.string().min(1).max(RESULT_LIMITS.sourcePath) }).strict(), async ({ path: source }, caller, context) => {
+    tool("seal_evidence_from_path", `Legacy only. Seal an immutable copy relative to evidence_dir. PNG/JPEG/WebP/GIF ≤${RESULT_LIMITS.imageBytes / 1024 / 1024} MiB, UTF-8 MD/TXT/LOG/JSON ≤${RESULT_LIMITS.textBytes / 1024 / 1024} MiB. No links or concurrent changes. Only the Commander attaches evidence via mission_complete or result_update. Unattached copies expire after ${RESULT_LIMITS.pendingEvidenceTtlMs / 3_600_000} hours.`, z.object({ path: z.string().min(1).max(RESULT_LIMITS.sourcePath) }).strict(), async ({ path: source }, caller, context) => {
       const objective = participated(caller);
       if (!objective || caller?.kind !== "objectiveRecord") return refuse("not_participant");
-      if (objective.executionMode === "swarm") return refuse("swarm_no_evidence", { hint: "Swarm objectives do not seal evidence. Save files in the shared folder (evidence_dir) and report relative paths to the Commander via message_commander." });
+      if (runsWithoutMissions(objective.executionMode)) return refuse("swarm_no_evidence", { hint: "Send evidence_dir paths via message_commander." });
       const root = store.sharedDir(objective.commodoreId, objective.id);
       const bytes = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal);
       // 읽기를 기다리는 동안 명단이 바뀌었다면 그 목표에 bytes를 남기지 않는다.
@@ -474,7 +476,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         if (marks?.length && objective.edited && !objective.criteriaProposals.length) return boardChanged(objective, caller, context.sessionLabel);
         const files = [];
         if (args.files?.length) {
-          if (objective.executionMode === "swarm") return refuse("swarm_no_evidence");
+          if (runsWithoutMissions(objective.executionMode)) return refuse("swarm_no_evidence");
           const root = store.sharedDir(objective.commodoreId, objective.id);
           let bytes = 0;
           for (const entry of args.files) {
@@ -499,7 +501,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           }
           const current = participated(caller);
           if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");
-          if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt || current.edited?.at !== objective.edited?.at) return boardChanged(current, caller, context.sessionLabel);
+          if (current.planning || runsWithoutMissions(current.executionMode) || current.boardUpdatedAt !== objective.boardUpdatedAt || current.edited?.at !== objective.edited?.at) return boardChanged(current, caller, context.sessionLabel);
         }
         const done = store.missionDone(objective.id, target.id, lines, results, { files, marks, handOff: args.handOff });
         const resultIds = done.results.slice(objective.results.length).map((result) => result.id);
@@ -581,14 +583,15 @@ export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: Objectiv
   return withAntigravitySchemas(renamedTools(withRoleDescriptions(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE, MESSAGE_MEMBER_DESCRIPTION), MEMBER_TOOL_RENAMES));
 }
 
-const SWARM_MINE_DESCRIPTION = "Your Swarm role, board, shared files and steer notices. Never ask the person directly. Use consult_ask.";
-const SWARM_READ_DESCRIPTION = `Swarm board including swarmReport, consultations and steer notices. ${DECISIONS_ON_BOARD}`;
+const SWARM_MINE_DESCRIPTION = "Your role, mode, board and sharedDir. Ask via consult_ask, never the person directly.";
+const SWARM_READ_DESCRIPTION = `Board, shared files, consultations and steer notices. ${DECISIONS_ON_BOARD}`;
 const SWARM_SHARED_DIR_DESCRIPTION = "Shared output directory.";
-const SWARM_REPORT_DESCRIPTION = "Submit findings for review when results are ready or Commodore judgment is needed. State what changed and how it was verified.";
+const SWARM_REPORT_DESCRIPTION = "Swarm only. Report findings, changes and checks when ready or when you need judgment.";
+const CRITERION_SEAL_DESCRIPTION = "Voyage only. Seal the requested evidence for one criterion. The Commodore reviews once all are sealed.";
 
 /**
- * `fleet-swarm-commander` 서버용 — 임무·기준·증거·인계 도구를 뺀 Swarm 지휘관 전용 7개 도구.
- * 일반 지휘관(`fleet-commander`)과 구성원(`fleet-member`)의 도구 정의를 건드리지 않는다.
+ * `fleet-swarm-commander` 서버용 — Swarm과 항해의 지휘관이 함께 쓰는 8개 도구. 방식에 따라 갈리는 것은 `swarm_report`와 `criterion_seal`뿐이다.
+ * 옛 목표의 지휘관(`fleet-commander`)과 구성원(`fleet-member`)의 도구 정의를 건드리지 않는다.
  */
 export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const { objectiveView: boardView } = createBoardViews(ctx, store);
@@ -602,6 +605,19 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
     const objective = boundObjective(caller);
     if (!objective || roleIn(objective, caller)?.role !== "commander") return null;
     return objective;
+  };
+  /**
+   * 지휘관이 마지막으로 본 기준 — 봉인의 번호 n은 이것을 가리킨다. 그새 사령관이 더하거나 고치거나 빼면 같은 번호가 다른 기준이나 다른 문구가
+   * 되므로, 그 자리의 기준이 본 것과 다르면 저장하지 않고 지금 기준을 돌려준다. 재시작 뒤 아직 읽지 않았을 때도 같다.
+   */
+  const shownCriteria = new Map<string, readonly string[]>();
+  const criterionKey = (criterion: Objective["criteria"][number]) => JSON.stringify([criterion.id, criterion.text, criterion.evidence]);
+  const criteriaView = (objective: Objective) => {
+    shownCriteria.set(objective.id, objective.criteria.map(criterionKey));
+    return objective.criteria.map(({ text, evidence, seal, returned }, index) => ({
+      n: index + 1, text, evidence, state: returned ? "returned" : seal ? "sealed" : "open",
+      ...(returned ? { reason: returned.reason } : {}), ...(seal ? { summary: seal.summary } : {}),
+    }));
   };
   const swarmView = async (objective: Objective, sessionLabel?: string) => {
     const read = store.setEdited(objective.id, null);
@@ -626,11 +642,14 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
       handoff: _handoff,
       followups: _followups,
       followupBatches: _followupBatches,
+      actions: _actions,
+      actionCounts: _actionCounts,
       graph,
       ...rest
     } = full as Record<string, unknown> & { graph: { commander: unknown } };
     return {
       ...rest,
+      ...(read.executionMode === "voyage" ? { criteria: criteriaView(read) } : {}),
       graph: { commander: graph.commander },
       sharedFiles: sharedFolder.entries,
       ...(sharedFolder.truncated ? { sharedFilesTruncated: true } : {}),
@@ -662,6 +681,8 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
       try {
         return await run(parsed.data, objective, caller!, context);
       } catch (error) {
+        if (error instanceof EvidenceError) return refuse(error.code, { ...(error.bytesOver !== undefined ? { bytesOver: error.bytesOver } : {}), ...(error.reason ? { reason: error.reason } : {}),
+          ...(error.code === "evidence_type" ? { hint: `Use .png, .jpg, .webp, .gif, .mp4, .webm, .mov or UTF-8 ${TEXT_EVIDENCE_EXTENSIONS.join(", ")}.` } : {}) });
         return error instanceof ObjectiveStoreError ? refuse(error.code, error.details) : refuse("objectives_failed");
       }
     },
@@ -670,14 +691,14 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
   // agy 호환: swarm_report 스키마에는 \uXXXX 정규식을 두지 않고 핸들러에서 제어 문자·줄 수를 검사한다.
   const swarmReportSchema = z.object({
     summary: z.array(z.string().max(2000)).min(1).max(MAX_RECORD_LINES).describe(`1–${MAX_RECORD_LINES} lines, ≤${MAX_RECORD_LINE} characters each.`),
-    files: z.array(z.string().min(1).max(1024)).max(MAX_SWARM_REPORT_FILES).optional().describe("Relative paths under shared_dir pointing to existing output files."),
+    files: z.array(z.string().min(1).max(1024)).max(MAX_SWARM_REPORT_FILES).optional().describe("Existing files relative to shared_dir."),
     recommendation: z.enum(SWARM_REPORT_RECOMMENDATIONS).optional(),
   }).strict();
 
   const tools: readonly ConsoleMcpTool[] = [
     makeTool("mine", SWARM_MINE_DESCRIPTION, z.object({}).strict(), async (_args, objective, _caller, context) => text({
       role: "commander",
-      mode: "swarm",
+      mode: objective.executionMode,
       objectiveId: objective.id,
       sharedDir: store.sharedDir(objective.commodoreId, objective.id),
       objective: await swarmView(objective, context.sessionLabel),
@@ -690,13 +711,13 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
       root: store.sharedDir(objective.commodoreId, objective.id),
     })),
     { ...byName.get("message")!, description: MESSAGE_COMMANDER_DESCRIPTION },
-    makeTool("consult_ask", CONSULT_ASK_DESCRIPTION, z.object({ question: z.string().min(1).max(MAX_CONSULTATION_TEXT) }).strict(), (args, objective) => {
+    makeTool("consult_ask", `${CONSULT_ASK_DESCRIPTION} Suggest Voyage follow-ups here.`, z.object({ question: z.string().min(1).max(MAX_CONSULTATION_TEXT) }).strict(), (args, objective) => {
       if (!args.question.trim()) return refuse("invalid_consultation");
       const placed = store.consultAsk(objective.id, { question: args.question });
       return text({ ok: true, consultId: placed.consultation.id });
     }),
     makeTool("swarm_report", SWARM_REPORT_DESCRIPTION, swarmReportSchema, async (args, objective) => {
-      if (objective.executionMode !== "swarm") return refuse("not_swarm");
+      if (objective.executionMode !== "swarm") return refuse("not_swarm", { hint: "Use criterion_seal for Voyage." });
       if (objective.done) return refuse("objective_done");
       const lines = recordLines(args.summary);
       // eslint-disable-next-line no-control-regex
@@ -733,6 +754,47 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
           note: "Members are still working; the Commodore cannot complete this objective until they finish.",
         } : {}),
       });
+    }),
+    makeTool("criterion_seal", CRITERION_SEAL_DESCRIPTION, z.object({
+      n: z.number().int().min(1).describe("Criterion number from your latest objective_read."),
+      summary: z.string().trim().min(1).max(MAX_RECORD_LINE).describe("What you verified and how, in one line."),
+      evidence: z.array(z.object({
+        path: z.string().min(1).max(RESULT_LIMITS.sourcePath).optional().describe("File under shared_dir, by relative path."),
+        url: z.string().min(1).max(RESULT_LIMITS.url).optional().describe("PR or claude.ai Artifact link instead of a file."),
+        label: z.string().trim().min(1).max(RESULT_LIMITS.label).optional().describe("Short name if unclear."),
+      }).strict()).min(1).max(MAX_CRITERION_EVIDENCE).describe("Prefer one decisive item of the requested type. Add more only to cover gaps."),
+    }).strict(), async (args, objective, caller, context) => {
+      if (objective.executionMode !== "voyage") return refuse("not_voyage", { hint: "Use swarm_report for Swarm." });
+      if (objective.done) return refuse("objective_done");
+      // eslint-disable-next-line no-control-regex
+      if (/[\u0000-\u001f\u007f]/.test(args.summary)) return refuse("summary_format", { hint: "One line." });
+      if (args.evidence.some((entry) => (entry.path === undefined) === (entry.url === undefined))) return refuse("invalid_arguments", { hint: "Give each item a path or a url." });
+      const stale = (current: Objective) => {
+        const target = current.criteria[args.n - 1];
+        return target && shownCriteria.get(current.id)?.[args.n - 1] === criterionKey(target) ? null
+          : refuse("criteria_changed", { hint: "Nothing saved. Check the current criteria, then seal again.", criteria: criteriaView(current) });
+      };
+      const before = stale(objective);
+      if (before) return before;
+      const root = store.sharedDir(objective.commodoreId, objective.id);
+      const items: CriterionSealItem[] = [];
+      for (const { path: source, url, label } of args.evidence) {
+        const named = label ? { label } : {};
+        if (url !== undefined) {
+          const kind = linkKind(url);
+          if (!kind) return refuse("unsupported_link", { hint: "Links are GitHub PRs or claude.ai Artifacts. Save anything else as a file." });
+          items.push({ kind, url, ...named });
+        } else items.push({ file: await readSealEvidence(path.isAbsolute(source!) ? source! : path.join(root, source!), root, context.signal), ...named });
+      }
+      // 파일을 읽는 동안 기준이나 역할이 바뀌었을 수 있다.
+      const current = swarmCommander(caller);
+      if (!current || current.id !== objective.id) return refuse("not_participant");
+      const after = stale(current);
+      if (after) return after;
+      const sealed = store.criterionSeal(current.id, current.criteria[args.n - 1]!.id, args.summary, items);
+      if (items.some((item) => "url" in item && item.kind === "pr")) prStatus?.refresh(sealed.id);
+      const open = sealed.criteria.flatMap((criterion, index) => criterionSealed(criterion) ? [] : [index + 1]);
+      return text({ ok: true, n: args.n, ...(open.length ? { unsealed: open } : { awaitingReview: true }) });
     }),
   ];
   return withAntigravitySchemas(renamedTools(tools, SWARM_COMMANDER_TOOL_RENAMES));

@@ -67,6 +67,15 @@ export const resultInputSchema = z.discriminatedUnion("kind", [
   completionResultInputSchema.options[2].extend({ sourceMissionId: missionId.optional() }),
 ]);
 
+/** 주소가 가리키는 결과물 종류 — 관찰할 수 있는 PR이나 Artifact가 아니면 null. */
+export function linkKind(url: string): "pr" | "artifact" | null {
+  for (const [kind, target] of [["pr", prTarget], ["artifact", artifactTarget]] as const) {
+    try { target(url); return kind; }
+    catch (error) { if (!(error instanceof ResultValidationError)) throw error; }
+  }
+  return null;
+}
+
 /** kind 는 바뀌지 않는다. null 은 선택 필드만 지우고, 없는 필드는 유지한다. */
 export const resultPatchSchema = z.object({
   label: label.nullable().optional(), note: note.nullable().optional(), sourceMissionId: missionId.nullable().optional(),

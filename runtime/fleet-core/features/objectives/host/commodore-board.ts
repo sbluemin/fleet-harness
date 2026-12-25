@@ -4,7 +4,7 @@ import type { ObjectiveStore } from "./store.js";
 import { prepareWakeChanges } from "./wake-changes.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { groupIdle, groupState, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, STALL_MS, stallDiagnosis, stallEpisode, stallGate, type BoardObserver, type InboxReason, type ObjectiveStatus, type StallDiagnosis } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { missionTitle, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionSealed, missionTitle, objectiveProgress, runsWithoutMissions, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export const STALL_CHECK_MS = 5 * 60_000;
 /** 그룹 대화의 대기 중을 보는 주기. */
@@ -358,8 +358,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       const signature = boardSignature(objective);
       const last = runner.settled.get(objective.id);
       if (last?.signature === signature && last?.idleSince === since) continue;
-      // 검토 대기로 둔 Swarm 은 사람과 지휘관이 말을 주고받을 때마다 쉰다. 이미 들은 보고 그대로면 다시 깨우지 않는다.
-      if (last?.signature === signature && objective.executionMode === "swarm" && objective.awaitingReview) { runner.settled.set(objective.id, { signature, idleSince: since }); continue; }
+      // 검토 대기로 둔 Swarm과 항해는 사람과 지휘관이 말을 주고받을 때마다 쉰다. 이미 들은 보고 그대로면 다시 깨우지 않는다.
+      if (last?.signature === signature && runsWithoutMissions(objective.executionMode) && objective.awaitingReview) { runner.settled.set(objective.id, { signature, idleSince: since }); continue; }
       // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 이미 멈춰 확인 중인
       // 다른 그룹의 보고는 함께 묶되, 일하는 중이거나 이미 들은 그룹 때문에 늦추지 않는다.
       const planned = objective.planning && (objective.missions.length > 0 || objective.criteriaProposals.length > 0);
@@ -433,13 +433,17 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     for (const id of woke.slice(0, BRIEF_OBJECTIVES)) {
       const objective = byId.get(id)!;
       const done = objective.missions.filter((mission) => mission.done).length;
+      const progress = objectiveProgress(objective);
       const reasons = inboxReasons(objective, deps.observe ? { observe: deps.observe, now: at } : {});
       const mine = reasons.filter((reason) => !heldForPerson(objective, reason)).map((reason) => REASON_WORDS[reason]);
       const theirs = reasons.filter((reason) => heldForPerson(objective, reason)).map((reason) => REASON_WORDS[reason]);
       lines.push(`- ${objective.id} "${objective.title}"`);
       lines.push(`  requestSource: ${JSON.stringify(objective.requestSource ?? null)}`);
-      lines.push(`  status: ${STATUS_WORDS[objectiveStatus(objective)]}${objective.executionMode === "swarm" ? " · swarm" : objective.missions.length ? ` · missions ${done}/${objective.missions.length} done` : " · no missions"}`);
-      if (objective.swarmReport) {
+      lines.push(`  status: ${STATUS_WORDS[objectiveStatus(objective)]}${objective.executionMode === "swarm" ? " · swarm" : objective.executionMode === "voyage" ? ` · voyage, criteria sealed ${progress.done}/${progress.total}` : objective.missions.length ? ` · missions ${done}/${objective.missions.length} done` : " · no missions"}`);
+      if (objective.executionMode === "voyage" && !objective.done && !objective.removed) {
+        if (objective.awaitingReview) lines.push("  All Voyage criteria sealed. Review each against its evidence.");
+        else if (objective.commenced && deps.observe && groupIdle(objective, deps.observe)) lines.push(`  Voyage Commander stopped. Check unsealed criteria ${objective.criteria.flatMap((criterion, index) => criterionSealed(criterion) ? [] : [index + 1]).join(", ")} for blockers.`);
+      } else if (objective.swarmReport) {
         const rec = objective.swarmReport.recommendation ? `, recommendation: ${objective.swarmReport.recommendation}` : "";
         lines.push(`  swarmReport: ${JSON.stringify(objective.swarmReport.summary)} (files: ${objective.swarmReport.files.length}${rec})`);
       }
@@ -745,7 +749,7 @@ function inboxDigest(objectives: readonly Objective[], observe?: BoardObserver):
  * 사람에게 넘긴 항목을 기다리며 멈춘 그룹은 사람의 몫이다.
  */
 function awaitsCommodore(objective: Objective, observe: BoardObserver): boolean {
-  if (objective.executionMode === "swarm" && objective.stoppedAt !== null) return false;
+  if (runsWithoutMissions(objective.executionMode) && objective.stoppedAt !== null) return false;
   if (waitingReasons(objective, observe).some((reason) => !heldForPerson(objective, reason))) return true;
   if ((objective.personHolds ?? []).some((hold) => livePersonHold(objective, hold.target))) return false;
   return objective.planning || objective.commenced;

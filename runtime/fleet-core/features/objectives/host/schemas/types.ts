@@ -2,10 +2,12 @@ import { z } from "zod";
 import { storedDecisionHeader } from "../../../commodore/host/schemas/questions.js";
 import { taskforceIdSchema } from "../../../commodore/host/schemas/taskforce.js";
 import {
+  CRITERION_EVIDENCE_TYPES,
   MAX_COMMODORE_WHY,
   MAX_CONSULTATION_TEXT,
   MAX_CONTEXT,
   MAX_CRITERIA,
+  MAX_CRITERION_EVIDENCE_WHAT,
   MAX_CRITERION_TEXT,
   MAX_DECISION_ANSWER,
   MAX_DECISION_DESCRIPTION,
@@ -34,6 +36,7 @@ import {
   MAX_STEER_NOTICES,
   MAX_SWARM_REPORT_FILES,
   MAX_TITLE,
+  MAX_VOYAGE_CRITERION_TEXT,
   PERSON_HOLD_TARGETS,
   SWARM_REPORT_RECOMMENDATIONS,
   type CriterionProposalInput,
@@ -45,6 +48,7 @@ import {
   type ObjectiveRequestSource,
   type PatchObjectiveInput,
   type PlanInput,
+  type VoyageCriterionInput,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 요청이 시작된 대화의 좌표 — 생성자·후속 파생 관계·현재 발언 권한과는 별개다. */
@@ -110,6 +114,9 @@ const criterionText = nonemptyCriterionText.max(MAX_CRITERION_TEXT);
 
 export const criterionAddSchema = z.object({ text: criterionText }).strict();
 export const criterionPatchSchema = z.object({ text: criterionText }).strict();
+/** 항해의 기준 — 짧은 한 줄과 그것을 보일 증거의 종류·내용. 자세한 조건은 목표 설명에 둔다. */
+export const criterionEvidenceSchema = z.object({ type: z.enum(CRITERION_EVIDENCE_TYPES), what: z.string().trim().min(1).max(MAX_CRITERION_EVIDENCE_WHAT) }).strict();
+export const voyageCriterionSchema = z.object({ text: nonemptyCriterionText.max(MAX_VOYAGE_CRITERION_TEXT), evidence: criterionEvidenceSchema }).strict();
 export const criterionProposalSchema = z.union([
   z.object({ text: criterionText }).strict(),
   z.object({ revise: z.union([z.number().int().min(1), ids]), text: criterionText }).strict(),
@@ -229,5 +236,6 @@ const _objectiveSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof missionAddSchema>, MissionAddInput>,
   AssertSame<z.output<typeof missionPatchSchema>, MissionPatchInput>,
   AssertSame<z.output<typeof planSchema>, PlanInput>,
-] = [true, true, true, true, true, true, true, true, true];
+  AssertSame<z.output<typeof voyageCriterionSchema>, VoyageCriterionInput>,
+] = [true, true, true, true, true, true, true, true, true, true];
 void _objectiveSchemasMatchProtocol;

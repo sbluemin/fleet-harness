@@ -127,11 +127,41 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     return true;
   };
 
+  /**
+   * 봉인한 동영상 — 재생기는 앞머리와 뒤쪽 색인을 따로 청하므로 Range를 받는다(iOS는 206이 아니면 재생하지 않는다). 연 파일 하나에서만
+   * 흘려보내고, 크기가 기록과 다르면 바뀐 파일로 보고 내보내지 않는다.
+   */
+  const sendVideo = async (req: http.IncomingMessage, res: http.ServerResponse, { file, video }: NonNullable<ReturnType<ObjectiveStore["sealedVideo"]>>, download: boolean): Promise<void> => {
+    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    let streaming = false;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size !== video.bytes) throw new ObjectiveStoreError("invalid_evidence");
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+      const suffix = range && !range[1] && range[2] ? Number(range[2]) : null;
+      const start = suffix !== null ? Math.max(0, stat.size - suffix) : range?.[1] ? Number(range[1]) : 0;
+      const end = suffix === null && range?.[1] && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1;
+      const partial = !!range && (suffix !== null || !!range[1]);
+      const headers = {
+        "Content-Type": video.mediaType, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+        "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'",
+        "Content-Disposition": download ? `attachment; filename*=UTF-8''${encodeSharedFilename(video.name)}` : "inline",
+      };
+      if (partial && (start > end || suffix === 0)) { res.writeHead(416, { ...headers, "Content-Range": `bytes */${stat.size}` }); res.end(); return; }
+      res.writeHead(partial ? 206 : 200, { ...headers, "Content-Length": end - start + 1, ...(partial ? { "Content-Range": `bytes ${start}-${end}/${stat.size}` } : {}) });
+      streaming = true;
+      // 재생기가 자리를 옮기면 연결을 끊는다. 오류가 아니다.
+      await pipeline(handle.createReadStream({ start, end, autoClose: true }), res).catch(() => res.destroy());
+    } finally { if (!streaming) await handle.close(); }
+  };
+
   const resultFile: RouteHandler = async ({ req, res }) => {
     if (req.method !== "GET") { ctx.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.security.isTerminalAuthorized(req)) { ctx.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     const params = query(req);
     try {
+      const sealed = store.sealedVideo(params.get("objectiveId") ?? "", params.get("resultId") ?? "");
+      if (sealed) { await sendVideo(req, res, sealed, params.get("download") === "1"); return true; }
       const { data, metadata } = await store.evidenceRead(params.get("objectiveId") ?? "", params.get("resultId") ?? "");
       res.writeHead(200, { "Content-Type": metadata.mediaType === "text/plain" ? "text/plain; charset=utf-8" : metadata.mediaType, "Content-Length": data.length, "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'" });
       res.end(data);
@@ -327,7 +357,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "criterion/reject", method: "POST", summary: "Reject one proposed success criterion change.", handler: json(objectiveRef.extend({ proposalId: ids }), actions.reject) },
     { name: "criterion/annotate", method: "POST", summary: "Annotate a proposed success criterion change (empty text removes the annotation).", handler: json(objectiveRef.extend({ proposalId: ids, annotation: z.string().max(300) }), actions.annotate) },
     { name: "consult/answer", method: "POST", summary: "Persist a reply to a Commander consultation and deliver notice to the Commander.", handler: json(objectiveRef.extend({ consultId: ids, answer: z.string().trim().min(1).max(MAX_CONSULTATION_TEXT).optional() }), actions.consultAnswer) },
-    { name: "result/file", method: "GET", summary: "Read preserved evidence by objectiveId and resultId; images are inline and documents are plain UTF-8 text.", handler: resultFile },
+    { name: "result/file", method: "GET", summary: "Read preserved evidence by objectiveId and resultId; images are inline, documents are plain UTF-8 text and sealed videos accept Range.", handler: resultFile },
     { name: "attachment/add", method: "POST", summary: "Attach an image to an objective's brief (raw PNG/JPEG/WebP/GIF body, up to 10 MB, 20 per objective).", handler: attachmentAdd },
     { name: "attachment/file", method: "GET", summary: "Read an attached image by id.", handler: attachmentFile },
     { name: "modes", method: "GET", summary: "Read the latest execution mode of objectives by repeated objectiveId, covering active, completed, archived, and pending objectives.", handler: objectiveModes },

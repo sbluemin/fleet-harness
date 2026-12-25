@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
+import { PassThrough } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import os from "node:os";
 import path from "node:path";
 
@@ -22,8 +24,8 @@ import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } f
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, createSwarmCommanderMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES, FLEET_SWARM_COMMANDER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
-import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
-import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { createObjectiveStore, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "../host/store.js";
+import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent, type VoyageCriterionInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { prepareWakeChanges } from "../host/wake-changes.js";
 import { boardFromDocument, documentFromBoard, documentFromObjective, objectiveRecordFromDocument } from "../host/storage-codec.js";
 import { createBoardViews } from "../host/views.js";
@@ -130,7 +132,7 @@ function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "exe
   return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
 }
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly composerTools?: ObjectivesFeatureDeps["composerTools"]; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string>; readonly solo?: true }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly composerTools?: ObjectivesFeatureDeps["composerTools"]; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string>; readonly solo?: true; readonly modern?: true }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -282,19 +284,27 @@ title: input.title});
   };
   let watchQuiet: () => void = () => {};
   const store = createObjectiveStore({ documentContext, dirOf: (commodoreId) => (commodoreId === "c1" ? path.join(workspace, "objectives") : null), objectiveRecords: objectiveRecordsHost, emit: (event) => events.push(event), now: () => clock++, coordinates: (id) => chatCoordinates(id), advertisedTools: (id) => advertised.get(id) ?? null, observe: observeSession, ...(options?.reportQuietMs !== undefined ? { onAssignment: () => watchQuiet() } : {}) });
-  // 기본 fixture는 수행 방식이 없는 옛 목표다. solo로 새 목표의 저장 형식도 확인한다.
-  if (!options?.solo) {
-    const adopt = store.adopt;
-    store.adopt = (id, init, pending) => {
-      adopt(id, init, pending);
-      const file = path.join(workspace, "objectives", id, "objective.json");
-      const { executionMode: _executionMode, ...legacy } = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-      fs.writeFileSync(file, JSON.stringify(legacy));
-      store.forgetOwner("c1");
-      store.list("c1");
-      return store.find(id)!;
-    };
-  }
+  // 기본 fixture는 수행 방식이 없는 옛 목표다. solo는 그 값이 저장된 옛 목표이고, modern은 지금의 생성 그대로다(Swarm·항해).
+  // 옛 방식은 더 만들 수 없으므로 새로 만든 뒤 디스크의 파일을 옛 모양으로 바꾼다.
+  type LegacyInit = Omit<ObjectiveInit, "criteria"> & { readonly missions?: readonly { readonly text: string; readonly prerequisites?: readonly number[] }[]; readonly criteria?: readonly (string | VoyageCriterionInput)[] };
+  const adoptNow = store.adopt;
+  let seeding: LegacyInit | null = null;
+  const adoptLegacy = (id: string, raw: LegacyInit, pending?: Parameters<typeof adoptNow>[2]): Objective => {
+    const { missions = seeding?.missions ?? [], criteria = seeding?.criteria ?? [], ...init } = raw;
+    seeding = null;
+    if (init.executionMode === "swarm") return adoptNow(id, init, pending);
+    adoptNow(id, init, pending);
+    const file = path.join(workspace, "objectives", id, "objective.json");
+    const { executionMode: _executionMode, ...legacy } = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    const missionIds = missions.map(() => randomUUID());
+    fs.writeFileSync(file, JSON.stringify({ ...legacy, ...(options?.solo ? { executionMode: "solo" } : {}),
+      ...(missions.length ? { missions: missions.map((mission, index) => ({ id: missionIds[index], text: mission.text, prerequisites: (mission.prerequisites ?? []).map((n) => ({ id: missionIds[n - 1] })) })) } : {}),
+      ...(criteria.length ? { criteria: criteria.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}) }));
+    store.forgetOwner("c1");
+    store.list("c1");
+    return store.find(id)!;
+  };
+  if (!options?.modern) store.adopt = adoptLegacy;
   let routeBody: unknown;
   let authorized = true;
   let routeResult: { status: number; value: unknown } = { status: 0, value: null };
@@ -396,6 +406,11 @@ title: input.title});
       ] })
     : new Response("", { status: 404 }));
   const launch = createLaunchService(ctx, store, launchOptions);
+  const createNow = launch.create;
+  if (!options?.modern) launch.create = (({ missions, criteria, ...input }: LegacyInit & Parameters<typeof createNow>[0], call?: Parameters<typeof createNow>[1]) => {
+    seeding = { ...(missions ? { missions } : {}), ...(criteria ? { criteria } : {}) };
+    return createNow(input, call);
+  }) as typeof createNow;
   launchServices.push(launch);
   watchQuiet = () => launch.watchReportQuiet();
   // 재시작 — 같은 목표 파일과 같은 호스트 위에 저장소와 기동 서비스를 새로 세운다(메모리 상태는 잃고 보드 파일만 남는다).
@@ -433,7 +448,8 @@ title: input.title});
   const objectiveFile = (objectiveId: string) => path.join(objectivesDir, objectiveId, "objective.json");
   const savedObjective = (objectiveId: string) => JSON.parse(fs.readFileSync(objectiveFile(objectiveId), "utf8")) as Saved;
   const savedIds = () => (fs.existsSync(objectivesDir) ? fs.readdirSync(objectivesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);
-  return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, theaterPath, activity, outcomes, outputDetails, chatGenerations, turnEndListeners, emitTurnEnd: (id: string) => {
+  type LegacyCreate = (input: Omit<Parameters<typeof createNow>[0], "criteria"> & Pick<LegacyInit, "missions" | "criteria">, call?: Parameters<typeof createNow>[1]) => ReturnType<typeof createNow>;
+  return { ctx, store: store as Omit<ObjectiveStore, "adopt"> & { adopt: typeof adoptLegacy }, events, launch: launch as Omit<typeof launch, "create"> & { create: LegacyCreate }, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, theaterPath, activity, outcomes, outputDetails, chatGenerations, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
     for (const listener of turnEndListeners) listener({ objectiveId: id, generation: chatGenerations.get(id), output });
   }, interrupted, resumed, disposedChats, disposeChatCalls, markedFresh, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
@@ -2533,11 +2549,11 @@ describe("Objectives contract", () => {
     const shareUrl = "https://github.com/example/project/pull/11";
     shareService = createPrStatusService(shareStore, { lookup: async () => ({ state: "open", title: "Shared" }), onError: (code) => shareErrors.push(code) });
     try {
-      const missionA = shareStore.adopt("share-a", { missions: [{ text: "ship" }] }).missions[0]!.id;
+      const missionA = (shareStore.adopt("share-a", {}), shareStore.missionAdd("share-a", { text: "ship" })).missions[0]!.id;
       shareStore.missionDone("share-a", missionA, ["done"], [{ kind: "pr", url: shareUrl }]);
       await new Promise((resolve) => setImmediate(resolve));
       expect(shareStore.find("share-a")!.results[0]).toMatchObject({ observation: { state: "open", stale: false, title: "Shared" } });
-      const missionB = shareStore.adopt("share-b", { missions: [{ text: "ship" }] }).missions[0]!.id;
+      const missionB = (shareStore.adopt("share-b", {}), shareStore.missionAdd("share-b", { text: "ship" })).missions[0]!.id;
       shareStore.missionDone("share-b", missionB, ["done"], [{ kind: "pr", url: shareUrl }]);
       expect(shareErrors).toEqual([]);
       const shared = JSON.parse(fs.readFileSync(path.join(shareDir, "share-b", "objective.json"), "utf8")) as { results?: { observation?: { state?: string; title?: string } }[] };
@@ -3044,8 +3060,8 @@ describe("Objectives contract", () => {
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
     const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
-    expect(actions).toHaveLength(34);
-    expect(new Set(actions).size).toBe(34);
+    expect(actions).toHaveLength(36);
+    expect(new Set(actions).size).toBe(36);
     for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2740);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -3992,7 +4008,7 @@ describe("Objectives contract", () => {
       expect(quietSends()).toHaveLength(0);
       // 발주·수신 흔적 — 지휘관이 배정 구성원에게 보낸 말이 닿은 시각과, 그 뒤 구성원이 일을 집어 든 시각이 임무 행에 선다. 본문은 싣지 않는다.
       launch.watchLiveOutcomes();
-      const dispatchOf = (from = store) => from.find(objective.id)!.missions.find((entry) => entry.id === mission!.id)?.dispatch;
+      const dispatchOf = (from: Pick<typeof store, "find"> = store) => from.find(objective.id)!.missions.find((entry) => entry.id === mission!.id)?.dispatch;
       expect(dispatchOf()).toBeUndefined();
       expect((await call("message", { to: memberId, text: "Start the mission." }, commander)).isError).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);
@@ -4959,8 +4975,8 @@ describe("Objectives contract", () => {
     expect(clipped[0]!.text.endsWith("…")).toBe(true);
   });
 
-  it("runs Swarm mode through shared folder, blocks completion while a member works, stops cleanly, and promotes preserving shared folder, members, and conversation", async () => {
-    const h = harness(() => "http://console.invalid", { solo: true, commodoreCommander: () => ({ model: "opus[1m]", effort: "high" }) });
+  it("runs Swarm mode through shared folder, blocks completion while a member works, stops cleanly, and promotes into a Voyage that is sealed, returned, changed, completed and extended on the same session", async () => {
+    const h = harness(() => "http://console.invalid", { modern: true, commodoreCommander: () => ({ model: "opus[1m]", effort: "high" }) });
     vi.stubGlobal("fetch", async (url: string) => {
       if (String(url).endsWith("/api/v1/models/enabled-models")) {
         return Response.json({ models: [
@@ -4996,7 +5012,7 @@ describe("Objectives contract", () => {
       await memberTools.find((tool) => tool.name === name)!.execute(args, { cwd: h.workspace, caller: { kind: "objectiveRecord", objectiveId: callerId } }) as { isError: boolean; structuredContent: Record<string, unknown> };
 
     // 1. Commodore creates Swarm objective, adds member (executionMode stays "swarm"), plan is refused, commence starts.
-    const added = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Swarm explore", executionMode: "swarm", note: "Explore freely" });
+    const added = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Swarm explore", note: "Explore freely" });
     expect(added.isError).toBe(false);
     const id = String(added.structuredContent.objectiveId);
     expect(h.store.find(id)?.executionMode).toBe("swarm");
@@ -5069,39 +5085,88 @@ describe("Objectives contract", () => {
     expect(h.store.find(id)?.stoppedAt).not.toBeNull();
     expect(stallGate(h.store.find(id)!)).toBe(false);
 
-    // 5. Promote refused while member works, succeeds when idle, preserves shared/members, disposes Commander chat, enters planning.
+    // 5. Promote mid-turn: criteria are required, the session, members, tools and Swarm report stay, and the running Commander is told.
+    const seal = (args: Record<string, unknown>) => callSwarm("criterion_seal", args, id);
+    expect(await seal({ n: 1, summary: "Too early", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { error: "not_voyage" } });
     h.activity.set(id, "idle");
-    h.activity.set(memberId, "running");
-    expect(await execCommodore(runTool, { action: "promote", objectiveId: id }))
-      .toMatchObject({ isError: true, structuredContent: { error: "objective_busy" } });
-
-    h.activity.set(memberId, "idle");
+    await execCommodore(runTool, { action: "steer", objectiveId: id, context: "Resume" });
+    await callSwarm("swarm_report", { summary: ["Goal is clear"], files: ["findings.md"], recommendation: "promote" }, id);
+    h.activity.set(id, "running");
     h.disposeChatCalls.length = 0;
-    h.markedFresh.length = 0;
-    const promoted = await execCommodore(runTool, { action: "promote", objectiveId: id, context: "Formalize findings" });
-    expect(promoted.isError).toBe(false);
-    const afterPromote = h.store.find(id)!;
-    expect(afterPromote.executionMode).toBe("members");
-    expect(afterPromote.promotedAt).toBeTypeOf("number");
-    expect(afterPromote.planning).toBe(true);
-    expect(afterPromote.criteriaOpen).toBe(true);
-    expect(afterPromote.members.map((member) => member.id)).toEqual([memberId]);
-    expect(fs.existsSync(path.join(sharedRoot, "findings.md"))).toBe(true);
-    expect(h.disposeChatCalls).toEqual([{ objectiveId: id }]);
-    expect(h.markedFresh).toEqual([]);
-    expect(h.sent.at(-1)?.text).toContain("Promoted from Swarm");
+    const need = (type: string, what: string) => ({ type, what });
+    expect((await execCommodore(runTool, { action: "promote", objectiveId: id })).isError).toBe(true);
+    expect((await execCommodore(runTool, { action: "promote", objectiveId: id, criteria: [{ text: "가".repeat(61), evidence: need("text", "log") }] })).isError).toBe(true);
+    const promoted = await execCommodore(runTool, { action: "promote", objectiveId: id, context: "Formalize findings", criteria: [
+      { text: "The report explains the cause", evidence: need("text", "Cause and check") },
+      { text: "The fix is visible", evidence: need("video", "Before and after") },
+    ] });
+    expect(promoted).toMatchObject({ isError: false, structuredContent: { delivered: true } });
+    expect(h.store.find(id)).toMatchObject({ executionMode: "voyage", promotedAt: expect.any(Number), planning: false, commenced: true, awaitingReview: false, awaitingHandoff: false,
+      missions: [], members: [{ id: memberId }], swarmReport: { summary: ["Goal is clear"], files: ["findings.md"] } });
+    expect(h.disposeChatCalls).toEqual([]);
+    expect(h.sent.at(-1)?.text).toContain("is now a Voyage");
+    h.activity.set(id, "idle");
+    expect(await execCommodore(runTool, { action: "plan", objectiveId: id })).toMatchObject({ structuredContent: { error: "voyage_no_plan" } });
+    expect(await h.route("objective/extend", { objectiveId: id, context: "more" })).toMatchObject({ status: 409, value: { error: "voyage_no_extend" } });
+    expect(await callSwarm("swarm_report", { summary: ["Old habit"] }, id)).toMatchObject({ structuredContent: { error: "not_swarm" } });
+    expect(await callMember("result_seal", { path: "findings.md" }, memberId)).toMatchObject({ structuredContent: { error: "swarm_no_evidence" } });
 
-    // After promotion, standard result_seal works for the member again.
-    const sealed = await callMember("result_seal", { path: "findings.md" }, memberId);
-    expect(sealed.isError).toBe(false);
-    expect(sealed.structuredContent.evidenceId).toBeTruthy();
+    // 6. A number means what the Commander last read: unread or changed criteria save nothing and come back with the current list.
+    expect(await seal({ n: 1, summary: "Read the log", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { error: "criteria_changed", criteria: [{ n: 1 }, { n: 2 }] } });
+    expect(await seal({ n: 1, summary: "Read the log", evidence: [{ path: "findings.md" }] })).toMatchObject({ isError: false, structuredContent: { unsealed: [2] } });
+    fs.writeFileSync(path.join(sharedRoot, "fix.mp4"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(100, 7)]));
+    expect(await seal({ n: 2, summary: "Only text", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { error: "evidence_type_missing", needs: { type: "video" } } });
+    expect(await execCommodore(reviewTool, { action: "complete", objectiveId: id })).toMatchObject({ structuredContent: { error: "criteria_unsealed", unsealed: [2] } });
+    expect(await seal({ n: 2, summary: "Played it", evidence: [{ path: "fix.mp4" }] })).toMatchObject({ structuredContent: { ok: true, awaitingReview: true } });
+    expect(objectiveStatus(h.store.find(id)!)).toBe("review");
 
-    // Promoting a solo Swarm (no members) transitions to "solo".
-    const soloSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Solo swarm", executionMode: "swarm" });
-    const soloId = String(soloSwarm.structuredContent.objectiveId);
-    const promotedSolo = await execCommodore(runTool, { action: "promote", objectiveId: soloId });
-    expect(promotedSolo.isError).toBe(false);
-    expect(h.store.find(soloId)?.executionMode).toBe("solo");
+    // The video stays out of results, which older versions validate strictly, and streams by range.
+    const [cause, fix] = h.store.find(id)!.criteria;
+    const video = fix!.seal!.videos![0]!;
+    expect(h.store.find(id)!.results).toMatchObject([{ kind: "evidence", id: cause!.seal!.resultIds[0], mediaType: "text/plain" }]);
+    const streamed = new PassThrough() as PassThrough & { writeHead?: unknown };
+    let head: { status: number; headers: Record<string, unknown> } | null = null;
+    streamed.writeHead = (status: number, headers: Record<string, unknown>) => { head = { status, headers }; };
+    await Promise.all([buffer(streamed), createObjectiveRoutes(h.ctx, h.store as ObjectiveStore, h.launch as ReturnType<typeof createLaunchService>).find((entry) => entry.name === "result/file")!.handler({
+      req: { method: "GET", url: `/?objectiveId=${id}&resultId=${video.id}`, headers: { range: "bytes=4-11" } } as never, res: streamed as never, pathname: "result/file" })])
+      .then(([body]) => expect(body.toString()).toBe("ftypisom"));
+    expect(head).toMatchObject({ status: 206, headers: { "Content-Type": "video/mp4", "Content-Range": "bytes 4-11/112" } });
+
+    // 7. Returning reopens only the weak criterion and wakes the Commander with the reason; the mark older apps read goes with it.
+    const returned = await execCommodore(reviewTool, { action: "return", objectiveId: id, returns: [{ criterionId: cause!.id, reason: "No reproduction" }] });
+    expect(returned).toMatchObject({ isError: false, structuredContent: { delivered: true, stored: { awaitingReview: false, criteria: [{ state: "returned" }, { state: "sealed" }] } } });
+    expect(h.sent.at(-1)?.text).toContain("No reproduction");
+    expect(h.store.find(id)!.criteria[0]).not.toHaveProperty("met");
+    expect((await execCommodore(runTool, { action: "steer", objectiveId: id, context: "Keep going" })).isError).toBe(false);
+    expect(h.store.find(id)!.criteria[1]!.seal).toBeTruthy();
+    expect(await seal({ n: 1, summary: "Reproduced twice", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { awaitingReview: true } });
+    expect(h.store.find(id)!.results).toHaveLength(1);
+
+    // 8. Changing a criterion clears only its seal and keeps the reason; dropping the last open one reaches review without waking anyone.
+    const changed = await execCommodore(runTool, { action: "criteria_edit", objectiveId: id, criteria: [{ criterionId: fix!.id, text: "The fix is described", evidence: need("video", "Before and after") }, { text: "Ship it everywhere", evidence: need("pr", "Merged") }], reason: "No screen on this machine" });
+    expect(changed).toMatchObject({ structuredContent: { delivered: true, stored: { criteria: [{ state: "sealed" }, { state: "open" }, { state: "open" }] } } });
+    expect(await seal({ n: 2, summary: "Old wording", evidence: [{ path: "fix.mp4" }] })).toMatchObject({ structuredContent: { error: "criteria_changed" } });
+    expect(await seal({ n: 2, summary: "Watched it", evidence: [{ path: "fix.mp4" }] })).toMatchObject({ structuredContent: { unsealed: [3] } });
+    const before = h.sent.length;
+    const extra = h.store.find(id)!.criteria[2]!;
+    expect(await execCommodore(runTool, { action: "criteria_edit", objectiveId: id, remove: [extra.id], reason: "Out of reach" })).toMatchObject({ structuredContent: { delivered: false, stored: { awaitingReview: true } } });
+    expect(h.sent).toHaveLength(before);
+    const kept = h.restart().store.find(id)!;
+    expect(kept.criteria[1]!.revised).toMatchObject({ text: "The fix is visible", reason: "No screen on this machine" });
+    expect(kept.actions).toEqual(expect.arrayContaining([expect.objectContaining({ proposal: expect.objectContaining({ kind: "retire", text: "Ship it everywhere", reason: "Out of reach" }) })]));
+
+    // 9. Complete, then extend with new criteria: earlier seals stay.
+    expect((await execCommodore(reviewTool, { action: "complete", objectiveId: id })).isError).toBe(false);
+    expect((await execCommodore(runTool, { action: "extend", objectiveId: id, context: "Next step" })).isError).toBe(true);
+    expect((await execCommodore(runTool, { action: "extend", objectiveId: id, context: "Next step", criteria: [{ text: "The next step works", evidence: need("text", "Log") }] })).isError).toBe(false);
+    expect(h.store.find(id)).toMatchObject({ done: null, awaitingReview: false, criteria: [{ seal: expect.any(Object) }, { seal: expect.any(Object) }, { text: "The next step works" }] });
+
+    // A clear outcome starts as a Voyage; the legacy modes cannot be created through any path.
+    const direct = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Clear", criteria: [{ text: "It works", evidence: need("text", "Log") }] });
+    expect(direct).toMatchObject({ structuredContent: { stored: { executionMode: "voyage", criteria: 1 } } });
+    expect((await execCommodore(runTool, { action: "commence", objectiveId: String(direct.structuredContent.objectiveId) })).isError).toBe(false);
+    expect(h.sent.at(-1)?.text).toContain("Start Voyage");
+    for (const executionMode of ["solo", "members"] as const) await expect(h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Old way", executionMode })).rejects.toThrow("legacy_mode_closed");
 
     // Default add starts in Swarm, and a completed Swarm keeps its mode, report and files; reopening returns it to review and steer continues it.
     const finishSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Finish swarm" });
@@ -5125,18 +5190,6 @@ describe("Objectives contract", () => {
     expect(h.store.find(finishId)).toMatchObject({ executionMode: "swarm", awaitingReview: true });
     expect((await execCommodore(runTool, { action: "steer", objectiveId: finishId, context: "One more check" })).isError).toBe(false);
     expect(h.store.find(finishId)).toMatchObject({ executionMode: "swarm", awaitingReview: false });
-
-    // Promoting a reviewed Swarm carries its report and files into the planned objective; an unusable file stays in the shared folder.
-    h.activity.set(finishId, "idle");
-    fs.writeFileSync(path.join(finishShared, "raw.bin"), "raw");
-    await callSwarm("swarm_report", { summary: ["Goal is clear"], files: ["raw.bin", "summary.md"], recommendation: "promote" }, finishId);
-    expect((await execCommodore(runTool, { action: "promote", objectiveId: finishId })).isError).toBe(false);
-    const carried = h.store.find(finishId)!;
-    expect(carried).toMatchObject({ executionMode: "solo", planning: true, awaitingHandoff: false });
-    expect(carried.swarmReport).toBeUndefined();
-    expect(carried.missions).toMatchObject([{ done: true, records: [{ lines: ["Goal is clear"] }] }]);
-    expect(carried.results).toMatchObject([{ kind: "evidence", label: "summary.md", sourceMissionId: carried.missions[0]!.id }]);
-    expect(h.sent.at(-1)?.text).toContain("Promoted from Swarm");
   });
 
   it("keeps stopped objectives (normal and Swarm) from waking their Commander on member failure or idle notices across restart until resumed", async () => {

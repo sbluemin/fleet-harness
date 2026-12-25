@@ -87,8 +87,10 @@ function publishable(source: RosterCommanderSource): ConsoleRosterCommander | nu
   const total = clampCount(source.total);
   const done = Math.min(clampCount(source.done), total);
   const look = consoleRosterLook(source.look);
-  const executionMode = isExecutionMode(source.executionMode) ? source.executionMode : undefined;
-  return { id: source.id, title, done, total, run: source.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}) };
+  // 옛 화면은 모르는 수행 방식이 하나라도 있으면 이 Console의 명단 전체를 버린다. 항해는 늘어난 칸으로 따로 알린다.
+  const voyage = source.executionMode === "voyage";
+  const executionMode = !voyage && isExecutionMode(source.executionMode) ? source.executionMode : undefined;
+  return { id: source.id, title, done, total, run: source.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}), ...(voyage ? { voyage: true as const } : {}) };
 }
 
 /**

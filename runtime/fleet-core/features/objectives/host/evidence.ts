@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { TextDecoder } from "node:util";
 
 import { attachmentName, imageInfo } from "./attachments.js";
-import { RESULT_LIMITS, type EvidenceMetadata } from "@fleet-console/protocol/features/objectives/shared/results";
+import { RESULT_LIMITS, type EvidenceMetadata, type SealedVideo, type VideoMediaType } from "@fleet-console/protocol/features/objectives/shared/results";
 
 export const EVIDENCE_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "text/plain": "txt" } as const;
 export const TEXT_EVIDENCE_EXTENSIONS = [".md", ".txt", ".log", ".json"];
@@ -12,6 +12,24 @@ export class EvidenceError extends Error {
   constructor(readonly code: string, readonly reason?: string, readonly bytesOver?: number) { super(code); }
 }
 export type EvidenceBytes = Omit<EvidenceMetadata, "evidenceId" | "capturedAt"> & { readonly data: Buffer };
+export type VideoBytes = Omit<SealedVideo, "id" | "capturedAt" | "label"> & { readonly data: Buffer };
+const VIDEO_NAMES = [".mp4", ".m4v", ".mov", ".webm"];
+
+/** 동영상 형식 — 확장자가 아니라 파일 머리로 가른다. HEIC·AVIF도 같은 상자 구조라 그 표식은 동영상으로 받지 않는다. */
+export function videoType(data: Buffer): VideoMediaType | null {
+  if (data.length >= 12 && data.toString("latin1", 4, 8) === "ftyp") {
+    const brand = data.toString("latin1", 8, 12);
+    if (/^(?:heic|heix|hevc|heim|heis|mif1|msf1|avif|avis|M4A |M4B )$/.test(brand)) return null;
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  // EBML 머리의 DocType이 webm이어야 한다. 같은 머리의 Matroska는 브라우저가 틀지 못한다.
+  if (data.length >= 4 && data.readUInt32BE(0) === 0x1a45dfa3) {
+    const head = data.subarray(0, 64);
+    const at = head.indexOf(Buffer.from([0x42, 0x82]));
+    if (at >= 0 && head.toString("latin1", at + 3, at + 7) === "webm") return "video/webm";
+  }
+  return null;
+}
 const inside = (root: string, file: string) => {
   const relative = path.relative(root, file);
   return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -32,8 +50,23 @@ function metadata(data: Buffer, filePath: string): Omit<EvidenceBytes, "data"> {
   return { name, mediaType: "text/plain", bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
 }
 
+/** 항해의 봉인은 동영상도 받는다. 그 밖의 증거는 아래 `readSharedEvidence`의 형식만이다. */
+export async function readSealEvidence(filePath: string, scratchpad: string, signal?: AbortSignal): Promise<EvidenceBytes | VideoBytes> {
+  if (!VIDEO_NAMES.includes(path.extname(filePath).toLowerCase())) return readSharedEvidence(filePath, scratchpad, signal);
+  return readShared(filePath, scratchpad, RESULT_LIMITS.videoBytes, (data) => {
+    const mediaType = videoType(data);
+    if (!mediaType) throw new EvidenceError("evidence_type");
+    const name = path.basename(filePath).replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, RESULT_LIMITS.label) || "video";
+    return { name, mediaType, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"), data };
+  }, signal);
+}
+
 /** 참여 중인 목표의 증거 공유 디렉터리 안에서만 읽는다. */
-export async function readSharedEvidence(filePath: string, scratchpad: string, signal?: AbortSignal): Promise<EvidenceBytes> {
+export function readSharedEvidence(filePath: string, scratchpad: string, signal?: AbortSignal): Promise<EvidenceBytes> {
+  return readShared(filePath, scratchpad, RESULT_LIMITS.imageBytes, (data) => ({ ...metadata(data, filePath), data }), signal);
+}
+
+async function readShared<T>(filePath: string, scratchpad: string, limit: number, accept: (data: Buffer) => T, signal?: AbortSignal): Promise<T> {
   if (!path.isAbsolute(filePath) || /[\u0000-\u001f\u007f]/.test(filePath) || filePath.split(/[\\/]/).some((part) => part === "..")) throw new EvidenceError("unsafe_path");
   if (!inside(scratchpad, filePath)) throw new EvidenceError("evidence_outside_dir");
   const live = () => {
@@ -57,7 +90,7 @@ export async function readSharedEvidence(filePath: string, scratchpad: string, s
     if (stat.nlink !== 1n) throw new EvidenceError("evidence_hardlink");
     if (process.getuid && stat.uid !== BigInt(process.getuid())) throw new EvidenceError("evidence_not_owned");
     if (stat.size <= 0n) throw new EvidenceError("evidence_too_large", "Empty file.");
-    if (stat.size > BigInt(RESULT_LIMITS.imageBytes)) throw new EvidenceError("evidence_too_large", undefined, Number(stat.size) - RESULT_LIMITS.imageBytes);
+    if (stat.size > BigInt(limit)) throw new EvidenceError("evidence_too_large", undefined, Number(stat.size) - limit);
     return stat;
   };
   try {
@@ -79,7 +112,7 @@ export async function readSharedEvidence(filePath: string, scratchpad: string, s
       const named = await inspect();
       live();
       if (!equalFile(opened, after) || !equalFile(after, named)) throw new EvidenceError("evidence_changed");
-      return { data, ...metadata(data, filePath) };
+      return accept(data);
     } finally { await handle.close(); }
   } catch (error) {
     if (error instanceof EvidenceError) throw error;

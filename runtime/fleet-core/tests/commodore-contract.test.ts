@@ -3590,8 +3590,13 @@ describe("commodore supervisor", () => {
     const open = () => createObjectiveStore({ dirOf: () => path.join(h.objectivesDir, "boards"), commodoreIds: () => ["t1"], objectiveRecords,
       emit: (event) => { for (const listener of listeners) listener(event); } });
     let store = open();
-    const draft = store.adopt(id, { missions: [{ text: "Build" }] },
-      { commodoreId: "t1", theaterId: "t1", title: "Build", sessionName: "build", cwd: h.objectivesDir, createdAt: Date.now() });
+    store.adopt(id, {}, { commodoreId: "t1", theaterId: "t1", title: "Build", sessionName: "build", cwd: h.objectivesDir, createdAt: Date.now() });
+    // 임무 기록의 전달을 보는 시험이라 이미 만든 옛 목표로 바꾼다. 새 목표는 이 방식으로 만들 수 없다.
+    const legacyFile = path.join(h.objectivesDir, "boards", id, "objective.json");
+    const { executionMode: _mode, ...legacy } = JSON.parse(fs.readFileSync(legacyFile, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(legacyFile, JSON.stringify(legacy));
+    store = open();
+    const draft = store.missionAdd(id, { text: "Build" });
     store.recordStage(id, "commenced");
     const data = Buffer.from("not part of the wake");
     const { evidenceId } = store.evidenceSeal(id, id, { data, bytes: data.length, name: "build.log", mediaType: "text/plain", sha256: createHash("sha256").update(data).digest("hex") });
