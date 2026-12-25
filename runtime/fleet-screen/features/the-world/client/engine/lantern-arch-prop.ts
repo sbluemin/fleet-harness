@@ -799,7 +799,7 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
 
   // 1. 좌/우 팔각 조각 석재 주춧돌 (마을 석조 아치 문과 조형 밀도·톤 일치)
   for (const side of [-1, 1] as const) {
-    const px = side * 1.12;
+    const px = side * LANTERN_ARCH_FOOT_X;
     appendFrustum(stoneAcc, px, -0.02, 0, 0.13, 0.275, 0.240, 8, 0xbab6ac, 0xcac6bc);
     appendFrustum(stoneAcc, px, 0.11, 0, 0.19, 0.215, 0.172, 8, 0xc8c4ba, 0xd7d3c9);
     appendFrustum(stoneAcc, px, 0.30, 0, 0.055, 0.174, 0.192, 8, 0xd0ccc2, 0xe0dcd2);
@@ -1553,6 +1553,9 @@ function releaseSharedThemeMaterials(theme: LanternArchTheme): void {
     sharedThemeMaterials.delete(theme);
   }
 }
+
+/** 아치 중심에서 양쪽 주춧돌까지의 거리(m). */
+export const LANTERN_ARCH_FOOT_X = 1.12;
 
 export function createProceduralLanternArch(
   options: ProceduralLanternArchOptions,

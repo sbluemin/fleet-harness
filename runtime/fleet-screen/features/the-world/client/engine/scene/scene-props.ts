@@ -1,6 +1,6 @@
 /** 여러 곳에서 되풀이해 놓는 소품(가로등·벤치·이정표·울타리·지붕·창·접지 그림자). */
 
-import { Group, Mesh, type MeshStandardMaterial, Vector3 } from "three";
+import { Euler, Group, Mesh, type MeshStandardMaterial, Quaternion, Vector3 } from "three";
 
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
@@ -14,6 +14,13 @@ import { getTerrainBaseHeight } from "./scene-terrain.js";
 
 export const houseTint = { plaster: 0xffe9cb, footing: 0xc9dbfa, tower: 0xbccff6 };
 
+const WORLD_UP = new Vector3(0, 1, 0);
+const shadowNormal = new Vector3();
+const shadowTilt = new Quaternion();
+const shadowYaw = new Quaternion();
+const shadowEuler = new Euler();
+
+/** 발밑의 짙은 그늘. 한 물체에 다리가 여럿이고 사이가 트여 있으면 다리마다 하나씩 부른다. */
 export function addContactShadow(
   ctx: SceneContext,
   b: InstancedBucketBuilder,
@@ -26,11 +33,24 @@ export function addContactShadow(
   const { contactShadowMat } = ctx.materials;
   const gy = getTerrainBaseHeight(ctx, x, z);
   if (gy < 0.02) return;
+  // 비탈에서는 땅 기울기에 맞춰 눕힌다. 수평으로 두면 절반이 땅에 묻혀 곧은 선으로 잘린다.
+  const reach = Math.max(radiusX, radiusZ) * 0.7;
+  shadowNormal.set(
+    getTerrainBaseHeight(ctx, x - reach, z) - getTerrainBaseHeight(ctx, x + reach, z),
+    reach * 2,
+    getTerrainBaseHeight(ctx, x, z - reach) - getTerrainBaseHeight(ctx, x, z + reach),
+  ).normalize();
+  // 물가나 단의 모서리처럼 급하게 꺾이는 곳은 기울기가 평면을 대표하지 못한다.
+  const tilted = shadowNormal.y < 0.9999 && shadowNormal.y > 0.94;
+  if (tilted) {
+    shadowTilt.setFromUnitVectors(WORLD_UP, shadowNormal).multiply(shadowYaw.setFromAxisAngle(WORLD_UP, rotY));
+    shadowEuler.setFromQuaternion(shadowTilt);
+  }
   b.withRange("detail", () => b.addPlane(
     contactShadowMat,
     [x, gy + 0.038, z],
     [radiusX * 2, 1, radiusZ * 2],
-    rotY !== 0 ? [0, rotY, 0] : undefined,
+    tilted ? [shadowEuler.x, shadowEuler.y, shadowEuler.z] : rotY !== 0 ? [0, rotY, 0] : undefined,
     { renderOrder: 1 },
   ));
 }
@@ -283,7 +303,14 @@ export function placePergolas(ctx: SceneContext, pass: WorldRebuildPass): void {
       const py = getTerrainBaseHeight(ctx, px, pz);
       if (py < 0.16) continue;
       queueInstancedSlot(ctx, "plaza-pergola", { x: px, y: py, z: pz, rotationY: pyaw, scale: 1.0 });
-      addContactShadow(ctx, bucketBuilder, px, pz, 1.85, 1.25, pyaw);
+      // 가운데는 뚫려 있으므로 네 주춧돌 발밑에만 접지 그림자를 둔다.
+      const cosYaw = Math.cos(pyaw);
+      const sinYaw = Math.sin(pyaw);
+      for (const footX of [-1.21, 1.21]) {
+        for (const footZ of [-0.64, 0.64]) {
+          addContactShadow(ctx, bucketBuilder, px + footX * cosYaw + footZ * sinYaw, pz - footX * sinYaw + footZ * cosYaw, 0.34);
+        }
+      }
       addGrassClearZone(ctx, px, pz, 2.15);
       placedMicroProps.push({ x: px, z: pz, r: 2.6 });
     }
