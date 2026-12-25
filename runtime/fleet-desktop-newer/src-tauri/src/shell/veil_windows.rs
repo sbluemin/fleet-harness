@@ -229,7 +229,9 @@ pub async fn mount_veil_view(
                 );
 
                 let _ = webview.Navigate(&HSTRING::from(url_clone));
-                let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                if std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+                    let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
 
                 VEIL.with(|slot| {
                     if let Some(old) = slot.borrow_mut().replace(ActiveVeil {
@@ -328,16 +330,29 @@ pub fn set_veil_zoom(app: &AppHandle, factor: f64) {
 
 pub fn dismiss_veil(app: &AppHandle) {
     PENDING_ASYNC.clear();
-    let _ = app.run_on_main_thread(|| {
-        VEIL.with(|slot| {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let had_veil = VEIL.with(|slot| {
             if let Some(active) = slot.borrow_mut().take() {
                 unsafe {
                     let _ = active.controller.SetIsVisible(false);
                     let _ = active.controller.Close();
                 }
+                true
+            } else {
+                false
             }
         });
         window_windows::raise_caption_overlay();
+        if had_veil && std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+            if let Some(main_win) = app_clone.get_webview_window("main") {
+                let _ = main_win.with_webview(|view| unsafe {
+                    let _ = view
+                        .controller()
+                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                });
+            }
+        }
     });
 }
 
