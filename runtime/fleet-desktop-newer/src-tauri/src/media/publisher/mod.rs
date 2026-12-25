@@ -65,9 +65,9 @@ use self::{
         is_valid_connection_id, is_valid_jpeg_prefix, is_valid_stream_key, is_valid_target_id,
         parse_hub_to_publisher_message, parse_jpeg_dimensions, Capabilities, Channel, DecodedPacket,
         FallbackReason, HubToPublisherMessage, JpegFrameHeader, MediaMode, Quality,
-        RequestKeyframeMessage, TargetDemandMessage, VideoCodec, COMPUTER_CAPTURE_PATH,
-        COMPUTER_PREVIEW_STILL_PATH, ENVELOPE_HEADER_BYTES, MAX_PACKET_BYTES,
-        MAX_SYNCED_COMPUTER_TARGETS, PUBLISHER_WS_PATH,
+        RequestKeyframeMessage, StreamStateNotice, TargetDemandMessage, TargetStatus, VideoCodec,
+        COMPUTER_CAPTURE_PATH, COMPUTER_PREVIEW_STILL_PATH, ENVELOPE_HEADER_BYTES,
+        MAX_PACKET_BYTES, MAX_SYNCED_COMPUTER_TARGETS, PUBLISHER_WS_PATH,
     },
 };
 
@@ -222,6 +222,8 @@ struct TargetRuntime {
     frame_credit: Arc<RawFrameCredit>,
     jpeg_seq: Arc<AtomicU64>,
     renderer_active: bool,
+    /// True when the target fell back to DirectJpeg solely because the main renderer was absent/reloading.
+    renderer_fallback_only: bool,
 }
 
 impl TargetRuntime {
@@ -239,6 +241,7 @@ impl TargetRuntime {
 }
 
 struct ConsoleRuntime {
+    instance_id: u64,
     connection: ManagedConnection,
     cancel: CancellationToken,
     sender: Option<Arc<UplinkSender>>,
@@ -249,12 +252,14 @@ struct PublisherInner {
     disposed: bool,
     capabilities: Capabilities,
     capabilities_reported: bool,
+    renderer_recovery_cancel: Option<CancellationToken>,
     consoles: HashMap<String, ConsoleRuntime>,
     /// `stream_key -> (console_key, target_id)`
     stream_index: HashMap<String, (String, String)>,
     /// `connection_id -> (target_id -> meta)` reported via `streamSender.syncComputerTargets`.
     synced_targets: HashMap<String, HashMap<String, SyncedComputerTargetMeta>>,
     next_stream_seq: u64,
+    next_console_id: u64,
 }
 
 pub struct RemoteStreamPublisher {
@@ -360,10 +365,12 @@ impl RemoteStreamPublisher {
                 disposed: false,
                 capabilities: Capabilities::jpeg_only(),
                 capabilities_reported: false,
+                renderer_recovery_cancel: None,
                 consoles: HashMap::new(),
                 stream_index: HashMap::new(),
                 synced_targets: HashMap::new(),
                 next_stream_seq: 0,
+                next_console_id: 0,
             }),
         }))
     }
@@ -465,7 +472,7 @@ impl RemoteStreamPublisher {
         }
 
         let mut to_stop_renderer: Vec<String> = Vec::new();
-        let mut to_spawn: Vec<(String, ManagedConnection, CancellationToken)> = Vec::new();
+        let mut to_spawn: Vec<(String, u64, ManagedConnection, CancellationToken)> = Vec::new();
 
         {
             let mut inner = self.inner.lock();
@@ -500,17 +507,20 @@ impl RemoteStreamPublisher {
 
             for (key, conn) in valid {
                 if !inner.consoles.contains_key(&key) {
+                    inner.next_console_id += 1;
+                    let instance_id = inner.next_console_id;
                     let cancel = CancellationToken::new();
                     inner.consoles.insert(
                         key.clone(),
                         ConsoleRuntime {
+                            instance_id,
                             connection: conn.clone(),
                             cancel: cancel.clone(),
                             sender: None,
                             targets: HashMap::new(),
                         },
                     );
-                    to_spawn.push((key, conn, cancel));
+                    to_spawn.push((key, instance_id, conn, cancel));
                 }
             }
         }
@@ -519,32 +529,164 @@ impl RemoteStreamPublisher {
             self.emit_renderer_stop(&stream_key);
         }
 
-        for (key, conn, cancel) in to_spawn {
+        for (key, instance_id, conn, cancel) in to_spawn {
             let this = Arc::clone(self);
             tokio::spawn(async move {
-                this.run_console_uplink(key, conn, cancel).await;
+                this.run_console_uplink(key, instance_id, conn, cancel).await;
             });
         }
     }
 
-    pub fn handle_main_document_gone(&self) {
-        let mut inner = self.inner.lock();
-        if inner.disposed {
-            return;
+    pub fn handle_main_document_gone(self: &Arc<Self>) {
+        let arm_recovery: Option<CancellationToken> = {
+            let mut inner = self.inner.lock();
+            if inner.disposed {
+                return;
+            }
+            if let Some(prev) = inner.renderer_recovery_cancel.take() {
+                prev.cancel();
+            }
+            inner.capabilities = Capabilities::jpeg_only();
+            inner.capabilities_reported = false;
+            inner.synced_targets.clear();
+
+            let mut has_paused_active_target = false;
+            for console in inner.consoles.values_mut() {
+                for target in console.targets.values_mut() {
+                    target.renderer_active = false;
+                    target.frame_credit.reset(target.state.stream_epoch);
+                    if target.capture_mode == Some(CapturePumpMode::RendererRawFrames) {
+                        target.stop_capture_tasks();
+                    }
+                    if target.state.viewer_count > 0
+                        && matches!(
+                            target.state.status,
+                            PublisherStatus::Live | PublisherStatus::Fallback
+                        )
+                        && target.capture_cancel.is_none()
+                        && target.still_cancel.is_none()
+                    {
+                        has_paused_active_target = true;
+                    }
+                }
+            }
+            frames::clear_label(MAIN_LABEL);
+
+            if has_paused_active_target {
+                let token = CancellationToken::new();
+                inner.renderer_recovery_cancel = Some(token.clone());
+                Some(token)
+            } else {
+                None
+            }
+        };
+
+        // If the reloaded/crashed renderer does not report capabilities within `capability_wait` (2 s),
+        // fall back active targets to direct native JPEG so attached viewers keep receiving frames.
+        if let Some(cancel) = arm_recovery {
+            let this = Arc::clone(self);
+            let wait = self.capability_wait;
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                if cancel.is_cancelled() {
+                    return;
+                }
+                this.activate_direct_jpeg_for_absent_renderer();
+            });
         }
-        inner.capabilities = Capabilities::jpeg_only();
-        inner.capabilities_reported = false;
-        inner.synced_targets.clear();
-        for console in inner.consoles.values_mut() {
-            for target in console.targets.values_mut() {
-                target.renderer_active = false;
-                target.frame_credit.reset(target.state.stream_epoch);
-                if target.capture_mode == Some(CapturePumpMode::RendererRawFrames) {
-                    target.stop_capture_tasks();
+    }
+
+    fn activate_direct_jpeg_for_absent_renderer(self: &Arc<Self>) {
+        let mut control_sends: Vec<(Arc<UplinkSender>, Vec<u8>)> = Vec::new();
+        let mut spawns: Vec<SpawnCaptureSpec> = Vec::new();
+        let jpeg_hello = encode_hello_packet(&Capabilities::jpeg_only()).ok();
+
+        {
+            let mut inner = self.inner.lock();
+            if inner.disposed || inner.capabilities_reported {
+                return;
+            }
+            inner.renderer_recovery_cancel = None;
+
+            for (console_key, console) in inner.consoles.iter_mut() {
+                let mut console_fell_back = false;
+                let origin = console.connection.origin.clone();
+                let sender = console.sender.clone();
+                for (target_id, target) in console.targets.iter_mut() {
+                    if target.state.viewer_count == 0
+                        || !matches!(
+                            target.state.status,
+                            PublisherStatus::Live | PublisherStatus::Fallback
+                        )
+                        || target.capture_cancel.is_some()
+                        || target.still_cancel.is_some()
+                    {
+                        continue;
+                    }
+                    let next_epoch = target.state.stream_epoch + 1;
+                    target.state.stream_epoch = next_epoch;
+                    target.state.status = PublisherStatus::Fallback;
+                    target.state.mode = MediaMode::Jpeg;
+                    target.state.fallback_reason = Some(FallbackReason::WebcodecsUnsupported);
+                    target.state.pending_keyframe = false;
+                    target.renderer_active = false;
+                    target.renderer_fallback_only = true;
+                    target.jpeg_seq.store(0, Ordering::Relaxed);
+                    target.frame_credit.reset(next_epoch);
+
+                    let notice = StreamStateNotice {
+                        channel: Channel::ComputerUse,
+                        target_id: target_id.clone(),
+                        stream_epoch: next_epoch,
+                        mode: MediaMode::Jpeg,
+                        status: TargetStatus::Fallback,
+                        reason: Some(FallbackReason::WebcodecsUnsupported.as_str().into()),
+                    };
+                    if let (Some(ref s), Ok(bytes)) = (&sender, encode_stream_state_packet(&notice)) {
+                        control_sends.push((Arc::clone(s), bytes));
+                    }
+
+                    let cancel = CancellationToken::new();
+                    let quality = target.state.quality;
+                    target.capture_cancel = Some(cancel.clone());
+                    target.capture_quality = Some(quality);
+                    target.capture_mode = Some(CapturePumpMode::DirectJpeg);
+                    spawns.push(SpawnCaptureSpec {
+                        console_key: console_key.clone(),
+                        origin: origin.clone(),
+                        target_id: target_id.clone(),
+                        stream_key: target.stream_key.clone(),
+                        stream_epoch: next_epoch,
+                        quality,
+                        mode: CapturePumpMode::DirectJpeg,
+                        has_renderer_track: false,
+                        credit: Arc::clone(&target.frame_credit),
+                        jpeg_seq: Arc::clone(&target.jpeg_seq),
+                        cancel,
+                    });
+                    console_fell_back = true;
+                }
+                if console_fell_back {
+                    if let (Some(ref s), Some(ref hb)) = (&sender, &jpeg_hello) {
+                        control_sends.push((Arc::clone(s), hb.clone()));
+                    }
                 }
             }
         }
-        frames::clear_label(MAIN_LABEL);
+
+        for (sender, pkt) in control_sends {
+            sender.send_control(pkt);
+        }
+        for spec in spawns {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                this.run_native_capture_pump(spec).await;
+            });
+        }
     }
 
     pub fn dispose(&self) {
@@ -555,6 +697,9 @@ impl RemoteStreamPublisher {
                 return;
             }
             inner.disposed = true;
+            if let Some(cancel) = inner.renderer_recovery_cancel.take() {
+                cancel.cancel();
+            }
             for (_, mut console) in inner.consoles.drain() {
                 console.cancel.cancel();
                 for (_, mut target) in console.targets.drain() {
@@ -573,37 +718,174 @@ impl RemoteStreamPublisher {
         }
     }
 
-    fn report_capabilities(&self, caps: Capabilities) {
+    fn report_capabilities(self: &Arc<Self>, caps: Capabilities) {
         let hello_bytes = match encode_hello_packet(&caps) {
             Ok(b) => b,
             Err(_) => return,
         };
-        let senders: Vec<Arc<UplinkSender>> = {
+
+        let mut control_sends: Vec<(Arc<UplinkSender>, Vec<u8>)> = Vec::new();
+        let mut bridge_commands: Vec<Value> = Vec::new();
+        let mut spawns: Vec<SpawnCaptureSpec> = Vec::new();
+
+        {
             let mut inner = self.inner.lock();
             if inner.disposed {
                 return;
             }
-            let changed = !inner.capabilities_reported || inner.capabilities != caps;
+            if let Some(cancel) = inner.renderer_recovery_cancel.take() {
+                cancel.cancel();
+            }
             inner.capabilities = caps.clone();
             inner.capabilities_reported = true;
-            for console in inner.consoles.values_mut() {
-                for target in console.targets.values_mut() {
+
+            for (console_key, console) in inner.consoles.iter_mut() {
+                let origin = console.connection.origin.clone();
+                let sender = console.sender.clone();
+                if let Some(ref s) = sender {
+                    control_sends.push((Arc::clone(s), hello_bytes.clone()));
+                }
+
+                for (target_id, target) in console.targets.iter_mut() {
                     target.state.capabilities = caps.clone();
+
+                    // Only rebind active targets with viewers. Keep offscreen still pollers untouched.
+                    if target.state.viewer_count == 0
+                        || !matches!(
+                            target.state.status,
+                            PublisherStatus::Live | PublisherStatus::Fallback
+                        )
+                        || target.still_cancel.is_some()
+                        || !target.state.capture_available
+                    {
+                        continue;
+                    }
+
+                    // Fresh renderer instance mounted (boot, Cmd+R reload, or web process crash recovery):
+                    // bump streamEpoch so the hub clears stale cache and viewers reset seq to 0, then
+                    // re-emit start-video/start-jpeg and restart native capture to feed /__frame/<id>.
+                    target.stop_capture_tasks();
+
+                    let desired_video = target
+                        .state
+                        .demand_mode
+                        .as_video_codec()
+                        .filter(|c| caps.codecs.contains(c) && !target.state.encoder_failed_codecs.contains(c));
+                    let can_use_video = desired_video.is_some()
+                        && (!target.state.fallback_locked_for_demand || target.renderer_fallback_only);
+
+                    let next_epoch = target.state.stream_epoch + 1;
+                    target.state.stream_epoch = next_epoch;
+                    target.frame_credit.reset(next_epoch);
+                    target.jpeg_seq.store(0, Ordering::Relaxed);
+                    target.renderer_active = true;
+                    target.renderer_fallback_only = false;
+
+                    let quality = target.state.quality;
+                    if let (true, Some(codec)) = (can_use_video, desired_video) {
+                        target.state.status = PublisherStatus::Live;
+                        target.state.mode = MediaMode::from_codec(codec);
+                        target.state.fallback_locked_for_demand = false;
+                        target.state.fallback_reason = None;
+                        target.state.pending_keyframe = true;
+
+                        let notice = StreamStateNotice {
+                            channel: Channel::ComputerUse,
+                            target_id: target_id.clone(),
+                            stream_epoch: next_epoch,
+                            mode: MediaMode::from_codec(codec),
+                            status: TargetStatus::Live,
+                            reason: None,
+                        };
+                        if let (Some(ref s), Ok(bytes)) = (&sender, encode_stream_state_packet(&notice)) {
+                            control_sends.push((Arc::clone(s), bytes));
+                        }
+                        bridge_commands.push(json!({
+                            "op": "start-video",
+                            "streamKey": target.stream_key,
+                            "connectionId": target.connection_id,
+                            "channel": "computer-use",
+                            "targetId": target_id,
+                            "streamEpoch": next_epoch,
+                            "codec": codec.as_str(),
+                            "quality": quality.as_str(),
+                        }));
+                    } else {
+                        let reason = if caps.codecs.is_empty() {
+                            FallbackReason::WebcodecsUnsupported
+                        } else if target.state.demand_mode == MediaMode::Jpeg {
+                            target
+                                .state
+                                .demand_fallback_reason
+                                .unwrap_or(FallbackReason::ViewerFallback)
+                        } else {
+                            target
+                                .state
+                                .fallback_reason
+                                .unwrap_or(FallbackReason::CodecUnsupported)
+                        };
+                        target.state.status = PublisherStatus::Fallback;
+                        target.state.mode = MediaMode::Jpeg;
+                        target.state.fallback_locked_for_demand = true;
+                        target.state.fallback_reason = Some(reason);
+                        target.state.pending_keyframe = false;
+
+                        let notice = StreamStateNotice {
+                            channel: Channel::ComputerUse,
+                            target_id: target_id.clone(),
+                            stream_epoch: next_epoch,
+                            mode: MediaMode::Jpeg,
+                            status: TargetStatus::Fallback,
+                            reason: Some(reason.as_str().into()),
+                        };
+                        if let (Some(ref s), Ok(bytes)) = (&sender, encode_stream_state_packet(&notice)) {
+                            control_sends.push((Arc::clone(s), bytes));
+                        }
+                        bridge_commands.push(json!({
+                            "op": "start-jpeg",
+                            "streamKey": target.stream_key,
+                            "connectionId": target.connection_id,
+                            "channel": "computer-use",
+                            "targetId": target_id,
+                            "streamEpoch": next_epoch,
+                            "quality": quality.as_str(),
+                            "reason": reason.as_str(),
+                        }));
+                    }
+
+                    let cancel = CancellationToken::new();
+                    target.capture_cancel = Some(cancel.clone());
+                    target.capture_quality = Some(quality);
+                    target.capture_mode = Some(CapturePumpMode::RendererRawFrames);
+                    spawns.push(SpawnCaptureSpec {
+                        console_key: console_key.clone(),
+                        origin: origin.clone(),
+                        target_id: target_id.clone(),
+                        stream_key: target.stream_key.clone(),
+                        stream_epoch: next_epoch,
+                        quality,
+                        mode: CapturePumpMode::RendererRawFrames,
+                        has_renderer_track: false,
+                        credit: Arc::clone(&target.frame_credit),
+                        jpeg_seq: Arc::clone(&target.jpeg_seq),
+                        cancel,
+                    });
                 }
             }
-            if !changed {
-                Vec::new()
-            } else {
-                inner
-                    .consoles
-                    .values()
-                    .filter_map(|c| c.sender.clone())
-                    .collect()
-            }
-        };
+        }
+
         self.capabilities_notify.notify_waiters();
-        for sender in senders {
-            sender.send_control(hello_bytes.clone());
+        for (sender, pkt) in control_sends {
+            sender.send_control(pkt);
+        }
+        for cmd in bridge_commands {
+            (self.emit_main)("streamSender.command", cmd);
+        }
+        for spec in spawns {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                this.run_native_capture_pump(spec).await;
+            });
         }
     }
 
@@ -779,6 +1061,7 @@ impl RemoteStreamPublisher {
     async fn run_console_uplink(
         self: Arc<Self>,
         console_key: String,
+        instance_id: u64,
         conn: ManagedConnection,
         cancel: CancellationToken,
     ) {
@@ -804,11 +1087,11 @@ impl RemoteStreamPublisher {
             }
 
             let connected_ok = self
-                .run_single_ws_session(&console_key, &conn, &cancel)
+                .run_single_ws_session(&console_key, instance_id, &conn, &cancel)
                 .await;
 
-            // Tear down active targets for this console on disconnect.
-            self.cleanup_console_targets(&console_key);
+            // Tear down active targets only if this uplink instance is still the active entry for `console_key`.
+            self.cleanup_console_targets(&console_key, instance_id);
 
             if cancel.is_cancelled() || self.inner.lock().disposed {
                 break;
@@ -831,6 +1114,7 @@ impl RemoteStreamPublisher {
     async fn run_single_ws_session(
         self: &Arc<Self>,
         console_key: &str,
+        instance_id: u64,
         conn: &ManagedConnection,
         cancel: &CancellationToken,
     ) -> bool {
@@ -898,6 +1182,9 @@ impl RemoteStreamPublisher {
             let Some(console) = inner.consoles.get_mut(console_key) else {
                 return false;
             };
+            if console.instance_id != instance_id {
+                return false;
+            }
             console.sender = Some(Arc::clone(&sender));
             inner.capabilities.clone()
         };
@@ -988,11 +1275,14 @@ impl RemoteStreamPublisher {
         got_hello_ack
     }
 
-    fn cleanup_console_targets(&self, console_key: &str) {
+    fn cleanup_console_targets(&self, console_key: &str, instance_id: u64) {
         let mut stop_keys = Vec::new();
         {
             let mut inner = self.inner.lock();
             if let Some(console) = inner.consoles.get_mut(console_key) {
+                if console.instance_id != instance_id {
+                    return;
+                }
                 console.sender = None;
                 let drained: Vec<TargetRuntime> =
                     console.targets.drain().map(|(_, t)| t).collect();
@@ -1073,6 +1363,7 @@ impl RemoteStreamPublisher {
                                 frame_credit: Arc::new(RawFrameCredit::new(0)),
                                 jpeg_seq: Arc::new(AtomicU64::new(0)),
                                 renderer_active: false,
+                                renderer_fallback_only: false,
                             },
                         );
                     }
@@ -1154,6 +1445,7 @@ impl RemoteStreamPublisher {
                     }
                     PublisherAction::StopCapture => {
                         target.stop_capture_tasks();
+                        target.renderer_fallback_only = false;
                         if target.renderer_active {
                             target.renderer_active = false;
                             bridge_commands.push(json!({
@@ -1171,6 +1463,7 @@ impl RemoteStreamPublisher {
                         target.frame_credit.reset(stream_epoch);
                         *target.still_quality.lock() = quality;
                         target.renderer_active = true;
+                        target.renderer_fallback_only = false;
                         bridge_commands.push(json!({
                             "op": "start-video",
                             "streamKey": target.stream_key,
@@ -1244,6 +1537,7 @@ impl RemoteStreamPublisher {
                             });
                         } else if renderer_caps_reported {
                             target.renderer_active = true;
+                            target.renderer_fallback_only = false;
                             bridge_commands.push(json!({
                                 "op": "start-jpeg",
                                 "streamKey": target.stream_key,
@@ -1275,6 +1569,7 @@ impl RemoteStreamPublisher {
                             });
                         } else {
                             // Headless / renderer capabilities timed out -> direct native BGRA->JPEG fallback.
+                            target.renderer_fallback_only = true;
                             let cancel = CancellationToken::new();
                             target.capture_cancel = Some(cancel.clone());
                             target.capture_quality = Some(quality);
@@ -2588,6 +2883,382 @@ mod tests {
             }
         }
         assert!(saw_vc, "expected forwarded video-chunk at hub");
+
+        publisher.dispose();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn renderer_reload_restarts_active_stream_with_new_epoch() {
+        let (origin, hub_send_tx, mut hub_recv_rx) =
+            spawn_mock_console_hub("tok-reload", "owner-reload", "obj-reload").await;
+
+        let tmp = std::env::temp_dir().join(format!("fleet-pub-reload-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let log = Logger::new(&tmp);
+        let bridge = Arc::new(Bridge::new(log.clone()));
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Value>();
+        let emit_sink: EmitFn = Arc::new(move |topic, payload| {
+            let _ = ev_tx.send(json!({ "topic": topic, "payload": payload }));
+        });
+        let conns: Arc<dyn ports::Connections> = Arc::new(StubConnections {
+            list: vec![ConnectionInfo {
+                id: "home".into(),
+                label: "Home".into(),
+                origin: Some(origin.clone()),
+                managed_key: Some("home".into()),
+                requires_join: false,
+                approved: true,
+                closed: false,
+            }],
+        });
+        let dropped = Arc::new(AtomicBool::new(false));
+        let publisher = RemoteStreamPublisher::with_emit(
+            Arc::clone(&bridge),
+            emit_sink,
+            conns,
+            log,
+            black_frame_capture_opener(Arc::clone(&dropped)),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+
+        let h264_caps = Capabilities {
+            codecs: vec![VideoCodec::H264],
+            jpeg: true,
+            max_width: Some(1920),
+            max_height: Some(1080),
+        };
+        publisher.report_capabilities(h264_caps.clone());
+        publisher.sync_managed_connections(vec![ManagedConnection {
+            key: "home".into(),
+            origin,
+            token: "tok-reload".into(),
+            owner_id: "owner-reload".into(),
+            access_path: "local".into(),
+        }]);
+
+        let _ = tokio::time::timeout(Duration::from_secs(3), hub_recv_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        hub_send_tx
+            .send(json!({
+                "type": "target-demand",
+                "channel": "computer-use",
+                "targetId": "obj-reload",
+                "viewerCount": 1,
+                "mode": "h264",
+                "quality": "balanced",
+                "keyframeRequestSeq": 1
+            }))
+            .unwrap();
+
+        // Wait for epoch 1 start-video AND first raw frame so CaptureSession is genuinely active.
+        let mut stream_key = String::new();
+        let mut saw_frame_v1 = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && (stream_key.is_empty() || !saw_frame_v1) {
+            let ev = tokio::time::timeout(Duration::from_secs(2), ev_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if ev["topic"] == "streamSender.command"
+                && ev["payload"]["op"] == "start-video"
+                && ev["payload"]["streamEpoch"] == 1
+            {
+                stream_key = ev["payload"]["streamKey"].as_str().unwrap().to_owned();
+            } else if ev["topic"] == "streamSender.frame" && ev["payload"]["streamEpoch"] == 1 {
+                saw_frame_v1 = true;
+            }
+        }
+        assert!(!stream_key.is_empty());
+        assert!(saw_frame_v1);
+
+        // Simulate Cmd+R reload: DocumentGone("main") followed shortly by reportCapabilities from new renderer.
+        publisher.handle_main_document_gone();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(dropped.load(Ordering::SeqCst), "old capture must stop on DocumentGone");
+        while ev_rx.try_recv().is_ok() {}
+        while hub_recv_rx.try_recv().is_ok() {}
+
+        publisher.report_capabilities(h264_caps);
+
+        // New renderer MUST receive start-video with bumped streamEpoch=2 AND a fresh /__frame/<id>.
+        let mut saw_start_v2 = false;
+        let mut saw_frame_v2 = false;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline && (!saw_start_v2 || !saw_frame_v2) {
+            let ev = tokio::time::timeout(Duration::from_secs(2), ev_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if ev["topic"] == "streamSender.command"
+                && ev["payload"]["op"] == "start-video"
+                && ev["payload"]["streamEpoch"] == 2
+            {
+                saw_start_v2 = true;
+            } else if ev["topic"] == "streamSender.frame"
+                && ev["payload"]["streamEpoch"] == 2
+                && ev["payload"]["frameUrl"].as_str().is_some_and(|u| u.starts_with("/__frame/"))
+            {
+                saw_frame_v2 = true;
+            }
+        }
+        assert!(saw_start_v2, "expected start-video epoch=2 after reload");
+        assert!(saw_frame_v2, "expected /__frame/<id> epoch=2 after reload");
+
+        // Hub MUST receive stream-state(live, epoch=2) so attached viewers reset seq without reconnecting.
+        let mut saw_state_v2 = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !saw_state_v2 {
+            let pkt = tokio::time::timeout(Duration::from_secs(2), hub_recv_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(
+                pkt,
+                DecodedPacket::Control(ref v)
+                    if v["type"] == "stream-state"
+                        && v["status"] == "live"
+                        && v["mode"] == "h264"
+                        && v["streamEpoch"] == 2
+            ) {
+                saw_state_v2 = true;
+            }
+        }
+        assert!(saw_state_v2, "expected stream-state(live, epoch=2) at hub");
+
+        // New renderer keyframe at epoch=2 is accepted and forwarded; stale epoch=1 is rejected.
+        let make_key_pkt = |epoch: u64| {
+            let h = serde_json::to_vec(&json!({
+                "channel": "computer-use",
+                "targetId": "obj-reload",
+                "streamEpoch": epoch,
+                "seq": 1,
+                "codec": "h264",
+                "chunkType": "key",
+                "timestampUs": 1000,
+                "capturedAtMs": now_ms(),
+                "width": 320,
+                "height": 180
+            }))
+            .unwrap();
+            let mut pkt = Vec::new();
+            pkt.extend_from_slice(&wire::WIRE_MAGIC);
+            pkt.push(wire::PROTOCOL_VERSION);
+            pkt.push(wire::KIND_VIDEO_CHUNK);
+            pkt.push(wire::FLAG_KEYFRAME);
+            pkt.push(0);
+            pkt.extend_from_slice(&(h.len() as u32).to_be_bytes());
+            pkt.extend_from_slice(&4u32.to_be_bytes());
+            pkt.extend_from_slice(&h);
+            pkt.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+            pkt
+        };
+        assert!(!publisher.send_renderer_packet(&stream_key, make_key_pkt(1)));
+        assert!(publisher.send_renderer_packet(&stream_key, make_key_pkt(2)));
+
+        let mut saw_vc_v2 = false;
+        for _ in 0..4 {
+            let pkt = tokio::time::timeout(Duration::from_secs(2), hub_recv_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(pkt, DecodedPacket::VideoChunk(ref h) if h.stream_epoch == 2 && h.seq == 1) {
+                saw_vc_v2 = true;
+                break;
+            }
+        }
+        assert!(saw_vc_v2, "expected epoch=2 keyframe forwarded to hub");
+
+        publisher.dispose();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn absent_renderer_falls_back_to_jpeg_and_restores_video_on_revival() {
+        let (origin, hub_send_tx, mut hub_recv_rx) =
+            spawn_mock_console_hub("tok-crash", "owner-crash", "obj-crash").await;
+
+        let tmp = std::env::temp_dir().join(format!("fleet-pub-crash-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let log = Logger::new(&tmp);
+        let bridge = Arc::new(Bridge::new(log.clone()));
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Value>();
+        let emit_sink: EmitFn = Arc::new(move |topic, payload| {
+            let _ = ev_tx.send(json!({ "topic": topic, "payload": payload }));
+        });
+        let conns: Arc<dyn ports::Connections> = Arc::new(StubConnections {
+            list: vec![ConnectionInfo {
+                id: "home".into(),
+                label: "Home".into(),
+                origin: Some(origin.clone()),
+                managed_key: Some("home".into()),
+                requires_join: false,
+                approved: true,
+                closed: false,
+            }],
+        });
+        let dropped = Arc::new(AtomicBool::new(false));
+        let publisher = RemoteStreamPublisher::with_emit(
+            Arc::clone(&bridge),
+            emit_sink,
+            conns,
+            log,
+            black_frame_capture_opener(Arc::clone(&dropped)),
+            Duration::from_millis(80),
+        )
+        .unwrap();
+
+        let h264_caps = Capabilities {
+            codecs: vec![VideoCodec::H264],
+            jpeg: true,
+            max_width: None,
+            max_height: None,
+        };
+        publisher.report_capabilities(h264_caps.clone());
+        publisher.sync_managed_connections(vec![ManagedConnection {
+            key: "home".into(),
+            origin,
+            token: "tok-crash".into(),
+            owner_id: "owner-crash".into(),
+            access_path: "local".into(),
+        }]);
+        let _ = tokio::time::timeout(Duration::from_secs(3), hub_recv_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        hub_send_tx
+            .send(json!({
+                "type": "target-demand",
+                "channel": "computer-use",
+                "targetId": "obj-crash",
+                "viewerCount": 1,
+                "mode": "h264",
+                "quality": "low",
+                "keyframeRequestSeq": 1
+            }))
+            .unwrap();
+        // Wait for epoch 1 live state.
+        let _ = tokio::time::timeout(Duration::from_secs(3), hub_recv_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Renderer dies and stays gone past capability_wait (80ms) -> DirectJpeg fallback at epoch 2.
+        publisher.handle_main_document_gone();
+        let mut saw_fallback_jpeg = false;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline && !saw_fallback_jpeg {
+            let pkt = tokio::time::timeout(Duration::from_secs(2), hub_recv_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(pkt, DecodedPacket::Jpeg(ref h) if h.target_id == "obj-crash" && h.stream_epoch == 2) {
+                saw_fallback_jpeg = true;
+            }
+        }
+        assert!(saw_fallback_jpeg, "expected DirectJpeg fallback frames while renderer is dead");
+
+        // Renderer later revives and reports H264 -> restores Live H264 at epoch 3!
+        while ev_rx.try_recv().is_ok() {}
+        publisher.report_capabilities(h264_caps);
+        let mut saw_restored_video = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !saw_restored_video {
+            let ev = tokio::time::timeout(Duration::from_secs(2), ev_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if ev["topic"] == "streamSender.command"
+                && ev["payload"]["op"] == "start-video"
+                && ev["payload"]["streamEpoch"] == 3
+            {
+                saw_restored_video = true;
+            }
+        }
+        assert!(saw_restored_video, "expected Live H264 restored at epoch=3 when renderer revives");
+
+        publisher.dispose();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn console_restart_under_same_key_does_not_clobber_new_uplink() {
+        let (origin1, _tx1, mut rx1) =
+            spawn_mock_console_hub("tok-c1", "owner-c1", "obj-c").await;
+        let (origin2, tx2, mut rx2) =
+            spawn_mock_console_hub("tok-c2", "owner-c2", "obj-c").await;
+
+        let tmp = std::env::temp_dir().join(format!("fleet-pub-restart-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let log = Logger::new(&tmp);
+        let bridge = Arc::new(Bridge::new(log.clone()));
+        let conns: Arc<dyn ports::Connections> = Arc::new(StubConnections { list: vec![] });
+        let dropped = Arc::new(AtomicBool::new(false));
+        let publisher = RemoteStreamPublisher::new(
+            bridge,
+            conns,
+            log,
+            black_frame_capture_opener(Arc::clone(&dropped)),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+
+        publisher.sync_managed_connections(vec![ManagedConnection {
+            key: "home".into(),
+            origin: origin1,
+            token: "tok-c1".into(),
+            owner_id: "owner-c1".into(),
+            access_path: "local".into(),
+        }]);
+        let _ = tokio::time::timeout(Duration::from_secs(3), rx1.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Console restarts under the SAME key "home" with a new origin/token.
+        publisher.sync_managed_connections(vec![ManagedConnection {
+            key: "home".into(),
+            origin: origin2,
+            token: "tok-c2".into(),
+            owner_id: "owner-c2".into(),
+            access_path: "local".into(),
+        }]);
+        let hello2 = tokio::time::timeout(Duration::from_secs(3), rx2.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(hello2, DecodedPacket::Control(ref v) if v["type"] == "hello"));
+
+        // Allow old uplink task to finish unwinding, then verify Console #2 still streams cleanly.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx2.send(json!({
+            "type": "target-demand",
+            "channel": "computer-use",
+            "targetId": "obj-c",
+            "viewerCount": 1,
+            "mode": "jpeg",
+            "quality": "low",
+            "keyframeRequestSeq": 1
+        }))
+        .unwrap();
+
+        let mut saw_jpeg = false;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline && !saw_jpeg {
+            let pkt = tokio::time::timeout(Duration::from_secs(2), rx2.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(pkt, DecodedPacket::Jpeg(ref h) if h.target_id == "obj-c") {
+                saw_jpeg = true;
+            }
+        }
+        assert!(saw_jpeg, "restarted Console #2 must deliver frames without being clobbered by old uplink");
 
         publisher.dispose();
         let _ = std::fs::remove_dir_all(&tmp);
