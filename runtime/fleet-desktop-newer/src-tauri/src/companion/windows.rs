@@ -77,10 +77,9 @@ unsafe extern "system" fn chat_subclass_proc(
     if message == WM_ACTIVATE {
         let state = (wparam.0 & 0xffff) as u32;
         let active = state != WA_INACTIVE;
-        if let Some(slot) = CHAT_ACTIVATE_CB.get() {
-            if let Some(cb) = slot.lock().clone() {
-                cb(active);
-            }
+        let cb = CHAT_ACTIVATE_CB.get().and_then(|slot| slot.lock().clone());
+        if let Some(cb) = cb {
+            cb(active);
         }
     }
     if message == WM_NCDESTROY {
@@ -110,18 +109,21 @@ struct MonitorMetrics {
     scale: f64,
 }
 
-pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     if let Some((main_id, app)) = MAIN_THREAD_CTX.get() {
         if std::thread::current().id() == *main_id {
-            return work();
+            return Ok(work());
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let _ = app.run_on_main_thread(move || {
+        app.run_on_main_thread(move || {
             let _ = tx.send(work());
-        });
-        return rx.recv().expect("main thread dispatch");
+        })
+        .map_err(|e| format!("main thread dispatch failed: {e}"))?;
+        return rx
+            .recv()
+            .map_err(|_| "main thread dispatch canceled".to_owned());
     }
-    work()
+    Ok(work())
 }
 
 fn hwnd_of(window: &tauri::WebviewWindow) -> Option<HWND> {
@@ -301,7 +303,8 @@ pub fn restore_frontmost_app(pid: i32) {
     if pid <= 0 || pid as u32 == std::process::id() {
         return;
     }
-    if let Some((saved_pid, raw_hwnd)) = LAST_FRONT_HWND.lock().take() {
+    let saved = LAST_FRONT_HWND.lock().take();
+    if let Some((saved_pid, raw_hwnd)) = saved {
         if saved_pid == pid && raw_hwnd != 0 {
             let hwnd = HWND(raw_hwnd as *mut c_void);
             unsafe {
@@ -409,11 +412,12 @@ pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: Companion
         }
         Ok(())
     })
+    .and_then(|res| res)
 }
 
 pub fn set_window_bounds(window: &tauri::WebviewWindow, bounds: CompanionBounds) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         let Some(hwnd) = hwnd_of(&win) else { return };
         let (px, py, pw, ph) = dip_bounds_to_physical(bounds);
         unsafe {
@@ -440,11 +444,13 @@ pub fn get_window_bounds(window: &tauri::WebviewWindow) -> Option<CompanionBound
         }
         Some(physical_rect_to_dip(rc, hwnd))
     })
+    .ok()
+    .flatten()
 }
 
 pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -459,7 +465,7 @@ pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool)
 
 pub fn show_window_inactive(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -482,7 +488,7 @@ pub fn show_window_inactive(window: &tauri::WebviewWindow) {
 
 pub fn hide_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         let _ = win.with_webview(|view| unsafe {
             let _ = view.controller().SetIsVisible(false);
         });
@@ -496,7 +502,7 @@ pub fn hide_window(window: &tauri::WebviewWindow) {
 
 pub fn destroy_panel_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let _ = RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID);
@@ -603,11 +609,12 @@ pub fn configure_chat_window(
         apply_chat_opacity_inner(hwnd, if veiled { 0.0 } else { 1.0 });
         Ok(())
     })
+    .and_then(|res| res)
 }
 
 pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guard_depth: usize) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             apply_chat_layer_inner(hwnd, planning, dialog_guard_depth);
         }
@@ -616,7 +623,7 @@ pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guar
 
 pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             apply_chat_opacity_inner(hwnd, opacity);
         }
@@ -626,7 +633,7 @@ pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
 pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
     let win = window.clone();
     let is_light = theme == "light";
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         if let Some(hwnd) = hwnd_of(&win) {
             apply_chat_background_inner(&win, hwnd, is_light);
         }
@@ -635,7 +642,7 @@ pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
 
 pub fn focus_chat_webview(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         let _ = win.with_webview(|view| unsafe {
             use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
             let _ = view.controller().SetIsVisible(true);
@@ -646,7 +653,7 @@ pub fn focus_chat_webview(window: &tauri::WebviewWindow) {
 
 pub fn show_and_focus_chat(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move || {
+    let _ = on_main_sync(move || {
         let _ = win.with_webview(|view| unsafe {
             let _ = view.controller().SetIsVisible(true);
         });
@@ -784,25 +791,35 @@ pub fn install_observers(
             ) -> LRESULT {
                 match msg {
                     WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
-                        if let Some(lock) = OBSERVERS.get() {
-                            if let Some(cb) = lock.lock().as_ref() {
-                                (cb.on_display)();
-                            }
+                        let cb = OBSERVERS
+                            .get()
+                            .and_then(|lock| lock.lock().as_ref().map(|c| c.on_display.clone()));
+                        if let Some(cb) = cb {
+                            cb();
                         }
                     }
                     WM_POWERBROADCAST => {
                         let event = wparam.0 as u32;
-                        if let Some(lock) = OBSERVERS.get() {
-                            if let Some(cb) = lock.lock().as_ref() {
-                                if event == PBT_APMSUSPEND {
-                                    (cb.on_power_pause)(true);
-                                } else if event == PBT_APMRESUMEAUTOMATIC || event == PBT_APMRESUMESUSPEND {
-                                    (cb.on_power_pause)(false);
-                                } else if event == PBT_APMPOWERSTATUSCHANGE {
-                                    if let Some(on_bat) = &cb.on_battery {
-                                        on_bat(query_on_battery());
-                                    }
-                                }
+                        if event == PBT_APMSUSPEND {
+                            let cb = OBSERVERS
+                                .get()
+                                .and_then(|lock| lock.lock().as_ref().map(|c| c.on_power_pause.clone()));
+                            if let Some(cb) = cb {
+                                cb(true);
+                            }
+                        } else if event == PBT_APMRESUMEAUTOMATIC || event == PBT_APMRESUMESUSPEND {
+                            let cb = OBSERVERS
+                                .get()
+                                .and_then(|lock| lock.lock().as_ref().map(|c| c.on_power_pause.clone()));
+                            if let Some(cb) = cb {
+                                cb(false);
+                            }
+                        } else if event == PBT_APMPOWERSTATUSCHANGE {
+                            let cb = OBSERVERS
+                                .get()
+                                .and_then(|lock| lock.lock().as_ref().and_then(|c| c.on_battery.clone()));
+                            if let Some(on_bat) = cb {
+                                on_bat(query_on_battery());
                             }
                         }
                     }
