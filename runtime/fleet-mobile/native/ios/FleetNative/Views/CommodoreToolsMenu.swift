@@ -151,6 +151,7 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   @State private var modelTarget: ProfileModelTarget?
   @State private var confirmsClear = false
   @State private var clearedNotice = false
+  @State private var showsContextDetail = false
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.scenePhase) private var scenePhase
@@ -201,22 +202,15 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
         modelCard
         cards
         clearCard
-        if let usage {
-          Text(usage)
-            .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("commodoreDetailUsage")
-        }
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.top, FleetSpace.s)
       .padding(.bottom, 32)
       .frame(maxWidth: 560)
       .frame(maxWidth: .infinity)
     }
-    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+    .background(FleetPalette.canvas.ignoresSafeArea())
+    .tint(FleetPalette.text)
     .navigationTitle(name)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -273,23 +267,25 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
         .padding(.bottom, 4)
 
       Text(name)
-        .fleetFont(.title2, weight: .bold)
-        .foregroundStyle(.primary)
+        .fleetText(.title, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
         .multilineTextAlignment(.center)
         .lineLimit(3)
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("commodoreDetailName")
 
-      Text(statusText)
-        .fleetFont(.subheadline)
-        .foregroundStyle(statusIsError ? Color.red : Color.secondary)
-        .multilineTextAlignment(.center)
-        .accessibilityIdentifier("commodoreDetailStatus")
+      if statusIsError {
+        Text(statusText)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.coral)
+          .multilineTextAlignment(.center)
+          .accessibilityIdentifier("commodoreDetailStatus")
+      }
 
       if profile.view == nil, let error = profile.errorMessage {
         Label(error, systemImage: "exclamationmark.triangle")
-          .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
           .multilineTextAlignment(.center)
       }
 
@@ -297,15 +293,16 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
         showLookSheet = true
       } label: {
         Text(isKorean ? "편집" : "Edit")
-          .fleetFont(.subheadline, weight: .semibold)
-          .padding(.horizontal, 18)
-          .padding(.vertical, 7)
-          .frame(minHeight: 34)
-          .background(Color(.tertiarySystemFill), in: Capsule())
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .padding(.horizontal, FleetSpace.l)
+          .frame(minHeight: 36)
+          .background(FleetPalette.raised, in: Capsule())
+          .frame(minHeight: FleetSpace.touch)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .disabled(!canEditLook)
-      .padding(.top, 4)
       .accessibilityLabel(isKorean ? "\(name)의 이름·모양 바꾸기" : "Change \(name)'s name and look")
       .accessibilityIdentifier("commodoreDetailEditButton")
     }
@@ -342,43 +339,53 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     if let view = profile.view {
       let context = view.run.context
       let title = isKorean ? "컨텍스트" : "Context"
-      VStack(alignment: .leading, spacing: 8) {
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .firstTextBaseline) { contextHeading(title, context) }
-          VStack(alignment: .leading, spacing: 2) { contextHeading(title, context) }
-        }
-        if let context {
-          ProgressView(value: min(1, context.ratio))
-            .tint(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : FleetPalette.aurora)
-            .accessibilityHidden(true)
-          ForEach(contextNotes(context), id: \.self) { note in
-            Text(note).fleetFont(.caption1).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Button { showsContextDetail.toggle() } label: {
+        VStack(alignment: .leading, spacing: FleetSpace.s) {
+          ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) { contextHeading(title, context) }
+            VStack(alignment: .leading, spacing: 2) { contextHeading(title, context) }
           }
-        } else {
-          Text(isKorean ? "측정 전 · 이 세션은 아직 한 턴도 돌지 않았어요." : "Not measured yet · this session has not run a turn.")
-            .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+          if let context {
+            ProgressView(value: min(1, context.ratio))
+              .tint(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : FleetPalette.aurora)
+              .accessibilityHidden(true)
+          }
+          if showsContextDetail {
+            let notes = (context.map(contextNotes)
+              ?? [isKorean ? "이 세션은 아직 한 턴도 돌지 않았어요." : "This session has not run a turn."]) + [usage].compactMap { $0 }
+            ForEach(notes, id: \.self) { note in
+              Text(note)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
         }
+        .fleetCard()
+        .contentShape(Rectangle())
       }
-      .padding(14)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
+      .accessibilityHint(showsContextDetail ? (isKorean ? "자세한 내용 접기" : "Hide details") : (isKorean ? "자세한 내용 보기" : "Show details"))
       .accessibilityIdentifier("commodoreDetailContext")
     }
   }
 
   @ViewBuilder
   private func contextHeading(_ title: String, _ context: ProfileContextUsage?) -> some View {
-    Text(title).fleetFont(.body)
+    Text(title).fleetText(.body).foregroundStyle(FleetPalette.text)
+    Spacer(minLength: 8)
+    if context == nil {
+      Text(isKorean ? "측정 전" : "Not measured yet").fleetText(.aux).foregroundStyle(FleetPalette.secondary)
+    }
     if let context {
-      Spacer(minLength: 8)
       let sizes = "\(ProfileContextUsage.tokens(context.occupied)) / \(ProfileContextUsage.tokens(context.window))"
       let estimate = context.estimated ? (isKorean ? "추정 " : "Estimate ") : ""
       Text("\(context.percent)% · \(estimate)\(sizes)")
-        .fleetFont(.subheadline, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .monospacedDigit()
-        .foregroundStyle(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : Color.primary)
+        .foregroundStyle(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : FleetPalette.secondary)
     }
   }
 
@@ -407,14 +414,14 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
         actionRow(strings.commodoreModelLabel, icon: "cpu", value: profile.commodoreModelSummary(view), id: "commodoreDetailModel") {
           modelTarget = .commodore
         }
-        Divider().padding(.leading, 56)
+        SettingsRowLine(inset: 52)
         actionRow(strings.commanderModelLabel, icon: "arrow.triangle.branch", value: profile.commanderModelSummary(view),
                   id: "commodoreDetailCommanderModel") {
           modelTarget = .commander
         }
       }
-      .background(Color(.secondarySystemGroupedBackground))
-      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(FleetPalette.card)
+      .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       .disabled(profile.isSaving || !profile.canEdit)
     }
   }
@@ -427,21 +434,21 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
           clearedNotice = false
           confirmsClear = true
         } label: {
-          rowBody(icon: "eraser", label: isKorean ? "대화 기록 지우기" : "Clear conversation", value: nil, tint: .red) {
+          rowBody(icon: "eraser", label: isKorean ? "대화 기록 지우기" : "Clear conversation", value: nil, tint: FleetPalette.coral) {
             if profile.isSaving { ProgressView() }
           }
         }
         .buttonStyle(CommodoreDetailRowStyle())
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.card)
+        .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         .disabled(profile.isSaving)
         .accessibilityIdentifier("commodoreDetailClear")
         if clearedNotice {
           Label(isKorean ? "대화 기록을 지웠어요." : "Conversation cleared.", systemImage: "checkmark.circle.fill")
-            .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
         } else if let error = profile.errorMessage {
-          Label(error, systemImage: "exclamationmark.triangle.fill").fleetFont(.footnote).foregroundStyle(.red)
+          Label(error, systemImage: "exclamationmark.triangle.fill").fleetText(.aux).foregroundStyle(FleetPalette.coral)
         }
       }
     }
@@ -472,13 +479,13 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     VStack(spacing: 0) {
       ForEach(Array(sections.enumerated()), id: \.element) { index, section in
         if index > 0 {
-          Divider().padding(.leading, 56)
+          SettingsRowLine(inset: 52)
         }
         row(section)
       }
     }
-    .background(Color(.secondarySystemGroupedBackground))
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.card)
+    .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func row(_ section: CommodoreDetailSection) -> some View {
@@ -498,15 +505,14 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   }
 
   private func rowBody<Trailing: View>(
-    icon: String, label: String, value: String?, tint: Color = .primary, @ViewBuilder trailing: () -> Trailing
+    icon: String, label: String, value: String?, tint: Color = FleetPalette.text, @ViewBuilder trailing: () -> Trailing
   ) -> some View {
     let stacked = dynamicTypeSize.isAccessibilitySize
     return HStack(spacing: 12) {
       Image(systemName: icon)
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(tint == .primary ? Color.secondary : tint)
-        .frame(width: 30, height: 30)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .font(.system(size: 18))
+        .foregroundStyle(tint)
+        .frame(width: 24)
         .accessibilityHidden(true)
 
       if stacked {
@@ -522,30 +528,30 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
       }
       trailing()
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 11)
-    .frame(minHeight: 52)
+    .padding(.horizontal, FleetSpace.l)
+    .padding(.vertical, FleetSpace.s)
+    .frame(minHeight: 54)
     .contentShape(Rectangle())
   }
 
   private var rowChevron: some View {
     Image(systemName: "chevron.right")
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(.tertiary)
+      .foregroundStyle(FleetPalette.secondary)
       .accessibilityHidden(true)
   }
 
   private func rowLabel(_ text: String, tint: Color) -> some View {
     Text(text)
-      .fleetFont(.body)
+      .fleetText(.body)
       .foregroundStyle(tint)
       .lineLimit(2)
   }
 
   private func rowValue(_ value: String) -> some View {
     Text(value)
-      .fleetFont(.subheadline)
-      .foregroundStyle(.secondary)
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
       .lineLimit(1)
       .truncationMode(.tail)
   }
@@ -731,7 +737,7 @@ struct CommodoreDescriptionCard: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
         Text(strings.descriptionLabel)
-          .fleetFont(.headline, weight: .semibold)
+          .fleetText(.body, weight: .medium)
           .accessibilityAddTraits(.isHeader)
         Spacer(minLength: 8)
         if store.view?.state != nil && store.canEdit && store.editingDescription {
@@ -740,19 +746,22 @@ struct CommodoreDescriptionCard: View {
             store.loadLatestDescription()
             store.closeDescription()
           }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
+          .buttonStyle(.plain)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, FleetSpace.s)
+          .frame(minHeight: FleetSpace.touch)
           .disabled(store.isSaving)
           .accessibilityIdentifier("commodoreDetailDescriptionCancel")
           Button {
             Task { await store.saveDescription() }
           } label: {
-            if store.isSaving { ProgressView().controlSize(.small) }
-            else if draft.conflict { Text(isKorean ? "내 내용으로 저장" : "Save my version") }
-            else { Text(isKorean ? "저장" : "Save") }
+            SettingsPrimaryLabel(
+              title: draft.conflict ? (isKorean ? "내 내용으로 저장" : "Save my version") : (isKorean ? "저장" : "Save"),
+              isBusy: store.isSaving
+            )
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
+          .buttonStyle(.plain)
           .disabled(!draft.dirty || store.isSaving || !store.canEdit)
           .accessibilityIdentifier("commodoreDetailDescriptionSave")
         }
@@ -763,8 +772,8 @@ struct CommodoreDescriptionCard: View {
         } else {
           let empty = state.descriptionText.isEmpty
           let bodyText = Text(empty ? strings.descriptionPlaceholder : state.descriptionText)
-            .fleetFont(.body)
-            .foregroundStyle(empty ? Color.secondary : Color.primary)
+            .fleetText(.body)
+            .foregroundStyle(empty ? FleetPalette.secondary : FleetPalette.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
           if store.canEdit {
@@ -775,21 +784,24 @@ struct CommodoreDescriptionCard: View {
           }
           if !empty {
             Text(strings.descriptionRev(state.descriptionRev, MemoryProjection.formatDay(state.descriptionUpdatedAt ?? 0)))
-              .fleetFont(.caption1).foregroundStyle(.secondary)
+              .fleetText(.aux).foregroundStyle(FleetPalette.secondary)
           }
           if store.canEdit {
             Button(empty ? strings.addDescription : (isKorean ? "편집" : "Edit"), action: store.beginDescription)
-              .buttonStyle(.bordered)
+              .buttonStyle(.plain)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: FleetSpace.touch)
               .disabled(store.isSaving)
               .accessibilityIdentifier("commodoreDetailDescriptionEdit")
           }
         }
       } else if !store.canEdit {
-        Text(strings.descriptionPlaceholder).fleetFont(.body).foregroundStyle(.secondary)
+        Text(strings.descriptionPlaceholder).fleetText(.body).foregroundStyle(FleetPalette.secondary)
       } else if store.isLoading {
         ProgressView()
       } else if let error = store.errorMessage {
-        Text(error).fleetFont(.footnote).foregroundStyle(.secondary)
+        Text(error).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         Button(strings.retry) { Task { await store.reload() } }
       }
     }
@@ -807,20 +819,19 @@ struct CommodoreDescriptionCard: View {
         Button(isKorean ? "최신 값 불러오기" : "Load latest", action: store.loadLatestDescription)
           .disabled(store.isSaving)
       }
-      .fleetFont(.subheadline)
-      .padding(10)
-      .background(FleetPalette.warn.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.warn)
     }
     TextEditor(text: $store.descriptionDraft)
-      .fleetFont(.body)
+      .fleetText(.body)
       .frame(minHeight: 92, maxHeight: 160)
       .scrollContentBackground(.hidden)
       .padding(8)
-      .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+      .fleetComposerSurface()
       .overlay(alignment: .topLeading) {
         if draft.text.isEmpty {
           Text(strings.descriptionPlaceholder)
-            .fleetFont(.body).foregroundStyle(.tertiary)
+            .fleetText(.body).foregroundStyle(FleetPalette.secondary)
             .padding(.top, 16).padding(.leading, 13)
             .allowsHitTesting(false)
         }
@@ -829,10 +840,10 @@ struct CommodoreDescriptionCard: View {
       .accessibilityLabel(strings.descriptionLabel)
       .accessibilityIdentifier("commodoreDetailDescription")
     Text(strings.descriptionRev(draft.revision, "\(draft.text.count)/8,000"))
-      .fleetFont(.caption1).foregroundStyle(.secondary)
+      .fleetText(.aux).foregroundStyle(FleetPalette.secondary)
     if let error = store.descriptionError {
       Label(error, systemImage: "exclamationmark.triangle.fill")
-        .fleetFont(.footnote).foregroundStyle(.red)
+        .fleetText(.aux).foregroundStyle(FleetPalette.coral)
     }
   }
 }
@@ -840,6 +851,6 @@ struct CommodoreDescriptionCard: View {
 private struct CommodoreDetailRowStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .background(configuration.isPressed ? Color(.systemFill) : Color.clear)
+      .background(configuration.isPressed ? FleetPalette.text.opacity(0.08) : Color.clear)
   }
 }
