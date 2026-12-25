@@ -9,8 +9,35 @@
  */
 export function installWkDocumentHelpers(doc: Document = document): () => void {
   const root = doc.documentElement;
+  let preservedFocusEl: Element | null = null;
+
+  const clearPreservedFocus = (): void => {
+    if (preservedFocusEl) {
+      preservedFocusEl.removeAttribute("data-fleet-hidden-focus");
+      preservedFocusEl = null;
+    }
+  };
+
   const syncHidden = (): void => {
-    root.toggleAttribute("data-fleet-document-hidden", doc.hidden);
+    if (doc.hidden) {
+      // Mark the currently focused element BEFORE applying `data-fleet-document-hidden` so
+      // `visibility: hidden` never hits it (WebKit drops `:focus` on inactive windows, so CSS
+      // `:focus` alone cannot protect `document.activeElement` across hide/minimize).
+      const active = doc.activeElement;
+      if (active && active !== doc.body && active !== root) {
+        if (preservedFocusEl !== active) {
+          clearPreservedFocus();
+          preservedFocusEl = active;
+          preservedFocusEl.setAttribute("data-fleet-hidden-focus", "1");
+        }
+      } else {
+        clearPreservedFocus();
+      }
+      root.setAttribute("data-fleet-document-hidden", "");
+    } else {
+      root.removeAttribute("data-fleet-document-hidden");
+      clearPreservedFocus();
+    }
   };
   syncHidden();
   doc.addEventListener("visibilitychange", syncHidden);
@@ -42,6 +69,7 @@ export function installWkDocumentHelpers(doc: Document = document): () => void {
   return () => {
     doc.removeEventListener("visibilitychange", syncHidden);
     root.removeAttribute("data-fleet-document-hidden");
+    clearPreservedFocus();
     root.removeAttribute("data-fleet-classic-scrollbars");
     observer?.disconnect();
     probe?.remove();

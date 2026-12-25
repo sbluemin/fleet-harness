@@ -168,8 +168,8 @@ impl Opening {
     pub fn first_url(&self) -> WebviewUrl { super::external(&self.url) }
     pub fn page_started(&self, window: &WebviewWindow) {
         if !self.awake { return }
-        // The scheduling policy keeps timers running; a window covered by another one still counts as hidden and stops
-        // drawing unless occlusion detection is off too.
+        // A window covered by another one still counts as occluded in WebKit and stops drawing unless occlusion
+        // detection is off. Kept fixed (never toggled on hide/show); closed-window paint suppression happens in CSS.
         let _ = window.with_webview(|view| unsafe {
             let web: &WKWebView = &*view.inner().cast();
             let selector = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
@@ -178,7 +178,11 @@ impl Opening {
     }
 }
 
-/// window-policy.ts: backgroundThrottling is false for the main window and the overlay, true for the chat window.
+/// Reference Electron policy: main.ts sets `backgroundThrottling: true` (never toggled across hide/show),
+/// window-policy.ts sets `false` for CompanionOverlay and `true` for CompanionChat.
+/// Main and Overlay both disable occlusion detection and hidden DOM timer throttling so covered windows keep
+/// drawing and a closed main window still runs timers, SSE/sockets, remote viewing, and companion feeds;
+/// Main uses fixed `Throttle` while Overlay uses `Disabled` (`WKInactiveSchedulingPolicy::None`).
 fn awake(role: Role) -> bool { role != Role::CompanionChat }
 
 #[derive(Default)]
@@ -186,7 +190,11 @@ pub struct Host;
 impl Host {
     pub fn prepare<'a>(&self, builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, shared: &Arc<Shared>, label: &str, role: Role) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
         let builder = builder.with_webview_configuration(configuration(shared, label, role));
-        if awake(role) { builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled) } else { builder }
+        match role {
+            Role::Main => builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Throttle),
+            Role::CompanionOverlay => builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled),
+            Role::CompanionChat => builder,
+        }
     }
 }
 
@@ -202,7 +210,8 @@ fn configuration(shared: &Arc<Shared>, label: &str, role: Role) -> Retained<WKWe
             ProtocolObject::from_ref(&*messages), &WKContentWorld::pageWorld(main), &NSString::from_str(HANDLER));
         // WKWebView caps requestAnimationFrame near 60 Hz; the shipped Desktop follows the display (measured: 59.9 → 119.3 fps).
         let mut off = vec!["PreferPageRenderingUpdatesNear60FPSEnabled"];
-        // backgroundThrottling: false. A closed main window still encodes remote viewing and feeds the companion.
+        // Keep hidden DOM timers unthrottled and prevent process suspension so a closed main window keeps
+        // timers, SSE/sockets, remote viewing encoding, and companion feeds alive without slowing down.
         if awake(role) {
             off.extend(["HiddenPageDOMTimerThrottlingEnabled", "HiddenPageDOMTimerThrottlingAutoIncreases", "PageVisibilityBasedProcessSuppressionEnabled"]);
         }
