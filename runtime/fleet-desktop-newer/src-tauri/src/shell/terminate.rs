@@ -1,18 +1,19 @@
 //! ⌘Q, "Quit and Keep Windows", the Dock's Quit, a quit Apple event and logout all end in `-[NSApplication terminate:]`.
 //! tao's delegate has no `applicationShouldTerminate:`, so AppKit would exit at once and leave the managed Console running.
 
-use std::{ffi::CStr, sync::OnceLock};
+use std::{ffi::CStr, sync::{atomic::{AtomicBool, Ordering}, OnceLock}};
 
-use objc2::{ffi, msg_send, rc::Retained, runtime::{AnyObject, Imp, Sel}, sel, MainThreadMarker};
+use objc2::{ffi, msg_send, runtime::{AnyObject, Imp, Sel}, sel, MainThreadMarker};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
+use objc2_foundation::NSAppleEventManager;
 
 const CANCEL: usize = 0;
 const NOW: usize = 1;
 const LATER: usize = 2;
-/// kAEQuitReason, and kAELogOut / kAEReallyLogOut / kAEShowRestartDialog / kAERestart / kAEShowShutdownDialog / kAEShutDown.
-const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
-const SESSION_ENDS: [&[u8; 4]; 6] = [b"logo", b"rlgo", b"rrst", b"rest", b"rsdn", b"shut"];
+/// kCoreEventClass, kAEQuitApplication
+const CORE_EVENT: u32 = u32::from_be_bytes(*b"aevt");
+const QUIT_EVENT: u32 = u32::from_be_bytes(*b"quit");
+static DEFERRED: AtomicBool = AtomicBool::new(false);
 
 /// Starts the graceful quit. Returns true once it has finished and the app may go.
 type Request = Box<dyn Fn() -> bool + Send + Sync>;
@@ -38,13 +39,25 @@ pub fn install(request: Request) -> Result<(), &'static str> {
 
 unsafe extern "C-unwind" fn should_terminate(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> usize {
     let finished = REQUEST.get().is_none_or(|request| request());
-    if finished { NOW } else if session_is_ending() { LATER } else { CANCEL }
+    if finished { return NOW }
+    // Whoever sent a quit event (the Dock, a script, logout) reads a cancel as "the person refused" and logout stops.
+    // The menu item sends none; cancelling there keeps the ordinary run loop, so the farewell is drawn as usual.
+    if quit_event_is_pending() { DEFERRED.store(true, Ordering::SeqCst); LATER } else { CANCEL }
 }
 
-/// Cancelling would interrupt a logout or shutdown; "later" holds it until this process has exited.
-fn session_is_ending() -> bool {
-    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
-    let reason: Option<Retained<NSAppleEventDescriptor>> = event.and_then(|event| unsafe { msg_send![&*event, attributeDescriptorForKeyword: QUIT_REASON] });
-    let code = reason.map(|value| match value.enumCodeValue() { 0 => value.typeCodeValue(), code => code });
-    code.is_some_and(|code| SESSION_ENDS.iter().any(|known| u32::from_be_bytes(**known) == code))
+fn quit_event_is_pending() -> bool {
+    NSAppleEventManager::sharedAppleEventManager().currentAppleEvent()
+        .is_some_and(|event| {
+            let (class, id): (u32, u32) = unsafe { (msg_send![&*event, eventClass], msg_send![&*event, eventID]) };
+            class == CORE_EVENT && id == QUIT_EVENT
+        })
+}
+
+/// Call when the graceful quit is over. True: AppKit was waiting for the answer and now ends the process itself.
+pub fn answer() -> bool {
+    if !DEFERRED.swap(false, Ordering::SeqCst) { return false }
+    dispatch2::DispatchQueue::main().exec_async(|| {
+        if let Some(main) = MainThreadMarker::new() { NSApplication::sharedApplication(main).replyToApplicationShouldTerminate(true) }
+    });
+    true
 }
