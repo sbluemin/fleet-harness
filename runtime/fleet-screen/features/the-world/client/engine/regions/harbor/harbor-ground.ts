@@ -114,10 +114,11 @@ function openSeaDistance(x: number, z: number): number {
 
 /** 강어귀 물길 안쪽으로 들어간 거리. 상류의 폭은 시냇물과 같고 바다로 갈수록 벌어진다. */
 function estuaryDistance(x: number, z: number): number {
-  if (x < -62) return -1e3;
+  if (x < -72) return -1e3;
   const brook = brookProfile(PLACE.x + x);
   const half = mix(brook.halfWidth, ESTUARY_HALF, smooth(-38, 2, x)) + Math.max(0, x - 2) * 0.3;
-  return half - Math.abs(z - brook.centerZ);
+  // 모래톱은 다리 위쪽에서 서서히 좁아져 풀밭 둑으로 바뀐다.
+  return half - Math.abs(z - brook.centerZ) - Math.max(0, -40 - x) * 0.8;
 }
 
 /** 바다·강어귀 물가까지의 거리. 물 안이 양수, 뭍이 음수. */
@@ -135,7 +136,9 @@ function sandProfile(d: number): number {
 export function harborSeaFloor(x: number, z: number, baseY: number): number {
   if (x < -90) return baseY;
   const d = shoreDistance(x, z);
-  return d <= -20 ? baseY : mix(sandProfile(d), baseY, smooth(7, 20, -d));
+  // 산줄기가 바다와 만나는 곳은 높이에 맞춰 띠를 넓혀 절벽처럼 끊기지 않게 한다.
+  const reach = 20 + Math.max(0, baseY - 2) * 2.2;
+  return d <= -reach ? baseY : mix(sandProfile(d), baseY, smooth(7, reach, -d));
 }
 
 /** 항만 석축까지의 거리. 안쪽이 음수. */
@@ -230,7 +233,8 @@ function blocked(x: number, z: number): boolean {
 const SAND = 0xf3d79b;
 const WET_SAND = 0xc9a268;
 const SEABED = 0x6fb7a6;
-const CLIFF = 0xb98f6d;
+const CLIFF = 0xc9a27c;
+const PAVING_JOINT = 0x8f8a86;
 
 export const harborGround: RegionGround = {
   height: groundHeight,
@@ -256,13 +260,17 @@ export const harborGround: RegionGround = {
     if (y > 1.6 && z < -52) {
       const inland = -headlandDistance(x, z);
       out.setHex(CLIFF);
-      return (1 - smooth(5, 9.5, inland)) * smooth(-20, 14, x) * 0.92;
+      return (1 - smooth(1, 11, inland)) * smooth(-20, 14, x) * 0.85;
+    }
+    if (quayDistance(x, z) < 0.5) {
+      out.setHex(PAVING_JOINT);
+      return 1;
     }
     const d = shoreDistance(x, z);
     const patch = Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) * 2.4 + Math.sin(z * 0.43 - x * 0.12) * 1.4;
     const sand = 1 - smooth(9, 17, -d + patch);
     if (sand <= 0) return 0;
-    if (y > 0.18) out.setHex(SAND);
+    if (y > 0.1) out.setHex(SAND);
     else if (y > -0.3) out.setHex(WET_SAND);
     else out.setHex(SEABED);
     return sand * 0.96;
@@ -372,6 +380,16 @@ function buildTrees(): TreeSpec[] {
   }
   return trees;
 }
+
+/** 길섶 들꽃. */
+export const FLOWERS: readonly RegionPoint[] = Array.from({ length: 420 }, (_, i) => ({
+  x: -122 + hash(i, 91) * 140,
+  z: -100 + hash(i, 93) * 190,
+})).filter((p) => {
+  const path = distanceToPaths(p.x, p.z);
+  return path > 0.7 && path < 7 && quayDistance(p.x, p.z) > 1.5 && -shoreDistance(p.x, p.z) > 13
+    && Math.hypot(p.x, p.z) < 126 && Math.abs(p.z - brookProfile(PLACE.x + p.x).centerZ) > 3.4;
+}).slice(0, 90);
 
 export const harborColliders: readonly RegionCollider[] = [
   { x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: 4.4 },

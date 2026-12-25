@@ -1,5 +1,6 @@
-import { IcosahedronGeometry } from "three";
+import { IcosahedronGeometry, SphereGeometry } from "three";
 import type { BufferGeometry, Color, Vector3 } from "three";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { drawBeachedBoat } from "./harbor-boats.js";
 import { drawPerchedGull } from "./harbor-gulls.js";
 import {
@@ -139,7 +140,12 @@ function lampPost(kit: PaintKit, x: number, y: number, z: number): void {
 }
 
 function rock(kit: PaintKit, x: number, y: number, z: number, size: number, seed: number, mossy: boolean): void {
-  const geo: BufferGeometry = new IcosahedronGeometry(1, size > 2.2 ? 2 : 1);
+  // 면마다 갈라진 꼭짓점을 합쳐 둥글고 부드러운 바위로 만든다.
+  const source = new IcosahedronGeometry(1, 2);
+  source.deleteAttribute("uv");
+  source.deleteAttribute("normal");
+  const geo: BufferGeometry = mergeVertices(source);
+  source.dispose();
   const pos = geo.getAttribute("position");
   for (let i = 0; i < pos.count; i += 1) {
     const px = pos.getX(i);
@@ -197,10 +203,12 @@ function starfish(kit: PaintKit, x: number, y: number, z: number, yaw: number, c
 function parasol(kit: PaintKit, x: number, y: number, z: number, color: number): void {
   kit.frame(x, y, z, hash(x, z) * 6, () => {
     kit.rod(CREAM, [0, 0, 0], [0.3, 2.5, 0], 0.05, 6);
-    kit.geometry(new IcosahedronGeometry(1, 3), (p, _n, out: Color) => {
-      out.setHex(Math.floor(((Math.atan2(p.z, p.x) + Math.PI) / Math.PI) * 4) % 2 === 0 ? color : CREAM);
-    }, [0.3, 2.2, 0], [0, 0, -0.12], [1.65, 0.62, 1.65]);
-    kit.ball(YELLOW, [0.37, 2.84, 0], [0.16, 0.16, 0.16], 6);
+    for (let i = 0; i < 8; i += 1) {
+      const slice = new SphereGeometry(1.75, 2, 4, (i / 8) * Math.PI * 2, Math.PI / 4, 0, Math.PI * 0.4);
+      kit.geometry(slice, i % 2 === 0 ? color : CREAM, [0.3, 1.45, 0], [0, 0, -0.12], [1, 0.72, 1]);
+    }
+    kit.cylinder(CREAM, [0.35, 1.84, 0], 1.6, 1.6, 0.02, 16, [0, 0, -0.12]);
+    kit.ball(YELLOW, [0.46, 2.74, 0], [0.16, 0.16, 0.16], 6);
     kit.box(color, [-0.9, 0.05, 0.9], [1.0, 0.05, 2.1], [0, 0.25, 0]);
     kit.box(CREAM, [-0.9, 0.06, 0.9], [0.34, 0.05, 2.12], [0, 0.25, 0]);
   });

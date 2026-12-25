@@ -37,6 +37,18 @@ function addHouse(b: InstancedBucketBuilder, m: RegionMaterialPalette, h: HouseS
     });
     for (const z of [-1, 1]) window(front + 0.04, 1.45, z * d * 0.33, Math.PI / 2);
     if (h.wall > 3.6) for (const z of [-0.75, 0.75]) window(front + 0.04, 3.35, z, Math.PI / 2);
+    // 길에서 먼저 보이는 뒷면에도 창과 꽃 상자를 둔다.
+    for (const z of [-1, 1]) window(-front - 0.04, 1.5, z * d * 0.25, -Math.PI / 2);
+    if (h.wall > 3.6) window(-front - 0.04, 3.35, 0, -Math.PI / 2);
+    for (const z of [-1, 1]) {
+      b.addBox(m.wood, [-front - 0.26, 0.86, z * d * 0.25], [0.3, 0.26, 1.15]);
+      for (let k = -2; k <= 2; k += 1) {
+        b.addSphere(m.accent, [-front - 0.3, 1.06, z * d * 0.25 + k * 0.22], [0.27, 0.27, 0.27], undefined, {
+          low: true,
+          color: [0xff7f8e, 0xffd35c, 0xffffff][(k + 2) % 3],
+        });
+      }
+    }
     window(w * 0.1, 1.5, d * 0.5 + 0.04, 0);
     window(-w * 0.1, 1.5, -d * 0.5 - 0.04, Math.PI);
     b.addBox(m.stone, [-w * 0.24, h.wall + 1.75, d * 0.2], [0.62, 2.0, 0.62], undefined, { castShadow: true });

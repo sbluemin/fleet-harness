@@ -62,9 +62,25 @@ function drawHull(kit: PaintKit, h: HullSpec): (t: number) => { half: number; sh
     geo.computeVertexNormals();
     return geo;
   };
-  kit.geometry(shell(false), (p, _n, out: Color) => {
-    out.setHex(p.y < h.height * 0.16 ? h.trim : p.y < h.height * 0.34 ? CREAM : h.paint);
-  });
+  // 널 한 줄마다 따로 칠해 배 밑·물금·옆판의 경계를 또렷하게 한다.
+  const outside = shell(false);
+  const all = Array.from(outside.index!.array);
+  const cols = ribs * 2 + 1;
+  const strake = (first: number): number => {
+    const j = Math.min(all[first]! % cols, all[first + 1]! % cols, all[first + 2]! % cols);
+    return j < ribs ? ribs - 1 - j : j - ribs;
+  };
+  for (const [from, to, color] of [[0, 2, h.trim], [2, 3, CREAM], [3, ribs, h.paint]] as const) {
+    const part = outside.clone();
+    const kept: number[] = [];
+    for (let i = 0; i < all.length; i += 3) {
+      const s = strake(i);
+      if (s >= from && s < to) kept.push(all[i]!, all[i + 1]!, all[i + 2]!);
+    }
+    part.setIndex(kept);
+    kit.geometry(part, color);
+  }
+  outside.dispose();
   kit.geometry(shell(true), WOOD_LIGHT);
   for (const side of [-1, 1]) {
     for (let i = 0; i < stations; i += 1) {

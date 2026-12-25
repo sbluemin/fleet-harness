@@ -10,6 +10,7 @@ import {
   harborOccluders,
   harborPaths,
   LAMP_POSTS,
+  FLOWERS,
   TREES,
 } from "./harbor-ground.js";
 import { createGullFlock } from "./harbor-gulls.js";
@@ -52,6 +53,10 @@ function createFar(ctx: RegionStageContext): RegionStage {
   };
 }
 
+const TARGET_HEIGHT: Partial<Record<WorldModelSlot, number>> = {
+  "tree-pine": 7, "tree-oak": 5.8, bush: 1.3, "wildflower-cluster": 0.62,
+};
+
 function plantTrees(ctx: RegionStageContext, root: Group): void {
   const bySlot = new Map<WorldModelSlot, InstancedSlotTransform[]>();
   TREES.forEach((tree, i) => {
@@ -66,13 +71,20 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
     });
     bySlot.set(slot, list);
   });
+  bySlot.set("wildflower-cluster", FLOWERS.map((f, i) => ({
+    x: f.x,
+    y: ctx.groundHeight(f.x, f.z) - 0.03,
+    z: f.z,
+    rotationY: hash(i, 75) * Math.PI * 2,
+    scale: 0.8 + hash(i, 77) * 0.5,
+  })));
   for (const [slot, transforms] of bySlot) {
     ctx.assets.mountInstancedSlot({
       slot,
       container: root,
       transforms,
-      targetHeight: slot === "bush" ? 1.3 : slot === "tree-pine" ? 7 : 5.8,
-      castShadow: slot !== "bush",
+      targetHeight: TARGET_HEIGHT[slot],
+      castShadow: slot.startsWith("tree"),
       receiveShadow: true,
     });
   }
