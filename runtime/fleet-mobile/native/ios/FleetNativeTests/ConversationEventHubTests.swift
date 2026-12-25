@@ -1214,9 +1214,15 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
       entries: page.entries, strings: ConversationStrings(language: .ko),
       context: .init(consults: [consult], askStates: ["q2": "open"])
     ).map(\.item)
-    XCTAssertEqual(items.map(\.id), ["c1", "c6", "c7", "c9"])
-    guard case .question(_, _, _, let answered) = items[1], case .question(_, _, _, let open) = items[2],
-          case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = items[3] else { return XCTFail("\(items)") }
+    XCTAssertEqual(items.map(\.id), ["c1", "c2", "c6", "c7", "c9"])
+    guard case .question(_, _, _, let answered) = items[2], case .question(_, _, _, let open) = items[3],
+          case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = items[4] else { return XCTFail("\(items)") }
+    // What left the chat stays readable in the mail sheet, with the copy each side really holds.
+    let mail = ConversationMail.list(page.entries, ownerId: "a")
+    XCTAssertEqual(mail.map(\.text), ["답", "확인"])
+    XCTAssertEqual(mail.map(\.failed), [false, true])
+    XCTAssertEqual(mail.map(\.attachments), [[.commodore(commodoreId: "a", messageId: "m2", attachmentId: "i2")],
+                                             [.commodore(commodoreId: "b", messageId: "m1", attachmentId: "i1")]])
     XCTAssertEqual(answered.answers.first?.summary, "예, 지금")
     XCTAssertEqual(answered.state, "answered")
     XCTAssertEqual(open.state, "open")

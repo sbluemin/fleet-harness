@@ -3,6 +3,7 @@ import SwiftUI
 struct OwnerConversationRequest: Equatable {
   var draft: String? = nil
   var objectiveId: String? = nil
+  var showsMail = false
 }
 
 extension EnvironmentValues {

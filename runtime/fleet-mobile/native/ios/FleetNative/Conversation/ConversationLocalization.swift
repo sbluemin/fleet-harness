@@ -97,6 +97,15 @@ struct ConversationStrings: Sendable {
     }
   }
 
+  var mailTitle: String { ko ? "사령관 간 메시지" : "Messages between Commodores" }
+  var mailEmpty: String { ko ? "다른 사령관과 주고받은 메시지가 없어요." : "No messages with other Commodores." }
+  func mailHeading(name: String, incoming: Bool) -> String {
+    if incoming { return ko ? "\(name)에게서 받음" : "From \(name)" }
+    return ko ? "\(name)에게 보냄" : "To \(name)"
+  }
+  func mailFailed(name: String) -> String {
+    ko ? "\(name)에게 메시지를 전하지 못했어요." : "Couldn’t deliver the message to \(name)."
+  }
   var openObjective: String { ko ? "목표 열기" : "Open objective" }
   var decisionKind: String { ko ? "승인" : "Approval" }
   var previousDecision: String { ko ? "이전 결정" : "Previous decision" }

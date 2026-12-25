@@ -315,7 +315,7 @@ final class CommanderConversationStore: ObservableObject {
 
   private func project() {
     let ordered = participants.compactMap { journals[$0.id] }
-    let entries = CommanderTimeline.merge(ordered, sent: sent).filter(\.isConversation)
+    let entries = CommanderTimeline.merge(ordered, sent: sent).filter { $0.isConversation(commanderId: objective.id) }
     let recorded = Set(ordered.flatMap(\.lines).map(\.id))
     sent.removeAll { recorded.contains($0.id) }
 

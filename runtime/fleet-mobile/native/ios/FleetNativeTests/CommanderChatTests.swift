@@ -89,11 +89,25 @@ final class CommanderChatTests: XCTestCase {
       #"{"kind":"text","text":"끝났어요"}"#, #"{"kind":"ask","id":"p1","form":"plan","plan":"1. 시작"}"#,
       #"{"kind":"turn-end","ok":false}"#,
     ])
-    let drawn = CommanderTimeline.merge([journal]).filter(\.isConversation).map(\.body)
+    let drawn = CommanderTimeline.merge([journal]).filter { $0.isConversation(commanderId: commander) }.map(\.body)
     guard drawn.count == 3, case .message(let message) = drawn[0], case .ask = drawn[1],
           case .failure = drawn[2] else { return XCTFail("\(drawn)") }
     XCTAssertEqual(message.text, "끝났어요")
     XCTAssertEqual(journal.pendingAsks.map(\.id), ["p1"])
+
+    // A member speaks here only when the person spoke to it; what it tells the commander is mail.
+    let asked = try self.journal(member, [
+      #"{"kind":"dispatch","text":"[message]","by":{"kind":"objectiveRecord","objectiveId":"\#(commander)","title":"c","roster":true}}"#,
+      #"{"kind":"text","text":"지휘관에게 하는 말"}"#, #"{"kind":"turn-end","ok":true}"#,
+      #"{"kind":"dispatch","text":"언제 돼요?","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h1","targetObjectiveId":"\#(member)"}}}"#,
+      #"{"kind":"text","text":"곧 돼요"}"#, #"{"kind":"turn-end","ok":true}"#,
+      #"{"kind":"dispatch","text":"다시","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h2","author":"commodore"}}}"#,
+      #"{"kind":"text","text":"사령관에게 하는 말"}"#, #"{"kind":"turn-end","ok":false}"#,
+    ])
+    let said = asked.lines.filter { $0.isConversation(commanderId: commander) }.map(\.body)
+    guard said.count == 3, case .message(let words) = said[0], case .message(let answer) = said[1],
+          case .failure = said[2] else { return XCTFail("\(said)") }
+    XCTAssertEqual([words.text, answer.text], ["언제 돼요?", "곧 돼요"])
   }
 
   func testAMessageGoesToTheOneRecipientChosenLast() {

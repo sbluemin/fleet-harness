@@ -81,7 +81,7 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
       let size = card.sizeThatFits(in: CGSize(width: width, height: safe.height))
       // Keep the floating controls intact. Home moves the console pill into its own
       // 44-point row with a 6-point gap at accessibility text sizes.
-      let bar = MobileHomeConversationShellView<EmptyView, EmptyView>.listBarDepth
+      let bar = FleetSpace.barDepth
       let extraRow: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 44 + 6 : 0
       let top = safe.minY + bar + extraRow + 4
       let y = top + size.height <= safe.maxY ? top : safe.minY

@@ -804,6 +804,12 @@ enum ConversationProjector {
         let reason = strings.failureSummary(code: entry.code, detail: entry.detail)
         items.append(.note(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, text: strings.skippedNote(reason: reason), isWarning: true))
 
+      case "sent":
+        // The exchange itself is read in the mail sheet. A message that never arrived is the person's business.
+        if entry.error != nil, let peer = entry.to {
+          items.append(.note(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, text: strings.mailFailed(name: peer.alias), isWarning: true))
+        }
+
       case "ask":
         let reply = entry.askId.flatMap { answered[$0] }
         items.append(.question(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, record: ConversationQuestionRecord(

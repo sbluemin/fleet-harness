@@ -291,6 +291,7 @@ private struct ConversationBody: View {
   @Environment(\.commodoreDetailAvatarBook) private var loadedAvatarBook
   @Environment(\.locale) private var locale
   @State private var chatFile: ChatFileSelection?
+  @State private var showsMail = false
   @Environment(\.chatFiles) private var chatFiles
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.commodoreAttentionProjection) private var attentionProjection
@@ -637,7 +638,7 @@ private struct ConversationBody: View {
                     if let id = followUp.rowId { viewModel.reveal(rowId: id) }
                   }
                 }
-                ConversationWorkingLine(text: viewModel.strings.workingLabel(name: viewModel.commodoreName))
+                FleetWorkingLine(text: viewModel.strings.workingLabel(name: viewModel.commodoreName))
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
               .frame(maxWidth: columnMaxWidth)
@@ -711,6 +712,10 @@ private struct ConversationBody: View {
       }
     }
     .modifier(ChatFilePresentation(selection: $chatFile, members: [viewModel.scopeKey.commodoreId]))
+    .sheet(isPresented: $showsMail) {
+      ConversationMailSheet(viewModel: viewModel, avatarBook: avatarBook, transport: session, attachmentStrings: attachmentStrings,
+                            onOpenCommodore: openCommodoreAction)
+    }
     .onChange(of: host.timeline, initial: true) { _, context in viewModel.applyTimelineContext(context) }
     .onChange(of: host.view?.run) { _, run in
       if let run { viewModel.seedRunStatus(phase: run.phase, step: run.step) }
@@ -732,6 +737,7 @@ private struct ConversationBody: View {
          !incoming.isEmpty, viewModel.canSend {
         viewModel.fillDraft(incoming, preservingExisting: true)
       }
+      if request.showsMail, canSend { showsMail = true }
       if let objectiveId = request.objectiveId,
          ConversationProjector.isValidObjectiveId(objectiveId),
          session.isValid, session.accessGrade == .full,
@@ -1324,21 +1330,6 @@ private struct ConversationRetryBandView: View {
         .strokeBorder((phase == "error" ? FleetPalette.coral : FleetPalette.warn).opacity(0.35), lineWidth: 1)
     )
     .accessibilityIdentifier("conversationRetryBand")
-  }
-}
-
-/// One quiet line while a turn runs. It never says which tool or step; stopping is the composer's button.
-struct ConversationWorkingLine: View {
-  let text: String
-
-  var body: some View {
-    Text(verbatim: text)
-      .fleetFont(.subheadline)
-      .foregroundStyle(FleetPalette.secondary)
-      .lineLimit(1)
-      .padding(.horizontal, 4)
-      .padding(.vertical, 5)
-      .accessibilityIdentifier("conversationWorkingLine")
   }
 }
 

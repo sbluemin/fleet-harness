@@ -294,7 +294,7 @@ struct CommanderConversationView: View {
       if let notice = store.notice { noticeLine(notice) }
       if !store.working.isEmpty, openAsk == nil {
         DeckHidden(editor: editor) {
-          ConversationWorkingLine(text: strings.working(store.working.map(\.name)))
+          FleetWorkingLine(text: strings.working(store.working.map(\.name)))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
         }
