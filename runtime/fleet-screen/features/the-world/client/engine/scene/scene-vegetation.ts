@@ -57,6 +57,7 @@ import {
   resetFoliage,
   sealFoliage,
 } from "./scene-foliage-tiles.js";
+import { addFarTree, type FarTree } from "./scene-instance-range.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import {
   addCameraOccluder,
@@ -673,6 +674,18 @@ export function plantHorizonForest(ctx: SceneContext): void {
   root.add(horizonTrunkInst, horizonCanopyInst);
 }
 
+/** 단순 모델로 바뀔 때 윤곽과 색이 튀지 않도록 `addTree`가 만드는 수관의 높이와 가운데 색에 맞춘다. */
+const FAR_TREE_LOOKS = {
+  oak: { shape: "round", height: 3.05, color: 0x559e58 },
+  blossom: { shape: "round", height: 2.95, color: 0xebb0c5 },
+  autumn: { shape: "round", height: 3.1, color: 0xd97a32 },
+  birch: { shape: "round", height: 3.45, color: 0x72ad6e },
+  willow: { shape: "round", height: 2.85, color: 0x73ab6e },
+  pine: { shape: "pointed", height: 3.95, color: 0x3e7e53 },
+  "snow-pine": { shape: "pointed", height: 3.95, color: 0x528890 },
+  cypress: { shape: "pointed", height: 3.85, color: 0x4c885f },
+} as const satisfies Record<string, Pick<FarTree, "shape" | "height" | "color">>;
+
 export function addTree(
   ctx: SceneContext,
   b: InstancedBucketBuilder,
@@ -695,7 +708,7 @@ export function addTree(
   const lean = crownTiltZ * 4.5;
   const fullness = 0.91 + 0.18 * hash2(tz + 4.1, tx - 8.8);
   // 176m 확장 초원 전 수종을 하나의 은은한 동화풍 회화 질감(부드러운 다층 수관·자연 수피·야간 감광)으로 통일
-  b.withFrame(tx, gy, tz, rotY, scale, () => {
+  b.withRange("tree", () => b.withFrame(tx, gy, tz, rotY, scale, () => {
     if (kind === "pine" || kind === "snow-pine") {
       const isSnowPine = kind === "snow-pine";
       // 뿌리 플레어 + 자연 테이퍼링 수피 기둥
@@ -844,7 +857,8 @@ export function addTree(
         );
       }
     }
-  });
+  }));
+  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: gy, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
 
   addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale);
   addGrassClearZone(ctx, tx, tz, 1.22 * scale);
@@ -880,7 +894,7 @@ export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: n
   const seed = hash2(bx * 2.13, bz * 1.79);
   const rise = (seed - 0.5) * 0.16;
   // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
-  b.withFrame(bx, gy, bz, rotY, scale, () => {
+  b.withRange("detail", () => b.withFrame(bx, gy, bz, rotY, scale, () => {
     b.add("leafCrown", matBushCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
     b.add("leafCrown", matBushCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
     b.add("leafCrown", matBushCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
@@ -909,7 +923,7 @@ export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: n
     b.addDodeca(matGladeRock, [-0.60, 0.07, 0.34], [0.32, 0.18 + rise * 0.6, 0.26], [0.1, 1.4 - seed, 0.08], {
       flat: true, receiveShadow: true, color: 0xbfc9c1,
     });
-  });
+  }));
 }
 
 export function addBushAndRockCluster(ctx: SceneContext, b: InstancedBucketBuilder, bx: number, bz: number, scale = 1.0): void {

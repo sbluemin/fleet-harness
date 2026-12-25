@@ -14,6 +14,7 @@ import {
 } from "./scene-customizer-clearance.js";
 import { hideOverlappingStaticPropsForMesh } from "./scene-dynamic-layers.js";
 import { type FoliageLayer, streamFoliage } from "./scene-foliage-tiles.js";
+import { updateInstanceRanges } from "./scene-instance-range.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { INSTANCED_SLOT_TARGET_HEIGHTS } from "./scene-slot-queue.js";
 
@@ -214,6 +215,7 @@ function applyFoliageLods(ctx: SceneContext, camX: number, camZ: number, isFlyin
 export function applySceneLod(ctx: SceneContext, camX: number, camZ: number, flightAlt: number): void {
   const { flowerTiles, grassTiles } = ctx.vegetation;
   const { lodInstancedMeshes } = ctx.lod;
+  updateInstanceRanges(ctx, camX, camZ);
   const grassChanged = streamFoliage(grassTiles, camX, camZ);
   const flowersChanged = streamFoliage(flowerTiles, camX, camZ);
   ctx.lod.lodFrameTick += 1;
