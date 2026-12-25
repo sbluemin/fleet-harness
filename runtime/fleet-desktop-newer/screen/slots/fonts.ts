@@ -36,12 +36,8 @@ const MONO_NARROW = "iiiiiiiiii";
 const MONO_WIDE = "MMMMMMMMMM";
 const MONO_THRESHOLD_PX = 0.5;
 
-function probeMonospace(doc: Document | undefined, family: string): boolean {
-  if (!doc) return false;
+function probeMonospaceWithContext(ctx: CanvasRenderingContext2D, family: string): boolean {
   try {
-    const canvas = doc.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return false;
     const escaped = family.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
     ctx.font = `16px "${escaped}", sans-serif`;
     const narrow = ctx.measureText(MONO_NARROW).width;
@@ -62,10 +58,37 @@ function normalizeFamilyList(rawNames: readonly string[], doc: Document | undefi
     families.push(name);
   }
   families.sort((a, b) => a.localeCompare(b));
-  return families.map((family) => ({
-    family,
-    monospace: probeMonospace(doc, family),
-  }));
+
+  // WKWebView only resolves user-installed fonts on a connected canvas; attach one
+  // hidden 1x1 probe canvas for the duration of the scan and remove it immediately.
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  let attached = false;
+  if (doc) {
+    try {
+      canvas = doc.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      if (doc.body) {
+        canvas.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;visibility:hidden;pointer-events:none;";
+        doc.body.appendChild(canvas);
+        attached = true;
+      }
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+  }
+  try {
+    return families.map((family) => ({
+      family,
+      monospace: ctx ? probeMonospaceWithContext(ctx, family) : false,
+    }));
+  } finally {
+    if (attached && canvas) {
+      canvas.remove();
+    }
+  }
 }
 
 /**

@@ -16,11 +16,13 @@ import {
   resolveCompanionChatBridge,
 } from "./companion-chat-entry.js";
 import { installAppOriginFetch } from "./slots/app-fetch.js";
+import { installUserFonts } from "./slots/user-fonts.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
 import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
 
 function bootCompanionChat(): void {
   installAppOriginFetch();
+  installUserFonts();
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Companion chat mount root #app is missing.");
