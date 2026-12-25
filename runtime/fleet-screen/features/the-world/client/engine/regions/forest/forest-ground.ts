@@ -53,10 +53,10 @@ function linearRgb(hex: number): readonly [number, number, number] {
   };
   return [channel(16), channel(8), channel(0)];
 }
-const MOSS_SHADE = linearRgb(0x3a5a26);
-const MOSS_DEEP = linearRgb(0x3f7f35);
+const MOSS_SHADE = linearRgb(0x2c4a1c);
+const MOSS_DEEP = linearRgb(0x33682a);
 const MOSS_SUN = linearRgb(0x7fbf4e);
-const LEAF_LITTER = linearRgb(0x9c6530);
+const LEAF_LITTER = linearRgb(0x8a5222);
 
 /** 이끼 바닥색을 out에 쓰고 초원 색과 섞는 비율을 돌려준다. 가장자리는 틀이 초원과 섞는다. */
 export function forestTint(lx: number, lz: number, _y: number, out: Color): number {
@@ -66,7 +66,7 @@ export function forestTint(lx: number, lz: number, _y: number, out: Color): numb
   // 낙엽은 크기가 다른 두 얼룩이 겹치는 곳에 짙게 쌓인다.
   const drift = Math.sin(lz * 0.19 - lx * 0.11 + Math.sin(lx * 0.31)) * 0.5 + 0.5;
   const fleck = Math.sin(lx * 0.47 + Math.sin(lz * 0.39) * 1.4) * Math.cos(lz * 0.43 - lx * 0.16) * 0.5 + 0.5;
-  const litter = smoothstep(0.38, 0.9, drift * 0.62 + fleck * 0.38) * 0.78 * (1 - glade);
+  const litter = smoothstep(0.32, 0.78, drift * 0.55 + fleck * 0.45) * 0.85 * (1 - glade);
   // 거목 밑은 그늘진 이끼색으로 가라앉혀 숲 안이 초원보다 깊어 보이게 한다.
   let shade = 0;
   for (const t of GIANT_TREES) {
@@ -83,7 +83,7 @@ export function forestTint(lx: number, lz: number, _y: number, out: Color): numb
     return c + (MOSS_SHADE[i] - c) * shade;
   };
   out.setRGB(mix(0), mix(1), mix(2));
-  return 0.86;
+  return 0.94;
 }
 
 /** 초원의 풀과 들꽃은 빈터와 숲 가장자리에 남기고, 거목 그늘에서는 드물게 둔다. */

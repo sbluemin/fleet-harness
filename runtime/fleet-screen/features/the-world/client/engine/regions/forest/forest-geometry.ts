@@ -668,6 +668,44 @@ export function buildFallenGiantGrowth(ground: GroundHeight): BufferGeometry {
   });
 }
 
+/** 등불이 땅에 드리운 빛. 땅의 굴곡을 따라 깔고, 정점 색을 검정으로 떨어뜨려 가장자리를 지운다. */
+export function buildGlowPools(lamps: readonly { readonly x: number; readonly z: number }[], ground: GroundHeight): BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const SIDES = 12;
+  const RINGS = [[1.3, 0.55], [2.7, 0.2], [4.4, 0]] as const;
+  const push = (x: number, z: number, glow: number): void => {
+    positions.push(x, ground(x, z) + 0.12, z);
+    colors.push(glow, glow * 0.66, glow * 0.24);
+  };
+  for (const lamp of lamps) {
+    const base = positions.length / 3;
+    push(lamp.x, lamp.z, 1);
+    for (const [radius, glow] of RINGS) {
+      for (let i = 0; i < SIDES; i += 1) {
+        const a = (i / SIDES) * Math.PI * 2;
+        push(lamp.x + Math.cos(a) * radius, lamp.z + Math.sin(a) * radius, glow);
+      }
+    }
+    for (let i = 0; i < SIDES; i += 1) {
+      const j = (i + 1) % SIDES;
+      indices.push(base, base + 1 + j, base + 1 + i);
+      for (let ring = 0; ring < RINGS.length - 1; ring += 1) {
+        const inner = base + 1 + ring * SIDES;
+        const outer = inner + SIDES;
+        indices.push(inner + i, inner + j, outer + i, inner + j, outer + j, outer + i);
+      }
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /** 빈터의 빛줄기. 가산 합성이므로 정점 색을 검정으로 떨어뜨리면 가장자리가 사라진다. */
 export function buildLightShafts(shafts: readonly { readonly x: number; readonly y: number; readonly z: number; readonly width: number }[]): BufferGeometry {
   const positions: number[] = [];

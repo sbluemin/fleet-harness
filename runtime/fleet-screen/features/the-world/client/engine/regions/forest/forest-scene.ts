@@ -22,12 +22,14 @@ import {
   buildForestTree,
   buildGlowGeometry,
   buildGlowMushroom,
+  buildGlowPools,
   buildLightShafts,
   buildRuinsGeometry,
   buildTowerGeometry,
   buildTowerTreeCrown,
   buildTowerTreeTrunk,
 } from "./forest-geometry.js";
+import { FOREST_LAMPS } from "./forest-ground.js";
 import {
   BOULDERS,
   BUSHES,
@@ -222,6 +224,9 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     return { x, y: ground(x, z), z, width: 2.4 + (i % 2) * 1.3 };
   })), shaftMaterial);
   root.add(shafts);
+  const poolMaterial = shaftMaterial.clone();
+  const pools = new Mesh(buildGlowPools(FOREST_LAMPS, ground), poolMaterial);
+  root.add(pools);
 
   return {
     root,
@@ -231,6 +236,8 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
       const breath = ctx.isReducedMotion() ? 1 : 0.88 + 0.12 * Math.sin(frame.elapsed * 0.5);
       const strength = (1 - frame.night * 0.72) * (1 - frame.rain * 0.8) * (1 - frame.snow * 0.45) * breath;
       shaftMaterial.color.setRGB(1 - frame.night * 0.5, 1 - frame.night * 0.2, 1 + frame.night * 0.6).multiplyScalar(0.05 * strength);
+      poolMaterial.color.setScalar(0.3 * frame.night);
+      pools.visible = frame.night > 0.02;
       shafts.visible = detail.visible && strength > 0.02;
     },
   };
