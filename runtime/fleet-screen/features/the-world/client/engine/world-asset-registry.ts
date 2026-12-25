@@ -131,6 +131,8 @@ export interface InstancedSlotTransform {
   readonly scaleZ?: number | undefined;
   /** `RoofTint` 서브메시에 per-instance `setColorAt` 틴팅을 적용할 색상(선택). */
   readonly roofTintHex?: number | undefined;
+  /** 건물 재질의 회벽·석재(목재 정문은 지붕)에 곱할 per-instance 색상(선택). */
+  readonly wallTintHex?: number | undefined;
   /** 레이캐스트 식별용 인스턴스 메타데이터(`districtId`/`theaterId` 등, 선택). */
   readonly userData?: Record<string, unknown> | undefined;
 }
@@ -697,20 +699,150 @@ function applyAquaticFloraShader(
   mat.needsUpdate = true;
 }
 
+/** 건물 표면 종류. 병합할 때 `aSurface.x`에 적어 한 재질이 벽·석재·목재를 구분해 칠한다. */
+const SURFACE_PLAIN = 0;
+const SURFACE_PLASTER = 1;
+const SURFACE_STONE = 2;
+const SURFACE_WOOD = 3;
+const SURFACE_TINTED_ROOF = 4;
+/** 위를 덮는 처마가 없는 표면의 처마 거리. */
+const NO_EAVE = 99;
+
+function isBuildingSlot(slot: WorldModelSlot): boolean {
+  return (
+    isCitadelDistrictSlot(slot)
+    || slot.startsWith("district-tier2") || slot.startsWith("district-tier3")
+    || slot === "village-gate-stone" || slot === "village-gate-wood" || slot === "guild-hall"
+  );
+}
+
+function resolveBuildingSurface(mat: Material, slot: WorldModelSlot): number {
+  const lower = mat.name.toLowerCase();
+  if (slot === "village-gate-wood") {
+    // 목재 정문은 지붕 널이 틴트를 받아 사령관 색을 드러내고, 나머지는 원래 색을 지킨다.
+    return lower.includes("woodwarm") ? SURFACE_TINTED_ROOF : /wood|timber|bark/u.test(lower) ? SURFACE_WOOD : SURFACE_PLAIN;
+  }
+  if (lower.includes("plaster")) return isCitadelDistrictSlot(slot) ? SURFACE_STONE : SURFACE_PLASTER;
+  if (lower.includes("stone")) return SURFACE_STONE;
+  if (/wood|timber|bark/u.test(lower)) return SURFACE_WOOD;
+  return SURFACE_PLAIN;
+}
+
+interface SurfaceIsland {
+  readonly entry: number;
+  readonly vertices: number[];
+  readonly box: Box3;
+}
+
+/** 서로 이어진 면끼리 묶는다. 같은 자리에 겹친 정점은 하나로 본다. */
+function splitSurfaceIslands(sub: TemplateSubMesh, entry: number): SurfaceIsland[] {
+  const pos = sub.geometry.getAttribute("position");
+  if (!pos) return [];
+  const index = sub.geometry.getIndex();
+  const parent = Array.from({ length: pos.count }, (_, i) => i);
+  const find = (i: number): number => {
+    let cur = i;
+    while (parent[cur] !== cur) cur = parent[cur] = parent[parent[cur]!]!;
+    return cur;
+  };
+  const points: Vector3[] = [];
+  const welded = new Map<string, number>();
+  for (let i = 0; i < pos.count; i += 1) {
+    const point = new Vector3().fromBufferAttribute(pos, i).applyMatrix4(sub.localMatrix);
+    points.push(point);
+    const key = `${Math.round(point.x * 500)},${Math.round(point.y * 500)},${Math.round(point.z * 500)}`;
+    const seen = welded.get(key);
+    if (seen === undefined) welded.set(key, i);
+    else parent[find(i)] = find(seen);
+  }
+  const count = index ? index.count : pos.count;
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = find(index ? index.getX(i) : i);
+    parent[find(index ? index.getX(i + 1) : i + 1)] = a;
+    parent[find(index ? index.getX(i + 2) : i + 2)] = a;
+  }
+  const islands = new Map<number, SurfaceIsland>();
+  for (let i = 0; i < pos.count; i += 1) {
+    const root = find(i);
+    let island = islands.get(root);
+    if (!island) islands.set(root, (island = { entry, vertices: [], box: new Box3() }));
+    island.vertices.push(i);
+    island.box.expandByPoint(points[i]!);
+  }
+  return [...islands.values()];
+}
+
 /**
- * Tier 4~5 성채·상위 구역 벽체 전용 월드 좌표 석조 아슐라(ashlar) 텍스처 셰이더.
- * 원통형 첨탑에서도 이음새 없이 수평 석조 단·엇갈린 줄눈·은은한 석회암 색조 편차를 부여한다(드로우콜 0 증가).
+ * 건물 병합용 표면 속성(종류, 처마까지 남은 높이)을 굽는다.
+ * 처마 거리는 높이에 선형이라 정점이 적은 큰 벽면에서도 그늘이 정확한 자리에 떨어진다.
  */
-function applyCitadelStoneShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
-  mat.customProgramCacheKey = () => "the-world-glb-citadel-stone-v2";
+function bakeBuildingSurface(all: readonly TemplateSubMesh[], slot: WorldModelSlot): Map<TemplateSubMesh, Float32Array> {
+  const islands = all.flatMap((sub, i) => splitSurfaceIslands(sub, i));
+  const baked = new Map<TemplateSubMesh, Float32Array>();
+  const point = new Vector3();
+  for (const island of islands) {
+    const sub = all[island.entry]!;
+    let out = baked.get(sub);
+    if (!out) baked.set(sub, (out = new Float32Array(sub.geometry.getAttribute("position")!.count * 2)));
+    const { min, max } = island.box;
+    let eaveY = Number.POSITIVE_INFINITY;
+    for (const cover of islands) {
+      if (cover === island) continue;
+      const c = cover.box;
+      if (c.min.y < max.y - (max.y - min.y) * 0.35 || c.min.y >= eaveY) continue;
+      if (c.min.x > min.x + 0.02 || c.max.x < max.x - 0.02 || c.min.z > min.z + 0.02 || c.max.z < max.z - 0.02) continue;
+      eaveY = c.min.y;
+    }
+    const surface = resolveBuildingSurface(sub.material, slot);
+    const pos = sub.geometry.getAttribute("position")!;
+    for (const vi of island.vertices) {
+      point.fromBufferAttribute(pos, vi).applyMatrix4(sub.localMatrix);
+      out[vi * 2] = surface;
+      out[vi * 2 + 1] = Number.isFinite(eaveY) ? eaveY - point.y : NO_EAVE;
+    }
+  }
+  return baked;
+}
+
+/**
+ * 마을 건물(Tier 2~5)·정문·길드홀이 함께 쓰는 벽체 셰이더.
+ * `aSurface`로 회벽·석재·목재를 나눠 줄눈·결·처마 그늘을 월드 좌표로 그리고, 회벽·석재만 인스턴스 색을 받는다(드로우콜 0 증가).
+ */
+function applyBuildingShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
+  mat.customProgramCacheKey = () => "the-world-glb-building-v1";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", GLB_WORLD_VERTEX_COMMON)
-      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+      .replace(
+        "#include <common>",
+        `${GLB_WORLD_VERTEX_COMMON}\nattribute vec2 aSurface;\nvarying vec2 vSurface;\nvarying float vBuildingBaseY;`,
+      )
+      .replace(
+        "#include <color_vertex>",
+        /* glsl */ `
+        #include <color_vertex>
+        #ifdef USE_INSTANCING_COLOR
+          if (aSurface.x < 0.5 || (aSurface.x > 2.5 && aSurface.x < 3.5)) vColor.rgb = color.rgb;
+          else if (aSurface.x > 3.5) vColor.rgb = instanceColor.rgb;
+        #endif
+        `,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `${GLB_WORLD_VERTEX_INJECT}
+        vSurface = aSurface;
+        #ifdef USE_INSTANCING
+          vBuildingBaseY = vWorldPosDetail.y - (modelMatrix * instanceMatrix[3]).y;
+        #else
+          vBuildingBaseY = vWorldPosDetail.y - modelMatrix[3].y;
+        #endif`,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uNight;\nuniform float uSnow;\nvarying vec2 vSurface;\nvarying float vBuildingBaseY;\n${GLB_WORLD_NOISE_GLSL}`,
+      )
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -718,39 +850,60 @@ function applyCitadelStoneShader(mat: MeshStandardMaterial, weather: GlbWeatherU
         {
           vec3 wn = normalize(vWorldNormDetail);
           float wallMask = smoothstep(0.18, 0.65, 1.0 - abs(wn.y));
-          // 수평 벽면·원기둥 외벽 접선 방향 좌표로 석재 블록 배열 계산
+          float isPlaster = step(0.5, vSurface.x) * step(vSurface.x, 1.5);
+          float isStone = step(1.5, vSurface.x) * step(vSurface.x, 2.5);
+          float isWood = step(2.5, vSurface.x) * step(vSurface.x, 3.5);
+          float isRoof = step(3.5, vSurface.x);
           vec2 hDir = wn.xz;
           float hLen = length(hDir);
           vec2 tangent = hLen > 0.001 ? vec2(-hDir.y, hDir.x) / hLen : vec2(1.0, 0.0);
-          float rowCoord = vWorldPosDetail.y * 3.45;
+          float along = dot(vWorldPosDetail.xz, tangent);
+          float nCoarse = twValueNoise3D(vWorldPosDetail * 2.1);
+          float nFine = twValueNoise3D(vWorldPosDetail * 8.5);
+          vec3 paint = vec3(1.0 + (nCoarse * 0.6 + nFine * 0.4 - 0.5) * 0.09);
+
+          // 석재: 엇갈린 다듬돌, 얇은 그늘 줄눈과 돌마다 다른 온기. 멀어지면 줄눈을 평균색으로 거둔다.
+          float rowCoord = vBuildingBaseY * 3.1;
           float rowIdx = floor(rowCoord);
-          float rowFrac = fract(rowCoord);
-          float colCoord = dot(vWorldPosDetail.xz, tangent) * 1.95 + mod(rowIdx, 2.0) * 0.5;
-          float colIdx = floor(colCoord);
-          float colFrac = fract(colCoord);
+          vec2 walk = fwidth(vWorldPosDetail.xz);
+          // 둥근 탑은 접선 좌표가 어긋나므로 둘레를 열 칸으로 나눈 각도 좌표를 쓴다.
+          float curved = step(0.05, length(fwidth(wn)) / max(length(walk), 1e-5));
+          float ring = hLen > 0.001 ? atan(hDir.y, hDir.x) * 1.5915494 : 0.0;
+          float colCoord = mix(along * 1.85, ring, curved) + mod(rowIdx, 2.0) * 0.5;
+          float detail = 1.0 - smoothstep(0.12, 0.50, max(fwidth(rowCoord), dot(walk, abs(tangent)) * 1.85));
+          vec2 cell = vec2(fract(colCoord), fract(rowCoord));
+          vec2 edge = min(cell, 1.0 - cell) / vec2(1.85, 3.1);
+          float joint = 1.0 - smoothstep(0.010, 0.034, min(edge.x, edge.y));
+          float lit = smoothstep(0.75, 0.97, cell.y) * (1.0 - joint);
+          float seed = twHash31(vec3(floor(colCoord), rowIdx, floor(dot(hDir, vec2(3.0, 7.0)) * (1.0 - curved) + 0.5)));
+          vec3 stone = mix(vec3(1.00, 1.01, 1.04), vec3(1.15, 1.09, 0.99), seed) * (0.98 + 0.13 * fract(seed * 7.3));
+          stone *= 1.0 + 0.10 * lit;
+          stone *= mix(vec3(1.0), vec3(0.70, 0.68, 0.72), joint);
+          paint *= mix(vec3(1.0), stone, isStone * wallMask * detail);
 
-          // 은은한 석조 줄눈(모르타르)과 블록별 미세 명도·온도 차이
-          float hMortar = smoothstep(0.0, 0.085, rowFrac) * smoothstep(0.0, 0.065, 1.0 - rowFrac);
-          float vMortar = smoothstep(0.0, 0.065, colFrac) * smoothstep(0.0, 0.065, 1.0 - colFrac);
-          float mortar = mix(0.84, 1.0, min(hMortar, vMortar));
-          float blockSeed = twHash31(vec3(colIdx, rowIdx, floor((vWorldPosDetail.x - vWorldPosDetail.z) * 0.35)));
-          float blockShade = 1.0 + (blockSeed - 0.5) * 0.11;
-          float fineGrain = (twValueNoise3D(vWorldPosDetail * 8.5) - 0.5) * 0.065;
-          float plinthAo = mix(0.89, 1.0, smoothstep(0.0, 0.75, vWorldPosDetail.y));
+          // 목재: 결이 부재의 긴 쪽을 따르도록 세로·가로 무늬를 겹친다.
+          float grain = twValueNoise3D(vec3(along * 17.0, vWorldPosDetail.y * 1.7, 3.0)) + twValueNoise3D(vec3(along * 1.7, vWorldPosDetail.y * 17.0, 9.0));
+          paint *= mix(1.0, 0.86 + 0.26 * grain * 0.5 + 0.03, isWood);
 
-          // 밝은 흰 벽체일수록 석조 결을 더 또렷하되 은은하게 드러내고, 어두운 창틀·목재는 과도한 줄눈을 억제
-          float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          float stoneAffinity = smoothstep(0.32, 0.68, luma) * wallMask;
-          float masonryFactor = mix(1.0 + fineGrain * 0.7, mortar * blockShade * plinthAo + fineGrain, stoneAffinity);
-          vec3 warmTint = mix(vec3(0.985, 0.975, 0.955), vec3(1.015, 1.005, 0.985), blockSeed);
-          float hemi = mix(0.92, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
-          diffuseColor.rgb *= mix(vec3(1.0), warmTint, stoneAffinity * 0.65) * masonryFactor * hemi;
-          // 눈 날씨 T4~T5 성채 난간·처마 턱·계단 상향 면 파우더 적설 (수직 석벽 불변)
+          // 회벽: 붓자국 얼룩을 밝은 쪽으로 넣어 원래 색을 지킨다.
+          paint *= mix(vec3(1.0), mix(vec3(1.03, 1.02, 1.01), vec3(1.14, 1.13, 1.12), smoothstep(0.30, 0.70, nCoarse)), isPlaster);
+
+          // 목재 정문의 널지붕 단
+          float plank = fract(vWorldPosDetail.y * 5.2 + abs(wn.y) * 0.4);
+          paint *= mix(1.0, mix(0.76, 1.06, smoothstep(0.0, 0.34, plank)), isRoof * smoothstep(0.05, 0.2, wn.y));
+
+          // 처마 그늘과 옅은 발밑 때. 창·꽃처럼 칠하지 않는 표면도 처마 그늘은 함께 받는다.
+          float eave = (1.0 - smoothstep(0.02, 0.52, vSurface.y)) * mix(0.35, 1.0, wallMask) * (1.0 - isRoof);
+          paint *= mix(vec3(1.0), vec3(0.60, 0.62, 0.76), eave * 0.72);
+          float ground = (1.0 - smoothstep(0.0, 0.46 + 0.20 * nCoarse, vBuildingBaseY)) * wallMask * (1.0 - isRoof);
+          paint *= mix(vec3(1.0), vec3(0.88, 0.90, 0.82), ground * 0.8);
+          paint *= mix(0.93, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= paint;
+          // 눈 날씨 난간·처마 턱·계단 상향 면 파우더 적설 (수직 벽 불변)
           if (uSnow > 0.005) {
-            float topMask = smoothstep(0.48, 0.82, wn.y);
-            float drift = 0.78 + 0.22 * twValueNoise3D(vWorldPosDetail * 1.9);
+            float topMask = smoothstep(0.42, 0.80, wn.y);
             vec3 snowCol = mix(vec3(0.90, 0.94, 0.98), vec3(0.74, 0.83, 0.94), uNight);
-            diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, topMask * drift * uSnow * 0.72);
+            diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, topMask * (0.78 + 0.22 * nCoarse) * uSnow * 0.76);
           }
         }
         `,
@@ -764,7 +917,7 @@ function applyCitadelStoneShader(mat: MeshStandardMaterial, weather: GlbWeatherU
  * 가파른 원뿔 첨탑에서도 기와 단과 능선 입체감이 살아나도록 경사 마스크와 겹침 음영을 강화한다(드로우콜 0 증가).
  */
 function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
-  mat.customProgramCacheKey = () => "the-world-glb-roof-tile-v4";
+  mat.customProgramCacheKey = () => "the-world-glb-roof-tile-v5";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
@@ -802,6 +955,12 @@ function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
           float tileFactor = mix(1.0, (shade + 0.28 * bevel) * joint + tileVar, slopeMask * detail);
           float roofHemi = mix(0.90, 1.07, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= tileFactor * roofHemi;
+          // 볕에 바랜 기와와 그늘에 앉은 옅은 이끼. 지붕 색을 읽는 데 지장 없는 폭만 흔든다.
+          float roofAge = twValueNoise3D(vWorldPosDetail * 0.95);
+          float roofSpeck = twHash31(vec3(floor(colCoord), rowIdx, 5.0));
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 1.09, 1.02), smoothstep(0.50, 0.78, roofAge) * slopeMask);
+          float moss = (1.0 - smoothstep(0.24, 0.42, roofAge)) * step(0.45, roofSpeck) * slopeMask * detail;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.10, 0.19, 0.05), moss * 0.42);
           // 눈 날씨 마을 지붕·첨탑 상향 면 파우더 적설 + 야간 달빛 설경 알베도 유지 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
             float roofUp = smoothstep(0.18, 0.62, wn.y);
@@ -1053,15 +1212,15 @@ export function createWorldAssetRegistry(
   });
   applyAquaticFloraShader(mergedPergolaFoliageMaterial, glbWeatherUniforms, { canopySnow: true });
   markSharedMaterial(mergedPergolaFoliageMaterial);
-  const mergedCitadelStoneMaterial = new MeshStandardMaterial({
+  const mergedBuildingMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.84,
     metalness: 0.03,
     envMapIntensity: 0.76,
   });
-  applyCitadelStoneShader(mergedCitadelStoneMaterial, glbWeatherUniforms);
-  markSharedMaterial(mergedCitadelStoneMaterial);
+  applyBuildingShader(mergedBuildingMaterial, glbWeatherUniforms);
+  markSharedMaterial(mergedBuildingMaterial);
   const mergedTrophyStatueMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1273,6 +1432,7 @@ export function createWorldAssetRegistry(
   function mergeVertexColorBucket(
     entries: readonly TemplateSubMesh[],
     targetMaterial: MeshStandardMaterial,
+    surfaces?: ReadonlyMap<TemplateSubMesh, Float32Array>,
   ): TemplateSubMesh {
     let totalVerts = 0;
     let totalIndices = 0;
@@ -1287,6 +1447,7 @@ export function createWorldAssetRegistry(
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
     const colors = new Float32Array(totalVerts * 3);
+    const surface = surfaces ? new Float32Array(totalVerts * 2) : null;
     const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
 
     const vPos = new Vector3();
@@ -1313,6 +1474,8 @@ export function createWorldAssetRegistry(
       const lm = entry.localMatrix;
       normMat.getNormalMatrix(lm);
       const flipWinding = lm.determinant() < 0;
+      const baked = surfaces?.get(entry);
+      if (surface && baked) surface.set(baked, vOffset * 2);
 
       for (let vi = 0; vi < posAttr.count; vi += 1) {
         vPos.fromBufferAttribute(posAttr, vi).applyMatrix4(lm);
@@ -1370,6 +1533,7 @@ export function createWorldAssetRegistry(
     merged.setAttribute("position", new BufferAttribute(positions, 3));
     merged.setAttribute("normal", new BufferAttribute(normals, 3));
     merged.setAttribute("color", new BufferAttribute(colors, 3));
+    if (surface) merged.setAttribute("aSurface", new BufferAttribute(surface, 2));
     merged.setIndex(new BufferAttribute(indices, 1));
     merged.computeBoundingBox();
     merged.computeBoundingSphere();
@@ -1402,7 +1566,8 @@ export function createWorldAssetRegistry(
       else passthrough.push(item);
     }
     const result: TemplateSubMesh[] = [];
-    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, matteMaterial));
+    const surfaces = matteMaterial === mergedBuildingMaterial && slot ? bakeBuildingSurface(raw, slot) : undefined;
+    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, matteMaterial, surfaces));
     else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
@@ -1473,6 +1638,16 @@ export function createWorldAssetRegistry(
       const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
+      return;
+    }
+
+    if (slot === "village-gate-stone") {
+      // 원본 회색 석재를 밝은 석회암으로 올려, 테마 석재색(wallTintHex)이 곱해져도 어두워지지 않게 한다.
+      root.traverse((child) => {
+        if (child instanceof Mesh && child.material instanceof MeshStandardMaterial && child.material.name.startsWith("Stone")) {
+          child.material.color.multiplyScalar(1.42);
+        }
+      });
       return;
     }
 
@@ -1822,9 +1997,9 @@ export function createWorldAssetRegistry(
         }
       } else {
         // 정적 GLB는 버텍스 컬러 버킷 병합으로 드로우콜을 ~75% 절감한다.
-        // Tier 4~5 성채는 전용 석조 아슐라, 수변 식생은 겨울·야간 습지, 보행 목재 데크는 경량 서리 버킷을 적용한다.
-        const targetMatteMaterial = isCitadelDistrictSlot(slot)
-          ? mergedCitadelStoneMaterial
+        // 마을 건물과 정문은 공용 건물 재질, 수변 식생은 겨울·야간 습지, 보행 목재 데크는 경량 서리 버킷을 적용한다.
+        const targetMatteMaterial = isBuildingSlot(slot)
+          ? mergedBuildingMaterial
           : slot === "trophy-statue"
             ? mergedTrophyStatueMaterial
             : slot === "lilypad"
@@ -1976,6 +2151,23 @@ export function createWorldAssetRegistry(
     const anchors: Record<string, Vector3> = {};
     let bladePivot: Object3D | null = null;
     const roofStyle = resolveRoofShaderStyle(opts.slot);
+
+    // 한 채뿐인 건물(길드홀)도 1개짜리 인스턴스로 그려 마을 건물과 같은 프로그램을 쓴다.
+    const buildingShells: Mesh[] = [];
+    cloned.traverse((child) => {
+      if (child instanceof Mesh && child.material === mergedBuildingMaterial) buildingShells.push(child);
+    });
+    for (const shell of buildingShells) {
+      const inst = new InstancedMesh(shell.geometry, mergedBuildingMaterial, 1);
+      inst.name = shell.name;
+      inst.setMatrixAt(0, IDENTITY_MAT4);
+      inst.setColorAt(0, WHITE_COLOR);
+      inst.position.copy(shell.position);
+      inst.quaternion.copy(shell.quaternion);
+      inst.scale.copy(shell.scale);
+      shell.parent?.add(inst);
+      shell.removeFromParent();
+    }
 
     cloned.traverse((child) => {
       if (child instanceof Mesh) {
@@ -2130,6 +2322,8 @@ export function createWorldAssetRegistry(
             mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, roofStyle);
           }
         }
+        // 건물 재질은 항상 인스턴스 색을 써서 프로그램 하나만 만든다.
+        const useWallTint = mat === mergedBuildingMaterial;
 
         const inst = new InstancedMesh(sub.geometry, mat, gCount);
         const effCastShadow = castShadow && !(mat instanceof MeshStandardMaterial && mat.transparent);
@@ -2165,6 +2359,8 @@ export function createWorldAssetRegistry(
             } else {
               inst.setColorAt(i, WHITE_COLOR);
             }
+          } else if (useWallTint) {
+            inst.setColorAt(i, tf.wallTintHex === undefined ? WHITE_COLOR : TMP_COLOR.setHex(tf.wallTintHex));
           }
         }
 
@@ -2475,7 +2671,7 @@ export function createWorldAssetRegistry(
       mergedDeckMatteMaterial.dispose();
       mergedAquaticFloraMaterial.dispose();
       mergedPergolaFoliageMaterial.dispose();
-      mergedCitadelStoneMaterial.dispose();
+      mergedBuildingMaterial.dispose();
       mergedTrophyStatueMaterial.dispose();
       mergedMetallicMaterial.dispose();
       for (const geo of ownedExtractedGeos) {
