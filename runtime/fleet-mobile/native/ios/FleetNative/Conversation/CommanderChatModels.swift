@@ -271,7 +271,8 @@ struct CommanderJournal: Equatable, Sendable {
       if origin?.kind == "objectiveRecord", origin?.roster == true, origin?.objectiveId != owner { break }
       let speaker: CommanderSpeaker = human?.author == "commodore" ? .commodore
         : origin?.kind == "objectiveRecord" ? .named(origin?.title ?? "") : .human
-      if speaker == .human { turnIsForPerson = true }
+      // The commander's copy of words sent to a member was not said to this participant.
+      if speaker == .human, human?.copy != true { turnIsForPerson = true }
       let split = ConversationQuoteCodec.split(human?.act == nil ? raw : Self.unquoted(raw))
       append(CommanderEntry(
         id: human.map { "human:\($0.id)" } ?? id, at: at, owner: owner, speaker: speaker,
