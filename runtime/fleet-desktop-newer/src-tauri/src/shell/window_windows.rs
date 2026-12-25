@@ -676,6 +676,24 @@ pub fn set_fullscreen_state(fullscreen: bool) {
     refresh_caption_overlay();
 }
 
+/// Re-subclasses newly created child HWNDs (such as the Entry/Farewell WebView2 veil) so the top
+/// resize border and caption buttons remain hit-testable, and keeps the caption overlay on top.
+pub fn resubclass_children_and_refresh() {
+    let hwnds = {
+        let guard = overlay_lock().lock();
+        guard
+            .as_ref()
+            .filter(|s| s.main_hwnd != 0 && s.overlay_hwnd != 0)
+            .map(|s| (s.main_hwnd as Hwnd, s.overlay_hwnd as Hwnd))
+    };
+    if let Some((main, overlay)) = hwnds {
+        unsafe {
+            subclass_webview_children(main, overlay);
+        }
+    }
+    refresh_caption_overlay();
+}
+
 /// Repositions and re-renders the transparent caption buttons at the current DPI, band, and zoom.
 pub fn refresh_caption_overlay() {
     let snapshot = {
@@ -1095,6 +1113,15 @@ unsafe extern "system" fn main_subclass_proc(
         }
         WM_SIZE | WM_DPICHANGED | WM_SHOWWINDOW | WM_SETFOCUS | WM_PARENTNOTIFY => {
             let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            if msg == WM_SIZE {
+                let mut client = WinRect::default();
+                if GetClientRect(hwnd, &mut client) != 0 {
+                    super::veil_windows::resize_if_active(
+                        client.right - client.left,
+                        client.bottom - client.top,
+                    );
+                }
+            }
             if matches!(msg, WM_PARENTNOTIFY | WM_SHOWWINDOW | WM_SETFOCUS) {
                 let ov = overlay_lock()
                     .lock()

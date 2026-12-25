@@ -51,8 +51,8 @@ pub fn register_bootstrap_sections(
         json!({
             "targets": targets,
             "states": states,
-            "canAddManaged": false,
-            "canRequestPermission": true,
+            "canAddManaged": cfg!(target_os = "windows"),
+            "canRequestPermission": cfg!(target_os = "macos"),
             "canCaptureWindow": true,
         })
     });
