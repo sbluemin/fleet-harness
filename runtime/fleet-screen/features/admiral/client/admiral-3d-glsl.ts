@@ -11,7 +11,6 @@ import {
   createAdmiralWorkPose,
   resolveAdmiralWorkKind,
   sampleAdmiralWorkPose,
-  type AdmiralWorkLevel,
 } from "../../the-world/shared/admiral-work-motion.js";
 
 /**
@@ -77,8 +76,6 @@ export const ADMIRAL_CAPE_CODE: Readonly<Record<AdmiralAvatarCape, number>> = {
 export const ADMIRAL_YAW = -0.18;
 export const ADMIRAL_PITCH = 0.08;
 export const ADMIRAL_POSE_TRANSITION_MS = 360;
-/** 콘솔 아바타에는 움직임 메뉴가 없어 컴패니언의 기본값과 같은 세기로 일한다. */
-export const ADMIRAL_AVATAR_WORK_LEVEL: AdmiralWorkLevel = "calm";
 
 /**
  * 제독의 색을 정하는 톤 곡선. 컴패니언도 이 곡선으로 그린다.
@@ -278,7 +275,7 @@ function computeBaseStateRig(
   }
 
   if (state === "working") {
-    sampleAdmiralWorkPose(workPose, resolveAdmiralWorkKind(activity), workTime, ADMIRAL_AVATAR_WORK_LEVEL);
+    sampleAdmiralWorkPose(workPose, resolveAdmiralWorkKind(activity), workTime);
     Object.assign(out, workPose);
     return;
   }

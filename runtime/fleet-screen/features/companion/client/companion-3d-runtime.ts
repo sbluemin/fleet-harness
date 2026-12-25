@@ -491,7 +491,7 @@ function createThreeCompanionRendererAdapter(
           viewProj,
           admiralStarState: pose.spec.admiralStarState,
           admiralTrail: pose.spec.admiralStyle.trail,
-          admiralWorkMotion: pose.workMotion,
+          admiralWorkHeld: pose.workHeld,
           lightBackground: !isDarkTheme,
           worldAnim: pose.worldAnim,
           expression: pose.expression,

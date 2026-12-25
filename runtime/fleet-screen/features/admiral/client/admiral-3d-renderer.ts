@@ -9,7 +9,6 @@ import {
 } from "@fleet-console/ui/mongle-3d-renderer";
 import { admiralWorkSlot, admiralWorkTime } from "../../the-world/shared/admiral-work-motion.js";
 import {
-  ADMIRAL_AVATAR_WORK_LEVEL,
   ADMIRAL_CAPE_CODE,
   ADMIRAL_FRAG_SRC,
   ADMIRAL_HAT_CODE,
@@ -1088,7 +1087,7 @@ function renderEntries(
       }
     }
 
-    const workSlot = spec.state === "working" ? admiralWorkSlot(workTimeSec, ADMIRAL_AVATAR_WORK_LEVEL) : null;
+    const workSlot = spec.state === "working" ? admiralWorkSlot(workTimeSec) : null;
     if (workSlot !== null && entry.workSlot !== workSlot) entry.workActivity = spec.activity;
     entry.workSlot = workSlot;
 

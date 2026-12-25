@@ -44,7 +44,6 @@ import {
   resolveAdmiralWorkKind,
   sampleAdmiralWorkPose,
   type AdmiralWorkKind,
-  type AdmiralWorkLevel,
   type AdmiralWorkPose,
 } from "../../shared/admiral-work-motion.js";
 
@@ -1982,8 +1981,8 @@ export interface MongleActorRig {
     readonly admiralTrail?: WorldAdmiralTrail | undefined;
     /** `consoleAura`일 때 밝은 바탕이면 콘솔 아바타처럼 후광을 옅게 한다. */
     readonly lightBackground?: boolean | undefined;
-    /** 제독이 서서 일할 때의 몸짓 세기. `still`이면 숨만 쉰다. 넘기지 않으면 `calm`이다. */
-    readonly admiralWorkMotion?: AdmiralWorkLevel | "still" | undefined;
+    /** 일하는 몸짓을 접고 숨만 쉰다. 사람이 제독을 끌고 있을 때 쓴다. */
+    readonly admiralWorkHeld?: boolean | undefined;
     readonly worldAnim?: WorldAnimMode | undefined;
     readonly expression?: WorldExpression | undefined;
     readonly animPhase?: number | undefined;
@@ -3220,9 +3219,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let hoverTarget = 0.0;
   const workPose = createAdmiralWorkPose();
   let workGain = 0;
+  let workGesture = 1;
   let workKind: AdmiralWorkKind | null = null;
   let workSlot: number | null = null;
-  let workLevel: AdmiralWorkLevel = "calm";
 
   return {
     group,
@@ -3432,23 +3431,23 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       }
 
       // 서서 일할 때만 몸짓을 한다. 걷거나 조작을 시작하면 곧바로 접는다.
-      const motion = isRigReducedMotion() ? "still" : opts.admiralWorkMotion ?? "calm";
+      const reduced = isRigReducedMotion();
       const workAnim = star === "working" && opts.worldAnim?.startsWith("work-") ? opts.worldAnim : null;
-      if (workAnim && motion !== "still") {
+      if (workAnim && !reduced) {
         if (workGain === 0) workSlot = null;
-        workLevel = motion;
+        workGesture = clampNum(workGesture + (opts.admiralWorkHeld ? -poseDt / 0.12 : poseDt / 0.36), 0, 1);
         workGain = Math.min(1, workGain + poseDt / 0.36);
-        const slot = admiralWorkSlot(admiralWorkTime(), workLevel);
+        const slot = admiralWorkSlot(admiralWorkTime());
         if (slot !== workSlot) {
           workSlot = slot;
           workKind = opts.activity === "delegate" ? "delegate"
             : workAnim === "work-run" ? null : resolveAdmiralWorkKind(workAnim);
         }
       } else {
-        workGain = motion === "still" ? 0 : Math.max(0, workGain - poseDt / 0.12);
+        workGain = reduced ? 0 : Math.max(0, workGain - poseDt / 0.12);
       }
       if (star && workGain > 0) {
-        applyAdmiralWorkPose(rigCurr, sampleAdmiralWorkPose(workPose, workKind, admiralWorkTime(), workLevel), smoothstepNum(0, 1, workGain));
+        applyAdmiralWorkPose(rigCurr, sampleAdmiralWorkPose(workPose, workKind, admiralWorkTime(), workGesture), smoothstepNum(0, 1, workGain));
       }
 
       // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)

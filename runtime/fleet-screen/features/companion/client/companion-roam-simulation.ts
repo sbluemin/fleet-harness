@@ -1054,7 +1054,7 @@ export function createCompanionRoamSimulation(
         isSelected: selected,
         isHovered: hovered,
         dragging: a.dragging,
-        workMotion: reducedMotion || a.dragging ? "still" : preferences.motionMode,
+        workHeld: reducedMotion || a.dragging,
         behaviorKind: resolveBehaviorKind(a),
       };
     },
