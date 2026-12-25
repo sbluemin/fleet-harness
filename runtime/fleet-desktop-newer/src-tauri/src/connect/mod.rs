@@ -5,6 +5,7 @@
 mod app_scheme;
 mod cookie_cipher;
 mod device_storage;
+mod download;
 mod join;
 mod registry;
 mod relay;

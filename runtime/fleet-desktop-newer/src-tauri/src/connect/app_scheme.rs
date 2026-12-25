@@ -371,11 +371,9 @@ fn reply_text(reply: AppReply, status: u16, body: &'static str) {
     });
 }
 
-/// Hook for `GET fleet-desktop://app/__frame/<id>`.
-/// Once screen dev's `crate::media::frames::take(id, label)` is merged into `feat/desktop-newer-tauri`,
-/// wire it directly here.
-fn take_media_frame(_id: &str, _label: &str) -> Option<Bytes> {
-    None
+/// Routes `GET fleet-desktop://app/__frame/<id>` to `media::frames::take(id, label)`.
+fn take_media_frame(id: &str, label: &str) -> Option<Bytes> {
+    crate::media::frames::take(id, label)
 }
 
 pub struct AppSchemeHandler {
