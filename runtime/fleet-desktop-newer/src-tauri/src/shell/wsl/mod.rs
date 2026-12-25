@@ -978,6 +978,7 @@ for tool in {tools}; do command -v "$tool" >/dev/null 2>&1 || echo "missing_$(ec
 shell=$(getent passwd "$(id -un)" | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
 own=$(timeout 20 setsid -w "$shell" -lic 'printf "\n__FLEET_OWN__%s\n" "$(command -v fleet 2>/dev/null)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_OWN__//p' | grep '^/' | grep -v '^/mnt/' | tail -1)
 [ -n "$own" ] && echo own_fleet=1
+:
 "#,
             tools = BUILD_TOOLS.join(" ")
         );

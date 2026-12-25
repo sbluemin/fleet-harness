@@ -591,7 +591,8 @@ pub(super) fn open(target: WindowTarget, options: CaptureOptions) -> Result<Capt
 
     let (tx, rx) = watch::channel::<Option<Arc<Frame>>>(None);
     let clamped_fps = options.fps.clamp(1, 60);
-    let min_frame_interval = Duration::from_secs_f64(1.0 / clamped_fps as f64);
+    // Allow 10% VSync jitter so e.g. 30 fps (33.3 ms) does not alias to 20 fps (50 ms) on 60 Hz DWM.
+    let min_frame_interval = Duration::from_secs_f64((1.0 / clamped_fps as f64) * 0.90);
 
     let state = Arc::new(SharedState {
         target,
