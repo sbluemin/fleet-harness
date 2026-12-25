@@ -28,6 +28,7 @@ import { placeHeroBoulders, placeInnerHayBales, placeOuterHayBales, placePergola
 import { addRegionStatics } from "./scene-regions.js";
 import {
   buildRoadNetwork,
+  dressRoadsides,
   mountRoadRibbon,
   placeCrossroadSigns,
   placeRoadMilestones,
@@ -212,6 +213,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   placePergolas(ctx, pass);
   placeRoadMilestones(ctx, pass);
   placeHeroBoulders(ctx, pass);
+  dressRoadsides(ctx, pass);
   placeBrookSteppingStones(ctx, pass);
   placeWildflowerClusters(ctx, pass);
   placeFoothillCrags(ctx, pass);

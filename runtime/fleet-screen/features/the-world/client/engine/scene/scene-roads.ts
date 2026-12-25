@@ -26,7 +26,7 @@ import {
   fromBridgeLocal,
 } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
-import { freezeStaticObjectTree, isInBrookChannel, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
+import { freezeStaticObjectTree, hash2, isInBrookChannel, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addHangingStreetlamp, addWoodenSignpost } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { isMeadowGround } from "./scene-regions.js";
@@ -41,9 +41,10 @@ import {
 } from "./scene-road-query.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import { SpatialGrid2D } from "./scene-spatial-grid.js";
-import { addGrassClearZone, hasPropOverlap } from "./scene-spatial.js";
+import { addGrassClearZone, hasPropOverlap, isClearPropSpot } from "./scene-spatial.js";
 import { getTerrainBaseHeight } from "./scene-terrain.js";
 import type { SceneFrame } from "./scene-update.js";
+import { addBushAndRockCluster, tryAddMeadowTree } from "./scene-vegetation.js";
 import { isStonePavedVillage, villageGateRadius } from "./scene-village-theme.js";
 
 export interface RoadsState {
@@ -461,6 +462,49 @@ export function placeRoadsideProps(ctx: SceneContext, pass: WorldRebuildPass): v
         if (clear && addFenceRun(ctx, bucketBuilder, mx - dirX * 3.6, mz - dirZ * 3.6, mx + dirX * 3.6, mz + dirZ * 3.6, 4)) break;
       }
     });
+  }
+}
+
+/** 길을 걷는 내내 가까운 볼거리가 이어지도록 길섶에 나무·덤불·들꽃·바위를 놓는다. */
+export function dressRoadsides(ctx: SceneContext, pass: WorldRebuildPass): void {
+  const { assetRegistry } = ctx.core;
+  const { bucketBuilder, gladeFlowerAnchors, placedMicroProps } = pass;
+  const treeKinds = ["oak", "blossom", "birch", "pine", "cypress"] as const;
+  for (const road of WORLD_MAIN_ROADS) {
+    for (const side of [-1, 1] as const) {
+      walkRoad(road.points, 13, side > 0 ? 4 : 10.5, (x, z, dirX, dirZ) => {
+        const roll = hash2(x * 1.7, z * 2.3);
+        const offset = road.width + 2.6 + hash2(z * 1.3, x * 3.1) * 8.5;
+        const px = x - dirZ * offset * side;
+        const pz = z + dirX * offset * side;
+        if (roll < 0.40) {
+          const kind = treeKinds[Math.floor(hash2(Math.floor(px / 90), Math.floor(pz / 90)) * treeKinds.length)]!;
+          tryAddMeadowTree(ctx, pass, px, pz, 0.98 + hash2(px, pz) * 0.6, kind, 1.4, 4.2);
+          return;
+        }
+        if (!isClearPropSpot(ctx, pass, px, pz, 1.2) || hasPropOverlap(ctx, pass, px, pz, 1.2)) return;
+        const y = getTerrainBaseHeight(ctx, px, pz);
+        const rotationY = hash2(pz, px) * Math.PI * 2;
+        if (roll < 0.62) {
+          addBushAndRockCluster(ctx, bucketBuilder, px, pz, 0.9 + hash2(px, pz) * 0.5);
+        } else if (roll < 0.88 && assetRegistry.hasCustomModel("wildflower-cluster")) {
+          for (let k = 0; k < 3; k += 1) {
+            const angle = rotationY + k * 2.1;
+            const fx = px + Math.cos(angle) * 1.1;
+            const fz = pz + Math.sin(angle) * 1.1;
+            queueInstancedSlot(ctx, "wildflower-cluster", { x: fx, y: getTerrainBaseHeight(ctx, fx, fz) - 0.02, z: fz, rotationY: angle, scale: 0.95 + hash2(fx, fz) * 0.4 });
+          }
+          gladeFlowerAnchors.push({ x: px, z: pz, count: 12, minR: 0.8, spread: 3.2 });
+        } else if (assetRegistry.hasCustomModel("mossy-boulder")) {
+          const scale = 0.8 + hash2(px, pz) * 0.5;
+          queueInstancedSlot(ctx, "mossy-boulder", { x: px, y: y - 0.03, z: pz, rotationY, scale });
+          addContactShadow(ctx, bucketBuilder, px, pz, 1.05 * scale, 0.85 * scale, rotationY);
+          addGrassClearZone(ctx, px, pz, 1.25 * scale);
+          ctx.spatial.colliders.push({ x: px, z: pz, r: 0.95 * scale });
+        }
+        placedMicroProps.push({ x: px, z: pz, r: 1.4 });
+      });
+    }
   }
 }
 
