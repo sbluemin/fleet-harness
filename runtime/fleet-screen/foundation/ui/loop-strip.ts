@@ -6,7 +6,8 @@
  */
 
 const STRIP_MAX_BYTES = 32 * 1024 * 1024;
-const STRIPS_BUDGET_BYTES = 128 * 1024 * 1024;
+/** 초당 120장 화면에서 여러 사령관과 구성원이 함께 일해도 들어가는 크기. 넘으면 그 표시만 원래 움직임으로 둔다. */
+const STRIPS_BUDGET_BYTES = 192 * 1024 * 1024;
 const STRIP_MAX_SIDE = 8192;
 /** 가벼운 모션은 다른 무한 모션처럼 100ms 칸으로 끊는다(state-motion.ts). */
 const STEPPED_TICK_MS = 100;
@@ -116,7 +117,9 @@ export function mountLoopStrip(spec: LoopStripSpec): LoopStrip | null {
   const observer = new MutationObserver(() => {
     if (root.dataset.stateMotion === motion) return;
     motion = root.dataset.stateMotion;
-    if (motion !== "inactive") play();
+    // 창이 숨으면 CSS 무한 모션처럼 멈춘다. 다시 보이면 제 시각에 맞춰 잇는다.
+    if (motion === "inactive") animation?.pause();
+    else play();
   });
   observer.observe(root, { attributes: true, attributeFilter: ["data-state-motion"] });
   return {
