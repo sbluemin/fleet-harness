@@ -825,7 +825,7 @@ ${ROAD_RIBBON_MASK_BODY}
   float sunLift = clamp(uSunDir.y * 0.58 + 0.56, 0.62, 1.12);
   vec3 dayCol = base * sunLift;
   vec3 sunsetCol = base * vec3(1.04, 0.72, 0.48);
-  vec3 nightCol = base * vec3(0.056, 0.056, 0.072);
+  vec3 nightCol = base * vec3(0.098, 0.096, 0.112);
   vec3 col = mix(mix(dayCol, sunsetCol, sunset * 0.62), nightCol, smoothstep(0.32, 0.95, uNight));
 
   float lampGate = smoothstep(0.22, 0.72, uNight);
