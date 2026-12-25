@@ -507,7 +507,7 @@ function webkitScrollbarGutterPlugin(): Plugin {
         hitChatView = true;
         return { code: code.replace(chatViewTarget, chatViewReplacement), map: null };
       }
-      if (normalizePath(id).endsWith(".css") && key.startsWith(fleetScreenDir) && SCROLLBAR_GUTTER_STABLE.test(code)) {
+      if (normalizePath(id).endsWith(".css") && key.startsWith(`${canonicalPath(fleetScreenDir)}/`) && SCROLLBAR_GUTTER_STABLE.test(code)) {
         if (!coveredCssFiles.has(key)) {
           this.error(
             `[webkit-scrollbar-gutter] Uncovered stylesheet uses "scrollbar-gutter: stable": ${id}. `
