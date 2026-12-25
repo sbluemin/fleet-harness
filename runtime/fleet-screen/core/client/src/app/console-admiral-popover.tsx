@@ -149,6 +149,11 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
     let latest = start;
     const move = (next: globalThis.PointerEvent): void => {
       if (next.pointerId !== pointerId) return;
+      // 단추를 뗀 것을 놓쳤으면 여기서 끝낸다. 남겨 두면 다음 끌기와 겹친다.
+      if (next.buttons === 0) {
+        end(next);
+        return;
+      }
       const dx = next.clientX - clientX;
       const dy = next.clientY - clientY;
       latest = kind === "move"
@@ -165,6 +170,7 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       shell.removeEventListener("pointermove", move);
       shell.removeEventListener("pointerup", end);
       shell.removeEventListener("pointercancel", end);
+      shell.removeEventListener("lostpointercapture", end);
       setGesture(null);
       if (kind === "move" || beforePlanning.current) return;
       sizeRef.current = { width: latest.width, height: latest.height };
@@ -174,6 +180,7 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
     shell.addEventListener("pointermove", move);
     shell.addEventListener("pointerup", end);
     shell.addEventListener("pointercancel", end);
+    shell.addEventListener("lostpointercapture", end);
     setGesture(kind);
   };
 
