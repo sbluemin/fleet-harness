@@ -76,7 +76,7 @@ internal fun ArchiveFilters(
 ) {
   if (owners.isEmpty()) return
   val ko = strings.isKorean
-  Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+  Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
     SearchFilterChip(strings.kindAll, owner == null && age == ArchiveAge.ALL, palette) {
       onOwner(null)
       onAge(ArchiveAge.ALL)

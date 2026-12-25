@@ -435,7 +435,7 @@ private fun AddConsoleSheet(
         Modifier.fillMaxWidth().padding(top = 16.dp),
         enabled = !state.isConnecting && state.linkInput.isNotBlank(), isBusy = state.isConnecting, onClick = submit,
       )
-      Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
         TextButton({ keyboardController?.hide(); onScanQr() }, enabled = !state.isConnecting) { Text(strings.scanAction) }
         TextButton(onDismiss, enabled = !state.isConnecting) { Text(strings.cancel) }
       }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -546,6 +547,7 @@ private fun MemoryEntryDetailContent(
     ) {
       Row(
         modifier = Modifier
+          .offset(x = (-8).dp)
           .clip(CircleShape)
           .clickable(role = Role.Button, onClick = onBack)
           .heightIn(min = 48.dp)
@@ -664,7 +666,7 @@ private fun MemoryEntryDetailContent(
           onSelectEntry = onSelectEntry,
         )
         if (remainingShared > 0) {
-          TextButton(onClick = { showAllShared = !showAllShared }) {
+          TextButton({ showAllShared = !showAllShared }, Modifier.padding(start = 4.dp)) {
             Text(
               text = if (showAllShared) strings.showFewer else strings.showMore(remainingShared),
               style = MaterialTheme.typography.bodySmall,

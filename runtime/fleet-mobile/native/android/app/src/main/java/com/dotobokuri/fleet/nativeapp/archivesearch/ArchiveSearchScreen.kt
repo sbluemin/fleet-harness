@@ -187,7 +187,7 @@ internal fun ArchiveUnifiedSearchScreen(
           modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 8.dp)
             .semantics { contentDescription = strings.kindGroupAria },
         ) {
           UnifiedSearchFilter.entries.forEach { chip ->

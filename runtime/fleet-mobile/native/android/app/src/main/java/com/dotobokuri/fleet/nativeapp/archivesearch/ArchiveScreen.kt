@@ -174,7 +174,7 @@ internal fun ArchiveScreen(
       ) { FleetTitle(strings.archiveTitle, Modifier.semantics { heading() }) }
 
       if (selecting && canMutate && ready != null) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
           val allSelected = selected.size == selectable.size
           TextButton(onClick = {
             selection = if (allSelected) emptySet() else selectable.mapTo(mutableSetOf()) { it.targetId }

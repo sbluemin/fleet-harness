@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -414,7 +415,7 @@ private fun BudgetForm(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (budget != null) {
-        TextButton(onClick = { controller.removeBudget(onSaved = onClose) }, enabled = !state.quotaBusy) {
+        TextButton({ controller.removeBudget(onSaved = onClose) }, Modifier.offset(x = (-12).dp), enabled = !state.quotaBusy) {
           Text(detail.budgetRemove, color = MaterialTheme.colorScheme.error)
         }
       }

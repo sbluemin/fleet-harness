@@ -269,7 +269,7 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
       "update_available" -> pick("업데이트 가능", "Update available")
       "unsupported" -> pick("최소 버전 미달", "Below minimum version")
       "missing" -> pick("설치 안 됨", "Not installed")
-      else -> pick("확인 필요", "Needs attention")
+      else -> pick("상태 알 수 없음", "Unknown status")
     }
   }
 

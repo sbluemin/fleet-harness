@@ -310,7 +310,7 @@ internal fun SearchFilterChip(label: String, isSelected: Boolean, palette: Archi
       .clickable(role = Role.Tab, onClick = onClick)
       .heightIn(min = 48.dp)
       .wrapContentHeight()
-      .padding(horizontal = 16.dp),
+      .padding(horizontal = 12.dp),
     style = MaterialTheme.typography.bodySmall,
     color = if (isSelected) palette.chipSelectedText else palette.secondaryText,
     maxLines = 1,

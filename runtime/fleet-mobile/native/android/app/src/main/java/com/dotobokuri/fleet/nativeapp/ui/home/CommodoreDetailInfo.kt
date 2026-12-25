@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -173,7 +174,7 @@ internal fun CommodoreDetailDescription(
           Column {
             Column {
               Text(strings.conflict(editor.revision), color = palette.primaryText, style = MaterialTheme.typography.bodySmall)
-              TextButton(onClick = editor::reset, enabled = !editor.saving) { Text(strings.loadLatest) }
+              TextButton(editor::reset, Modifier.offset(x = (-12).dp), enabled = !editor.saving) { Text(strings.loadLatest) }
             }
           }
         }

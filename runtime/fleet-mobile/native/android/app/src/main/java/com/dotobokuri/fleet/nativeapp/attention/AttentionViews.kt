@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -1293,7 +1294,7 @@ internal fun AttentionQuestionCard(
         }
 
         if (payload.questions.any(answers::canFill)) {
-          TextButton(onClick = { answers.fillPrevious(payload.questions) }, enabled = isInteractive) {
+          TextButton({ answers.fillPrevious(payload.questions) }, Modifier.offset(x = (-12).dp), enabled = isInteractive) {
             Text(strings.fillPrevious)
           }
         }
