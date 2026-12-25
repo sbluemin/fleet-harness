@@ -823,12 +823,13 @@ ${ROAD_RIBBON_MASK_BODY}
   base = mix(base, vRoadTint.rgb * dot(base, vec3(0.299, 0.587, 0.114)) / 0.5, vRoadTint.a);
 
   // 태양광 · 노을 · 밤하늘 색조 반응 (밤에는 잔디보다 차분한 따뜻한 밤흙 톤으로 가라앉히고 가로등 아래만 은은한 호박빛)
-  float sunset = clamp(1.0 - abs(uNight - 0.38) * 2.6, 0.0, 1.0);
+  float sunset = clamp(1.0 - abs(uNight - 0.38) / 0.38, 0.0, 1.0);
   float sunLift = clamp(uSunDir.y * 0.58 + 0.56, 0.62, 1.12);
   vec3 dayCol = base * sunLift;
-  vec3 sunsetCol = base * vec3(1.04, 0.72, 0.48);
+  // 길은 조명을 받지 않으므로, 낮은 해 아래에서 땅이 어두워지는 만큼 직접 낮춘다.
+  vec3 sunsetCol = base * vec3(0.64, 0.46, 0.38);
   vec3 nightCol = base * vec3(0.098, 0.096, 0.112);
-  vec3 col = mix(mix(dayCol, sunsetCol, sunset * 0.62), nightCol, smoothstep(0.32, 0.95, uNight));
+  vec3 col = mix(mix(dayCol, sunsetCol, sunset), nightCol, smoothstep(0.32, 0.95, uNight));
 
   float lampGate = smoothstep(0.22, 0.72, uNight);
 

@@ -1448,9 +1448,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       sakuraMix += ((currentWeather === "sakura" ? 1 : 0) - sakuraMix) * wLerp;
 
       const dayWeight = 1.0 - night * 0.65;
+      // 노을(night 0.38)에서만 1이고 낮과 밤에는 0이다.
+      const duskWeight = Math.max(0, 1 - Math.abs(night - 0.38) / 0.38);
       if (rainMix > 0.004) {
         uSkyTop.lerp(cRainTop, rainMix * 0.78 * dayWeight);
-        uSkyHorizon.lerp(cRainHor, rainMix * 0.72 * dayWeight);
+        // 잿빛을 그대로 섞으면 노을의 살구색이 회분홍이 되고, 그 안개가 먼 초원을 회갈색으로 덮는다.
+        uSkyHorizon.lerp(cRainHor, rainMix * 0.72 * dayWeight * (1.0 - duskWeight * 0.5));
         dirLight.color.lerp(cRainSun, rainMix * 0.45);
         dirLight.intensity *= 1.0 - rainMix * 0.30;
         hemiLight.intensity *= 1.0 - rainMix * 0.14;
@@ -1497,7 +1500,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       // 176m 외곽 마을·산맥 실루엣이 은은한 대기 원근감을 유지하면서도 선명히 읽히도록 안개 농도 조율
       // 비가 와도 이웃 지역 랜드마크(370~520m)의 윤곽은 남는 농도까지만 올린다.
       const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
-      fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * 0.0011 + snowMix * 0.00085;
+      fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * (0.0011 - duskWeight * 0.0007) + snowMix * 0.00085;
       skyMat.uniforms["uNight"]!.value = night;
       skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
       skyMat.uniforms["uTime"]!.value = elapsed;
