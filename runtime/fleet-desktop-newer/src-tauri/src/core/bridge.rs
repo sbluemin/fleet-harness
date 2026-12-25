@@ -87,7 +87,7 @@ impl Bridge {
     pub fn bootstrap(&self, caller: &Caller) -> Value {
         let sections: Vec<_> = self.sections.lock().iter().filter(|(role, ..)| *role == caller.role)
             .map(|(_, key, value)| (key.clone(), value.clone())).collect();
-        let mut out = serde_json::Map::from_iter([("schemaVersion".into(), json!(1)), ("platform".into(), json!("darwin"))]);
+        let mut out = serde_json::Map::from_iter([("schemaVersion".into(), json!(1)), ("platform".into(), json!(if cfg!(windows) { "win32" } else { "darwin" }))]);
         if caller.role != Role::Main { out.insert("document".into(), json!(caller.role)); }
         for (key, value) in sections { out.insert(key, value(caller)); }
         Value::Object(out)
