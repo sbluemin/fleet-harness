@@ -700,9 +700,9 @@ export function updateTerrainTint(ctx: SceneContext, frame: SceneFrame): void {
     nightFactor * (0.50 - ctx.core.snowStrength * 0.02),
   );
   if (ctx.core.rainStrength > 0.004) {
-    // 비 올 때 촉촉하게 젖은 초원·흙바닥 색감 및 미세 광택 보정
+    // 비에 젖은 초원·흙바닥은 색이 짙어진다.
     terrainMat.color.multiplyScalar(1 - ctx.core.rainStrength * 0.16);
   }
-  terrainMat.roughness = 0.90 - ctx.core.rainStrength * 0.34 + ctx.core.snowStrength * 0.06;
-  terrainMat.metalness = 0.02 + ctx.core.rainStrength * 0.07;
+  // 거칠기를 크게 낮추면 넓은 땅이 흐린 하늘빛을 받아 원색이 희뿌옇게 바랜다. 젖은 느낌은 위의 짙은 색이 맡는다.
+  terrainMat.roughness = 0.90 - ctx.core.rainStrength * 0.08 + ctx.core.snowStrength * 0.06;
 }
