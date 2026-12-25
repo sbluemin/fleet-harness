@@ -13,12 +13,14 @@ use std::{
 use parking_lot::Mutex;
 
 use crate::core::{
+    bridge::{Bridge, To},
     hub::{Fact, Hub},
     log::Logger,
     ports,
     types::ManagedConnection,
     BoxFuture,
 };
+use serde_json::json;
 use super::supervisor::{ManagedLookupEntry, SidecarSupervisor, HOME_CONNECTION_KEY};
 
 /// How long a proved connection outlives lookups that could not judge it (3 × 15 s polls).
@@ -93,35 +95,56 @@ impl ManagedConnectionsTracker {
     }
 }
 
+pub type SyncObserver = Arc<dyn Fn() + Send + Sync>;
+
 pub struct ManagedManager {
     supervisor: Arc<SidecarSupervisor>,
     hub: Arc<Hub>,
+    bridge: Arc<Bridge>,
     log: Logger,
     connections_port: OnceLock<Arc<dyn ports::Connections>>,
     tracker: Mutex<ManagedConnectionsTracker>,
     settled: Mutex<Vec<ManagedConnection>>,
+    last_emitted_targets: Mutex<Vec<String>>,
     home_origin: Mutex<Option<String>>,
     last_published_token: Mutex<Option<String>>,
+    on_sync: Mutex<Option<SyncObserver>>,
     sync_gen: AtomicU64,
     applied_gen: AtomicU64,
     quitting: AtomicBool,
 }
 
 impl ManagedManager {
-    pub fn new(supervisor: Arc<SidecarSupervisor>, hub: Arc<Hub>, log: Logger) -> Arc<Self> {
+    pub fn new(
+        supervisor: Arc<SidecarSupervisor>,
+        hub: Arc<Hub>,
+        bridge: Arc<Bridge>,
+        log: Logger,
+    ) -> Arc<Self> {
         Arc::new(Self {
             supervisor,
             hub,
+            bridge,
             log,
             connections_port: OnceLock::new(),
             tracker: Mutex::new(ManagedConnectionsTracker::new(MANAGED_PROOF_GRACE_MS)),
             settled: Mutex::new(Vec::new()),
+            last_emitted_targets: Mutex::new(Vec::new()),
             home_origin: Mutex::new(None),
             last_published_token: Mutex::new(None),
+            on_sync: Mutex::new(None),
             sync_gen: AtomicU64::new(0),
             applied_gen: AtomicU64::new(0),
             quitting: AtomicBool::new(false),
         })
+    }
+
+    pub fn set_on_sync(&self, cb: SyncObserver) {
+        *self.on_sync.lock() = Some(cb);
+    }
+
+    pub fn current_targets(&self) -> Vec<String> {
+        self.settled.lock().iter().map(|c| c.key.clone()).collect()
     }
 
     pub fn supervisor(&self) -> &Arc<SidecarSupervisor> {
@@ -134,10 +157,6 @@ impl ManagedManager {
 
     pub fn mark_quitting(&self) {
         self.quitting.store(true, Ordering::SeqCst);
-    }
-
-    pub fn home_origin_snapshot(&self) -> Option<String> {
-        self.home_origin.lock().clone()
     }
 
     pub fn set_home_origin(&self, origin: Option<String>, reason: Option<&'static str>) {
@@ -231,8 +250,30 @@ impl ManagedManager {
             }
         }
 
+        let next_targets: Vec<String> = settlement.connections.iter().map(|c| c.key.clone()).collect();
+        let targets_changed = {
+            let mut last = self.last_emitted_targets.lock();
+            if *last == next_targets {
+                false
+            } else {
+                *last = next_targets.clone();
+                true
+            }
+        };
+
         *self.settled.lock() = settlement.connections.clone();
         self.hub.announce(Fact::ManagedSynced(settlement.connections));
+
+        if targets_changed {
+            self.bridge.emit(
+                "shell.managedTargetsChanged",
+                json!({ "targets": next_targets }),
+                To::Label("main"),
+            );
+        }
+        if let Some(cb) = self.on_sync.lock().clone() {
+            cb();
+        }
     }
 
     pub async fn stop_home(&self) {

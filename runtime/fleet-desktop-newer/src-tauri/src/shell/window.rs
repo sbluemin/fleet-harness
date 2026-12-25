@@ -237,7 +237,7 @@ impl WindowController {
         let window = self
             .ctx
             .host
-            .window("main", Role::Main, self.ctx.hub.clone(), shim)
+            .window_blank("main", Role::Main, self.ctx.hub.clone(), shim)
             .title("Fleet Console")
             .position(initial.bounds.x, initial.bounds.y)
             .inner_size(initial.bounds.width, initial.bounds.height)
@@ -288,8 +288,16 @@ impl WindowController {
         });
     }
 
+    /// Navigates the main window from `/__fleet/blank` to `fleet-desktop://app/index.html`.
+    pub fn open_main_document(&self) -> Result<()> {
+        self.ctx.host.open_document("main", Role::Main)
+    }
+
     pub fn show_main_window(&self) {
         let Some(window) = self.main_window() else { return };
+        if self.console_ready() && is_blank_document(&window) {
+            let _ = self.ctx.host.open_document("main", Role::Main);
+        }
         let _ = window.unminimize();
         if self.ctx.env.start_inactive {
             show_window_inactive(&window);
@@ -379,7 +387,11 @@ impl WindowController {
             return;
         }
         if let Some(window) = self.main_window() {
-            let _ = window.eval("window.location.reload()");
+            if is_blank_document(&window) {
+                let _ = self.ctx.host.open_document("main", Role::Main);
+            } else {
+                let _ = window.eval("window.location.reload()");
+            }
         }
     }
 
@@ -657,6 +669,16 @@ impl WindowController {
             let _ = window.set_position(LogicalPosition::new(rect.x, rect.y));
             let _ = window.set_size(LogicalSize::new(rect.width, rect.height));
         }
+    }
+}
+
+fn is_blank_document(window: &WebviewWindow) -> bool {
+    match window.url() {
+        Ok(url) => {
+            let s = url.as_str();
+            s.is_empty() || s == "about:blank" || url.path() == "/__fleet/blank"
+        }
+        Err(_) => true,
     }
 }
 

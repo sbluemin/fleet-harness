@@ -13,6 +13,7 @@ use crate::core::{
 };
 use super::{
     managed::ManagedManager,
+    managed_ops::ManagedOps,
     state::{is_srgb_hex_color, is_valid_bcp47_locale, DesktopStateStore},
     veil::VeilController,
     window::{is_allowed_external_url, open_external_url, open_local_chat_path, WindowController},
@@ -25,6 +26,7 @@ pub fn register_bootstrap_sections(
     state: Arc<DesktopStateStore>,
     window_ctrl: Arc<WindowController>,
     managed: Arc<ManagedManager>,
+    managed_ops: Arc<ManagedOps>,
 ) {
     let app_version = ctx.app.package_info().version.to_string();
     ctx.bridge.section(Role::Main, "appVersion", move |_| json!(app_version));
@@ -38,15 +40,17 @@ pub fn register_bootstrap_sections(
         .section(Role::Main, "window", move |_| win_ctrl.bootstrap_window_section());
 
     let mgmt = managed.clone();
+    let ops = managed_ops.clone();
     ctx.bridge.section(Role::Main, "managed", move |_| {
-        let targets: Vec<&str> = if mgmt.home_origin_snapshot().is_some() {
-            vec!["home"]
+        let targets = mgmt.current_targets();
+        let states = if targets.is_empty() {
+            Vec::new()
         } else {
-            vec![]
+            ops.bootstrap_states()
         };
         json!({
             "targets": targets,
-            "states": [],
+            "states": states,
             "canAddManaged": false,
             "canRequestPermission": true,
             "canCaptureWindow": true,

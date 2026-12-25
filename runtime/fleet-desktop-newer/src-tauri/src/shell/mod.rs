@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod environment;
 pub mod lifecycle;
 pub mod managed;
+pub mod managed_ops;
 pub mod menu;
 pub mod single_instance;
 pub mod state;
@@ -36,6 +37,7 @@ use crate::core::{
 use self::{
     lifecycle::{LifecycleWait, LIFECYCLE_WAIT_NOTICE_MS},
     managed::ManagedManager,
+    managed_ops::ManagedOps,
     state::DesktopStateStore,
     supervisor::{origin_from_endpoint, SidecarSupervisor},
     tray::TrayController,
@@ -53,6 +55,7 @@ pub struct Base {
     window_ctrl: Arc<WindowController>,
     veil: Arc<VeilController>,
     managed: Arc<ManagedManager>,
+    managed_ops: Arc<ManagedOps>,
     tray: Arc<TrayController>,
     deps: OnceLock<Deps>,
     quit_started: AtomicBool,
@@ -110,7 +113,20 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         ctx.env.packaged,
         ctx.log.clone(),
     ));
-    let managed = ManagedManager::new(supervisor, ctx.hub.clone(), ctx.log.clone());
+    let managed = ManagedManager::new(
+        supervisor,
+        ctx.hub.clone(),
+        ctx.bridge.clone(),
+        ctx.log.clone(),
+    );
+    let managed_ops = ManagedOps::new(ctx.clone(), managed.clone());
+    let ops_for_sync = managed_ops.clone();
+    managed.set_on_sync(Arc::new(move || {
+        let ops = ops_for_sync.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ops.refresh_and_emit_home_details().await;
+        });
+    }));
     let base = Arc::new(Base {
         ctx: ctx.clone(),
         owner_id,
@@ -118,6 +134,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         window_ctrl,
         veil,
         managed,
+        managed_ops,
         tray,
         deps: OnceLock::new(),
         quit_started: AtomicBool::new(false),
@@ -155,6 +172,7 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
         base.state.clone(),
         base.window_ctrl.clone(),
         base.managed.clone(),
+        base.managed_ops.clone(),
     );
     bridge::register_window_and_shell_handlers(
         ctx,
@@ -162,6 +180,8 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
         base.window_ctrl.clone(),
         base.veil.clone(),
     );
+    managed_ops::register_managed_bridge_handlers(ctx, base.managed_ops.clone());
+    managed_ops::install_wake_observer(ctx);
 
     // Install Dock icon, native application menu, tray icon, and menu event handler.
     tray::apply_dock_icon(ctx);
@@ -211,6 +231,7 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
                     base_boot.ctx.log.info(format!("home console ready at {origin}"));
                     base_boot.managed.set_home_origin(Some(origin), Some("boot"));
                     base_boot.managed.sync_now().await;
+                    let _ = base_boot.managed_ops.refresh_and_emit_home_details().await;
                     base_boot.managed.start_observation_loop();
                 }
                 Err(err) => {
@@ -219,6 +240,16 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
                         .log
                         .error(format!("home console start_or_adopt failed: {err}"));
                 }
+            }
+            // Open the real screen document only after home_ready and managed sync are settled
+            // (so synchronous bootstrap sees home connection and managed.targets = ["home"]),
+            // and even on Console failure never leave the window stuck on /__fleet/blank.
+            base_boot.veil.reset_signal_ready();
+            if let Err(err) = base_boot.window_ctrl.open_main_document() {
+                base_boot
+                    .ctx
+                    .log
+                    .error(format!("open main document failed: {err}"));
             }
             let _ = base_boot
                 .veil
