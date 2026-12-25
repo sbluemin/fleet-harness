@@ -157,6 +157,58 @@ pub async fn publish_shell_home_once(
 
 // ─── Home Shell Republisher ───────────────────────────────────────────────────
 
+struct WslPublishSlot {
+    connection: Option<ManagedConnection>,
+    origin: String,
+    last_published_origin: Option<String>,
+    last_published_token: Option<String>,
+    last_published_home_origin: Option<String>,
+    relay_disconnected: bool,
+    failed_origin: Option<String>,
+    failed_token: Option<String>,
+    last_failure_outcome: Option<&'static str>,
+    consecutive_failures: u32,
+    next_retry_at: Option<Instant>,
+}
+
+impl WslPublishSlot {
+    fn new(origin: String) -> Self {
+        Self {
+            connection: None,
+            origin,
+            last_published_origin: None,
+            last_published_token: None,
+            last_published_home_origin: None,
+            relay_disconnected: false,
+            failed_origin: None,
+            failed_token: None,
+            last_failure_outcome: None,
+            consecutive_failures: 0,
+            next_retry_at: None,
+        }
+    }
+
+    fn reset_backoff(&mut self) {
+        self.failed_origin = None;
+        self.failed_token = None;
+        self.last_failure_outcome = None;
+        self.consecutive_failures = 0;
+        self.next_retry_at = None;
+    }
+
+    fn in_backoff(&self, origin: &str, token: Option<&str>) -> bool {
+        if self.consecutive_failures == 0 || self.failed_origin.as_deref() != Some(origin) {
+            return false;
+        }
+        if let (Some(t), Some(ft)) = (token, self.failed_token.as_deref()) {
+            if ft != t {
+                return false;
+            }
+        }
+        self.next_retry_at.is_some_and(|until| Instant::now() < until)
+    }
+}
+
 struct HomeRepublisherState {
     active_origin: Option<String>,
     last_published_origin: Option<String>,
@@ -169,6 +221,7 @@ struct HomeRepublisherState {
     consecutive_failures: u32,
     next_retry_at: Option<Instant>,
     reconcile_task: Option<JoinHandle<()>>,
+    wsl_slots: HashMap<String, WslPublishSlot>,
 }
 
 impl HomeRepublisherState {
@@ -221,6 +274,7 @@ impl HomeShellRepublisher {
                 consecutive_failures: 0,
                 next_retry_at: None,
                 reconcile_task: None,
+                wsl_slots: HashMap::new(),
             }),
             work_lock: AsyncMutex::new(()),
         })
@@ -239,7 +293,10 @@ impl HomeShellRepublisher {
             st.active_origin = Some(origin.clone());
             st.saw_absent = false;
         }
-        self.run_publish(&origin, "active-origin", None).await
+        let outcome = self.run_publish(&origin, "active-origin", None).await;
+        self.flush_tracked_wsl_for_active_origin("home-origin-active", true)
+            .await;
+        outcome
     }
 
     pub async fn observe_managed_home(self: &Arc<Self>, home: Option<ManagedConnection>) {
@@ -256,50 +313,335 @@ impl HomeShellRepublisher {
             return;
         };
 
-        let reason = {
+        let (home_origin_changed, maybe_reason) = {
             let mut st = self.state.lock();
+            let home_origin_changed = st.active_origin.as_deref() != Some(home.origin.as_str());
             let same_published = !st.saw_absent
                 && st.last_published_origin.as_deref() == Some(home.origin.as_str())
                 && st.last_published_token.as_deref() == Some(home.token.as_str());
             if same_published {
                 st.active_origin = Some(home.origin.clone());
                 st.relay_disconnected = false;
-                return;
-            }
-            let origin_changed = st
-                .active_origin
-                .as_deref()
-                .is_some_and(|prev| prev != home.origin.as_str());
-            let restarted = st.saw_absent
-                || origin_changed
-                || st
-                    .last_published_origin
-                    .as_deref()
-                    .is_some_and(|p| p != home.origin.as_str())
-                || st
-                    .last_published_token
-                    .as_deref()
-                    .is_some_and(|t| t != home.token.as_str());
-            if restarted {
-                st.reset_backoff();
-            } else if st.in_backoff(&home.origin, Some(&home.token)) {
-                st.active_origin = Some(home.origin.clone());
-                return;
-            }
-            let was_disc = st.relay_disconnected;
-            st.active_origin = Some(home.origin.clone());
-            st.saw_absent = false;
-            if restarted {
-                "managed-home-restarted"
-            } else if was_disc {
-                "relay-recovered"
+                (home_origin_changed, None)
             } else {
-                "managed-home-proven"
+                let origin_changed = st
+                    .active_origin
+                    .as_deref()
+                    .is_some_and(|prev| prev != home.origin.as_str());
+                let restarted = st.saw_absent
+                    || origin_changed
+                    || st
+                        .last_published_origin
+                        .as_deref()
+                        .is_some_and(|p| p != home.origin.as_str())
+                    || st
+                        .last_published_token
+                        .as_deref()
+                        .is_some_and(|t| t != home.token.as_str());
+                if restarted {
+                    st.reset_backoff();
+                    st.active_origin = Some(home.origin.clone());
+                    st.saw_absent = false;
+                    (home_origin_changed, Some("managed-home-restarted"))
+                } else if st.in_backoff(&home.origin, Some(&home.token)) {
+                    st.active_origin = Some(home.origin.clone());
+                    (home_origin_changed, None)
+                } else {
+                    let was_disc = st.relay_disconnected;
+                    st.active_origin = Some(home.origin.clone());
+                    st.saw_absent = false;
+                    let reason = if was_disc {
+                        "relay-recovered"
+                    } else {
+                        "managed-home-proven"
+                    };
+                    (home_origin_changed, Some(reason))
+                }
             }
         };
 
-        let origin = home.origin.clone();
-        let _ = self.run_publish(&origin, reason, Some(home)).await;
+        if let Some(reason) = maybe_reason {
+            let origin = home.origin.clone();
+            let _ = self.run_publish(&origin, reason, Some(home)).await;
+        }
+        if home_origin_changed {
+            self.flush_tracked_wsl_for_active_origin("home-origin-changed", false)
+                .await;
+        }
+    }
+
+    /// 1st signal (WSL): settled proven managed WSL Consoles from `Fact::ManagedSynced`.
+    /// Publishes `PUT /api/v1/desktop/shell` (`{ homeOrigin, version, capabilities }`) to each
+    /// proven WSL Console once the home origin is known.
+    pub async fn observe_managed_wsl(self: &Arc<Self>, connections: Vec<ManagedConnection>) {
+        let _guard = self.work_lock.lock().await;
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+
+        let work: Vec<(String, ManagedConnection, &'static str)> = {
+            let mut st = self.state.lock();
+            let seen: std::collections::HashSet<&str> =
+                connections.iter().map(|c| c.key.as_str()).collect();
+            st.wsl_slots.retain(|k, _| seen.contains(k.as_str()));
+
+            let active_home = st.active_origin.clone();
+            let mut tasks = Vec::new();
+            for conn in connections {
+                let slot = st
+                    .wsl_slots
+                    .entry(conn.key.clone())
+                    .or_insert_with(|| WslPublishSlot::new(conn.origin.clone()));
+                let origin_changed = slot.origin != conn.origin;
+                slot.connection = Some(conn.clone());
+                slot.origin = conn.origin.clone();
+
+                let same_published = slot.last_published_origin.as_deref()
+                    == Some(conn.origin.as_str())
+                    && slot.last_published_token.as_deref() == Some(conn.token.as_str())
+                    && active_home.is_some()
+                    && slot.last_published_home_origin == active_home;
+                if same_published {
+                    slot.relay_disconnected = false;
+                    continue;
+                }
+                // Defer without backoff until home origin is known.
+                let Some(ref home_origin) = active_home else {
+                    continue;
+                };
+                let instance_or_home_changed = origin_changed
+                    || slot
+                        .last_published_origin
+                        .as_deref()
+                        .is_some_and(|p| p != conn.origin.as_str())
+                    || slot
+                        .last_published_token
+                        .as_deref()
+                        .is_some_and(|t| t != conn.token.as_str())
+                    || slot
+                        .last_published_home_origin
+                        .as_deref()
+                        .is_some_and(|h| h != home_origin.as_str());
+                if instance_or_home_changed {
+                    slot.reset_backoff();
+                } else if slot.in_backoff(&conn.origin, Some(&conn.token)) {
+                    continue;
+                }
+                let reason = if instance_or_home_changed {
+                    "managed-wsl-restarted"
+                } else if slot.relay_disconnected {
+                    "wsl-relay-recovered"
+                } else {
+                    "managed-wsl-proven"
+                };
+                tasks.push((conn.key.clone(), conn, reason));
+            }
+            tasks
+        };
+
+        for (key, conn, reason) in work {
+            if self.disposed.load(Ordering::SeqCst) {
+                return;
+            }
+            let origin = conn.origin.clone();
+            let _ = self
+                .run_wsl_publish(&key, &origin, reason, Some(conn))
+                .await;
+        }
+    }
+
+    pub fn on_managed_wsl_relay_disconnected(self: &Arc<Self>, key: &str, origin: &str) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut st = self.state.lock();
+            if let Some(existing) = st.wsl_slots.get_mut(key) {
+                if existing.origin != origin {
+                    return;
+                }
+                existing.relay_disconnected = true;
+            } else {
+                let mut slot = WslPublishSlot::new(origin.to_owned());
+                slot.relay_disconnected = true;
+                st.wsl_slots.insert(key.to_owned(), slot);
+            }
+        }
+        self.schedule_reconcile();
+    }
+
+    pub async fn on_managed_wsl_event_stream_opened(
+        self: &Arc<Self>,
+        key: String,
+        origin: String,
+    ) {
+        let _guard = self.work_lock.lock().await;
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        let action = {
+            let mut st = self.state.lock();
+            let active_home = st.active_origin.clone();
+            let slot = st
+                .wsl_slots
+                .entry(key.clone())
+                .or_insert_with(|| WslPublishSlot::new(origin.clone()));
+            if slot.origin != origin {
+                slot.origin = origin.clone();
+                slot.connection = None;
+            }
+            let needs = slot.relay_disconnected
+                || slot.last_published_origin.as_deref() != Some(origin.as_str())
+                || (active_home.is_some() && slot.last_published_home_origin != active_home);
+            if !needs {
+                None
+            } else if active_home.is_none() {
+                Some(false) // just schedule reconcile
+            } else if !slot.relay_disconnected && slot.in_backoff(&origin, None) {
+                None
+            } else {
+                Some(true) // republish with fresh proof + reconcile
+            }
+        };
+
+        match action {
+            Some(true) => {
+                // Use fresh proof (`None`) so a same-port WSL restart picks up its new lock token.
+                let _ = self
+                    .run_wsl_publish(&key, &origin, "wsl-relay-event-stream-reopened", None)
+                    .await;
+                self.schedule_reconcile();
+            }
+            Some(false) => {
+                self.schedule_reconcile();
+            }
+            None => {}
+        }
+    }
+
+    async fn flush_tracked_wsl_for_active_origin(
+        self: &Arc<Self>,
+        reason: &str,
+        reset_unaccepted_backoff: bool,
+    ) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        let pending: Vec<(String, String, Option<ManagedConnection>)> = {
+            let mut st = self.state.lock();
+            let Some(current_home) = st.active_origin.clone() else {
+                return;
+            };
+            let mut out = Vec::new();
+            for (key, slot) in &mut st.wsl_slots {
+                let already_current = !slot.relay_disconnected
+                    && slot.last_published_origin.as_deref() == Some(slot.origin.as_str())
+                    && slot.last_published_home_origin.as_deref() == Some(current_home.as_str());
+                if already_current {
+                    continue;
+                }
+                if reset_unaccepted_backoff
+                    || slot.last_published_home_origin.as_deref() != Some(current_home.as_str())
+                {
+                    slot.reset_backoff();
+                } else if slot.in_backoff(
+                    &slot.origin,
+                    slot.connection.as_ref().map(|c| c.token.as_str()),
+                ) {
+                    continue;
+                }
+                let proven = if slot.relay_disconnected {
+                    None
+                } else {
+                    slot.connection.clone()
+                };
+                out.push((key.clone(), slot.origin.clone(), proven));
+            }
+            out
+        };
+
+        for (key, origin, proven) in pending {
+            if self.disposed.load(Ordering::SeqCst) {
+                return;
+            }
+            let _ = self.run_wsl_publish(&key, &origin, reason, proven).await;
+        }
+    }
+
+    async fn run_wsl_publish(
+        &self,
+        key: &str,
+        origin: &str,
+        reason: &str,
+        proven: Option<ManagedConnection>,
+    ) -> &'static str {
+        if self.disposed.load(Ordering::SeqCst) {
+            return "rejected";
+        }
+        let Some(home_origin) = self.state.lock().active_origin.clone() else {
+            return "rejected";
+        };
+        let conn = match proven {
+            Some(c) if c.origin == origin => Some(c),
+            _ => {
+                let cached = self
+                    .managed
+                    .current()
+                    .into_iter()
+                    .find(|c| c.key == key && c.origin == origin);
+                match cached {
+                    Some(c) => Some(c),
+                    None => self.managed.prove(origin.to_owned()).await,
+                }
+            }
+        };
+        let Some(managed_conn) = conn else {
+            return "rejected";
+        };
+        let outcome =
+            publish_shell_home_once(&managed_conn, &home_origin, &self.app_version, &self.log)
+                .await;
+        if self.disposed.load(Ordering::SeqCst) {
+            return outcome;
+        }
+
+        let mut st = self.state.lock();
+        let Some(slot) = st.wsl_slots.get_mut(key) else {
+            return outcome;
+        };
+        if outcome == "accepted" {
+            slot.last_published_origin = Some(origin.to_owned());
+            slot.last_published_token = Some(managed_conn.token.clone());
+            slot.last_published_home_origin = Some(home_origin);
+            slot.reset_backoff();
+            if slot.origin == origin {
+                slot.relay_disconnected = false;
+            }
+            self.log
+                .info(format!("own-screen shell wsl published reason={reason} proven=true"));
+        } else {
+            let same_failure = slot.failed_origin.as_deref() == Some(origin)
+                && slot.last_failure_outcome == Some(outcome);
+            slot.consecutive_failures = if slot.failed_origin.as_deref() == Some(origin)
+                && slot.failed_token.as_deref() == Some(managed_conn.token.as_str())
+            {
+                slot.consecutive_failures.saturating_add(1)
+            } else {
+                1
+            };
+            let backoff = backoff_duration(slot.consecutive_failures);
+            slot.failed_origin = Some(origin.to_owned());
+            slot.failed_token = Some(managed_conn.token);
+            slot.last_failure_outcome = Some(outcome);
+            slot.next_retry_at = Some(Instant::now() + backoff);
+            if !same_failure {
+                self.log.info(format!(
+                    "own-screen shell wsl publish did not succeed reason={reason} outcome={outcome} retryAfterMs={}",
+                    backoff.as_millis()
+                ));
+            }
+        }
+        outcome
     }
 
     pub fn on_home_relay_disconnected(self: &Arc<Self>, origin: &str) {
@@ -440,7 +782,9 @@ impl HomeShellRepublisher {
 
     pub fn dispose(&self) {
         self.disposed.store(true, Ordering::SeqCst);
-        if let Some(h) = self.state.lock().reconcile_task.take() {
+        let mut st = self.state.lock();
+        st.wsl_slots.clear();
+        if let Some(h) = st.reconcile_task.take() {
             h.abort();
         }
     }
@@ -1029,4 +1373,11 @@ pub fn home_from_managed_list(list: &[ManagedConnection]) -> Option<ManagedConne
     list.iter()
         .find(|m| m.key == HOME_CONNECTION_ID || m.key == "home")
         .cloned()
+}
+
+pub fn wsl_from_managed_list(list: &[ManagedConnection]) -> Vec<ManagedConnection> {
+    list.iter()
+        .filter(|m| m.key != HOME_CONNECTION_ID && m.key != "home")
+        .cloned()
+        .collect()
 }

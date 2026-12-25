@@ -3,7 +3,7 @@
 //! path validation. Mirrors `runtime/fleet-desktop/src/app-scheme.ts`.
 
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -17,7 +17,14 @@ use crate::core::{
     webhost::{AppReply, AppRequest, SchemeHandler, APP_ORIGIN},
 };
 
-use super::{registry::is_valid_connection_id, relay::ConnectionRelay};
+use super::{
+    fs_util::{
+        has_reparse_component_inside_root, has_unsafe_path_prefix, is_canonical_contained,
+        resolve_lexically_contained,
+    },
+    registry::is_valid_connection_id,
+    relay::ConnectionRelay,
+};
 
 pub const DESKTOP_APP_SCHEME: &str = "fleet-desktop";
 pub const DESKTOP_APP_HOST: &str = "app";
@@ -300,34 +307,6 @@ fn mime_type_for(path: &Path) -> &'static str {
     }
 }
 
-/// Lexically resolves `root` + `relative` without hitting the filesystem, returning None if
-/// `relative` escapes `root`.
-fn resolve_lexically_contained(root: &Path, relative: &str) -> Option<PathBuf> {
-    let mut normalized = root.to_path_buf();
-    let mut depth = 0usize;
-    for comp in Path::new(relative).components() {
-        match comp {
-            Component::Normal(part) => {
-                normalized.push(part);
-                depth += 1;
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if depth == 0 {
-                    return None;
-                }
-                normalized.pop();
-                depth -= 1;
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    if depth == 0 {
-        return None;
-    }
-    Some(normalized)
-}
-
 enum ResolvedFile {
     Ok { path: PathBuf, size: u64 },
     Forbidden(&'static str),
@@ -338,13 +317,16 @@ async fn resolve_contained_file(root: &Path, relative: &str) -> ResolvedFile {
     let Some(candidate) = resolve_lexically_contained(root, relative) else {
         return ResolvedFile::Forbidden("traversal");
     };
+    if let Ok(true) = has_reparse_component_inside_root(root, relative) {
+        return ResolvedFile::Forbidden("symlink");
+    }
     let Ok(canonical_root) = tokio::fs::canonicalize(root).await else {
         return ResolvedFile::Missing;
     };
     let Ok(canonical_target) = tokio::fs::canonicalize(&candidate).await else {
         return ResolvedFile::Missing;
     };
-    if !canonical_target.starts_with(&canonical_root) || canonical_target == canonical_root {
+    if !is_canonical_contained(&canonical_root, &canonical_target) {
         return ResolvedFile::Forbidden("symlink");
     }
     match tokio::fs::metadata(&canonical_target).await {
@@ -573,7 +555,7 @@ impl SchemeHandler for AppSchemeHandler {
             reply_text(reply, 400, "Bad Request");
             return;
         };
-        if decoded_path.contains('\0') || decoded_path.contains('\\') {
+        if has_unsafe_path_prefix(&decoded_path) {
             reply_text(reply, 403, "Forbidden");
             return;
         }
@@ -698,11 +680,19 @@ mod tests {
             std::fs::create_dir_all(&root).unwrap();
             std::fs::write(root.join("index.html"), "<h1>ok</h1>").unwrap();
             std::fs::write(&outside, "secret").unwrap();
+            #[cfg(unix)]
             std::os::unix::fs::symlink(&outside, root.join("link.txt")).unwrap();
 
             assert!(matches!(resolve_contained_file(&root, "index.html").await, ResolvedFile::Ok { .. }));
             assert!(matches!(resolve_contained_file(&root, "../outside.txt").await, ResolvedFile::Forbidden("traversal")));
+            #[cfg(unix)]
             assert!(matches!(resolve_contained_file(&root, "link.txt").await, ResolvedFile::Forbidden("symlink")));
+            // Windows path rules: drive letters, ADS, reserved device names, trailing dots/spaces.
+            assert!(matches!(resolve_contained_file(&root, "C:/Windows/win.ini").await, ResolvedFile::Forbidden("traversal")));
+            assert!(matches!(resolve_contained_file(&root, "index.html::$DATA").await, ResolvedFile::Forbidden("traversal")));
+            assert!(matches!(resolve_contained_file(&root, "CON.txt").await, ResolvedFile::Forbidden("traversal")));
+            assert!(matches!(resolve_contained_file(&root, "index.html.").await, ResolvedFile::Forbidden("traversal")));
+            assert!(matches!(resolve_contained_file(&root, "index.html ").await, ResolvedFile::Forbidden("traversal")));
 
             let _ = std::fs::remove_dir_all(&base);
         });

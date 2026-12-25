@@ -22,7 +22,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -45,6 +45,11 @@ use crate::core::{
 use super::{
     app_scheme::{
         is_desktop_app_origin, parse_relay_request_url, DESKTOP_APP_HOST, DESKTOP_APP_SCHEME,
+    },
+    fs_util::{
+        has_reparse_component_inside_root, has_unsafe_path_prefix, is_canonical_contained,
+        is_symlink_or_junction, replace_file_atomic, resolve_lexically_contained,
+        write_atomic_file,
     },
     relay::ConnectionRelay,
 };
@@ -82,22 +87,29 @@ pub fn is_allowed_download_url(role: Role, url: &Url) -> bool {
 }
 
 pub fn sanitize_suggested_filename(raw: &str) -> String {
-    let base = raw
-        .replace('\\', "/")
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .filter(|&c| {
-            let cp = c as u32;
-            cp > 0x1f && cp != 0x7f
-        })
-        .collect::<String>();
-    if base.is_empty() || base == "." || base == ".." {
-        "download".to_owned()
-    } else {
-        base
+    #[cfg(windows)]
+    {
+        super::fs_util::sanitize_windows_filename(raw)
+    }
+    #[cfg(not(windows))]
+    {
+        let base = raw
+            .replace('\\', "/")
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .filter(|&c| {
+                let cp = c as u32;
+                cp > 0x1f && cp != 0x7f
+            })
+            .collect::<String>();
+        if base.is_empty() || base == "." || base == ".." {
+            "download".to_owned()
+        } else {
+            base
+        }
     }
 }
 
@@ -212,6 +224,10 @@ pub struct DownloadManager {
     log: Logger,
     next_seq: AtomicU64,
     pending: Mutex<HashMap<(String, String), VecDeque<PendingDownload>>>,
+    /// Tracks `fleet-desktop://` downloads that already passed through `decide()` and were
+    /// canceled by the user (or blocked), so WebView2's subsequent `Finished(..., false)` event
+    /// does not re-trigger the Rust fallback save dialog.
+    decided_cancelled: Mutex<HashMap<(String, String), usize>>,
     /// Tracks active Rust-managed custom-scheme temp files for ledger/shutdown cleanup.
     active_rust_temps: Mutex<HashMap<u64, PathBuf>>,
     ledger_lock: Mutex<()>,
@@ -235,6 +251,7 @@ impl DownloadManager {
             log,
             next_seq: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            decided_cancelled: Mutex::new(HashMap::new()),
             active_rust_temps: Mutex::new(HashMap::new()),
             ledger_lock: Mutex::new(()),
         })
@@ -248,6 +265,7 @@ impl DownloadManager {
                 .flat_map(|(_, q)| q.into_iter().map(|p| p.temp_path))
                 .collect()
         };
+        self.decided_cancelled.lock().clear();
         {
             let mut rust_temps = self.active_rust_temps.lock();
             temps.extend(rust_temps.drain().map(|(_, p)| p));
@@ -295,31 +313,7 @@ impl DownloadManager {
             temps,
         };
         let Ok(content) = serde_json::to_string(&payload) else { return };
-        if let Some(parent) = self.ledger_path.parent() {
-            let existed = parent.exists();
-            if fs::create_dir_all(parent).is_err() {
-                return;
-            }
-            #[cfg(unix)]
-            if !existed {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-            }
-        }
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-        let tmp = PathBuf::from(format!(
-            "{}.{}.{}.tmp",
-            self.ledger_path.display(),
-            std::process::id(),
-            seq
-        ));
-        if fs::write(&tmp, content.as_bytes()).is_ok() {
-            if fs::rename(&tmp, &self.ledger_path).is_err() {
-                let _ = fs::remove_file(&tmp);
-            }
-        } else {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = write_atomic_file(&self.ledger_path, content.as_bytes(), false);
     }
 
     fn resolve_target_path_sync(
@@ -339,20 +333,27 @@ impl DownloadManager {
         }
         let initial_dir = default_downloads_dir();
         let name = suggested_name.to_owned();
-        let (tx, rx) = tokio::sync::oneshot::channel();
         #[cfg(target_os = "macos")]
         {
+            let (tx, rx) = tokio::sync::oneshot::channel();
             dispatch2::DispatchQueue::main().exec_async(move || {
                 let chosen = prompt_save_panel(initial_dir.as_deref(), &name);
                 let _ = tx.send(chosen);
             });
+            rx.await.ok().flatten()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            tokio::task::spawn_blocking(move || prompt_save_panel(initial_dir.as_deref(), &name))
+                .await
+                .ok()
+                .flatten()
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (initial_dir, name);
-            let _ = tx.send(None);
+            None
         }
-        rx.await.ok().flatten()
     }
 
     /// Returns `Some(Some(path))` if E2E dir override is active & valid,
@@ -471,7 +472,7 @@ impl DownloadManager {
 
         if write_ok {
             stream.guard.finish_reusable();
-            if fs::rename(&temp_path, &final_path).is_err() {
+            if replace_file_atomic(&temp_path, &final_path).is_err() {
                 remove_temp_file_safely(&temp_path);
                 self.log.error("download finalize failed");
             }
@@ -486,7 +487,7 @@ impl DownloadManager {
             Ok(s) => s.into_owned(),
             Err(_) => return,
         };
-        if decoded.contains('\0') || decoded.contains('\\') {
+        if has_unsafe_path_prefix(&decoded) {
             return;
         }
         let relative = decoded.trim_start_matches('/');
@@ -496,13 +497,16 @@ impl DownloadManager {
         let Some(candidate) = resolve_lexically_contained(&self.screen_root, relative) else {
             return;
         };
+        if has_reparse_component_inside_root(&self.screen_root, relative).unwrap_or(true) {
+            return;
+        }
         let Ok(canon_root) = tokio::fs::canonicalize(&self.screen_root).await else {
             return;
         };
         let Ok(canon_src) = tokio::fs::canonicalize(&candidate).await else {
             return;
         };
-        if !canon_src.starts_with(&canon_root) || canon_src == canon_root {
+        if !is_canonical_contained(&canon_root, &canon_src) {
             return;
         }
         let Ok(meta) = tokio::fs::metadata(&canon_src).await else {
@@ -537,7 +541,7 @@ impl DownloadManager {
         self.persist_ledger();
 
         if copy_ok {
-            if fs::rename(&temp_path, &final_path).is_err() {
+            if replace_file_atomic(&temp_path, &final_path).is_err() {
                 remove_temp_file_safely(&temp_path);
                 self.log.error("download finalize failed");
             }
@@ -568,14 +572,29 @@ impl DownloadHandler for DownloadHandlerAdapter {
             .filter(|p| p.is_dir())
             .map(Path::to_path_buf);
 
+        let record_cancel = || {
+            if url.scheme() == DESKTOP_APP_SCHEME {
+                let key = (caller.label.clone(), url.as_str().to_owned());
+                let mut map = self.0.decided_cancelled.lock();
+                *map.entry(key).or_insert(0) += 1;
+            }
+        };
+
         let Some(final_path) = self
             .0
             .resolve_target_path_sync(initial_dir.as_deref(), &suggested_name)
         else {
+            record_cancel();
             return false;
         };
-        self.0
+        if !self
+            .0
             .stage_wk_download(caller, url, final_path, destination)
+        {
+            record_cancel();
+            return false;
+        }
+        true
     }
 
     fn finished(&self, caller: &Caller, url: &tauri::Url, success: bool) {
@@ -595,14 +614,35 @@ impl DownloadHandler for DownloadHandlerAdapter {
                 remove_temp_file_safely(&pending.temp_path);
                 return;
             }
-            if fs::rename(&pending.temp_path, &pending.final_path).is_err() {
+            if replace_file_atomic(&pending.temp_path, &pending.final_path).is_err() {
                 remove_temp_file_safely(&pending.temp_path);
                 self.0.log.error("download finalize failed");
             }
             return;
         }
 
-        // No pending WKDownload entry + failed `fleet-desktop://app/...`:
+        if !success {
+            // If `decide()` already ran and the user canceled (e.g. WebView2 fires StateChanged
+            // INTERRUPTED after `SetCancel(true)`), consume the cancellation marker and stop.
+            let was_cancelled = {
+                let mut map = self.0.decided_cancelled.lock();
+                if let Some(count) = map.get_mut(&key) {
+                    if *count > 1 {
+                        *count -= 1;
+                    } else {
+                        map.remove(&key);
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if was_cancelled {
+                return;
+            }
+        }
+
+        // No pending entry and `decide()` was never invoked + failed `fleet-desktop://app/...`:
         // WKDownload cannot load custom schemes (NSURLErrorUnsupportedURL), so stream it directly in Rust.
         if !success
             && url.scheme() == DESKTOP_APP_SCHEME
@@ -613,6 +653,7 @@ impl DownloadHandler for DownloadHandlerAdapter {
     }
 }
 
+#[cfg(not(windows))]
 fn default_downloads_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     let dl = home.join("Downloads");
@@ -623,30 +664,31 @@ fn default_downloads_dir() -> Option<PathBuf> {
     }
 }
 
-fn resolve_lexically_contained(root: &Path, relative: &str) -> Option<PathBuf> {
-    let mut normalized = root.to_path_buf();
-    let mut depth = 0usize;
-    for comp in Path::new(relative).components() {
-        match comp {
-            Component::Normal(part) => {
-                normalized.push(part);
-                depth += 1;
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if depth == 0 {
-                    return None;
+#[cfg(windows)]
+fn default_downloads_dir() -> Option<PathBuf> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG},
+    };
+
+    unsafe {
+        if let Ok(pwstr) = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None) {
+            let parsed = pwstr.to_string().ok();
+            CoTaskMemFree(Some(pwstr.0.cast()));
+            if let Some(path_str) = parsed {
+                let dir = PathBuf::from(path_str);
+                if dir.is_dir() {
+                    return Some(dir);
                 }
-                normalized.pop();
-                depth -= 1;
             }
-            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    if depth == 0 {
-        None
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
+    let dl = home.join("Downloads");
+    if dl.is_dir() {
+        Some(dl)
     } else {
-        Some(normalized)
+        Some(home)
     }
 }
 
@@ -658,6 +700,9 @@ fn is_our_temp_filename(path: &Path) -> bool {
 
 fn remove_temp_file_safely(path: &Path) {
     if !is_our_temp_filename(path) {
+        return;
+    }
+    if is_symlink_or_junction(path).unwrap_or(true) {
         return;
     }
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -676,7 +721,7 @@ fn cleanup_orphaned_temps_from_ledger(ledger_path: &Path, log: &Logger) {
             let mut removed = 0usize;
             for item in parsed.temps {
                 let path = PathBuf::from(item);
-                if is_our_temp_filename(&path) {
+                if is_our_temp_filename(&path) && !is_symlink_or_junction(&path).unwrap_or(true) {
                     if let Ok(meta) = fs::symlink_metadata(&path) {
                         if meta.file_type().is_file() && fs::remove_file(&path).is_ok() {
                             removed += 1;
@@ -740,7 +785,83 @@ fn prompt_save_panel(initial_dir: Option<&Path>, suggested_name: &str) -> Option
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn prompt_save_panel(initial_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
+    // Run `IFileSaveDialog` on a dedicated STA thread with `hwndOwner = None` so invoking it
+    // synchronously inside WebView2's `DownloadStarting` callback never causes COM re-entrancy
+    // or a cross-thread owner HWND deadlock.
+    let dir_owned = initial_dir.map(Path::to_path_buf).or_else(default_downloads_dir);
+    let name_owned = super::fs_util::sanitize_windows_filename(suggested_name);
+    std::thread::spawn(move || show_windows_save_dialog(dir_owned.as_deref(), &name_owned))
+        .join()
+        .ok()
+        .flatten()
+}
+
+#[cfg(windows)]
+fn show_windows_save_dialog(initial_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
+    use windows::{
+        core::HSTRING,
+        Win32::{
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+            },
+            UI::Shell::{
+                FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+                FOS_FORCEFILESYSTEM, FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
+                SIGDN_FILESYSPATH,
+            },
+        },
+    };
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let com_initialized = hr.is_ok();
+        let _guard = ComGuard(com_initialized);
+
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Ok(opts) = dialog.GetOptions() {
+            let _ = dialog.SetOptions(
+                opts | FOS_OVERWRITEPROMPT
+                    | FOS_PATHMUSTEXIST
+                    | FOS_NOREADONLYRETURN
+                    | FOS_FORCEFILESYSTEM,
+            );
+        }
+        let name_h = HSTRING::from(suggested_name);
+        let _ = dialog.SetFileName(&name_h);
+
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            let dir_h = HSTRING::from(dir.as_os_str());
+            if let Ok(folder_item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&dir_h, None) {
+                let _ = dialog.SetFolder(&folder_item);
+            }
+        }
+
+        // Returns Err (ERROR_CANCELLED) when user cancels.
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0.cast()));
+        path_str
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn prompt_save_panel(_initial_dir: Option<&Path>, _suggested_name: &str) -> Option<PathBuf> {
     None
 }

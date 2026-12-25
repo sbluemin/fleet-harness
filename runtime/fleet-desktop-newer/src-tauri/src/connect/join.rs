@@ -989,6 +989,7 @@ async fn read_body_capped(mut body: hyper::body::Incoming, max_bytes: usize) -> 
     Some(if overflowed { Bytes::new() } else { buf.freeze() })
 }
 
+#[cfg(unix)]
 fn local_hostname() -> String {
     let mut buf = [0u8; 256];
     let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
@@ -997,6 +998,39 @@ fn local_hostname() -> String {
     }
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..len]).trim().to_owned()
+}
+
+#[cfg(windows)]
+fn local_hostname() -> String {
+    use windows::{
+        core::PWSTR,
+        Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW},
+    };
+
+    let mut len: u32 = 256;
+    let mut buf = vec![0u16; len as usize];
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNameDnsHostname,
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+        .is_ok()
+    };
+    if ok {
+        let name = String::from_utf16_lossy(&buf[..len as usize]).trim().to_owned();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    std::env::var("COMPUTERNAME")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_hostname() -> String {
+    String::new()
 }
 
 // ─── Bridge argument validators ───────────────────────────────────────────────
