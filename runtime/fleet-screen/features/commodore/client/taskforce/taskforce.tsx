@@ -57,13 +57,14 @@ import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from
 import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
 import { taskforceAccent } from "./taskforce-accent.js";
+import { TaskforceStack } from "./taskforce-stack.js";
 import { TaskforceActivityPanel } from "./taskforce-activity-panel.js";
 import { isTaskforceActivityPanelDockedOpen, subscribeTaskforceActivityPanel } from "./taskforce-activity-panel-store.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
 const SURFACE = TASKFORCE_SURFACE_ID;
-export { connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID };
+export { connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID, TaskforceStack };
 export interface TaskforceRoundtablePort {
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
@@ -189,17 +190,6 @@ const memberName = (id: string, language: string) => {
   const row = readCommodoreList().find((row) => row.commodoreId === id);
   return row ? commodoreSectionLabel(row, language === "ko" ? "사령관" : "Commodore") : language === "ko" ? "사령관" : "Commodore";
 };
-
-export function TaskforceStack({ members, size = 32 }: { readonly members: readonly string[]; readonly judging?: readonly string[]; readonly size?: number }) {
-  const shown = members.slice(0, 4);
-  const avatarSize = size === 32 ? 18 : shown.length <= 1 ? size : Math.round(size * 0.6);
-  const style = size !== 32 ? { ["--taskforce-stack-size" as string]: `${size}px` } : undefined;
-  return (
-    <span className="taskforce-stack" data-count={shown.length} style={style} aria-hidden="true">
-      {shown.map((id) => <CommodoreAvatar key={id} commodoreId={id} state="idle" size={avatarSize} label="" decorative hideBadge />)}
-    </span>
-  );
-}
 
 /**
  * TF 행의 우클릭 메뉴 — 사령관 행과 같은 자리에 서고, 삭제에 더해 사용자 섹션

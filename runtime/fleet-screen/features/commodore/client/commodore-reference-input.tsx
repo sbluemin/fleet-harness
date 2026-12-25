@@ -62,10 +62,11 @@ import { CommodoreAvatar } from "./commodore-avatar.js";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js";
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
-import { useReferenceGroups } from "./commodore-reference-groups.js";
+import { useMentionableCommodores, useReferenceGroups, type ReferenceOwner } from "./commodore-reference-groups.js";
 import { useOperationMentions, type OperationMentionSource } from "./operation-mentions.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { useTaskforces } from "./taskforce/state.js";
+import { TaskforceStack } from "./taskforce/taskforce-stack.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -434,6 +435,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     if (refItem.kind === "commodore") {
       return <CommodoreAvatar commodoreId={refItem.id} state="idle" size={16} label="" decorative />;
     }
+    if (refItem.kind === "taskforce") {
+      return <TaskforceRefMark taskforceId={refItem.id} size={16} />;
+    }
     if (refItem.kind === "peerObjective" && refItem.commodoreId) {
       return <ReferenceMark theaterId={refItem.commodoreId} objectiveId={refItem.id} size={16} />;
     }
@@ -571,6 +575,7 @@ function CommodoreReferenceDeck({
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
   const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const mentionableCommodores = useMentionableCommodores(t("commodore.name"), atOpen && isAdmiral);
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
@@ -622,7 +627,7 @@ function CommodoreReferenceDeck({
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
   const taskforces = useTaskforces();
-  // ── `@` 섹션: 추가 · 작전(제독) · 열린 탭 · 플러그인 · 태스크포스(제독) · 사령관(제독 외) (빈 섹션 자동 숨김) ────
+  // ── `@` 섹션: 추가 · 작전(제독) · 태스크포스 및 사령관(제독) · 열린 탭 · 플러그인 · 사령관과 지휘관(제독 외) (빈 섹션 자동 숨김) ────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
@@ -687,7 +692,47 @@ function CommodoreReferenceDeck({
     };
     addOperations("operations", ct("composer.deck.section.operations"), operationMentions.recent, query ? undefined : ct("composer.deck.searchAll"));
 
-    // 2. 열린 브라우저 탭은 스크롤 없이 바로 고를 수 있도록 추가 직후에 둔다. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
+    const commodoreItem = (owner: ReferenceOwner, options: { readonly matchedIndices?: readonly number[]; readonly currentLabel?: string; readonly unmatched?: boolean } = {}): UnifiedDeckItem => {
+      const key = `commodore:${owner.id}`;
+      const isTaken = takenKeys.has(key);
+      const description = owner.description || t("commodore.name");
+      return {
+        id: key,
+        label: owner.label,
+        matchedIndices: options.matchedIndices,
+        desc: description,
+        tone: "teal",
+        icon: <CommodoreAvatar commodoreId={owner.id} state={owner.running ? "running" : "idle"} size={16} label="" decorative />,
+        disabled: !!options.currentLabel || !!options.unmatched || isTaken || totalFull || entityFull,
+        ariaLabel: [owner.label, t("commodore.name"), options.currentLabel, description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+        value: options.currentLabel,
+        meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
+        onSelect: () => pickInlineRef(toInlineRef({ id: owner.id, title: owner.label, kind: "commodore" })),
+      };
+    };
+
+    // 2. 태스크포스 및 사령관(제독 전용). 지휘관은 싣지 않는다.
+    if (isAdmiral) {
+      const crewItems = taskforces.map((tf): UnifiedDeckItem => {
+        const key = `taskforce:${tf.id}`;
+        const isTaken = takenKeys.has(key);
+        return {
+          id: key,
+          label: tf.name,
+          desc: tf.topic,
+          tone: "indigo",
+          icon: <TaskforceRefMark taskforceId={tf.id} size={16} />,
+          disabled: isTaken || totalFull || entityFull,
+          ariaLabel: [tf.name, tf.topic, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
+          onSelect: () => pickInlineRef(toInlineRef({ id: tf.id, title: tf.name, kind: "taskforce" })),
+        };
+      });
+      for (const owner of mentionableCommodores) crewItems.push({ ...commodoreItem(owner), searchText: owner.aliases.join(" ") });
+      sections.push({ id: "crew", title: ct("composer.deck.section.crew"), items: crewItems });
+    }
+
+    // 3. 열린 브라우저 탭은 바로 고를 수 있도록 플러그인보다 앞에 둔다. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
     const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenKeys, totalFull, pickInlineRef);
     sections.push(...builtins.tabs);
     if (builtins.plugins.length || installedPlugins.length) {
@@ -716,63 +761,15 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 3. 태스크포스(제독 전용 — 일반 섹션과 동일하게 검색 필터링·빈 섹션 숨김)
-    if (isAdmiral && taskforces.length > 0) {
-      const taskforceItems: UnifiedDeckItem[] = taskforces.map((tf) => {
-        const key = `taskforce:${tf.id}`;
-        const isTaken = takenKeys.has(key);
-        return {
-          id: key,
-          label: tf.name,
-          desc: tf.topic,
-          tone: "indigo",
-          icon: <ComposerRefIcon name="users" />,
-          disabled: isTaken || totalFull || entityFull,
-          ariaLabel: [tf.name, tf.topic, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
-          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
-          onSelect: () => pickInlineRef({
-            id: tf.id,
-            label: tf.name,
-            kind: "taskforce",
-            tone: "indigo",
-            iconKey: "users",
-          }),
-        };
-      });
-      sections.push({
-        id: "taskforces",
-        title: ct("composer.deck.section.taskforces"),
-        items: taskforceItems,
-      });
-    }
-
     // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
     const items: UnifiedDeckItem[] = [];
     for (const { owner, match, children } of groups) {
       const current = owner.id === theaterId;
-      const key = `commodore:${owner.id}`;
-      const isTaken = takenKeys.has(key);
-      const description = owner.description || t("commodore.name");
-      const currentLabel = current ? coreT("chrome.objectiveRecordSearch.current") : "";
-      items.push({
-        id: key,
-        label: owner.label,
+      items.push(commodoreItem(owner, {
         matchedIndices: match?.matchedIndices,
-        desc: description,
-        tone: "teal",
-        icon: <CommodoreAvatar commodoreId={owner.id} state={owner.running ? "running" : "idle"} size={16} label="" decorative />,
-        disabled: current || (!!query && !match) || isTaken || totalFull || entityFull,
-        ariaLabel: [owner.label, t("commodore.name"), currentLabel, description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
-        value: currentLabel,
-        meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
-        onSelect: () => pickInlineRef({
-          id: owner.id,
-          label: owner.label,
-          kind: "commodore",
-          tone: "teal",
-          iconKey: "person",
-        }),
-      });
+        currentLabel: current ? coreT("chrome.objectiveRecordSearch.current") : "",
+        unmatched: !!query && !match,
+      }));
 
       for (const { objective, match: childMatch } of children) {
         const ref: CommodoreReference = current
@@ -858,6 +855,7 @@ function CommodoreReferenceDeck({
     operationMentions,
     groups,
     taskforces,
+    mentionableCommodores,
     abbreviated,
     query,
     theaterId,
@@ -1177,12 +1175,19 @@ function PluginRefMark({ pluginId, fallbackUrl }: { readonly pluginId: string; r
   return <ComposerPluginIcon iconUrl={fallbackUrl ?? catalogUrl} />;
 }
 
+/** 지워졌거나 아직 읽지 못한 태스크포스는 사람들 아이콘으로 남긴다. */
+function TaskforceRefMark({ taskforceId, size }: { readonly taskforceId: string; readonly size: number }) {
+  const members = useTaskforces().find((taskforce) => taskforce.id === taskforceId)?.members;
+  return members?.length ? <TaskforceStack members={members} size={size} /> : <ComposerRefIcon name="users" />;
+}
+
 /**
- * 지휘관(목표)·동료 사령관·플러그인·파일의 16px 표식 — 목록 행·입력 토큰·기록 말풍선이 같이 쓴다.
+ * 지휘관(목표)·동료 사령관·태스크포스·플러그인·파일의 16px 표식 — 목록 행·입력 토큰·기록 말풍선이 같이 쓴다.
  */
 export function ReferenceMark({ theaterId, objectiveId, size }: { readonly theaterId: string; readonly objectiveId: string; readonly size: number }) {
   useObjectiveTheater(theaterId);
   if (objectiveId.startsWith("commodore:")) return <CommodoreAvatar commodoreId={objectiveId.slice("commodore:".length)} state="idle" size={size} label="" decorative />;
+  if (objectiveId.startsWith("taskforce:")) return <TaskforceRefMark taskforceId={objectiveId.slice("taskforce:".length)} size={size} />;
   if (objectiveId.startsWith("plugin:")) return <PluginRefMark pluginId={objectiveId.slice("plugin:".length)} />;
   if (objectiveId.startsWith("file:")) return <ComposerRefIcon name="folder" />;
   return renderObjectiveAvatar(theaterId, objectiveId, size);

@@ -11,7 +11,7 @@ import { commodoreSectionLabel, useCommodoreList } from "./commodore-list.js";
 const MAX_COMMODORES = 3;
 const MAX_COMMANDERS = 2;
 
-interface Owner {
+export interface ReferenceOwner {
   readonly id: string;
   readonly label: string;
   readonly description: string;
@@ -20,12 +20,12 @@ interface Owner {
 }
 
 interface ReferenceGroup {
-  readonly owner: Owner;
+  readonly owner: ReferenceOwner;
   readonly match: PaletteCommandMatch | null;
   readonly children: { objective: Objective; match: PaletteCommandMatch | null }[];
 }
 
-function ownerOf(id: string, row: ConsoleCommodoreSummary | undefined, fallback: string): Owner {
+function ownerOf(id: string, row: ConsoleCommodoreSummary | undefined, fallback: string): ReferenceOwner {
   const theaters = row?.theaters.map((theater) => theater.label) ?? [];
   const label = row ? commodoreSectionLabel(row, row.label || fallback) : fallback;
   return {
@@ -43,13 +43,13 @@ function subscribeBoards(listener: () => void) {
 }
 
 interface Board {
-  readonly owner: Owner;
+  readonly owner: ReferenceOwner;
   readonly live: readonly Objective[];
   readonly finished: readonly Objective[];
 }
 
 // 한 사령관의 스냅샷만 구독하면 뒤늦게 도착한 동료의 보드나 완료 목록이 검색에 반영되지 않는다.
-function boardReader(owners: readonly Owner[]) {
+function boardReader(owners: readonly ReferenceOwner[]) {
   let snapshot: Board[] = [];
   return () => {
     if (snapshot.length !== owners.length || snapshot.some(({ owner, live, finished }) =>
@@ -98,6 +98,12 @@ function searchGroups(boards: readonly Board[], query: string): ReferenceGroup[]
     if (objective) group.children.push({ objective, match });
   }
   return [...groups];
+}
+
+/** 제독이 부를 수 있는 사령관 모두. 지휘관은 싣지 않는다. */
+export function useMentionableCommodores(fallback: string, open: boolean): readonly ReferenceOwner[] {
+  const rows = useCommodoreList();
+  return useMemo(() => open ? rows.filter((row) => row.active).map((row) => ownerOf(row.commodoreId, row, fallback)) : [], [open, rows, fallback]);
 }
 
 export function useReferenceGroups(
