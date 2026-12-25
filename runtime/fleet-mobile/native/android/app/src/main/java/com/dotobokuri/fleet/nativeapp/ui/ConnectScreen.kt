@@ -1,29 +1,27 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,32 +35,23 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,20 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -96,7 +79,6 @@ import com.dotobokuri.fleet.nativeapp.connections.QrScannerOverlay
 import com.dotobokuri.fleet.nativeapp.connections.SecureWindowEffect
 
 /** Opening or dismissing the picker must not invalidate the live session. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
   if (!state.managerVisible) return
@@ -135,37 +117,26 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
       onRename = { vm.renameConsole(entry.id, it).also { ok -> if (ok) selected = null } },
       onForget = { if (vm.forgetConsole(entry.id)) selected = null },
     )
-    else -> ModalBottomSheet(onDismissRequest = vm::dismissConsoleManager,
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-          Text(strings.consolesTitle, fontWeight = FontWeight.SemiBold)
-          IconButton(onClick = vm::dismissConsoleManager, modifier = Modifier.align(Alignment.CenterEnd)) {
-            Icon(Icons.Outlined.Close, contentDescription = strings.close)
-          }
-        }
-        (state.managerError ?: state.errorMessage)?.let { NoticeCallout(it, isError = true) }
-        state.consoles.forEach { item ->
-          ConsoleRowCard(item, strings, isConnecting = false, enabled = true,
-            onClick = {
-              when (item.state) {
-                ConsoleState.READY -> vm.selectConsole(item.id)
-                ConsoleState.CLOSED -> vm.reopenConsole(item.id)
-                ConsoleState.UNPAIRED -> { selected = item.id; adding = true }
-              }
-            },
-            onMoreClick = { selected = item.id }, active = state.activeConsoleId == item.id)
-        }
-        HorizontalDivider(Modifier.padding(vertical = 12.dp))
-        SheetActionRow(Icons.Outlined.Add, strings.addConsole) { adding = true }
-        SheetActionRow(Icons.Outlined.QrCodeScanner, strings.scanAction) { scanning = true }
-        Spacer(Modifier.navigationBarsPadding().height(16.dp))
+    else -> FleetSheet(strings.consolesTitle, vm::dismissConsoleManager) {
+      (state.managerError ?: state.errorMessage)?.let { NoticeCallout(it, isError = true) }
+      state.consoles.forEach { item ->
+        ConsoleRow(item, strings, isConnecting = false, enabled = true,
+          onClick = {
+            when (item.state) {
+              ConsoleState.READY -> vm.selectConsole(item.id)
+              ConsoleState.CLOSED -> vm.reopenConsole(item.id)
+              ConsoleState.UNPAIRED -> { selected = item.id; adding = true }
+            }
+          },
+          onMoreClick = { selected = item.id }, active = state.activeConsoleId == item.id)
       }
+      HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = LocalFleetTokens.current.hairline)
+      FleetSheetAction(Icons.Outlined.Add, strings.addConsole) { adding = true }
+      FleetSheetAction(Icons.Outlined.QrCodeScanner, strings.scanAction) { scanning = true }
     }
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectScreen(
   state: FleetUiState.Disconnected,
@@ -197,7 +168,7 @@ fun ConnectScreen(
           Text(strings.connecting, modifier = Modifier.padding(top = 12.dp))
         }
       } else if (state.consoles.isEmpty()) {
-        EmptyConnectCardView(
+        EmptyConnectView(
           state = state,
           strings = strings,
           onLinkChange = onLinkChange,
@@ -264,13 +235,9 @@ fun ConnectScreen(
   }
 }
 
-/**
- * 0-console empty view matching the 6272638ac reference card layout:
- * soft neutral backdrop, centered rounded card, F monogram tile, large title, body,
- * link field, and side-by-side "Add console" + "QR" actions with calm entrance motion.
- */
+/** First run: what is missing in one line, the link field, one main action and the scanner. */
 @Composable
-private fun EmptyConnectCardView(
+private fun EmptyConnectView(
   state: FleetUiState.Disconnected,
   strings: ConnectionsStrings,
   onLinkChange: (String) -> Unit,
@@ -278,10 +245,9 @@ private fun EmptyConnectCardView(
   onOpenScanner: () -> Unit,
   onDismissStorageNotice: () -> Unit,
 ) {
-  var entered by remember { mutableStateOf(false) }
+  val tokens = LocalFleetTokens.current
   val keyboardController = LocalSoftwareKeyboardController.current
-
-  LaunchedEffect(Unit) { entered = true }
+  val submit = { keyboardController?.hide(); onConnect() }
 
   Box(
     modifier = Modifier
@@ -290,114 +256,63 @@ private fun EmptyConnectCardView(
       .navigationBarsPadding()
       .imePadding()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 20.dp, vertical = 24.dp),
+      .padding(horizontal = FleetSpace.Page, vertical = 24.dp),
     contentAlignment = Alignment.Center,
   ) {
-    AnimatedVisibility(
-      visible = entered,
-      enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-        slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 16 },
-    ) {
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .widthIn(max = 400.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-      ) {
-        Column(
-          modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Image(
-            painter = painterResource(R.drawable.fleet_icon),
-            contentDescription = null,
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)),
-          )
-
-          Spacer(modifier = Modifier.height(22.dp))
-
-          Text(
-            text = strings.emptyTitle,
-            style = MaterialTheme.typography.headlineMedium.copy(
-              fontWeight = FontWeight.Bold,
-              lineHeight = 34.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-          )
-
-          Spacer(modifier = Modifier.height(14.dp))
-
-          Text(
-            text = strings.emptyBody,
-            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-          )
-
-          if (state.storageNotice != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            NoticeCallout(state.storageNotice, isError = false, onDismiss = onDismissStorageNotice, closeLabel = strings.close)
-          }
-
-          Spacer(modifier = Modifier.height(22.dp))
-
-          SecureLinkField(
-            value = state.linkInput,
-            onValueChange = onLinkChange,
-            enabled = !state.isConnecting,
-            placeholder = strings.addPlaceholder,
-            strings = strings,
-            onSubmit = { keyboardController?.hide(); onConnect() },
-          )
-
-          if (state.errorMessage != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            NoticeCallout(state.errorMessage, isError = true)
-          }
-
-          Spacer(modifier = Modifier.height(16.dp))
-
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Button(
-              onClick = { keyboardController?.hide(); onConnect() },
-              enabled = !state.isConnecting && state.linkInput.isNotBlank(),
-              shape = RoundedCornerShape(10.dp),
-              contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-              modifier = Modifier.height(42.dp),
-            ) {
-              if (state.isConnecting) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(16.dp),
-                  strokeWidth = 2.dp,
-                  color = MaterialTheme.colorScheme.onPrimary,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(strings.connecting, style = MaterialTheme.typography.labelLarge)
-              } else {
-                Text(strings.addSubmit, style = MaterialTheme.typography.labelLarge)
-              }
-            }
-
-            OutlinedButton(
-              onClick = { keyboardController?.hide(); onOpenScanner() },
-              enabled = !state.isConnecting,
-              shape = RoundedCornerShape(10.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-              modifier = Modifier.height(42.dp),
-            ) {
-              Text(strings.scanQr, style = MaterialTheme.typography.labelLarge)
-            }
-          }
-        }
+    Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+      Image(painterResource(R.drawable.fleet_icon), null, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+      Text(
+        strings.emptyTitle, Modifier.padding(top = 20.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleLarge, color = tokens.textPrimary, textAlign = TextAlign.Center,
+      )
+      Text(
+        strings.emptyBody, Modifier.padding(top = 8.dp, bottom = 24.dp),
+        style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary, textAlign = TextAlign.Center,
+      )
+      state.storageNotice?.let {
+        NoticeCallout(it, isError = false, onDismiss = onDismissStorageNotice, closeLabel = strings.close)
       }
+      SecureLinkField(state.linkInput, onLinkChange, !state.isConnecting, strings.addPlaceholder, strings, submit)
+      state.errorMessage?.let { NoticeCallout(it, isError = true) }
+      MainButton(
+        if (state.isConnecting) strings.connecting else strings.addSubmit,
+        Modifier.fillMaxWidth().padding(top = 16.dp),
+        enabled = !state.isConnecting && state.linkInput.isNotBlank(), isBusy = state.isConnecting, onClick = submit,
+      )
+      TextButton(
+        onClick = { keyboardController?.hide(); onOpenScanner() },
+        enabled = !state.isConnecting,
+        modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp),
+      ) { Text(strings.scanAction) }
     }
+  }
+}
+
+/** The one filled action of a page or sheet. */
+@Composable
+private fun MainButton(
+  label: String,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+  isBusy: Boolean = false,
+  danger: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val tokens = LocalFleetTokens.current
+  Button(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = modifier.heightIn(min = 52.dp),
+    shape = CircleShape,
+    colors = ButtonDefaults.buttonColors(
+      containerColor = if (danger) tokens.dangerFill else tokens.brass,
+      contentColor = if (danger) tokens.onDanger else tokens.onBrass,
+    ),
+  ) {
+    if (isBusy) {
+      CircularProgressIndicator(Modifier.padding(end = 8.dp).size(16.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+    }
+    Text(label, style = MaterialTheme.typography.bodyLarge)
   }
 }
 
@@ -411,45 +326,19 @@ private fun ConsoleManagerView(
   onOpenScanner: () -> Unit,
   onDismissStorageNotice: () -> Unit,
 ) {
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .statusBarsPadding()
-      .navigationBarsPadding()
-      .padding(horizontal = 20.dp, vertical = 20.dp),
-  ) {
-    Text(
-      text = strings.wordmark,
-      style = MaterialTheme.typography.headlineMedium.copy(
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.5).sp,
-      ),
-      color = MaterialTheme.colorScheme.onBackground,
-    )
-    Spacer(modifier = Modifier.height(4.dp))
-    Text(
-      text = strings.consolesTitle,
-      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    if (state.storageNotice != null) {
-      Spacer(modifier = Modifier.height(12.dp))
-      NoticeCallout(state.storageNotice, isError = false, onDismiss = onDismissStorageNotice, closeLabel = strings.close)
+  Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), contentAlignment = Alignment.Center) {
+      FleetTitle(strings.consolesTitle, Modifier.semantics { heading() })
+    }
+    state.storageNotice?.let {
+      NoticeCallout(it, isError = false, onDismiss = onDismissStorageNotice, closeLabel = strings.close)
     }
     if (state.errorMessage != null && !state.showAddForm && state.repairTargetId == null) {
-      Spacer(modifier = Modifier.height(12.dp))
       NoticeCallout(state.errorMessage, isError = true)
     }
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    Column(
-      modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
       state.consoles.forEach { entry ->
-        ConsoleRowCard(
+        ConsoleRow(
           entry = entry,
           strings = strings,
           isConnecting = state.isConnecting && state.connectingConsoleId == entry.id,
@@ -459,39 +348,19 @@ private fun ConsoleManagerView(
         )
       }
     }
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+      Modifier.fillMaxWidth().padding(horizontal = FleetSpace.Page, vertical = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Button(
-        onClick = onAddConsole,
-        enabled = !state.isConnecting,
-        modifier = Modifier.weight(1f).height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-      ) {
-        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(strings.addConsole, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      OutlinedButton(
-        onClick = onOpenScanner,
-        enabled = !state.isConnecting,
-        modifier = Modifier.height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-      ) {
-        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(strings.scanQr)
-      }
+      MainButton(strings.addConsole, Modifier.fillMaxWidth(), enabled = !state.isConnecting, onClick = onAddConsole)
+      TextButton(onOpenScanner, Modifier.heightIn(min = 48.dp), enabled = !state.isConnecting) { Text(strings.scanAction) }
     }
   }
 }
 
+/** A name. The second line appears only when the console cannot be used as usual. */
 @Composable
-private fun ConsoleRowCard(
+private fun ConsoleRow(
   entry: ConsoleEntry,
   strings: ConnectionsStrings,
   isConnecting: Boolean,
@@ -501,101 +370,39 @@ private fun ConsoleRowCard(
   active: Boolean = false,
 ) {
   val tokens = LocalFleetTokens.current
-  val (statusText, dotColor) = when (entry.state) {
-    ConsoleState.READY -> strings.statusReady to tokens.positive
-    ConsoleState.CLOSED -> strings.statusClosed to tokens.textTertiary
-    ConsoleState.UNPAIRED -> strings.statusUnpaired to tokens.coral
+  val status = when {
+    isConnecting -> strings.connecting
+    entry.state == ConsoleState.CLOSED -> strings.statusClosed
+    entry.state == ConsoleState.UNPAIRED -> strings.statusUnpaired
+    entry.accessGrade != null && entry.isReadOnly -> strings.readOnly
+    else -> null
   }
-
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    color = MaterialTheme.colorScheme.surface,
-    shape = RoundedCornerShape(16.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
-    val rowModifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
-      .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
-    if (LocalDensity.current.fontScale >= 1.3f) {
-      Column(rowModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          if (active) {
-            Icon(Icons.Outlined.Check, contentDescription = null)
-            Text(if (strings.isKorean) "현재 콘솔" else "Current console", style = MaterialTheme.typography.labelMedium)
-          }
-          Spacer(Modifier.weight(1f))
-          if (isConnecting) {
-            CircularProgressIndicator(Modifier.size(20.dp))
-          } else {
-            IconButton(onClick = onMoreClick, enabled = enabled) {
-              Icon(Icons.Outlined.MoreVert, contentDescription = "${entry.label}: ${strings.moreActions}")
-            }
-          }
-        }
-        Text(entry.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-        Text(if (isConnecting) strings.connecting else statusText, style = MaterialTheme.typography.bodyMedium)
-        AccessBadge(entry, strings)
+  FleetRow(
+    title = entry.label,
+    subtitle = status,
+    onClick = { if (enabled) onClick() },
+    modifier = Modifier.semantics {
+      if (active) stateDescription = if (strings.isKorean) "현재 콘솔" else "Current console"
+      if (!enabled) disabled()
+    },
+    leading = {
+      Box(Modifier.size(36.dp).clip(CircleShape).background(tokens.surfaceRaised), contentAlignment = Alignment.Center) {
+        Text(entry.monogram, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
       }
-      return@Surface
-    }
-    Row(modifier = rowModifier, verticalAlignment = Alignment.CenterVertically) {
-      Box(
-        modifier = Modifier.size(40.dp).clip(CircleShape).background(tokens.surfaceRaised),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(entry.monogram, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
-      }
-      Spacer(modifier = Modifier.width(12.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = entry.label,
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        AccessBadge(entry, strings)
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = if (isConnecting) strings.connecting else statusText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+    },
+    trailing = {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        if (active) Icon(Icons.Outlined.Check, null, Modifier.size(22.dp), tint = tokens.textPrimary)
+        if (isConnecting) {
+          CircularProgressIndicator(Modifier.padding(end = 12.dp).size(18.dp), strokeWidth = 2.dp)
+        } else {
+          FleetIconButton(Icons.Outlined.MoreHoriz, "${entry.label}: ${strings.moreActions}", onMoreClick, enabled = enabled)
         }
       }
-      if (isConnecting) {
-        CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp).size(18.dp), strokeWidth = 2.dp)
-      } else {
-        if (active) Icon(Icons.Outlined.Check, contentDescription = if (strings.isKorean) "현재 콘솔" else "Current console")
-        IconButton(onClick = onMoreClick, enabled = enabled) {
-          Icon(
-            Icons.Outlined.MoreVert,
-            contentDescription = "${entry.label}: ${strings.moreActions}",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-    }
-  }
+    },
+  )
 }
 
-@Composable
-private fun AccessBadge(entry: ConsoleEntry, strings: ConnectionsStrings) {
-  if (entry.state != ConsoleState.READY || entry.accessGrade == null) return
-  Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(999.dp)) {
-    Text(
-      text = if (entry.isReadOnly) strings.readOnly else strings.fullControl,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSecondaryContainer,
-      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-    )
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddConsoleSheet(
   state: FleetUiState.Disconnected,
@@ -607,63 +414,37 @@ private fun AddConsoleSheet(
   onDismiss: () -> Unit,
 ) {
   val keyboardController = LocalSoftwareKeyboardController.current
-
-  ModalBottomSheet(
-    onDismissRequest = { if (!state.isConnecting) onDismiss() },
-    properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+  val submit = { keyboardController?.hide(); onSubmit() }
+  FleetSheet(
+    title = if (isRepair) strings.repairTitle else strings.addConsoleTitle,
+    onDismiss = { if (!state.isConnecting) onDismiss() },
+    isSecure = true,
   ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
-    ) {
+    Column(Modifier.padding(horizontal = FleetSpace.Page), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(
-        text = if (isRepair) strings.repairTitle else strings.addConsoleTitle,
-        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+        strings.linkHint, Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        style = MaterialTheme.typography.bodySmall, color = LocalFleetTokens.current.textSecondary,
       )
-      Spacer(modifier = Modifier.height(6.dp))
-      Text(strings.linkHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Spacer(modifier = Modifier.height(14.dp))
       SecureLinkField(
-        value = state.linkInput,
-        onValueChange = onLinkChange,
-        enabled = !state.isConnecting,
-        placeholder = if (isRepair) strings.repairPlaceholder else strings.addPlaceholder,
-        strings = strings,
-        onSubmit = { keyboardController?.hide(); onSubmit() },
+        state.linkInput, onLinkChange, !state.isConnecting,
+        if (isRepair) strings.repairPlaceholder else strings.addPlaceholder, strings, submit,
       )
-      if (state.errorMessage != null) {
-        Spacer(modifier = Modifier.height(12.dp))
-        NoticeCallout(state.errorMessage, isError = true)
+      state.errorMessage?.let { NoticeCallout(it, isError = true) }
+      MainButton(
+        if (state.isConnecting) strings.connecting else if (isRepair) strings.repair else strings.addSubmit,
+        Modifier.fillMaxWidth().padding(top = 16.dp),
+        enabled = !state.isConnecting && state.linkInput.isNotBlank(), isBusy = state.isConnecting, onClick = submit,
+      )
+      Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton({ keyboardController?.hide(); onScanQr() }, enabled = !state.isConnecting) { Text(strings.scanAction) }
+        TextButton(onDismiss, enabled = !state.isConnecting) { Text(strings.cancel) }
       }
-      Spacer(modifier = Modifier.height(16.dp))
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-          onClick = { keyboardController?.hide(); onScanQr() },
-          enabled = !state.isConnecting,
-          shape = RoundedCornerShape(10.dp),
-        ) { Text(strings.scanQr) }
-        Spacer(modifier = Modifier.weight(1f))
-        TextButton(onClick = onDismiss, enabled = !state.isConnecting) { Text(strings.cancel) }
-        Button(
-          onClick = { keyboardController?.hide(); onSubmit() },
-          enabled = !state.isConnecting && state.linkInput.isNotBlank(),
-          shape = RoundedCornerShape(10.dp),
-        ) {
-          if (state.isConnecting) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-          } else {
-            Text(if (isRepair) strings.repair else strings.addSubmit)
-          }
-        }
-      }
-      Spacer(modifier = Modifier.height(16.dp))
     }
   }
 }
 
 private enum class ActionMode { MENU, RENAME, CONFIRM_FORGET }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConsoleActionsSheet(
   entry: ConsoleEntry,
@@ -680,83 +461,62 @@ private fun ConsoleActionsSheet(
   var mode by remember(entry.id) { mutableStateOf(ActionMode.MENU) }
   var renameValue by remember(entry.id, entry.label) { mutableStateOf(entry.label) }
 
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
-    ) {
-      Text(strings.manageThisConsole, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Spacer(modifier = Modifier.height(2.dp))
-      Text(entry.label, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Spacer(modifier = Modifier.height(12.dp))
-
-      when (mode) {
-        ActionMode.MENU -> {
-          when (entry.state) {
-            ConsoleState.READY -> {
-              SheetActionRow(Icons.Outlined.SwapHoriz, strings.switchHere, onClick = onSwitch)
-              SheetActionRow(Icons.Outlined.Close, strings.closeLocally, onClick = onCloseLocally)
-            }
-            ConsoleState.CLOSED -> SheetActionRow(Icons.Outlined.Refresh, strings.reconnect, onClick = onReopen)
-            ConsoleState.UNPAIRED -> SheetActionRow(Icons.Outlined.Key, strings.repair, onClick = onRepair)
-          }
-          SheetActionRow(Icons.Outlined.Edit, strings.rename) { renameValue = entry.label; mode = ActionMode.RENAME }
-          HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-          SheetActionRow(Icons.Outlined.DeleteOutline, strings.forget, danger = true) { mode = ActionMode.CONFIRM_FORGET }
-        }
-        ActionMode.RENAME -> {
-          OutlinedTextField(
-            value = renameValue,
-            onValueChange = { if (it.length <= 48) renameValue = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(strings.renameLabel) },
-            shape = RoundedCornerShape(12.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (renameValue.isNotBlank()) onRename(renameValue) }),
+  FleetSheet(if (mode == ActionMode.CONFIRM_FORGET) strings.forgetConfirmTitle(entry.label) else entry.label, onDismiss) {
+    when (mode) {
+      ActionMode.MENU -> {
+        if (entry.state == ConsoleState.READY && entry.accessGrade != null) {
+          FleetGroupNote(
+            if (entry.isReadOnly) strings.readOnly else strings.fullControl,
+            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
           )
-          Spacer(modifier = Modifier.height(14.dp))
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { mode = ActionMode.MENU }) { Text(strings.cancel) }
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(onClick = { onRename(renameValue) }, enabled = renameValue.isNotBlank(), shape = RoundedCornerShape(10.dp)) {
-              Text(strings.save)
-            }
-          }
         }
-        ActionMode.CONFIRM_FORGET -> {
-          Text(strings.forgetConfirmTitle(entry.label), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-          Spacer(modifier = Modifier.height(8.dp))
-          Text(if (active) strings.forgetActiveBody else strings.forgetConfirmBody(entry.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Spacer(modifier = Modifier.height(16.dp))
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { mode = ActionMode.MENU }) { Text(strings.cancel) }
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-              onClick = onForget,
-              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-              shape = RoundedCornerShape(10.dp),
-            ) { Text(strings.forget) }
+        when (entry.state) {
+          ConsoleState.READY -> {
+            if (!active) FleetSheetAction(Icons.Outlined.SwapHoriz, strings.switchHere, onClick = onSwitch)
+            FleetSheetAction(Icons.Outlined.Close, strings.closeLocally, onClick = onCloseLocally)
           }
+          ConsoleState.CLOSED -> FleetSheetAction(Icons.Outlined.Refresh, strings.reconnect, onClick = onReopen)
+          ConsoleState.UNPAIRED -> FleetSheetAction(Icons.Outlined.Key, strings.repair, onClick = onRepair)
         }
+        FleetSheetAction(Icons.Outlined.Edit, strings.rename) { renameValue = entry.label; mode = ActionMode.RENAME }
+        FleetSheetAction(Icons.Outlined.DeleteOutline, strings.forget, danger = true) { mode = ActionMode.CONFIRM_FORGET }
       }
-      Spacer(modifier = Modifier.height(16.dp))
+      ActionMode.RENAME -> Column(Modifier.padding(horizontal = FleetSpace.Page)) {
+        OutlinedTextField(
+          value = renameValue,
+          onValueChange = { if (it.length <= 48) renameValue = it },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+          label = { Text(strings.renameLabel) },
+          shape = FleetShape.Card,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { if (renameValue.isNotBlank()) onRename(renameValue) }),
+        )
+        SheetButtons(strings.save, strings.cancel, renameValue.isNotBlank(), { mode = ActionMode.MENU }) { onRename(renameValue) }
+      }
+      ActionMode.CONFIRM_FORGET -> Column(Modifier.padding(horizontal = FleetSpace.Page)) {
+        Text(
+          if (active) strings.forgetActiveBody else strings.forgetConfirmBody(entry.label),
+          style = MaterialTheme.typography.bodyLarge, color = LocalFleetTokens.current.textSecondary,
+        )
+        SheetButtons(strings.forget, strings.cancel, true, { mode = ActionMode.MENU }, danger = true, onConfirm = onForget)
+      }
     }
   }
 }
 
 @Composable
-private fun SheetActionRow(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
-  val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-  Row(
-    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-    Spacer(modifier = Modifier.width(14.dp))
-    Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = tint)
+private fun SheetButtons(
+  confirm: String,
+  cancel: String,
+  enabled: Boolean,
+  onCancel: () -> Unit,
+  danger: Boolean = false,
+  onConfirm: () -> Unit,
+) {
+  Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    MainButton(confirm, Modifier.fillMaxWidth(), enabled = enabled, danger = danger, onClick = onConfirm)
+    TextButton(onCancel, Modifier.heightIn(min = 48.dp)) { Text(cancel) }
   }
 }
 
@@ -793,10 +553,10 @@ private fun SecureLinkField(
     visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
     keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-    shape = RoundedCornerShape(12.dp),
+    shape = FleetShape.Card,
     colors = OutlinedTextFieldDefaults.colors(
-      unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-      focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+      unfocusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
+      focusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
     ),
   )
 }
@@ -808,21 +568,16 @@ private fun NoticeCallout(
   onDismiss: (() -> Unit)? = null,
   closeLabel: String = "",
 ) {
-  val bg = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
-  val fg = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
-  Surface(modifier = Modifier.fillMaxWidth(), color = bg, shape = RoundedCornerShape(12.dp)) {
-    Row(
-      modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = if (onDismiss != null) 6.dp else 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
-      Spacer(modifier = Modifier.width(10.dp))
-      Text(message, style = MaterialTheme.typography.bodySmall, color = fg, modifier = Modifier.weight(1f))
-      if (onDismiss != null) {
-        IconButton(onClick = onDismiss) {
-          Icon(Icons.Outlined.Close, contentDescription = closeLabel, tint = fg, modifier = Modifier.size(18.dp))
-        }
-      }
-    }
+  val tokens = LocalFleetTokens.current
+  Row(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+      .semantics { if (isError) liveRegion = LiveRegionMode.Polite },
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+      color = if (isError) tokens.coralInk else tokens.textSecondary,
+    )
+    if (onDismiss != null) FleetIconButton(Icons.Outlined.Close, closeLabel, onDismiss)
   }
 }
