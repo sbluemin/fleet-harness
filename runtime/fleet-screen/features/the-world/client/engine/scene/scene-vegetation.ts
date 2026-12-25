@@ -48,17 +48,19 @@ import { ownMat } from "./scene-materials.js";
 import { hash2, isInBrookChannel, meadowSunPatch } from "./scene-math.js";
 import { addContactShadow, addFenceRun } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { changedBounds, RebuildInputCollector, type RebuildInputs, touchesAny } from "./scene-rebuild-diff.js";
 import { isMeadowGround, isThinnedByRegion } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import {
   createFoliageLayer,
   type FoliageLayer,
+  invalidateFoliage,
   isFoliageTileFull,
   pushFoliage,
-  resetFoliage,
-  sealFoliage,
+  replantFoliage,
 } from "./scene-foliage-tiles.js";
 import { addFarTree, type FarTree } from "./scene-instance-range.js";
+import { createSliceJob, type SliceJob } from "./scene-slice-job.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import {
   addCameraOccluder,
@@ -89,6 +91,10 @@ export interface VegetationState {
   flowerTiles: FoliageLayer;
   /** 중심 초원 밖 들꽃 군락. 그 구획을 처음 채울 때 심는다. */
   outerFlowerAnchors: WorldRebuildPass["gladeFlowerAnchors"];
+  /** 풀과 들꽃을 나눠 다시 심는 일. */
+  replanting: SliceJob;
+  /** 화면의 구획이 마지막으로 모두 맞춰진 때의 심는 조건. */
+  settledFoliageInputs: RebuildInputs;
   forestAudioAnchors: { readonly x: number; readonly z: number }[];
   horizonTrunkGeo: CylinderGeometry;
   horizonCanopyGeo: BufferGeometry;
@@ -136,6 +142,8 @@ const horizonPaletteFar = [0x3f7a52, 0x4a8860, 0x387049, 0x569468, 0x447f58, 0x3
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initVegetationState(ctx: SceneContext): void {
   ctx.vegetation.outerFlowerAnchors = [];
+  ctx.vegetation.replanting = createSliceJob();
+  ctx.vegetation.settledFoliageInputs = new Map();
   ctx.vegetation.forestAudioAnchors = [];
   ctx.vegetation.horizonTrunkDayTint = new Color(0x6b5140);
   ctx.vegetation.horizonTrunkNightTint = new Color(0x273245);
@@ -1524,14 +1532,17 @@ function plantFlowerAt(ctx: SceneContext, x: number, y: number, z: number, sc: n
   return pushFoliage(ctx.vegetation.flowerTiles, x, y, z, foliageDummy.matrix, foliageColor);
 }
 
+/** 중심 초원을 심을 때 이만큼 자리를 본 뒤 쉬어 간다. */
+const PLANT_BATCH = 192;
+
 /** 중심 초원의 풀잎을 심는다. 바깥 구획은 카메라가 다가갈 때 `growOuterGrass`가 채운다. */
-export function plantGrass(ctx: SceneContext, pass: WorldRebuildPass): void {
+function* plantGrass(ctx: SceneContext, pass: WorldRebuildPass): Generator<void, void> {
   const { grassTiles } = ctx.vegetation;
-  resetFoliage(grassTiles);
   let gCount = 0;
 
   const INNER_GRASS_QUOTA = 6000;
   for (let attempt = 0; attempt < MAX_GRASS * 3 && gCount < MAX_GRASS; attempt += 1) {
+    if (attempt % PLANT_BATCH === PLANT_BATCH - 1) yield;
     const u1 = hash2(attempt * 1.13, 7.31);
     const u2 = hash2(attempt * 2.71, 19.4);
     // 초반 6,000포기는 중앙 광장~1링 내곽(r <= 62m)에 우선 배분해 지상·비행 전경 밀도를 Before 이상으로 유지
@@ -1550,24 +1561,22 @@ export function plantGrass(ctx: SceneContext, pass: WorldRebuildPass): void {
     plantGrassAt(ctx, gx, gy, gz, attempt, rad > 90.0 ? 1.12 : 1.0);
     gCount += 1;
   }
-  sealFoliage(grassTiles, CORE_COMPLETE_RADIUS);
 }
 
 /** 중심 초원의 들꽃을 심는다. 바깥 구획은 카메라가 다가갈 때 `growOuterFlowers`가 채운다. */
-export function plantWildflowers(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const { flowerTiles } = ctx.vegetation;
+function* plantWildflowers(ctx: SceneContext, pass: WorldRebuildPass): Generator<void, void> {
   const { gladeFlowerAnchors } = pass;
-  resetFoliage(flowerTiles);
-  ctx.vegetation.outerFlowerAnchors = gladeFlowerAnchors.filter((glade) => isOuterMeadow(glade.x, glade.z));
   let fCount = 0;
   // 초원 쉼터·풍차 언덕·숲 군락·강변 주변에 화사한 들꽃 군락 우선 배치
   for (let gi = 0; gi < gladeFlowerAnchors.length && fCount < MAX_FLOWERS; gi += 1) {
     const glade = gladeFlowerAnchors[gi]!;
     if (isOuterMeadow(glade.x, glade.z)) continue;
     fCount += plantGladeFlowers(ctx, pass, glade, gi * 3, MAX_FLOWERS - fCount);
+    if (gi % 8 === 7) yield;
   }
   const innerFlowerStart = fCount;
   for (let attempt = 0; attempt < MAX_FLOWERS * 3 && fCount < MAX_FLOWERS; attempt += 1) {
+    if (attempt % PLANT_BATCH === PLANT_BATCH - 1) yield;
     const u1 = hash2(attempt * 3.17 + 50, 11.7);
     const u2 = hash2(attempt * 5.09 + 20, 29.3);
     const rad =
@@ -1581,7 +1590,60 @@ export function plantWildflowers(ctx: SceneContext, pass: WorldRebuildPass): voi
     if (fy === null) continue;
     if (plantFlowerAt(ctx, fx, fy, fz, 0.78 + hash2(fz, fx) * 0.62, attempt)) fCount += 1;
   }
-  sealFoliage(flowerTiles, CORE_COMPLETE_RADIUS);
+}
+
+/** 풀과 들꽃이 설 자리를 정하는 모든 것. 하나가 바뀌면 그 범위에 걸친 구획만 다시 채운다. */
+function collectFoliageInputs(ctx: SceneContext): RebuildInputs {
+  const { grassClearBoxes, grassClearZones, staticColliders } = ctx.spatial;
+  const inputs = new RebuildInputCollector();
+  for (const v of ctx.core.currentVillages) inputs.addCircle(`v${v.x},${v.z},${v.radius},${v.overallTier}`, v.x, v.z, v.radius + 6);
+  for (const t of ctx.terrain.terrainZoneCache) inputs.addCircle(`t${t.x},${t.z},${t.outerR},${t.targetH}`, t.x, t.z, t.outerR);
+  for (const c of staticColliders) inputs.addCircle(`c${c.x},${c.z},${c.r}`, c.x, c.z, c.r + 0.5);
+  for (const c of grassClearZones) inputs.addCircle(`g${c.x},${c.z},${c.r}`, c.x, c.z, c.r + 0.3);
+  for (const b of grassClearBoxes) {
+    inputs.addCircle(`b${b.cx},${b.cz},${b.halfW},${b.halfD},${b.cosY},${b.sinY}`, b.cx, b.cz, Math.hypot(b.halfW, b.halfD) + 0.5);
+  }
+  for (const s of ctx.roads.roadSegments) {
+    // 더 좁은 길이 가까이 생기면 넓은 길의 여백 판정도 바뀐다. 가장 넓은 길의 여백까지 잡는다.
+    const pad = Math.abs(s.curveAmp) + Math.abs(s.curveAmp2 ?? 0) + s.width + 4.5;
+    inputs.add(
+      `r${s.ax},${s.az},${s.bx},${s.bz},${s.width},${s.curveAmp},${s.curvePhase},${s.curveAmp2 ?? 0},${s.curvePhase2 ?? 0}`,
+      Math.min(s.ax, s.bx) - pad, Math.min(s.az, s.bz) - pad, Math.max(s.ax, s.bx) + pad, Math.max(s.az, s.bz) + pad,
+    );
+  }
+  // 꽃 색은 군락의 순번을 따르므로 순번도 내용에 넣는다.
+  ctx.vegetation.outerFlowerAnchors.forEach((a, i) => {
+    inputs.addCircle(`f${i},${a.x},${a.z},${a.count},${a.minR},${a.spread}`, a.x, a.z, a.minR + a.spread);
+  });
+  return inputs.finish();
+}
+
+function* replantMeadow(ctx: SceneContext, pass: WorldRebuildPass): Generator<void, void> {
+  const { flowerTiles, grassTiles, settledFoliageInputs } = ctx.vegetation;
+  const inputs = collectFoliageInputs(ctx);
+  const changed = changedBounds(settledFoliageInputs, inputs);
+  const isStale = (minX: number, minZ: number, span: number): boolean => touchesAny(changed, minX, minZ, minX + span, minZ + span);
+  yield;
+  yield* replantFoliage(grassTiles, plantGrass(ctx, pass), CORE_COMPLETE_RADIUS, isStale);
+  yield;
+  yield* replantFoliage(flowerTiles, plantWildflowers(ctx, pass), CORE_COMPLETE_RADIUS, isStale);
+  ctx.vegetation.settledFoliageInputs = inputs;
+  ctx.lod.lastLodCamX = Number.NaN;
+}
+
+/** 다시 지은 땅과 길에 맞춰 풀과 들꽃을 다시 심기 시작한다. 처음에는 그 자리에서 끝내고, 그 뒤로는 `updateReplanting`이 나눠 잇는다. */
+export function startReplanting(ctx: SceneContext, pass: WorldRebuildPass): void {
+  const { flowerTiles, grassTiles, replanting } = ctx.vegetation;
+  const first = grassTiles.tiles.size === 0;
+  ctx.vegetation.outerFlowerAnchors = pass.gladeFlowerAnchors.filter((glade) => isOuterMeadow(glade.x, glade.z));
+  invalidateFoliage(grassTiles);
+  invalidateFoliage(flowerTiles);
+  replanting.start(replantMeadow(ctx, pass), performance.now());
+  if (first) replanting.finish();
+}
+
+export function updateReplanting(ctx: SceneContext): void {
+  ctx.vegetation.replanting.step(() => performance.now());
 }
 
 /** 군락 하나의 들꽃을 최대 `limit`송이 심고 심은 수를 돌려준다. `tile`을 주면 그 구획에 드는 것만 심는다. */

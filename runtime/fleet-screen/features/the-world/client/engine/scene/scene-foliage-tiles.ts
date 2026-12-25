@@ -3,6 +3,7 @@
  *
  * - 월드를 정사각 구획으로 나누고, 카메라 근처 구획만 고정 개수의 InstancedMesh에 돌려 담는다. 월드가 커져도 그리는 양과 GPU 버퍼가 늘지 않는다.
  * - 구획 내용은 심는 쪽(`scene-vegetation.ts`)이 정한다. 리빌드 때 한꺼번에 심은 것(`pushFoliage`)과 처음 다가갈 때 채우는 것(`grow`)을 합쳐 한 번만 계산한다.
+ * - 리빌드하는 동안에는 화면에 있는 구획을 그대로 두고 초안(`replantFoliage`)에 나눠 심은 뒤, 내용이 달라진 구획만 한 번에 바꾼다.
  */
 
 import {
@@ -37,6 +38,10 @@ interface FoliageTile {
   grown: boolean;
   /** 리빌드 때 심은 것이 들어 있어 버리면 되살릴 수 없다. */
   pinned: boolean;
+  /** 앞에서부터 이만큼은 리빌드 때 심은 것이고, 나머지는 `grow`가 채운 것이다. */
+  plantedCount: number;
+  /** 이 구획을 계산할 때의 리빌드 번호. */
+  epoch: number;
 }
 
 export interface FoliageSlot {
@@ -58,7 +63,13 @@ export interface FoliageLayer {
   readonly hideDistance: number;
   readonly clearPad: number;
   readonly slots: readonly FoliageSlot[];
-  readonly tiles: Map<number, FoliageTile>;
+  tiles: Map<number, FoliageTile>;
+  /** 지금 심는 것이 들어갈 곳. 평소에는 `tiles`, 다시 심는 동안에는 초안. */
+  target: Map<number, FoliageTile>;
+  /** 심는 조건이 바뀔 때마다 하나씩 는다. */
+  epoch: number;
+  /** `tiles`가 마지막으로 모두 맞춰진 번호. */
+  settledEpoch: number;
   readonly tileSlot: Int16Array;
   clearZones: readonly CircleCollider[];
   /** 구획 하나를 처음 채울 때 한 번 부른다. `pushFoliage`로만 심는다. */
@@ -94,6 +105,7 @@ export function createFoliageLayer(options: {
     parent.add(mesh);
     slots.push({ mesh, tile: -1, fullCount: 0, centerX: 0, centerZ: 0, masked: false });
   }
+  const tiles = new Map<number, FoliageTile>();
   return {
     span,
     dim,
@@ -102,7 +114,10 @@ export function createFoliageLayer(options: {
     hideDistance,
     clearPad,
     slots,
-    tiles: new Map(),
+    tiles,
+    target: tiles,
+    epoch: 0,
+    settledEpoch: 0,
     tileSlot: new Int16Array(dim * dim).fill(-1),
     clearZones: [],
     grow: () => {},
@@ -128,27 +143,13 @@ function maxTilesWithin(r: number): number {
   return best + 2;
 }
 
-/** 이전 배치를 모두 비운다. 이어서 `pushFoliage`로 심고 `sealFoliage`로 마친다. */
-export function resetFoliage(layer: FoliageLayer): void {
-  layer.tiles.clear();
-  for (let i = 0; i < layer.slots.length; i += 1) releaseSlot(layer, layer.slots[i]!);
-}
-
 /** 좌표가 속한 구획에 하나를 심는다. 구획이 가득 찼으면 `false`. */
 export function pushFoliage(layer: FoliageLayer, x: number, y: number, z: number, matrix: Matrix4, color: Color): boolean {
   const index = tileIndexAt(layer, x, z);
-  let tile = layer.tiles.get(index);
+  let tile = layer.target.get(index);
   if (!tile) {
-    tile = {
-      count: 0,
-      matrices: new Float32Array(layer.capacity * 16),
-      colors: new Float32Array(layer.capacity * 3),
-      minY: Infinity,
-      maxY: -Infinity,
-      grown: false,
-      pinned: false,
-    };
-    layer.tiles.set(index, tile);
+    tile = createTile(layer, layer.capacity);
+    layer.target.set(index, tile);
   }
   if (tile.count >= layer.capacity) return false;
   // `sealFoliage`가 줄여 둔 구획에 더 심으면 다시 늘린다.
@@ -162,7 +163,7 @@ export function pushFoliage(layer: FoliageLayer, x: number, y: number, z: number
 }
 
 export function isFoliageTileFull(layer: FoliageLayer, x: number, z: number): boolean {
-  const tile = layer.tiles.get(tileIndexAt(layer, x, z));
+  const tile = layer.target.get(tileIndexAt(layer, x, z));
   return tile !== undefined && tile.count >= layer.capacity;
 }
 
@@ -170,22 +171,91 @@ export function isFoliageTileFull(layer: FoliageLayer, x: number, z: number): bo
  * 리빌드 때 심은 구획을 고정한다. `completeRadius` 원 안에 다 들어오는 구획은 더 심을 것이 없으므로 곧바로 그릴 수 있고,
  * 나머지 구획은 다가갈 때 `grow`로 마저 채운다.
  */
-export function sealFoliage(layer: FoliageLayer, completeRadius: number): void {
-  const { span, dim, halfExtent } = layer;
+function sealFoliage(layer: FoliageLayer, completeRadius: number): void {
+  const { span, dim, target } = layer;
   for (let index = 0; index < dim * dim; index += 1) {
-    const centerX = ((index % dim) + 0.5) * span - halfExtent;
-    const centerZ = (Math.floor(index / dim) + 0.5) * span - halfExtent;
+    const centerX = tileMinX(layer, index) + span / 2;
+    const centerZ = tileMinZ(layer, index) + span / 2;
     const complete = Math.hypot(Math.abs(centerX) + span / 2, Math.abs(centerZ) + span / 2) <= completeRadius;
-    let tile = layer.tiles.get(index);
+    let tile = target.get(index);
     if (!tile) {
       if (!complete) continue;
-      tile = { count: 0, matrices: new Float32Array(0), colors: new Float32Array(0), minY: 0, maxY: 0, grown: true, pinned: true };
-      layer.tiles.set(index, tile);
+      tile = createTile(layer, 0);
+      target.set(index, tile);
     }
     resizeTile(tile, tile.count);
     tile.pinned = true;
+    tile.plantedCount = tile.count;
     tile.grown = complete;
   }
+}
+
+/**
+ * 전부 다시 심되 달라진 구획만 바꾼다. 부를 때마다 조금씩 나아가고, 마지막 번에 화면의 구획을 한꺼번에 바꾼다.
+ * `plant`는 `pushFoliage`로 심으며 틈틈이 쉬어 간다. `isStale`은 `grow`가 채운 것까지 다시 계산해야 하는 구획을 고른다.
+ */
+export function* replantFoliage(
+  layer: FoliageLayer,
+  plant: Iterator<void, void>,
+  completeRadius: number,
+  isStale: (minX: number, minZ: number, span: number) => boolean,
+): Generator<void, void> {
+  const draft = new Map<number, FoliageTile>();
+  // 쉬는 사이에도 화면 쪽은 `tiles`에 구획을 채우므로, 초안에 심는 동안만 과녁을 옮긴다.
+  const intoDraft = <T>(work: () => T): T => {
+    layer.target = draft;
+    try {
+      return work();
+    } finally {
+      layer.target = layer.tiles;
+    }
+  };
+  while (!intoDraft(() => plant.next().done)) yield;
+  intoDraft(() => sealFoliage(layer, completeRadius));
+  yield;
+
+  const verdicts = new Map<number, boolean>();
+  const mustReplace = (index: number): boolean => {
+    let verdict = verdicts.get(index);
+    if (verdict === undefined) {
+      const live = layer.tiles.get(index)!;
+      verdict = live.epoch !== layer.settledEpoch
+        || isStale(tileMinX(layer, index), tileMinZ(layer, index), layer.span)
+        || !samePlanted(live, draft.get(index));
+      verdicts.set(index, verdict);
+    }
+    return verdict;
+  };
+  for (const slot of layer.slots) {
+    if (slot.tile < 0 || draft.get(slot.tile)?.grown || !mustReplace(slot.tile)) continue;
+    const index = slot.tile;
+    intoDraft(() => growTile(layer, index));
+    yield;
+  }
+
+  for (const index of [...layer.tiles.keys()]) {
+    const live = layer.tiles.get(index)!;
+    const next = draft.get(index);
+    draft.delete(index);
+    // 다시 심는 사이에 새로 담긴 구획은 아직 판정하지 않았을 수 있다.
+    if (!mustReplace(index)) {
+      live.epoch = layer.epoch;
+      continue;
+    }
+    const slotIndex = layer.tileSlot[index]!;
+    const slot = slotIndex >= 0 ? layer.slots[slotIndex]! : null;
+    if (next) layer.tiles.set(index, next);
+    else layer.tiles.delete(index);
+    if (slot && !next?.grown) releaseSlot(layer, slot);
+    else if (slot && !sameTile(live, next!)) fillSlot(layer, slot, index);
+  }
+  for (const [index, tile] of draft) layer.tiles.set(index, tile);
+  layer.settledEpoch = layer.epoch;
+}
+
+/** 심는 조건이 바뀌었음을 알린다. 이어서 `replantFoliage`를 끝까지 돌려야 한다. */
+export function invalidateFoliage(layer: FoliageLayer): void {
+  layer.epoch += 1;
 }
 
 /**
@@ -266,6 +336,43 @@ function tileIndexAt(layer: FoliageLayer, x: number, z: number): number {
   return tz * dim + tx;
 }
 
+function tileMinX(layer: FoliageLayer, index: number): number {
+  return (index % layer.dim) * layer.span - layer.halfExtent;
+}
+
+function tileMinZ(layer: FoliageLayer, index: number): number {
+  return Math.floor(index / layer.dim) * layer.span - layer.halfExtent;
+}
+
+function createTile(layer: FoliageLayer, capacity: number): FoliageTile {
+  return {
+    count: 0,
+    matrices: new Float32Array(capacity * 16),
+    colors: new Float32Array(capacity * 3),
+    minY: Infinity,
+    maxY: -Infinity,
+    grown: false,
+    pinned: false,
+    plantedCount: 0,
+    epoch: layer.epoch,
+  };
+}
+
+function sameValues(a: Float32Array, b: Float32Array, length: number): boolean {
+  for (let i = 0; i < length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function samePlanted(live: FoliageTile, next: FoliageTile | undefined): boolean {
+  const planted = next?.plantedCount ?? 0;
+  if (live.pinned !== (next?.pinned ?? false) || live.plantedCount !== planted) return false;
+  return !next || (sameValues(live.matrices, next.matrices, planted * 16) && sameValues(live.colors, next.colors, planted * 3));
+}
+
+function sameTile(a: FoliageTile, b: FoliageTile): boolean {
+  return a.count === b.count && sameValues(a.matrices, b.matrices, a.count * 16) && sameValues(a.colors, b.colors, a.count * 3);
+}
+
 function resizeTile(tile: FoliageTile, capacity: number): void {
   const matrices = new Float32Array(capacity * 16);
   const colors = new Float32Array(capacity * 3);
@@ -276,16 +383,16 @@ function resizeTile(tile: FoliageTile, capacity: number): void {
 }
 
 function growTile(layer: FoliageLayer, index: number): void {
-  const { span, dim, halfExtent } = layer;
-  layer.grow((index % dim) * span - halfExtent, Math.floor(index / dim) * span - halfExtent, span);
-  let tile = layer.tiles.get(index);
+  const { target } = layer;
+  layer.grow(tileMinX(layer, index), tileMinZ(layer, index), layer.span);
+  let tile = target.get(index);
   if (!tile) {
-    tile = { count: 0, matrices: new Float32Array(0), colors: new Float32Array(0), minY: 0, maxY: 0, grown: true, pinned: false };
-    layer.tiles.set(index, tile);
+    tile = createTile(layer, 0);
+    target.set(index, tile);
   }
   resizeTile(tile, tile.count);
   tile.grown = true;
-  if (layer.tiles.size > layer.slots.length * CACHE_FACTOR) dropColdTiles(layer, index);
+  if (target === layer.tiles && target.size > layer.slots.length * CACHE_FACTOR) dropColdTiles(layer, index);
 }
 
 /** 풀에 담기지 않은, 다시 계산할 수 있는 구획을 방금 채운 구획에서 먼 순서로 버린다. */

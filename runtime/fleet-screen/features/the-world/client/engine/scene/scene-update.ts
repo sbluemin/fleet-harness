@@ -35,7 +35,7 @@ import { updatePropBatches } from "./scene-prop-batches.js";
 import { updateRegionStages } from "./scene-regions.js";
 import { updateRoadRibbon } from "./scene-roads.js";
 import { updateTerrainTiles, updateTerrainTint } from "./scene-terrain.js";
-import { updateHorizonTint } from "./scene-vegetation.js";
+import { updateHorizonTint, updateReplanting } from "./scene-vegetation.js";
 import { updateBrookWater } from "./scene-water.js";
 import { updateButterfliesAndKoi, updateDuckFamily, updateSkyBirds } from "./scene-wildlife.js";
 
@@ -80,6 +80,7 @@ export function updateScene(
   frame.flightAlt = flightAlt;
   windTimeUniform.value = elapsed;
   meadowNightUniform.value = nightFactor;
+  updateReplanting(ctx);
   if (cameraPos) {
     applySceneLod(ctx, cameraPos.x, cameraPos.z, flightAlt);
   }
