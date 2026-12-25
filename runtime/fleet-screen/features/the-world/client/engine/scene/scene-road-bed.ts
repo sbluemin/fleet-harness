@@ -1,9 +1,9 @@
 /** 길 면과 그 밑의 땅. 그려지는 땅 메쉬가 길을 뚫고 나오지 않게 길 밑의 격자 꼭짓점만 낮춘다. */
 
+import { getBridgeDeckHeight } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
 import { roadRibbonHalfWidth } from "./scene-math.js";
 import { type RoadSegment, sampleRoadFrame } from "./scene-road-query.js";
-import { getTerrainBaseHeight, isOnDeck } from "./scene-terrain.js";
 import type { TerrainGrid } from "./scene-terrain-tiles.js";
 
 /** 길 면의 가로 정점 수와 진행 방향 표본 간격(m). */
@@ -43,7 +43,7 @@ export function roadSurface(ctx: SceneContext, seg: RoadSegment): Float64Array {
       const x = cx + pt.nx * halfW * offsetFrac;
       const z = cz + pt.nz * halfW * offsetFrac;
       surface[o] = x;
-      surface[o + 1] = Math.max(0.12, getTerrainBaseHeight(ctx, x, z));
+      surface[o + 1] = Math.max(0.12, ctx.terrain.sampleBaseHeight(x, z));
       surface[o + 2] = z;
       o += 3;
     }
@@ -69,6 +69,7 @@ export function sinkGroundUnderRoads(ctx: SceneContext, grid: TerrainGrid, drop:
 }
 
 function sinkUnderSurface(ctx: SceneContext, grid: TerrainGrid, drop: Float32Array, surface: Float64Array): void {
+  const { regionField } = ctx.regions;
   const { heights, side, step } = grid;
   const last = side - 1;
 
@@ -91,7 +92,10 @@ function sinkUnderSurface(ctx: SceneContext, grid: TerrainGrid, drop: Float32Arr
     const wDown = near ? fv : 1 - fu;
     const over = heights[corner]! * wCorner + heights[right]! * wRight + heights[down]! * wDown - y;
     // 다리 상판이 덮는 자리는 길이 보이지 않는다. 낮추면 벼랑 끝만 패인다.
-    if (over <= TOLERANCE || isOnDeck(ctx, grid.x + u * step, grid.z + v * step)) return;
+    if (over <= TOLERANCE) return;
+    const x = grid.x + u * step;
+    const z = grid.z + v * step;
+    if (getBridgeDeckHeight(x, z) !== null || regionField.deckHeight(x, z) !== null) return;
     if (wCorner > 1e-6) lower(corner, over);
     if (wRight > 1e-6) lower(right, over);
     if (wDown > 1e-6) lower(down, over);
