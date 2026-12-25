@@ -182,8 +182,11 @@ function CompanionAdmiralStageContent({
       return true;
     }
     if (!branches?.some((item) => item.id === id)) return false;
-    if (quick) setReportId(id);
-    else openAdmiralDelegationInRail(id);
+    if (quick) {
+      setReportId(id);
+      // 끝난 일을 읽고 바로 이어서 말할 수 있다.
+      focusAdmiralComposer();
+    } else openAdmiralDelegationInRail(id);
     return true;
   };
   // 바탕화면에서는 보여 줬다는 소식이 창을 가진 쪽을 다녀온 뒤에야 `notice`가 비워진다. 그동안 다시 보여 주지 않는다.

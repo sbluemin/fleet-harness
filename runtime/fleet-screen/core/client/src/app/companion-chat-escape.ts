@@ -1,7 +1,7 @@
 import { readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 
-/** 입력창에서 펼친 `@`·`/` 목록. 목록도 Esc를 듣지만 대화창이 먼저 듣는다. */
-const COMPOSER_LIST = ".fc-unified-deck";
+/** 입력창에서 펼친 `@`·`/` 목록과 + 메뉴. 스스로도 Esc를 듣지만 대화창이 먼저 듣는다. */
+const COMPOSER_LIST = ".fc-unified-deck, .fc-composer-menu";
 
 /** 이 Esc가 퀵 입력이나 제독 대화창을 닫을 것인지. 안에서 열린 목록, 메뉴, 패널, 입안 무대가 먼저 물러난다. */
 export function admiralChatShouldClose(

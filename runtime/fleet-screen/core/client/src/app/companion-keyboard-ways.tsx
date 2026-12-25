@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { AdmiralWaysPlacement } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
+import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralWaysBox } from "../../../../features/companion/client/admiral-ways.js";
 import { getCompanionT } from "../../../../features/companion/client/i18n.js";
 
@@ -27,7 +28,12 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
     onTalk({ type: "ways", on: true });
     // 마우스를 잡으면 제독이 있는 창이 맡는다.
     // 두 갈래가 펴지며 창 모양이 바뀌면 멈춘 커서에도 움직임이 0인 신호가 온다.
-    const onMove = (event: globalThis.PointerEvent): void => { if (event.movementX !== 0 || event.movementY !== 0) setOpen(false); };
+    const onMove = (event: globalThis.PointerEvent): void => {
+      if (event.movementX === 0 && event.movementY === 0) return;
+      setOpen(false);
+      // 초점이 보이지 않는 차례에 남으면 이어 친 글이 사라진다.
+      focusAdmiralComposer();
+    };
     window.addEventListener("pointermove", onMove);
     return () => {
       window.removeEventListener("pointermove", onMove);
