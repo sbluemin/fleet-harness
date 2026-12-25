@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.openui
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -528,7 +529,7 @@ private fun TimelineView(node: OpenUiNode.Timeline) {
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     node.items.forEach { moment ->
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-        Text(OpenUiText.withoutUuid(moment.time), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(56.dp).padding(top = 2.dp))
+        Text(OpenUiText.withoutUuid(moment.time), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(with(LocalDensity.current) { 60.sp.toDp() }).padding(top = 2.dp))
         Box(Modifier.padding(top = 6.dp)) { Dot(toneColor(stateTone(moment.state)).let { if (moment.state == null) MaterialTheme.colorScheme.outline else it }) }
         Column(Modifier.weight(1f)) {
           BodyText(moment.label)

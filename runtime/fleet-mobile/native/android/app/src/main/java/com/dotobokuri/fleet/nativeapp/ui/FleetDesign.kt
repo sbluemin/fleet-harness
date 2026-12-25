@@ -84,7 +84,7 @@ internal object FleetMotion {
   val Ease = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 }
 
-/** Title 20/28, body 16/24, supporting 14/20. Nothing meant to be read is 12sp or smaller. */
+/** Title 20/28, body 16/24, supporting 14/20. Nothing meant to be read is smaller; code and diagrams keep their own size. */
 internal val FleetTypography = Typography().let { base ->
   base.copy(
     titleLarge = base.titleLarge.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
@@ -92,7 +92,7 @@ internal val FleetTypography = Typography().let { base ->
     bodyMedium = base.bodyMedium.copy(letterSpacing = 0.sp),
     bodySmall = base.bodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
     labelMedium = base.labelMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-    labelSmall = base.labelSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+    labelSmall = base.labelSmall.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
   )
 }
 

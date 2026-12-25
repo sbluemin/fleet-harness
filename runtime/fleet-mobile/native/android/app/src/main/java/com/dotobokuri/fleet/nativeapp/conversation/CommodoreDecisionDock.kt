@@ -332,35 +332,35 @@ internal fun CommodoreDecisionDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
       ) {
-        IconButton(
-          onClick = { step(-1) },
-          enabled = total >= 2,
-          modifier = Modifier.size(32.dp).semantics { contentDescription = prevAria },
-        ) {
-          Icon(
-            Icons.Rounded.ChevronLeft,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = if (total >= 2) palette.primaryText else palette.mutedText.copy(alpha = 0.4f),
+        if (total >= 2) {
+          IconButton(
+            onClick = { step(-1) },
+            modifier = Modifier.size(32.dp).semantics { contentDescription = prevAria },
+          ) {
+            Icon(
+              Icons.Rounded.ChevronLeft,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+              tint = palette.primaryText,
+            )
+          }
+          Text(
+            text = "${currentIndex + 1}/$total",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.secondaryText,
+            maxLines = 1,
           )
-        }
-        Text(
-          text = "${currentIndex + 1}/$total",
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.secondaryText,
-          maxLines = 1,
-        )
-        IconButton(
-          onClick = { step(1) },
-          enabled = total >= 2,
-          modifier = Modifier.size(32.dp).semantics { contentDescription = nextAria },
-        ) {
-          Icon(
-            Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = if (total >= 2) palette.primaryText else palette.mutedText.copy(alpha = 0.4f),
-          )
+          IconButton(
+            onClick = { step(1) },
+            modifier = Modifier.size(32.dp).semantics { contentDescription = nextAria },
+          ) {
+            Icon(
+              Icons.Rounded.ChevronRight,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+              tint = palette.primaryText,
+            )
+          }
         }
         Row(
           modifier = Modifier
@@ -375,18 +375,20 @@ internal fun CommodoreDecisionDock(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = palette.awaitingBg,
-          ) {
-            Text(
-              text = kindLabel,
-              color = palette.awaitingFg,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
+          // The open card names its own kind.
+          if (!effectiveExpanded) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = palette.awaitingBg,
+            ) {
+              Text(
+                text = kindLabel,
+                color = palette.awaitingFg,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
           }
           val collapsedObjective = when (val d = activeRow.destination) {
             is AttentionDestination.Information -> objectivesById[d.objectiveId]
@@ -570,8 +572,7 @@ private fun ExpandedDecisionCard(
                   Text(
                     text = kindLabel,
                     color = palette.awaitingFg,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
@@ -585,7 +586,7 @@ private fun ExpandedDecisionCard(
                   isSwarm = expandedIsSwarm,
                   style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                   color = palette.primaryText,
-                  maxLines = 1,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                   korean = isKorean,
                   modifier = Modifier.weight(1f),
@@ -667,7 +668,7 @@ private fun ExpandedDecisionCard(
                             enabled = canWrite,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                           ) {
-                            Text(objectiveStrings.rejectProposal, fontSize = 13.sp)
+                            Text(objectiveStrings.rejectProposal)
                           }
                         }
                         if (multipleProposals && onApproveProposal != null) {
@@ -676,7 +677,7 @@ private fun ExpandedDecisionCard(
                             enabled = canWrite,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                           ) {
-                            Text(objectiveStrings.approveProposal, fontSize = 13.sp)
+                            Text(objectiveStrings.approveProposal)
                           }
                         }
                       }
@@ -705,7 +706,7 @@ private fun ExpandedDecisionCard(
                 onClick = { onOpenObjective(goalId) },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
               ) {
-                Text(attnStrings.openObjective, fontSize = 13.sp)
+                Text(attnStrings.openObjective)
               }
             } else {
               Box(Modifier.size(1.dp))
@@ -738,7 +739,7 @@ private fun ExpandedDecisionCard(
                       color = MaterialTheme.colorScheme.onPrimary,
                     )
                   } else {
-                    Text(actionLabel, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(actionLabel)
                   }
                 }
               }

@@ -220,7 +220,7 @@ private fun QuestionAskCard(
     shadowElevation = 2.dp,
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-      // Header row: Avatar + Badge + Speaker + `질문 i / N` stepper
+      // Header row: Avatar + Speaker + `질문 i / N` stepper
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -236,16 +236,6 @@ private fun QuestionAskCard(
           state = MongleSpec.STATE_AWAITING,
           role = if (ask.isCommander) MongleSpec.ROLE_COMMANDER else MongleSpec.ROLE_MEMBER,
         )
-        Surface(shape = RoundedCornerShape(999.dp), color = palette.statusWarnBg) {
-          Text(
-            text = if (korean) "질문" else "Question",
-            color = palette.statusWarn,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          )
-        }
         Text(
           text = ask.speakerName,
           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -254,10 +244,11 @@ private fun QuestionAskCard(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
+        val kind = if (korean) "질문" else "Question"
         Text(
-          text = if (korean) "질문 ${currentIndex + 1} / $total" else "Question ${currentIndex + 1} / $total",
+          text = if (total > 1) "$kind ${currentIndex + 1} / $total" else kind,
           style = MaterialTheme.typography.labelMedium,
-          color = palette.secondaryText,
+          color = palette.statusWarn,
           maxLines = 1,
         )
         if (total > 1) {
@@ -441,7 +432,7 @@ private fun QuestionAskCard(
             enabled = !isBusy,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
           ) {
-            Text(if (korean) "답하지 않기" else "Skip", fontSize = 13.sp)
+            Text(if (korean) "답하지 않기" else "Skip")
           }
           Button(
             onClick = {
@@ -456,7 +447,7 @@ private fun QuestionAskCard(
             if (isBusy) {
               CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
             } else {
-              Text(if (korean) "답 보내기" else "Send answer", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Text(if (korean) "답 보내기" else "Send answer")
             }
           }
         }
@@ -509,8 +500,7 @@ private fun PlanReviewAskCard(
           Text(
             text = if (korean) "계획 검토" else "Plan review",
             color = palette.statusAurora,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
           )
@@ -620,7 +610,7 @@ private fun PlanReviewAskCard(
             enabled = !isBusy && revisionText.trim().isNotEmpty(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
           ) {
-            Text(if (korean) "수정 요청" else "Request changes", fontSize = 13.sp)
+            Text(if (korean) "수정 요청" else "Request changes")
           }
           Spacer(Modifier.width(8.dp))
           Button(
@@ -636,7 +626,7 @@ private fun PlanReviewAskCard(
             if (isBusy) {
               CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
             } else {
-              Text(if (korean) "계획 승인" else "Approve plan", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Text(if (korean) "계획 승인" else "Approve plan")
             }
           }
         }

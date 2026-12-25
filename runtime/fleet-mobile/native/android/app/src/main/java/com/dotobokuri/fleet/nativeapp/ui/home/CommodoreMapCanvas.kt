@@ -497,7 +497,7 @@ private fun mix(a: Color, b: Color, t: Float): Color =
 
 private val WHITE = Color(0xFFFFFFFF)
 private val DEEP = Color(0xFF0E121A)
-private const val LABEL_SIZE = 13f
+private const val LABEL_SIZE = 14f
 private const val LABEL_STRONG_SIZE = 14f
 
 private enum class LabelSide { RIGHT, LEFT, TOP, BOTTOM, BOTTOM_RIGHT, TOP_RIGHT, BOTTOM_LEFT, TOP_LEFT }
