@@ -21,6 +21,8 @@ function createAdmiralDraft(server: ServerStore | null) {
   };
   // 올리는 사이 다른 서버로 바꿔도 첨부는 이 초안의 서버에 남는다.
   const request = (path: string, init: RequestInit) => requestServer(`/api/v1${path}`, init, server);
+  let inComposition = false;
+  const compositionWaiters = new Set<() => void>();
   return {
     selectionMemory,
     attachments: createComposerAttachments({
@@ -40,6 +42,20 @@ function createAdmiralDraft(server: ServerStore | null) {
     },
     setSending(sending: boolean) {
       if (value.sending !== sending) update({ ...value, sending });
+    },
+    /** 이 초안을 쓰는 입력칸이 한글을 조합하기 시작했거나 끝냈다. */
+    setComposition(active: boolean) {
+      inComposition = active;
+      if (active) return;
+      for (const resolve of compositionWaiters) resolve();
+      compositionWaiters.clear();
+    },
+    /** 한글을 조합하는 중에 입력칸의 글을 바꾸면 조합하던 글자가 빠지거나 겹친다. 이어지는 조합까지 끝나기를 기다린다. */
+    async compositionSettled() {
+      while (inComposition) {
+        await new Promise<void>((resolve) => { compositionWaiters.add(resolve); });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     },
   };
 }
