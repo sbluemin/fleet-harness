@@ -226,6 +226,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   mountInstancedGlbSlots(ctx, pass);
   // 정적 실린더 카메라 차폐체는 player-controller가 2D 공간 격자(queryCameraOccludersInBox) +
   // 4-위스커 해석적 실린더 교차로 직접 검사하므로, 중복 4-사분면 InstancedMesh 삼각형 레이캐스트 프록시를 생략한다.
+  ctx.spatial.staticColliders = [...ctx.spatial.colliders];
   rebuildColliderSpatialIndex(ctx);
   rebuildGrassClearSpatialIndices(ctx);
   rebuildOccluderSpatialIndex(ctx);
@@ -240,7 +241,6 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   plantGrass(ctx, pass);
   plantWildflowers(ctx, pass);
   freezeStaticObjectTree(districtHitGroup);
-  ctx.spatial.staticColliders = [...ctx.spatial.colliders];
   ctx.spatial.staticCameraOccluders = [...ctx.spatial.cameraOccluders];
   ctx.spatial.staticCameraOccluderObjects = [...ctx.spatial.cameraOccluderObjects];
   ctx.live.staticAnimatedBanners = [...ctx.live.animatedBanners];

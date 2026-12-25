@@ -28,6 +28,7 @@ import {
   type CustomizerClearableObject,
   isPointInCustomizerClearance,
 } from "./scene-customizer-clearance.js";
+import { setFoliageClearZones } from "./scene-foliage-tiles.js";
 import { type AnimatedBanner, MAX_ANIM_BANNERS } from "./scene-live-status.js";
 import { isInBrookChannel } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addFramedWindow, addHouseRoof, houseTint } from "./scene-props.js";
@@ -37,7 +38,7 @@ import { INSTANCED_SLOT_TARGET_HEIGHTS } from "./scene-slot-queue.js";
 import { rebuildColliderSpatialIndex, rebuildOccluderSpatialIndex } from "./scene-spatial.js";
 import { getGroundHeight, getTerrainBaseHeight, isOnDeck } from "./scene-terrain.js";
 import type { CameraOccluder, CircleCollider } from "./scene-types.js";
-import { addBushFrame, applyChunkVegetationMask, FLOWER_CHUNK_GRID, GRASS_CHUNK_GRID } from "./scene-vegetation.js";
+import { addBushFrame } from "./scene-vegetation.js";
 import { resolveEffectiveVillageTheme, TONE_ROOF_HEX, villageGateRadius } from "./scene-village-theme.js";
 
 interface OutpostEntry {
@@ -720,31 +721,9 @@ function collectDynamicClearZones(ctx: SceneContext): CircleCollider[] {
 }
 
 function applyDynamicVegetationMasks(ctx: SceneContext): void {
-  const {
-    flowerChunkBaseMatrices, flowerChunkFullCounts, flowerChunkPosXZ, flowerChunks, flowerMaskedChunks,
-    grassChunkBaseMatrices, grassChunkFullCounts, grassChunkPosXZ, grassChunks, grassMaskedChunks,
-  } = ctx.vegetation;
   const clearZones = collectDynamicClearZones(ctx);
-  applyChunkVegetationMask(
-    grassChunks,
-    grassChunkFullCounts,
-    grassChunkPosXZ,
-    grassChunkBaseMatrices,
-    grassMaskedChunks,
-    GRASS_CHUNK_GRID,
-    clearZones,
-    0.16,
-  );
-  applyChunkVegetationMask(
-    flowerChunks,
-    flowerChunkFullCounts,
-    flowerChunkPosXZ,
-    flowerChunkBaseMatrices,
-    flowerMaskedChunks,
-    FLOWER_CHUNK_GRID,
-    clearZones,
-    0.20,
-  );
+  setFoliageClearZones(ctx.vegetation.grassTiles, clearZones);
+  setFoliageClearZones(ctx.vegetation.flowerTiles, clearZones);
 }
 
 export function hideOverlappingStaticPropsForMesh(ctx: SceneContext, mesh: InstancedMesh): void {
