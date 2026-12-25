@@ -728,9 +728,9 @@ const dataDir = process.env.FLEET_CONSOLE_DIR || process.env.FLEET_CONSOLE_DATA_
 fs.mkdirSync(dataDir, {{ recursive: true }});
 const lockPath = path.join(dataDir, "console.lock");
 const token = crypto.randomBytes(16).toString("hex");
-const ownerKind = process.env.FLEET_DESKTOP_OWNER_KIND;
-const ownerId = process.env.FLEET_DESKTOP_OWNER_ID;
-const protoVer = Number(process.env.FLEET_DESKTOP_PROTOCOL_VERSION || "1");
+const ownerKind = process.env.FLEET_CONSOLE_OWNER_KIND;
+const ownerId = process.env.FLEET_CONSOLE_OWNER_ID;
+const protoVer = Number(process.env.FLEET_CONSOLE_PROTOCOL_VERSION || "1");
 const owner = ownerKind && ownerId ? {{ kind: ownerKind, id: ownerId, protocolVersion: protoVer }} : undefined;
 
 const server = http.createServer((req, res) => {{
@@ -1231,7 +1231,7 @@ echo broken > "{rt}/console/latest/corrupt"
     mgr.stop(&rec.id).await.expect("stop before OtherDesktop test");
     let other_owner = uuid::Uuid::new_v4().to_string();
     let spawn_other = format!(
-        r#"nohup setsid env -i HOME="{home}" FLEET_CONSOLE_DIR="{cdir}" FLEET_DESKTOP_OWNER_KIND=desktop FLEET_DESKTOP_OWNER_ID="{other}" FLEET_DESKTOP_PROTOCOL_VERSION=1 "{rt}/node/bin/node" "{cli}" serve >/dev/null 2>&1 </dev/null & sleep 0.5; echo spawned"#,
+        r#"nohup setsid env -i HOME="{home}" FLEET_CONSOLE_DIR="{cdir}" FLEET_CONSOLE_OWNER_KIND=desktop FLEET_CONSOLE_OWNER_ID="{other}" FLEET_CONSOLE_PROTOCOL_VERSION=1 "{rt}/node/bin/node" "{cli}" serve >/dev/null 2>&1 </dev/null & sleep 0.5; echo spawned"#,
         home = rec.home,
         cdir = console_dir,
         other = other_owner,
