@@ -42,7 +42,13 @@ import {
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenResult,
 } from "../bridge/connections.js";
-import type { CompanionChatNoticeTarget, CompanionChatOpenMode, CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
+import {
+  ADMIRAL_TALK_AWAY,
+  readAdmiralTalk,
+  type AdmiralTalk,
+  type AdmiralTalkEvent,
+} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -64,19 +70,13 @@ export interface CompanionChatBootstrapData {
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export interface CompanionChatTargetChangedEvent {
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -87,9 +87,8 @@ export interface CompanionChatStateChangedEvent {
 export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
-    closeChat(): Promise<{ readonly ok: true }>;
-    readonly openChat?: (args: { readonly connectionId: string }) => Promise<unknown>;
-    readonly setChatPlanning?: (args: { readonly planning: boolean }) => Promise<unknown>;
+    talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
+    readonly setQuickHeight?: (args: { readonly height: number }) => Promise<unknown>;
     readonly chatReady?: () => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
@@ -121,7 +120,7 @@ export interface ResolvedCompanionChatBridge {
   readonly missingTopics: readonly string[];
 }
 
-export const COMPANION_CHAT_REQUIRED_METHODS = ["companion.closeChat"] as const;
+export const COMPANION_CHAT_REQUIRED_METHODS = ["companion.talk"] as const;
 export const COMPANION_CHAT_REQUIRED_TOPICS = [
   "on.companionChatTargetChanged",
   "on.companionThemeChanged",
@@ -239,26 +238,17 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   };
 }
 
-function isNoticeTarget(raw: unknown): raw is CompanionChatNoticeTarget {
-  const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  return (rec.kind === "approval" || rec.kind === "ask" || rec.kind === "review")
-    && typeof rec.id === "string" && typeof rec.seq === "number";
-}
-
 function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   return {
-    open: rec.open === true,
+    talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
-    ...(rec.openAsk === true ? { openAsk: true } : {}),
-    ...(rec.openMode === "chat" || rec.openMode === "ask" || rec.openMode === "plan" ? { openMode: rec.openMode } : {}),
-    ...(isNoticeTarget(rec.notice) ? { notice: rec.notice } : {}),
   };
 }
 
 export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
-  readonly closeCalls: number;
+  readonly talkEvents: readonly AdmiralTalkEvent[];
   readonly openMainWindowCalls: ReadonlyArray<CompanionOpenMainWindowInput>;
   readonly openExternalCalls: ReadonlyArray<{ readonly url: string }>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
@@ -284,12 +274,11 @@ export function createMemoryCompanionChatBridge(
     mainWindowVisible: overrides.mainWindowVisible ?? false,
     homeConnectionId: overrides.homeConnectionId !== undefined ? overrides.homeConnectionId : "home",
     ...(overrides.connections !== undefined ? { connections: overrides.connections } : {}),
-    open: overrides.open ?? false,
+    talk: overrides.talk ?? ADMIRAL_TALK_AWAY,
     connectionId: overrides.connectionId ?? null,
-    ...(overrides.openAsk !== undefined ? { openAsk: overrides.openAsk } : {}),
   };
 
-  let closeCalls = 0;
+  const talkEvents: AdmiralTalkEvent[] = [];
   const openMainWindowCalls: Array<CompanionOpenMainWindowInput> = [];
   const openExternalCalls: Array<{ readonly url: string }> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
@@ -298,8 +287,8 @@ export function createMemoryCompanionChatBridge(
   const stateListeners = new Set<(payload: CompanionChatStateChangedEvent) => void>();
 
   const companion: CompanionChatBridgeClient["companion"] = {
-    async closeChat() {
-      closeCalls += 1;
+    async talk({ event }) {
+      talkEvents.push(event);
       return { ok: true };
     },
     ...(options.includeOpenMainWindow !== false
@@ -345,9 +334,7 @@ export function createMemoryCompanionChatBridge(
 
   return {
     bridge,
-    get closeCalls() {
-      return closeCalls;
-    },
+    talkEvents,
     openMainWindowCalls,
     openExternalCalls,
     emitTargetChanged(payload) {
@@ -399,23 +386,19 @@ export function resolveCompanionChatBridge(
   const missingMethods: string[] = [];
   const missingTopics: string[] = [];
 
-  const closeChatFn = typeof rawCompanion.closeChat === "function"
-    ? (rawCompanion.closeChat as () => Promise<{ readonly ok: true }>)
+  const talkFn = typeof rawCompanion.talk === "function"
+    ? rawCompanion.talk as CompanionChatBridgeClient["companion"]["talk"]
     : null;
-  if (!closeChatFn) {
-    missingMethods.push("companion.closeChat");
+  if (!talkFn) {
+    missingMethods.push("companion.talk");
   }
 
   const openMainWindowFn = typeof rawCompanion.openMainWindow === "function"
     ? rawCompanion.openMainWindow as CompanionChatBridgeClient["companion"]["openMainWindow"]
     : undefined;
 
-  const openChatFn = typeof rawCompanion.openChat === "function"
-    ? rawCompanion.openChat as CompanionChatBridgeClient["companion"]["openChat"]
-    : undefined;
-
-  const setChatPlanningFn = typeof rawCompanion.setChatPlanning === "function"
-    ? rawCompanion.setChatPlanning as CompanionChatBridgeClient["companion"]["setChatPlanning"]
+  const setQuickHeightFn = typeof rawCompanion.setQuickHeight === "function"
+    ? rawCompanion.setQuickHeight as CompanionChatBridgeClient["companion"]["setQuickHeight"]
     : undefined;
 
   const chatReadyFn = typeof rawCompanion.chatReady === "function"
@@ -471,11 +454,10 @@ export function resolveCompanionChatBridge(
   const bridge: CompanionChatBridgeClient = {
     bootstrap,
     companion: {
-      closeChat: closeChatFn
-        ? () => closeChatFn()
+      talk: talkFn
+        ? (args) => talkFn(args)
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
-      ...(openChatFn ? { openChat: (args) => openChatFn(args) } : {}),
-      ...(setChatPlanningFn ? { setChatPlanning: (args) => setChatPlanningFn(args) } : {}),
+      ...(setQuickHeightFn ? { setQuickHeight: (args) => setQuickHeightFn(args) } : {}),
       ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
@@ -932,36 +914,33 @@ export function mountDesktopCompanionChat(
     },
   });
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
-  // 바꿔 달라고 할 길이 없으면 넘기지 않는다. 그러면 화면이 서버 줄을 세우지 않는다.
-  const { openChat } = bridge.companion;
+  const { setQuickHeight } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ open, connectionId, openAsk, openMode, notice }: CompanionChatTargetChangedEvent) => ({
-    open,
-    connectionId: slotsHandle.isAllowedConnectionId(connectionId) ? connectionId : currentHomeConnectionId,
-    ...(openAsk ? { openAsk } : {}),
-    ...(openMode ? { openMode } : {}),
-    ...(notice && slotsHandle.isAllowedConnectionId(connectionId) ? { notice } : {}),
-  });
+  const toTarget = ({ talk, connectionId }: CompanionChatTargetChangedEvent) => {
+    const allowed = slotsHandle.isAllowedConnectionId(connectionId);
+    return {
+      talk: allowed ? talk : { ...talk, notice: null },
+      connectionId: allowed ? connectionId : currentHomeConnectionId,
+    };
+  };
 
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget: toTarget(bootstrap),
     initialTheme: bootstrap.theme,
     initialLocale: bootstrap.locale,
-    onClose: () => {
-      void bridge.companion.closeChat().catch(() => undefined);
+    onTalk: (event) => {
+      void bridge.companion.talk({ event }).catch(() => undefined);
     },
-    onPlanning: (planning) => {
-      void bridge.companion.setChatPlanning?.({ planning }).catch(() => undefined);
-    },
+    ...(setQuickHeight ? {
+      onQuickHeight: (height: number) => { void setQuickHeight({ height }).catch(() => undefined); },
+    } : {}),
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);
     },
-    ...(openChat ? {
-      onSelectServer: (connectionId: string) => {
-        if (slotsHandle.isAllowedConnectionId(connectionId)) void openChat({ connectionId }).catch(() => undefined);
-      },
-    } : {}),
+    onSelectServer: (connectionId: string) => {
+      if (slotsHandle.isAllowedConnectionId(connectionId)) void bridge.companion.talk({ event: { type: "chat" }, connectionId }).catch(() => undefined);
+    },
     onOpenMainWindow: ({ screen, ...target }) => {
       if (!slotsHandle.isAllowedConnectionId(target.connectionId)) return;
       void bridge.companion.openMainWindow?.({ ...target, ...screen }).catch(() => undefined);
@@ -970,7 +949,7 @@ export function mountDesktopCompanionChat(
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {
     const next = normalizeTargetPayload(rawPayload);
-    if (next.open && next.connectionId !== null && !slotsHandle.isAllowedConnectionId(next.connectionId)) return;
+    if (next.talk.form !== "away" && next.connectionId !== null && !slotsHandle.isAllowedConnectionId(next.connectionId)) return;
     handle.setTarget(toTarget(next));
   });
 

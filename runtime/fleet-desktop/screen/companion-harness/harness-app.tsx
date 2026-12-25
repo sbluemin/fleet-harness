@@ -403,7 +403,7 @@ export function HarnessApp() {
         : "fail"
       : "idle";
 
-  const lastRequest = bridgeSnapshot?.chatRequests.at(-1);
+  const lastRequest = bridgeSnapshot?.talks.at(-1);
 
   return (
     <div className="companion-harness-shell" data-theme={theme}>
@@ -441,7 +441,7 @@ export function HarnessApp() {
               className="companion-harness-overlay-host"
               data-testid="harness-overlay-host"
             />
-            {bridgeSnapshot?.chatOpen && lastRequest && (
+            {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest && (
               <div
                 className="companion-harness-chat-anchor"
                 data-testid="harness-chat-anchor"
@@ -537,7 +537,7 @@ export function HarnessApp() {
             <div className="companion-harness-stat">
               <span className="companion-harness-stat-label">{isKo ? "채팅 요청 횟수" : "Chat Requests"}</span>
               <span className="companion-harness-stat-value" data-testid="harness-selection-count">
-                {bridgeSnapshot?.chatRequests.length ?? 0}
+                {bridgeSnapshot?.talks.length ?? 0}
               </span>
             </div>
             <div className="companion-harness-stat">
@@ -592,7 +592,7 @@ export function HarnessApp() {
             </div>
           </div>
           <ul className="companion-harness-log" data-testid="harness-selection-log">
-            {bridgeSnapshot?.chatRequests.map((request, index) => (
+            {bridgeSnapshot?.talks.map((request, index) => (
               <li key={index}>
                 #{index + 1} {request.openMode ?? (isKo ? "몸" : "body")} · ask={String(request.openAsk)}{request.notice ? ` · ${request.connectionId}/${request.notice.kind}/${request.notice.id}` : ""} @ {request.anchor.x},{request.anchor.y}
               </li>

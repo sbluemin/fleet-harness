@@ -9,10 +9,12 @@
  */
 
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { readAdmiralTalkEvent, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { isValidConnectionId } from "./connections.js";
 import {
@@ -44,9 +46,6 @@ export interface CompanionAnchor {
 }
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
-
-/** `plan`은 작전 입안을 고른 채 연다. */
-export type CompanionChatOpenMode = "chat" | "ask" | "plan";
 
 export interface CompanionDisplayDescriptor {
   readonly id: number;
@@ -154,7 +153,8 @@ export interface CompanionTalkInput {
 }
 
 /** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
-export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce";
+/** `flow`는 모든 사령관의 목표를 보는 플로우다. */
+export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce" | "flow";
 export type CompanionModelsSection = "pool" | "providers";
 
 export interface CompanionOpenMainWindowInput {
@@ -215,6 +215,7 @@ export interface CompanionOverlayBootstrapData {
   /** `CompanionStateSnapshot`의 같은 값. */
   readonly chatPlanning: boolean;
   readonly chatInFront: boolean;
+  readonly talk: AdmiralTalk;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
   readonly preferences?: CompanionBehaviorPreferences;
@@ -234,11 +235,8 @@ export interface CompanionChatBootstrapData {
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -491,7 +489,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       askId = raw.askId;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
-      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce") return null;
+      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce" && raw.surface !== "flow") return null;
       surface = raw.surface;
     } else if (key === "section") {
       if (raw.section === undefined) continue;
@@ -507,7 +505,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   }
   if (section !== undefined && surface !== "models") return null;
   if ((surface === "taskforce") !== (taskforceId !== undefined)) return null;
-  if ((surface === "admiral" || surface === "taskforce") && (commodoreId || objectiveId)) return null;
+  if ((surface === "admiral" || surface === "taskforce" || surface === "flow") && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
     ...(askId ? { askId } : {}),

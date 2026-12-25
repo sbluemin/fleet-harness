@@ -1,5 +1,7 @@
 import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
+import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import { showsAdmiral } from "../bridge/companion.js";
 
 import {
@@ -13,7 +15,7 @@ import {
   type Companion3dRuntimeHandle,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
-  type CompanionChatRequest,
+  type CompanionAnchorPoint,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionHostTransport,
@@ -56,6 +58,7 @@ export interface CompanionOverlayBootstrapData {
   readonly chatOpen: boolean;
   readonly chatPlanning?: boolean | undefined;
   readonly chatInFront?: boolean | undefined;
+  readonly talk?: AdmiralTalk | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly position?: CompanionSavedPosition | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
@@ -87,7 +90,8 @@ export interface CompanionDisplayChangedPayload {
 }
 
 export interface CompanionChatTargetChangedPayload {
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
+  readonly quickBounds?: CompanionBounds | undefined;
 }
 
 export type CompanionPointerChangedPayload =
@@ -98,8 +102,8 @@ export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
-    readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" }) => Promise<unknown>;
-    readonly openChat: (args: CompanionChatRequest) => Promise<unknown>;
+    readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" | "flow" }) => Promise<unknown>;
+    readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
     readonly savePosition?: ((args: CompanionSavedPosition) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly resetPosition?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
@@ -144,7 +148,7 @@ function isCompanionOverlayBridge(value: unknown): value is CompanionOverlayBrid
   if (!isRecord(bootstrap) || bootstrap.document !== "companion-overlay") return false;
   if (!isRecord(companion)) return false;
   if (typeof companion.setPointerPassthrough !== "function") return false;
-  if (typeof companion.openChat !== "function") return false;
+  if (typeof companion.talk !== "function") return false;
   return isRecord(on);
 }
 
@@ -280,12 +284,18 @@ export function mountCompanionOverlayDocument(
   let chatBehind = isChatBehind(bootstrap);
   let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const openChatAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
+  let talk = readAdmiralTalk(bootstrap.talk);
+  let quickBounds: CompanionBounds | null = null;
+  /** 다른 앱 뒤로 간 입안 창은 제독에게 접힌 것과 같다. */
+  const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away", planning: false } : talk;
+
+  /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 자리를 붙여 넘긴다. */
+  const summonAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
     if (summonRetryTimer !== null) clearTimeout(summonRetryTimer);
     summonRetryTimer = null;
     const source = mount.getSource();
     if (waitMs > 0 && source?.isSettled() !== true) {
-      summonRetryTimer = setTimeout(() => openChatAtAdmiral(openMode, waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
+      summonRetryTimer = setTimeout(() => summonAtAdmiral(openMode, waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
       return;
     }
     const admiral = source?.getAdmiral();
@@ -293,15 +303,14 @@ export function mountCompanionOverlayDocument(
     const drawn = runtimeRef?.getPerfStats().admiral;
     const bounds = computeSafeRoamBounds(workArea.width, workArea.height);
     const spot = resolveDefaultPosition(bounds);
-    void bridge.companion.openChat({
+    void bridge.companion.talk({
+      event: openMode ? { type: "chat", mode: openMode } : { type: "summon" },
       connectionId: admiral.connectionId,
       anchor: {
         x: Math.round(drawn?.hitX ?? spot.x),
         y: Math.round(drawn?.hitY ?? spot.y),
         actorSize: drawn?.actorSizePx ?? bounds.actorSizePx,
       },
-      openAsk: !openMode && admiral.askCount > 0,
-      ...(openMode ? { openMode } : {}),
     }).catch(() => {});
   };
 
@@ -319,7 +328,7 @@ export function mountCompanionOverlayDocument(
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
-      chatOpen: bootstrap.chatOpen && !chatBehind,
+      talk: shownTalk(),
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
@@ -337,9 +346,12 @@ export function mountCompanionOverlayDocument(
         onPointerPassthroughChange(passthrough) {
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
         },
-        onOpenChat(request) {
-          void bridge.companion.openChat(request).catch(() => {});
+        onTalk(event, { connectionId, anchor }) {
+          void bridge.companion.talk({ event, connectionId, anchor }).catch(() => {});
         },
+        onOpenFlow: openMainWindow && ((connectionId) => {
+          void openMainWindow({ connectionId, surface: "flow" }).catch(() => {});
+        }),
         onPositionChange(position) {
           void bridge.companion.savePosition?.(position).catch(() => {});
         },
@@ -375,7 +387,7 @@ export function mountCompanionOverlayDocument(
           serverConnectionId: payload.serverConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
-          chatOpen: payload.chatOpen && !chatBehind,
+          talk: shownTalk(),
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
           ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
@@ -408,7 +420,9 @@ export function mountCompanionOverlayDocument(
   if (typeof bridge.on.companionChatTargetChanged === "function") {
     cleanups.push(
       bridge.on.companionChatTargetChanged((payload) => {
-        mount.update({ chatOpen: payload.open && !chatBehind });
+        talk = readAdmiralTalk(payload.talk);
+        quickBounds = payload.quickBounds ?? null;
+        mount.update({ talk: shownTalk(), quickBounds });
       }),
     );
   }
@@ -466,7 +480,7 @@ export function mountCompanionOverlayDocument(
   }
 
   if (typeof bridge.on.companionSummonRequested === "function") {
-    cleanups.push(bridge.on.companionSummonRequested((request) => openChatAtAdmiral(request?.openMode)));
+    cleanups.push(bridge.on.companionSummonRequested((request) => summonAtAdmiral(request?.openMode)));
   }
 
   if (typeof bridge.on.companionPositionReset === "function") {
