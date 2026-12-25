@@ -4,10 +4,13 @@
 //! live resizing with `WM_SIZE`, and async Promise completion (`retry-button`, `startup-choice`).
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::Path,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -49,7 +52,7 @@ unsafe fn direct_children(parent: HWND) -> Vec<usize> {
     let Ok(mut cur) = GetWindow(parent, GW_CHILD) else {
         return out;
     };
-    while !cur.is_invalid() {
+    while !cur.is_invalid() && out.len() < 512 {
         out.push(cur.0 as usize);
         match GetWindow(cur, GW_HWNDNEXT) {
             Ok(next) if !next.is_invalid() => cur = next,
@@ -61,6 +64,16 @@ unsafe fn direct_children(parent: HWND) -> Vec<usize> {
 
 thread_local! {
     static VEIL: RefCell<Option<ActiveVeil>> = const { RefCell::new(None) };
+    static IN_FOCUS_TRANSFER: Cell<bool> = const { Cell::new(false) };
+}
+
+static FOCUS_PENDING: AtomicBool = AtomicBool::new(false);
+
+struct ResetCell<'a>(&'a Cell<bool>);
+impl Drop for ResetCell<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 // UI thread only. Closing, showing, or focusing a controller sends window messages that come straight back into this module,
@@ -90,7 +103,8 @@ mod once_cell_or_lock {
             self.inner().lock().remove(token)
         }
         pub fn clear(&self) {
-            for (_, tx) in self.inner().lock().drain() {
+            let drained: Vec<_> = self.inner().lock().drain().collect();
+            for (_, tx) in drained {
                 let _ = tx.send(None);
             }
         }
@@ -143,7 +157,8 @@ pub async fn mount_veil_view(
             hwnd,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |status, controller| {
                 let finish = |res: Result<(), String>| {
-                    if let Some(sender) = tx_done.lock().take() {
+                    let sender = tx_done.lock().take();
+                    if let Some(sender) = sender {
                         let _ = sender.send(res);
                     }
                 };
@@ -250,7 +265,8 @@ pub async fn mount_veil_view(
             })),
         );
         if let Err(err) = res {
-            if let Some(sender) = tx_err.lock().take() {
+            let sender = tx_err.lock().take();
+            if let Some(sender) = sender {
                 let _ = sender.send(Err(format!("CreateCoreWebView2Controller call failed: {err}")));
             }
         }
@@ -324,32 +340,56 @@ pub fn focus_main_webview(window: &WebviewWindow) {
 
 /// Transfers keyboard focus from the main HWND into whichever WebView2 is currently on top
 /// (the active Entry/Farewell veil if mounted, otherwise the main Console WebView2).
-/// Safe to trigger from `WM_SETFOCUS` (asynchronous via `run_on_main_thread` and gated on the
-/// main window still being visible and foreground).
+/// Always defers asynchronously (even when called on the UI thread from `WM_SETFOCUS`, where
+/// `AppHandle::run_on_main_thread` would otherwise execute inline inside `WM_SETFOCUS`), coalesces
+/// duplicate requests, and guards against synchronous re-entrancy.
 pub fn focus_active_webview(app: &AppHandle) {
+    if FOCUS_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app_clone = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let Some(main_win) = app_clone.get_webview_window("main") else {
-            return;
-        };
-        let Ok(raw_hwnd) = main_win.hwnd() else { return };
-        let hwnd = HWND(raw_hwnd.0);
-        unsafe {
-            if !IsWindowVisible(hwnd).as_bool()
-                || IsIconic(hwnd).as_bool()
-                || GetForegroundWindow() != hwnd
-            {
-                return;
-            }
-        }
-        if let Some(active) = active_veil() {
-            let _ = unsafe { active.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
-        } else {
-            let _ = main_win.with_webview(|view| unsafe {
-                let _ = view
-                    .controller()
-                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-            });
+    tauri::async_runtime::spawn(async move {
+        let app_inner = app_clone.clone();
+        if app_clone
+            .run_on_main_thread(move || {
+                FOCUS_PENDING.store(false, Ordering::SeqCst);
+                IN_FOCUS_TRANSFER.with(|busy| {
+                    if busy.get() {
+                        return;
+                    }
+                    busy.set(true);
+                    let _reset = ResetCell(busy);
+                    let Some(main_win) = app_inner.get_webview_window("main") else {
+                        return;
+                    };
+                    let Ok(raw_hwnd) = main_win.hwnd() else { return };
+                    let hwnd = HWND(raw_hwnd.0);
+                    unsafe {
+                        if !IsWindowVisible(hwnd).as_bool()
+                            || IsIconic(hwnd).as_bool()
+                            || GetForegroundWindow() != hwnd
+                        {
+                            return;
+                        }
+                    }
+                    if let Some(active) = active_veil() {
+                        let _ = unsafe {
+                            active
+                                .controller
+                                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+                        };
+                    } else {
+                        let _ = main_win.with_webview(|view| unsafe {
+                            let _ = view
+                                .controller()
+                                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                        });
+                    }
+                });
+            })
+            .is_err()
+        {
+            FOCUS_PENDING.store(false, Ordering::SeqCst);
         }
     });
 }
@@ -387,7 +427,8 @@ pub async fn eval_on_veil(app: &AppHandle, script: &str) -> Option<String> {
 
     let queued = app.run_on_main_thread(move || {
         let Some(active) = active_veil() else {
-            if let Some(s) = tx_outer.lock().take() {
+            let s = tx_outer.lock().take();
+            if let Some(s) = s {
                 let _ = s.send(None);
             }
             return;
@@ -402,7 +443,8 @@ pub async fn eval_on_veil(app: &AppHandle, script: &str) -> Option<String> {
                     } else {
                         None
                     };
-                    if let Some(s) = tx_cb.lock().take() {
+                    let s = tx_cb.lock().take();
+                    if let Some(s) = s {
                         let _ = s.send(parsed);
                     }
                     Ok(())
@@ -410,7 +452,8 @@ pub async fn eval_on_veil(app: &AppHandle, script: &str) -> Option<String> {
             )
         };
         if res.is_err() {
-            if let Some(s) = tx_outer.lock().take() {
+            let s = tx_outer.lock().take();
+            if let Some(s) = s {
                 let _ = s.send(None);
             }
         }
@@ -490,7 +533,8 @@ pub async fn measure_brand_target(window: &WebviewWindow, wait_ms: u64) -> Optio
         let tx_err = tx_slot.clone();
         let sent = window.with_webview(move |view| unsafe {
             let Ok(web) = view.controller().CoreWebView2() else {
-                if let Some(s) = tx_err.lock().take() {
+                let s = tx_err.lock().take();
+                if let Some(s) = s {
                     let _ = s.send(None);
                 }
                 return;
@@ -504,14 +548,16 @@ pub async fn measure_brand_target(window: &WebviewWindow, wait_ms: u64) -> Optio
                     } else {
                         None
                     };
-                    if let Some(s) = tx_cb.lock().take() {
+                    let s = tx_cb.lock().take();
+                    if let Some(s) = s {
                         let _ = s.send(parsed);
                     }
                     Ok(())
                 })),
             );
             if res.is_err() {
-                if let Some(s) = tx_err.lock().take() {
+                let s = tx_err.lock().take();
+                if let Some(s) = s {
                     let _ = s.send(None);
                 }
             }

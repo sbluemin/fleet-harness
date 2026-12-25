@@ -707,7 +707,8 @@ impl WindowController {
         if !maximized && !fullscreen {
             self.capture_normal_bounds(window);
         }
-        if let Some(rect) = *self.normal_bounds.lock() {
+        let rect = *self.normal_bounds.lock();
+        if let Some(rect) = rect {
             self.state.save_window_state(SavedWindowState {
                 x: rect.x,
                 y: rect.y,

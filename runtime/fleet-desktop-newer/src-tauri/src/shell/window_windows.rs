@@ -559,6 +559,13 @@ thread_local! {
     static IN_REFRESH: Cell<bool> = const { Cell::new(false) };
 }
 
+struct ResetCell<'a>(&'a Cell<bool>);
+impl Drop for ResetCell<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 fn overlay_lock() -> &'static Mutex<Option<OverlayState>> {
     OVERLAY.get_or_init(|| Mutex::new(None))
 }
@@ -578,6 +585,7 @@ fn schedule_refresh_on_ui() {
                 return;
             }
             in_refresh.set(true);
+            let _reset = ResetCell(in_refresh);
             loop {
                 REFRESH_PENDING.store(false, Ordering::SeqCst);
                 refresh_caption_overlay_on_ui();
@@ -585,7 +593,6 @@ fn schedule_refresh_on_ui() {
                     break;
                 }
             }
-            in_refresh.set(false);
         });
         return;
     }
@@ -1180,13 +1187,13 @@ fn refresh_caption_overlay_on_ui() {
     let band = ctrl.band_height();
     let zoom = ctrl.zoom_factor();
     let strip_h_dip = zoomed_overlay_height(band, zoom);
-    let w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().max(3.0) as i32;
-    let h = (strip_h_dip as f64 * scale).round().max(1.0) as i32;
+    let w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().clamp(3.0, 4096.0) as i32;
+    let h = (strip_h_dip as f64 * scale).round().clamp(1.0, 1024.0) as i32;
     let mut client = WinRect::default();
     unsafe {
         GetClientRect(main, &mut client);
     }
-    let client_w = (client.right - client.left).max(0);
+    let client_w = client.right.saturating_sub(client.left).max(0);
     let dst_pt = WinPoint {
         x: (client_w - w).max(0),
         y: 0,
@@ -1441,39 +1448,40 @@ unsafe fn hit_test_main(hwnd: Hwnd, sx: i32, sy: i32) -> Option<Lresult> {
     if GetClientRect(hwnd, &mut client) == 0 {
         return None;
     }
-    let cw = client.right - client.left;
-    let ch = client.bottom - client.top;
-    if pt.x < 0 || pt.y < 0 || pt.x >= cw || pt.y >= ch {
+    let cw = client.right.saturating_sub(client.left);
+    let ch = client.bottom.saturating_sub(client.top);
+    if cw <= 0 || ch <= 0 || pt.x < 0 || pt.y < 0 || pt.x >= cw || pt.y >= ch {
         return None;
     }
 
     let dpi = window_dpi(hwnd);
     let scale = dpi as f64 / 96.0;
     let maximized = IsZoomed(hwnd) != 0;
-    let (fullscreen, strip_h_px) = {
+    let (fullscreen, ctrl) = {
         let guard = overlay_lock().lock();
         let Some(ref st) = *guard else { return None };
-        let h_dip = zoomed_overlay_height(st.ctrl.band_height(), st.ctrl.zoom_factor());
-        (st.fullscreen, (h_dip as f64 * scale).round().max(1.0) as i32)
+        (st.fullscreen, st.ctrl.clone())
     };
     if fullscreen {
         return None;
     }
+    let h_dip = zoomed_overlay_height(ctrl.band_height(), ctrl.zoom_factor());
+    let strip_h_px = (h_dip as f64 * scale).round().clamp(1.0, 1024.0) as i32;
 
     // Top-right 138 DIP × strip_h caption button strip.
     // Baseline 0.93.3 at 96 DPI: over the caption buttons, DWM y=0 (client y=-1) is resize,
     // client y>=0 (DWM y>=1) hits the buttons except the rightmost 1px column of the top resize
     // band (y=0..6 in client coords) which is HTTOPRIGHT when not maximized.
-    let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().max(3.0) as i32;
-    let strip_left = cw - strip_w;
-    let frame_y = (7.0 * scale).round().max(1.0) as i32;
-    let right_corner_px = scale.round().max(1.0) as i32;
+    let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().clamp(3.0, 4096.0) as i32;
+    let strip_left = cw.saturating_sub(strip_w);
+    let frame_y = (7.0 * scale).round().clamp(1.0, 256.0) as i32;
+    let right_corner_px = scale.round().clamp(1.0, 64.0) as i32;
 
     if pt.x >= strip_left && pt.y < strip_h_px {
-        if !maximized && pt.y < frame_y && pt.x >= cw - right_corner_px {
+        if !maximized && pt.y < frame_y && pt.x >= cw.saturating_sub(right_corner_px) {
             return Some(HTTOPRIGHT);
         }
-        let rel_x = pt.x - strip_left;
+        let rel_x = pt.x.saturating_sub(strip_left);
         let b1 = (46.0 * scale).round() as i32;
         let b2 = (92.0 * scale).round() as i32;
         if rel_x < b1 {
@@ -1551,8 +1559,8 @@ unsafe extern "system" fn main_subclass_proc(
                 let mut client = WinRect::default();
                 if GetClientRect(hwnd, &mut client) != 0 {
                     super::veil_windows::resize_if_active(
-                        client.right - client.left,
-                        client.bottom - client.top,
+                        client.right.saturating_sub(client.left),
+                        client.bottom.saturating_sub(client.top),
                     );
                 }
             }
@@ -1695,7 +1703,13 @@ fn render_caption_strip_bgra(
     // Fill every pixel with minimum alpha = 1 (premultiplied BGRA [0, 0, 0, 1]) so the layered
     // child receives WM_NCHITTEST across the entire button strip (zero-alpha pixels are click-through)
     // while keeping the strip visually transparent over the window backdrop.
-    let mut buf = vec![0u8; width * height * 4];
+    let Some(byte_len) = width.checked_mul(height).and_then(|n| n.checked_mul(4)) else {
+        return Vec::new();
+    };
+    let mut buf = vec![0u8; byte_len];
+    if width == 0 || height == 0 {
+        return buf;
+    }
     for px in buf.chunks_exact_mut(4) {
         px[3] = 1;
     }
@@ -1898,7 +1912,16 @@ fn blend_pixel(buf: &mut [u8], width: usize, height: usize, x: i32, y: i32, r: u
     if x < 0 || y < 0 || (x as usize) >= width || (y as usize) >= height || a == 0 {
         return;
     }
-    let idx = ((y as usize) * width + (x as usize)) * 4;
+    let Some(idx) = (y as usize)
+        .checked_mul(width)
+        .and_then(|row| row.checked_add(x as usize))
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return;
+    };
+    if idx + 3 >= buf.len() {
+        return;
+    }
     let sa = a as f64 / 255.0;
     let sr = (r as f64) * sa;
     let sg = (g as f64) * sa;
@@ -1972,10 +1995,46 @@ fn draw_rect_outline(
     b: u8,
     a: u8,
 ) {
-    fill_rect_i32(buf, width, height, x, y, x + w, y + s, r, g, b, a);
-    fill_rect_i32(buf, width, height, x, y + h - s, x + w, y + h, r, g, b, a);
-    fill_rect_i32(buf, width, height, x, y + s, x + s, y + h - s, r, g, b, a);
-    fill_rect_i32(buf, width, height, x + w - s, y + s, x + w, y + h - s, r, g, b, a);
+    fill_rect_i32(buf, width, height, x, y, x.saturating_add(w), y.saturating_add(s), r, g, b, a);
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x,
+        y.saturating_add(h).saturating_sub(s),
+        x.saturating_add(w),
+        y.saturating_add(h),
+        r,
+        g,
+        b,
+        a,
+    );
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x,
+        y.saturating_add(s),
+        x.saturating_add(s),
+        y.saturating_add(h).saturating_sub(s),
+        r,
+        g,
+        b,
+        a,
+    );
+    fill_rect_i32(
+        buf,
+        width,
+        height,
+        x.saturating_add(w).saturating_sub(s),
+        y.saturating_add(s),
+        x.saturating_add(w),
+        y.saturating_add(h).saturating_sub(s),
+        r,
+        g,
+        b,
+        a,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1993,10 +2052,16 @@ fn draw_aa_line(
     b: u8,
     a: u8,
 ) {
+    if width == 0 || height == 0 {
+        return;
+    }
     let min_x = (x0.min(x1) - thickness - 1.0).floor().max(0.0) as i32;
     let max_x = (x0.max(x1) + thickness + 1.0).ceil().min(width as f64 - 1.0) as i32;
     let min_y = (y0.min(y1) - thickness - 1.0).floor().max(0.0) as i32;
     let max_y = (y0.max(y1) + thickness + 1.0).ceil().min(height as f64 - 1.0) as i32;
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
     let dx = x1 - x0;
     let dy = y1 - y0;
     let len_sq = dx * dx + dy * dy;
