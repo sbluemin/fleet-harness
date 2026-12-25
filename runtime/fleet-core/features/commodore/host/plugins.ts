@@ -35,6 +35,8 @@ import {
   type PluginDetail,
   type PluginUpdateCandidate,
   type PluginUpdatesView,
+  type GlobalPluginReach,
+  type GlobalPluginsView,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { pluginIdSchema } from "./schemas/plugins.js";
 import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
@@ -140,6 +142,8 @@ interface Registry {
   /** 실행 명령이 있는 플러그인을 사람이 신뢰한 버전. 버전이 바뀌면 다시 묻는다. */
   readonly trusted: Readonly<Record<string, string>>;
 }
+
+type GlobalRecord = GlobalPluginsView;
 
 interface CliResult {
   readonly outcome?: string;
@@ -676,7 +680,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
   const update = (change: (registry: Registry) => Registry): Registry => { const next = change(readRegistry()); writeRegistry(next); return next; };
   /**
-   * 전역 설치 목록 — 모든 사령관 세션이 싣는다. 목표 세션은 `objectiveExcluded` 에 없는 것만 싣는다.
+   * 전역 설치 목록 — 모든 사령관 세션이 싣는다. 목표 세션은 `objectiveExcluded` 에, 제독은
+   * `admiralExcluded` 에 없는 것만 싣는다.
    * registry.json 과 같은 방식(임시 파일 + rename, mode 0600)으로 쓰고, 파일이 없거나 형식이 틀리면 빈 목록으로 읽는다.
    * `plugins` 의 순서와 내용은 토글을 저장할 때 바꾸지 않는다. 뺀 목록이 없으면 필드를 쓰지 않아 옛 파일과 같다.
    */
@@ -693,18 +698,23 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     }
     return ids;
   };
-  const readGlobalRecord = (): { readonly plugins: string[]; readonly objectiveExcluded: string[] } => {
+  const readGlobalRecord = (): GlobalRecord => {
     const raw = readJson(globalFile);
-    if (!isRecord(raw) || raw.version !== 1) return { plugins: [], objectiveExcluded: [] };
+    if (!isRecord(raw) || raw.version !== 1) return { plugins: [], objectiveExcluded: [], admiralExcluded: [] };
     const plugins = readIdList(raw.plugins, MAX_GLOBAL_PLUGINS);
     const allowed = new Set(plugins);
-    return { plugins, objectiveExcluded: readIdList(raw.objectiveExcluded, MAX_GLOBAL_PLUGINS).filter((id) => allowed.has(id)) };
+    const excluded = (value: unknown) => readIdList(value, MAX_GLOBAL_PLUGINS).filter((id) => allowed.has(id));
+    return { plugins, objectiveExcluded: excluded(raw.objectiveExcluded), admiralExcluded: excluded(raw.admiralExcluded) };
   };
-  const writeGlobal = (plugins: readonly string[], objectiveExcluded: readonly string[]): void => {
-    const allowed = new Set(plugins);
-    const excluded = objectiveExcluded.filter((id) => allowed.has(id));
-    const body: { version: 1; plugins: readonly string[]; objectiveExcluded?: readonly string[] } = { version: 1, plugins };
-    if (excluded.length) body.objectiveExcluded = excluded;
+  const writeGlobal = (record: GlobalRecord): void => {
+    const allowed = new Set(record.plugins);
+    const objectiveExcluded = record.objectiveExcluded.filter((id) => allowed.has(id));
+    const admiralExcluded = record.admiralExcluded.filter((id) => allowed.has(id));
+    const body = {
+      version: 1, plugins: record.plugins,
+      ...(objectiveExcluded.length ? { objectiveExcluded } : {}),
+      ...(admiralExcluded.length ? { admiralExcluded } : {}),
+    };
     fs.mkdirSync(options.root, { recursive: true });
     const tmp = `${globalFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
@@ -1564,6 +1574,10 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     listGlobalExcluded(): readonly string[] {
       return readGlobalRecord().objectiveExcluded;
     },
+    /** 제독 세션에서 뺀 전역 id. 필드가 없으면 빈 목록(모두 싣기)이다. */
+    listAdmiralExcluded(): readonly string[] {
+      return readGlobalRecord().admiralExcluded;
+    },
     /**
      * 전역 설치·제거 — 목록이 그대로면 쓰지 않고 `changed: false` 로 돌려준다(세션을 헛되이 교체하지 않는다).
      * 상한을 넘기는 추가는 `limit` 로 거절한다. 받는 것(CLI 설치)은 라우트가 `prepareInstall` 로 먼저 한다.
@@ -1576,7 +1590,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         : (current.plugins.includes(pluginId) ? current.plugins.filter((id) => id !== pluginId) : current.plugins);
       if (next === current.plugins) return { plugins: activeOf(current.plugins), changed: false };
       if (next.length > MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
-      writeGlobal(next, current.objectiveExcluded);
+      writeGlobal({ ...current, plugins: next });
       return { plugins: activeOf(next), changed: true };
     },
     /**
@@ -1612,7 +1626,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       if (Object.keys(own).length) keys[id] = own; else delete keys[id];
       writeKeys(keys);
       customMcp.put(next);
-      if (!record.plugins.includes(id)) writeGlobal([...record.plugins, id], record.objectiveExcluded);
+      if (!record.plugins.includes(id)) writeGlobal({ ...record, plugins: [...record.plugins, id] });
       return { pluginId: id, view: catalog() };
     },
     /** 설정·값·토글은 두고 모든 세션에서 켜거나 끈다. 그대로면 `changed: false` 다. */
@@ -1622,7 +1636,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       const changed = server.enabled !== enabled;
       if (changed) customMcp.put({ ...server, enabled });
       const record = readGlobalRecord();
-      if (enabled && !record.plugins.includes(pluginId)) writeGlobal([...record.plugins, pluginId], record.objectiveExcluded);
+      if (enabled && !record.plugins.includes(pluginId)) writeGlobal({ ...record, plugins: [...record.plugins, pluginId] });
       return { view: catalog(), changed };
     },
     /** 사용자 지정 MCP 서버의 주소 — 지우거나 고친 뒤 그 주소의 로그인을 정리할 때 쓴다. 명령으로 여는 서버는 없다. */
@@ -1639,18 +1653,21 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       customMcp.remove(splitPluginId(pluginId).plugin);
     },
     /**
-     * 그 전역 설치를 목표 세션에도 실을지. `plugins` 배열은 그대로 다시 쓴다.
+     * 그 전역 설치를 목표·제독 세션에도 실을지. 값이 없는 쪽과 `plugins` 배열은 그대로 다시 쓴다.
      * 설치되지 않은 id는 `plugin_not_found`. 그대로면 쓰지 않는다.
      */
-    setGlobalObjective(pluginId: string, forObjectives: boolean): { readonly plugins: readonly string[]; readonly objectiveExcluded: readonly string[]; readonly changed: boolean } {
+    setGlobalReach(pluginId: string, reach: GlobalPluginReach): { readonly changed: boolean; readonly admiralChanged: boolean } {
       const current = readGlobalRecord();
       if (!current.plugins.includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
-      const next = forObjectives ? current.objectiveExcluded.filter((id) => id !== pluginId) : current.objectiveExcluded.includes(pluginId) ? current.objectiveExcluded : [...current.objectiveExcluded, pluginId];
-      if (next.length === current.objectiveExcluded.length && next.every((id, index) => id === current.objectiveExcluded[index])) {
-        return { plugins: activeOf(current.plugins), objectiveExcluded: current.objectiveExcluded, changed: false };
-      }
-      writeGlobal(current.plugins, next);
-      return { plugins: activeOf(current.plugins), objectiveExcluded: next, changed: true };
+      const apply = (excluded: readonly string[], on: boolean | undefined): readonly string[] =>
+        on === undefined || on !== excluded.includes(pluginId) ? excluded
+          : on ? excluded.filter((id) => id !== pluginId) : [...excluded, pluginId];
+      const objectiveExcluded = apply(current.objectiveExcluded, reach.forObjectives);
+      const admiralExcluded = apply(current.admiralExcluded, reach.forAdmiral);
+      const admiralChanged = admiralExcluded !== current.admiralExcluded;
+      const changed = admiralChanged || objectiveExcluded !== current.objectiveExcluded;
+      if (changed) writeGlobal({ plugins: current.plugins, objectiveExcluded, admiralExcluded });
+      return { changed, admiralChanged };
     },
     async add(rawSource: string, ref?: string): Promise<MarketplaceView> {
       const source = detectMarketplaceSource(rawSource, ref);

@@ -1,4 +1,4 @@
-/* 플러그인 우측 본문 통합 스테이지(전역 플러그인 · 마켓플레이스 2-탭).
+/* 플러그인 우측 본문 통합 스테이지(플러그인 · 설치된 플러그인 · 마켓플레이스 3-탭).
    theme.css 토큰만 소비하며, 신호색은 상태에만 쓴다. */
 
 .commodore-plugins-stage {
@@ -47,7 +47,7 @@
   min-width: 0;
 }
 
-/* ── 헤더 및 상단 2-탭 바 ──────────────────────────────────────────── */
+/* ── 헤더 및 상단 탭 바 ──────────────────────────────────────────── */
 
 .commodore-stage-head {
   display: flex;
@@ -144,7 +144,7 @@
   gap: var(--space-2);
 }
 .commodore-stage-toolbar { max-width: 530px; }
-/* 기본 크기는 가로로 놓인 머리말 안에서만 폭으로 쓴다 — 세로 배치(내 플러그인)에서는 높이로 먹는다. */
+/* 기본 크기는 가로로 놓인 머리말 안에서만 폭으로 쓴다 — 세로 배치에서는 높이로 먹는다. */
 .commodore-stage-head > .commodore-stage-toolbar { flex: 1 1 430px; }
 .commodore-stage-toolbar .commodore-palette-search { border-radius: var(--radius-pill); }
 .commodore-stage-toolbar .commodore-palette-input:focus { box-shadow: none; }
@@ -296,12 +296,16 @@
 }
 .commodore-stage-item-desc { color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
 .commodore-stage-item-meta, .commodore-market-copy { color: var(--text-tertiary); font-size: var(--t-xs); }
-.commodore-plugins-stage .commodore-plugin-reach { background: transparent; border: 0; min-height: 32px; }
-.commodore-plugins-stage .commodore-plugin-reach:hover:not([aria-disabled="true"]) { background: var(--wash-hover); }
-.commodore-plugins-stage .commodore-plugin-reach-glyph { display: none; }
-.commodore-plugins-stage .commodore-plugin-reach-sw { width: 30px; height: 18px; }
-.commodore-plugins-stage .commodore-plugin-reach-sw::after { width: 14px; height: 14px; }
-.commodore-plugins-stage .commodore-plugin-reach[aria-pressed="true"] .commodore-plugin-reach-sw::after { transform: translateX(12px); }
+
+/* 누구에게 켤지 — 켜짐은 채운 글리프, 꺼짐은 빗금 친 윤곽이다. 색은 거들 뿐이다. */
+.commodore-plugin-reach-group { display: inline-flex; flex: none; gap: 2px; }
+.commodore-plugin-reach { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); cursor: pointer; }
+.commodore-plugin-reach > svg { width: 20px; height: 20px; }
+.commodore-plugin-reach[aria-pressed="true"] { color: var(--text-primary); }
+.commodore-plugin-reach[aria-disabled="true"] { opacity: var(--control-disabled-opacity); cursor: default; }
+.commodore-plugin-reach:hover:not([aria-disabled="true"]) { background: var(--wash-hover); }
+.commodore-plugin-reach:focus-visible { box-shadow: var(--focus-face); }
+@media (prefers-reduced-motion: no-preference) { .commodore-plugin-reach { transition: background-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide); } }
 
 .commodore-marketplaces { container-type: inline-size; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .commodore-market-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); padding: 16px 0; }
@@ -319,7 +323,7 @@
 
 /* ── 사용자 지정 MCP 서버 ──────────────────────────────────────────── */
 
-/* 켜고 끄기도 옆의 「지휘관·구성원」처럼 이름이 앞에 온다. */
+/* 켜고 끄기는 이름이 앞에 온다. */
 .commodore-stage-my-row .fc-settings-toggle, .commodore-stage-detail-action .fc-settings-toggle { flex-direction: row-reverse; gap: 6px; }
 .commodore-stage-my-row .fc-settings-toggle__label, .commodore-stage-detail-action .fc-settings-toggle__label { color: inherit; font-size: var(--t-2xs); font-weight: var(--weight-regular); }
 

@@ -56,6 +56,7 @@ function mountStage(inspectGate?: Promise<void>) {
   let globalState: GlobalPluginsView = {
     plugins: ["brief-skill@official"],
     objectiveExcluded: [],
+    admiralExcluded: [],
   };
 
   const catalog: PluginCatalogView = {
@@ -162,6 +163,9 @@ function mountStage(inspectGate?: Promise<void>) {
               : [...new Set([...globalState.objectiveExcluded, id])],
           };
         }
+        if (wantInstalled && typeof body.forAdmiral === "boolean") {
+          globalState = { ...globalState, admiralExcluded: body.forAdmiral ? [] : [id] };
+        }
         return Response.json(globalState);
       }
       return Response.json({});
@@ -241,14 +245,17 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-search-clear")!.click(); });
 
-    // Top 2-tab bar (Plugins / Marketplaces) supports ArrowRight/Escape/Browse return.
+    // The tab bar (Plugins / Installed plugins / Marketplaces) supports ArrowRight/Escape/Browse return.
     const tabs = [...mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-plugins-tabs [role="tab"]')];
-    expect(tabs).toHaveLength(2);
+    expect(tabs).toHaveLength(3);
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    expect(tabs[1]!.textContent).toContain("2/2");
+    expect(tabs[2]!.textContent).toContain("2/2");
+    // The Plugins tab holds only the catalog.
+    expect(mountNode!.querySelector(".commodore-stage-my-row")).toBeNull();
     expect(mountNode!.textContent).not.toContain("Manage marketplaces");
     act(() => { tabs[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
-    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    act(() => { tabs[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    expect(tabs[2]!.getAttribute("aria-selected")).toBe("true");
     expect(mountNode!.querySelector(".commodore-marketplaces")).not.toBeNull();
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
@@ -271,8 +278,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(popupHost!.querySelector('[role="dialog"]')).toBeNull();
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-summary")!.click(); });
 
-    const openMyBtn = mountNode!.querySelector<HTMLButtonElement>('[data-stage-open-my="1"]')!;
-    act(() => { openMyBtn.click(); });
+    act(() => { tabs[1]!.click(); });
     const myViewBtn = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="my-view:brief-skill@official"]')!;
     act(() => { myViewBtn.click(); });
     await act(async () => {
@@ -283,7 +289,6 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     const backToMy = mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-back-btn")!;
     act(() => { backToMy.click(); });
     expect(mountNode!.querySelector(".commodore-stage-detail")).toBeNull();
-    expect(mountNode!.querySelector('[data-stage-open-my="1"]')).toBeNull();
     expect(mountNode!.querySelector(".commodore-stage-my-row")).not.toBeNull();
     expect(requests.some(({ path }) => ["/inspect", "/set", "/update", "/auth/action"].some((suffix) => path.endsWith(suffix)))).toBe(false);
   });
@@ -302,10 +307,13 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
-    // A reach change during inspection must not strand the install before its trust decision.
+    // Looking at the installed list during inspection must not strand the install before its trust decision.
+    const tab = (index: number) => mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-plugins-tabs [role="tab"]')[index]!;
+    act(() => { tab(1).click(); });
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-my-row .commodore-plugin-reach")!.click(); });
     await act(async () => { finishInspect(); });
-    const trustPanel = guardCard.querySelector<HTMLElement>(".commodore-palette-trust");
+    act(() => { tab(0).click(); });
+    const trustPanel = mountNode!.querySelector<HTMLElement>(".commodore-palette-trust");
     expect(trustPanel).not.toBeNull();
     expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set"))).toBe(false);
     expect(trustPanel!.textContent).toContain("node ./check-boundary.mjs");
@@ -327,8 +335,8 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
-    // Toggling reach inside detail view posts forObjectives to /commodore/plugins/global/set.
-    const detailReachBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-detail-action .commodore-plugin-reach")!;
+    // Toggling reach inside detail view posts only that audience to /commodore/plugins/global/set.
+    const detailReachBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-audience="crew"]')!;
     expect(detailReachBtn).not.toBeNull();
     await act(async () => {
       detailReachBtn.click();
@@ -336,6 +344,12 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
     expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set") && (req.body as { pluginId?: string; forObjectives?: boolean }).pluginId === "brief-skill@official" && typeof (req.body as { forObjectives?: boolean }).forObjectives === "boolean")).toBe(true);
+    const admiralBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-audience="admiral"]')!;
+    await act(async () => { admiralBtn.click(); });
+    await flush();
+    expect(requests.at(-1)!.body).toEqual({ pluginId: "brief-skill@official", installed: true, forAdmiral: false });
+    expect(admiralBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(detailReachBtn.getAttribute("aria-pressed")).toBe("false");
 
     const removeBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-stage-detail-action button")].find((el) => el.textContent === "Remove")!;
     act(() => { removeBtn.click(); });

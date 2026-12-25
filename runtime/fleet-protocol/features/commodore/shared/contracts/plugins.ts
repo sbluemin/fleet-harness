@@ -3,7 +3,8 @@
  *
  * 마켓플레이스·플러그인 파일은 Console 데이터의 Fleet 전용 Claude 홈 하나에 받아 둔다(사용자 `~/.claude` 는 읽지도 쓰지도
  * 않는다). 설치 목록은 `commodore-plugins/global.json` 하나가 기억하고, 모든 사령관 세션이 다음 턴부터 로컬 경로로 싣는다.
- * 목표의 지휘관·구성원 세션은 같은 집합에서 `objectiveExcluded` 로 뺀 항목만 걸러 싣는다(`objectiveSessionPlugins`).
+ * 목표의 지휘관·구성원 세션은 같은 집합에서 `objectiveExcluded` 로 뺀 항목만, 제독 세션은 `admiralExcluded` 로 뺀 항목만
+ * 걸러 싣는다(`objectiveSessionPlugins`·`admiralSessionPlugins`).
  * 이 DTO 에는 파일 경로가 실리지 않는다 — 위치는 사람이
  * 입력한 저장소·URL 표기(`locator`)뿐이다.
  */
@@ -49,6 +50,14 @@ export function objectiveSessionPlugins(
   return selected;
 }
 
+/** 제독 세션에 실을 id — 고르는 규칙은 목표 세션과 같고, 빼는 목록만 `admiralExcluded` 다. */
+export function admiralSessionPlugins(
+  global: readonly string[],
+  admiralExcluded: readonly string[] | undefined,
+): readonly string[] {
+  return objectiveSessionPlugins(global, admiralExcluded);
+}
+
 /**
  * 전역 설치 목록 읽기 — 파일 경로는 싣지 않는다. `commodore` 채널의 `global-plugins` 사건이 오면 다시 읽는다.
  */
@@ -56,6 +65,14 @@ export interface GlobalPluginsView {
   readonly plugins: readonly string[];
   /** 목표 세션에서 뺀 전역 id. 비어 있으면 설치한 것을 모두 함께 싣는다. `plugins` 와는 다른 필드다. */
   readonly objectiveExcluded: readonly string[];
+  /** 제독 세션에서 뺀 전역 id. 비어 있으면 제독도 설치한 것을 모두 싣는다. */
+  readonly admiralExcluded: readonly string[];
+}
+
+/** 누구에게 실을지 바꾸는 값. 없는 쪽은 그대로 둔다. 사령관은 언제나 모두 싣는다. */
+export interface GlobalPluginReach {
+  readonly forObjectives?: boolean | undefined;
+  readonly forAdmiral?: boolean | undefined;
 }
 
 /** 사람이 넣은 출처를 서버가 알아본 결과. git 은 https·ssh 주소, url 은 marketplace.json 주소다. */
@@ -286,11 +303,11 @@ export type MarketplaceErrorCode =
  * - `commodore/plugins/inspect` { pluginId } → { plugin: PluginCatalogEntry } — 받아서 구성 요소·실행 명령을 채운다
  * - `commodore/plugins/detail` { pluginId } → { plugin: PluginDetail } — 카탈로그 필드에 구성 이름·실행 명령·README 를 더한다.
  *   마켓 안 상대 경로 플러그인은 받지 않고 읽고, 그 외에는 inspect 와 같이 Fleet 전용 홈에 받은 뒤 읽는다. 플러그인 코드는 실행하지 않는다.
- * - `commodore/plugins/global/list` {} → { plugins, objectiveExcluded } — 전역 설치 목록과 목표 세션 제외 id(`objectiveExcluded`).
- * - `commodore/plugins/global/set` { pluginId, installed, trusted?, forObjectives? } → { plugins, objectiveExcluded }
- *   전역 설치(=받기 + 신뢰 확인 + 목록 추가) 또는 전역 제거, 또는 `forObjectives` 토글 변경. 목록이 바뀌면 모든 사령관의
- *   다음 턴이 새 세션으로 이어지고 `commodore` 채널에 `global-plugins` 사건이 난다. 토글만 바뀌면 세션은 교체하지 않고
- *   같은 사건으로 목록만 다시 읽게 한다.
+ * - `commodore/plugins/global/list` {} → GlobalPluginsView — 전역 설치 목록과 목표·제독 세션에서 뺀 id.
+ * - `commodore/plugins/global/set` { pluginId, installed, trusted?, forObjectives?, forAdmiral? } → GlobalPluginsView
+ *   전역 설치(=받기 + 신뢰 확인 + 목록 추가) 또는 전역 제거, 또는 `forObjectives`·`forAdmiral` 토글 변경. 목록이 바뀌면 모든 사령관의
+ *   다음 턴이 새 세션으로 이어지고 `commodore` 채널에 `global-plugins` 사건이 난다. 토글만 바뀌면 사령관 세션은
+ *   교체하지 않고 같은 사건으로 목록만 다시 읽게 한다. 목표 세션은 다음 실행부터, 제독은 다음 턴부터 받는다.
  * - `commodore/plugins/update` { pluginId, trusted?, version? } → { outcome: "updated" | "up_to_date", oldVersion, newVersion, view: PluginCatalogView }
  *   `claude plugin update <id> --json` 으로 올린다. 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면
  *   trust_required 로 거절한다(details: { version, runs }). 확인은 trusted 와 그때 본 version·runs 를 함께 보내야 하고,

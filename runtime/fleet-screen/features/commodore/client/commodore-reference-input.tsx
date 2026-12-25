@@ -582,7 +582,7 @@ function CommodoreReferenceDeck({
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  const installedPlugins = useInstalledComposerPlugins("global", atOpen);
+  const installedPlugins = useInstalledComposerPlugins(isAdmiral ? "admiral" : "global", atOpen);
   const tools = useComposerTools(isTaskforce ? null : (isAdmiral ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : theaterId), atOpen && !isTaskforce);
   const chatWidth = useCommodoreChatWidth();
   const deviceSettings = useDeviceDisplaySettingsStore();
