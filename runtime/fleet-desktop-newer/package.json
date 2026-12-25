@@ -6,8 +6,13 @@
   "type": "module",
   "scripts": {
     "generate": "node scripts/generate-bridge-catalog.mjs",
+    "build": "node scripts/build.mjs",
+    "build:assets": "node scripts/copy-assets.mjs",
+    "build:helper": "node scripts/build-computer-use-helper.mjs",
     "build:shim": "esbuild shim/entry.ts --bundle --format=iife --target=safari26 --outfile=dist/shim.js",
     "build:screen": "vite build --config vite.screen.config.ts",
+    "dev": "node scripts/dev-run.mjs",
+    "pack:mac": "node scripts/pack-mac.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.screen.json",
     "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml"
   },
