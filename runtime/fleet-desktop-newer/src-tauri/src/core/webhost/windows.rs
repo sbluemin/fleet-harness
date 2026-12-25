@@ -5,7 +5,7 @@
 //! after 6 s). An event stream therefore answers at once with an empty body and `X-Fleet-Stream: <id>`, its bytes follow as
 //! messages, and shim/entry.ts puts them back together as the `Response` the page asked for.
 
-use std::{cell::RefCell, collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}};
+use std::{cell::RefCell, collections::HashMap, sync::{atomic::Ordering, mpsc, Arc, Mutex}};
 
 use bytes::{Buf, Bytes};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -182,19 +182,28 @@ fn post(app: &AppHandle, label: &str, message: String) {
 pub fn is_first_url(url: &tauri::Url) -> bool { url.as_str() == FIRST }
 
 /// Handlers can only be attached to an existing webview, so it starts empty and opens the document once they are in place.
-pub struct Opening { shared: Arc<Shared>, caller: Caller, url: String, attached: AtomicBool }
+/// wry raises no load event for the empty first page, so this waits for the window instead.
+pub struct Opening;
 impl Opening {
-    pub fn new(shared: Arc<Shared>, caller: Caller, url: String) -> Self { Self { shared, caller, url, attached: AtomicBool::new(false) } }
-    pub fn first_url(&self) -> WebviewUrl { super::external(FIRST) }
-    pub fn page_started(&self, window: &WebviewWindow) {
-        if self.attached.swap(true, Ordering::SeqCst) { return }
-        let (shared, caller, url) = (self.shared.clone(), self.caller.clone(), self.url.clone());
-        let _ = window.with_webview(move |view| {
-            let log = shared.log.clone();
-            let opened = unsafe { view.controller().CoreWebView2().and_then(|web| { attach(&web, view.environment(), shared, caller)?; web.Navigate(&HSTRING::from(url)) }) };
-            if let Err(error) = opened { log.error(format!("webview handlers could not be attached: {error}")); }
+    pub fn new(shared: Arc<Shared>, caller: Caller, url: String) -> Self {
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..600 {
+                if let Some(window) = shared.app.get_webview_window(&caller.label) {
+                    let _ = window.with_webview(move |view| {
+                        let log = shared.log.clone();
+                        let opened = unsafe { view.controller().CoreWebView2().and_then(|web| { attach(&web, view.environment(), shared, caller)?; web.Navigate(&HSTRING::from(url)) }) };
+                        if let Err(error) = opened { log.error(format!("webview handlers could not be attached: {error}")); }
+                    });
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            shared.log.error("webview handlers could not be attached: the window never appeared");
         });
+        Self
     }
+    pub fn first_url(&self) -> WebviewUrl { super::external(FIRST) }
+    pub fn page_started(&self, _window: &WebviewWindow) {}
 }
 
 #[derive(Default)]
