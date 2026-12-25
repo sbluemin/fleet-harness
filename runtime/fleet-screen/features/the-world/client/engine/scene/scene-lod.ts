@@ -2,7 +2,7 @@
 
 import type { InstancedMesh } from "three";
 
-import type { InstancedSlotTransform, WorldModelSlot } from "../world-asset-registry.js";
+import type { InstancedSlotPrewarm, InstancedSlotTransform, WorldModelSlot } from "../world-asset-registry.js";
 import type { SceneContext } from "./scene-context.js";
 import {
   applyCustomizerClearanceForGroup,
@@ -46,6 +46,24 @@ export function initLodState(ctx: SceneContext): void {
   ctx.lod.lastLodCamZ = Number.NaN;
   ctx.lod.lastLodFlying = false;
   ctx.lod.lodFrameTick = 0;
+}
+
+/** 마을 구성이 바뀔 때 새로 등장할 수 있는 모델. 배치할 때와 같은 그림자·지붕색 변형으로 준비한다. */
+const VILLAGE_SLOT_PREWARMS: readonly InstancedSlotPrewarm[] = [
+  ...([
+    "village-gate-wood", "village-gate-stone", "village-signpost", "pavilion", "district-tier0",
+    "district-tier1", "district-tier1-b", "district-tier1-c",
+    "district-tier2", "district-tier2-b", "district-tier2-c",
+    "district-tier3", "district-tier3-b", "district-tier3-c",
+    "district-tier4", "district-tier4-b", "district-tier4-c",
+    "district-tier5", "district-tier5-b", "district-tier5-c",
+  ] as const).map((slot) => ({ slot, castShadow: true, receiveShadow: true, roofTinted: true })),
+  { slot: "trophy-statue", castShadow: true, receiveShadow: true, roofTinted: false },
+  { slot: "campfire", castShadow: false, receiveShadow: true, roofTinted: false },
+];
+
+export function prewarmVillageSlots(ctx: SceneContext): Promise<void> {
+  return ctx.core.assetRegistry.prewarmInstancedSlots(VILLAGE_SLOT_PREWARMS);
 }
 
 /** 대기열에 쌓인 `.glb` 슬롯을 공간 청크로 인스턴싱하고 거리 LOD에 등록한다. */

@@ -34,7 +34,7 @@ import {
   setupLiveStatusFx,
 } from "./scene/scene-live-status.js";
 import { initRangeState, rangeSpanFor } from "./scene/scene-instance-range.js";
-import { initLodState } from "./scene/scene-lod.js";
+import { initLodState, prewarmVillageSlots } from "./scene/scene-lod.js";
 import { initMaterialsState, setupMaterials } from "./scene/scene-materials.js";
 import {
   initPlazaState,
@@ -253,8 +253,9 @@ export function createMeadowScene(
     notifyBootReady() {
       ctx.core.assetRegistry.notifyBootReady();
     },
-    waitForInitialBuildings(onProgress, timeoutMs) {
-      return ctx.core.assetRegistry.waitForInitialAssets(onProgress, timeoutMs);
+    async waitForInitialBuildings(onProgress, timeoutMs) {
+      await ctx.core.assetRegistry.waitForInitialAssets(onProgress, timeoutMs);
+      void prewarmVillageSlots(ctx);
     },
     dispose: () => disposeScene(ctx),
   };

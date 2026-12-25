@@ -172,6 +172,11 @@ export interface MountInstancedSlotOptions {
   readonly onMounted?: ((meshes: readonly InstancedMesh[]) => void) | undefined;
 }
 
+export type InstancedSlotPrewarm = Pick<MountInstancedSlotOptions, "slot" | "castShadow" | "receiveShadow"> & {
+  /** 배치가 `roofTintHex`를 주는 슬롯이면 `true`. */
+  readonly roofTinted: boolean;
+};
+
 export interface LoadSlotGeometryOptions {
   readonly targetHeight?: number | undefined;
   readonly scale?: number | undefined;
@@ -202,6 +207,8 @@ export interface WorldAssetRegistry {
   setSnowFactor(snowFactor: number): void;
   /** 향후 동적으로 마운트될 수 있는 GLB 슬롯의 템플릿·셰이더를 백그라운드로 사전 예열한다. */
   prewarmSlots(slots: readonly WorldModelSlot[]): void;
+  /** 나중에 배치될 수 있는 인스턴스 슬롯을 한 번에 하나씩 받아 컴파일해, 다음 배치가 같은 프레임에 보이게 한다. */
+  prewarmInstancedSlots(mounts: readonly InstancedSlotPrewarm[]): Promise<void>;
   /** 초기 1차 가시 셰이더 부트가 끝나면 대기 중인 GLB 컴파일·마운트 큐를 즉시 개방한다. */
   notifyBootReady(): void;
   /** 첫 장면 열기 전 필수(`requiredForInitialReveal`) 가까운 건물·광장 에셋이 모두 마운트될 때까지 대기한다. */
@@ -1345,6 +1352,45 @@ export function createWorldAssetRegistry(
     }
   }
 
+  // 템플릿을 받았고 셰이더 변형까지 컴파일된 슬롯은 대기열 없이 바로 보인다.
+  const readyTemplates = new Map<WorldModelSlot, LoadedTemplate>();
+  const compiledVariants = new Set<string>();
+
+  function variantKey(mesh: Mesh): string {
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const instancing = mesh instanceof InstancedMesh ? (mesh.instanceColor ? 2 : 1) : 0;
+    return `${mat?.id ?? 0}:${instancing}:${mesh.castShadow ? 1 : 0}:${mesh.receiveShadow ? 1 : 0}`;
+  }
+
+  function meshesOf(root: Object3D): Mesh[] {
+    const meshes: Mesh[] = [];
+    root.traverse((child) => {
+      if (child instanceof Mesh) meshes.push(child);
+    });
+    return meshes;
+  }
+
+  function isCompiled(meshes: readonly Mesh[]): boolean {
+    return !options?.compileObject || meshes.every((mesh) => compiledVariants.has(variantKey(mesh)));
+  }
+
+  function markCompiled(meshes: readonly Mesh[]): void {
+    for (const mesh of meshes) compiledVariants.add(variantKey(mesh));
+  }
+
+  /** 같은 변형은 한 번만 컴파일한다. */
+  async function compileVariants(meshes: readonly Mesh[]): Promise<void> {
+    const distinct = new Map(meshes.map((mesh) => [variantKey(mesh), mesh]));
+    await Promise.all([...distinct.values()].map(enqueueCompileObject));
+    markCompiled(meshes);
+  }
+
+  function disposeInstances(meshes: readonly Mesh[]): void {
+    for (const mesh of meshes) {
+      if (mesh instanceof InstancedMesh) mesh.dispose();
+    }
+  }
+
   interface PendingMountTask {
     readonly priority: number;
     readonly run: () => void;
@@ -2100,6 +2146,7 @@ export function createWorldAssetRegistry(
                 animations: anims,
               };
               loadedTemplates.push(entry);
+              readyTemplates.set(slot, entry);
               return entry;
             })
             .catch((error: unknown) => {
@@ -2409,6 +2456,26 @@ export function createWorldAssetRegistry(
       requiredForInitialReveal = false,
       onMounted,
     }) {
+      const cloneOptions = { slot, targetHeight, scale, roofTintHex, castShadow, receiveShadow };
+      const show = (instance: WorldModelInstance): void => {
+        instance.root.visible = true;
+        if (instance.mixer) activeMixers.add(instance.mixer);
+        options?.onAssetMounted?.(instance.root);
+        onMounted?.(instance);
+      };
+
+      const ready = readyTemplates.get(slot);
+      if (ready) {
+        const instance = prepareClonedInstance(ready, cloneOptions);
+        const meshes = meshesOf(instance.root);
+        if (isCompiled(meshes)) {
+          container.add(instance.root);
+          show(instance);
+          return;
+        }
+        disposeInstances(meshes);
+      }
+
       const fallbackGroup = new Group();
       mountFallback(fallbackGroup);
       container.add(fallbackGroup);
@@ -2428,14 +2495,7 @@ export function createWorldAssetRegistry(
             markInitialDone?.();
             return;
           }
-          const instance = prepareClonedInstance(template, {
-            slot,
-            targetHeight,
-            scale,
-            roofTintHex,
-            castShadow,
-            receiveShadow,
-          });
+          const instance = prepareClonedInstance(template, cloneOptions);
           const revealInstance = (): void => {
             if (disposed || !isContainerAttached(container)) {
               markInitialDone?.();
@@ -2443,10 +2503,7 @@ export function createWorldAssetRegistry(
             }
             container.remove(fallbackGroup);
             disposeNonSharedTree(fallbackGroup);
-            instance.root.visible = true;
-            if (instance.mixer) activeMixers.add(instance.mixer);
-            options?.onAssetMounted?.(instance.root);
-            onMounted?.(instance);
+            show(instance);
             markInitialDone?.();
           };
           if (options?.compileObject) {
@@ -2455,6 +2512,7 @@ export function createWorldAssetRegistry(
             instance.root.visible = false;
             container.add(instance.root);
             void enqueueCompileObject(instance.root).finally(() => {
+              markCompiled(meshesOf(instance.root));
               if (disposed || !isContainerAttached(container)) {
                 markInitialDone?.();
                 return;
@@ -2470,6 +2528,25 @@ export function createWorldAssetRegistry(
     },
     mountInstancedSlot(opts) {
       if (opts.transforms.length === 0) return;
+
+      const show = (meshes: readonly InstancedMesh[]): void => {
+        for (const m of meshes) {
+          m.visible = true;
+          options?.onAssetMounted?.(m);
+        }
+        opts.onMounted?.(meshes);
+      };
+
+      const ready = readyTemplates.get(opts.slot);
+      if (ready) {
+        const meshes = buildInstancedMeshes(ready, opts);
+        if (isCompiled(meshes)) {
+          for (const m of meshes) opts.container.add(m);
+          show(meshes);
+          return;
+        }
+        disposeInstances(meshes);
+      }
 
       let fallbackGroup: Group | null = null;
       if (opts.mountFallback) {
@@ -2505,27 +2582,15 @@ export function createWorldAssetRegistry(
               disposeNonSharedTree(fallbackGroup);
               fallbackGroup = null;
             }
-            for (const m of meshes) {
-              m.visible = true;
-              options?.onAssetMounted?.(m);
-            }
-            opts.onMounted?.(meshes);
+            show(meshes);
             markInitialDone?.();
           };
           if (options?.compileObject && meshes.length > 0) {
-            const seenMatKeys = new Set<string>();
-            const compilePromises: Promise<void>[] = [];
             for (const m of meshes) {
               m.visible = false;
               opts.container.add(m);
-              const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-              const key = `${mat?.id ?? 0}:${m.instanceColor ? 1 : 0}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}`;
-              if (!seenMatKeys.has(key)) {
-                seenMatKeys.add(key);
-                compilePromises.push(enqueueCompileObject(m));
-              }
             }
-            void Promise.all(compilePromises).finally(() => {
+            void compileVariants(meshes).finally(() => {
               if (disposed || !isContainerAttached(opts.container)) {
                 markInitialDone?.();
                 return;
@@ -2581,6 +2646,19 @@ export function createWorldAssetRegistry(
             options?.onAssetMounted?.(template.scene);
           }
         });
+      }
+    },
+    async prewarmInstancedSlots(mounts) {
+      for (const { slot, castShadow, receiveShadow, roofTinted } of mounts) {
+        if (disposed || !SLOT_URL_MAP.has(slot)) continue;
+        const template = await loadTemplate(slot);
+        if (disposed || !template) continue;
+        const transform: InstancedSlotTransform = { x: 0, y: 0, z: 0, ...(roofTinted ? { roofTintHex: 0xffffff } : {}) };
+        const meshes = buildInstancedMeshes(template, {
+          slot, castShadow, receiveShadow, container: new Group(), transforms: [transform],
+        });
+        if (!isCompiled(meshes)) await compileVariants(meshes);
+        disposeInstances(meshes);
       }
     },
     notifyBootReady() {
@@ -2683,6 +2761,8 @@ export function createWorldAssetRegistry(
         disposeFullTemplate(tpl.scene);
       }
       loadedTemplates.length = 0;
+      readyTemplates.clear();
+      compiledVariants.clear();
       cache.clear();
     },
   };
