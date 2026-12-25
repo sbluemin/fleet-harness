@@ -70,6 +70,16 @@ body,
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* Restore Electron's CSS cascade where `mongle-avatar.css` loaded after `objectives.css`:
+   allow `<ObjectiveAvatar size={...}>` inline `--mongle-size` (e.g. 16px in mission owner rows
+   and decision packets) to beat the bare `.objectives-avatar { width: 20px; height: 20px }` rule
+   (0,1,0) while preserving every context-specific (0,2,0)+ override (`.objectives-member .objectives-avatar`,
+   `.objectives-decision-meta .objectives-avatar`, etc.). */
+canvas.objectives-avatar {
+  width: var(--mongle-size, 20px);
+  height: var(--mongle-size, 20px);
+}
+
 /* WKWebView ignores custom `::-webkit-scrollbar` width (10px) for `scrollbar-gutter: stable`
    whenever an `overflow-y: auto` container does not overflow — reserving 17px under macOS
    "Always" and 0px under "When scrolling", then jumping to 10px once overflow begins.
