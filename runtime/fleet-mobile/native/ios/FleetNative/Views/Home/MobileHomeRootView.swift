@@ -1402,6 +1402,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           dismissObjectiveOverlay()
         }
       )
+      .environment(\.objectiveOwnerPort, objectiveOwnerPort)
       .id(route)
       .accessibilityAddTraits(isSplit ? [] : .isModal)
       .transition(overlayTransition)
