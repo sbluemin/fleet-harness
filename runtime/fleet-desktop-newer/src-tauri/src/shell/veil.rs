@@ -553,7 +553,14 @@ impl VeilController {
         }
         #[cfg(target_os = "windows")]
         {
-            if !super::veil_windows::mount_veil_view(window, &self.entry_html_path, transparent).await {
+            if !super::veil_windows::mount_veil_view(
+                window,
+                &self.entry_html_path,
+                transparent,
+                &self.log,
+            )
+            .await
+            {
                 return false;
             }
             for _ in 0..60 {

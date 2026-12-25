@@ -24,6 +24,8 @@ use webview2_com::{
     take_pwstr, CreateCoreWebView2ControllerCompletedHandler, ExecuteScriptCompletedHandler,
     WebMessageReceivedEventHandler,
 };
+use crate::core::log::Logger;
+use super::window_windows;
 use windows::{
     core::{Interface, HSTRING, PWSTR},
     Win32::{
@@ -101,16 +103,26 @@ fn file_url_for(path: &Path) -> Option<String> {
 }
 
 /// Mounts the child WebView2 veil on top of `window`'s client area.
-pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transparent: bool) -> bool {
+pub async fn mount_veil_view(
+    window: &WebviewWindow,
+    entry_html: &Path,
+    transparent: bool,
+    log: &Logger,
+) -> bool {
     dismiss_veil(&window.app_handle().clone());
     let Some(file_url) = file_url_for(entry_html) else {
+        log.error(format!(
+            "windows veil failed to build file URL for {}",
+            entry_html.display()
+        ));
         return false;
     };
     let Ok(raw_hwnd) = window.hwnd() else {
+        log.error("windows veil failed to read main window HWND");
         return false;
     };
     let hwnd_raw = raw_hwnd.0 as usize;
-    let (tx, rx) = oneshot::channel::<bool>();
+    let (tx, rx) = oneshot::channel::<Result<(), String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
     let tx_err = tx_slot.clone();
 
@@ -123,23 +135,26 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
         let res = env.CreateCoreWebView2Controller(
             hwnd,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |status, controller| {
-                let finish = |ok: bool| {
+                let finish = |res: Result<(), String>| {
                     if let Some(sender) = tx_done.lock().take() {
-                        let _ = sender.send(ok);
+                        let _ = sender.send(res);
                     }
                 };
-                if status.is_err() {
-                    finish(false);
+                if let Err(err) = status {
+                    finish(Err(format!("CreateCoreWebView2Controller status error: {err}")));
                     return Ok(());
                 }
                 let Some(controller) = controller else {
-                    finish(false);
+                    finish(Err("CreateCoreWebView2Controller returned null controller".into()));
                     return Ok(());
                 };
-                let Ok(webview) = controller.CoreWebView2() else {
-                    let _ = controller.Close();
-                    finish(false);
-                    return Ok(());
+                let webview = match controller.CoreWebView2() {
+                    Ok(w) => w,
+                    Err(err) => {
+                        let _ = controller.Close();
+                        finish(Err(format!("veil CoreWebView2() failed: {err}")));
+                        return Ok(());
+                    }
                 };
                 if let Ok(settings) = webview.Settings() {
                     let _ = settings.SetAreDefaultContextMenusEnabled(false);
@@ -218,33 +233,44 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
                     }
                 });
                 // Keep transparent Windows caption buttons above and hit-testable over the veil.
-                super::window_windows::resubclass_children_and_refresh();
-                finish(true);
+                window_windows::resubclass_children_and_refresh();
+                finish(Ok(()));
                 Ok(())
             })),
         );
-        if res.is_err() {
+        if let Err(err) = res {
             if let Some(sender) = tx_err.lock().take() {
-                let _ = sender.send(false);
+                let _ = sender.send(Err(format!("CreateCoreWebView2Controller call failed: {err}")));
             }
         }
     });
 
-    if sent.is_err() {
+    if let Err(err) = sent {
+        log.error(format!("windows veil with_webview dispatch failed: {err}"));
         return false;
     }
-    let ok = tokio::time::timeout(Duration::from_secs(3), rx)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or(false);
+    let ok = match tokio::time::timeout(Duration::from_secs(3), rx).await {
+        Ok(Ok(Ok(()))) => true,
+        Ok(Ok(Err(err))) => {
+            log.error(format!("windows veil creation failed: {err}"));
+            false
+        }
+        Ok(Err(_)) => {
+            log.error("windows veil creation channel dropped");
+            false
+        }
+        Err(_) => {
+            log.error("windows veil creation timed out after 3s");
+            false
+        }
+    };
     if ok {
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             for delay_ms in [150u64, 500] {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 let _ = app.run_on_main_thread(|| {
-                    super::window_windows::resubclass_children_and_refresh();
+                    window_windows::resubclass_children_and_refresh();
                 });
             }
         });
