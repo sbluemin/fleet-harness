@@ -55,6 +55,19 @@ describe("provider response boundaries", () => {
     expect(result.message).toBe("Provider request failed");
   });
 
+  it("treats a missing or lapsed token of a signed-in CLI as an unknown reading, never as a sign-out", async () => {
+    // Every account is read automatically. An idle one must not be asked to sign in again: its CLI renews the token on the next turn.
+    const request = vi.fn();
+    for (const raw of [null, JSON.stringify({ claudeAiOauth: { accessToken: "secret", expiresAt: 1 } })]) {
+      const result = await fetchClaudeUsage({
+        credentials: { ...claudeCredentials(), readBounded: async () => raw },
+        fetch: request as typeof fetch,
+      });
+      expect(result.status).toBe("error");
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("rejects a declared oversized response without leaking its body", async () => {
     const body = "sensitive-provider-body";
     const response = new Response(body, {
