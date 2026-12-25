@@ -13,7 +13,6 @@ import {
 } from "../bridge-client.js";
 import type {
   MountScreen,
-  PageSurface,
   ScreenHandle,
   ScreenSlots,
   ServerConnection,
@@ -210,7 +209,6 @@ function DiagnosticApp({
   const cutouts = useOptionalSlotValue(slots.shell.window?.titleBar?.cutouts, null);
   const managedTargets = useOptionalSlotValue<readonly string[]>(slots.shell.managed?.targets, EMPTY_STRINGS);
   const popupRoot = useSlotValue(slots.popups.root);
-  const pageViewport = useOptionalSlotValue(slots.pages?.viewport, null);
   const fontScale = useSlotValue(slots.fonts.scale);
   const updateState = useOptionalSlotValue(slots.updates?.state, null);
 
@@ -265,26 +263,10 @@ function DiagnosticApp({
   const [showingPopup, setShowingPopup] = useState(false);
   const [adaptivePlacement, setAdaptivePlacement] = useState<ScreenPopupPlacement | null>(null);
 
-  // Pages host ref & state.
-  const pageHostRef = useRef<HTMLDivElement | null>(null);
-  const pageDetachRef = useRef<(() => void) | null>(null);
-  const [pageAttached, setPageAttached] = useState(false);
-  const [pageExpanded, setPageExpanded] = useState(false);
-  const [pageShifted, setPageShifted] = useState(false);
-  const [lastHostRequest, setLastHostRequest] = useState<string>("none");
-  const [lastAttachment, setLastAttachment] = useState<string>("none");
-
   const activeConnection: ServerConnection | null =
     connections.find((c) => c.id === selectedConnId) ?? slots.connections.home ?? connections[0] ?? null;
   const homeConnection = slots.connections.home;
   const homeStatus = useOptionalSlotValue<string>(homeConnection?.status, "");
-
-  const activeSurface: PageSurface = {
-    connectionId: activeConnection?.id ?? "home",
-    surfaceId: "primary",
-  };
-  const pagePresentationSlot = slots.pages ? slots.pages.presentation(activeSurface) : null;
-  const pagePresentation = useOptionalSlotValue(pagePresentationSlot, "none");
 
   const recordResult = (action: string, status: DiagnosticActionStatus, output: Record<string, unknown>): void => {
     const entry: DiagnosticActionResult = { action, status, output };
@@ -313,22 +295,6 @@ function DiagnosticApp({
     };
   }, [slots]);
 
-  // Subscribe to PageSlot host requests and attachments.
-  useEffect(() => {
-    if (!slots.pages) return;
-    const offReq = slots.pages.onHostRequest((req) => {
-      setLastHostRequest(`${req.action}:${req.surface.connectionId}/${req.surface.surfaceId}`);
-    });
-    const offAttach = slots.pages.onAttachment((att) => {
-      setLastAttachment(`${att.kind}:${att.image.type}:${att.image.size}`);
-      return true;
-    });
-    return () => {
-      offReq();
-      offAttach();
-    };
-  }, [slots]);
-
   // Cleanup diagnostic resources on unmount.
   useEffect(() => {
     return () => {
@@ -342,8 +308,6 @@ function DiagnosticApp({
       showReleaseRef.current = null;
       adaptiveReleaseRef.current?.();
       adaptiveReleaseRef.current = null;
-      pageDetachRef.current?.();
-      pageDetachRef.current = null;
     };
   }, []);
 
@@ -827,9 +791,7 @@ function DiagnosticApp({
     }
     const vw = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1000;
     const vh = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : 760;
-    const pageBox = pageAttached && pageHostRef.current ? pageHostRef.current.getBoundingClientRect() : null;
-    const consoleWidth = pageBox && pageBox.width > 0 ? Math.max(0, vw - pageBox.width) : vw;
-    const consoleAreaRect = { x: 0, y: 0, width: consoleWidth, height: vh };
+    const consoleAreaRect = { x: 0, y: 0, width: vw, height: vh };
     const placement = decideScreenPopupLayerPlacement({
       preferredSize: { width: 520, height: 260 },
       consoleAreaRect,
@@ -840,24 +802,6 @@ function DiagnosticApp({
     }
     setAdaptivePlacement(placement);
     recordResult("popups-adaptive", "ok", { open: true, placement, consoleAreaRect });
-  };
-
-  // --- Pages Slot Actions ---
-  const togglePageAttach = (): void => {
-    if (!slots.pages || !pageHostRef.current) return;
-    if (pageDetachRef.current) {
-      pageDetachRef.current();
-      pageDetachRef.current = null;
-      setPageAttached(false);
-      recordResult("pages-attach", "ok", { attached: false });
-    } else {
-      pageDetachRef.current = slots.pages.attach(activeSurface, pageHostRef.current);
-      setPageAttached(true);
-      recordResult("pages-attach", "ok", {
-        attached: true,
-        surface: activeSurface,
-      });
-    }
   };
 
   // --- Fonts & Updates Actions ---
@@ -932,12 +876,6 @@ function DiagnosticApp({
       recordResult(`updates-${kind}`, "rejected", serializeError(err));
     }
   };
-
-  const hostClassName = [
-    "diag-pages-host",
-    pageExpanded ? "is-expanded" : "",
-    pageShifted ? "is-shifted" : "",
-  ].filter(Boolean).join(" ");
 
   return (
     <div
@@ -1298,68 +1236,6 @@ function DiagnosticApp({
               {adaptivePlacement ? `Close Adaptive (${adaptivePlacement})` : "Adaptive Screen Popup (520px)"}
             </button>
           </div>
-        </section>
-
-        <section className="diag-card" data-testid="section-pages">
-          <h2>Pages Slot</h2>
-          <div className="diag-row">
-            <span className="diag-badge" data-testid="pages-presentation">presentation:{pagePresentation}</span>
-            <span className="diag-badge" data-testid="pages-viewport">
-              viewport:{pageViewport ? `${pageViewport.width}x${pageViewport.height}` : "null"}
-            </span>
-            <span className="diag-badge">hostReq:{lastHostRequest}</span>
-            <span className="diag-badge">attach:{lastAttachment}</span>
-          </div>
-          <div className="diag-row">
-            <button type="button" className="diag-btn" data-testid="btn-pages-attach" onClick={togglePageAttach}>
-              {pageAttached ? "Detach surface" : "pages.attach()"}
-            </button>
-            <button
-              type="button"
-              className="diag-btn"
-              data-testid="btn-pages-resize"
-              onClick={() => {
-                setPageExpanded((v) => !v);
-                recordResult("pages-resize-host", "ok", { expanded: !pageExpanded });
-              }}
-            >
-              Toggle Host Size
-            </button>
-            <button
-              type="button"
-              className="diag-btn"
-              data-testid="btn-pages-shift"
-              onClick={() => {
-                setPageShifted((v) => !v);
-                recordResult("pages-shift-host", "ok", { shifted: !pageShifted });
-              }}
-            >
-              Toggle Host Position
-            </button>
-            <button
-              type="button"
-              className="diag-btn"
-              data-testid="btn-pages-select-space"
-              onClick={() => {
-                slots.pages?.selectSpace(activeSurface, "space-diag-1");
-                recordResult("pages-select-space", "ok", { surface: activeSurface, spaceId: "space-diag-1" });
-              }}
-            >
-              selectSpace()
-            </button>
-            <button
-              type="button"
-              className="diag-btn"
-              data-testid="btn-pages-shortcuts"
-              onClick={() => {
-                slots.pages?.setForwardedShortcuts(["Mod+K", "Mod+B"]);
-                recordResult("pages-shortcuts", "ok", { chords: ["Mod+K", "Mod+B"] });
-              }}
-            >
-              setForwardedShortcuts()
-            </button>
-          </div>
-          <div ref={pageHostRef} className={hostClassName} data-testid="pages-host" />
         </section>
 
         <section className="diag-card" data-testid="section-fonts-updates">

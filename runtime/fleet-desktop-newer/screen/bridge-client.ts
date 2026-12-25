@@ -535,39 +535,7 @@ export function resolveDesktopBridge(
     throw createBridgeUnavailableError("bootstrap");
   }
 
-  const rawBootstrap = raw.bootstrap as Partial<DesktopBootstrapData>;
-  const realBootstrap: DesktopBootstrapData = {
-    schemaVersion: 1,
-    platform: rawBootstrap.platform ?? "darwin",
-    appVersion: rawBootstrap.appVersion ?? "",
-    locale: rawBootstrap.locale ?? "en",
-    storage: rawBootstrap.storage ?? { entries: {}, maxBytes: DEFAULT_STORAGE_MAX_BYTES },
-    connections: rawBootstrap.connections ?? { all: [], homeId: null, preferredId: null },
-    window: {
-      state: rawBootstrap.window?.state ?? { fullscreen: false, maximized: false, focused: true },
-      insets: rawBootstrap.window?.insets ?? { top: 0, right: 0, bottom: 0, left: 0 },
-      titleBar: {
-        supported: rawBootstrap.window?.titleBar?.supported ?? true,
-        supportsBackdropTransparent: rawBootstrap.window?.titleBar?.supportsBackdropTransparent ?? false,
-        cutouts: rawBootstrap.window?.titleBar?.cutouts ?? {
-          bandHeight: 52,
-          leading: { width: 76, height: 28 },
-          trailing: null,
-        },
-      },
-    },
-    managed: rawBootstrap.managed ?? {
-      targets: [],
-      canAddManaged: false,
-      canRequestPermission: false,
-      canCaptureWindow: false,
-    },
-    pages: { viewport: null, presentations: [] },
-    fonts: rawBootstrap.fonts ?? { scale: 1 },
-    updates: rawBootstrap.updates ?? { enabled: false, state: { phase: "idle" } },
-    companion: rawBootstrap.companion ?? { enabled: false },
-    popupLayer: { mode: "same-document" },
-  };
+  const realBootstrap = raw.bootstrap as DesktopBootstrapData;
   const missingMethods: string[] = [];
   const missingTopics: string[] = [];
   const onPreloadTopics: string[] = [];
