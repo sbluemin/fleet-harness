@@ -444,6 +444,7 @@ pub fn install_wake_observer(_ctx: &Ctx) {
     }
 }
 
+#[allow(dead_code)]
 trait CtxBridgeExt {
     fn ctx_bridge_arc(&self) -> Arc<crate::core::bridge::Bridge>;
 }

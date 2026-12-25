@@ -45,9 +45,8 @@ type Bool = i32;
 const MAIN_SUBCLASS_ID: usize = 0x464C_4D4E;
 const WEBVIEW_CHILD_SUBCLASS_ID: usize = 0x464C_5756;
 
-const WS_CHILD: Dword = 0x4000_0000;
-const WS_VISIBLE: Dword = 0x1000_0000;
-const WS_CLIPSIBLINGS: Dword = 0x0400_0000;
+const WS_POPUP: Dword = 0x8000_0000;
+const WS_EX_TOOLWINDOW: Dword = 0x0000_0080;
 const WS_EX_LAYERED: Dword = 0x0008_0000;
 const WS_EX_TRANSPARENT: Dword = 0x0000_0020;
 const WS_EX_NOACTIVATE: Dword = 0x0800_0000;
@@ -55,14 +54,7 @@ const WS_EX_NOACTIVATE: Dword = 0x0800_0000;
 const GWL_EXSTYLE: i32 = -20;
 const LWA_ALPHA: Dword = 0x0000_0002;
 
-const HWND_TOP: Hwnd = ptr::null_mut();
-const SWP_NOSIZE: Uint = 0x0001;
-const SWP_NOMOVE: Uint = 0x0002;
-const SWP_NOZORDER: Uint = 0x0004;
-const SWP_NOACTIVATE: Uint = 0x0010;
-const SWP_SHOWWINDOW: Uint = 0x0040;
-const SWP_HIDEWINDOW: Uint = 0x0080;
-
+const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
 
 const WM_DESTROY: Uint = 0x0002;
@@ -73,6 +65,7 @@ const WM_CLOSE: Uint = 0x0010;
 const WM_QUERYENDSESSION: Uint = 0x0011;
 const WM_ENDSESSION: Uint = 0x0016;
 const WM_SHOWWINDOW: Uint = 0x0018;
+const WM_WINDOWPOSCHANGED: Uint = 0x0047;
 const WM_NCHITTEST: Uint = 0x0084;
 const WM_NCMOUSEMOVE: Uint = 0x00A0;
 const WM_NCLBUTTONDOWN: Uint = 0x00A1;
@@ -82,7 +75,9 @@ const WM_KEYDOWN: Uint = 0x0100;
 const WM_SYSCOMMAND: Uint = 0x0112;
 const WM_MOUSEWHEEL: Uint = 0x020A;
 const WM_PARENTNOTIFY: Uint = 0x0210;
+const WM_MOVING: Uint = 0x0216;
 const WM_POWERBROADCAST: Uint = 0x0218;
+const WM_EXITSIZEMOVE: Uint = 0x0232;
 const WM_DPICHANGED: Uint = 0x02E0;
 const WM_NCMOUSELEAVE: Uint = 0x02A2;
 
@@ -323,8 +318,11 @@ extern "system" {
         flags: Uint,
     ) -> Bool;
     fn GetClientRect(hwnd: Hwnd, rect: *mut WinRect) -> Bool;
+    fn ClientToScreen(hwnd: Hwnd, pt: *mut WinPoint) -> Bool;
     fn ScreenToClient(hwnd: Hwnd, pt: *mut WinPoint) -> Bool;
     fn IsZoomed(hwnd: Hwnd) -> Bool;
+    fn IsWindowVisible(hwnd: Hwnd) -> Bool;
+    fn IsIconic(hwnd: Hwnd) -> Bool;
     fn GetDpiForWindow(hwnd: Hwnd) -> Uint;
     fn GetSystemMetricsForDpi(index: i32, dpi: Uint) -> i32;
     fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
@@ -458,6 +456,10 @@ pub fn set_window_alpha(window: &WebviewWindow, alpha: f64) {
             }
             SetLayeredWindowAttributes(hwnd.0, 0, byte, LWA_ALPHA);
         }
+        if let Some(ref mut st) = *overlay_lock().lock() {
+            st.window_alpha = byte;
+        }
+        refresh_caption_overlay();
     }
 }
 
@@ -491,6 +493,7 @@ struct OverlayState {
     veil_active: bool,
     veil_scheme: Option<String>,
     fullscreen: bool,
+    window_alpha: u8,
     last_dpi: u32,
     last_w: i32,
     last_h: i32,
@@ -572,13 +575,17 @@ pub fn attach_main_window(
             std::mem::size_of::<Bool>() as Dword,
         );
 
+        // Owned top-level WS_POPUP (NOT WS_CHILD) because Win32 UpdateLayeredWindow only supports
+        // top-level layered windows. Being owned by `hwnd` keeps it directly above the main window
+        // and all of its WebView2/veil children, hides/shows with the owner, never enters Alt-Tab,
+        // and never floats above unrelated foreground apps.
         let class_name = ensure_overlay_window_class();
         let hinst = GetModuleHandleW(ptr::null());
         let overlay = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
             ptr::null(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            WS_POPUP,
             0,
             0,
             138,
@@ -602,6 +609,7 @@ pub fn attach_main_window(
             veil_active: true,
             veil_scheme: Some(if dark { "dark".into() } else { "light".into() }),
             fullscreen: false,
+            window_alpha: 255,
             last_dpi: dpi,
             last_w: 0,
             last_h: 0,
@@ -717,7 +725,14 @@ pub fn refresh_caption_overlay() {
             GetClientRect(main, &mut client);
         }
         let client_w = (client.right - client.left).max(0);
-        let x = (client_w - strip_w).max(0);
+        let mut dst_screen = WinPoint {
+            x: (client_w - strip_w).max(0),
+            y: 0,
+        };
+        unsafe {
+            ClientToScreen(main, &mut dst_screen);
+        }
+        let owner_visible = unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
         let maximized = unsafe { IsZoomed(main) != 0 };
         let resolved = resolve_windows_title_bar_overlay(
             Some(&st.symbol_color),
@@ -734,8 +749,10 @@ pub fn refresh_caption_overlay() {
         st.last_h = strip_h;
         (
             overlay,
+            owner_visible,
             st.fullscreen,
-            x,
+            st.window_alpha,
+            dst_screen,
             strip_w,
             strip_h,
             scale,
@@ -750,8 +767,10 @@ pub fn refresh_caption_overlay() {
 
     let (
         overlay,
+        owner_visible,
         fullscreen,
-        x,
+        window_alpha,
+        dst_pt,
         w,
         h,
         scale,
@@ -763,17 +782,11 @@ pub fn refresh_caption_overlay() {
         pressed,
     ) = snapshot;
 
-    if fullscreen || w <= 0 || h <= 0 {
+    if !owner_visible || fullscreen || window_alpha == 0 || w <= 0 || h <= 0 {
         unsafe {
-            SetWindowPos(
-                overlay,
-                HWND_TOP,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
-            );
+            if IsWindowVisible(overlay) != 0 {
+                ShowWindow(overlay, SW_HIDE);
+            }
         }
         return;
     }
@@ -810,24 +823,14 @@ pub fn refresh_caption_overlay() {
         if !hbmp.is_null() && !bits.is_null() {
             ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
             let old = SelectObject(mem_dc, hbmp);
-            let dst_pt = WinPoint { x, y: 0 };
             let src_pt = WinPoint { x: 0, y: 0 };
             let sz = WinSize { cx: w, cy: h };
             let blend = BlendFunction {
                 blend_op: AC_SRC_OVER,
                 blend_flags: 0,
-                source_constant_alpha: 255,
+                source_constant_alpha: window_alpha,
                 alpha_format: AC_SRC_ALPHA,
             };
-            SetWindowPos(
-                overlay,
-                HWND_TOP,
-                x,
-                0,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
             let _ = UpdateLayeredWindow(
                 overlay,
                 screen_dc,
@@ -839,6 +842,9 @@ pub fn refresh_caption_overlay() {
                 &blend,
                 ULW_ALPHA,
             );
+            if IsWindowVisible(overlay) == 0 {
+                ShowWindow(overlay, SW_SHOWNOACTIVATE);
+            }
             SelectObject(mem_dc, old);
             DeleteObject(hbmp);
         }
@@ -1111,9 +1117,16 @@ unsafe extern "system" fn main_subclass_proc(
             }
             refresh_caption_overlay();
         }
-        WM_SIZE | WM_DPICHANGED | WM_SHOWWINDOW | WM_SETFOCUS | WM_PARENTNOTIFY => {
+        WM_SIZE
+        | WM_WINDOWPOSCHANGED
+        | WM_MOVING
+        | WM_EXITSIZEMOVE
+        | WM_DPICHANGED
+        | WM_SHOWWINDOW
+        | WM_SETFOCUS
+        | WM_PARENTNOTIFY => {
             let res = DefSubclassProc(hwnd, msg, wparam, lparam);
-            if msg == WM_SIZE {
+            if matches!(msg, WM_SIZE | WM_WINDOWPOSCHANGED | WM_SHOWWINDOW) {
                 let mut client = WinRect::default();
                 if GetClientRect(hwnd, &mut client) != 0 {
                     super::veil_windows::resize_if_active(

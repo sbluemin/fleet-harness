@@ -17,6 +17,7 @@ const COMPANION_MIN_ACTOR_SIZE: i64 = 30;
 const COMPANION_MEDIUM_ACTOR_SIZE: i64 = 45;
 const COMPANION_MAX_ACTOR_SIZE: i64 = 112;
 
+#[allow(dead_code)]
 pub struct NativeMenuLabels {
     pub show: &'static str,
     pub show_fleet_console: &'static str,
@@ -625,6 +626,7 @@ fn append_update_item<C: MenuContainer>(
 /// - Inserts a `toggleFullScreen:` item (`⌃⌘F`) if AppKit has not already added one
 ///   anywhere in `mainMenu` (so switching UI language on Korean macOS never drops it
 ///   and automatic insertion never duplicates it)
+#[cfg(target_os = "macos")]
 fn configure_macos_menu_items(
     app: &AppHandle<Wry>,
     view_title: &'static str,
