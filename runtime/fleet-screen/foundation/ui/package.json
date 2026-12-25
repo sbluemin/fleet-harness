@@ -46,6 +46,10 @@
       "types": "./frame-sheet.ts",
       "default": "./frame-sheet.ts"
     },
+    "./hidden-rest": {
+      "types": "./hidden-rest.ts",
+      "default": "./hidden-rest.ts"
+    },
     "./mongle-3d-renderer": {
       "types": "./mongle-3d-renderer.ts",
       "default": "./mongle-3d-renderer.ts"

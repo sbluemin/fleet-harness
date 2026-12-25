@@ -46,6 +46,7 @@ import {
   type SheetPlacement,
   type SheetShadow,
 } from "./frame-sheet.js";
+import { onHiddenRest } from "./hidden-rest.js";
 import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop-glsl.js";
 
 /**
@@ -536,6 +537,7 @@ function ensureDocumentObservers(): void {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) scheduleLoop();
   });
+  onHiddenRest(releaseSheets);
 
   if (typeof MutationObserver !== "undefined") {
     const observer = new MutationObserver((records) => {
@@ -1073,6 +1075,16 @@ let sheetWork: { readonly entry: MountedAvatar; readonly builder: SheetBuilder }
 function dropSheetWork(): void {
   sheetWork?.builder.cancel();
   sheetWork = null;
+}
+
+/** 시트를 모두 놓는다. 캔버스에 남은 마지막 그림이 드러나고, 다시 보이는 첫 프레임에 지금 모습을 그린다. */
+function releaseSheets(): void {
+  dropSheetWork();
+  for (const entry of mounted.values()) {
+    leaveSheet(entry, false);
+    entry.wantedSheet = null;
+  }
+  clearIdleSheets();
 }
 
 /** 한 바퀴 가운데 몇 프레임을 WebGL 표면에 그린다. */
