@@ -395,7 +395,7 @@ export function placeFoothillCrags(ctx: SceneContext, pass: WorldRebuildPass): v
       addContactShadow(ctx, bucketBuilder, cx, cz, 2.1 * csc, 1.6 * csc, ang);
       addGrassClearZone(ctx, cx, cz, 2.4 * csc);
       ctx.spatial.colliders.push({ x: cx, z: cz, r: 1.9 * csc });
-      placedMicroProps.push({ x: cx, z: cz, r: 2.4 * csc });
+      placedMicroProps.add(cx, cz, 2.4 * csc);
     }
   }
 }
@@ -425,7 +425,7 @@ export function placeRuinArches(ctx: SceneContext, pass: WorldRebuildPass): void
       queueInstancedSlot(ctx, "ruin-arch", { x: rx, y: ry - 0.04, z: rz, rotationY: ryaw, scale: 1.05 });
       addContactShadow(ctx, bucketBuilder, rx, rz, 1.95, 0.95, ryaw);
       addGrassClearZone(ctx, rx, rz, 2.25);
-      placedMicroProps.push({ x: rx, z: rz, r: 2.8 });
+      placedMicroProps.add(rx, rz, 2.8);
       gladeFlowerAnchors.push({ x: rx, z: rz, count: 16, minR: 1.8, spread: 3.4 });
       ruinsPlaced += 1;
     }

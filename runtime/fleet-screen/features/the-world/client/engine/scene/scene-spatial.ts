@@ -184,7 +184,7 @@ export function hasPropOverlap(ctx: SceneContext, pass: WorldRebuildPass, px: nu
   const { streetlampAnchors } = ctx.architecture;
   const { placedMicroProps } = pass;
   const lampReachSq = (r + 1.6) * (r + 1.6);
-  return placedMicroProps.some((p) => (px - p.x) * (px - p.x) + (pz - p.z) * (pz - p.z) < (p.r + r) * (p.r + r))
+  return placedMicroProps.touches(px, pz, r)
   || streetlampAnchors.some((a) => (px - a.x) * (px - a.x) + (pz - a.z) * (pz - a.z) < lampReachSq);
 }
 

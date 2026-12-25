@@ -47,6 +47,7 @@ import { PASTEL_BLOSSOM_PALETTE } from "./scene-flowerbeds.js";
 import { ownMat } from "./scene-materials.js";
 import { hash2, isInBrookChannel, meadowSunPatch } from "./scene-math.js";
 import { addContactShadow, addFenceRun } from "./scene-props.js";
+import { PlacedField } from "./scene-placed-field.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { changedBounds, RebuildInputCollector, type RebuildInputs, touchesAny } from "./scene-rebuild-diff.js";
 import { isMeadowGround, isThinnedByRegion } from "./scene-regions.js";
@@ -1029,8 +1030,7 @@ export function tryAddMeadowTree(
   if (isInVillageEntranceSightCorridor(ctx, tx, tz)) return false;
   const rd = minRoadDistance(ctx, tx, tz);
   if (rd.dist < rd.halfWidth + minRoadClear) return false;
-  const spacingSq = minTreeSpacing * minTreeSpacing;
-  if (placedTrees.some((p) => (tx - p.x) * (tx - p.x) + (tz - p.z) * (tz - p.z) < spacingSq)) return false;
+  if (placedTrees.touches(tx, tz, minTreeSpacing)) return false;
   // 가을 단풍 마을 인근에 배치되는 벚나무는 자동으로 가을 단풍수로 조화 통일
   const resolvedKind =
     kind === "blossom"
@@ -1038,14 +1038,14 @@ export function tryAddMeadowTree(
       ? "autumn"
       : kind;
   addTree(ctx, bucketBuilder, worldEpochGroup, tx, tz, sc, resolvedKind, true);
-  placedTrees.push({ x: tx, z: tz });
+  placedTrees.add(tx, tz);
   return true;
 }
 
 /** 나무 겹침 방지 목록과 들꽃 군락 앵커를 새로 연다. */
 export function beginScatterTracking(pass: WorldRebuildPass): void {
   // 나무·덤불 겹침 방지 트래커 + 들꽃 군락 앵커 풀
-  pass.placedTrees = [];
+  pass.placedTrees = new PlacedField();
   pass.gladeFlowerAnchors = [];
 }
 
@@ -1104,7 +1104,7 @@ export function plantPlazaTrees(ctx: SceneContext, pass: WorldRebuildPass): void
     const rd = minRoadDistance(ctx, tx, tz);
     if (overlapsZone || overlapsVillage || isInVillageEntranceSightCorridor(ctx, tx, tz) || rd.dist < rd.halfWidth + 1.55) continue;
     addTree(ctx, bucketBuilder, worldEpochGroup, tx, tz, sc, kind);
-    placedTrees.push({ x: tx, z: tz });
+    placedTrees.add(tx, tz);
   }
 }
 
@@ -1194,7 +1194,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
     });
   }
   // 소품 간 상호 접촉/겹침 방지 트래커 (파고라·바위·고목·아치·이정표·건초·고사리)
-  const placedMicroProps: { readonly x: number; readonly z: number; readonly r: number }[] = (pass.placedMicroProps = []);
+  const placedMicroProps = (pass.placedMicroProps = new PlacedField());
   for (let gi = 0; gi < forestGroves.length; gi += 1) {
     const g = forestGroves[gi]!;
     let planted = 0;
@@ -1228,7 +1228,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           && !hasPropOverlap(ctx, pass, bx, bz, 0.9)
         ) {
           addBushAndRockCluster(ctx, bucketBuilder, bx, bz, 0.88 + hash2(bx, bz) * 0.36);
-          placedMicroProps.push({ x: bx, z: bz, r: 0.9 });
+          placedMicroProps.add(bx, bz, 0.9);
         }
       }
       gladeFlowerAnchors.push({ x: g.x, z: g.z, count: 14, minR: 2.0, spread: g.radius * 0.88 });
@@ -1253,7 +1253,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           queueInstancedSlot(ctx, "fallen-log", { x: lx, y: ly - 0.02, z: lz, rotationY: lang + 0.7, scale: lsc });
           addContactShadow(ctx, bucketBuilder, lx, lz, 1.35 * lsc, 0.55 * lsc, lang + 0.7);
           addGrassClearZone(ctx, lx, lz, 1.35 * lsc);
-          placedMicroProps.push({ x: lx, z: lz, r: 2.0 });
+          placedMicroProps.add(lx, lz, 2.0);
         }
       }
       if (assetRegistry.hasCustomModel("mossy-boulder") && gi % 2 === 1) {
@@ -1277,7 +1277,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           addContactShadow(ctx, bucketBuilder, mx, mz, 1.05 * msc, 0.85 * msc, bang);
           addGrassClearZone(ctx, mx, mz, 1.25 * msc);
           ctx.spatial.colliders.push({ x: mx, z: mz, r: 0.95 * msc });
-          placedMicroProps.push({ x: mx, z: mz, r: 1.8 });
+          placedMicroProps.add(mx, mz, 1.8);
         }
       }
       if (assetRegistry.hasCustomModel("fern-cluster")) {
@@ -1299,7 +1299,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           ) {
             const fsc = 0.88 + hash2(fx, fz) * 0.44;
             queueInstancedSlot(ctx, "fern-cluster", { x: fx, y: fy - 0.02, z: fz, rotationY: fang, scale: fsc });
-            placedMicroProps.push({ x: fx, z: fz, r: 0.85 });
+            placedMicroProps.add(fx, fz, 0.85);
           }
         }
       }
@@ -1373,7 +1373,7 @@ export function plantPlazaBushes(ctx: SceneContext, pass: WorldRebuildPass): voi
     if (isInBrookChannel(bx, bz, 1.2)) continue;
     if (ctx.spatial.colliders.some((c) => Math.hypot(bx - c.x, bz - c.z) < c.r + 0.72)) continue;
     addBushAndRockCluster(ctx, bucketBuilder, bx, bz, bsc);
-    placedMicroProps.push({ x: bx, z: bz, r: 0.9 });
+    placedMicroProps.add(bx, bz, 0.9);
   }
   const scenicBushes: readonly [number, number, number][] = [
     [-9.2, -4.4, 1.0],
@@ -1407,7 +1407,7 @@ export function plantPlazaBushes(ctx: SceneContext, pass: WorldRebuildPass): voi
     if (overlapsZone || overlapsVillage || isInBrookChannel(bx, bz, 1.3) || rd.dist < rd.halfWidth + 1.05) continue;
     if (ctx.spatial.colliders.some((c) => Math.hypot(bx - c.x, bz - c.z) < c.r + 0.85)) continue;
     addBushAndRockCluster(ctx, bucketBuilder, bx, bz, bsc);
-    placedMicroProps.push({ x: bx, z: bz, r: 0.95 });
+    placedMicroProps.add(bx, bz, 0.95);
   }
 }
 
