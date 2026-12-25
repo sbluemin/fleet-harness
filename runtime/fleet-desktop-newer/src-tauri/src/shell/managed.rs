@@ -19,9 +19,7 @@ use crate::core::{
     types::ManagedConnection,
     BoxFuture,
 };
-use super::supervisor::{
-    origin_from_endpoint, ManagedLookupEntry, SidecarSupervisor, HOME_CONNECTION_KEY,
-};
+use super::supervisor::{ManagedLookupEntry, SidecarSupervisor, HOME_CONNECTION_KEY};
 
 /// How long a proved connection outlives lookups that could not judge it (3 × 15 s polls).
 pub const MANAGED_PROOF_GRACE_MS: u64 = 45_000;
@@ -138,6 +136,10 @@ impl ManagedManager {
         self.quitting.store(true, Ordering::SeqCst);
     }
 
+    pub fn home_origin_snapshot(&self) -> Option<String> {
+        self.home_origin.lock().clone()
+    }
+
     pub fn set_home_origin(&self, origin: Option<String>, reason: Option<&'static str>) {
         let changed = {
             let mut guard = self.home_origin.lock();
@@ -155,10 +157,8 @@ impl ManagedManager {
         }
     }
 
-    /// Starts or adopts the home Console, registers it with `connections.home_ready`,
-    /// performs an initial managed sync, and starts the 15-second observation loop.
-    pub fn start_dev_boot_and_poll(self: &Arc<Self>) {
-        let manager = self.clone();
+    /// Installs unexpected-exit watcher and starts the 15-second periodic observation loop.
+    pub fn start_observation_loop(self: &Arc<Self>) {
         let manager_exit = self.clone();
         self.supervisor.set_on_unexpected_exit(Arc::new(move |_ending| {
             let m = manager_exit.clone();
@@ -167,22 +167,10 @@ impl ManagedManager {
             });
         }));
 
+        let manager = self.clone();
         tauri::async_runtime::spawn(async move {
-            match manager.supervisor.start_or_adopt(None, None).await {
-                Ok(url) => {
-                    let origin = origin_from_endpoint(&url).unwrap_or(url);
-                    manager.log.info(format!("home console ready at {origin}"));
-                    manager.set_home_origin(Some(origin), Some("boot"));
-                    manager.sync_now().await;
-                }
-                Err(err) => {
-                    manager.log.error(format!("home console start_or_adopt failed: {err}"));
-                }
-            }
-
             let mut interval = tokio::time::interval(Duration::from_secs(MANAGED_OBSERVE_INTERVAL_SECS));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Consume the immediate first tick since we just synced above.
             interval.tick().await;
             loop {
                 interval.tick().await;
