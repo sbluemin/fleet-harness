@@ -19,6 +19,8 @@ enum FleetPalette {
   static let canvas = pair(0x121212, 0xFCFCFC)
   static let side = pair(0x0E0E0E, 0xF0F0F0)
   static let panel = pair(0x1A1A1A, 0xFFFFFF)
+  /// A grouped card on the canvas. Light `panel` is white, so without a border only this one stands out; sheets stay `panel`.
+  static let card = pair(0x1A1A1A, 0xF0F0F0)
   static let agentBubble = pair(0x1A1A1A, 0xF0F0F0)
   static let capsule = pair(0x1F1F1F, 0xFFFFFF)
   static let capsuleRim = pair(0x2A2A2A, 0xE4E4E4)

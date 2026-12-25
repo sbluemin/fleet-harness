@@ -148,8 +148,7 @@ extension View {
   func fleetCard() -> some View {
     frame(maxWidth: .infinity, alignment: .leading)
       .padding(FleetSpace.l)
-      .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous).strokeBorder(FleetPalette.hairline, lineWidth: 1))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 }
 
