@@ -11,7 +11,7 @@ import {
   type DesktopBootstrapData as RawDesktopBootstrapData,
   type DesktopBridgeEventTopic,
 } from "../../bridge/index.js";
-import { createScreenPreloadApi, type PreloadIpcClient } from "../../preload/api.js";
+import { createScreenPreloadApi, type PreloadIpcClient } from "../../shim/api.js";
 import {
   createMemoryDesktopBridge,
   PRELOAD_BRIDGE_DOMAINS,
@@ -345,63 +345,6 @@ describe("Diagnostic screen", () => {
           return { ok: true };
         },
       },
-      pages: {
-        async attach(args) {
-          realCalls.push({ method: "pages.attach", args });
-          return { ok: true };
-        },
-        async setBounds(args) {
-          realCalls.push({ method: "pages.setBounds", args });
-          return { ok: true };
-        },
-        async detach(args) {
-          realCalls.push({ method: "pages.detach", args });
-          return { ok: true };
-        },
-        async selectSpace(args) {
-          realCalls.push({ method: "pages.selectSpace", args });
-          return { ok: true };
-        },
-        async focusWindow(args) {
-          realCalls.push({ method: "pages.focusWindow", args });
-          return { ok: true };
-        },
-        async closeWindow(args) {
-          realCalls.push({ method: "pages.closeWindow", args });
-          return { ok: true };
-        },
-        async setForwardedShortcuts(args) {
-          realCalls.push({ method: "pages.setForwardedShortcuts", args });
-          return { ok: true };
-        },
-        async attachmentResult(args) {
-          realCalls.push({ method: "pages.attachmentResult", args });
-          return { ok: true };
-        },
-      },
-      popups: {
-        async setState(args) {
-          realCalls.push({ method: "popups.setState", args });
-          return { ok: true };
-        },
-        async setSlots(args) {
-          realCalls.push({ method: "popups.setSlots", args });
-          return { ok: true };
-        },
-        async completeToastMouse(args) {
-          realCalls.push({ method: "popups.completeToastMouse", args });
-          return { ok: true };
-        },
-      },
-      chrome: Object.fromEntries(
-        PRELOAD_BRIDGE_METHODS.chrome.map((method) => [
-          method,
-          async (args: unknown) => {
-            realCalls.push({ method: `chrome.${method}`, args });
-            return { ok: true };
-          },
-        ]),
-      ) as unknown as DesktopPreloadApi["chrome"],
       streamSender: {
         async reportCapabilities(args) {
           realCalls.push({ method: "streamSender.reportCapabilities", args });
@@ -440,11 +383,6 @@ describe("Diagnostic screen", () => {
         connectionsWake: () => () => {},
         connectionsSocketMessage: () => () => {},
         connectionsSocketClosed: () => () => {},
-        pagesViewportChanged: () => () => {},
-        pagesPresentationChanged: () => () => {},
-        pagesHostRequest: () => () => {},
-        pagesAttachment: () => () => {},
-        chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
@@ -463,17 +401,13 @@ describe("Diagnostic screen", () => {
       bootstrap: "preload",
       shell: "preload",
       connections: "preload",
-      popups: "preload",
-      pages: "preload",
-      chrome: "preload",
       updates: "preload",
       companion: "preload",
       streamSender: "preload",
       on: "preload",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "companion", "streamSender", "on"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "updates", "companion", "streamSender", "on"]);
     expect(resolved.unavailableDomains).toEqual([]);
-    expect(resolved.bridge.chrome).toBeDefined();
     expect("fonts" in resolved.bridge).toBe(false);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
@@ -492,7 +426,7 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,companion,streamSender,on");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,updates,companion,streamSender,on");
       expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("");
       expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
       // Preload mode NEVER renders fake-preview badge or fake-method summary.
@@ -532,11 +466,8 @@ describe("Diagnostic screen", () => {
     // and AddManagedDialog surfaces the failure instead of fake WSL distros.
     const partialShell = { ...preloadApi.shell } as Record<string, unknown>;
     delete partialShell.managedWslList;
-    const partialChrome = { ...preloadApi.chrome } as Record<string, unknown>;
-    delete partialChrome.navigate;
     const partialOn = { ...preloadApi.on } as Record<string, unknown>;
     delete partialOn.shellManagedDetailsChanged;
-    delete partialOn.chromeSnapshot;
 
     const partialResolved = resolveDesktopBridge({
       fleetDesktop: {
@@ -547,7 +478,6 @@ describe("Diagnostic screen", () => {
           managed: { ...preloadApi.bootstrap.managed, canAddManaged: true },
         },
         shell: partialShell,
-        chrome: partialChrome,
         updates: undefined,
         on: partialOn,
       },
@@ -556,26 +486,18 @@ describe("Diagnostic screen", () => {
     expect(partialResolved.fake).toBeUndefined();
     expect("fake" in partialResolved).toBe(false);
     expect(partialResolved.domainSources.shell).toBe("preload-partial");
-    expect(partialResolved.domainSources.chrome).toBe("preload-partial");
     expect(partialResolved.domainSources.updates).toBe("unavailable");
     expect(partialResolved.domainSources.on).toBe("preload-partial");
     expect(partialResolved.missingMethods).toEqual([
       "shell.managedWslList",
-      "chrome.navigate",
       "updates.check",
       "updates.download",
       "updates.install",
     ]);
-    expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged", "chromeSnapshot"]);
+    expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged"]);
     await expect(partialResolved.bridge.shell.managedWslList()).rejects.toThrow(
       /bridge_unavailable:shell\.managedWslList/u,
     );
-    await expect(
-      partialResolved.bridge.chrome.navigate({
-        surface: { connectionId: "home", surfaceId: "global" },
-        url: "https://example.com",
-      }),
-    ).rejects.toThrow(/bridge_unavailable:chrome\.navigate/u);
     await expect(partialResolved.bridge.updates.check()).rejects.toThrow(
       /bridge_unavailable:updates\.check/u,
     );

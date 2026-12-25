@@ -12,7 +12,7 @@ import {
   resolveCompanionChatBridge,
   type CompanionChatBootstrapData,
 } from "./companion-chat-entry.js";
-import { createScreenPreloadApi } from "../preload/api.js";
+import { createScreenPreloadApi } from "../shim/api.js";
 import themeBootSource from "./public/theme-boot.js?raw";
 
 const COMMODORE_B = "22222222-2222-4222-8222-222222222222";

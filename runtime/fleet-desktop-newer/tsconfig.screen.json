@@ -13,6 +13,6 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["screen/**/*.ts", "screen/**/*.tsx", "screen/**/*.d.ts", "bridge/**/*.ts"],
+  "include": ["screen/**/*.ts", "screen/**/*.tsx", "screen/**/*.d.ts", "bridge/**/*.ts", "shim/api.ts"],
   "exclude": ["screen/**/vite.config.ts"]
 }
