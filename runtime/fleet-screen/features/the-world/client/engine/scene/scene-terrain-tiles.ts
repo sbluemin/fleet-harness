@@ -13,6 +13,9 @@ const VERTEX_COUNT = SURFACE_VERTICES + RIM_VERTICES;
 const ROOT_SIZE = 352;
 /** 구획 한 변(m) → 카메라가 이 거리 안에 들면 네 조각으로 나눈다. 격자 간격은 8·4·2·1·0.5m가 된다. */
 const SPLIT_DISTANCE: Readonly<Record<number, number>> = { 352: 300, 176: 130, 88: 70, 44: 40 };
+/** 이보다 촘촘해야 하는 구획(물길)은 기슭 색이 톱니로 갈라지지 않도록 더 멀리서부터 나눈다. */
+const FINE_STEP = 0.5;
+const FINE_SPLIT_SCALE = 1.9;
 /** 이 배수만큼 멀어져야 다시 합친다. */
 const MERGE_SLACK = 1.1;
 /** 이보다 많이 쌓이면 오래 안 쓴 구획의 버퍼를 돌려받는다. */
@@ -102,7 +105,7 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
       x,
       z,
       size: nodeSize,
-      splitDistance: nodeSize / SEGMENTS > step ? (SPLIT_DISTANCE[nodeSize] ?? 0) : 0,
+      splitDistance: nodeSize / SEGMENTS > step ? (SPLIT_DISTANCE[nodeSize] ?? 0) * (step <= FINE_STEP && nodeSize < ROOT_SIZE ? FINE_SPLIT_SCALE : 1) : 0,
       children: null,
       mesh: null,
       maxY: 0,
