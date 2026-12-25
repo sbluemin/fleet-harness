@@ -884,9 +884,10 @@ float terrainGully(vec2 p) {
   return a * a * a * 0.68 + b * b * b * 0.32;
 }
 const float TERRAIN_WOOD_COLUMNS = ${worldGlslFloat(Math.round((Math.PI * 2 * WORLD_RIM_SHOULDER_PEAK_RADIUS) / 3.4))};
+const float TERRAIN_WOOD_COLUMNS_B = ${worldGlslFloat(Math.round((Math.PI * 2 * WORLD_RIM_SHOULDER_PEAK_RADIUS) / 2.8))};
 // 칸마다 한 그루인 뾰족한 나무. x는 덮는 정도, y는 밑동(0)에서 끝(1)까지의 높이다.
 // 군락 가장자리(mass가 낮은 곳)로 갈수록 드문드문 서고, 멀어 한 화소보다 작아지면 평균 농도로 잦아든다.
-vec2 terrainConifer(vec2 uv, float mass) {
+vec2 terrainConifer(vec2 uv, float mass, float pixel) {
   vec2 cell = floor(uv);
   float seed = terrainHash(cell + 0.5);
   float stand = step(0.38 + fract(seed * 29.9) * 0.36, mass);
@@ -894,8 +895,8 @@ vec2 terrainConifer(vec2 uv, float mass) {
   float size = 0.48 + 0.32 * fract(seed * 17.3);
   float h = (p.y - (1.0 - size) * fract(seed * 73.1)) / size;
   float halfWidth = 0.44 * size * clamp(1.0 - h, 0.0, 1.0);
-  float blur = clamp(fwidth(uv.x), 0.02, 0.6);
-  float shape = 1.0 - smoothstep(-blur * 0.5, blur * 0.5, abs(p.x - 0.5 - (fract(seed * 41.7) - 0.5) * 0.44) - halfWidth);
+  float blur = clamp(pixel, 0.02, 0.6);
+  float shape = 1.0 - smoothstep(-blur * 0.5, blur * 0.5, abs(p.x - 0.5 - (fract(seed * 41.7) - 0.5) * (1.0 - 0.88 * size)) - halfWidth);
   return vec2(stand * mix(shape * step(0.0, h) * step(h, 1.0), 0.20, smoothstep(0.40, 0.60, blur)), clamp(h, 0.0, 1.0));
 }
 `;
@@ -963,9 +964,12 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           diffuseColor.rgb *= 1.0 + (hGrain * 0.135 - slopeSteep * 0.18) * hillMask;
           // 산자락을 덮는 먼 숲: 둘레·바깥 방향 좌표에 나무를 한 그루씩 세워 안쪽에서 볼 때 곧게 선다.
           float woodMass = terrainNoise(tXZ * 0.031 + 19.1) * 0.66 + tMid * 0.34;
-          vec2 woodUv = vec2((hAng / 6.2831853 + 0.5) * TERRAIN_WOOD_COLUMNS, outerDistColor * 0.135);
-          vec2 rowA = terrainConifer(woodUv, woodMass);
-          vec2 rowB = terrainConifer(woodUv * vec2(1.21, 1.13) + vec2(37.4, 0.6), woodMass);
+          // 칸 수가 정수라 각도가 한 바퀴 도는 서쪽에서도 나무가 잘리지 않는다. 화소 크기도 각도 대신 위치에서 구한다.
+          float woodTurn = hAng / 6.2831853 + 0.5;
+          vec2 across = vec2(-tXZ.y, tXZ.x) / (outerDistColor * outerDistColor * 6.2831853);
+          float turnPixel = abs(dot(across, dFdx(tXZ))) + abs(dot(across, dFdy(tXZ)));
+          vec2 rowA = terrainConifer(vec2(woodTurn * TERRAIN_WOOD_COLUMNS, outerDistColor * 0.135), woodMass, turnPixel * TERRAIN_WOOD_COLUMNS);
+          vec2 rowB = terrainConifer(vec2(woodTurn * TERRAIN_WOOD_COLUMNS_B + 4096.0, outerDistColor * 0.153 + 0.6), woodMass, turnPixel * TERRAIN_WOOD_COLUMNS_B);
           woodTree = rowB.x > rowA.x ? rowB : rowA;
           woods = hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
           // 나무 사이 바닥도 숲이 짙을수록 그늘진다.
