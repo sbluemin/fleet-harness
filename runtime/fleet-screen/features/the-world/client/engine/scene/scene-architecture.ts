@@ -1105,7 +1105,6 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         scale: 1.0,
         roofTintHex: toneHex,
       });
-      addContactShadow(ctx, b, gx, gz, isStoneWall ? 2.55 : 2.15, 0.95, gateFaceYaw);
       // 석문/목문 좌우 기둥을 카메라 차폐체로 등록해 꾸미기·대화 시 기둥 뒤 가림 자동 회피
       for (const side of [-1, 1]) {
         addCameraOccluder(
@@ -1240,6 +1239,8 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
     const pillarZ = gz + perpZ * gatePillarHalfOffset * side;
     addCameraOccluder(ctx, gx + perpX * gateHalfW * side, gz + perpZ * gateHalfW * side, 0.72, isStoneWall ? 4.0 : 3.4, 0, "gate");
     ctx.spatial.colliders.push({ x: pillarX, z: pillarZ, r: gatePillarColliderR });
+    // 문 가운데는 길이므로 접지 그림자는 기둥 발밑에만 둔다.
+    if (hasCustomGate) addContactShadow(ctx, b, pillarX, pillarZ, isStoneWall ? 0.78 : 0.46);
   }
   if (isStoneWall) {
     addCameraOccluder(ctx, gx, gz, 1.70, 4.0, 2.25, "gate");

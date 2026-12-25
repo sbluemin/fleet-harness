@@ -20,7 +20,7 @@ import {
   type WorldZoneSpec,
 } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree } from "../instanced-buckets.js";
-import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "../lantern-arch-prop.js";
+import { createProceduralLanternArch, LANTERN_ARCH_FOOT_X, type ProceduralLanternArchHandle } from "../lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "../trophy-monument-ornament.js";
 import type { SceneContext } from "./scene-context.js";
 import {
@@ -576,7 +576,10 @@ function buildVillageTrophyEntry(ctx: SceneContext, v: WorldVillageSpec, animate
       builtArch.update(0, meadowNightUniform.value, ctx.core.snowStrength, ctx.core.rainStrength, ctx.core.currentWeather);
       innerGroup.add(builtArch.root);
       lanternArchHandle = builtArch;
-      addContactShadow(ctx, b, ax, az, 1.55, 0.72, aYaw);
+      // 아치는 가운데가 뚫려 있으므로 두 기둥 발밑에만 접지 그림자를 둔다.
+      for (const side of [-1, 1]) {
+        addContactShadow(ctx, b, ax + Math.cos(aYaw) * LANTERN_ARCH_FOOT_X * side, az - Math.sin(aYaw) * LANTERN_ARCH_FOOT_X * side, 0.40);
+      }
       localClearZones.push({ x: ax, z: az, r: 1.85 });
       localLampAnchors.push(new Vector3(ax, ay + 2.35, az));
       break;

@@ -859,10 +859,38 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 `;
 
 /** 지형 재질의 조각 셰이더에 끼우는 선언·색·대기 원근. */
-export const TERRAIN_FRAGMENT_DECL = /* glsl */ `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n`;
+export const TERRAIN_FRAGMENT_DECL = /* glsl */ `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n
+// 월드 좌표 값 노이즈(0..1). 주기가 없어 넓은 땅에서도 같은 얼룩이 되풀이되지 않는다.
+float terrainHash(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.1137));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x * 7.31);
+}
+float terrainNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(terrainHash(i), terrainHash(i + vec2(1.0, 0.0)), f.x),
+    mix(terrainHash(i + vec2(0.0, 1.0)), terrainHash(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+`;
 
 export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         #include <color_fragment>
+        // 큰 볕·그늘(약 70m)과 중간 풀결(약 19m)을 월드 좌표에서 만든다.
+        vec2 tXZ = vTerrainWorldPos.xz;
+        float tBroad = terrainNoise(mat2(0.83, 0.56, -0.56, 0.83) * tXZ * 0.0143 + 7.3);
+        float tMid = terrainNoise(mat2(0.42, -0.91, 0.91, 0.42) * tXZ * 0.053 + 41.7);
+        #ifdef USE_MAP
+          // 돌려 키운 같은 무늬를 중간 풀결을 따라 섞어 타일 격자를 지운다.
+          vec3 tAlt = texture2D(map, mat2(0.80, 0.60, -0.60, 0.80) * vMapUv * 0.73 + 0.37).rgb;
+          diffuseColor.rgb *= mix(vec3(1.0), tAlt / max(sampledDiffuseColor.rgb, vec3(0.2)), smoothstep(0.34, 0.66, tMid));
+        #endif
+        float tLight = (tBroad - 0.5) * 0.30 + (tMid - 0.5) * 0.17;
+        diffuseColor.rgb *= (1.0 + tLight) * mix(vec3(0.95, 1.0, 1.03), vec3(1.05, 1.01, 0.90), smoothstep(0.25, 0.75, tBroad));
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);
@@ -896,17 +924,25 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           upperRidgeTint = mix(upperRidgeTint, vec3(0.84, 0.64, 0.61), uSunset * 0.76);
           diffuseColor.rgb = mix(diffuseColor.rgb, upperRidgeTint, hillMask * highRidgeBand * (0.40 + slopeStrata * 0.14));
           diffuseColor.rgb *= 1.0 + (hGrain * 0.135 - slopeSteep * 0.18) * hillMask;
+          // 산자락을 덮는 먼 숲: 큰 군락의 가장자리를 나무 한 그루 크기의 결로 흩뜨린다.
+          float woodCrowns = terrainNoise(tXZ * 0.36);
+          float woodMass = terrainNoise(tXZ * 0.031 + 19.1) * 0.62 + tMid * 0.26 + woodCrowns * 0.20;
+          float woods = smoothstep(0.50, 0.60, woodMass) * hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
+          vec3 woodTint = mix(vec3(0.42, 0.62, 0.50), vec3(0.68, 0.86, 0.62), smoothstep(0.28, 0.78, woodCrowns));
+          diffuseColor.rgb *= mix(vec3(1.0), woodTint, woods * 0.80);
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
-          float sDrift1 = sin(vTerrainWorldPos.x * 0.19 + cos(vTerrainWorldPos.z * 0.37) * 1.6 - 1.2) * 0.5 + 0.5;
-          float sDrift2 = cos(vTerrainWorldPos.x * 0.69 - vTerrainWorldPos.z * 0.54 + sin(vTerrainWorldPos.x * 0.53) * 1.6 + 0.7) * 0.5 + 0.5;
+          // 바람 방향으로 길게 누운 눈결. 사인파 대신 주기 없는 노이즈라 멀리서 물결무늬가 되지 않는다.
+          vec2 windXZ = mat2(0.91, 0.42, -0.42, 0.91) * tXZ;
+          float sDrift1 = smoothstep(0.14, 0.86, terrainNoise(windXZ * vec2(0.034, 0.105) + 3.7));
+          float sDrift2 = smoothstep(0.12, 0.88, terrainNoise(windXZ * vec2(0.110, 0.270) + 57.1));
           // 지면에서 이미 읽은 붓결을 눈 입자로 재사용한다. 밉맵이 원경의 잔결을 자연스럽게 거른다.
           float grain = 0.0;
           #ifdef USE_MAP
             grain = clamp((sampledDiffuseColor.g - 0.83) * 4.0, -0.5, 0.5);
           #endif
-          float sMicro = sin(vTerrainWorldPos.x * 1.48 + vTerrainWorldPos.z * 0.82 + sDrift2 * 3.0 + sDrift1 * 4.0) * 0.5 + 0.5;
+          float sMicro = terrainNoise(windXZ * vec2(0.42, 0.95) + 11.9);
           float snowPatch = smoothstep(0.23, 0.77, sDrift1 * 0.38 + sDrift2 * 0.36 + sMicro * 0.26 + grain * 0.14);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
           // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
