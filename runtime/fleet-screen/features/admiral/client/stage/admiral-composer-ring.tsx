@@ -19,7 +19,6 @@ export interface AdmiralComposerRingProps {
   readonly hostRef: { readonly current: HTMLElement | null };
   readonly mode: ComposerRingMode;
   readonly working?: boolean;
-  readonly scanning?: boolean;
   readonly ready?: boolean;
   readonly userTurn?: boolean;
   readonly progress?: number;
@@ -30,7 +29,6 @@ export function AdmiralComposerRing({
   hostRef,
   mode,
   working = false,
-  scanning = false,
   ready = false,
   userTurn = false,
   progress = 0,
@@ -38,56 +36,70 @@ export function AdmiralComposerRing({
 }: AdmiralComposerRingProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ComposerRingController | null>(null);
+  // 멈춘 테두리는 다시 그리지 않는다. 상태·파동·크기·테마가 바뀔 때만 깨운다.
+  const wakeRef = useRef<() => void>(() => {});
 
-  useImperativeHandle(ringRef, () => ({
-    pulseKey: () => ctrlRef.current?.pulseKey(),
-    pulseSend: () => ctrlRef.current?.pulseSend(),
-    pulseMorse: () => ctrlRef.current?.pulseMorse(),
-    pulseDeed: () => ctrlRef.current?.pulseDeed(),
-    pulseBlast: () => ctrlRef.current?.pulseBlast(),
-    setHeat: (h: number) => {
-      if (ctrlRef.current) ctrlRef.current.heat = h;
-    },
-  }), []);
+  useImperativeHandle(ringRef, () => {
+    const poke = (change: (ctrl: ComposerRingController) => void) => {
+      if (!ctrlRef.current) return;
+      change(ctrlRef.current);
+      wakeRef.current();
+    };
+    return {
+      pulseKey: () => poke((ctrl) => ctrl.pulseKey()),
+      pulseSend: () => poke((ctrl) => ctrl.pulseSend()),
+      pulseMorse: () => poke((ctrl) => ctrl.pulseMorse()),
+      pulseDeed: () => poke((ctrl) => ctrl.pulseDeed()),
+      pulseBlast: () => poke((ctrl) => ctrl.pulseBlast()),
+      setHeat: (h: number) => poke((ctrl) => { ctrl.heat = h; }),
+    };
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
     if (!host || !canvas) return;
 
-    const ctrl = createComposerRing(host, canvas);
+    let day = isLightThemeDocument();
+    let rafId = 0;
+    let lastMs = 0;
+    let stopped = false;
+    const wake = () => {
+      if (stopped || rafId || document.hidden) return;
+      lastMs = 0;
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const ctrl = createComposerRing(host, canvas, wake);
     ctrlRef.current = ctrl;
+    wakeRef.current = wake;
     ctrl.mode = mode;
     ctrl.work = working;
-    ctrl.scan = scanning;
     ctrl.ready = ready;
     ctrl.turn = userTurn;
     ctrl.setProgress(progress);
 
-    let day = isLightThemeDocument();
-    const offTheme = subscribeLightTheme((next) => { day = next; });
-    let rafId = 0;
-    let lastMs = 0;
-    let stopped = false;
+    const offTheme = subscribeLightTheme((next) => {
+      day = next;
+      wake();
+    });
 
-    const tick = (ms: number) => {
-      if (stopped) return;
-      rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
+    function tick(ms: number) {
+      rafId = 0;
+      if (stopped || document.hidden) return;
       const dt = Math.min(0.05, lastMs ? (ms - lastMs) / 1000 : 0.016);
       lastMs = ms;
-      ctrl.draw(ms, dt, day);
-    };
+      if (ctrl.draw(dt, day)) rafId = requestAnimationFrame(tick);
+    }
     const onVisibility = () => {
       if (document.hidden) {
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      } else if (!stopped && !rafId) {
-        lastMs = 0;
-        rafId = requestAnimationFrame(tick);
+      } else {
+        wake();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
-    rafId = requestAnimationFrame(tick);
+    wake();
 
     return () => {
       stopped = true;
@@ -106,11 +118,11 @@ export function AdmiralComposerRing({
     if (!ctrl) return;
     ctrl.mode = mode;
     ctrl.work = working;
-    ctrl.scan = scanning;
     ctrl.ready = ready;
     ctrl.turn = userTurn;
     ctrl.setProgress(progress);
-  }, [mode, progress, ready, scanning, userTurn, working]);
+    wakeRef.current();
+  }, [mode, progress, ready, userTurn, working]);
 
   return <canvas ref={canvasRef} className="admiral-stage-ring" aria-hidden="true" />;
 }
