@@ -7,7 +7,8 @@ import {
 export const RETRY_DELAYS_MS: readonly number[] = [60_000, 5 * 60_000, 15 * 60_000];
 export const RETRY_STEADY_MS = 60 * 60_000;
 export const RESIDENT_IDLE_MS = 60 * 60_000;
-const TRANSIENT_FAILURES = new Set(["rate_limited", "upstream_error", "network"]);
+/** 메시지 탓이 아닌 공급자·네트워크 오류. */
+export const TRANSIENT_FAILURES: ReadonlySet<string> = new Set(["rate_limited", "upstream_error", "network"]);
 
 interface ResidentSession {
   cancel(mode?: "close"): void;

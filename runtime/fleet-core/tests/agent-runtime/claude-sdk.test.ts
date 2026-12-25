@@ -1,4 +1,5 @@
 import path from "node:path";
+import v8 from "node:v8";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,6 +42,8 @@ vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
 }));
 
 const { createClaudeSdk } = await import("../../foundation/agent-runtime/src/claude/sdk.js");
+
+const { assertClaudeInput } = await import("../../foundation/agent-runtime/src/claude/input.js");
 
 const MODEL = "claude-sonnet-5-5";
 const home = { kind: "subscription", configDir: path.resolve("account") } as const;
@@ -201,6 +204,18 @@ describe("fail-closed refusals", () => {
     // 슬롯은 스트림 소진으로 돌아온다.
     await drain(await sdk.startTurn({ prompt: "hi", model: MODEL }));
     await sdk.dispose();
+  });
+
+  // V8 stops optimizing new regexps in a long-lived process, and unoptimized ones can exhaust the regexp stack on a large photo.
+  it("accepts a large photo and refuses malformed base64 without optimized regexps", () => {
+    const image = (data: string) => [{ type: "image", source: { type: "base64", media_type: "image/png", data } }];
+    v8.setFlagsFromString("--no-regexp-optimization");
+    try {
+      expect(() => assertClaudeInput(image("QUJD".repeat(2_000_000) + "QQ=="))).not.toThrow();
+      for (const data of ["", "====", "A===", "QU=D", "QUJ!"]) expect(() => assertClaudeInput(image(data))).toThrow(TypeError);
+    } finally {
+      v8.setFlagsFromString("--regexp-optimization");
+    }
   });
 
   it("keeps the session usable without ambient grants when the control fails and closes the live child if disposed mid-RPC", async () => {

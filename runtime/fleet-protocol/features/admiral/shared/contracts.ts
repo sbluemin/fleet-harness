@@ -634,13 +634,19 @@ export interface AdmiralMessageImages {
   readonly preview: boolean;
 }
 
+/** 오류로 끝난 턴이 전하지 못한 사람의 말. `retrying`이면 곧 다시 보내고, 없으면 건너뛰고 다음 말로 넘어갔다. */
+export interface AdmiralUndelivered {
+  readonly messageSeq: number;
+  readonly retrying?: true;
+}
+
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly undelivered?: AdmiralUndelivered; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
 
 export type AdmiralTranscriptInput =
@@ -649,7 +655,7 @@ export type AdmiralTranscriptInput =
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
-  | { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
+  | { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly undelivered?: AdmiralUndelivered; readonly turnId?: string }
   | { readonly kind: "clear" };
 
 export interface AdmiralTranscriptPage {

@@ -31,6 +31,7 @@ import type {
   AdmiralStyleResponse,
   AdmiralTaskforceSummary,
   AdmiralTranscriptEntry,
+  AdmiralUndelivered,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   ADMIRAL_BROWSER_SCOPE_ID,
@@ -49,7 +50,7 @@ import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/
 import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
 import { contextWindowForModel, createResidentEvents, noteResidentUsage, refreshResidentContext, type ResidentContext, type ResidentTurnSummary } from "../../execution/host/agent/resident-events.js";
 import { readClaimedImages } from "../../execution/host/agent/resident-attachments.js";
-import { ResidentSupervisor, residentFailureCode } from "../../execution/host/agent/resident-supervisor.js";
+import { ResidentSupervisor, residentFailureCode, TRANSIENT_FAILURES } from "../../execution/host/agent/resident-supervisor.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
@@ -187,9 +188,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let textBuffer = "";
   let thinkingBuffer = "";
   const pendingQueue: PendingTurn[] = [];
+  /** 메시지 탓일 수 있는 오류로 실패해 한 번 더 보낼 턴. 새 세션에서도 실패하면 건너뛴다. */
+  let suspectTurn: PendingTurn | null = null;
   const clearQueue = () => {
     resident.hosted.clear();
     resident.resetRetry();
+    suspectTurn = null;
     for (const { images, done } of pendingQueue.splice(0)) {
       if (images) deps.attachments?.release("admiral", images.messageId);
       done?.(false);
@@ -848,6 +852,16 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   /** 개시하거나 취소해서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
   const endAborted = (): undefined => { phase = "idle"; };
 
+  /** 실패한 턴을 다시 보낼지 정한다. 위임·도구 실행이나 출력이 이미 시작된 턴은 반복하지 않는다. */
+  const willRetry = (turn: PendingTurn, code: string): boolean => !turn.done && replaySafe && !stopping && !disposed
+    && !TERMINAL_FAILURES.has(code) && suspectTurn !== turn && resident.attempts < RETRY_DELAYS.length;
+
+  const undeliveredOf = (turn: PendingTurn, code: string): { undelivered?: AdmiralUndelivered } => {
+    // 이미 답이나 도구가 시작된 턴의 말은 제독에게 닿았다.
+    if (!turn.human || !turn.sourceMessageSeq || !replaySafe) return {};
+    return { undelivered: { messageSeq: turn.sourceMessageSeq, ...(willRetry(turn, code) ? { retrying: true as const } : {}) } };
+  };
+
   const runSingleTurn = async (turn: PendingTurn, batch: ReportBatch = []) => {
     const { prompt: promptText, human, sourceMessageSeq, images } = turn;
     const turnId = `adm_${randomUUID()}`;
@@ -963,6 +977,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         phase = "error";
         lastError = summary.error.code;
         lastDetail = summary.error.detail;
+        const failure = residentFailureCode(summary.error.detail ?? "turn_failed");
         appendTranscript({
           kind: "result",
           outcome: "error",
@@ -971,6 +986,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           ...(summary.costUsd !== undefined ? { costUsd: summary.costUsd } : {}),
           ...(summary.inputTokens !== undefined ? { inputTokens: summary.inputTokens } : {}),
           ...(summary.outputTokens !== undefined ? { outputTokens: summary.outputTokens } : {}),
+          ...undeliveredOf(turn, failure),
           turnId,
         });
         recordActivity({
@@ -979,7 +995,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           detail: summary.error.detail ?? summary.error.code,
           needsAttention: true,
         });
-        return { failure: residentFailureCode(summary.error.detail ?? "turn_failed") };
+        return { failure };
       } else {
         phase = "idle";
         if (turnText.length && !outdatedReport()) {
@@ -1019,14 +1035,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       phase = "error";
       lastError = "admiral_turn_failed";
       lastDetail = safeDetail;
-      appendTranscript({ kind: "result", outcome: "error", error: lastError, detail: safeDetail, turnId });
+      const failure = residentFailureCode(raw);
+      appendTranscript({ kind: "result", outcome: "error", error: lastError, detail: safeDetail, ...undeliveredOf(turn, failure), turnId });
       recordActivity({
         kind: "turn_error",
         title: "Admiral turn failed",
         detail: safeDetail,
         needsAttention: true,
       });
-      return { failure: residentFailureCode(raw) };
+      return { failure };
     } finally {
       resident.finished();
       resident.hosted.clear();
@@ -1083,17 +1100,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const result = await runSingleTurn(next);
       delivered = !!result?.delivered;
       if (result?.failure && !stopping && !disposed) {
+        retained = willRetry(next, result.failure);
         resident.failed(result.failure);
-        // 위임·도구 실행이나 출력이 이미 시작된 턴은 반복하지 않는다.
-        if (!next.done && replaySafe && !TERMINAL_FAILURES.has(result.failure) && resident.attempts < RETRY_DELAYS.length) {
+        if (retained) {
+          // 공급자·네트워크 오류가 아니면 메시지 탓일 수 있다. 뒤에 기다리는 말이 있으면 새 세션에서 바로 다시 보낸다.
+          suspectTurn = TRANSIENT_FAILURES.has(result.failure) ? null : next;
           pendingQueue.unshift(next);
-          retained = true;
-          resident.retry(() => { void drainQueue(); }, RETRY_DELAYS);
+          if (!suspectTurn || pendingQueue.length === 1) resident.retry(() => { void drainQueue(); }, RETRY_DELAYS);
         }
       }
     } finally {
       if (!retained) {
         resident.resetRetry();
+        suspectTurn = null;
         if (next.images) deps.attachments?.release("admiral", next.images.messageId);
         next.done?.(delivered);
       }
@@ -1329,6 +1348,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       && (item.planId !== undefined || !deps.store.listDelegations().some((row) => row.openAsks?.length))
       && resident.steer(`steer_${item.sourceMessageSeq}`, item, (session, id) => session.steer(item.prompt, id));
     if (!steered) pendingQueue.push(item);
+    // 메시지 탓일 수 있는 실패의 재시도 대기는 뒤에 온 말을 붙잡지 않는다.
+    if (suspectTurn && resident.retrying) resident.cancelRetry();
     void drainQueue();
   };
 
