@@ -103,64 +103,29 @@ struct CommodoreRoutinesView: View {
   }
 
   private var contentList: some View {
-    List {
-      Group {
+    ScrollView {
+      VStack(alignment: .leading, spacing: FleetSpace.xl) {
         if let errorMessage = store.errorMessage {
-          Section {
-            HStack(alignment: .top, spacing: 8) {
-              Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(FleetPalette.coral)
-              Text(errorMessage)
-                .fleetText(.aux)
-                .foregroundStyle(FleetPalette.coral)
-              Spacer(minLength: 4)
-              Button {
-                store.errorMessage = nil
-              } label: {
-                Image(systemName: "xmark")
-                  .fleetText(.aux)
-                  .foregroundStyle(FleetPalette.secondary)
-              }
-              .buttonStyle(.plain)
-            }
-          }
+          banner(errorMessage, color: FleetPalette.coral) { store.errorMessage = nil }
         }
-
         if let notice = store.notice {
-          Section {
-            HStack(alignment: .top, spacing: 8) {
-              Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(FleetPalette.secondary)
-              Text(notice)
-                .fleetText(.aux)
-                .foregroundStyle(FleetPalette.secondary)
-              Spacer(minLength: 4)
-              Button {
-                store.notice = nil
-              } label: {
-                Image(systemName: "xmark")
-                  .fleetText(.aux)
-                  .foregroundStyle(FleetPalette.secondary)
-              }
-              .buttonStyle(.plain)
-            }
-          }
+          banner(notice, color: FleetPalette.secondary) { store.notice = nil }
         }
 
         if store.routines.isEmpty {
-          Section {
-            VStack(alignment: .leading, spacing: 8) {
-              Text(store.strings.emptyTitle)
-                .fleetText(.body)
-              Text(store.strings.emptyExample)
-                .fleetText(.aux)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-            .padding(.vertical, 8)
+          VStack(alignment: .leading, spacing: FleetSpace.s) {
+            Text(store.strings.emptyTitle)
+              .fleetText(.body)
+              .foregroundStyle(FleetPalette.text)
+            Text(store.strings.emptyExample)
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
           }
+          .padding(.horizontal, FleetSpace.l)
         } else {
-          Section {
-            ForEach(store.routines) { routine in
+          CardSection {
+            ForEach(Array(store.routines.enumerated()), id: \.element.id) { index, routine in
+              if index > 0 { SettingsRowLine() }
               RoutineRowView(
                 routine: routine,
                 scheduleText: RoutinesFormatter.scheduleWord(
@@ -179,13 +144,31 @@ struct CommodoreRoutinesView: View {
           }
         }
       }
-      .listRowBackground(FleetPalette.card)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.s)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
-    .listStyle(.insetGrouped)
-    .fleetFormSurface()
+    .background(FleetPalette.canvas.ignoresSafeArea())
     .refreshable {
       await store.load(showLoadingIndicator: false)
     }
+  }
+
+  private func banner(_ text: String, color: Color, onClose: @escaping () -> Void) -> some View {
+    HStack(spacing: FleetSpace.s) {
+      Text(text).fleetText(.aux).foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading)
+      Button(action: onClose) {
+        Image(systemName: "xmark")
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(FleetPalette.secondary)
+          .frame(width: FleetSpace.touch, height: FleetSpace.touch)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(store.strings.close)
+    }
+    .padding(.leading, FleetSpace.l)
   }
 }
 
@@ -227,7 +210,7 @@ private struct RoutineRowView: View {
       .disabled(isBusy)
       .accessibilityLabel("\(routine.name) · \(routine.enabled ? strings.turnOff : strings.turnOn)")
     }
-    .padding(.vertical, 4)
+    .cardRow()
   }
 }
 

@@ -520,56 +520,55 @@ struct CommodoreSessionsView: View {
   private func list(_ snapshot: CommodoreSessionsSnapshot) -> some View {
     let results = snapshot.results(options)
     let name = commodore.displayName
-    return List {
-      Group {
+    return ScrollView {
+      LazyVStack(alignment: .leading, spacing: FleetSpace.xl) {
         if !options.filtering {
-          Section {
+          CardSection {
             entrance(icon: "rectangle.split.3x1",
                      title: isKorean ? "플로우에서 \(name) 목표 보기" : "View \(name)'s objectives in Flow",
                      action: onBoard, id: "commodoreSessionsBoard")
           }
         }
         if !results.attention.isEmpty {
-          Section {
-            ForEach(results.attention) { row in
+          CardSection(title: (isKorean ? "확인 필요" : "Needs you") + " · \(results.attention.count)") {
+            ForEach(Array(results.attention.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { SettingsRowLine() }
               Button { open(row) } label: { attentionRow(row) }
                 .accessibilityIdentifier("commodoreSessionsAttention.\(row.id)")
             }
-          } header: {
-            Text((isKorean ? "확인 필요" : "Needs you") + " · \(results.attention.count)")
           }
         }
         if !results.active.isEmpty {
-          Section { rows(results.active, waiting: snapshot.waiting) }
+          CardSection { rows(results.active, waiting: snapshot.waiting) }
         }
         collapsible(.fresh, items: results.fresh, title: isKorean ? "시작 전" : "Not started")
         collapsible(.done, items: results.completed, title: isKorean ? "완료 됨" : "Completed")
         if results.isEmpty {
-          VStack(spacing: 10) {
+          VStack(spacing: FleetSpace.s) {
             if options.filtering {
               Text(isKorean ? "조건에 맞는 목표가 없어요." : "No objectives match.")
               if options.filter != .all {
-                Button(isKorean ? "필터 해제" : "Clear filter") { options.filter = .all }
-                  .foregroundStyle(FleetPalette.text)
-                  .frame(minHeight: FleetSpace.touch)
+                Button { options.filter = .all } label: {
+                  Text(isKorean ? "필터 해제" : "Clear filter")
+                    .foregroundStyle(FleetPalette.text)
+                    .frame(minHeight: FleetSpace.touch)
+                    .contentShape(Rectangle())
+                }
               }
             } else {
               Text(isKorean ? "등록된 목표가 없어요." : "No objectives yet.")
             }
           }
-          .fleetText(.aux)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity)
-          .padding(.vertical, 24)
-          .listRowBackground(Color.clear)
+          .padding(.vertical, FleetSpace.xl)
         }
         if !options.filtering { entranceSections }
       }
-      .listRowBackground(FleetPalette.card)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.l)
     }
-    .textCase(nil)
-    .listStyle(.insetGrouped)
-    .fleetFormSurface()
     .buttonStyle(.plain)
     .scrollDismissesKeyboard(.interactively)
     .refreshable { await store.load() }
@@ -579,25 +578,27 @@ struct CommodoreSessionsView: View {
   private func collapsible(_ column: ObjectiveFlowColumn, items: [ObjectiveItem], title: String) -> some View {
     if !items.isEmpty {
       let expanded = options.isOpen(column)
-      Section {
-        if expanded { rows(items, waiting: []) }
-      } header: {
+      VStack(alignment: .leading, spacing: 0) {
         Button { options.toggle(column) } label: {
           HStack {
-            Text("\(title) · \(items.count)")
+            Text("\(title) · \(items.count)").fleetText(.aux, weight: .medium)
             Spacer()
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+            Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 13, weight: .medium))
           }
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, FleetSpace.l)
           .frame(minHeight: 44)
           .contentShape(Rectangle())
         }
         .accessibilityValue(expanded ? (isKorean ? "펼침" : "Expanded") : (isKorean ? "접힘" : "Collapsed"))
+        if expanded { CardSection { rows(items, waiting: []) } }
       }
     }
   }
 
   private func rows(_ items: [ObjectiveItem], waiting: Set<String>) -> some View {
-    ForEach(items) { item in
+    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+      if index > 0 { SettingsRowLine() }
       Button {
         guard session.isValid, session.accessGrade == .full, item.commodoreId == commodore.commodoreId else { return }
         store.viewed(item)
@@ -613,15 +614,19 @@ struct CommodoreSessionsView: View {
 
   @ViewBuilder
   private var entranceSections: some View {
-    Section {
+    CardSection(title: (isKorean ? "작전 구역" : "Theaters") + (commodore.theaters.isEmpty ? "" : " · \(commodore.theaters.count)")) {
       if commodore.theaters.isEmpty {
         Text(isKorean ? "추가한 작전 구역이 없어요. 목표는 사령관 폴더 안에서만 작업해요." : "No Theaters added. Objectives work only inside the commodore folder.")
           .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
+          .cardRow()
+        SettingsRowLine()
       } else {
         ForEach(commodore.theaters) { theater in
-          HStack(spacing: 10) {
+          HStack(spacing: FleetSpace.m) {
             Image(systemName: "folder")
+              .font(.system(size: 18))
+              .frame(width: 24)
               .foregroundStyle(FleetPalette.text)
               .accessibilityHidden(true)
             Text(theater.label).fleetText(.body).lineLimit(1)
@@ -630,7 +635,9 @@ struct CommodoreSessionsView: View {
             }
             Spacer(minLength: 0)
           }
+          .cardRow()
           .accessibilityElement(children: .combine)
+          SettingsRowLine()
         }
       }
       entrance(
@@ -639,10 +646,8 @@ struct CommodoreSessionsView: View {
         action: onTheaters,
         id: "commodoreSessionsTheaters"
       )
-    } header: {
-      Text((isKorean ? "작전 구역" : "Theaters") + (commodore.theaters.isEmpty ? "" : " · \(commodore.theaters.count)"))
     }
-    Section {
+    CardSection {
       entrance(
         icon: "archivebox",
         title: isKorean ? "보관한 완료 목표" : "Archived completed objectives",
@@ -664,22 +669,22 @@ struct CommodoreSessionsView: View {
         Spacer(minLength: 8)
         chevron
       }
-      .frame(minHeight: 44)
-      .contentShape(Rectangle())
+      .cardRow()
     }
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier(id)
   }
 
+  /// The section is already about what needs a reply.
   private func attentionRow(_ row: AttentionRow) -> some View {
-    sessionRow(row.title, detail: [row.kind, row.detail].compactMap { $0 }.joined(separator: " · "), mark: .needsReply)
+    sessionRow(row.title, detail: [row.kind, row.detail].compactMap { $0 }.joined(separator: " · "), mark: nil)
   }
 
   /// Title, one line below, one mark. The model and the progress stand in the objective's own screen.
   private func sessionRow(_ title: String, detail: String, mark: FleetRowMark?) -> some View {
     FleetRow(title: title, detail: detail, mark: mark) { EmptyView() }
-      .padding(.horizontal, -FleetSpace.m)
+      .padding(.horizontal, FleetSpace.xs)
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.isButton)
   }

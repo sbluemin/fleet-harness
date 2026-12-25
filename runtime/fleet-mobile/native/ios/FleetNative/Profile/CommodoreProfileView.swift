@@ -147,12 +147,12 @@ struct CommodoreProfileView: View {
   }
 
   private var profileFormContent: some View {
-    Form {
-      Group {
+    ScrollView {
+      VStack(alignment: .leading, spacing: FleetSpace.xl) {
         if let err = store.errorMessage {
-          Section { Text(err).fleetText(.aux).foregroundStyle(FleetPalette.coral) }
+          Text(err).fleetText(.aux).foregroundStyle(FleetPalette.coral).padding(.horizontal, FleetSpace.l)
         } else if let notice = store.statusNotice {
-          Section { Text(notice).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+          Text(notice).fleetText(.aux).foregroundStyle(FleetPalette.secondary).padding(.horizontal, FleetSpace.l)
         }
 
         if editsLook { headerSection }
@@ -164,14 +164,17 @@ struct CommodoreProfileView: View {
           if store.canEdit { dangerSection }
         }
       }
-      .listRowBackground(FleetPalette.card)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.s)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
-    .scrollContentBackground(.hidden)
+    .scrollDismissesKeyboard(.interactively)
   }
 
   /// Only where the detail screen is not behind this form, so its name and Edit button are out of reach.
   private var headerSection: some View {
-    Section {
+    CardSection {
       HStack(spacing: FleetSpace.m) {
         MongleAvatarView(input: avatarInput).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
@@ -196,6 +199,7 @@ struct CommodoreProfileView: View {
           .accessibilityIdentifier("commodoreProfileEditLook")
         }
       }
+      .cardRow()
     }
   }
 
@@ -239,8 +243,16 @@ struct CommodoreProfileView: View {
   }
 
   private var descriptionSection: some View {
-    Section {
+    CardSection(
+      title: strings.descriptionSection,
+      note: strings.descriptionFooter(
+        rev: store.view?.state.descriptionRev ?? 0,
+        count: store.descriptionDraft.count,
+        max: ProfileConstants.maxDescriptionLength
+      )
+    ) {
       TextEditor(text: $store.descriptionDraft)
+        .scrollContentBackground(.hidden)
         .frame(minHeight: 100)
         .fleetText(.body)
         .overlay(alignment: .topLeading) {
@@ -258,8 +270,10 @@ struct CommodoreProfileView: View {
             store.descriptionDraft = String(newValue.prefix(ProfileConstants.maxDescriptionLength))
           }
         }
+        .cardRow()
 
       if store.isDescriptionDirty {
+        SettingsRowLine()
         Button {
           Task { await store.saveDescription() }
         } label: {
@@ -270,32 +284,29 @@ struct CommodoreProfileView: View {
               ProgressView()
             }
           }
+          .cardRow()
         }
+        .buttonStyle(.plain)
         .disabled(store.isSaving)
       }
-    } header: {
-      Text(strings.descriptionSection)
-    } footer: {
-      Text(strings.descriptionFooter(
-        rev: store.view?.state.descriptionRev ?? 0,
-        count: store.descriptionDraft.count,
-        max: ProfileConstants.maxDescriptionLength
-      ))
     }
   }
 
   private var theatersSection: some View {
-    Section {
+    CardSection(title: strings.theatersSection, note: strings.theatersHint) {
       if store.theaters.isEmpty {
         Text(strings.theatersEmpty)
           .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
+          .cardRow()
       } else {
-        ForEach(store.theaters) { theater in
+        ForEach(Array(store.theaters.enumerated()), id: \.element.id) { index, theater in
+          if index > 0 { SettingsRowLine() }
           HStack {
             VStack(alignment: .leading, spacing: 2) {
               Text(theater.label)
                 .fleetText(.body)
+                .foregroundStyle(FleetPalette.text)
               if theater.isMissing {
                 Text(strings.theaterMissing)
                   .fleetText(.aux)
@@ -304,69 +315,92 @@ struct CommodoreProfileView: View {
             }
             Spacer()
             if store.canEdit {
-              Button(strings.removeTheater) {
-                pendingRemovalTheater = theater
+              Button { pendingRemovalTheater = theater } label: {
+                Text(strings.removeTheater)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .frame(minHeight: FleetSpace.touch)
+                  .contentShape(Rectangle())
               }
-              .fleetText(.aux)
-              .foregroundStyle(FleetPalette.secondary)
-              .buttonStyle(.borderless)
+              .buttonStyle(.plain)
               .disabled(store.isSaving)
             }
           }
+          .cardRow()
         }
       }
 
       if store.canEdit {
+        SettingsRowLine()
         Button {
           showFolderBrowserSheet = true
         } label: {
-          Label(strings.addTheater, systemImage: "folder.badge.plus")
+          SettingsRowLabel(symbol: "folder.badge.plus", title: strings.addTheater, showsChevron: false)
         }
+        .buttonStyle(.plain)
         .disabled(store.isSaving)
         .accessibilityIdentifier("commodoreAddTheater")
       }
-    } header: {
-      Text(strings.theatersSection)
-    } footer: {
-      Text(strings.theatersHint)
     }
     .id(CommodoreProfileFocus.theaters)
   }
 
+  @ViewBuilder
   private var modelsSection: some View {
-    Section {
-      if let view = store.view {
+    if let view = store.view {
+      CardSection(title: strings.modelSection) {
         modelRow(
           strings.commodoreModelLabel,
           [store.commodoreModelSummary(view), view.state.model == nil ? strings.defaultTag : nil]
             .compactMap { $0 }.joined(separator: " · ")
         ) { modelTarget = .commodore }
+        SettingsRowLine()
         modelRow(strings.commanderModelLabel, store.commanderModelSummary(view)) { modelTarget = .commander }
       }
-    } header: {
-      Text(strings.modelSection)
     }
   }
 
   private func modelRow(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      LabeledContent {
-        Text(value).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(1)
-      } label: {
-        Text(title).fleetText(.body).foregroundStyle(FleetPalette.text)
-      }
-    }
-    .disabled(store.isSaving || !store.canEdit)
+    Button(action: action) { SettingsRowLabel(title: title, value: value) }
+      .buttonStyle(.plain)
+      .disabled(store.isSaving || !store.canEdit)
   }
 
   private var dangerSection: some View {
-    Section {
+    CardSection {
       Button(role: .destructive) {
         showDeleteSheet = true
       } label: {
-        Label(strings.deleteCommodore, systemImage: "trash").foregroundStyle(FleetPalette.coral)
+        HStack(spacing: FleetSpace.m) {
+          Image(systemName: "trash").font(.system(size: 18)).frame(width: 24).accessibilityHidden(true)
+          Text(strings.deleteCommodore).fleetText(.body)
+        }
+        .foregroundStyle(FleetPalette.coral)
+        .cardRow()
       }
+      .buttonStyle(.plain)
       .disabled(store.isSaving)
+    }
+  }
+}
+
+/// A titled group on the canvas. System lists round their groups more than `FleetRadius.card`.
+struct CardSection<Content: View>: View {
+  var title: String? = nil
+  var note: String? = nil
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: FleetSpace.s) {
+      if let title {
+        Text(title)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, FleetSpace.l)
+          .accessibilityAddTraits(.isHeader)
+      }
+      SettingsGroup { content }
+      if let note { SettingsNote(note) }
     }
   }
 }
@@ -374,6 +408,14 @@ struct CommodoreProfileView: View {
 extension View {
   func fleetFormSurface() -> some View {
     scrollContentBackground(.hidden).background(FleetPalette.canvas).tint(FleetPalette.text)
+  }
+
+  func cardRow() -> some View {
+    frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, FleetSpace.l)
+      .padding(.vertical, FleetSpace.s)
+      .frame(minHeight: 54)
+      .contentShape(Rectangle())
   }
 }
 
