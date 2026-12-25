@@ -31,6 +31,7 @@ import {
 import { applySceneLod } from "./scene-lod.js";
 import { updateMailbox, updateParadeBell, updateQuestAlert } from "./scene-plaza.js";
 import { updatePondFish, updatePondWater } from "./scene-pond.js";
+import { updatePropBatches } from "./scene-prop-batches.js";
 import { updateRegionStages } from "./scene-regions.js";
 import { updateRoadRibbon } from "./scene-roads.js";
 import { updateTerrainTiles, updateTerrainTint } from "./scene-terrain.js";
@@ -110,6 +111,7 @@ export function updateScene(
 
   // 증분 캠프·업적 기념비 등장/퇴장 연출 진행
   stepDynamicLayerAnimations(ctx, dt);
+  updatePropBatches(ctx);
   updateBanners(ctx, frame);
   updateGitPulsePennants(ctx, frame);
   updateCrystals(ctx, frame);

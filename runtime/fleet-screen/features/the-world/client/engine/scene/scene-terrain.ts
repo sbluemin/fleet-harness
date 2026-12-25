@@ -4,20 +4,16 @@ import { Color, MeshStandardMaterial } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
+import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL } from "../meadow-shaders.js";
 import {
   WORLD_PLAY_RADIUS,
-  WORLD_RIM_ATMO_END_RADIUS,
-  WORLD_RIM_ATMO_START_RADIUS,
   WORLD_RIM_COLOR_END_RADIUS,
   WORLD_RIM_MIST_END_RADIUS,
   WORLD_RIM_MIST_START_RADIUS,
-  WORLD_RIM_RIDGE_SHADE_END_RADIUS,
   WORLD_RIM_RISE_END_RADIUS,
   WORLD_RIM_SHOULDER_END_RADIUS,
   WORLD_RIM_SHOULDER_PEAK_RADIUS,
-  WORLD_RIM_VALLEY_MIST_END_RADIUS,
   WORLD_TERRAIN_SIZE,
-  worldGlslFloat,
 } from "../world-scale.js";
 import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
@@ -101,7 +97,7 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     roughness: 0.90,
     metalness: 0.02,
   }));
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v6";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v16";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -118,116 +114,14 @@ export function setupTerrainMesh(ctx: SceneContext): void {
         vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         `,
       );
-    shader.fragmentShader = `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
+    shader.fragmentShader = TERRAIN_FRAGMENT_DECL + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
-        /* glsl */ `
-        #include <color_fragment>
-        // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
-        vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
-        float plazaR2 = dot(plazaXZ, plazaXZ);
-        vec2 plazaUV = plazaXZ * 0.20;
-        vec2 plazaDx = dFdx(plazaUV);
-        vec2 plazaDy = dFdy(plazaUV);
-        if (plazaR2 < 5.2 * 5.2) {
-          vec3 paving = textureGrad(uPlazaStone, plazaUV, plazaDx, plazaDy).rgb;
-          float pavingWeight = 1.0 - smoothstep(3.8 * 3.8, 5.2 * 5.2, plazaR2);
-          diffuseColor.rgb *= mix(vec3(1.0), paving * 1.6, pavingWeight);
-        }
-        // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
-        float outerDistColor = length(vTerrainWorldPos.xz);
-        float hillMask = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RIDGE_SHADE_END_RADIUS)}, outerDistColor);
-        float hAng = 0.0;
-        if (hillMask > 0.001) {
-          hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
-          float ridgeFold = sin(hAng * 14.0 + outerDistColor * 0.022 + sin(hAng * 7.0) * 0.8) * 0.5 + 0.5;
-          float slopeStrata = sin(vTerrainWorldPos.y * 0.12 + sin(hAng * 9.0 + outerDistColor * 0.015) * 1.4) * 0.5 + 0.5;
-          float hPatch1 = sin(vTerrainWorldPos.x * 0.042 + cos(vTerrainWorldPos.z * 0.038) * 1.8) * 0.5 + 0.5;
-          float hPatch2 = cos((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.085) * 0.5 + 0.5;
-          float hGrain = (hPatch1 * 0.42 + hPatch2 * 0.23 + ridgeFold * 0.35) * 2.0 - 1.0;
-          // 원경 수목(y~15m) 위로 기슭-중턱-능선 3단 고도 대역이 읽히도록 전이 구간 설정
-          float foothillBand = 1.0 - smoothstep(12.0, 44.0, vTerrainWorldPos.y);
-          float highRidgeBand = smoothstep(34.0, 68.0, vTerrainWorldPos.y);
-          float slopeSteep = clamp(1.0 - vTerrainWorldNormal.y, 0.0, 1.0);
-          vec3 foothillShade = mix(vec3(0.72, 0.82, 0.83), vec3(0.64, 0.70, 0.86), uNight);
-          foothillShade = mix(foothillShade, vec3(0.66, 0.64, 0.78), uSunset * 0.78);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * foothillShade, hillMask * foothillBand * 0.66);
-          vec3 upperRidgeTint = mix(vec3(0.62, 0.76, 0.72), vec3(0.38, 0.50, 0.66), uNight);
-          upperRidgeTint = mix(upperRidgeTint, vec3(0.84, 0.64, 0.61), uSunset * 0.76);
-          diffuseColor.rgb = mix(diffuseColor.rgb, upperRidgeTint, hillMask * highRidgeBand * (0.40 + slopeStrata * 0.14));
-          diffuseColor.rgb *= 1.0 + (hGrain * 0.135 - slopeSteep * 0.18) * hillMask;
-        }
-        // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
-        if (uSnow > 0.005) {
-          float sDrift1 = sin(vTerrainWorldPos.x * 0.19 + cos(vTerrainWorldPos.z * 0.37) * 1.6 - 1.2) * 0.5 + 0.5;
-          float sDrift2 = cos(vTerrainWorldPos.x * 0.69 - vTerrainWorldPos.z * 0.54 + sin(vTerrainWorldPos.x * 0.53) * 1.6 + 0.7) * 0.5 + 0.5;
-          // 지면에서 이미 읽은 붓결을 눈 입자로 재사용한다. 밉맵이 원경의 잔결을 자연스럽게 거른다.
-          float grain = 0.0;
-          #ifdef USE_MAP
-            grain = clamp((sampledDiffuseColor.g - 0.83) * 4.0, -0.5, 0.5);
-          #endif
-          float sMicro = sin(vTerrainWorldPos.x * 1.48 + vTerrainWorldPos.z * 0.82 + sDrift2 * 3.0 + sDrift1 * 4.0) * 0.5 + 0.5;
-          float snowPatch = smoothstep(0.23, 0.77, sDrift1 * 0.38 + sDrift2 * 0.36 + sMicro * 0.26 + grain * 0.14);
-          float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
-          // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
-          float plazaSoft = smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
-          float bankMask = smoothstep(-0.10, 0.14, vTerrainWorldPos.y + (sMicro - 0.5) * 0.09);
-          float dampEdge = smoothstep(-0.14, 0.06, vTerrainWorldPos.y) * (1.0 - smoothstep(0.05, 0.24, vTerrainWorldPos.y));
-          diffuseColor.rgb *= mix(1.0, 0.92 + sMicro * 0.06, dampEdge * 0.35);
-          float snowCov = min(0.96, (mix(0.74, 0.94, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask);
-          // 바람에 말린 눈턱은 푸른 골과 밝은 마루가 짝을 이루고, 노을 때만 윗면에 살구색이 번진다.
-          float lip = smoothstep(0.39, 0.58, snowPatch);
-          float hollow = smoothstep(0.12, 0.39, snowPatch) * (1.0 - lip);
-          vec3 powder = mix(vec3(0.99, 0.99, 1.0), vec3(0.79, 0.88, 1.0), uNight);
-          powder *= mix(vec3(1.0), vec3(1.0, 0.91, 0.86), uSunset);
-          vec3 snowTint = mix(vec3(0.65, 0.78, 0.94), powder, 0.27 * snowPatch + 0.73 * lip);
-          snowTint *= 1.0 + grain * 0.24 - hollow * 0.085;
-          // 짙은 여름 초록의 과채도를 먼저 가라앉힌 뒤 달빛·주간 설경 베일을 합성 (야간 청녹 침강 해소)
-          float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 cooledBase = mix(
-            diffuseColor.rgb,
-            vec3(tLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.82, 0.88, 0.98), uNight),
-            uSnow * mix(0.76, 0.86, uNight)
-          );
-          // 외곽 언덕 겨울 설선(snowline): 원경 수목 위로 서리 낀 침엽·청회 사면(y<34)에서 설선(y=26..56) 위 맑은 적설 봉우리로 점진 전이
-          if (hillMask > 0.001) {
-            float snowWave = (sDrift1 * 0.6 + sDrift2 * 0.4 - 0.5) * 9.0 + sin(hAng * 11.0) * 5.2;
-            float snowlineT = smoothstep(26.0, 56.0, vTerrainWorldPos.y + snowWave);
-            float gentleSlope = smoothstep(0.76, 0.96, vTerrainWorldNormal.y);
-            float hillSnowCovDay = clamp(mix(0.14, 0.90, snowlineT) + gentleSlope * 0.09 * snowlineT, 0.12, 0.94);
-            float hillSnowCovNight = clamp(mix(0.18, 0.90, snowlineT) + gentleSlope * 0.08 * snowlineT, 0.16, 0.94);
-            float hillSnowCov = mix(hillSnowCovDay, hillSnowCovNight, uNight);
-            snowCov = mix(snowCov, hillSnowCov, hillMask);
-            vec3 winterFoothillDay = vec3(0.40, 0.55, 0.65);
-            vec3 winterFoothillNight = vec3(0.18, 0.28, 0.44);
-            vec3 winterFoothill = mix(winterFoothillDay, winterFoothillNight, uNight);
-            cooledBase = mix(cooledBase, winterFoothill, hillMask * (1.0 - snowlineT) * 0.78);
-            vec3 peakSnowDay = mix(vec3(0.88, 0.94, 0.98), vec3(0.97, 0.99, 1.00), snowlineT);
-            vec3 peakSnowNight = mix(vec3(0.52, 0.65, 0.81), vec3(0.74, 0.84, 0.96), snowlineT);
-            snowTint = mix(snowTint, mix(peakSnowDay, peakSnowNight, uNight), hillMask);
-          }
-          diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
-        }
-        `,
+        TERRAIN_COLOR_FRAGMENT,
       )
       .replace(
         "#include <fog_fragment>",
-        /* glsl */ `
-        #include <fog_fragment>
-        // 176m 외곽 언덕 거리·고도 기반 3단 대기 원근 연무 (기슭 골짜기 안개 · 중턱 설선 명료도 · 상부 능선 하늘 동화)
-        float outerDist = length(vTerrainWorldPos.xz);
-        float outerT = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_ATMO_END_RADIUS)}, outerDist);
-        if (outerT > 0.001) {
-          float valleyMist = smoothstep(22.0, 2.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_VALLEY_MIST_END_RADIUS)}, outerDist);
-          float crestVeil = smoothstep(40.0, 72.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_MIST_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RISE_END_RADIUS)}, outerDist);
-          float midAtmo = outerT * mix(0.14, 0.11, uNight);
-          float valleyAtmo = valleyMist * mix(0.18, 0.12, uNight);
-          float crestAtmo = crestVeil * mix(0.22, 0.16, uNight);
-          vec3 layeredAtmoColor = mix(uAtmoColor, uAtmoHighColor, clamp(crestVeil * 0.88, 0.0, 1.0));
-          float atmoStrength = clamp(midAtmo + valleyAtmo + crestAtmo, 0.0, 0.36);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, layeredAtmoColor, atmoStrength);
-        }
-        `,
+        TERRAIN_FOG_FRAGMENT,
       );
   };
   ctx.terrain.terrainTiles = createTerrainTiles({
@@ -732,7 +626,8 @@ export function updateTerrainTint(ctx: SceneContext, frame: SceneFrame): void {
 
   terrainMat.color.copy(terrainDayTint).lerp(
     terrainNightTint,
-    nightFactor * (0.72 - ctx.core.snowStrength * 0.24),
+    // 등불이 없는 곳에서도 길과 풀이 달빛에 구별되는 밝기까지만 어두워진다.
+    nightFactor * (0.50 - ctx.core.snowStrength * 0.02),
   );
   if (ctx.core.rainStrength > 0.004) {
     // 비 올 때 촉촉하게 젖은 초원·흙바닥 색감 및 미세 광택 보정

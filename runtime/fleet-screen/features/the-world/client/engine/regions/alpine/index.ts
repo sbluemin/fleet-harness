@@ -4,7 +4,6 @@ import { ALPINE_COLLIDERS, ALPINE_LAMPS, ALPINE_OCCLUDERS, ALPINE_SHELTER_S, bes
 import { createAlpineFar, createAlpineNear } from "./alpine-stage.js";
 import {
   ALPINE_OVERLOOK,
-  ALPINE_TARN,
   ALPINE_TRAIL,
   alpineBlocked,
   alpineDeckHeight,
@@ -30,7 +29,7 @@ function smoothstep(a: number, b: number, v: number): number {
 }
 
 /** 산길 전체를 그리면 눈길이 흙길이 되므로 눈이 시작되기 전 산기슭까지만 길로 낸다. */
-const footpath: readonly RegionPoint[] = ALPINE_TRAIL.filter((p, i) => p.s < 46 && i % 3 === 0).map(({ x, z }) => ({ x, z }));
+const footpath: readonly RegionPoint[] = ALPINE_TRAIL.filter((p, i) => p.s < 57 && i % 3 === 0).map(({ x, z }) => ({ x, z }));
 
 const shelterFront = besideTrail(ALPINE_SHELTER_S, 0);
 
@@ -65,7 +64,8 @@ export const alpineRegion: WorldRegionDefinition = {
       out.setRGB(out.r + (rockR - out.r) * steep, out.g + (rockG - out.g) * steep, out.b + (rockB - out.b) * steep);
       out.lerp(glacier, glacierAmount(lx, lz) * (0.62 + drift * 0.3));
       const trail = queryAlpineTrail(lx, lz, trailHit);
-      out.lerp(packed, (1 - smoothstep(1.1, 2.5, trail.distance)) * (0.62 + drift * 0.3));
+      // 눈길의 결은 근경 메쉬가 그린다. 멀리서 길이 이어져 보일 만큼만 땅에 옅게 남긴다.
+      out.lerp(packed, (1 - smoothstep(0.7, 1.9, trail.distance)) * (0.42 + drift * 0.3));
       // 산기슭은 풀밭에 눈이 얼룩지다가 위로 갈수록 온통 눈이 된다.
       const line = smoothstep(1.2, 8, y + (drift - 0.5) * 7);
       return Math.max(line, steep * 0.9);
@@ -78,7 +78,7 @@ export const alpineRegion: WorldRegionDefinition = {
   landmarks: [
     { id: "alpine-overlook", x: ALPINE_OVERLOOK.x + 2, z: ALPINE_OVERLOOK.z + 2.6 },
     { id: "alpine-shelter", x: shelterFront.x, z: shelterFront.z },
-    { id: "alpine-tarn", x: ALPINE_TARN.x + 4, z: ALPINE_TARN.z + ALPINE_TARN.radius + 5 },
+    { id: "alpine-tarn", x: 86.5, z: 46.2 },
   ],
   createFar: createAlpineFar,
   createNear: createAlpineNear,

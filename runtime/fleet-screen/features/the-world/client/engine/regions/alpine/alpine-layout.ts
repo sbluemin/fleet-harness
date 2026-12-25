@@ -10,6 +10,7 @@ import {
   ALPINE_TRAIL_LENGTH,
   alpineGroundHeight,
   alpineNoise,
+  alpineRidge,
   alpineWaterLevel,
   createAlpineTrailHit,
   queryAlpineTrail,
@@ -31,7 +32,7 @@ export function alpineSlope(x: number, z: number, step = 0.8): number {
   return Math.hypot(dx, dz) / (step * 2);
 }
 
-function rand(ix: number, iz: number, salt: number): number {
+export function alpineHash(ix: number, iz: number, salt: number): number {
   let n = Math.imul(ix + 911, 73856093) ^ Math.imul(iz + 577, 19349663) ^ Math.imul(salt + 3, 83492791);
   n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
   n = Math.imul(n ^ (n >>> 12), 0x297a2d39);
@@ -58,7 +59,16 @@ function nearestTrailS(x: number, z: number): number {
   return queryAlpineTrail(x, z, createAlpineTrailHit()).s;
 }
 
-export const ALPINE_HUT = besideTrail(ALPINE_SHELTER_S, 5.6);
+export const ALPINE_HUT = besideTrail(ALPINE_SHELTER_S, 5.4);
+/** 대피소 정면이 보는 방향: 올라오는 길 쪽으로 돌리되 산길로 살짝 튼다. */
+export const ALPINE_HUT_YAW = hutYaw();
+
+function hutYaw(): number {
+  const p = sampleAlpineTrail(ALPINE_SHELTER_S);
+  const toTrail = Math.hypot(p.x - ALPINE_HUT.x, p.z - ALPINE_HUT.z);
+  const mix = 0.5;
+  return Math.atan2(-p.dirX + ((p.x - ALPINE_HUT.x) / toTrail) * mix, -p.dirZ + ((p.z - ALPINE_HUT.z) / toTrail) * mix);
+}
 export const ALPINE_ICE_ARCH = sampleAlpineTrail(ALPINE_ICE_ARCH_S);
 const archWidth = ALPINE_ICE_ARCH.halfWidth + 1.3;
 export const ALPINE_ICE_ARCH_FEET: readonly RegionPoint[] = [-1, 1].map((side) => ({
@@ -75,7 +85,7 @@ export const ALPINE_CAIRN = besideTrail(ALPINE_CAIRN_S, -2.9);
 /** 얼음 문을 지나 이어지는 고드름 벽 구간. */
 export const ALPINE_GALLERY: readonly { x: number; z: number; y: number; k: number }[] = Array.from({ length: 24 }, (_, k) => {
   const s = 208 + k * 1.5;
-  return { ...besideTrail(s, sampleAlpineTrail(s).halfWidth + 1.25 + rand(k, 9, 31) * 0.4), k };
+  return { ...besideTrail(s, sampleAlpineTrail(s).halfWidth + 1.25 + alpineHash(k, 9, 31) * 0.4), k };
 });
 /** 대피소를 떠난 뒤 만나는 눈사람 셋: [산길 거리, 옆 거리, 크기]. */
 export const ALPINE_SNOWMEN = ([[318, 2.9, 1.25], [320.8, 2.2, 0.85], [322.6, 2.8, 0.6]] as const).map(([s, side, scale]) => ({ ...besideTrail(s, side), scale }));
@@ -83,7 +93,7 @@ export const ALPINE_SNOWMEN = ([[318, 2.9, 1.25], [320.8, 2.2, 0.85], [322.6, 2.
 export const ALPINE_FROZEN_FALL_S = 348;
 export const ALPINE_FROZEN_FALL: readonly { x: number; z: number; k: number }[] = Array.from({ length: 32 }, (_, k) => {
   const row = Math.floor(k / 4);
-  const s = ALPINE_FROZEN_FALL_S + ((k % 4) - 1.5) * (1.15 - row * 0.07) + (rand(k, 2, 33) - 0.5) * 0.4;
+  const s = ALPINE_FROZEN_FALL_S + ((k % 4) - 1.5) * (1.15 - row * 0.07) + (alpineHash(k, 2, 33) - 0.5) * 0.4;
   const p = besideTrail(s, sampleAlpineTrail(s).halfWidth + 0.9 + row * 0.95);
   return { x: p.x, z: p.z, k };
 });
@@ -112,7 +122,7 @@ function buildLamps(): readonly AlpineLamp[] {
 
 export const ALPINE_LAMPS: readonly AlpineLamp[] = buildLamps();
 
-function nearFixture(x: number, z: number, pad: number): boolean {
+export function nearFixture(x: number, z: number, pad: number): boolean {
   if (Math.hypot(x - ALPINE_HUT.x, z - ALPINE_HUT.z) < 5 + pad) return true;
   if (Math.hypot(x - ALPINE_PAVILION.x, z - ALPINE_PAVILION.z) < 8 + pad) return true;
   if (Math.hypot(x - ALPINE_BRIDGE.x, z - ALPINE_BRIDGE.z) < 9 + pad) return true;
@@ -129,7 +139,7 @@ function clearOfTrail(x: number, z: number): number {
   return hit.distance - hit.halfWidth;
 }
 
-function clearOfWater(x: number, z: number, pad: number): boolean {
+export function clearOfWater(x: number, z: number, pad: number): boolean {
   for (let i = 0; i < 8; i += 1) {
     const a = (i * Math.PI) / 4;
     if (alpineWaterLevel(x + Math.cos(a) * pad, z + Math.sin(a) * pad) !== null) return false;
@@ -144,60 +154,52 @@ function buildTrees(): readonly AlpinePlacement[] {
   const n = Math.ceil(127 / cell);
   for (let iz = -n; iz <= n; iz += 1) {
     for (let ix = -n; ix <= n; ix += 1) {
-      const x = (ix + 0.15 + rand(ix, iz, 1) * 0.7) * cell;
-      const z = (iz + 0.15 + rand(ix, iz, 2) * 0.7) * cell;
+      const x = (ix + 0.15 + alpineHash(ix, iz, 1) * 0.7) * cell;
+      const z = (iz + 0.15 + alpineHash(ix, iz, 2) * 0.7) * cell;
       const r = Math.hypot(x, z);
       if (r > 125) continue;
       const y = alpineGroundHeight(x, z, BASE_Y);
-      if (y > 46 || rand(ix, iz, 3) > 0.92 - (y / 46) * 0.5) continue;
+      if (y > 46 || alpineHash(ix, iz, 3) > 0.92 - (y / 46) * 0.5) continue;
       if (alpineNoise(x * 0.045 + 80, z * 0.045 + 21) < 0.36) continue;
       if (clearOfTrail(x, z) < 2.4 || nearFixture(x, z, 0) || !clearOfWater(x, z, 3)) continue;
       if (alpineSlope(x, z) > 1.35) continue;
-      out.push({ x, z, scale: (0.82 + rand(ix, iz, 4) * 0.62) * (1 - y * 0.008), yaw: rand(ix, iz, 5) * 6.283, variant: rand(ix, iz, 6) < 0.55 ? 0 : 1 });
+      out.push({ x, z, scale: (0.82 + alpineHash(ix, iz, 4) * 0.62) * (1 - y * 0.008), yaw: alpineHash(ix, iz, 5) * 6.283, variant: alpineHash(ix, iz, 6) < 0.55 ? 0 : 1 });
     }
   }
   return out;
 }
 
 const SPRING_CRAGS: readonly (readonly [number, number, number, number])[] = [
-  [-0.6, -3.9, 3.4, 2],
-  [-0.4, 4.0, 3.6, 0],
-  [-3.4, 0.2, 3.3, 1],
+  [1.4, -3.4, 2.6, 2],
+  [1.8, 3.6, 2.9, 0],
+  [-1.2, -0.4, 2.3, 1],
 ];
 
-function smoothBand(n: number): number {
-  return Math.max(0.06, Math.min(0.95, (n - 0.4) * 5));
+/** 폭포가 흐르는 절벽 면. */
+export function inWaterfallFace(x: number, z: number, pad: number): boolean {
+  return x > 55 && x < 70 && Math.abs(z - ALPINE_TARN.z) < 3 + pad;
 }
 
-/** 가파른 비탈을 덮는 바위. 땅 메쉬의 매끈한 절벽을 끊는다. */
+/** 암벽 발치에 모여 앉은 바위와 눈밭의 외톨이 바위. 가파른 벽 자체는 `alpine-cliffs.ts`가 만든다. */
 function buildRocks(): readonly AlpinePlacement[] {
   const out: AlpinePlacement[] = [];
-  const cell = 5.6;
+  const cell = 4.6;
   const n = Math.ceil(112 / cell);
   for (let iz = -n; iz <= n; iz += 1) {
     for (let ix = -n; ix <= n; ix += 1) {
-      const x = (ix + rand(ix, iz, 11)) * cell;
-      const z = (iz + rand(ix, iz, 12)) * cell;
+      const x = (ix + alpineHash(ix, iz, 11)) * cell;
+      const z = (iz + alpineHash(ix, iz, 12)) * cell;
       if (Math.hypot(x, z) > 112) continue;
       const slope = alpineSlope(x, z, 1.2);
-      // 바위가 고르게 흩어지지 않고 띠처럼 모이게 한다.
-      const band = smoothBand(alpineNoise(x * 0.05 + 4, z * 0.05 + 66));
-      const chance = slope > 1.15 ? Math.max(0.5, band) : slope > 1.0 ? band * 0.6 : 0.035;
-      if (rand(ix, iz, 13) > chance) continue;
-      const scale = slope > 1.0 ? 2.6 + rand(ix, iz, 14) * 3.2 : 0.7 + rand(ix, iz, 14) * 1.1;
+      const cluster = Math.max(0, alpineRidge(x, z) - 0.45) * 1.1;
+      // 급한 벽에 얹힌 돌은 떠 보이므로 두지 않는다.
+      const chance = slope > 1.05 ? 0 : slope > 0.6 ? cluster : 0.02 + cluster * 0.14;
+      if (alpineHash(ix, iz, 13) > chance) continue;
+      // 작은 돌이 많고 큰 바위는 드물다.
+      const scale = 0.5 + alpineHash(ix, iz, 14) ** 2.4 * (slope > 0.6 ? 2.6 : 1.7);
       if (clearOfTrail(x, z) < scale * 1.25 + 0.3 || nearFixture(x, z, 0) || !clearOfWater(x, z, scale + 0.6)) continue;
-      // 폭포가 흐르는 면은 비워 둔다.
-      if (x > 44 && x < 70 && Math.abs(z - ALPINE_TARN.z) < 3 + scale) continue;
-      if (slope > 1.0) {
-        // 산 쪽으로 밀어 넣어 비탈에서 솟은 암반으로 보이게 한다.
-        const gx = alpineGroundHeight(x + 1, z, BASE_Y) - alpineGroundHeight(x - 1, z, BASE_Y);
-        const gz = alpineGroundHeight(x, z + 1, BASE_Y) - alpineGroundHeight(x, z - 1, BASE_Y);
-        const push = (scale * 0.34) / (Math.hypot(gx, gz) || 1);
-        if (clearOfTrail(x + gx * push, z + gz * push) < scale * 1.25 + 0.3) continue;
-        out.push({ x: x + gx * push, z: z + gz * push, scale, yaw: rand(ix, iz, 15) * 6.283, variant: Math.floor(rand(ix, iz, 16) * 3) });
-        continue;
-      }
-      out.push({ x, z, scale, yaw: rand(ix, iz, 15) * 6.283, variant: Math.floor(rand(ix, iz, 16) * 3) });
+      if (inWaterfallFace(x, z, scale)) continue;
+      out.push({ x, z, scale, yaw: alpineHash(ix, iz, 15) * 6.283, variant: Math.floor(alpineHash(ix, iz, 16) * 4) });
     }
   }
   // 폭포가 솟는 바위 틈.
@@ -212,24 +214,24 @@ function buildIce(): readonly AlpinePlacement[] {
   const out: AlpinePlacement[] = [];
   const add = (x: number, z: number, scale: number, k: number): void => {
     if (clearOfTrail(x, z) < scale * 0.7 + 0.5 || nearFixture(x, z, -1.4)) return;
-    out.push({ x, z, scale, yaw: rand(k, 5, 21) * 6.283, variant: k % 2 });
+    out.push({ x, z, scale, yaw: alpineHash(k, 5, 21) * 6.283, variant: k % 2 });
   };
   for (let i = 0; i < 26; i += 1) {
     const a = 1.75 + (i / 25) * 3.1;
-    const r = ALPINE_TARN.radius + 1.2 + rand(i, 1, 22) * 2.6;
-    add(ALPINE_TARN.x + Math.cos(a) * r, ALPINE_TARN.z + Math.sin(a) * r, 0.8 + rand(i, 2, 22) * 1.7, i);
+    const r = ALPINE_TARN.radius + 1.2 + alpineHash(i, 1, 22) * 2.6;
+    add(ALPINE_TARN.x + Math.cos(a) * r, ALPINE_TARN.z + Math.sin(a) * r, 0.8 + alpineHash(i, 2, 22) * 1.7, i);
   }
   for (let i = 0; i < 16; i += 1) {
     const foot = ALPINE_ICE_ARCH_FEET[i % 2]!;
-    const a = rand(i, 3, 23) * 6.283;
-    const r = 1.5 + rand(i, 4, 23) * 3.4;
-    add(foot.x + Math.cos(a) * r, foot.z + Math.sin(a) * r, 0.7 + rand(i, 5, 23) * 1.3, i + 40);
+    const a = alpineHash(i, 3, 23) * 6.283;
+    const r = 1.5 + alpineHash(i, 4, 23) * 3.4;
+    add(foot.x + Math.cos(a) * r, foot.z + Math.sin(a) * r, 0.7 + alpineHash(i, 5, 23) * 1.3, i + 40);
   }
   for (let i = 0; i < 64; i += 1) {
-    const t = rand(i, 6, 24);
-    const spread = (rand(i, 7, 24) - 0.5) * 2;
+    const t = alpineHash(i, 6, 24);
+    const spread = (alpineHash(i, 7, 24) - 0.5) * 2;
     const p = glacierPoint(t, spread * 0.86);
-    add(p.x, p.z, 1.1 + rand(i, 8, 24) * 1.9, i + 80);
+    add(p.x, p.z, 1.1 + alpineHash(i, 8, 24) * 1.9, i + 80);
   }
   return out;
 }
@@ -274,7 +276,7 @@ function buildColliders(): readonly RegionCollider[] {
   }
   for (const lamp of ALPINE_LAMPS.slice(0, -1)) out.push({ x: lamp.x, z: lamp.z, r: 0.16 });
   for (const f of ALPINE_ICE_ARCH_FEET) out.push({ x: f.x, z: f.z, r: 1.25 });
-  out.push({ x: ALPINE_HUT.x, z: ALPINE_HUT.z, r: 2.6 });
+  out.push({ x: ALPINE_HUT.x, z: ALPINE_HUT.z, r: 2.8 });
   for (const g of ALPINE_GALLERY) out.push({ x: g.x, z: g.z, r: 0.75 });
   for (const g of ALPINE_GATE_FEET) out.push({ x: g.x, z: g.z, r: 0.7 });
   for (const m of ALPINE_SNOWMEN) out.push({ x: m.x, z: m.z, r: 0.62 * m.scale });

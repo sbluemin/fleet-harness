@@ -17,8 +17,6 @@ const SPLIT_DISTANCE: Readonly<Record<number, number>> = { 352: 300, 176: 130, 8
 const MERGE_SLACK = 1.1;
 /** 이보다 많이 쌓이면 오래 안 쓴 구획의 버퍼를 돌려받는다. */
 const MAX_LIVE_NODES = 160;
-/** 지형 텍스처 한 장이 덮는 길이(m). */
-const TEXTURE_SPAN = 760;
 
 export interface TerrainTilesOptions {
   readonly parent: Group;
@@ -187,7 +185,8 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
         const inverse = 1 / Math.hypot(nx, ny, nz);
         position.setXYZ(vertex, x, y, z);
         normal.setXYZ(vertex, nx * inverse, ny * inverse, nz * inverse);
-        uv.setXY(vertex, 0.5 + x / TEXTURE_SPAN, 0.5 - z / TEXTURE_SPAN);
+        // 지형 텍스처의 반복 횟수는 지형 한 변을 기준으로 정해져 있다.
+        uv.setXY(vertex, 0.5 + x / size, 0.5 - z / size);
         options.paint(x, z, y, color);
         tint.setXYZ(vertex, color.r, color.g, color.b);
       }

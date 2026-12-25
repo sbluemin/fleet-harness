@@ -121,14 +121,19 @@ export const WORLD_NAV_MAX_WAYPOINTS = 40;
 // 메쉬 분할과 인스턴스 예산(반경이 3배면 면적은 9배라서 그대로 두면 밀도가 1/9이 된다)
 /** 수면 평면의 x 분할 수. 평면이 길어지면 같은 비율로 늘린다. */
 export const WORLD_BROOK_PLANE_SEGMENTS_X = 260;
-/** 풀·들꽃 청크 격자의 한 변 칸 수. 칸 크기가 LOD 거리보다 커지지 않도록 늘린다. */
-export const WORLD_GRASS_CHUNK_GRID = 24;
-export const WORLD_FLOWER_CHUNK_GRID = 18;
-/** 풀·들꽃 총량과 청크당 상한. 격자 칸 수와 함께 다시 정한다. */
-export const WORLD_MAX_GRASS = 60000;
-export const WORLD_MAX_GRASS_PER_CHUNK = 240;
-export const WORLD_MAX_FLOWERS = 12000;
-export const WORLD_MAX_FLOWERS_PER_CHUNK = 90;
+/** 이 반경 안의 풀·들꽃은 리빌드 때 한꺼번에 심는다. 바깥은 카메라가 다가간 구획만 심으므로 이동 반경과 함께 키우지 않는다. */
+export const WORLD_MEADOW_CORE_RADIUS = 176;
+/** 풀·들꽃 구획의 한 변(m). LOD 거리보다 충분히 작아야 한다. */
+export const WORLD_GRASS_TILE_SPAN = 44;
+export const WORLD_FLOWER_TILE_SPAN = 176 / 3;
+/** 바깥 초원에서 1m²마다 심어 보는 자리 수. 중심 초원 가장자리의 밀도와 맞춘다. */
+export const WORLD_OUTER_GRASS_DENSITY = 0.273;
+export const WORLD_OUTER_FLOWER_DENSITY = 0.042;
+/** 중심 초원에 심는 풀·들꽃 총량과 구획당 상한. */
+export const WORLD_MAX_GRASS = 28000;
+export const WORLD_MAX_GRASS_PER_CHUNK = 1100;
+export const WORLD_MAX_FLOWERS = 5400;
+export const WORLD_MAX_FLOWERS_PER_CHUNK = 360;
 /** 초원 전역에 흩뿌리는 반딧불이 수. */
 export const WORLD_MAX_FIREFLIES = 128;
 export const WORLD_MAX_GOLDEN_FIREFLIES = 240;

@@ -20,7 +20,7 @@ import {
   type WorldZoneSpec,
 } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree } from "../instanced-buckets.js";
-import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "../lantern-arch-prop.js";
+import { createProceduralLanternArch, LANTERN_ARCH_FOOT_X, type ProceduralLanternArchHandle } from "../lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "../trophy-monument-ornament.js";
 import type { SceneContext } from "./scene-context.js";
 import {
@@ -28,8 +28,10 @@ import {
   type CustomizerClearableObject,
   isPointInCustomizerClearance,
 } from "./scene-customizer-clearance.js";
+import { setFoliageClearZones } from "./scene-foliage-tiles.js";
 import { type AnimatedBanner, MAX_ANIM_BANNERS } from "./scene-live-status.js";
 import { isInBrookChannel } from "./scene-math.js";
+import { markPropBatchesDirty } from "./scene-prop-batches.js";
 import { addContactShadow, addFenceRun, addFramedWindow, addHouseRoof, houseTint } from "./scene-props.js";
 import type { RoadSegment } from "./scene-road-query.js";
 import { buildRoadRibbonMesh } from "./scene-roads.js";
@@ -37,7 +39,7 @@ import { INSTANCED_SLOT_TARGET_HEIGHTS } from "./scene-slot-queue.js";
 import { rebuildColliderSpatialIndex, rebuildOccluderSpatialIndex } from "./scene-spatial.js";
 import { getGroundHeight, getTerrainBaseHeight, isOnDeck } from "./scene-terrain.js";
 import type { CameraOccluder, CircleCollider } from "./scene-types.js";
-import { addBushFrame, applyChunkVegetationMask, FLOWER_CHUNK_GRID, GRASS_CHUNK_GRID } from "./scene-vegetation.js";
+import { addBushFrame } from "./scene-vegetation.js";
 import { resolveEffectiveVillageTheme, TONE_ROOF_HEX, villageGateRadius } from "./scene-village-theme.js";
 
 interface OutpostEntry {
@@ -342,6 +344,7 @@ function buildOutpostEntry(
           castShadow: false,
           receiveShadow: true,
           mountFallback: () => {},
+          onMounted: () => markPropBatchesDirty(ctx),
         });
         innerGroup.add(lampGroup);
         const clearEntry: CustomizerClearableObject = {
@@ -576,7 +579,10 @@ function buildVillageTrophyEntry(ctx: SceneContext, v: WorldVillageSpec, animate
       builtArch.update(0, meadowNightUniform.value, ctx.core.snowStrength, ctx.core.rainStrength, ctx.core.currentWeather);
       innerGroup.add(builtArch.root);
       lanternArchHandle = builtArch;
-      addContactShadow(ctx, b, ax, az, 1.55, 0.72, aYaw);
+      // 아치는 가운데가 뚫려 있으므로 두 기둥 발밑에만 접지 그림자를 둔다.
+      for (const side of [-1, 1]) {
+        addContactShadow(ctx, b, ax + Math.cos(aYaw) * LANTERN_ARCH_FOOT_X * side, az - Math.sin(aYaw) * LANTERN_ARCH_FOOT_X * side, 0.40);
+      }
       localClearZones.push({ x: ax, z: az, r: 1.85 });
       localLampAnchors.push(new Vector3(ax, ay + 2.35, az));
       break;
@@ -626,6 +632,7 @@ function buildVillageTrophyEntry(ctx: SceneContext, v: WorldVillageSpec, animate
         castShadow: true,
         receiveShadow: true,
         mountFallback: () => {},
+        onMounted: () => markPropBatchesDirty(ctx),
       });
       const ornament = createTrophyMonumentOrnament({
         completedCount: v.completedObjectiveCount,
@@ -720,31 +727,9 @@ function collectDynamicClearZones(ctx: SceneContext): CircleCollider[] {
 }
 
 function applyDynamicVegetationMasks(ctx: SceneContext): void {
-  const {
-    flowerChunkBaseMatrices, flowerChunkFullCounts, flowerChunkPosXZ, flowerChunks, flowerMaskedChunks,
-    grassChunkBaseMatrices, grassChunkFullCounts, grassChunkPosXZ, grassChunks, grassMaskedChunks,
-  } = ctx.vegetation;
   const clearZones = collectDynamicClearZones(ctx);
-  applyChunkVegetationMask(
-    grassChunks,
-    grassChunkFullCounts,
-    grassChunkPosXZ,
-    grassChunkBaseMatrices,
-    grassMaskedChunks,
-    GRASS_CHUNK_GRID,
-    clearZones,
-    0.16,
-  );
-  applyChunkVegetationMask(
-    flowerChunks,
-    flowerChunkFullCounts,
-    flowerChunkPosXZ,
-    flowerChunkBaseMatrices,
-    flowerMaskedChunks,
-    FLOWER_CHUNK_GRID,
-    clearZones,
-    0.20,
-  );
+  setFoliageClearZones(ctx.vegetation.grassTiles, clearZones);
+  setFoliageClearZones(ctx.vegetation.flowerTiles, clearZones);
 }
 
 export function hideOverlappingStaticPropsForMesh(ctx: SceneContext, mesh: InstancedMesh): void {
@@ -939,6 +924,7 @@ export function rebuildMergedDynamicState(ctx: SceneContext): void {
 
   applyDynamicVegetationMasks(ctx);
   syncOutpostStaticPropHiding(ctx);
+  markPropBatchesDirty(ctx);
 }
 
 export function syncOutposts(
@@ -1055,6 +1041,7 @@ export function stepDynamicLayerAnimations(ctx: SceneContext, dt: number): void 
       entry.currentOffsetY = -0.18 * (1 - easeOut);
       if (entry.animT >= 1) {
         entry.state = "steady";
+        markPropBatchesDirty(ctx);
         entry.currentScaleXZ = 1;
         entry.currentScaleY = 1;
         entry.currentOffsetY = 0;
@@ -1087,6 +1074,7 @@ export function stepDynamicLayerAnimations(ctx: SceneContext, dt: number): void 
       const offY = -0.10 * (1 - easeOut);
       if (entry.animT >= 1) {
         entry.state = "steady";
+        markPropBatchesDirty(ctx);
         entry.group.scale.set(1, 1, 1);
         entry.group.position.set(entry.anchorX, entry.anchorY, entry.anchorZ);
       } else {

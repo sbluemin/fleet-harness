@@ -40,7 +40,7 @@ function createFar(ctx: RegionStageContext): RegionStage {
   skyline.castShadow = true;
   skyline.receiveShadow = true;
   const beam = createLighthouseBeam();
-  root.add(new Mesh(seaGeometry, sea.material), skyline, beam.root);
+  root.add(sea.createMesh(seaGeometry), skyline, beam.root);
   return {
     root,
     update(frame) {
@@ -103,7 +103,7 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const still = (): boolean => ctx.isReducedMotion();
   const fleet = createFleet(paint, still);
   const gulls = createGullFlock(paint, still);
-  root.add(new Mesh(createNearSeaGeometry(), sea.material), createTown(ctx.materials), fleet.root, gulls.root);
+  root.add(sea.createMesh(createNearSeaGeometry()), createTown(ctx.materials), fleet.root, gulls.root);
   plantTrees(ctx, root);
   return {
     root,

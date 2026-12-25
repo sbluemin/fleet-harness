@@ -51,6 +51,12 @@ function hermite(p0: number, p1: number, p2: number, p3: number, t: number): num
   return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
 }
 
+/** 길섶이 자리마다 들고 난다. 들머리와 다리, 정상 직전의 좁은 능선은 그대로 둔다. */
+function trailWidthWave(s: number): number {
+  const mask = smoothstep(84, 94, s) * (1 - smoothstep(386, 398, s));
+  return (alpineNoise(s * 0.085 + 11, 6.5) - 0.5) * 1.9 * mask;
+}
+
 function buildTrail(): readonly AlpineTrailPoint[] {
   const pts: AlpineTrailPoint[] = [];
   let s = 0;
@@ -71,7 +77,8 @@ function buildTrail(): readonly AlpineTrailPoint[] {
       const prev = pts[pts.length - 1];
       if (prev) s += Math.hypot(x - prev.x, z - prev.z);
       const ease = t * t * (3 - 2 * t);
-      pts.push({ x, z, y: hermite(a[2], b[2], c[2], d[2], t), halfWidth: b[3] + (c[3] - b[3]) * ease, s });
+      const halfWidth = b[3] + (c[3] - b[3]) * ease;
+      pts.push({ x, z, y: hermite(a[2], b[2], c[2], d[2], t), halfWidth: Math.max(1.95, halfWidth + trailWidthWave(s)), s });
     }
   }
   return pts;
@@ -97,6 +104,14 @@ export function sampleAlpineTrail(s: number): { x: number; z: number; y: number;
     dirX: (b.x - a.x) / len,
     dirZ: (b.z - a.z) / len,
   };
+}
+
+/** 발길이 다져 놓은 골: 산길 중심선에서 벗어난 거리(가로)와 반폭. 좁은 외길이 되었다가 넓게 퍼진다. */
+export function alpineTread(s: number): { center: number; half: number } {
+  const room = sampleAlpineTrail(s).halfWidth;
+  const half = Math.min(room - 0.9, 0.55 + alpineNoise(s * 0.06 + 70, 1.5) ** 1.6 * 2.1);
+  const center = (alpineNoise(s * 0.05 + 33, 9.5) - 0.5) * 2 * Math.min(1.5, Math.max(0, room - half - 0.7));
+  return { center, half };
 }
 
 function smoothstep(a: number, b: number, v: number): number {
@@ -315,6 +330,11 @@ function horn(x: number, z: number, cx: number, cz: number, top: number, slope: 
   return top - Math.hypot(x - cx, z - cz) * slope;
 }
 
+/** 산등성이일수록 1에 가깝다. 암벽도 이 줄기를 따라 이어진다. */
+export function alpineRidge(x: number, z: number): number {
+  return 1 - Math.abs(alpineNoise(x * 0.047 + 40, z * 0.047 + 7) * 2 - 1);
+}
+
 /** 산길을 깎기 전의 산. */
 function rawMountain(x: number, z: number, baseY: number): number {
   const r = Math.hypot(x, z);
@@ -328,7 +348,7 @@ function rawMountain(x: number, z: number, baseY: number): number {
   let h = Math.max(cone, main, south, north);
   // 날 선 바위 골.
   const mask = smoothstep(2, 16, h);
-  const ridge = 1 - Math.abs(alpineNoise(x * 0.047 + 40, z * 0.047 + 7) * 2 - 1);
+  const ridge = alpineRidge(x, z);
   const crease = 1 - Math.abs(alpineNoise(x * 0.12 + 13, z * 0.12 + 31) * 2 - 1);
   h += mask * ((ridge - 0.62) * 13 + (crease - 0.6) * 5);
   return baseY + Math.max(0, h);

@@ -4,6 +4,7 @@ import type { BufferGeometry, InstancedMesh, Material, MaterialEventMap, Object3
 
 import type { WorldModelSlot } from "../world-asset-registry.js";
 import type { SceneContext } from "./scene-context.js";
+import { markPropBatchesDirty } from "./scene-prop-batches.js";
 
 // 외형 꾸미기 클로즈업 시 제독·카메라 시야를 관통하는 3D GLB 식생 및 근접 비수목 소품(가로등·표지판 등) 일시 숨김·복원 상태
 export type CustomizerClearMode = "foliage" | "lowProp" | "tallProp";
@@ -118,11 +119,13 @@ export function applyCustomizerClearanceForObject(ctx: SceneContext, item: Custo
     if (!customizerHiddenObjects.has(item.obj)) {
       customizerHiddenObjects.set(item.obj, item.obj.visible);
       item.obj.visible = false;
+      markPropBatchesDirty(ctx);
     }
   } else if (customizerHiddenObjects.has(item.obj)) {
     const origVisible = customizerHiddenObjects.get(item.obj) ?? true;
     item.obj.visible = origVisible;
     customizerHiddenObjects.delete(item.obj);
+    markPropBatchesDirty(ctx);
   }
 }
 
@@ -144,6 +147,7 @@ function restoreAllCustomizerHiddenGlbFoliage(ctx: SceneContext): void {
   for (const [obj, origVisible] of [...customizerHiddenObjects.entries()]) {
     obj.visible = origVisible;
   }
+  if (customizerHiddenObjects.size > 0) markPropBatchesDirty(ctx);
   customizerHiddenObjects.clear();
 }
 

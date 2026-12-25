@@ -3,7 +3,10 @@
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
+import { disposeFarTreeModels } from "./scene-far-trees.js";
+import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
+import { clearPropBatches } from "./scene-prop-batches.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 
 export function disposeScene(ctx: SceneContext): void {
@@ -24,8 +27,8 @@ export function disposeScene(ctx: SceneContext): void {
     pondRippleGeo, pondShellGeo, pondWaterGeo, pondWaterMat,
   } = ctx.pond;
   const {
-    flowerChunks, flowerHeadGeo, flowerMat, grassBladeGeo, grassChunks, grassMat, horizonCanopyGeo,
-    horizonCanopyInst, horizonTrunkGeo, horizonTrunkInst,
+    flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonCanopyGeo,
+    horizonCanopyInst, horizonConiferGeo, horizonConiferInst, horizonTrunkGeo, horizonTrunkInst,
   } = ctx.vegetation;
   const {
     flowerbedBlossomSakuraGeo, flowerbedBlossomStdGeo, flowerbedCurbGeo, flowerbedFoliageGeo, flowerbedPlacements,
@@ -63,6 +66,7 @@ export function disposeScene(ctx: SceneContext): void {
   const { lodInstancedMeshes } = ctx.lod;
   ctx.core.disposed = true;
   regionStages.dispose();
+  clearPropBatches(ctx);
   for (const entry of outpostEntries.values()) {
     disposeOutpostEntry(ctx, entry);
   }
@@ -177,6 +181,8 @@ export function disposeScene(ctx: SceneContext): void {
   horizonTrunkGeo.dispose();
   horizonCanopyInst.dispose();
   horizonCanopyGeo.dispose();
+  horizonConiferInst.dispose();
+  horizonConiferGeo.dispose();
   lighthouseBeamGeo.dispose();
   matLighthouseBeam.dispose();
   pondWaterGeo.dispose();
@@ -216,14 +222,12 @@ export function disposeScene(ctx: SceneContext): void {
   roadDepthPrepassMat.dispose();
   roadRibbonMat.dispose();
   matWaterTile.dispose();
-  for (let ci = 0; ci < grassChunks.length; ci += 1) {
-    grassChunks[ci]!.dispose();
-  }
+  disposeFoliageLayer(grassTiles);
+  // 이동 반경이 중심 초원보다 클 때만 만든다.
+  if (ctx.range.farTreeModels) disposeFarTreeModels(ctx.range.farTreeModels);
   grassBladeGeo.dispose();
   grassMat.dispose();
-  for (let ci = 0; ci < flowerChunks.length; ci += 1) {
-    flowerChunks[ci]!.dispose();
-  }
+  disposeFoliageLayer(flowerTiles);
   flowerHeadGeo.dispose();
   flowerMat.dispose();
   lodInstancedMeshes.length = 0;

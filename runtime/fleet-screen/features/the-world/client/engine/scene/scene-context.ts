@@ -39,6 +39,8 @@ import type { LodState } from "./scene-lod.js";
 import type { MaterialsState } from "./scene-materials.js";
 import type { PlazaState } from "./scene-plaza.js";
 import type { PondState } from "./scene-pond.js";
+import type { RangeState } from "./scene-instance-range.js";
+import type { PropBatchesState } from "./scene-prop-batches.js";
 import type { RegionsState } from "./scene-regions.js";
 import type { RoadsState } from "./scene-roads.js";
 import type { SignageState } from "./scene-signage.js";
@@ -110,6 +112,7 @@ export interface SceneContext {
   readonly plaza: PlazaState;
   readonly landmarks: LandmarksState;
   readonly dynamicLayers: DynamicLayersState;
+  readonly propBatches: PropBatchesState;
   readonly live: LiveStatusState;
   readonly highlight: HighlightState;
   readonly ambient: AmbientState;
@@ -117,6 +120,7 @@ export interface SceneContext {
   readonly customizer: CustomizerState;
   readonly regions: RegionsState;
   readonly lod: LodState;
+  readonly range: RangeState;
 }
 
 export function createSceneContext(
@@ -143,6 +147,7 @@ export function createSceneContext(
     plaza: {} as PlazaState,
     landmarks: {} as LandmarksState,
     dynamicLayers: {} as DynamicLayersState,
+    propBatches: {} as PropBatchesState,
     live: {} as LiveStatusState,
     highlight: {} as HighlightState,
     ambient: {} as AmbientState,
@@ -150,6 +155,7 @@ export function createSceneContext(
     customizer: {} as CustomizerState,
     regions: {} as RegionsState,
     lod: {} as LodState,
+    range: {} as RangeState,
   };
 }
 
