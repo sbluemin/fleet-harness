@@ -92,9 +92,17 @@ function normalizeFamilyList(rawNames: readonly string[], doc: Document | undefi
   }
 }
 
+function hasNativeDeviceFonts(bridge: DesktopBridgeClient): boolean {
+  return (
+    (bridge.bootstrap.platform === "darwin" || bridge.bootstrap.platform === "win32") &&
+    typeof bridge.shell?.listDeviceFonts === "function"
+  );
+}
+
 /**
- * Enumerates local fonts via `window.queryLocalFonts()` when present, or via the native macOS
- * CoreText bridge action `shell.listDeviceFonts()` in WKWebView (W2).
+ * Enumerates local fonts via native `shell.listDeviceFonts()` (DirectWrite on Windows WebView2,
+ * where custom schemes cannot pre-grant `local-fonts` without user activation; CoreText fallback
+ * on macOS WKWebView), or `window.queryLocalFonts()` elsewhere.
  * Never persists or logs the enumerated font list.
  */
 export function createDefaultDeviceFontsProvider(
@@ -103,6 +111,18 @@ export function createDefaultDeviceFontsProvider(
 ): DeviceFontsProvider {
   return {
     async list() {
+      // On Windows WebView2, `window.queryLocalFonts()` stays in `"prompt"` on custom schemes and
+      // rejects without transient user activation; enumerate via DirectWrite (`shell.listDeviceFonts`).
+      if (bridge.bootstrap.platform === "win32" && typeof bridge.shell?.listDeviceFonts === "function") {
+        try {
+          const result = await bridge.shell.listDeviceFonts();
+          if (result && Array.isArray(result.families) && result.families.length > 0) {
+            return normalizeFamilyList(result.families, targetWindow?.document);
+          }
+        } catch {
+          // Fall through to queryLocalFonts as a last resort.
+        }
+      }
       if (targetWindow && typeof targetWindow.queryLocalFonts === "function") {
         try {
           const faces = await targetWindow.queryLocalFonts();
@@ -110,7 +130,7 @@ export function createDefaultDeviceFontsProvider(
             return normalizeFamilyList(faces.map((f) => f.family), targetWindow.document);
           }
         } catch {
-          // Fall through to native CoreText provider.
+          // Fall through to native provider.
         }
       }
       if (bridge.bootstrap.platform === "darwin" && typeof bridge.shell?.listDeviceFonts === "function") {
@@ -142,7 +162,7 @@ export function resolveDesktopDeviceFontsPermission(
     ? options.targetWindow
     : typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined;
   if (win && typeof win.queryLocalFonts === "function") return "granted";
-  if (bridge.bootstrap.platform === "darwin" && typeof bridge.shell?.listDeviceFonts === "function") return "granted";
+  if (hasNativeDeviceFonts(bridge)) return "granted";
   return "unavailable";
 }
 

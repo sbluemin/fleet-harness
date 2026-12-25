@@ -37,6 +37,7 @@ use windows::{
     },
 };
 
+#[derive(Clone)]
 struct ActiveVeil {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
@@ -61,6 +62,11 @@ unsafe fn direct_children(parent: HWND) -> Vec<usize> {
 thread_local! {
     static VEIL: RefCell<Option<ActiveVeil>> = const { RefCell::new(None) };
 }
+
+// UI thread only. Closing, showing, or focusing a controller sends window messages that come straight back into this module,
+// so nobody holds the cell across a COM or window call: these two are the only way to it.
+fn active_veil() -> Option<ActiveVeil> { VEIL.with(|slot| slot.borrow().clone()) }
+fn swap_veil(next: Option<ActiveVeil>) -> Option<ActiveVeil> { VEIL.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), next)) }
 
 static PENDING_ASYNC: once_cell_or_lock::PendingMap = once_cell_or_lock::PendingMap::new();
 
@@ -234,15 +240,9 @@ pub async fn mount_veil_view(
                     let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
 
-                VEIL.with(|slot| {
-                    if let Some(old) = slot.borrow_mut().replace(ActiveVeil {
-                        controller,
-                        webview,
-                        veil_hwnd,
-                    }) {
-                        let _ = old.controller.Close();
-                    }
-                });
+                if let Some(old) = swap_veil(Some(ActiveVeil { controller, webview, veil_hwnd })) {
+                    let _ = old.controller.Close();
+                }
                 // Keep transparent Windows caption buttons above and hit-testable over the veil.
                 window_windows::raise_caption_overlay();
                 finish(Ok(()));
@@ -292,40 +292,20 @@ pub async fn mount_veil_view(
 /// Resizes the active veil controller to match the main window's client rect (`WM_SIZE`)
 /// and keeps its child HWND above the main WebView2.
 pub fn resize_if_active(width: i32, height: i32) {
-    VEIL.with(|slot| {
-        if let Some(ref active) = *slot.borrow() {
-            unsafe {
-                let _ = active.controller.SetBounds(RECT {
-                    left: 0,
-                    top: 0,
-                    right: width.max(1),
-                    bottom: height.max(1),
-                });
-                if let Some(vh) = active.veil_hwnd {
-                    let _ = SetWindowPos(
-                        vh,
-                        Some(HWND_TOP),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
-            }
+    let Some(active) = active_veil() else { return };
+    unsafe {
+        let _ = active.controller.SetBounds(RECT { left: 0, top: 0, right: width.max(1), bottom: height.max(1) });
+        if let Some(vh) = active.veil_hwnd {
+            let _ = SetWindowPos(vh, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-    });
+    }
 }
 
 pub fn set_veil_zoom(app: &AppHandle, factor: f64) {
     let _ = app.run_on_main_thread(move || {
-        VEIL.with(|slot| {
-            if let Some(ref active) = *slot.borrow() {
-                unsafe {
-                    let _ = active.controller.SetZoomFactor(factor);
-                }
-            }
-        });
+        if let Some(active) = active_veil() {
+            let _ = unsafe { active.controller.SetZoomFactor(factor) };
+        }
     });
 }
 
@@ -362,19 +342,9 @@ pub fn focus_active_webview(app: &AppHandle) {
                 return;
             }
         }
-        let focused_veil = VEIL.with(|slot| {
-            if let Some(ref active) = *slot.borrow() {
-                unsafe {
-                    let _ = active
-                        .controller
-                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-                }
-                true
-            } else {
-                false
-            }
-        });
-        if !focused_veil {
+        if let Some(active) = active_veil() {
+            let _ = unsafe { active.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+        } else {
             let _ = main_win.with_webview(|view| unsafe {
                 let _ = view
                     .controller()
@@ -388,19 +358,15 @@ pub fn dismiss_veil(app: &AppHandle) {
     PENDING_ASYNC.clear();
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let had_veil = VEIL.with(|slot| {
-            if let Some(active) = slot.borrow_mut().take() {
-                unsafe {
-                    let _ = active.controller.SetIsVisible(false);
-                    let _ = active.controller.Close();
-                }
-                true
-            } else {
-                false
+        let veil = swap_veil(None);
+        if let Some(active) = &veil {
+            unsafe {
+                let _ = active.controller.SetIsVisible(false);
+                let _ = active.controller.Close();
             }
-        });
+        }
         window_windows::raise_caption_overlay();
-        if had_veil && std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+        if veil.is_some() && std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
             if let Some(main_win) = app_clone.get_webview_window("main") {
                 let _ = main_win.with_webview(|view| unsafe {
                     let _ = view
@@ -420,36 +386,34 @@ pub async fn eval_on_veil(app: &AppHandle, script: &str) -> Option<String> {
     let tx_outer = tx_slot.clone();
 
     let queued = app.run_on_main_thread(move || {
-        VEIL.with(|slot| {
-            let Some(ref active) = *slot.borrow() else {
-                if let Some(s) = tx_outer.lock().take() {
-                    let _ = s.send(None);
-                }
-                return;
-            };
-            let tx_cb = tx_outer.clone();
-            let res = unsafe {
-                active.webview.ExecuteScript(
-                    &HSTRING::from(js),
-                    &ExecuteScriptCompletedHandler::create(Box::new(move |status, result| {
-                        let parsed = if status.is_ok() {
-                            serde_json::from_str::<String>(&result).ok()
-                        } else {
-                            None
-                        };
-                        if let Some(s) = tx_cb.lock().take() {
-                            let _ = s.send(parsed);
-                        }
-                        Ok(())
-                    })),
-                )
-            };
-            if res.is_err() {
-                if let Some(s) = tx_outer.lock().take() {
-                    let _ = s.send(None);
-                }
+        let Some(active) = active_veil() else {
+            if let Some(s) = tx_outer.lock().take() {
+                let _ = s.send(None);
             }
-        });
+            return;
+        };
+        let tx_cb = tx_outer.clone();
+        let res = unsafe {
+            active.webview.ExecuteScript(
+                &HSTRING::from(js),
+                &ExecuteScriptCompletedHandler::create(Box::new(move |status, result| {
+                    let parsed = if status.is_ok() {
+                        serde_json::from_str::<String>(&result).ok()
+                    } else {
+                        None
+                    };
+                    if let Some(s) = tx_cb.lock().take() {
+                        let _ = s.send(parsed);
+                    }
+                    Ok(())
+                })),
+            )
+        };
+        if res.is_err() {
+            if let Some(s) = tx_outer.lock().take() {
+                let _ = s.send(None);
+            }
+        }
     });
     if queued.is_err() {
         return None;
@@ -473,25 +437,23 @@ pub async fn eval_async_json_on_veil(app: &AppHandle, promise_expr: &str) -> Opt
 
     let token_fail = token.clone();
     let queued = app.run_on_main_thread(move || {
-        VEIL.with(|slot| {
-            let Some(ref active) = *slot.borrow() else {
-                if let Some(s) = PENDING_ASYNC.take(&token_fail) {
-                    let _ = s.send(None);
-                }
-                return;
-            };
-            let res = unsafe {
-                active.webview.ExecuteScript(
-                    &HSTRING::from(wrapped),
-                    &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
-                )
-            };
-            if res.is_err() {
-                if let Some(s) = PENDING_ASYNC.take(&token_fail) {
-                    let _ = s.send(None);
-                }
+        let Some(active) = active_veil() else {
+            if let Some(s) = PENDING_ASYNC.take(&token_fail) {
+                let _ = s.send(None);
             }
-        });
+            return;
+        };
+        let res = unsafe {
+            active.webview.ExecuteScript(
+                &HSTRING::from(wrapped),
+                &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )
+        };
+        if res.is_err() {
+            if let Some(s) = PENDING_ASYNC.take(&token_fail) {
+                let _ = s.send(None);
+            }
+        }
     });
     if queued.is_err() {
         let _ = PENDING_ASYNC.take(&token);
