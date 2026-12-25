@@ -142,12 +142,12 @@ function readRuns(label: HTMLElement): readonly Run[] | null {
     range.selectNodeContents(node);
     const rects = range.getClientRects();
     if (rects.length === 0) continue;
-    // 말줄임이 걸린 줄은 보이는 글자와 가려진 글자로 나뉘어 온다. 높이가 다르면 여러 줄이다.
+    // 말줄임이 걸린 줄은 같은 높이의 두 조각으로 온다. 높이가 다르면 여러 줄이다.
     if ([...rects].some((rect) => Math.abs(rect.top - rects[0]!.top) > 1)) return null;
     const style = getComputedStyle(parent);
     if (!HARMLESS_FEATURES.test(style.fontFeatureSettings) || style.fontVariationSettings !== "normal" || style.textTransform !== "none" || style.direction !== "ltr") return null;
     const rect = range.getBoundingClientRect();
-    const text = fitText(node as Text, rect, parent, style);
+    const text = fitText(node as Text, rect.width, rects, parent, style);
     if (text === null) return null;
     runs.push({ text, style, x: rect.left, top: rect.top, width: rect.width, height: rect.height });
   }
@@ -155,7 +155,7 @@ function readRuns(label: HTMLElement): readonly Run[] | null {
 }
 
 /** 말줄임이 걸린 글자는 화면에 남는 만큼만 돌려준다. 똑같이 그릴 수 없으면 null 이다. */
-function fitText(node: Text, rect: DOMRect, parent: HTMLElement, style: CSSStyleDeclaration): string | null {
+function fitText(node: Text, width: number, parts: DOMRectList, parent: HTMLElement, style: CSSStyleDeclaration): string | null {
   const text = style.whiteSpaceCollapse === "preserve" ? node.data : node.data.replace(/\s+/g, " ");
   const measure = document.createElement("canvas").getContext("2d");
   if (!measure) return null;
@@ -164,13 +164,14 @@ function fitText(node: Text, rect: DOMRect, parent: HTMLElement, style: CSSStyle
   const widthOf = (value: string): number => measure.measureText(value).width / dpr;
   if (style.textOverflow !== "ellipsis" || parent.scrollWidth <= parent.clientWidth) {
     // 캔버스가 다른 글꼴이나 간격으로 그릴 글자라면 폭이 어긋난다.
-    return Math.abs(widthOf(text) - rect.width) > 1 ? null : text;
+    return Math.abs(widthOf(text) - width) > 1 ? null : text;
   }
-  const inner = parent.getBoundingClientRect();
-  const room = inner.right - Number.parseFloat(style.paddingRight) - Number.parseFloat(style.borderRightWidth) - rect.left - widthOf("…");
+  // 말줄임이 걸린 줄은 글자 전체와 화면에 남은 글자, 두 조각으로 온다. 남는 폭을 따로 셈하면 반올림 차이로 한 글자가 어긋날 수 있다.
+  if (parts.length !== 2) return null;
+  const shown = Math.min(parts[0]!.width, parts[1]!.width);
   let kept = "";
   for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
-    if (widthOf(kept + segment) > room) break;
+    if (widthOf(kept + segment) > shown + 0.5) break;
     kept += segment;
   }
   return `${kept}…`;
