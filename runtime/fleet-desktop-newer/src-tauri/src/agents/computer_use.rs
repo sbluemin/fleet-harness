@@ -585,8 +585,10 @@ impl FramePipe {
                         if buf.len() + n > RELAY_MAX_BYTES {
                             return Err("record_capture_failed");
                         }
+                        let prev_len = buf.len();
                         buf.extend_from_slice(&tmp[..n]);
-                        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                        if let Some(rel_pos) = tmp[..n].iter().position(|&b| b == b'\n') {
+                            let pos = prev_len + rel_pos;
                             if pos != buf.len() - 1 {
                                 return Err("record_capture_failed");
                             }
