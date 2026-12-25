@@ -209,6 +209,7 @@ async function openSession(
   const emit = stream.emit;
   type Turn = { readonly id: string; started: boolean; settled?: () => void; readonly done: Promise<void> };
   let active: Turn | null = null;
+  let lastTurnId = "";
   /** Inputs handed to the child (messageId → input id) until the child says started or cancelled. */
   const hosted = new Map<string, string>();
   const seen = new Set<string>();
@@ -233,6 +234,11 @@ async function openSession(
     emit({ kind: "turn-started", turnId: active.id, by: "runtime" });
     return active;
   };
+  /**
+   * A subagent's output never opens a turn: in the background it keeps arriving after the turn that launched it ended, and only
+   * a main `result` closes a turn. With none open it names the last turn.
+   */
+  const turnIdFor = (subagent: boolean): string => subagent ? active?.id ?? lastTurnId : turn().id;
   const startPrimary = (current: Turn): void => {
     if (current.started) return;
     current.started = true;
@@ -244,6 +250,7 @@ async function openSession(
     for (const finish of [...permissions.values()]) finish(null);
     startPrimary(current);
     active = null;
+    lastTurnId = current.id;
     emit({ kind: "turn-ended", turnId: current.id, result });
     current.settled?.();
   };
@@ -264,21 +271,21 @@ async function openSession(
   }
 
   async function askPermission(name: string, input: Readonly<Record<string, unknown>>,
-    context: { readonly toolUseId: string; readonly signal: AbortSignal }): Promise<ClaudeToolPermission> {
+    context: { readonly toolUseId: string; readonly signal: AbortSignal; readonly subagent?: boolean }): Promise<ClaudeToolPermission> {
     if (closing || context.signal.aborted) return { behavior: "deny", message: TURN_ENDED };
-    const current = turn();
+    const turnId = turnIdFor(context.subagent === true);
     const requestId = randomUUID();
     const answer = await new Promise<RuntimePermissionDecision | null>((resolve) => {
       const finish = (decision: RuntimePermissionDecision | null): void => {
         if (!permissions.delete(requestId)) return;
         context.signal.removeEventListener("abort", onAbort);
-        emit({ kind: "permission-ended", turnId: current.id, requestId, outcome: decision ? "answered" : "cancelled" });
+        emit({ kind: "permission-ended", turnId, requestId, outcome: decision ? "answered" : "cancelled" });
         resolve(decision);
       };
       const onAbort = (): void => finish(null);
       permissions.set(requestId, finish);
       context.signal.addEventListener("abort", onAbort, { once: true });
-      emit({ kind: "permission-requested", turnId: current.id, request: { id: requestId, call: { id: context.toolUseId, tool: claudeRuntimeTool(name) }, input } });
+      emit({ kind: "permission-requested", turnId, request: { id: requestId, call: { id: context.toolUseId, tool: claudeRuntimeTool(name) }, input } });
     });
     if (answer?.decision === "allow-once") return { behavior: "allow", ...(answer.input ? { updatedInput: answer.input } : {}) };
     return { behavior: "deny", message: answer === null ? TURN_ENDED : answer.reason ?? "Permission denied" };
@@ -313,11 +320,11 @@ async function openSession(
           const block = record(inner.content_block);
           if (block.type !== "tool_use" || !text(block.id) || !text(block.name)) return;
           startedTools.set(block.id as string, block.name as string);
-          emit({ kind: "tool-start", turnId: turn().id, call: { id: block.id as string, tool: claudeRuntimeTool(block.name as string), ...withParent } });
+          emit({ kind: "tool-start", turnId: turnIdFor(!!parent), call: { id: block.id as string, tool: claudeRuntimeTool(block.name as string), ...withParent } });
         } else if (inner.type === "content_block_delta") {
           const delta = record(inner.delta);
-          if (delta.type === "text_delta" && text(delta.text)) emit({ kind: "text", turnId: turn().id, text: delta.text as string, ...withParent });
-          else if (delta.type === "thinking_delta" && text(delta.thinking)) emit({ kind: "thinking", turnId: turn().id, text: delta.thinking as string, ...withParent });
+          if (delta.type === "text_delta" && text(delta.text)) emit({ kind: "text", turnId: turnIdFor(!!parent), text: delta.text as string, ...withParent });
+          else if (delta.type === "thinking_delta" && text(delta.thinking)) emit({ kind: "thinking", turnId: turnIdFor(!!parent), text: delta.thinking as string, ...withParent });
         } else if (inner.type === "message_delta" && !parent) {
           const used = occupiedInputTokens(inner.usage);
           if (used === undefined || used === liveTokens) return;
@@ -343,14 +350,14 @@ async function openSession(
         for (const raw of content) {
           const block = record(raw);
           if (block.type === "text" && text(block.text)) {
-            emit({ kind: "text", turnId: turn().id, text: block.text as string, complete: true, ...withParent });
+            emit({ kind: "text", turnId: turnIdFor(!!parent), text: block.text as string, complete: true, ...withParent });
           } else if (block.type === "tool_use" && text(block.name)) {
             const callId = text(block.id);
-            if (callId && startedTools.has(callId)) emit({ kind: "tool-update", turnId: turn().id, callId, input: block.input, ...withParent });
+            if (callId && startedTools.has(callId)) emit({ kind: "tool-update", turnId: turnIdFor(!!parent), callId, input: block.input, ...withParent });
             else {
               const generated = callId ?? randomUUID();
               startedTools.set(generated, block.name as string);
-              emit({ kind: "tool-start", turnId: turn().id, call: { id: generated, tool: claudeRuntimeTool(block.name as string), ...withParent }, input: block.input });
+              emit({ kind: "tool-start", turnId: turnIdFor(!!parent), call: { id: generated, tool: claudeRuntimeTool(block.name as string), ...withParent }, input: block.input });
             }
           }
         }
@@ -364,7 +371,7 @@ async function openSession(
           if (block.type !== "tool_result" || !text(block.tool_use_id)) continue;
           const read = startedTools.get(block.tool_use_id as string) === "Read";
           startedTools.delete(block.tool_use_id as string);
-          emit({ kind: "tool-end", turnId: turn().id, callId: block.tool_use_id as string, status: block.is_error === true ? "failed" : "success",
+          emit({ kind: "tool-end", turnId: turnIdFor(!!parent), callId: block.tool_use_id as string, status: block.is_error === true ? "failed" : "success",
             ...(read && !parent && !block.is_error ? claudeReadImage(block.content) : {}),
             ...(block.content === undefined ? {} : { output: block.content }), ...withParent });
         }
@@ -523,7 +530,8 @@ async function openSession(
     capabilities,
     events: stream.events,
     async send(next: RuntimeTurn) {
-      if (closing || active || seen.has(next.id)) throw new RuntimeError("invalid-request", "Claude session is closed, busy, or the input id was reused");
+      if (active && !closing) throw new RuntimeError("busy", "A Claude turn is already running");
+      if (closing || seen.has(next.id)) throw new RuntimeError("invalid-request", "Claude session is closed, or the input id was reused");
       seen.add(next.id);
       active = newTurn(next.id);
       try { send(next, next.id); }

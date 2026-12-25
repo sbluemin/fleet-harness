@@ -18,6 +18,8 @@ export type RuntimeCapabilities = Readonly<Partial<Record<RuntimeCapability, boo
 
 export type RuntimeFailureCode =
   | "unsupported" | "invalid-request" | "authentication-required"
+  /** The session is already running a turn. Says nothing about the chosen model or account. */
+  | "busy"
   | "rate-limited" | "context-limit" | "cancelled" | "disconnected" | "incomplete" | "failed";
 export interface RuntimeFailure {
   readonly code: RuntimeFailureCode;
