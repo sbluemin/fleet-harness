@@ -22,6 +22,7 @@ import { installAppOriginFetch } from "./slots/app-fetch.js";
 import type { ScreenHandle } from "./slots/contract.js";
 import { setDesktopExternalOpener } from "./slots/external-open.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
+import { installWindowDragRegion } from "./slots/window-drag.js";
 
 function bootDesktopScreen(): void {
   installAppOriginFetch();
@@ -34,6 +35,10 @@ function bootDesktopScreen(): void {
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
   setDesktopExternalOpener((url) => slotsHandle.slots.shell.openExternal(url));
+  const disposeWindowDrag = installWindowDragRegion({
+    startDrag: () => { void resolved.bridge.shell.windowStartDrag().catch(() => {}); },
+    toggleMaximize: () => { void resolved.bridge.shell.windowToggleMaximize().catch(() => {}); },
+  });
 
   // Mount Desktop's runtime-owned management dialogs (`openAddManaged`, `openDetails`)
   // in their own sibling React root rendering into `slots.popups` (`hold()`).
@@ -66,6 +71,7 @@ function bootDesktopScreen(): void {
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
+    disposeWindowDrag();
     setDesktopExternalOpener(null);
     screenHandle?.unmount();
     screenHandle = null;

@@ -237,6 +237,10 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedClearCapture", args: {} });
           return { ok: true };
         },
+        async windowStartDrag() {
+          realCalls.push({ method: "windowStartDrag", args: {} });
+          return { ok: true };
+        },
       },
       updates: {
         async check() {

@@ -14,6 +14,7 @@ import {
   type CompanionOverlayBootstrapData,
 } from "../bridge/companion.js";
 import { CONNECTIONS_BRIDGE_ACTIONS, CONNECTIONS_BRIDGE_EVENTS } from "../bridge/connections.js";
+import { SHELL_BRIDGE_ACTIONS } from "../bridge/shell.js";
 import {
   BRIDGE_BOOTSTRAP_CHANNEL,
   BRIDGE_CALL_CHANNEL,
@@ -164,8 +165,15 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
       const fixedActionName = spec.name;
       connectionsObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
     }
+    const shellObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
+    for (const [methodName, spec] of Object.entries(SHELL_BRIDGE_ACTIONS)) {
+      if (!spec.allowedRoles?.includes("companion-chat")) continue;
+      const fixedActionName = spec.name;
+      shellObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
+    }
     const chatApi = {
       bootstrap,
+      shell: Object.freeze(shellObj),
       companion: Object.freeze(companionObj),
       connections: Object.freeze(connectionsObj),
       on: createEventRouter(ipc, COMPANION_CHAT_TOPICS),

@@ -194,6 +194,7 @@ export interface DesktopBridgeClient {
     windowMinimize(): Promise<{ readonly ok: true }>;
     windowToggleMaximize(): Promise<{ readonly ok: true }>;
     windowClose(): Promise<{ readonly ok: true }>;
+    windowStartDrag(): Promise<{ readonly ok: true }>;
     titleBarSetBand(input: { readonly height: number }): Promise<{ readonly ok: true }>;
     titleBarSetBackdropTransparent(input: { readonly transparent: boolean }): Promise<{ readonly ok: true }>;
     managedRun(input: { readonly target: string; readonly action: "start" | "restart" | "stop" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
@@ -354,6 +355,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "windowMinimize",
     "windowToggleMaximize",
     "windowClose",
+    "windowStartDrag",
     "titleBarSetBand",
     "titleBarSetBackdropTransparent",
     "managedRun",
@@ -1193,6 +1195,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async windowClose() {
         record("shell.windowClose", {});
+        return { ok: true };
+      },
+      async windowStartDrag() {
+        record("shell.windowStartDrag", {});
         return { ok: true };
       },
       async titleBarSetBand(input) {

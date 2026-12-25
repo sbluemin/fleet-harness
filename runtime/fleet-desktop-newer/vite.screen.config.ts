@@ -336,6 +336,53 @@ const openInDefaultOsBrowser = (url: string) => { getScreenSlots()?.shell.openEx
   };
 }
 
+/**
+ * Mirrors every `-webkit-app-region: drag|no-drag` and `app-region: drag|no-drag` CSS declaration
+ * into the inherited custom property `--fleet-app-region` so WKWebView (which drops `app-region`
+ * during CSS parsing) can still read the exact cascade result via `getComputedStyle`.
+ */
+function appRegionCustomPropertyPlugin(): Plugin {
+  const CSS_COMMENT_OR_APP_REGION =
+    /\/\*[\s\S]*?\*\/|((?:^|[;{\s])(?:-webkit-)?app-region\s*:\s*(drag|no-drag)(\s*!important)?)\s*(;|\})/giu;
+  let isBuild = false;
+  let dragCount = 0;
+  let noDragCount = 0;
+
+  return {
+    name: "app-region-custom-property",
+    enforce: "pre",
+    configResolved(config) {
+      isBuild = config.command === "build";
+    },
+    transform(code, id) {
+      if (!normalizePath(id).endsWith(".css")) return null;
+      if (!code.includes("app-region")) return null;
+      let changed = false;
+      const next = code.replace(
+        CSS_COMMENT_OR_APP_REGION,
+        (full, decl: string | undefined, value: string | undefined, important: string | undefined, term: string | undefined) => {
+          if (!decl || !value || !term) return full;
+          changed = true;
+          const lowered = value.toLowerCase();
+          if (lowered === "drag") dragCount += 1;
+          else noDragCount += 1;
+          return `${decl}; --fleet-app-region: ${lowered}${important ?? ""}${term}`;
+        },
+      );
+      return changed ? { code: next, map: null } : null;
+    },
+    buildEnd(err) {
+      if (err || !isBuild) return;
+      if (dragCount === 0 || noDragCount === 0) {
+        this.error(
+          `[app-region-custom-property] Expected both drag and no-drag declarations, found drag=${dragCount}, no-drag=${noDragCount}.`,
+        );
+      }
+      console.info(`[app-region-custom-property] ok: drag=${dragCount}, no-drag=${noDragCount}`);
+    },
+  };
+}
+
 function resolvePackageRoot(moduleId: string, pkgName: "react" | "react-dom"): string | null {
   const cleanId = moduleId.split("?")[0]?.replaceAll("\\", "/") ?? "";
   if (cleanId.startsWith("\0")) return null;
@@ -407,7 +454,7 @@ export default defineConfig({
   root: screenDir,
   publicDir: path.resolve(screenDir, "public"),
   base: "/",
-  plugins: [noFleetBrowserPlugin(), react(), verifySingleReactCopy()],
+  plugins: [appRegionCustomPropertyPlugin(), noFleetBrowserPlugin(), react(), verifySingleReactCopy()],
   resolve: {
     dedupe: ["react", "react-dom"],
   },
