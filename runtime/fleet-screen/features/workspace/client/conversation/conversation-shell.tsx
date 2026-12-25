@@ -78,7 +78,7 @@ import { computeWorkbenchGeometry } from "./workbench/workbench-geometry.js";
 import { useConversationWorkbenchHost, useConversationWorkLocation } from "./workbench/workbench-host.js";
 import { getWorkbenchKey, isWorkbenchEntryShown, subscribeWorkbench, isWorkbenchSurfaceShown, useWorkbenchFocusedTileId, useWorkbenchLayout, workbenchLayoutKeeping } from "./workbench/workbench-store.js";
 import { ContextRailHost } from "./context-rail/rail.js";
-import { setContextFlyout, useContextRailState } from "./context-rail/store.js";
+import { setContextFlyout, useContextFlyout } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
 import { setSideBarConversationCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { CommandBoardStage } from "../command-board/command-board.js";
@@ -1510,7 +1510,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const profileAvailable = (!hasAvatarHeader && (avatar !== null || rename !== null)) || hasStageHeaderProfile;
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
-  const contextRailFlyout = useContextRailState().flyout;
+  const contextRailFlyout = useContextFlyout().flyout;
   useEffect(() => { setProfileOpen(false); }, [descriptor.id, selection.nonce, hideContextRail, hasAvatarHeader]);
   useEffect(() => { if (contextRailFlyout !== null) setProfileOpen(false); }, [contextRailFlyout]);
   const handlePillPress = useCallback(() => {
@@ -1659,7 +1659,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   const renameObjective = useConversationObjectiveRename();
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
-  const contextRailFlyout = useContextRailState().flyout;
+  const contextRailFlyout = useContextFlyout().flyout;
   useEffect(() => { setProfileOpen(false); }, [objectiveRecord.id]);
   useEffect(() => { if (contextRailFlyout !== null) setProfileOpen(false); }, [contextRailFlyout]);
   const handlePillPress = useCallback(() => {

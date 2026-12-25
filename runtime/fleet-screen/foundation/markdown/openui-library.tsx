@@ -52,7 +52,8 @@ export type OpenUIEntityAvatarRenderer = (
   resolved: OpenUIResolvedEntity | null,
 ) => React.ReactNode;
 export interface OpenUIRenderLabels {
-  readonly renderEntityPrefix?: (target: OpenUIOpenTarget) => React.ReactNode;
+  /** `targetShown` — 카드가 이미 과녁 아이콘을 그렸다. 이름 앞에 과녁을 또 세우지 않게 알린다. */
+  readonly renderEntityPrefix?: (target: OpenUIOpenTarget, targetShown: boolean) => React.ReactNode;
   readonly states: Readonly<Record<OpenUIState, string>>;
   readonly tones: Readonly<Record<OpenUITone, string>>;
   readonly open?: string;
@@ -449,7 +450,7 @@ function EntitySurface({
         <span className="openui-entity-avatar is-unavailable" aria-hidden="true"><BanIcon /></span>
         <span className="openui-entity-meta">
           <span className="openui-entity-name-row">
-            <span className="openui-entity-name">{target && block.labels.renderEntityPrefix?.(target)}{title}</span>
+            <span className="openui-entity-name">{target && block.labels.renderEntityPrefix?.(target, false)}{title}</span>
             <span className="openui-tag">{unavailableLabel}</span>
           </span>
           {sub ? <span className="openui-entity-sub">{sub}</span> : null}
@@ -495,7 +496,7 @@ function EntitySurface({
       {avatar}
       <span className="openui-entity-meta">
         <span className="openui-entity-name-row">
-          <span className="openui-entity-name">{target && block.labels.renderEntityPrefix?.(target)}{title}</span>
+          <span className="openui-entity-name">{target && block.labels.renderEntityPrefix?.(target, target.kind === "objective" && customAvatar === null)}{title}</span>
           {badge ? <span className={`openui-tag${toneClass(badgeTone)}`}>{badge}</span> : null}
         </span>
         {subtitle ? <span className="openui-entity-sub">{subtitle}</span> : null}

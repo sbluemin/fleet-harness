@@ -43,7 +43,6 @@ describe("provider response boundaries", () => {
     const response = jsonResponse({ five_hour: { used_percentage: 99 } });
     Object.defineProperty(response, "url", { value: "https://redirected.example/usage" });
     const service = createQuotaService({
-      isClaudeConnected: async () => true,
       fetchClaude: () => fetchClaudeUsage({
         credentials: claudeCredentials(),
         fetch: (async () => response) as typeof fetch,
@@ -54,6 +53,19 @@ describe("provider response boundaries", () => {
     expect(result.status).not.toBe("ok");
     expect(result).not.toHaveProperty("windows");
     expect(result.message).toBe("Provider request failed");
+  });
+
+  it("treats a missing or lapsed token of a signed-in CLI as an unknown reading, never as a sign-out", async () => {
+    // Every account is read automatically. An idle one must not be asked to sign in again: its CLI renews the token on the next turn.
+    const request = vi.fn();
+    for (const raw of [null, JSON.stringify({ claudeAiOauth: { accessToken: "secret", expiresAt: 1 } })]) {
+      const result = await fetchClaudeUsage({
+        credentials: { ...claudeCredentials(), readBounded: async () => raw },
+        fetch: request as typeof fetch,
+      });
+      expect(result.status).toBe("error");
+    }
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("rejects a declared oversized response without leaking its body", async () => {

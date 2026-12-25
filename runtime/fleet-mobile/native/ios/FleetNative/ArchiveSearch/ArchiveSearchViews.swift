@@ -901,11 +901,17 @@ private struct ArchiveTextButtonStyle: ButtonStyle {
 
 // MARK: - Collapsible Archived Finished Section (Read-Only, Per Commodore)
 
+extension EnvironmentValues {
+  /// On where the section is the whole screen. Between other lists it stays silent while empty.
+  @Entry var archivedFinishedSaysEmpty = false
+}
+
 struct ArchivedFinishedSectionView: View {
   let commodoreId: String
   @ObservedObject var store: ArchiveSearchStore
   @State private var isExpanded = false
 
+  @Environment(\.archivedFinishedSaysEmpty) private var saysEmpty
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var strings: ArchiveSearchStrings { store.strings }
@@ -961,6 +967,8 @@ struct ArchivedFinishedSectionView: View {
         }
       }
       .padding(.horizontal, FleetSpace.s)
+    } else if saysEmpty {
+      FleetEmptyNote(title: strings.archivedFinishedEmpty)
     }
   }
 }

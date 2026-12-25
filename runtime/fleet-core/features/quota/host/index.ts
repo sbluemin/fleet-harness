@@ -1,7 +1,6 @@
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
-import type { QuotaSettingsHost } from "./storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
@@ -44,11 +43,6 @@ const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "G
 
 export type QuotaFeatureDeps = {
   readonly server: ServerOriginPort;
-  readonly storage: QuotaSettingsHost;
-  readonly getClaudeAccounts: () => {
-    auth(): Promise<{ status: string; accountId?: string }>;
-    list(): Promise<{ selectedId: string | null; rows: readonly { id: string; needsLogin?: boolean }[] }>;
-  };
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
@@ -75,13 +69,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     ...(deps.now !== undefined ? { now: deps.now } : {}),
     ...(deps.antigravityPollIntervalMs !== undefined ? { pollIntervalMs: deps.antigravityPollIntervalMs } : {}),
   });
-  let settingsMutation = Promise.resolve();
-  const serializeSettings = <T>(objectiveRecord: () => Promise<T>): Promise<T> => {
-    const result = settingsMutation.then(objectiveRecord, objectiveRecord);
-    settingsMutation = result.then(() => undefined, () => undefined);
-    return result;
-  };
-  // Antigravity를 뺀 공급자 수집과 캐시는 모델 호스트가 소유한다. 플러그인은 Claude 연결 동의와 명시적 새로고침만 전달한다.
+  // Antigravity를 뺀 공급자 수집과 캐시는 모델 호스트가 소유한다. 플러그인은 명시적 새로고침만 전달한다.
   // Antigravity CLI 사용량은 이 기능이 15분 자동 조회와 수동 새로고침으로 직접 읽어 캐시한다.
   const service: QuotaSummarySource = {
     async getSummary(options = {}) {
@@ -132,9 +120,9 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     return true;
   }, { method: "POST", path: "", summary: "Refresh Antigravity CLI quota now, sharing any read already running, and update its cached snapshot.", category: "Quota", gate: "origin-write", transport: "http" });
   addRoute("connect", async ({ req, res }) => {
-    await handleConnect(req, res, ctx, service, serializeSettings, antigravity);
+    await handleConnect(req, res, ctx, service, antigravity);
     return true;
-  }, { method: "POST", path: "", summary: "Update provider quota connection state.", category: "Quota", gate: "origin-write", transport: "http" });
+  }, { method: "POST", path: "", summary: "Answer the usage switch of older apps with the current summary. Changes nothing.", category: "Quota", gate: "origin-write", transport: "http" });
   // 지출 예산은 지출 원장과 같은 파일에 살고 원장은 모델 호스트가 소유한다. 플러그인은 저장하지 않고
   // 모델 호스트의 판정을 옮긴 뒤, 저장·초기화된 예산이 반영된 요약을 돌려준다(연결·로그아웃과 같은 규칙).
   const budget: SpendBudgetPort = {

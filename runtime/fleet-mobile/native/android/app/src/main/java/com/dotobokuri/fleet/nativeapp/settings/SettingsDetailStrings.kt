@@ -23,8 +23,6 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
     "이 Console의 격리된 CLI 계정으로 사용량을 조회해요. 요청은 각 공급자에게만 가고, 그 외에는 이 기기 밖으로 나가지 않아요.",
     "Reads usage with the isolated CLI accounts in this Console. Requests go only to each provider; nothing else leaves this machine.",
   )
-  val claudeUsageLabel = pick("선택한 Claude 계정의 사용량 조회 허용", "Allow Fleet to check usage for the selected Claude account")
-  val claudeUsageOff = pick("사용량 조회를 허용하면 한도가 여기에 보여요.", "Allow usage checks to see limits here.")
   val accountsNone = pick("사용할 계정을 선택하세요.", "Select an account to use.")
   val accountsRefreshing = pick("사용량 갱신 중…", "Refreshing usage…")
   val accountsShow = pick("계정 목록 펼치기", "Show accounts")
@@ -68,16 +66,6 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
     "$provider 인증서를 확인하지 못했어요 ($code). TLS 검사 프록시가 원인인 경우가 많아요.",
     "Certificate verification failed for $provider ($code). A TLS-inspecting proxy is the usual cause.",
   )
-
-  fun claudeUsageError(error: ClaudeUsageError, accountsChanged: String): String = when (error) {
-    ClaudeUsageError.MIGRATION_PENDING -> pick(
-      "이전 사용량 연결 설정을 옮기지 못했어요. 해당 설정을 복구하고 Console을 다시 시작한 뒤 연결해 주세요.",
-      "Your previous usage connection settings could not be migrated. Repair those settings and restart Console before connecting.",
-    )
-    ClaudeUsageError.ACCOUNTS_CHANGED -> accountsChanged
-    ClaudeUsageError.FAILED ->
-      pick("Claude 사용량 조회 설정을 저장하지 못했어요. 다시 시도하세요.", "Could not save the Claude usage preference. Try again.")
-  }
 
   fun budgetError(error: BudgetError): String = when (error) {
     BudgetError.INVALID -> pick("0보다 큰 예산을 넣어 주세요. 예: 20, 20.50", "Enter a budget greater than 0, like 20 or 20.50.")

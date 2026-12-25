@@ -22,9 +22,11 @@ import {
   COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
   computeCompanionPlanningBounds,
+  type CompanionBounds,
+} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import {
   createCompanionController,
   createElectronCompanionDisplaySource,
-  type CompanionBounds,
   type CompanionChatWindowLike,
   type CompanionDisplaySource,
   type CompanionOverlayWindowLike,

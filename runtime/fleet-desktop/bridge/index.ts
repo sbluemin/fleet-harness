@@ -286,7 +286,6 @@ type NonMainActionName =
   | "companion.chatReady"
   | "companion.setSnoozed"
   | "companion.resetPosition"
-  | "companion.setPreferences"
   | "companion.selectDisplay";
 type NonMainEventTopic =
   | "chrome.presenceEvent"

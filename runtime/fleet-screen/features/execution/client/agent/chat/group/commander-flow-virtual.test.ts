@@ -225,7 +225,7 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
     const afterLateResult = buildCommanderFlow(compose(), { language: "ko" });
     expect(afterLateResult.loops[0]).not.toBe(koAgain.loops[0]);
     expect(afterLateResult.loops[0]!.hasErrors).toBe(true);
-    expect(afterLateResult.loops[0]!.errors.some((err) => err.detail.includes("late_delivery_error"))).toBe(true);
+    expect(afterLateResult.loops[0]!.errors.some((err) => err.code === "delivery_failed" && !err.detail.includes("late_delivery_error"))).toBe(true);
 
     // 4) 닫힌 첫 루프 시각 구간에 뒤늦은 구성원 보고 엔트리가 끼어들면 캐시가 무효화되어 반영된다.
     memberJournal = reduceConversationJournal(memberJournal, {

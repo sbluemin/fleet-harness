@@ -223,17 +223,6 @@ struct SettingsStrings: Equatable, Sendable {
       ? "이 Console의 격리된 CLI 계정으로 사용량을 조회해요. 요청은 각 공급자에게만 가고, 그 외에는 이 기기 밖으로 나가지 않아요."
       : "Reads usage with the isolated CLI accounts in this Console. Requests go only to each provider; nothing else leaves this machine."
   }
-  var usageClaudeConsentLabel: String {
-    isKorean ? "선택한 Claude 계정의 사용량 조회 허용" : "Allow Fleet to check usage for the selected Claude account"
-  }
-  var usageClaudeMigrationPending: String {
-    isKorean
-      ? "이전 사용량 연결 설정을 옮기지 못했어요. 해당 설정을 복구하고 Console을 다시 시작한 뒤 연결해 주세요."
-      : "Your previous usage connection settings could not be migrated. Repair those settings and restart Console before connecting."
-  }
-  var usageClaudeConsentFailed: String {
-    isKorean ? "Claude 사용량 조회 설정을 저장하지 못했어요. 다시 시도하세요." : "Could not save the Claude usage preference. Try again."
-  }
   var usageAccountsNone: String { isKorean ? "사용할 계정을 선택하세요." : "Select an account to use." }
   var usageBudgetSet: String { isKorean ? "예산 설정" : "Set budget" }
   var usageBudgetLabel: String { isKorean ? "예산 (USD)" : "Budget (USD)" }

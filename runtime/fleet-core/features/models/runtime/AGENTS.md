@@ -6,7 +6,7 @@ Read the relevant section of [architecture-reference.md](architecture-reference.
 
 - `models.json` is the only source of selectable models. `src/models.ts` validates those entries. CLI discovery may resolve versions, efforts and availability but must never silently substitute a model. Claude family aliases come from the installed CLI; never pin a Claude version in the catalog.
 - Settings and auth receive an explicit Console data root. Only `src/auth/` constructs credential stores. Keep existing settings filenames, `auth.json` provider ids, and unrelated entries compatible. Never automatically delete unrelated credentials when a provider is removed.
-- Only the CLI may log in, refresh or write subscription credentials. Fleet may read them for authorized quota checks only. Never copy them between homes, re-import them into Fleet, log them or put them in browser DTOs. A usage-consent grant belongs to one account.
+- Only the CLI may log in, refresh or write subscription credentials. Fleet may read them for authorized quota checks only. Never copy them between homes, re-import them into Fleet, log them or put them in browser DTOs. Usage is read automatically for every signed-in account, and a failed read never hides, blocks or signs out its models.
 
 ## Assignment
 

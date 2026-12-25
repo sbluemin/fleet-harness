@@ -70,7 +70,7 @@ A stale [serve bundle](live-agent-prompt-testing.md#serve-bundle-freshness) wast
 
 A clean start hid migrations. Seed the oldest supported synthetic record in its original live location while stopped. Compare its destination and source after startup and again after restart. For a path expected not to migrate, compare the original bytes. A backup in an unrelated directory exercises neither case.
 
-For workspace migration include `workspaces/*/objectives/commodore` and `cwd.json` together. Check canonical folder paths, unavailable moved folders, `legacyIds` and Objective contents after a second boot. The older quota source was `plugins/quota/settings.json`, not the current `quota.json`.
+For workspace migration include `workspaces/*/objectives/commodore` and `cwd.json` together. Check canonical folder paths, unavailable moved folders, `legacyIds` and Objective contents after a second boot.
 
 The commissioning card and then “Fleet at a glance” intercept first clicks. Dismiss each with Escape or, for an unrelated scenario, mark them seen before navigation:
 

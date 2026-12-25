@@ -97,6 +97,8 @@ export interface CommodoreStore {
     },
     options?: { readonly ifUnset?: boolean },
   ): { readonly state: CommodoreState; readonly changed: boolean };
+  /** 더 월드 마을 자리 번호를 저장한다. 사령관 턴을 깨우지 않는다. */
+  setVillageSeat(commodoreId: string, seat: number): CommodoreState;
   routineAdd(commodoreId: string, input: RoutineInput): CommodoreRoutine;
   routineUpdate(commodoreId: string, routineId: string, input: RoutineUpdate, actor: "person" | "commodore"): CommodoreState;
   routineRemove(commodoreId: string, routineId: string, actor: "person" | "commodore"): CommodoreState;
@@ -539,6 +541,11 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       }
       const saved = commit(commodoreId, { ...current, world: nextWorld }, "world", undefined, { wake: false });
       return { state: saved, changed: true };
+    },
+    setVillageSeat(commodoreId, seat) {
+      const current = load(commodoreId);
+      if (current.world?.villageSeat === seat) return current;
+      return commit(commodoreId, { ...current, world: { ...current.world, villageSeat: seat } }, "world", undefined, { wake: false });
     },
     routineAdd(commodoreId, input) {
       const current = load(commodoreId);

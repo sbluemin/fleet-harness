@@ -317,6 +317,35 @@
   .commodore-market-row .commodore-marketplaces-actions { flex-wrap: wrap; flex: 0 1 auto; justify-content: flex-end; }
 }
 
+/* ── 사용자 지정 MCP 서버 ──────────────────────────────────────────── */
+
+/* 켜고 끄기도 옆의 「지휘관·구성원」처럼 이름이 앞에 온다. */
+.commodore-stage-my-row .fc-settings-toggle, .commodore-stage-detail-action .fc-settings-toggle { flex-direction: row-reverse; gap: 6px; }
+.commodore-stage-my-row .fc-settings-toggle__label, .commodore-stage-detail-action .fc-settings-toggle__label { color: inherit; font-size: var(--t-2xs); font-weight: var(--weight-regular); }
+
+.commodore-mcp-form { display: grid; gap: var(--space-4); width: 100%; max-width: 640px; margin-inline: auto; }
+.commodore-mcp-field { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; color: var(--text-primary); font-size: var(--t-sm); }
+.commodore-mcp-field > legend { padding: 0; margin-bottom: 6px; }
+.commodore-mcp-field small { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
+.commodore-mcp-field small.is-failed { color: var(--coral-ink); }
+.commodore-mcp-form .commodore-plugins-field { width: 100%; min-height: 36px; font-size: var(--t-sm); }
+.commodore-mcp-form .commodore-plugins-field.is-text { font-family: var(--font-ui); }
+.commodore-mcp-form .commodore-plugins-field[aria-invalid="true"] { border-color: var(--coral-ink); }
+.commodore-mcp-value { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr) auto; align-items: center; gap: var(--space-2); }
+.commodore-mcp-value.is-single { grid-template-columns: minmax(0,1fr) auto; }
+.commodore-mcp-more { justify-self: start; }
+.commodore-mcp-transport { display: inline-flex; flex-wrap: wrap; justify-self: start; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--control-wash); }
+.commodore-mcp-transport label { position: relative; cursor: pointer; }
+.commodore-mcp-transport input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.commodore-mcp-transport span { display: block; padding: 6px 12px; border-radius: var(--radius-pill); color: var(--text-secondary); }
+.commodore-mcp-transport input:checked + span { background: var(--wash-selected); color: var(--text-primary); font-weight: var(--weight-medium); }
+.commodore-mcp-transport input:focus-visible + span { box-shadow: var(--focus-face); }
+.commodore-mcp-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.commodore-mcp-check { display: grid; gap: var(--space-2); }
+.commodore-mcp-check-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.commodore-mcp-tools { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.commodore-mcp-tools code { display: block; padding: 3px 8px; border-radius: var(--radius-xs); background: var(--control-wash); font-size: var(--t-xs); }
+
 .commodore-stage-empty-card {
   padding: var(--space-6) var(--space-4);
 
@@ -442,6 +471,8 @@
   margin-top: 0;
   min-width: 0;
 }
+/* 설명이 없으면 머리말의 밑줄과 첫 구역의 윗줄이 겹쳐 보인다. */
+.commodore-stage-detail > .commodore-stage-detail-hero + :is(section, .commodore-stage-components) { border-top: 0; padding-top: 0; }
 .commodore-stage-detail :is(.commodore-plugin-detail-info, .commodore-plugin-detail-auth, .commodore-plugin-detail-rows) {
   background: transparent;
   border: 0;
@@ -463,6 +494,8 @@
   .commodore-stage-detail-action { align-items: flex-start; }
 }
 @container (max-width: 480px) {
+  .commodore-mcp-value:not(.is-single) { grid-template-columns: minmax(0,1fr) auto; }
+  .commodore-mcp-value:not(.is-single) > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
   .commodore-plugins-stage-scroll { padding-inline: var(--space-3); }
   .commodore-stage-my-main { grid-template-columns: minmax(0,1fr); gap: 0; }
   .commodore-stage-row-open { padding-bottom: 0; }

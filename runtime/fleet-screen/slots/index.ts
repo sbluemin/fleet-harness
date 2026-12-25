@@ -256,6 +256,20 @@ export type DesktopCompanionMainWindowScreen =
   | { readonly surface: "admiral" }
   | { readonly surface: "taskforce"; readonly taskforceId: string };
 
+/** 바탕화면과 콘솔 안의 제독이 함께 쓰는 크기와 움직임. 자리는 저마다 기억한다. */
+export interface DesktopCompanionPreferences {
+  readonly actorSize: "auto" | number;
+  readonly motionMode: "calm" | "lively" | "still";
+  readonly hideOnFullScreen: boolean;
+  readonly stillOnBattery: boolean;
+}
+
+export interface DesktopCompanionBehavior {
+  readonly preferences: DesktopCompanionPreferences;
+  /** 배터리를 쓰는 동안이라 움직임을 멈춰 두었다. */
+  readonly batteryStillActive: boolean;
+}
+
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
@@ -268,6 +282,9 @@ export interface DesktopCompanionControls {
   readonly shortcut?: SlotValue<DesktopCompanionShortcutState> | null;
   setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;
   summonChat?(): void;
+  /** 저장된 크기와 움직임. 아직 읽지 못했으면 null이다. */
+  readonly behavior?: SlotValue<DesktopCompanionBehavior | null> | null;
+  setPreferences?(patch: Partial<DesktopCompanionPreferences>): void;
   /**
    * Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion.
    * `screen`, when present, asks the main window to open that screen (the Models page, the Admiral, or a TaskForce) instead of a conversation.

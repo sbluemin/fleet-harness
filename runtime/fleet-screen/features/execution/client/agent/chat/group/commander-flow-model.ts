@@ -61,10 +61,26 @@ export interface FlowErrorItem {
   readonly entryId?: string;
   readonly severity: "error" | "warn";
   readonly speaker: ConversationSpeaker | null;
+  readonly speakers?: readonly ConversationSpeaker[];
+  readonly count?: number;
   readonly code: string;
   readonly title: string;
   readonly detail: string;
   readonly at: number | null;
+}
+
+export interface FlowRecoveredIncident {
+  readonly id: string;
+  readonly entryId?: string;
+  readonly kind: "turn" | "delivery";
+  readonly code: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly recoveryNote: string;
+  readonly speakers: readonly ConversationSpeaker[];
+  readonly count: number;
+  readonly at: number | null;
+  readonly endAt: number | null;
 }
 
 export interface FlowThreadStep {
@@ -100,6 +116,11 @@ export type FlowPostStageItem =
       readonly kind: "reports";
       readonly id: string;
       readonly reports: readonly FlowBranchReport[];
+    }
+  | {
+      readonly kind: "recovered";
+      readonly id: string;
+      readonly incidents: readonly FlowRecoveredIncident[];
     };
 
 export interface FlowLoop {
@@ -228,6 +249,147 @@ interface ParsedPluginNotice {
   readonly summary: string;
   readonly detail: string;
   readonly code: string;
+  readonly rawReason: string;
+  readonly rawErrorBody: string;
+}
+
+type GroupT = ReturnType<typeof getGroupT>;
+type DeliveryFailureKind =
+  | "invalid_arguments"
+  | "forbidden_target"
+  | "unknown_member"
+  | "ambiguous_member"
+  | "self_target"
+  | "objective_ended"
+  | "target_offline"
+  | "other";
+
+const BURST_GROUP_WINDOW_MS = 60_000;
+const RAW_CODE_RE = /^[a-z0-9][a-z0-9_.:-]*$/iu;
+
+function isBareInternalCode(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length === 0 || (RAW_CODE_RE.test(trimmed) && !/\s/u.test(trimmed));
+}
+
+function classifyDeliveryFailure(raw: string, hasRecipient: boolean): DeliveryFailureKind {
+  const trimmed = raw.trim();
+  if (/invalid\s+arguments?|invalid_request|missing\s+required|schema\s+validation|invalid_type/iu.test(trimmed)) {
+    return "invalid_arguments";
+  }
+  if (/\bforbidden_target\b/iu.test(trimmed)) return "forbidden_target";
+  if (/\bunknown_member\b|unknown\s+member/iu.test(trimmed)) return "unknown_member";
+  if (/\bambiguous_member\b/iu.test(trimmed)) return "ambiguous_member";
+  if (/\bself_target\b/iu.test(trimmed)) return "self_target";
+  if (/\bobjective_done\b|\bobjective_removed\b/iu.test(trimmed)) return "objective_ended";
+  if (/\bsession_not_live\b|\btarget_offline\b|\btarget_not_found\b/iu.test(trimmed)) return "target_offline";
+  if (!hasRecipient && (trimmed.length === 0 || /^delivery_failed$/iu.test(trimmed))) return "unknown_member";
+  return "other";
+}
+
+function humanizeDeliveryDetail(kind: DeliveryFailureKind, raw: string, t: GroupT): string {
+  switch (kind) {
+    case "invalid_arguments": return t("group.flow.error.cause.invalidArgs");
+    case "forbidden_target": return t("group.flow.error.cause.forbiddenTarget");
+    case "unknown_member": return t("group.flow.error.cause.unknownMember");
+    case "ambiguous_member": return t("group.flow.error.cause.ambiguousMember");
+    case "self_target": return t("group.flow.error.cause.selfTarget");
+    case "objective_ended": return t("group.flow.error.cause.objectiveEnded");
+    case "target_offline": return t("group.flow.error.cause.targetOffline");
+    case "other": {
+      const stripped = raw.replace(/^(?:delivery_refused|delivery_failed)\s*:\s*/iu, "").trim();
+      if (isBareInternalCode(stripped)) return t("group.flow.error.cause.deliveryGeneric");
+      return conciseLine(stripped, 200);
+    }
+  }
+}
+
+function humanizeTurnCause(
+  rawCodeOrReason: string,
+  extraText: string,
+  t: GroupT,
+  durationLabel?: string,
+): { readonly causeKey: string; readonly detail: string; readonly isGeneric: boolean } {
+  const cleanExtraLines = extraText
+    .replace(/^---\s*\w+\s*---$/gmu, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^unknown$/iu.test(line));
+  const nonCodeExtra = cleanExtraLines.filter((line) => !isBareInternalCode(line)).join(" ").trim();
+  const codeFallbackExtra = cleanExtraLines.find((line) => isBareInternalCode(line)) ?? "";
+  const cleanExtra = nonCodeExtra || codeFallbackExtra;
+  const normalized = (rawCodeOrReason.trim() || (isBareInternalCode(cleanExtra) ? cleanExtra : "")).toLowerCase();
+  const withDuration = (text: string) => (durationLabel ? `${text} · ${durationLabel}` : text);
+  const appendExtra = (base: string): string => {
+    if (!cleanExtra || isBareInternalCode(cleanExtra)) return withDuration(base);
+    const snippet = conciseLine(cleanExtra, 120);
+    if (!snippet || snippet.toLowerCase() === normalized) return withDuration(base);
+    return withDuration(`${base} (${snippet})`);
+  };
+
+  if (normalized === "" || normalized === "unknown") {
+    if (cleanExtra && !isBareInternalCode(cleanExtra)) {
+      return { causeKey: "custom", detail: withDuration(conciseLine(cleanExtra, 180)), isGeneric: false };
+    }
+    return { causeKey: "unknown", detail: withDuration(t("group.flow.error.cause.unknown")), isGeneric: true };
+  }
+  if (normalized === "session_disconnected" || normalized === "disconnected") {
+    return { causeKey: "session_disconnected", detail: withDuration(t("group.flow.error.cause.disconnected")), isGeneric: false };
+  }
+  if (normalized === "turn_failed" || normalized === "chat_turn_failed") {
+    return { causeKey: "turn_failed", detail: withDuration(t("group.flow.error.cause.turnFailed")), isGeneric: true };
+  }
+  if (normalized === "cancelled") {
+    return { causeKey: "cancelled", detail: withDuration(t("group.flow.error.cause.cancelled")), isGeneric: false };
+  }
+  if (normalized === "rate_limit" || normalized === "rate_limited" || normalized === "rate_limit_exceeded") {
+    return { causeKey: "rate_limited", detail: appendExtra(t("group.flow.error.cause.rateLimited")), isGeneric: false };
+  }
+  if (normalized === "limit_exhausted" || normalized === "usage_limit_reached") {
+    return { causeKey: "limit_exhausted", detail: appendExtra(t("group.flow.error.cause.limitExhausted")), isGeneric: false };
+  }
+  if (normalized === "authentication_failed" || normalized === "authentication-required" || normalized === "chat_cli_signed_out") {
+    return { causeKey: "authentication_failed", detail: withDuration(t("group.flow.error.cause.auth")), isGeneric: false };
+  }
+  if (normalized === "account_switch_pending") {
+    return { causeKey: "account_switch_pending", detail: withDuration(t("group.flow.error.cause.accountSwitch")), isGeneric: false };
+  }
+  if (isBareInternalCode(normalized)) {
+    if (cleanExtra && !isBareInternalCode(cleanExtra)) {
+      return { causeKey: normalized, detail: withDuration(conciseLine(cleanExtra, 180)), isGeneric: false };
+    }
+    return { causeKey: normalized, detail: withDuration(t("group.flow.error.cause.turnFailed")), isGeneric: true };
+  }
+  return { causeKey: normalized, detail: withDuration(conciseLine(rawCodeOrReason, 180)), isGeneric: false };
+}
+
+function groupedActiveTurnTitle(causeKey: string, count: number, t: GroupT): string {
+  switch (causeKey) {
+    case "rate_limited": return t("group.flow.error.groupRateLimited", { count });
+    case "limit_exhausted": return t("group.flow.error.groupLimitExhausted", { count });
+    case "authentication_failed": return t("group.flow.error.groupAuth", { count });
+    case "unknown":
+    case "session_disconnected":
+    case "cancelled":
+    case "account_switch_pending":
+      return t("group.flow.error.groupInterrupted", { count });
+    default:
+      return t("group.flow.error.groupFailed", { count });
+  }
+}
+
+function formatSpeakerSummary(speakers: readonly ConversationSpeaker[], t: GroupT, maxShown = 3): string {
+  if (speakers.length === 0) return "";
+  if (speakers.length <= maxShown) return speakers.map((speaker) => speaker.name).join(" · ");
+  const shown = speakers.slice(0, maxShown).map((speaker) => speaker.name).join(" · ");
+  return t("group.flow.recovered.moreActors", { names: shown, count: speakers.length - maxShown });
+}
+
+function isConfirmedDelegationDelivery(entry: Extract<GroupTimelineEntry, { kind: "delegation" }>): boolean {
+  if (deliveryFailure(entry) !== null) return false;
+  if (entry.ok === true || entry.received === true) return true;
+  if (entry.via === "consult" || entry.via === "consult-reply") return true;
+  return entry.ok === undefined && entry.result.trim().length > 0;
 }
 
 /** 호스트가 작성한 첫 줄 머리말만으로 구성원 턴 실패 알림(`memberFailureTurn`)인지 판별한다. */
@@ -263,15 +425,16 @@ export function classifyPluginNotice(
   const errorDataMatch = /<error-data>\s*([\s\S]*?)\s*<\/error-data>/iu.exec(trimmed);
 
   const rawBody = errorDataMatch?.[1]?.trim() ?? "";
+  const rawReason = reasonMatch?.[1]?.trim() ?? "";
   const detailLines = [
-    reasonMatch?.[1]?.trim(),
+    rawReason,
     rawBody ? conciseLine(rawBody.replace(/^---\s*\w+\s*---$/gmu, "").trim(), 220) : "",
   ].filter((part): part is string => Boolean(part));
 
   const fallbackDetail = conciseLine(trimmed, 200);
   const detail = detailLines.length > 0 ? detailLines.join(" · ") : fallbackDetail;
-  const summary = reasonMatch?.[1]?.trim()
-    ? conciseLine(reasonMatch[1].trim(), 48)
+  const summary = rawReason
+    ? conciseLine(rawReason, 48)
     : rawBody
       ? conciseLine(rawBody.replace(/^---\s*\w+\s*---$/gmu, "").trim(), 48)
       : conciseLine(trimmed, 48);
@@ -282,6 +445,8 @@ export function classifyPluginNotice(
     summary,
     detail,
     code: isFailure ? "member_turn_failed" : "plugin_notice",
+    rawReason,
+    rawErrorBody: rawBody,
   };
 }
 
@@ -474,8 +639,31 @@ export function buildCommanderFlow(
     } else {
       prompt = t("group.flow.autonomous");
     }
+    interface RawFlowIncident {
+      readonly id: string;
+      readonly entryId?: string;
+      readonly index: number;
+      readonly at: number | null;
+      readonly severity: "error" | "warn";
+      readonly kind: "turn" | "delivery" | "undelivered" | "board" | "chrome";
+      readonly code: string;
+      readonly causeKey: string;
+      readonly isGenericCause?: boolean;
+      readonly speaker: ConversationSpeaker | null;
+      readonly speakerKey: string | null;
+      readonly targetKey?: string | null;
+      readonly fromCommander?: boolean;
+      readonly isConsult?: boolean;
+      readonly consultDirection?: "ask" | "reply";
+      readonly deliveryDirection?: "outgoing" | "return";
+      readonly title: string;
+      readonly detail: string;
+      readonly branchKey?: string;
+      readonly stepIndex?: number;
+    }
+
     const branches = new Map<string, BranchAccumulator>();
-    const errors: FlowErrorItem[] = [];
+    const rawIncidents: RawFlowIncident[] = [];
     const steps: FlowThreadStep[] = [];
     const commanderMessages: { readonly entry: FlowMessageEntry; readonly index: number }[] = [];
     const reportEvents: {
@@ -487,10 +675,26 @@ export function buildCommanderFlow(
       readonly at: number | null;
       readonly sourceMessage: FlowMessageEntry | null;
     }[] = [];
+    const lastTurnActivityIndex = new Map<string, number>();
+    const lastSuccessfulPairDelivery = new Map<string, number>();
+    const lastSuccessfulMemberReport = new Map<string, number>();
+    const lastSuccessfulConsultDelivery = new Map<"ask" | "reply", number>();
     let firstWorkAt: number | null = null;
     let firstWorkIndex: number | null = null;
     let endedAt: number | null = bucket.startedAt;
     let commanderError: FlowErrorItem | null = null;
+
+    const noteTurnActivity = (speaker: ConversationSpeaker, idx: number) => {
+      const key = speakerKey(speaker);
+      const prev = lastTurnActivityIndex.get(key) ?? -1;
+      if (idx > prev) lastTurnActivityIndex.set(key, idx);
+    };
+
+    const notePairDelivery = (from: ConversationSpeaker, to: ConversationSpeaker, idx: number) => {
+      const pairKey = `${speakerKey(from)}\u0000${speakerKey(to)}`;
+      const prev = lastSuccessfulPairDelivery.get(pairKey) ?? -1;
+      if (idx > prev) lastSuccessfulPairDelivery.set(pairKey, idx);
+    };
 
     const noteTime = (at: number | null) => {
       if (at === null) return;
@@ -546,15 +750,19 @@ export function buildCommanderFlow(
         // 트리거 자체의 전달 오류 확인
         if (entry === bucket.triggerMessage) {
           if (entry.undelivered || entry.deliveryNote) {
-            errors.push({
+            rawIncidents.push({
               id: `err:${entry.id}`,
               entryId: entry.id,
+              index: entryIndex,
+              at: entry.at,
               severity: "warn",
-              speaker: entry.speaker,
+              kind: "undelivered",
               code: "undelivered",
+              causeKey: "undelivered",
+              speaker: entry.speaker,
+              speakerKey: speakerKey(entry.speaker),
               title: t("group.flow.error.undelivered"),
               detail: entry.deliveryNote || t("group.undelivered"),
-              at: entry.at,
             });
           }
           continue;
@@ -562,12 +770,14 @@ export function buildCommanderFlow(
 
         if (isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId)) {
           if (entry.streaming || entry.text.trim().length > 0 || !!entry.readMedia?.length || Boolean(entry.attachments?.length)) {
+            noteTurnActivity(commander, entryIndex);
             commanderMessages.push({ entry, index: entryIndex });
           }
           continue;
         }
 
         if (entry.speaker.kind === "member") {
+          noteTurnActivity(entry.speaker, entryIndex);
           const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id, entryIndex);
           branch.hasOutgoing = true;
           branch.latestMessage = entry;
@@ -631,72 +841,85 @@ export function buildCommanderFlow(
 
       if (entry.kind === "delegation") {
         const failure = deliveryFailure(entry);
+        const confirmed = isConfirmedDelegationDelivery(entry);
         const fromCommander = isCommanderSpeaker(entry.sender, snapshot.rootObjectiveId);
         const isConsult = entry.via === "consult" || entry.via === "consult-reply";
+        const deliveryKind = failure !== null ? classifyDeliveryFailure(failure, entry.recipients.length > 0) : null;
+        const humanizedFailure = deliveryKind !== null ? humanizeDeliveryDetail(deliveryKind, failure!, t) : null;
+        let incidentBranchKey: string | undefined;
+        let incidentDirection: "outgoing" | "return" | undefined;
+        let stepIndex: number | undefined;
 
         if (isConsult) {
           const commodoreSpeaker = entry.via === "consult"
             ? (entry.recipients[0] ?? { kind: "commodore" as const, name: t("group.commodore") })
             : entry.sender;
           const branch = ensureBranch(commodoreSpeaker, "consult", entry.at, entry.id, entryIndex);
+          incidentBranchKey = branch.key;
           if (entry.via === "consult") {
             branch.hasOutgoing = true;
             if (entry.text.trim()) branch.delegatedText = entry.text;
-            if (failure !== null) branch.outgoingFailed = failure || t("group.delegation.failed");
+            incidentDirection = "outgoing";
+            if (confirmed) lastSuccessfulConsultDelivery.set("ask", entryIndex);
           } else {
-            branch.hasReturn = true;
-            const replyBody = entry.noAdvice ? t("group.consult.noAdvice") : entry.text;
-            branch.reportedText = replyBody;
-            if (replyBody.trim().length > 0) {
-              reportEvents.push({
-                id: entry.id,
-                index: entryIndex,
-                speaker: commodoreSpeaker,
-                kind: "consult",
-                body: replyBody.trim(),
-                at: entry.at,
-                sourceMessage: null,
-              });
+            incidentDirection = "return";
+            if (failure === null) {
+              branch.hasReturn = true;
+              const replyBody = entry.noAdvice ? t("group.consult.noAdvice") : entry.text;
+              branch.reportedText = replyBody;
+              if (replyBody.trim().length > 0) {
+                reportEvents.push({
+                  id: entry.id,
+                  index: entryIndex,
+                  speaker: commodoreSpeaker,
+                  kind: "consult",
+                  body: replyBody.trim(),
+                  at: entry.at,
+                  sourceMessage: null,
+                });
+              }
+              if (confirmed) lastSuccessfulConsultDelivery.set("reply", entryIndex);
             }
-            if (failure !== null) branch.returnFailed = failure || t("group.delegation.failed");
           }
+          stepIndex = steps.length;
           steps.push({
             id: entry.id,
             entryId: entry.id,
             actor: entry.sender,
             target: entry.recipients[0] ?? null,
-            summary: failure !== null
-              ? (failure || t("group.delegation.failed"))
-              : entry.noAdvice
+            summary: humanizedFailure
+              ?? (entry.noAdvice
                 ? t("group.consult.noAdvice")
-                : conciseLine(entry.text, 90) || t(entry.via === "consult" ? "group.relay.consultAsk" : "group.relay.consultReply"),
+                : conciseLine(entry.text, 90) || t(entry.via === "consult" ? "group.relay.consultAsk" : "group.relay.consultReply")),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
             detailBody: entry.text || entry.result,
           });
         } else if (fromCommander) {
+          if (confirmed) noteTurnActivity(commander, entryIndex);
+          const skipFakeMissingBranch = failure !== null && entry.recipients.length === 0 && deliveryKind === "invalid_arguments";
           const targets: readonly ConversationSpeaker[] = entry.recipients.length > 0
             ? entry.recipients
-            : [{ kind: "member", name: t("group.flow.missingMember") }];
+            : skipFakeMissingBranch
+              ? []
+              : [{ kind: "member", name: t("group.flow.missingMember") }];
           for (const recipient of targets) {
             const missing = entry.recipients.length === 0;
             const branch = ensureBranch(recipient, missing ? "missing" : "member", entry.at, entry.id, entryIndex);
             branch.hasOutgoing = true;
             if (entry.text.trim()) branch.delegatedText = entry.text;
-            if (failure !== null) {
-              branch.outgoingFailed = failure || t("group.delegation.failed");
-              branch.errorText = branch.outgoingFailed;
-            }
+            if (confirmed && !missing) notePairDelivery(commander, recipient, entryIndex);
+            incidentBranchKey ??= branch.key;
           }
-          const primaryTarget = targets[0]!;
+          incidentDirection = "outgoing";
+          stepIndex = steps.length;
           steps.push({
             id: entry.id,
             entryId: entry.id,
             actor: entry.sender,
-            target: primaryTarget,
-            summary: failure !== null
-              ? (failure || t("group.delegation.failed"))
-              : conciseLine(entry.text, 90) || t("group.flow.edge.delegate"),
+            target: targets[0] ?? null,
+            summary: humanizedFailure
+              ?? (conciseLine(entry.text, 90) || t("group.flow.edge.delegate")),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
             detailBody: entry.text || entry.result,
@@ -704,48 +927,81 @@ export function buildCommanderFlow(
         } else {
           // 구성원 → 지휘관 보고 (또는 구성원 → 다른 구성원)
           const branch = ensureBranch(entry.sender, "member", entry.at, entry.id, entryIndex);
-          branch.hasReturn = true;
-          if (entry.text.trim()) {
-            branch.reportedText = entry.text;
-            reportEvents.push({
-              id: entry.id,
-              index: entryIndex,
-              speaker: entry.sender,
-              kind: "member",
-              body: entry.text.trim(),
-              at: entry.at,
-              sourceMessage: null,
-            });
+          incidentBranchKey = branch.key;
+          incidentDirection = "return";
+          if (failure === null) {
+            branch.hasReturn = true;
+            if (entry.text.trim()) {
+              branch.reportedText = entry.text;
+              reportEvents.push({
+                id: entry.id,
+                index: entryIndex,
+                speaker: entry.sender,
+                kind: "member",
+                body: entry.text.trim(),
+                at: entry.at,
+                sourceMessage: null,
+              });
+            }
+            if (confirmed) {
+              noteTurnActivity(entry.sender, entryIndex);
+              for (const recipient of entry.recipients) {
+                notePairDelivery(entry.sender, recipient, entryIndex);
+                if (isCommanderSpeaker(recipient, snapshot.rootObjectiveId)) {
+                  const sKey = speakerKey(entry.sender);
+                  const prev = lastSuccessfulMemberReport.get(sKey) ?? -1;
+                  if (entryIndex > prev) lastSuccessfulMemberReport.set(sKey, entryIndex);
+                }
+              }
+            }
           }
-          if (failure !== null) {
-            branch.returnFailed = failure || t("group.delegation.failed");
-            branch.errorText = branch.returnFailed;
-          }
+          stepIndex = steps.length;
           steps.push({
             id: entry.id,
             entryId: entry.id,
             actor: entry.sender,
-            target: entry.recipients[0] ?? commander,
-            summary: failure !== null
-              ? (failure || t("group.delegation.failed"))
-              : conciseLine(entry.text, 90) || t("group.flow.edge.report"),
+            target: entry.recipients[0] ?? (deliveryKind === "invalid_arguments" ? null : commander),
+            summary: humanizedFailure
+              ?? (conciseLine(entry.text, 90) || t("group.flow.edge.report")),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
             detailBody: entry.text || entry.result,
           });
         }
 
-        if (failure !== null) {
-          const toName = entry.recipients.map((r) => r.name).join(", ") || t("group.flow.missingMember");
-          errors.push({
+        if (failure !== null && deliveryKind !== null && humanizedFailure !== null) {
+          const hasExplicitRecipients = entry.recipients.length > 0;
+          const toName = hasExplicitRecipients
+            ? entry.recipients.map((r) => r.name).join(", ")
+            : t("group.flow.missingMember");
+          const title = deliveryKind === "invalid_arguments"
+            ? (hasExplicitRecipients
+              ? t("group.flow.error.deliveryInputTo", { from: entry.sender.name, to: toName })
+              : t("group.flow.error.deliveryInput", { from: entry.sender.name }))
+            : deliveryKind === "forbidden_target"
+              ? t("group.flow.error.deliveryDeclined", { from: entry.sender.name, to: toName })
+              : t("group.flow.error.delivery", { from: entry.sender.name, to: toName });
+          const primaryRecipient = entry.recipients[0] ?? null;
+          rawIncidents.push({
             id: `err:${entry.id}`,
             entryId: entry.id,
-            severity: "error",
-            speaker: entry.sender,
-            code: "delivery_failed",
-            title: t("group.flow.error.delivery", { from: entry.sender.name, to: toName }),
-            detail: failure || t("group.delegation.failed"),
+            index: entryIndex,
             at: entry.at,
+            severity: "error",
+            kind: "delivery",
+            code: "delivery_failed",
+            causeKey: deliveryKind,
+            speaker: entry.sender,
+            speakerKey: speakerKey(entry.sender),
+            targetKey: primaryRecipient ? speakerKey(primaryRecipient) : null,
+            fromCommander,
+            isConsult,
+            ...(isConsult ? { consultDirection: entry.via === "consult" ? "ask" as const : "reply" as const } : {}),
+            ...(incidentDirection ? { deliveryDirection: incidentDirection } : {}),
+            title,
+            detail: humanizedFailure,
+            ...(incidentBranchKey ? { branchKey: incidentBranchKey } : {}),
+            ...(stepIndex !== undefined ? { stepIndex } : {}),
           });
         }
         continue;
@@ -754,49 +1010,60 @@ export function buildCommanderFlow(
       if (entry.kind === "session-error" && entry.code === CHROME_DISCONNECTED_CODE) {
         // 세션 고장이 아니라 도구 하나가 플릿 크롬 끊김으로 거절된 자리다 — 지휘관·구성원을 실패로 칠하지 않고
         // 경고 카드 한 장만 세운다(카드가 설정 → 브라우저 바로가기를 단다).
-        errors.push({
+        rawIncidents.push({
           id: `err:${entry.id}`,
           entryId: entry.id,
+          index: entryIndex,
+          at: entry.at,
           severity: "warn",
-          speaker: entry.speaker,
+          kind: "chrome",
           code: entry.code,
+          causeKey: entry.code,
+          speaker: entry.speaker,
+          speakerKey: speakerKey(entry.speaker),
           title: getBrowserT(options.language)("terminal.browser.chrome.recovery.disconnected"),
           detail: entry.speaker.name,
-          at: entry.at,
         });
         continue;
       }
 
       if (entry.kind === "session-error") {
-        const isTurnFail = entry.code === "turn_failed";
-        const item: FlowErrorItem = {
-          id: `err:${entry.id}`,
-          entryId: entry.id,
-          severity: "error",
-          speaker: entry.speaker,
-          code: entry.code,
-          title: t(isTurnFail ? "group.flow.error.turnFailed" : "group.flow.error.session", { name: entry.speaker.name }),
-          detail: entry.durationMs !== undefined
-            ? `${entry.code} · ${formatDuration(0, entry.durationMs, options.language)}`
-            : entry.code,
-          at: entry.at,
-        };
-        errors.push(item);
-
-        if (isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId)) {
-          commanderError = item;
-        } else {
+        const isTurnFail = entry.code === "turn_failed" || entry.code === "chat_turn_failed";
+        const durLabel = entry.durationMs !== undefined ? formatDuration(0, entry.durationMs, options.language) : undefined;
+        const cause = humanizeTurnCause(entry.code, "", t, durLabel || undefined);
+        const title = t(isTurnFail ? "group.flow.error.turnFailed" : "group.flow.error.session", { name: entry.speaker.name });
+        const isCmd = isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId);
+        let branchKey: string | undefined;
+        if (!isCmd) {
           const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id, entryIndex);
           branch.hasOutgoing = true;
-          branch.errorText = item.detail;
+          branchKey = branch.key;
         }
+        const stepIndex = steps.length;
         steps.push({
           id: entry.id,
           entryId: entry.id,
           actor: entry.speaker,
-          summary: `${item.title} (${entry.code})`,
+          summary: `${title} · ${cause.detail}`,
           meta: formatClock(entry.at, options.language),
           status: "error",
+        });
+        rawIncidents.push({
+          id: `err:${entry.id}`,
+          entryId: entry.id,
+          index: entryIndex,
+          at: entry.at,
+          severity: "error",
+          kind: "turn",
+          code: entry.code,
+          causeKey: cause.causeKey,
+          isGenericCause: cause.isGeneric,
+          speaker: entry.speaker,
+          speakerKey: isCmd ? speakerKey(commander) : speakerKey(entry.speaker),
+          title,
+          detail: cause.detail,
+          ...(branchKey ? { branchKey } : {}),
+          stepIndex,
         });
         continue;
       }
@@ -805,29 +1072,41 @@ export function buildCommanderFlow(
         const parsed = classifyPluginNotice(entry.text, snapshot.participants, entry.recipient);
         if (parsed.severity === "error") {
           const targetSpeaker = parsed.memberSpeaker ?? entry.recipient;
-          errors.push({
-            id: `err:${entry.id}`,
-            entryId: entry.id,
-            severity: "error",
-            speaker: targetSpeaker,
-            code: parsed.code,
-            title: t("group.flow.error.notice", { name: targetSpeaker.name }),
-            detail: parsed.detail,
-            at: entry.at,
-          });
-          if (!isCommanderSpeaker(targetSpeaker, snapshot.rootObjectiveId)) {
+          const cause = humanizeTurnCause(parsed.rawReason, parsed.rawErrorBody, t);
+          const title = t("group.flow.error.notice", { name: targetSpeaker.name });
+          const isCmd = isCommanderSpeaker(targetSpeaker, snapshot.rootObjectiveId);
+          let branchKey: string | undefined;
+          if (!isCmd) {
             const branch = ensureBranch(targetSpeaker, "member", entry.at, entry.id, entryIndex);
             branch.hasOutgoing = true;
-            branch.errorText = parsed.summary;
+            branchKey = branch.key;
           }
+          const stepIndex = steps.length;
           steps.push({
             id: entry.id,
             entryId: entry.id,
             actor: targetSpeaker,
-            summary: parsed.summary,
+            summary: cause.detail,
             meta: formatClock(entry.at, options.language),
             status: "error",
             detailBody: entry.text,
+          });
+          rawIncidents.push({
+            id: `err:${entry.id}`,
+            entryId: entry.id,
+            index: entryIndex,
+            at: entry.at,
+            severity: "error",
+            kind: "turn",
+            code: parsed.code,
+            causeKey: cause.causeKey,
+            isGenericCause: cause.isGeneric,
+            speaker: targetSpeaker,
+            speakerKey: isCmd ? speakerKey(commander) : speakerKey(targetSpeaker),
+            title,
+            detail: cause.detail,
+            ...(branchKey ? { branchKey } : {}),
+            stepIndex,
           });
         }
         continue;
@@ -836,27 +1115,258 @@ export function buildCommanderFlow(
       if (entry.kind === "board-action" && entry.status?.failed) {
         const actText = resolveLocalizedText(entry.action, locale);
         const statusText = resolveLocalizedText(entry.status.text, locale);
-        errors.push({
+        rawIncidents.push({
           id: `err:${entry.id}`,
           entryId: entry.id,
+          index: entryIndex,
+          at: entry.at,
           severity: "error",
-          speaker: entry.speaker,
+          kind: "board",
           code: "board_action_failed",
+          causeKey: "board_action_failed",
+          speaker: entry.speaker,
+          speakerKey: speakerKey(entry.speaker),
           title: `${entry.speaker.name} · ${actText}`,
           detail: statusText || conciseLine(entry.text, 160),
-          at: entry.at,
         });
       }
     }
 
     // 최신 루프에서 현재 작업 중인 구성원은 첫 메시지가 오기 전이라도 실시간 실행 노드로 즉시 세운다.
+    // 현재 작업 중이면 이전 턴 중단·실패는 이미 재개되어 회복된 상태다.
     if (isLatest) {
       for (const workingSpeaker of snapshot.working) {
-        if (workingSpeaker.kind === "member") {
+        if (isCommanderSpeaker(workingSpeaker, snapshot.rootObjectiveId)) {
+          noteTurnActivity(commander, Number.MAX_SAFE_INTEGER);
+        } else if (workingSpeaker.kind === "member") {
+          noteTurnActivity(workingSpeaker, Number.MAX_SAFE_INTEGER);
           const branch = ensureBranch(workingSpeaker, "member", endedAt);
           branch.hasOutgoing = true;
         }
       }
+    }
+
+    // ── 오류 회복 판정 · 중복 제거 · 동일 원인 묶음 ──────────────────────
+    interface ClassifiedIncident {
+      readonly raw: RawFlowIncident;
+      readonly recovered: boolean;
+      readonly recoveryNote: string;
+    }
+
+    const classifiedIncidents: ClassifiedIncident[] = rawIncidents.map((inc) => {
+      if (inc.kind === "turn" && inc.speakerKey) {
+        if ((lastTurnActivityIndex.get(inc.speakerKey) ?? -1) > inc.index) {
+          return { raw: inc, recovered: true, recoveryNote: t("group.flow.recovered.byWork") };
+        }
+        return { raw: inc, recovered: false, recoveryNote: "" };
+      }
+      if (inc.kind === "delivery") {
+        // 전언 거절·미전달은 보낸 쪽이 다른 말을 했다고 회복으로 보지 않는다.
+        // 같은 대상에 재전달됐거나 구성원의 후속 보고가 지휘관에게 실제로 전달된 근거가 있을 때만 회복으로 본다.
+        if (inc.speakerKey && inc.targetKey) {
+          const pairKey = `${inc.speakerKey}\u0000${inc.targetKey}`;
+          if ((lastSuccessfulPairDelivery.get(pairKey) ?? -1) > inc.index) {
+            return { raw: inc, recovered: true, recoveryNote: t("group.flow.recovered.byRedelivery") };
+          }
+        }
+        if (!inc.fromCommander && !inc.isConsult && inc.speakerKey) {
+          if ((lastSuccessfulMemberReport.get(inc.speakerKey) ?? -1) > inc.index) {
+            return { raw: inc, recovered: true, recoveryNote: t("group.flow.recovered.byReport") };
+          }
+        }
+        if (inc.isConsult && inc.consultDirection) {
+          if ((lastSuccessfulConsultDelivery.get(inc.consultDirection) ?? -1) > inc.index) {
+            return { raw: inc, recovered: true, recoveryNote: t("group.flow.recovered.byRedelivery") };
+          }
+        }
+        return { raw: inc, recovered: false, recoveryNote: "" };
+      }
+      return { raw: inc, recovered: false, recoveryNote: "" };
+    });
+
+    // 같은 구성원의 동일 턴 실패에 대해 session-error(turn_failed/chat_turn_failed)와 plugin-notice(member_turn_failed)가
+    // 쌍으로 찍힌 경우 한 건으로 합쳐 중복 카드를 없앤다(더 구체적인 사유를 우선 유지).
+    const dedupedIncidents: ClassifiedIncident[] = [];
+    for (const item of classifiedIncidents) {
+      if (item.raw.kind === "turn" && item.raw.speakerKey) {
+        const prevIdx = dedupedIncidents.findLastIndex((prev) =>
+          prev.raw.kind === "turn"
+          && prev.raw.speakerKey === item.raw.speakerKey
+          && prev.recovered === item.recovered
+          && prev.raw.code !== item.raw.code
+          && (prev.raw.at === null || item.raw.at === null || Math.abs(item.raw.at - prev.raw.at) <= 30_000),
+        );
+        if (prevIdx >= 0) {
+          const prev = dedupedIncidents[prevIdx]!;
+          const preferNew = Boolean(prev.raw.isGenericCause) && !item.raw.isGenericCause;
+          if (preferNew) {
+            dedupedIncidents[prevIdx] = item;
+          }
+          continue;
+        }
+      }
+      dedupedIncidents.push(item);
+    }
+
+    // 회복된 스텝은 컴팩트 thread 스텝에서도 빨간 오류 상태를 내려 준다.
+    for (const item of classifiedIncidents) {
+      if (!item.recovered || item.raw.stepIndex === undefined) continue;
+      const step = steps[item.raw.stepIndex];
+      if (step) {
+        steps[item.raw.stepIndex] = { ...step, status: "done" };
+      }
+    }
+
+    // 활성(미회복) 오류만 분기·지휘관 에러 상태와 errors 목록에 올린다.
+    const activeRaw = dedupedIncidents.filter((item) => !item.recovered).map((item) => item.raw);
+    const recoveredRaw = dedupedIncidents.filter((item) => item.recovered);
+
+    for (const inc of activeRaw) {
+      if (inc.kind === "turn" && inc.speakerKey === speakerKey(commander)) {
+        commanderError = {
+          id: inc.id,
+          ...(inc.entryId ? { entryId: inc.entryId } : {}),
+          severity: inc.severity,
+          speaker: inc.speaker,
+          code: inc.code,
+          title: inc.title,
+          detail: inc.detail,
+          at: inc.at,
+        };
+      } else if (inc.branchKey) {
+        const branch = branches.get(inc.branchKey);
+        if (branch) {
+          if (inc.kind === "delivery" && inc.deliveryDirection === "outgoing") {
+            branch.outgoingFailed = inc.detail;
+          } else if (inc.kind === "delivery" && inc.deliveryDirection === "return") {
+            branch.returnFailed = inc.detail;
+          }
+          branch.errorText = inc.detail;
+        }
+      }
+    }
+
+    // 활성 오류 중 동시·동일 원인으로 여러 구성원이 끊긴 턴 오류는 한 장으로 묶는다.
+    const errors: FlowErrorItem[] = [];
+    const activeConsumed = new Set<number>();
+    for (let i = 0; i < activeRaw.length; i += 1) {
+      if (activeConsumed.has(i)) continue;
+      const first = activeRaw[i]!;
+      if (first.kind === "turn" && first.speaker && first.speaker.kind === "member") {
+        const members: RawFlowIncident[] = [first];
+        const seenSpeakers = new Set<string>(first.speakerKey ? [first.speakerKey] : []);
+        for (let j = i + 1; j < activeRaw.length; j += 1) {
+          if (activeConsumed.has(j)) continue;
+          const candidate = activeRaw[j]!;
+          if (
+            candidate.kind === "turn"
+            && candidate.speaker?.kind === "member"
+            && candidate.causeKey === first.causeKey
+            && (first.at === null || candidate.at === null || Math.abs(candidate.at - first.at) <= BURST_GROUP_WINDOW_MS)
+          ) {
+            activeConsumed.add(j);
+            if (!candidate.speakerKey || !seenSpeakers.has(candidate.speakerKey)) {
+              if (candidate.speakerKey) seenSpeakers.add(candidate.speakerKey);
+              members.push(candidate);
+            }
+          }
+        }
+        if (members.length >= 2) {
+          const speakers = members.map((m) => m.speaker!);
+          errors.push({
+            id: `err:group:${first.id}`,
+            ...(first.entryId ? { entryId: first.entryId } : {}),
+            severity: "error",
+            speaker: speakers[0]!,
+            speakers,
+            count: speakers.length,
+            code: first.code,
+            title: groupedActiveTurnTitle(first.causeKey, speakers.length, t),
+            detail: `${first.detail} · ${formatSpeakerSummary(speakers, t, 4)}`,
+            at: first.at,
+          });
+          continue;
+        }
+      }
+      errors.push({
+        id: first.id,
+        ...(first.entryId ? { entryId: first.entryId } : {}),
+        severity: first.severity,
+        speaker: first.speaker,
+        code: first.code,
+        title: first.title,
+        detail: first.detail,
+        at: first.at,
+      });
+    }
+
+    // 회복된 턴 오류도 동시·동일 원인 다중 구성원 끊김은 하나의 회복 사건으로 묶는다.
+    const groupedRecovered: { readonly index: number; readonly incident: FlowRecoveredIncident }[] = [];
+    const recConsumed = new Set<number>();
+    for (let i = 0; i < recoveredRaw.length; i += 1) {
+      if (recConsumed.has(i)) continue;
+      const firstItem = recoveredRaw[i]!;
+      const first = firstItem.raw;
+      if (first.kind === "turn" && first.speaker && first.speaker.kind === "member") {
+        const members: ClassifiedIncident[] = [firstItem];
+        const seenSpeakers = new Set<string>(first.speakerKey ? [first.speakerKey] : []);
+        for (let j = i + 1; j < recoveredRaw.length; j += 1) {
+          if (recConsumed.has(j)) continue;
+          const candidate = recoveredRaw[j]!;
+          if (
+            candidate.raw.kind === "turn"
+            && candidate.raw.speaker?.kind === "member"
+            && candidate.raw.causeKey === first.causeKey
+            && (first.at === null || candidate.raw.at === null || Math.abs(candidate.raw.at - first.at) <= BURST_GROUP_WINDOW_MS)
+          ) {
+            recConsumed.add(j);
+            if (!candidate.raw.speakerKey || !seenSpeakers.has(candidate.raw.speakerKey)) {
+              if (candidate.raw.speakerKey) seenSpeakers.add(candidate.raw.speakerKey);
+              members.push(candidate);
+            }
+          }
+        }
+        if (members.length >= 2) {
+          const speakers = members.map((m) => m.raw.speaker!);
+          const lastAt = members[members.length - 1]!.raw.at;
+          groupedRecovered.push({
+            index: first.index,
+            incident: {
+              id: `rec:group:${first.id}`,
+              ...(first.entryId ? { entryId: first.entryId } : {}),
+              kind: "turn",
+              code: first.code,
+              title: t("group.flow.recovered.interruptedMany", { count: speakers.length }),
+              detail: first.detail,
+              recoveryNote: firstItem.recoveryNote,
+              speakers,
+              count: speakers.length,
+              at: first.at,
+              endAt: lastAt,
+            },
+          });
+          continue;
+        }
+      }
+      const speakers = first.speaker ? [first.speaker] : [];
+      groupedRecovered.push({
+        index: first.index,
+        incident: {
+          id: `rec:${first.id}`,
+          ...(first.entryId ? { entryId: first.entryId } : {}),
+          kind: first.kind === "delivery" ? "delivery" : "turn",
+          code: first.code,
+          title: first.kind === "turn" && first.speaker
+            ? t("group.flow.recovered.interruptedOne", { name: first.speaker.name })
+            : first.title,
+          detail: first.detail,
+          recoveryNote: firstItem.recoveryNote,
+          speakers,
+          count: 1,
+          at: first.at,
+          endAt: first.at,
+        },
+      });
     }
 
     // 최종 Outcome 선택:
@@ -911,7 +1421,7 @@ export function buildCommanderFlow(
 
     const commanderNotes: FlowMessageEntry[] = [...preDelegationNotes, ...postCommanderEntries.map((item) => item.entry)];
 
-    // 분기별 최종 보고 상태 요약 + 위임 이후 실제 시점 순서대로 중간 발화·보고를 엮는다(앞뒤 뒤바뀜/순간이동 방지).
+    // 분기별 최종 보고 상태 요약 + 위임 이후 실제 시점 순서대로 중간 발화·보고·회복 사건을 엮는다(앞뒤 뒤바뀜/순간이동 방지).
     const branchStatusMap = new Map<string, { readonly status: FlowNodeStatus; readonly meta: string }>();
     const branchReports: FlowBranchReport[] = [];
     for (let index = 0; index < branchList.length; index += 1) {
@@ -944,7 +1454,8 @@ export function buildCommanderFlow(
 
     type ChronoPostEvent =
       | { readonly kind: "note"; readonly index: number; readonly entry: FlowMessageEntry }
-      | { readonly kind: "report"; readonly index: number; readonly report: FlowBranchReport; readonly speakerKey: string };
+      | { readonly kind: "report"; readonly index: number; readonly report: FlowBranchReport; readonly speakerKey: string }
+      | { readonly kind: "recovered"; readonly index: number; readonly incident: FlowRecoveredIncident };
 
     const chronoEvents: ChronoPostEvent[] = [];
     for (const item of postCommanderEntries) {
@@ -969,10 +1480,14 @@ export function buildCommanderFlow(
         },
       });
     }
+    for (const item of groupedRecovered) {
+      chronoEvents.push({ kind: "recovered", index: item.index, incident: item.incident });
+    }
     chronoEvents.sort((a, b) => a.index - b.index);
 
     const postStages: FlowPostStageItem[] = [];
     let pendingReports: { readonly speakerKey: string; readonly report: FlowBranchReport }[] = [];
+    let pendingRecovered: FlowRecoveredIncident[] = [];
     const flushPendingReports = () => {
       if (pendingReports.length === 0) return;
       // 같은 연속 보고 묶음 안에서 동일 구성원이 여러 번 보낸 경우 최신 보고로 합쳐 중복을 막는다.
@@ -994,12 +1509,26 @@ export function buildCommanderFlow(
       });
       pendingReports = [];
     };
+    const flushPendingRecovered = () => {
+      if (pendingRecovered.length === 0) return;
+      postStages.push({
+        kind: "recovered",
+        id: `recovered:${pendingRecovered.map((item) => item.id).join(",")}`,
+        incidents: pendingRecovered,
+      });
+      pendingRecovered = [];
+    };
 
     for (const ev of chronoEvents) {
       if (ev.kind === "report") {
+        flushPendingRecovered();
         pendingReports.push({ speakerKey: ev.speakerKey, report: ev.report });
+      } else if (ev.kind === "recovered") {
+        flushPendingReports();
+        pendingRecovered.push(ev.incident);
       } else {
         flushPendingReports();
+        flushPendingRecovered();
         postStages.push({
           kind: "note",
           id: `note:${ev.entry.id}`,
@@ -1008,6 +1537,7 @@ export function buildCommanderFlow(
       }
     }
     flushPendingReports();
+    flushPendingRecovered();
 
     const commanderPreSummary = commanderMessages.length > 0
       ? conciseLine(commanderMessages[0]!.entry.text, 44)

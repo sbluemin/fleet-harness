@@ -1,4 +1,4 @@
-import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
+import { ObjectiveIcon, SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { createRoot } from "react-dom/client";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { useOpenUIEntityAvatarRenderer, useOpenUIOpenPort } from "./openui-boundary.js";
@@ -282,10 +282,13 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
       if (typeof id !== "string" || !OBJECTIVE_MARKDOWN_HREF.test(`objective:${id}`)) continue;
       const slot = anchor.ownerDocument.createElement("span");
       const icon = anchor.querySelector(":scope > .md-site-lead > .md-site-icon");
+      slot.className = "md-objective-slot";
       if (icon) icon.after(slot);
       else anchor.prepend(slot);
       const view = createRoot(slot);
-      view.render(<SwarmGlyph referenceId={id} server={server} language={language} />);
+      view.render(icon
+        ? <ObjectiveIcon referenceId={id} server={server} language={language} className="md-site-icon" targetShown />
+        : <SwarmGlyph referenceId={id} server={server} language={language} />);
       cleanup.push(() => {
         slot.remove();
         queueMicrotask(() => view.unmount());
@@ -337,8 +340,8 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
     installOpenUIHydrator(target, {
       ...openUIHydratorLabels(language),
       // OpenUI 카드는 독립 React 루트에서 그리므로 서버와 언어를 함께 넘긴다.
-      renderEntityPrefix: entity => entity.kind === "objective"
-        ? <SwarmGlyph referenceId={entity.id} server={server} language={language} /> : null,
+      renderEntityPrefix: (entity, targetShown) => entity.kind === "objective"
+        ? <SwarmGlyph referenceId={entity.id} server={server} language={language} targetShown={targetShown} /> : null,
     }, hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
   }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar, server]);
   React.useEffect(() => {

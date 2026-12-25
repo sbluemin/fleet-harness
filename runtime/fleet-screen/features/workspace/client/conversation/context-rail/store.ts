@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import type { KeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
 import { createServerBucket } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
@@ -145,6 +145,45 @@ export function setContextFlyout(id: string | null, targetServer?: ServerStore |
   const { bucket } = resolveBucket(targetServer);
   if (bucket.state.flyout === id) return;
   publishBucket(bucket, { ...bucket.state, flyout: id });
+}
+
+/**
+ * 레일이 선 자리. 가운데 대화는 빈 문자열이고, 그 위에 함께 뜨는 제독 대화창은 자기 이름을 쓴다.
+ * 두 레일의 칩 id가 겹쳐도(루틴, 브라우저) 한쪽을 여닫는 일이 다른 쪽을 건드리지 않는다.
+ */
+export const ContextRailZone = createContext("");
+const ZONE_SEPARATOR = "\u001f";
+
+export interface ContextFlyoutControl {
+  /** 이 자리에서 떠 있는 카드. 다른 자리에서 연 것은 null이다. */
+  readonly flyout: string | null;
+  read(): string | null;
+  /** null은 이 자리의 카드만 닫는다. */
+  set(id: string | null): void;
+}
+
+export function useContextFlyout(): ContextFlyoutControl {
+  const zone = useContext(ContextRailZone);
+  const raw = useContextRailState().flyout;
+  const flyout = flyoutInZone(raw, zone);
+  const control = useMemo(() => {
+    const read = (): string | null => flyoutInZone(getContextRailState().flyout, zone);
+    return {
+      read,
+      set(id: string | null): void {
+        if (id !== null) setContextFlyout(zone ? `${zone}${ZONE_SEPARATOR}${id}` : id);
+        else if (read() !== null) setContextFlyout(null);
+      },
+    };
+  }, [zone]);
+  return { flyout, ...control };
+}
+
+function flyoutInZone(raw: string | null, zone: string): string | null {
+  if (raw === null) return null;
+  const at = raw.indexOf(ZONE_SEPARATOR);
+  if (at < 0) return zone === "" ? raw : null;
+  return raw.slice(0, at) === zone ? raw.slice(at + 1) : null;
 }
 
 export function toggleContextDetail(key: string, targetServer?: ServerStore | null): void {

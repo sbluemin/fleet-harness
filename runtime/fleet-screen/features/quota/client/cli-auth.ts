@@ -11,7 +11,7 @@ interface Snapshot {
   readonly auth: CliAuthState | null;
   readonly restricted: boolean;
   readonly working: boolean;
-  readonly error: "logout" | "changed" | "usage" | "migration" | null;
+  readonly error: "logout" | "changed" | null;
 }
 
 const EMPTY: Snapshot = { auth: null, restricted: false, working: false, error: null };
@@ -76,11 +76,11 @@ async function readAuth(api: ClientApiCapability, provider: CliAuthProvider) {
   }
   if (generation !== serverGeneration || revision !== slot.revision || login !== getLoginStates()[provider]) return;
   slot.publish({ ...slot.snapshot, auth: restricted ? null : auth, restricted });
-  // 수집을 꺼 둔 Claude는 로그인한 뒤에도 한도 상태가 not_connected이다.
+  // 한도를 읽지 못해도 로그인은 끝난 것이다. 요약을 기다리지 않고 진행 카드를 걷는다.
   if (login.phase === "signed_in") resetLogin(provider);
 }
 
-export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability | null, selectedId: string | null) {
+export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability | null) {
   const activeServer = useOptionalActiveServerStore();
   const generation = serverGeneration;
   const slot = slots[provider];
@@ -108,34 +108,27 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
   }, [api, refresh]);
   useEffect(() => {
     if (phase !== "starting" && phase !== "pending") refresh();
-  }, [activeServer, phase, refresh, selectedId]);
+  }, [activeServer, phase, refresh]);
 
-  async function change(action: "logout" | "usage", connected?: boolean) {
+  async function logout() {
     if (!api || generation !== serverGeneration || slot.snapshot.working || slot.snapshot.auth?.busy) return;
     const phase = getLoginStates()[provider].phase;
     if (phase === "starting" || phase === "pending") return;
     const authRevision = snapshot.auth?.authRevision;
-    if (action === "logout") {
-      if (!authRevision || slot.snapshot.auth?.status !== "signed_in" || authRevision !== slot.snapshot.auth.authRevision) return;
-    } else if (provider !== "claude" || !selectedId || (!slot.snapshot.restricted
-      && (slot.snapshot.auth?.accountId !== selectedId || slot.snapshot.auth.status !== "signed_in"))) return;
+    if (!authRevision || slot.snapshot.auth?.status !== "signed_in" || authRevision !== slot.snapshot.auth.authRevision) return;
     const revision = ++slot.revision;
     slot.publish({ ...slot.snapshot, working: true, error: null });
-    let error: Snapshot["error"] = action;
-    function failureKind(status: unknown, code: unknown): Snapshot["error"] {
-      if (status === 409 && action === "logout" && code === "status_changed") return "changed";
-      if (status === 409 && action === "usage" && code === "quota_migration_pending") return "migration";
-      return action;
-    }
+    let error: Snapshot["error"];
+    const failureKind = (status: unknown, code: unknown) => status === 409 && code === "status_changed" ? "changed" : "logout";
     try {
-      const response = await api.fetch(action === "logout" ? `quota/${provider}/logout` : "quota/connect", {
+      const response = await api.fetch(`quota/${provider}/logout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "logout" ? { confirmed: true, authRevision } : { provider, connected, id: selectedId }),
+        body: JSON.stringify({ confirmed: true, authRevision }),
       });
       const result = await response.json();
-      if (response.ok && (action === "logout" ? result?.provider === provider && result.status === "signed_out" : result?.providers?.claude)) error = null;
-      else error = failureKind(response.status, result?.error);
+      error = response.ok && result?.provider === provider && result.status === "signed_out"
+        ? null : failureKind(response.status, result?.error);
     } catch (cause) {
       const failure = cause as { status?: unknown; body?: { error?: unknown } } | null;
       error = failureKind(failure?.status, failure?.body?.error);
@@ -143,15 +136,9 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
     if (generation !== serverGeneration || revision !== slot.revision) return;
     slot.publish({ ...slot.snapshot, auth: null, working: false, error });
     // 명령의 결과가 불확실해도 CLI가 이미 바뀌었을 수 있다. 이전 계정의 조회는 받지 않는다.
-    const cleared = error ? undefined : action === "logout" ? "signed_out" : connected ? undefined : "not_connected";
-    refreshAfterCliChange(api, cleared && { provider, status: cleared, accountId: selectedId });
+    refreshAfterCliChange(api, error ? undefined : provider);
     await readAuth(api, provider);
   }
 
-  return {
-    ...snapshot,
-    refresh,
-    logout: () => change("logout"),
-    setUsageConnected: (connected: boolean) => change("usage", connected),
-  };
+  return { ...snapshot, refresh, logout };
 }

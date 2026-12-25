@@ -59,8 +59,6 @@ import { useAvatarClaims } from "../avatars.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
-import { openAdmiralConversation } from "../../../admiral/client/index.js";
-import { readAdmiralSnapshot, subscribeAdmiral } from "../../../admiral/client/admiral-state.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
@@ -664,26 +662,10 @@ export function ObjectiveRecordsSideBar({
     }
   }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
-  // 제독 상태를 실제로 받은 뒤 빈 무대에서만 첫 대화를 연다. 구서버·연결 중인 서버에서는 기다린다.
-  const admiralReady = useSyncExternalStore(subscribeAdmiral, () => readAdmiralSnapshot().loaded);
-  const initialViewChecked = useRef(false);
-  useEffect(() => {
-    if (!admiralReady || initialViewChecked.current) return;
-    initialViewChecked.current = true;
-    if (!surface && !activeObjectiveId && !commandBoardOpen && !stageViewOpen && !pendingJump) {
-      openAdmiralConversation();
-    }
-  }, [activeObjectiveId, admiralReady, commandBoardOpen, pendingJump, stageViewOpen, surface]);
-
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
-  const beforeCommodoreEntries: ReactNode[] = [];
   for (const { id, placement, render: Render } of registry.sidebarTopEntries) {
-    const entries = placement === "before-commodores"
-      ? beforeCommodoreEntries
-      : placement === "last"
-        ? lastTopEntries
-        : topEntries;
+    const entries = placement === "last" ? lastTopEntries : topEntries;
     entries.push(<FeatureErrorBoundary key={id} fallback={null}><Render compact={compact} /></FeatureErrorBoundary>);
   }
 
@@ -750,11 +732,6 @@ export function ObjectiveRecordsSideBar({
         {navTrailing}
       </div>
 
-      {beforeCommodoreEntries.length > 0 ? (
-        <div className={`side-bar-before-commodores${compact ? " is-compact" : ""}`} data-testid="side-bar-before-commodores">
-          {beforeCommodoreEntries}
-        </div>
-      ) : null}
 
       <div className="side-bar-wide">
       {addFailure ? <p className="side-bar-theater-error" role="alert">{addFailure}</p> : null}

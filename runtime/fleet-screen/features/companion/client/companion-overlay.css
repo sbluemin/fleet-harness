@@ -12,6 +12,47 @@
   -webkit-user-select: none;
 }
 
+/* 다른 화면 위에 얹힐 때는 제독의 몸과 배지, 메뉴만 포인터를 받는다. */
+.companion-overlay-stage[data-pointer-target="actor"] {
+  position: absolute;
+}
+
+.companion-overlay-stage[data-pointer-target="actor"],
+.companion-overlay-stage[data-pointer-target="actor"] > .companion-overlay-surface {
+  pointer-events: none;
+}
+
+.companion-overlay-stage[data-pointer-target="actor"] :is(.companion-overlay-context-menu, .companion-overlay-submenu) {
+  position: absolute;
+}
+
+.companion-overlay-hit {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-hit {
+  cursor: grabbing;
+}
+
+.companion-overlay-hit:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+@media (forced-colors: active) {
+  .companion-overlay-hit:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
 .companion-overlay-surface {
   position: absolute;
   inset: 0;
