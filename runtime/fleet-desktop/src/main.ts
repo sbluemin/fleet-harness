@@ -49,7 +49,7 @@ import { createDesktopLogger, describeError, type DesktopLogger } from "./loggin
 import { createManagedUpdateSubscriptions, readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
-import { createConsoleInstallerDependencies, installConsole, reconcileConsoleInstallations } from "./runtime/console-installer.js";
+import { createConsoleInstallerDependencies, installConsole, prepareConsole, promotePreparedConsole, reconcileConsoleInstallations, sweepConsolePreparations } from "./runtime/console-installer.js";
 import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
@@ -164,6 +164,8 @@ import { resolveInitialWindow, trackWindowState } from "./window-state.js";
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
 const PACKAGE_NAME = "@dotobokuri/fleet-console";
+/** 막 열린 화면이 첫 내용을 채우는 동안에는 내려받기와 npm 설치가 끼어들지 않게 한다. */
+const CONSOLE_PREPARATION_DELAY_MS = 10_000;
 const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
@@ -327,11 +329,12 @@ async function boot(): Promise<void> {
   const releases = createReleaseChecker();
   const requiredReleases = createReleaseChecker({ timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
   let skipNextPackagedReleaseCheck = false;
+  let applyPreparedConsole = false;
   let pushRuntimeProgress: RuntimeProgress | null = null;
   const initialServiceVersion = readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot) ?? "";
   const supervisor = new SidecarSupervisor({
     ...(isPackaged
-      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck }) }
+      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck, applyPrepared: applyPreparedConsole }) }
       : { nodePath: desktopResources.nodePath, cliPath: desktopResources.cliPath, serviceRoot: desktopResources.serviceRoot }),
     env: environment.serviceEnv,
     lockFile: path.join(environment.consoleDir, "console.lock"),
@@ -1053,6 +1056,34 @@ async function boot(): Promise<void> {
     await supervisor.proveUpdate(proof, intent.targetVersion);
     localConsoleOrigin = origin;
     return origin;
+  }
+  /**
+   * WSL로 시작하면 이 컴퓨터 Console의 업데이트를 기다리지 않는다. 대신 화면이 열린 뒤 다음 시작에 쓸 설치본을 준비한다.
+   * 실행 중인 Console과 `latest`는 건드리지 않으므로 전환 잠금(exclusiveHome)도 잡지 않는다.
+   */
+  const consolePreparation = new AbortController();
+  let consolePreparationPending = false;
+  const scheduleConsolePreparation = (prepare: boolean): void => {
+    if (consolePreparationPending || consolePreparation.signal.aborted) return;
+    consolePreparationPending = true;
+    setTimeout(() => {
+      void prepareNextConsole(prepare)
+        .catch((error: unknown) => { if (!consolePreparation.signal.aborted) logger.error(`home Console preparation failed: ${describeError(error)}`); })
+        .finally(() => { consolePreparationPending = false; });
+    }, CONSOLE_PREPARATION_DELAY_MS).unref();
+  };
+  async function prepareNextConsole(prepare: boolean): Promise<void> {
+    const { signal } = consolePreparation;
+    if (signal.aborted) return;
+    await sweepConsolePreparations(runtimePaths);
+    const installed = readInstalledVersion(runtimePaths.latest);
+    if (!prepare || !installed) return;
+    const { release } = await requiredReleases.check(readInstalledVersion(runtimePaths.prepared) ?? installed);
+    const node = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
+    if (!release || signal.aborted || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) return;
+    const { version } = await prepareConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release, signal,
+      allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform });
+    logger.info(`home Console ${version} is ready for the next start`);
   }
   const managedUpdates = createManagedUpdateSubscriptions({
     async run(intent) {
@@ -2741,6 +2772,7 @@ async function boot(): Promise<void> {
         ownScreenBrowserOpenHandoff.markDocumentReady();
         companionFocusReady = true;
         deliverCompanionFocus();
+        if (isPackaged) scheduleConsolePreparation(startupId !== null && startupId !== HOME_CONNECTION_ID);
       },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
@@ -2751,11 +2783,12 @@ async function boot(): Promise<void> {
       startOrAdopt: async (report) => {
         // 통합 사이드바에는 집 Console이 필요하다. WSL로 들어갈 때만 설치된 버전을 우선하며
         // 설치본이 없거나 API가 맞지 않으면 아래 필수 설치·복구 경로를 그대로 거친다.
-        skipNextPackagedReleaseCheck = startupId !== null && startupId !== HOME_CONNECTION_ID;
+        // 미룬 업데이트는 화면이 열린 뒤 따로 준비하고, 여기서는 지난번에 준비된 것만 켜기 전에 바꿔 넣는다.
+        skipNextPackagedReleaseCheck = applyPreparedConsole = startupId !== null && startupId !== HOME_CONNECTION_ID;
         try {
           return await startHomeConsole(report);
         } finally {
-          skipNextPackagedReleaseCheck = false;
+          skipNextPackagedReleaseCheck = applyPreparedConsole = false;
         }
       },
       checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),
@@ -2888,6 +2921,7 @@ async function boot(): Promise<void> {
     },
     onBeforeQuit: () => {
       quitting = true;
+      consolePreparation.abort();
       appliedManagedSyncGeneration = ++managedSyncGeneration;
       managedConnections.settle([]);
       if (browserSyncTimer) clearInterval(browserSyncTimer);
@@ -3048,7 +3082,7 @@ async function resolvePackagedRuntime(
   releases: ReturnType<typeof createReleaseChecker>,
   progress: RuntimeProgress,
   logger: DesktopLogger,
-  options: { readonly skipReleaseCheck?: boolean } = {},
+  options: { readonly skipReleaseCheck?: boolean; readonly applyPrepared?: boolean } = {},
 ): Promise<SidecarRuntime> {
   try {
     if (!options.skipReleaseCheck) await progress("checking");
@@ -3056,6 +3090,14 @@ async function resolvePackagedRuntime(
     const engine = readConsoleNodeEngine(runtimePaths.latest);
     if (!satisfiesNodeEngine(manifest.version, engine)) throw new Error("managed_node_engine_unsupported");
     await reconcileConsoleInstallations(runtimePaths, createInstallerFileSystem());
+    if (options.applyPrepared) {
+      try {
+        const version = await promotePreparedConsole(runtimePaths, manifest.version);
+        if (version) logger.info(`home Console ${version} was prepared earlier and is now installed`);
+      } catch (error) {
+        logger.error(`prepared Console was not used: ${describeError(error)}`);
+      }
+    }
     const installedVersion = readInstalledVersion(runtimePaths.latest);
     if (!options.skipReleaseCheck || !installedVersion) {
       const result = await releases.check(installedVersion ?? "");
