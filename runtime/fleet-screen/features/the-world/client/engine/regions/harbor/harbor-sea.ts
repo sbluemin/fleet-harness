@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, Color, GLSL3, Mesh, ShaderMaterial, Vector3, Vector4 } from "three";
 import { brookProfile } from "../../brook-geometry.js";
-import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
+import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { WORLD_CAMERA_FAR, WORLD_TERRAIN_SIZE, worldGlslFloat } from "../../world-scale.js";
 import type { RegionFrame, RegionSharedUniforms } from "../region-contract.js";
 import { REGION_PLACEMENTS, WORLD_WATER_Y } from "../region-layout.js";
@@ -60,119 +60,10 @@ uniform vec3 fogColor;
 uniform vec3 uHazeColor;
 uniform float fogDensity;
 
-vec2 hash22(vec2 p) {
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453);
-}
-float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float cellEdge(vec2 x) {
-  vec2 n = floor(x);
-  vec2 f = fract(x);
-  float md = 8.0;
-  float md2 = 8.0;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 g = vec2(float(i), float(j));
-      vec2 r = g + 0.16 + 0.68 * hash22(n + g) - f;
-      float d = dot(r, r);
-      if (d < md) { md2 = md; md = d; } else if (d < md2) { md2 = d; }
-    }
-  }
-  return sqrt(md2) - sqrt(md);
-}
-
-// 아래 두 함수는 meadow-shaders.ts의 BROOK_FRAGMENT와 같은 식·색이다. 시냇물을 고치면 함께 고친다.
-/** x: 흐름을 가로지른 거리, y: 물가 비율(가운데 0, 물가 1 안팎), z: 밤, w: 노을. */
-vec4 brookFrame(vec2 p, float d) {
-  float centerZ = 14.2 - cos(p.x * 0.068) * 4.2 + sin(p.x * 0.036 + 0.35) * 4.4 + sin(p.x * 0.135 - 0.7) * 1.5;
-  float halfWidth = max(1.35, 1.55 + 0.28 * sin(p.x * 0.08 + 0.6));
-  float organic = (vnoise(p * 0.42) - 0.5) * 0.14 + (vnoise(p * 1.15) - 0.5) * 0.065 + (vnoise(p * 3.10) - 0.5) * 0.030;
-  return vec4(p.y - centerZ, max(0.0, ${RIVER_SHORE} - d / halfWidth) + organic,
-    smoothstep(0.46, 0.94, uNight), clamp(1.0 - abs(uNight - 0.38) * 2.8, 0.0, 1.0));
-}
-float brookBank(vec2 p, float shore, float pebble) {
-  return 1.0 - smoothstep(0.82, 1.12, shore + (vnoise(p * 1.75 + vec2(2.3, -1.7)) - 0.5) * 0.09 + (pebble - 0.5) * 0.045);
-}
-
-vec4 brookSurface(vec2 p, float d, vec3 V, vec3 L) {
-  vec4 f = brookFrame(p, d);
-  float across = f.x;
-  float shore = f.y;
-  float nightT = f.z;
-  float dusk = f.w;
-  float pebble = vnoise(p * 7.8 + vec2(3.1, 5.7));
-  float current = p.x - uTime * 0.62;
-  float swell = sin(1.85 * current + 2.4 * across);
-  float w1 = sin(8.6 * across + 1.6 * current + 1.2 * swell);
-  float w2 = cos(13.2 * across - 2.3 * p.x - uTime * 1.38 + 1.4 * swell);
-  float slope = 0.68 * w1 + 0.32 * w2;
-  vec3 N = normalize(vec3(0.038 * swell - 0.023 * w2, 1.0, 0.105 * slope));
-
-  vec3 shallowCol = mix(mix(vec3(0.24, 0.73, 0.58), vec3(0.48, 0.36, 0.28), dusk * 0.88), vec3(0.035, 0.154, 0.188), nightT);
-  vec3 deepCol = mix(mix(vec3(0.038, 0.29, 0.48), vec3(0.19, 0.20, 0.30), dusk * 0.88), vec3(0.010, 0.032, 0.090), nightT);
-  float depthT = smoothstep(0.10, 0.86, shore + 0.035 * swell);
-  vec3 sand = mix(vec3(0.56, 0.50, 0.39), vec3(0.72, 0.65, 0.51), vnoise(p * 2.4));
-  sand = mix(sand, vec3(0.42, 0.41, 0.36), smoothstep(0.62, 0.88, pebble) * 0.50);
-  vec3 bed = mix(mix(sand, sand * vec3(1.06, 0.76, 0.52), dusk * 0.78), sand * vec3(0.036, 0.070, 0.132), nightT);
-  float clarity = smoothstep(0.52, 1.06, shore);
-  vec3 col = mix(mix(deepCol, shallowCol, depthT), bed, clarity * mix(0.66, 0.28, nightT));
-  col *= mix(1.0, 0.86, smoothstep(0.72, 1.14, shore) * (1.0 - nightT * 0.45));
-
-  float lace = 1.0 - smoothstep(0.01, 0.16, cellEdge(vec2(current * 0.64, across * 1.25) + vec2(w1, swell) * 0.09));
-  float caustics = lace * (0.25 + 0.75 * depthT) * (1.0 - clarity);
-  col = mix(col, mix(vec3(0.76, 0.95, 0.96), vec3(0.98, 0.74, 0.48), dusk * 0.80), caustics * 0.19 * (1.0 - uNight));
-  col += vec3(0.18, 0.34, 0.56) * caustics * nightT * 0.045;
-
-  float broken = vnoise(vec2(current * 1.35, across * 3.2));
-  float line = shore + 0.026 * swell + 0.018 * w2;
-  float wash = 1.0 - smoothstep(0.012, 0.065, abs(line - 0.83));
-  float backwash = 1.0 - smoothstep(0.0, 0.036, abs(line - 0.70 - 0.05 * w1));
-  float foam = min(wash * (0.15 + 0.46 * broken) + backwash * smoothstep(0.45, 0.80, broken) * 0.35, 0.62) * mix(1.0, 0.56, uNight);
-  col *= 1.0 - 0.17 * (1.0 - smoothstep(0.0, 0.074, abs(line - 0.90)));
-  col = mix(col, mix(mix(vec3(0.90, 0.96, 0.97), vec3(0.96, 0.79, 0.63), dusk * 0.78), vec3(0.15, 0.26, 0.42), nightT * 0.92), foam);
-
-  float fres = pow(1.0 - max(dot(N, V), 0.0), mix(3.0, 2.25, dusk)) * mix(mix(0.34, 0.50, dusk), 0.22, nightT)
-    * (1.0 - clarity * mix(0.45, 0.24, uNight));
-  col = mix(col, mix(mix(vec3(0.74, 0.91, 0.98), vec3(0.93, 0.65, 0.43), dusk * 0.90), vec3(0.052, 0.122, 0.235), nightT), fres * (1.0 - foam * 0.5));
-  float duskSheen = (0.10 + 0.14 * smoothstep(0.18, 0.85, 0.5 + 0.31 * w1 + 0.19 * w2)) * dusk * (1.0 - clarity * 0.52) * (1.0 - foam * 0.65);
-  col = mix(col, vec3(0.92, 0.63, 0.42), duskSheen);
-
-  float crest = smoothstep(0.32, 0.94, slope) * smoothstep(0.15, 0.72, broken);
-  vec3 moonH = normalize(normalize(vec3(-0.46, 0.72, -0.46)) + V);
-  float sheen = pow(max(dot(N, normalize(L + V)), 0.0), mix(64.0, 88.0, uNight)) * (1.0 - uNight) * 0.26
-    + pow(max(dot(N, moonH), 0.0), 46.0) * nightT * 0.13 + crest * mix(0.22, 0.10, nightT);
-  col *= 1.0 + 0.095 * slope;
-  col = mix(col, mix(mix(vec3(0.90, 0.98, 1.0), vec3(1.0, 0.78, 0.50), dusk), vec3(0.40, 0.66, 0.96), nightT), sheen * (1.0 - clarity) * (1.0 - uRain * 0.52));
-  return vec4(col, (mix(0.70, 0.82, uNight) + 0.10 * crest + 0.12 * foam) * brookBank(p, shore, pebble));
-}
-
-vec4 brookIce(vec2 p, float d, vec3 V) {
-  vec4 f = brookFrame(p, d);
-  float shore = f.y;
-  float nightT = f.z;
-  float dusk = f.w;
-  float macro = vnoise(p * 0.42 + vec2(3.1, 7.4));
-  float grain = vnoise(p * 2.35 + vec2(8.2, 1.7));
-  float fissure = cellEdge(p * vec2(0.38, 0.60) + vec2(1.4, -2.1));
-  float crack = (1.0 - smoothstep(0.004, 0.036, fissure)) * smoothstep(0.18, 0.66, grain);
-  float seam = (1.0 - smoothstep(0.018, 0.10, fissure)) * (1.0 - crack);
-  float shoreT = smoothstep(0.18, 0.94, shore + (macro - 0.5) * 0.14);
-  vec3 deepCol = mix(mix(vec3(0.22, 0.53, 0.76), vec3(0.58, 0.56, 0.68), dusk * 0.82), vec3(0.044, 0.112, 0.235), nightT);
-  vec3 shallowCol = mix(mix(vec3(0.82, 0.90, 0.96), vec3(0.76, 0.68, 0.73), dusk * 0.82), vec3(0.20, 0.30, 0.44), nightT);
-  float drift = clamp(smoothstep(0.52, 0.94, shore + (macro - 0.5) * 0.34) * (0.68 + 0.32 * grain) + smoothstep(0.58, 0.90, macro * 0.65 + grain * 0.35) * 0.38, 0.0, 0.90);
-  vec3 col = mix(deepCol, shallowCol, shoreT) * (0.92 + 0.16 * grain + 0.12 * macro - 0.24 * seam);
-  col = mix(col, mix(mix(vec3(0.91, 0.96, 0.99), vec3(0.84, 0.76, 0.78), dusk * 0.72), vec3(0.32, 0.42, 0.58), nightT), drift * 0.78);
-  col = mix(col, mix(mix(vec3(0.95, 0.99, 1.0), vec3(0.96, 0.86, 0.82), dusk * 0.7), vec3(0.46, 0.60, 0.78), nightT), crack * (1.0 - drift * 0.65) * mix(0.78, 0.48, nightT));
-  float fres = pow(1.0 - max(V.y, 0.0), 2.8) * mix(0.38, 0.24, nightT) * (1.0 - drift * 0.55);
-  col = mix(col, mix(mix(vec3(0.86, 0.94, 0.99), vec3(0.94, 0.74, 0.62), dusk * 0.82), vec3(0.14, 0.24, 0.40), nightT), fres);
-  return vec4(col, (0.98 - 0.16 * (1.0 - shoreT) * (1.0 - drift)) * brookBank(p, shore, vnoise(p * 7.8 + vec2(3.1, 5.7))));
+${BROOK_SHARED_GLSL}
+// 물가까지의 거리 d를 시냇물의 물가 비율로 바꾼다.
+float streamShore(vec2 p, float d) {
+  return max(0.0, ${RIVER_SHORE} - d / brookChannel(p.x).y) + brookBankWobble(p);
 }
 
 void main() {
@@ -259,11 +150,17 @@ void main() {
   col += vec3(0.42, 0.60, 0.92) * moon * 0.55 * (1.0 - uRain * 0.7);
 
   // 강은 초원의 시냇물과 같은 색·결·포말로 이어받아 어귀에서 바다로 바뀐다.
-  vec4 stream = vec4(0.0);
+  float shore = 0.0;
+  float bank = 0.0;
+  float streamAlpha = 0.0;
   if (river > 0.01) {
-    stream = brookSurface(p, vSea.x, V, L);
+    shore = streamShore(p, vSea.x);
+    float pebble = brookPebble(p);
+    bank = brookBankAlpha(p, shore, pebble);
+    BrookLiquid stream = brookLiquid(p, p.y - brookChannel(p.x).x, shore, pebble, vec3(0.0, 1.0, 0.0), V, L, 0.0, 0.0, 0.0);
+    streamAlpha = stream.opacity * bank;
     foam *= 1.0 - river;
-    col = mix(col, stream.rgb, river);
+    col = mix(col, stream.color, river);
   }
 
   // 부두 등불이 물 위에 길게 풀린다.
@@ -293,7 +190,7 @@ void main() {
 
   float alpha = edge * mix(mix(0.62, 0.70, river), 0.985, smoothstep(0.0, mix(15.0, 2.2, river), d));
   alpha = max(alpha, edge * foam * 0.95);
-  alpha = mix(alpha, stream.a * alongRiver, river);
+  alpha = mix(alpha, streamAlpha * alongRiver, river);
 
   // 상류는 시냇물처럼 얼고, 어귀에서는 살얼음 조각으로 흩어진다. 바다는 얼지 않는다.
   if (uSnow > 0.005 && river > 0.01) {
@@ -301,9 +198,9 @@ void main() {
     float cover = smoothstep(0.02, 0.10, floe - (1.0 - river) * 0.42) * smoothstep(0.02, 0.35, river);
     cover = mix(cover, 1.0, smoothstep(0.86, 1.0, river));
     float ice = cover * smoothstep(0.06, 0.86, uSnow);
-    vec4 sheet = brookIce(p, vSea.x, V);
-    col = mix(col, sheet.rgb, ice);
-    alpha = mix(alpha, mix(edge * 0.96, sheet.a * alongRiver, river), ice);
+    BrookIce sheet = brookIce(p, shore, brookIceMacro(p), brookIceFine(p), 0.0, vec3(0.0, 1.0, 0.0), V);
+    col = mix(col, sheet.color, ice);
+    alpha = mix(alpha, mix(edge * 0.96, sheet.opacity * bank * alongRiver, river), ice);
   }
 
   // 안개는 하늘과 같은 순서(톤매핑 전)로 섞어야 수평선이 하늘보다 밝은 띠로 뜨지 않는다.
