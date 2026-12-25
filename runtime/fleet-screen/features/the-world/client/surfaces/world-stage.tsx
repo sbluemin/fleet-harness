@@ -53,6 +53,7 @@ import {
   WORLD_ROOM_MAIN_TARGET,
   type WorldPresencePanel,
 } from "../world-presence.js";
+import { WORLD_REGION_SITES, type WorldRegionSite } from "../engine/world-layout.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "../engine/meadow-scene.js";
 import {
   playCompanionCall,
@@ -401,6 +402,17 @@ interface WorldFlightNavBannerState {
 const FLIGHT_LANDED_BANNER_MS = 4_200;
 const FLIGHT_TRAVEL_FALLBACK_MS = 1_600;
 
+/** 깃발은 심은 좌표를 저장한다. 마을이 옮겨진 뒤에는 소속 구역이나 마을 자리로 다시 세운다. */
+function anchorOperationFlag(
+  flag: WorldOperationFlag | null,
+  villages: readonly WorldVillageSpec[],
+): WorldOperationFlag | null {
+  const village = flag ? villages.find((v) => v.commodoreId === flag.commodoreId) : undefined;
+  if (!flag || !village || Math.hypot(flag.x - village.x, flag.z - village.z) <= village.radius + 24) return flag;
+  const { x, z } = village.districts.find((d) => d.id === flag.districtId) ?? village;
+  return { ...flag, x, z };
+}
+
 function resolveWorldPlaceLabel(
   x: number,
   z: number,
@@ -419,6 +431,8 @@ function resolveWorldPlaceLabel(
   }
   if (bestVillage) return bestVillage.label;
   if (Math.hypot(x, z) <= 22.0) return t("theWorld.flight.placePlaza");
+  const region = WORLD_REGION_SITES.find((site) => Math.hypot(x - site.x, z - site.z) < site.radius);
+  if (region) return t(`theWorld.region.${region.id}`);
   return t("theWorld.flight.placeMeadow");
 }
 
@@ -587,6 +601,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const readAdmiralLive = deps.useWorldAdmiralLive ?? useFallbackAdmiralLive;
   const admiralLive = readAdmiralLive();
   const snapshot = useWorldSnapshot(deps, isForeground, admiralLive.openAsksByCommodoreId);
+  const operationFlag = useMemo(
+    () => anchorOperationFlag(store.operationFlag, snapshot.villages),
+    [store.operationFlag, snapshot.villages],
+  );
+  const operationFlagRef = useRef(operationFlag);
   const questBoardData = deps.useWorldQuestBoard(snapshot.actors);
   const readTaskforces = deps.useWorldTaskforces ?? useFallbackTaskforces;
   const taskforces = readTaskforces();
@@ -2072,11 +2091,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtime.setAuroraEnabled(initial.auroraEnabled);
     runtime.syncPondFish(initial.releasedFishIds);
     runtime.setMailboxUnread(unreadNewsMailCountRef.current > 0);
-    if (initial.operationFlag) {
-      runtime.setOperationFlag(
-        { id: initial.operationFlag.id, x: initial.operationFlag.x, z: initial.operationFlag.z },
-        initial.operationFlag.commodoreId,
-      );
+    const flag = operationFlagRef.current;
+    if (flag) {
+      runtime.setOperationFlag({ id: flag.id, x: flag.x, z: flag.z }, flag.commodoreId);
     }
     runtimeRef.current = runtime;
     return () => {
@@ -2330,7 +2347,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [releasedFishIds]);
 
   useEffect(() => {
-    const flag = store.operationFlag;
+    const flag = operationFlag;
+    operationFlagRef.current = flag;
     if (!flag) {
       runtimeRef.current?.setOperationFlag(null);
       return;
@@ -2347,7 +2365,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       { id: flag.id, x: flag.x, z: flag.z },
       flag.commodoreId,
     );
-  }, [snapshot.villages, store.operationFlag]);
+  }, [snapshot.villages, operationFlag]);
 
   useEffect(() => {
     runtimeRef.current?.setPondView(pondViewOpen);
@@ -5205,6 +5223,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
   }, [handleWarpTo, t]);
 
+  const handleWarpToRegion = useCallback((region: WorldRegionSite) => {
+    handleWarpTo(region.entrance.x, region.entrance.z, t(`theWorld.region.${region.id}`), { lookAtX: region.x, lookAtZ: region.z });
+  }, [handleWarpTo, t]);
+
   const contextMenuDistrict = useMemo(
     () => findDistrictInVillages(snapshot.villages, store.districtContextMenu?.districtId ?? null)?.district ?? null,
     [snapshot.villages, store.districtContextMenu],
@@ -6971,14 +6993,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onDismiss={handleDismissFocusTimer}
             onDockedVisibleChange={setFocusTimerDocked}
           />
-          {store.operationFlag
+          {operationFlag
             && !store.photoMode
             && !store.cinemaMode
             && !anyModalOpen
             && !pondViewOpen
             && !worldDrawerOpen
             && store.interactionMode === "closed" ? (() => {
-              const flag = store.operationFlag;
+              const flag = operationFlag;
               const slotOffset = (onboardingHintVisible ? 1 : 0) + (focusTimerDocked ? 1 : 0);
               const slotClass = slotOffset === 2 ? " is-slot-2" : slotOffset === 1 ? " is-slot-1" : "";
               return (
@@ -7035,7 +7057,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               const slotOffset =
                 (onboardingHintVisible ? 1 : 0)
                 + (focusTimerDocked ? 1 : 0)
-                + (store.operationFlag ? 1 : 0);
+                + (operationFlag ? 1 : 0);
               const slotClass = slotOffset >= 2 ? " is-slot-2" : slotOffset === 1 ? " is-slot-1" : "";
               const primaryOwner = activeSharedArcTheater.owners[0];
               return (
@@ -7320,11 +7342,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             pendingApprovals={questBoardData.pendingApprovals}
             taskforces={taskforces}
             pinnedDestinations={store.pinnedDestinations}
-            operationFlag={store.operationFlag}
+            operationFlag={operationFlag}
             locale={locale}
             onChangeMode={setMinimapMode}
             onWarpToPlaza={handleWarpToPlaza}
             onWarpToVillage={handleWarpFromGazette}
+            onWarpToRegion={handleWarpToRegion}
             onWarpToOperationFlag={handleJumpToOperationFlag}
             onClickRoundtable={handleOpenRoundtable}
           />
@@ -7479,7 +7502,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOrderObjective={handleOrderDistrictObjective}
               onSelectVillageBiome={handleSelectVillageBiome}
               onChangeNote={handleChangeDistrictNote}
-              operationFlag={store.operationFlag}
+              operationFlag={operationFlag}
               onDeployOperationFlag={handleDeployOperationFlag}
               onClearOperationFlag={handleClearOperationFlag}
               onStatusBanner={pushToast}
@@ -7491,10 +7514,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               clientX={store.districtContextMenu.clientX}
               clientY={store.districtContextMenu.clientY}
               hasOperationFlag={Boolean(
-                store.operationFlag
-                && (store.operationFlag.districtId === contextMenuDistrict.id
-                  || (!store.operationFlag.districtId
-                    && store.operationFlag.commodoreId === contextMenuDistrict.commodoreId)),
+                operationFlag
+                && (operationFlag.districtId === contextMenuDistrict.id
+                  || (!operationFlag.districtId
+                    && operationFlag.commodoreId === contextMenuDistrict.commodoreId)),
               )}
               locale={locale}
               onClose={handleCloseDistrictContextMenu}
@@ -7542,7 +7565,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onDiveToTarget={handleSkyDiveToTarget}
             onOpenNotebook={handleSkyOpenNotebook}
             onStatusBanner={pushToast}
-            operationFlag={store.operationFlag}
+            operationFlag={operationFlag}
             onDeployOperationFlag={handleDeployOperationFlag}
             onClearOperationFlag={handleClearOperationFlag}
           />

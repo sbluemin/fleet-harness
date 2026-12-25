@@ -6,14 +6,14 @@
  */
 
 /** 플레이어가 걸을 수 있는 원형 초원의 반경. */
-export const WORLD_PLAY_RADIUS = 176;
+export const WORLD_PLAY_RADIUS = 528;
 
 // ── 1부. 반경에서 유도되는 크기 ─────────────────────────────
 
 // 이동·배치 한계
 /** 내비게이션 격자의 한 변 절반. */
 export const WORLD_NAV_HALF_EXTENT = WORLD_PLAY_RADIUS - 2;
-/** 비행 중 플레이어의 x·z 한계. */
+/** 비행 중 플레이어의 최대 반경. */
 export const WORLD_FLIGHT_CLAMP = WORLD_PLAY_RADIUS - 6;
 /** 지면 클릭 지점의 x·z 한계. */
 export const WORLD_GROUND_PICK_CLAMP = WORLD_PLAY_RADIUS - 6;
@@ -33,8 +33,8 @@ export const WORLD_MINIMAP_MAX_RADIUS_COMPACT = WORLD_PLAY_RADIUS + 12;
 export const WORLD_MINIMAP_MAX_RADIUS_EXPANDED = WORLD_PLAY_RADIUS + 20;
 
 // 시냇물
-/** 시냇물이 흐르는 x 범위의 절반. */
-export const WORLD_BROOK_SPAN_HALF_X = WORLD_PLAY_RADIUS - 4;
+/** 시냇물이 흐르는 x 범위의 절반. 양 끝은 고산·항구 지역(가장자리 |x| = 240) 안에서 지역의 물이 이어받는다. */
+export const WORLD_BROOK_SPAN_HALF_X = 252;
 /** 수면 평면의 x 길이. */
 export const WORLD_BROOK_PLANE_WIDTH = (WORLD_BROOK_SPAN_HALF_X + 12) * 2;
 /** 이 |x|부터 수면을 그리지 않는다. */
@@ -125,7 +125,7 @@ export const WORLD_NAV_MAX_WAYPOINTS = 40;
 
 // 메쉬 분할과 인스턴스 예산(반경이 3배면 면적은 9배라서 그대로 두면 밀도가 1/9이 된다)
 /** 수면 평면의 x 분할 수. 평면이 길어지면 같은 비율로 늘린다. */
-export const WORLD_BROOK_PLANE_SEGMENTS_X = 180;
+export const WORLD_BROOK_PLANE_SEGMENTS_X = 260;
 /** 풀·들꽃 청크 격자의 한 변 칸 수. 칸 크기가 LOD 거리보다 커지지 않도록 늘린다. */
 export const WORLD_GRASS_CHUNK_GRID = 8;
 export const WORLD_FLOWER_CHUNK_GRID = 6;
@@ -148,12 +148,6 @@ export const WORLD_FOOTHILL_CRAG_COUNT = 44;
 /** 2링 바깥 숲 군락의 안쪽 반경과 폭. 넓어진 중간 지대를 채우도록 폭과 군락 수를 다시 정한다. */
 export const WORLD_MID_GROVE_MIN_RADIUS = 88;
 export const WORLD_MID_GROVE_SPAN = 58;
-/** 12개를 넘는 마을이 자리를 찾는 링 반경. 마을을 넓게 펼치려면 링을 더한다. */
-export const WORLD_VILLAGE_OVERFLOW_RINGS = [94, 120, 136, 150] as const;
-/** 마지막 탐색 링의 반경. 실제 값은 배치 한계로 한 번 더 제한된다. */
-export const WORLD_VILLAGE_OVERFLOW_LAST_RING = 158;
-/** 미니맵 링 가이드. 마을 앵커 링과 함께 바꾼다. */
-export const WORLD_VILLAGE_RING_GUIDES = [56, 94, 120] as const;
 /** 비행용 하늘 고리가 놓인 타원의 두 반지름. 넓어진 맵에 맞춰 코스를 다시 정한다. */
 export const WORLD_SKY_RING_RADIUS_X = 88;
 export const WORLD_SKY_RING_RADIUS_Z = 78;
