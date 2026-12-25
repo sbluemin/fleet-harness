@@ -6,15 +6,21 @@
  */
 
 /** 화면에 둔 것과 다시 쓰려고 들고 있는 것을 합친 상한. */
-export const SHEET_BUDGET_BYTES = 256 * 1024 * 1024;
+export const SHEET_BUDGET_BYTES = 512 * 1024 * 1024;
 /** 한 장의 상한. 이보다 크면 만들지 않고 지금처럼 그린다. */
-export const SHEET_MAX_BYTES = 96 * 1024 * 1024;
+export const SHEET_MAX_BYTES = 192 * 1024 * 1024;
 const SHEET_MAX_SIDE = 8192;
 /** 한 번에 시트로 그리는 픽셀 수. 화면이 끊기지 않게 나눠 그린다. */
 const PIXELS_PER_STEP = 256 * 1024;
 /** 그림이 있는 자리를 찾을 때 그리는 크기와, 건너뛰는 프레임 수. */
 const PROBE_RES = 32;
 const PROBE_STEP = 4;
+/** 한 장이 이보다 짧으면(초당 120장) 화면 갱신과 겹치지 않게 시점을 맞춘다. */
+const ALIGN_BELOW_MS = 12;
+const ALIGN_EVERY_MS = 1000;
+const ALIGN_SAMPLES = 8;
+/** 장의 한가운데에서 이만큼(장 길이에 대한 비율) 벗어나면 옮긴다. */
+const ALIGN_TOLERANCE = 0.15;
 
 /** 프레임에서 실제로 그림이 있는 자리. 모두 기기 픽셀이다. */
 export interface SheetCrop {
@@ -168,14 +174,77 @@ export function playSheet(host: HTMLElement, sheet: FrameSheet, originMs: number
   });
   const animation = canvas.animate(keyframes, { duration: durationMs, iterations: Number.POSITIVE_INFINITY });
   animation.startTime = originMs;
+  if (durationMs / frames < ALIGN_BELOW_MS) {
+    aligned.set(animation, { originMs, stepMs: durationMs / frames, shiftMs: 0 });
+    scheduleAlign(0);
+  }
   return { sheet, clip, animation };
 }
 
-export function removePlacement(placement: SheetPlacement, keep: boolean): void {
+/** 화면에서만 걷는다. 시트는 그대로 남아 다시 틀 수 있다. */
+export function detachPlacement(placement: SheetPlacement): void {
+  aligned.delete(placement.animation);
   placement.animation.cancel();
   placement.clip.remove();
   placement.sheet.canvas.remove();
+}
+
+export function removePlacement(placement: SheetPlacement, keep: boolean): void {
+  detachPlacement(placement);
   releaseSheet(placement.sheet, keep);
+}
+
+/**
+ * 장이 넘어가는 순간이 화면 갱신과 겹치면, 갱신 시각의 작은 흔들림만으로 같은 장이 두 번 나오고 다음 장을 건너뛴다.
+ * 120Hz 화면에서 초당 120장이 90장까지 떨어진다. 갱신 시각이 장의 한가운데에 오도록 시작 시각을 한 장 안에서 옮긴다.
+ * 모니터의 갱신 주기는 정확히 1/120초가 아니어서 조금씩 밀리므로 가끔 다시 맞춘다.
+ */
+const aligned = new Map<Animation, { readonly originMs: number; readonly stepMs: number; shiftMs: number }>();
+let alignPending = false;
+
+function scheduleAlign(delayMs: number): void {
+  if (alignPending) return;
+  alignPending = true;
+  const times: number[] = [];
+  const sample = (time: number): void => {
+    times.push(time);
+    if (times.length < ALIGN_SAMPLES) {
+      requestAnimationFrame(sample);
+      return;
+    }
+    alignSheets(times);
+    alignPending = false;
+    if (aligned.size > 0) scheduleAlign(ALIGN_EVERY_MS);
+  };
+  setTimeout(() => {
+    if (aligned.size === 0) alignPending = false;
+    else requestAnimationFrame(sample);
+  }, delayMs);
+}
+
+function alignSheets(times: readonly number[]): void {
+  for (const [animation, pace] of aligned) {
+    const { originMs, stepMs } = pace;
+    const start = originMs + pace.shiftMs;
+    // 갱신 시각들이 한 장 안의 어디에 오는지 원 위에서 평균한다.
+    let x = 0;
+    let y = 0;
+    for (const time of times) {
+      const angle = ((time - start) / stepMs) * Math.PI * 2;
+      x += Math.cos(angle);
+      y += Math.sin(angle);
+    }
+    // 갱신 주기가 장 길이와 맞아떨어지지 않는 화면(144Hz 등)에서는 맞출 자리가 없다.
+    if (Math.hypot(x, y) / times.length < 0.5) continue;
+    const turn = Math.atan2(y, x) / (Math.PI * 2);
+    const off = turn < 0 ? turn + 0.5 : turn - 0.5;
+    if (Math.abs(off) < ALIGN_TOLERANCE) continue;
+    let shift = pace.shiftMs + off * stepMs;
+    // 직접 그리는 쪽의 시계에서 한 장 넘게 멀어지지 않는다.
+    if (Math.abs(shift) > stepMs * 0.75) shift -= Math.sign(shift) * stepMs;
+    pace.shiftMs = shift;
+    animation.startTime = originMs + shift;
+  }
 }
 
 /** 프레임 몇 장을 표면에 `columns` 칸씩 왼쪽 위부터 그린 결과. */
@@ -307,11 +376,11 @@ const INTERLUDE_FADE_MS = 120;
 /** 도는 시트 위에 다른 시트를 한 번 틀고 돌아온다. 끝나거나 그만두면 스스로 걷는다. */
 export function playInterlude(base: SheetPlacement, sheet: FrameSheet): SheetPlacement {
   const host = base.clip.parentElement!;
-  const placement = playSheet(host, sheet, 0);
-  const now = document.timeline.currentTime;
-  placement.animation.effect?.updateTiming({ iterations: 1, fill: "both" });
-  placement.animation.startTime = typeof now === "number" ? now : null;
   const { durationMs } = sheet;
+  const now = document.timeline.currentTime;
+  // 갱신 시각이 장의 한가운데에 오게 반 장 앞서 시작한다.
+  const placement = playSheet(host, sheet, (typeof now === "number" ? now : performance.now()) - durationMs / sheet.frames / 2);
+  placement.animation.effect?.updateTiming({ iterations: 1, fill: "both" });
   const edge = Math.min(0.5, INTERLUDE_FADE_MS / durationMs);
   placement.clip.animate([{ opacity: 0 }, { opacity: 1, offset: edge }, { opacity: 1, offset: 1 - edge }, { opacity: 0 }], { duration: durationMs, fill: "forwards" });
   base.clip.animate(

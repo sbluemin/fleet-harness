@@ -90,7 +90,7 @@ const FRAG_SRC_QUAKER = withLoopedRhythm(buildHatFragSrc(true));
 /** 이만큼 같은 모습이면 시트를 만든다. 도구가 잇따라 바뀌는 동안 시트를 헛되이 만들지 않게 한다. */
 const SHEET_SETTLE_MS = 1500;
 /** 매 프레임 그리는 모습의 시트가 초당 넘기는 장수. */
-const SHEET_FULL_FPS = 60;
+const SHEET_FULL_FPS = 120;
 
 export interface Mongle3DSpec {
   readonly baseId: number;

@@ -12,6 +12,7 @@ import {
   canPlaySheet,
   changesOnlyPacing,
   clearIdleSheets,
+  detachPlacement,
   keepsOwnMotion,
   playInterlude,
   playSheet,
@@ -110,7 +111,7 @@ const MIN_INTERSECTION = 0.000001;
 const FRAME_ATTR_INTERVAL_MS = 500;
 /** 이만큼 같은 모습이면 시트를 만든다. */
 const SHEET_SETTLE_MS = 800;
-const SHEET_FULL_FPS = 60;
+const SHEET_FULL_FPS = 120;
 const FRAG_SRC_LOOPED = withLoopedAdmiralRhythm(ADMIRAL_FRAG_SRC);
 
 interface Uniforms {
@@ -827,12 +828,14 @@ function retireSheet(entry: MountedAdmiral): void {
 }
 
 function leaveSheet(entry: MountedAdmiral): void {
-  if (entry.interlude) removePlacement(entry.interlude, true);
+  // 자리가 모자라 내리는 시트는 다시 쓰지 않으니 들고 있지 않는다.
+  const keep = entry.placement?.sheet.key !== entry.rejectedSheet;
+  if (entry.interlude) detachPlacement(entry.interlude);
   entry.interlude = null;
-  for (const sheet of entry.trickSheets.values()) releaseSheet(sheet, true);
+  for (const sheet of entry.trickSheets.values()) releaseSheet(sheet, keep);
   entry.trickSheets.clear();
   if (!entry.placement) return;
-  removePlacement(entry.placement, true);
+  removePlacement(entry.placement, keep);
   entry.placement = null;
   entry.sheetRetired = false;
   entry.lastDrawKey = null;
@@ -997,7 +1000,7 @@ function runSheetTricks(entry: MountedAdmiral, now: number, motion: AdmiralMotio
   const running = entry.activeTrick;
   advanceIdleTrick(entry, now, false);
   if (entry.activeTrick !== running) {
-    if (entry.interlude) removePlacement(entry.interlude, false);
+    if (entry.interlude) detachPlacement(entry.interlude);
     entry.interlude = null;
     if (entry.activeTrick !== "none") {
       const sheet = entry.trickSheets.get(entry.activeTrick);
