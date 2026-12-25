@@ -632,6 +632,8 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const onSelectionChange = () => {
         const root = rootRef.current;
         if (!root || document.activeElement !== root || composingRef.current) return;
+        // 창보다 먼저 초점을 받으면 커서가 맨 앞에 놓인다. 사람이 옮긴 것이 아니므로 기억하던 자리를 덮지 않는다.
+        if (!document.hasFocus()) return;
         rememberSelection();
         const allowSlash = latest.current.allowSlash ?? true;
         const allowAt = latest.current.allowAt ?? true;

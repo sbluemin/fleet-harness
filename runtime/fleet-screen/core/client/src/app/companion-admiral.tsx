@@ -186,12 +186,15 @@ function CompanionAdmiralStageContent({
     else openAdmiralDelegationInRail(id);
     return true;
   };
+  // 바탕화면에서는 보여 줬다는 소식이 창을 가진 쪽을 다녀온 뒤에야 `notice`가 비워진다. 그동안 다시 보여 주지 않는다.
+  const shownNotice = useRef(0);
   const allLoaded = Boolean(branches) && approvals.loaded && directAsks.loaded && reviews.loaded;
   useEffect(() => {
     // 제독 상태를 받기 전에는 질문이 어느 쪽 것인지 정해지지 않는다.
-    if (!enabled || !notice || !branches) return undefined;
+    if (!enabled || !notice || !branches || shownNotice.current === talk.selectionNonce) return undefined;
     closeAdmiralRailDrawer();
     if (show(notice)) {
+      shownNotice.current = talk.selectionNonce;
       onNoticeShown();
       return undefined;
     }
@@ -206,6 +209,7 @@ function CompanionAdmiralStageContent({
     if (approval) show({ kind: "approval", id: approval });
     else if (ask) show({ kind: "ask", id: `:${ask}` });
     else if (review) show({ kind: "review", id: review });
+    shownNotice.current = talk.selectionNonce;
     onNoticeShown();
     return undefined;
   });
@@ -323,7 +327,7 @@ function CompanionAdmiralStageContent({
                   />
                 )}
                 {/* 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다. */}
-                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
+                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded={!quick} language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
               </>
             ) : (
               <p className="companion-chat-empty" role="status">

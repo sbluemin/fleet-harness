@@ -963,7 +963,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const pick = (id: string): AdmiralTalkEvent => ({ type: "pick", notice: { kind: "ask", id } });
     act(() => {
       target = nextTarget(openTarget("lab"), pick(`${COMMODORE_B}:own`));
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      // The window's owner answers after a round trip, so the chosen notice is still there for a few renders.
+      const answerLater = (event: AdmiralTalkEvent) => { setTimeout(() => act(() => tell(event)), 5); };
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: answerLater, onOpenMainWindow: vi.fn() });
     });
     const shownAsk = () => root.querySelector('[data-testid="admiral-decision-card"]')?.getAttribute("data-admiral-ask-id") ?? null;
     const waitForAsk = (id: string) => vi.waitFor(async () => {

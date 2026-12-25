@@ -16,6 +16,8 @@ const REPLY_MS = 8_000;
 const HOVER_RECHECK_MS = 300;
 /** 이보다 길면 두 줄만 보이고, 누르면 퀵 입력에서 모두 편다. */
 const LONG_REPLY = 90;
+/** 퀵 입력에서 접히며 제 크기가 되기까지의 시간. */
+const ARRIVE_MS = 340;
 const DOT_PX = 28;
 /** 완료 두 줄이 차지하는 가장 큰 자리. */
 const FINISHED = { width: 248, height: 56 };
@@ -99,6 +101,13 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, on
     return () => cancelAnimationFrame(frame);
   }, [arriving]);
   const drawn = arriving ?? bounds;
+  // 카드 크기에서 줄어드는 동안에는 누르는 것이 아니다. 멈춘 커서 아래를 지나가며 뒤 앱의 클릭을 가로채지 않는다.
+  const [settled, setSettled] = useState(from === null);
+  useEffect(() => {
+    if (settled) return undefined;
+    const timer = window.setTimeout(() => setSettled(true), ARRIVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [settled]);
   useLayoutEffect(() => { onBounds({ x, y, width, height }); }, [height, onBounds, width, x, y]);
   useLayoutEffect(() => () => onBounds(null), [onBounds]);
 
@@ -109,13 +118,13 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, on
     <button
       type="button"
       className="companion-admiral-words"
-      data-companion-hit=""
+      data-companion-hit={settled ? "" : undefined}
       data-phase={phase}
       data-testid="companion-admiral-words"
       aria-label={label}
       aria-live="polite"
       data-arrived={from ? "from-quick" : undefined}
-      style={{ left: drawn.x, top: drawn.y, width: drawn.width, height: drawn.height }}
+      style={{ left: drawn.x, top: drawn.y, width: drawn.width, height: drawn.height, pointerEvents: settled ? undefined : "none" }}
       onPointerEnter={() => { hovering.current = true; if (phase === "reply") onSeen(); }}
       onPointerLeave={() => { hovering.current = false; }}
       onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}

@@ -600,6 +600,18 @@ function CompanionChatApp({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, uiStore]);
 
+  useEffect(() => {
+    // 창이 뜨기 전에 초점을 받은 입력칸은 입력기에 이어지지 않아 첫 글자의 조합이 시작되지 않는다. 창이 초점을 가진 뒤에 다시 준다.
+    const onWindowFocus = (): void => {
+      const input = document.activeElement;
+      if (!(input instanceof HTMLElement) || !input.isContentEditable) return;
+      input.blur();
+      input.focus({ preventScroll: true });
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
+  }, []);
+
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     const target = event.target;
