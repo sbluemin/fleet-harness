@@ -603,9 +603,10 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
                   assembler: archive, commodoreId: commodore.commodoreId,
                   avatarBook: avatarBook ?? [:], objectiveStrings: .current
                 )
+                .environment(\.archivedFinishedSaysEmpty, true)
               }
             } else {
-              ContentUnavailableView(isKorean ? "보관함에 연결할 수 없어요" : "Archive unavailable", systemImage: "archivebox")
+              FleetEmptyNote(title: isKorean ? "보관함에 연결할 수 없어요." : "Archive unavailable.")
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)

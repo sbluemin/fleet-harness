@@ -122,6 +122,7 @@ struct CommodoreMapView: View {
     }
     .onChange(of: picks) { _, _ in dropHiddenSelection(derived) }
     .onChange(of: statusFilter) { _, _ in dropHiddenSelection(derived) }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("commodoreMapView")
     .fleetPushedBar(onSwipeBack: hasPanelBack ? stepBack : nil) {
       CommodoreBar(title: strings.title, backLabel: isKorean ? "뒤로" : "Back") {
