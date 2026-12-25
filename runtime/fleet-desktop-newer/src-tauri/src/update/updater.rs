@@ -186,7 +186,7 @@ pub fn is_newer_version(candidate: &str, baseline: &str) -> bool {
 }
 
 pub fn parse_feed_yaml(yaml: &str, feed: &FeedSource, current_version: &str, arch: &str) -> Option<ResolvedRelease> {
-    let parsed: FeedYaml = serde_yaml_ng::from_str(yaml).ok()?;
+    let parsed: FeedYaml = serde_yaml_ng::from_str(yaml.trim_start_matches('\u{feff}')).ok()?;
     if !is_newer_version(&parsed.version, current_version) {
         return None;
     }
@@ -393,16 +393,22 @@ impl ShellUpdater {
     }
 
     fn publish(&self, next: UpdateStage) {
-        let payload = {
+        let (payload, phase_changed) = {
             let mut s = self.inner.lock();
             if s.state == next {
                 return;
             }
+            let same_downloading = matches!(
+                (&s.state, &next),
+                (UpdateStage::Downloading { version: a, .. }, UpdateStage::Downloading { version: b, .. }) if a == b
+            );
             s.state = next;
-            s.state.to_bridge_json()
+            (s.state.to_bridge_json(), !same_downloading)
         };
         self.ctx.bridge.emit("updates.stateChanged", payload, To::Audience);
-        self.ctx.hub.announce(Fact::UpdateChanged);
+        if phase_changed {
+            self.ctx.hub.announce(Fact::UpdateChanged);
+        }
     }
 
     async fn fetch_feed(&self) -> Result<Option<ResolvedRelease>, String> {
@@ -640,15 +646,26 @@ impl ShellUpdater {
             all
         };
 
-        // 2. Verify SHA-512 / SHA-256 hash.
-        if !verify_digest(&downloaded_bytes, rel.sha512.as_deref(), rel.sha256.as_deref()) {
+        // 2. Verify SHA-512 / SHA-256 hash off the async executor.
+        let exp_sha512 = rel.sha512.clone();
+        let exp_sha256 = rel.sha256.clone();
+        let digest_ok = tokio::task::spawn_blocking(move || {
+            verify_digest(&downloaded_bytes, exp_sha512.as_deref(), exp_sha256.as_deref())
+        })
+        .await
+        .unwrap_or(false);
+        if !digest_ok {
             return cleanup_on_err("hash_mismatch".into());
         }
 
         #[cfg(target_os = "windows")]
         {
-            // Verify Authenticode publisher match if current executable is signed.
-            if let Err(err) = verify_windows_installer_signature(&archive_path) {
+            // Verify Authenticode publisher match if current executable is signed (off the async executor).
+            let sig_path = archive_path.clone();
+            let sig_res = tokio::task::spawn_blocking(move || verify_windows_installer_signature(&sig_path))
+                .await
+                .unwrap_or_else(|e| Err(format!("signature_check_join: {e}")));
+            if let Err(err) = sig_res {
                 return cleanup_on_err(err);
             }
             return Ok(archive_path);
@@ -780,6 +797,7 @@ fn authenticode_thumbprint(path: &Path) -> Option<String> {
     );
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(std::process::Stdio::null())
         .creation_flags(0x0800_0000)
         .output()
         .ok()?;
