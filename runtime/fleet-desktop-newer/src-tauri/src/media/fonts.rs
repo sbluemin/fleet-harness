@@ -7,10 +7,12 @@
 //! paths and can never request arbitrary paths), and serves standalone SFNT bytes via `/__font/<id>`.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
+#[cfg(target_os = "macos")]
+use std::collections::HashSet;
 
 use bytes::Bytes;
 use parking_lot::RwLock;

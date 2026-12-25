@@ -1,4 +1,4 @@
-//! Native BGRA8888 -> JPEG encoding via macOS ImageIO + CoreGraphics.
+//! Native BGRA8888 -> JPEG encoding via macOS ImageIO + CoreGraphics or Windows WIC (`Graphics::Imaging`).
 //!
 //! Used for direct JPEG fallback when native `media::capture` is active and no renderer
 //! WebCodecs/Canvas encoder is attached (e.g., capability wait timed out to JPEG-only).
@@ -207,7 +207,119 @@ pub fn encode_bgra_to_jpeg(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn encode_bgra_to_jpeg(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    quality: u8,
+) -> Option<Vec<u8>> {
+    use std::borrow::Cow;
+    use windows::{
+        core::HSTRING,
+        Foundation::{PropertyType, PropertyValue},
+        Graphics::Imaging::{
+            BitmapAlphaMode, BitmapEncoder, BitmapPixelFormat, BitmapPropertySet, BitmapTypedValue,
+        },
+        Storage::Streams::{DataReader, InMemoryRandomAccessStream},
+        Win32::{
+            Foundation::RPC_E_CHANGED_MODE,
+            System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        },
+    };
+
+    const MAX_ENCODED_JPEG_BYTES: u64 = 32 * 1024 * 1024;
+
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let min_stride = width.checked_mul(4)?;
+    if stride < min_stride {
+        return None;
+    }
+    let min_bytes = (stride as usize).checked_mul(height as usize)?;
+    if bgra.len() < min_bytes {
+        return None;
+    }
+
+    // Tightly pack rows when DXGI / capture stride exceeds width * 4.
+    let packed: Cow<'_, [u8]> = if stride == min_stride {
+        Cow::Borrowed(&bgra[..min_bytes])
+    } else {
+        let row_bytes = min_stride as usize;
+        let total = row_bytes.checked_mul(height as usize)?;
+        let mut buf = Vec::with_capacity(total);
+        for y in 0..(height as usize) {
+            let start = y * (stride as usize);
+            buf.extend_from_slice(&bgra[start..start + row_bytes]);
+        }
+        Cow::Owned(buf)
+    };
+
+    struct RoGuard(bool);
+    impl Drop for RoGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe {
+                    RoUninitialize();
+                }
+            }
+        }
+    }
+
+    let _ro_guard = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        Ok(()) => RoGuard(true),
+        Err(err) if err.code() == RPC_E_CHANGED_MODE => RoGuard(false),
+        Err(_) => return None,
+    };
+
+    let stream = InMemoryRandomAccessStream::new().ok()?;
+    let props = BitmapPropertySet::new().ok()?;
+    let q_f32: f32 = (quality.clamp(1, 100) as f32) / 100.0;
+    let q_val = PropertyValue::CreateSingle(q_f32).ok()?;
+    let q_typed = BitmapTypedValue::Create(&q_val, PropertyType::Single).ok()?;
+    props.Insert(&HSTRING::from("ImageQuality"), &q_typed).ok()?;
+
+    let encoder_id = BitmapEncoder::JpegEncoderId().ok()?;
+    let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(encoder_id, &stream, &props)
+        .ok()?
+        .join()
+        .ok()?;
+    encoder
+        .SetPixelData(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+            width,
+            height,
+            96.0,
+            96.0,
+            &packed,
+        )
+        .ok()?;
+    encoder.FlushAsync().ok()?.join().ok()?;
+
+    let size = stream.Size().ok()?;
+    if !(3..=MAX_ENCODED_JPEG_BYTES).contains(&size) {
+        return None;
+    }
+    let size_u32 = u32::try_from(size).ok()?;
+    let input = stream.GetInputStreamAt(0).ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    let loaded = reader.LoadAsync(size_u32).ok()?.join().ok()?;
+    if loaded < 3 {
+        return None;
+    }
+    let mut out = vec![0u8; loaded as usize];
+    reader.ReadBytes(&mut out).ok()?;
+    if out.len() >= 3 && out[0] == 0xFF && out[1] == 0xD8 && out[2] == 0xFF {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn encode_bgra_to_jpeg(
     _bgra: &[u8],
     _width: u32,
@@ -218,7 +330,7 @@ pub fn encode_bgra_to_jpeg(
     None
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests {
     use super::*;
     use crate::media::publisher::wire::{is_valid_jpeg_prefix, parse_jpeg_dimensions};

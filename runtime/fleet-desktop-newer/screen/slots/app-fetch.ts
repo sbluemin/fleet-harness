@@ -10,6 +10,25 @@
 
 const APP_ORIGIN = "fleet-desktop://app";
 
+/**
+ * Returns true only inside macOS WKWebView (where `core/webhost/macos.rs` registers
+ * `window.webkit.messageHandlers.fleetDesktop` and `theme-boot.js` marks
+ * `document.documentElement.dataset.fleetWebview = "webkit"`). Returns false in Windows
+ * WebView2 (Chromium) and standard browsers so WebKit-only workarounds stay inactive there.
+ */
+export function isWkWebView(
+  targetWindow: Window | undefined = typeof window !== "undefined" ? window : undefined,
+): boolean {
+  if (!targetWindow) return false;
+  if (targetWindow.document?.documentElement?.dataset?.fleetWebview === "webkit") {
+    return true;
+  }
+  const wk = (targetWindow as unknown as {
+    readonly webkit?: { readonly messageHandlers?: Record<string, unknown> };
+  }).webkit;
+  return typeof wk?.messageHandlers?.fleetDesktop === "object" && wk.messageHandlers.fleetDesktop !== null;
+}
+
 export function isAppOriginRequest(
   input: RequestInfo | URL,
   baseHref: string | undefined = typeof location !== "undefined" ? location.href : undefined,
@@ -236,13 +255,15 @@ export function createAppOriginFetch(
 let fetchPatched = false;
 
 /**
- * Wraps `window.fetch` once on `fleet-desktop:` documents so any direct same-origin upload
- * (not only `ConnectionTransport.request`) converts `Blob`/`FormData`/`ReadableStream`/`Request`
- * bodies to `ArrayBuffer`.
+ * Wraps `window.fetch` once on `fleet-desktop:` WKWebView documents so any direct same-origin
+ * upload converts `Blob`/`FormData`/`ReadableStream`/`Request` bodies to `ArrayBuffer`.
+ * Delegates to the `window.fetch` already wrapped by `shim/entry.ts` (keeping streaming SSE intact)
+ * and stays inactive on Windows WebView2, where native `Blob`/`FormData` arrive whole.
  */
 export function installAppOriginFetch(): void {
   if (fetchPatched || typeof window === "undefined" || typeof window.fetch !== "function") return;
   if (window.location?.protocol !== "fleet-desktop:") return;
+  if (!isWkWebView(window)) return;
   fetchPatched = true;
   const original = window.fetch.bind(window);
   window.fetch = createAppOriginFetch(original);

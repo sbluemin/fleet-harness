@@ -654,7 +654,7 @@ export default defineConfig({
   build: {
     outDir: path.resolve(desktopDir, "dist/screen"),
     emptyOutDir: true,
-    target: "safari26",
+    target: ["safari26", "chrome140"],
     rollupOptions: {
       input: {
         index: path.resolve(screenDir, "index.html"),

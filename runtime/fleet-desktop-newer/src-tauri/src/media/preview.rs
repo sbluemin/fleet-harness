@@ -1,7 +1,8 @@
 //! Managed live-preview capture controller backing `shell.managedPrepareCapture` and `shell.managedClearCapture`.
 //!
 //! Mirrors `runtime/fleet-desktop/src/computer-capture.ts` security & verification invariants using
-//! ScreenCaptureKit (`media::capture`) + the `/__frame/<id>` scheme lane (`media::frames`).
+//! native designated-window capture (`media::capture`: ScreenCaptureKit on macOS, Windows.Graphics.Capture
+//! on Windows) + the `/__frame/<id>` scheme lane (`media::frames`).
 
 use std::{
     collections::HashMap,
@@ -85,21 +86,30 @@ impl PreviewManager {
             return json!({ "ok": false, "reason": "unavailable" });
         };
 
-        let has_permission = capture::has_screen_recording_permission();
-        let permission_reason = if has_permission {
-            None
-        } else {
-            Some("screen_recording_permission_required")
-        };
-        let _ = self
-            .publish_screen_permission(&target, permission_reason)
-            .await;
+        #[cfg(target_os = "macos")]
+        {
+            let has_permission = capture::has_screen_recording_permission();
+            let permission_reason = if has_permission {
+                None
+            } else {
+                Some("screen_recording_permission_required")
+            };
+            let _ = self
+                .publish_screen_permission(&target, permission_reason)
+                .await;
 
-        if !has_permission {
-            self.ctx
-                .log
-                .info("computer capture prepare rejected: screen recording permission required");
-            return json!({ "ok": false, "reason": "screen-recording-permission" });
+            if !has_permission {
+                self.ctx
+                    .log
+                    .info("computer capture prepare rejected: screen recording permission required");
+                return json!({ "ok": false, "reason": "screen-recording-permission" });
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Non-macOS platforms (Windows WGC) do not gate capture on macOS Screen Recording
+            // permission; publish `reason: null` to match Electron's `screenRecordingReason`.
+            let _ = self.publish_screen_permission(&target, None).await;
         }
 
         let Some(initial) = self.read_capture_target(&target, &window_id).await else {
@@ -204,11 +214,34 @@ impl PreviewManager {
         tauri::async_runtime::spawn(async move {
             let mut session = session;
 
-            // `SCStream` already paces output via `minimumFrameInterval = 1/PREVIEW_MAX_FPS`
-            // and `watch::Receiver` coalesces bursts, so avoid a second fixed-interval gate here
-            // that would alias 30 fps down to 15 fps on VSync jitter.
+            // Native capture backends (`SCStream` on macOS, WGC on Windows) already pace output
+            // to `PREVIEW_MAX_FPS` and `watch::Receiver` coalesces bursts, so avoid a second
+            // fixed-interval gate here that would alias 30 fps down to 15 fps on VSync jitter.
             let emit_latest = |frame: &Arc<capture::Frame>| {
-                let frame_id = frames::put(&label, frame.bgra.clone());
+                let Some(min_stride) = frame.width.checked_mul(4) else {
+                    return;
+                };
+                let Some(min_bytes) = (min_stride as usize).checked_mul(frame.height as usize) else {
+                    return;
+                };
+                let packed_bgra = if frame.stride == min_stride && frame.bgra.len() == min_bytes {
+                    frame.bgra.clone()
+                } else {
+                    let row_bytes = min_stride as usize;
+                    let stride_usize = frame.stride as usize;
+                    if stride_usize < row_bytes
+                        || frame.bgra.len() < stride_usize.saturating_mul(frame.height as usize)
+                    {
+                        return;
+                    }
+                    let mut packed = Vec::with_capacity(min_bytes);
+                    for y in 0..(frame.height as usize) {
+                        let start = y * stride_usize;
+                        packed.extend_from_slice(&frame.bgra[start..start + row_bytes]);
+                    }
+                    Bytes::from(packed)
+                };
+                let frame_id = frames::put(&label, packed_bgra);
                 mgr.ctx.bridge.emit(
                     "shell.capturePreviewFrame",
                     json!({

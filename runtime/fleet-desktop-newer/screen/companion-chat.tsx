@@ -15,14 +15,17 @@ import {
   mountDesktopCompanionChat,
   resolveCompanionChatBridge,
 } from "./companion-chat-entry.js";
-import { installAppOriginFetch } from "./slots/app-fetch.js";
+import { installAppOriginFetch, isWkWebView } from "./slots/app-fetch.js";
 import { installUserFonts } from "./slots/user-fonts.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
 import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
 
 function bootCompanionChat(): void {
-  installAppOriginFetch();
-  installUserFonts();
+  const wk = isWkWebView();
+  if (wk) {
+    installAppOriginFetch();
+    installUserFonts();
+  }
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Companion chat mount root #app is missing.");
@@ -35,10 +38,10 @@ function bootCompanionChat(): void {
       readonly clipboardWrite?: (input: { readonly text: string } | { readonly pngBytes: Uint8Array }) => Promise<{ readonly ok: boolean }>;
     };
   } | undefined)?.shell;
-  if (typeof rawShell?.clipboardWrite === "function") {
+  if (wk && typeof rawShell?.clipboardWrite === "function") {
     installWkClipboardFallback((input) => rawShell.clipboardWrite!(input));
   }
-  const disposeWindowDrag = typeof rawShell?.windowStartDrag === "function"
+  const disposeWindowDrag = wk && typeof rawShell?.windowStartDrag === "function"
     ? installWindowDragRegion({ startDrag: () => { void rawShell.windowStartDrag?.().catch(() => {}); } })
     : () => {};
   const handle = mountDesktopCompanionChat(rootEl, resolved.bridge);

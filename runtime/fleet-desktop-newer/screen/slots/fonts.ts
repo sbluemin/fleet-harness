@@ -1,4 +1,5 @@
 import type { BridgeDeviceFont, DesktopBridgeClient } from "../bridge-client.js";
+import { isWkWebView } from "./app-fetch.js";
 import type { FontSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
 
@@ -69,7 +70,7 @@ function normalizeFamilyList(rawNames: readonly string[], doc: Document | undefi
       canvas = doc.createElement("canvas");
       canvas.width = 1;
       canvas.height = 1;
-      if (doc.body) {
+      if (doc.body && isWkWebView(doc.defaultView ?? undefined)) {
         canvas.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;visibility:hidden;pointer-events:none;";
         doc.body.appendChild(canvas);
         attached = true;
@@ -112,7 +113,7 @@ export function createDefaultDeviceFontsProvider(
           // Fall through to native CoreText provider.
         }
       }
-      if (typeof bridge.shell?.listDeviceFonts === "function") {
+      if (bridge.bootstrap.platform === "darwin" && typeof bridge.shell?.listDeviceFonts === "function") {
         try {
           const result = await bridge.shell.listDeviceFonts();
           if (result && Array.isArray(result.families) && result.families.length > 0) {
@@ -141,7 +142,7 @@ export function resolveDesktopDeviceFontsPermission(
     ? options.targetWindow
     : typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined;
   if (win && typeof win.queryLocalFonts === "function") return "granted";
-  if (typeof bridge.shell?.listDeviceFonts === "function") return "granted";
+  if (bridge.bootstrap.platform === "darwin" && typeof bridge.shell?.listDeviceFonts === "function") return "granted";
   return "unavailable";
 }
 
