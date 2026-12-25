@@ -2337,7 +2337,19 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   /** 요청이 도착한 리스너. 등록되지 않은 소켓에서 온 요청은 어떤 게이트도 통과하지 못한다. */
   function listenerForRequest(req: http.IncomingMessage): ListenerIdentity | null {
-    return resolveListenerIdentity(listeners, req.socket);
+    const listener = resolveListenerIdentity(listeners, req.socket);
+    return localKeyRequired && listener?.audience === "local" ? forwardedIdentity(listener, req) : listener;
+  }
+
+  /**
+   * 토큰을 요구하는 Console에는 관리 Desktop의 터널로 들어오고, 그 로컬 포트는 이 리스너의 포트와 다를 수 있다. 그래서
+   * 루프백의 다른 포트를 가리키는 Host를 그 요청의 주소로 받는다. Host 검사가 막던 브라우저 발 요청은 토큰을 실을 수
+   * 없어 어차피 거절되고, Origin은 이 주소와 그대로 대조한다.
+   */
+  function forwardedIdentity(listener: ListenerIdentity, req: http.IncomingMessage): ListenerIdentity {
+    const port = Number(/^127\.0\.0\.1:([1-9]\d{0,4})$/u.exec(req.headers.host ?? "")?.[1]);
+    if (!(port <= 65535) || port === listener.port) return listener;
+    return { ...listener, host: "127.0.0.1", port, origin: listenerOrigin("127.0.0.1", port, false) };
   }
 
   /**

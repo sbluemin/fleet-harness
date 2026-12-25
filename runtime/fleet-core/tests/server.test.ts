@@ -282,6 +282,15 @@ describe("console agent observability", () => {
     expect((await fetch(`${origin}/api/v1/browser`, { headers: key })).status).toBe(200);
     expect(await upgrade(key)).toBe(true);
     expect((await fetch(`${origin}${DESKTOP_BROWSER_EVENTS_PATH}`, { headers: { ...key, [DESKTOP_BROWSER_OWNER_HEADER]: ownerId } })).status).toBeGreaterThanOrEqual(400);
+    // 터널의 로컬 포트가 달라도 그 주소로 온 요청은 통과한다. 토큰이나 출처가 어긋나면 그대로 막힌다.
+    const tunneled = (headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+      http.request(`${origin}/api/v1/events/ticket`, { method: "POST", headers: { Host: "127.0.0.1:1", "Content-Type": "application/json", ...headers } }, (response) => { response.resume(); resolve(response.statusCode ?? 0); })
+        .on("error", reject).end("{}");
+    });
+    expect(await tunneled({ ...key, Origin: "http://127.0.0.1:1" })).toBe(200);
+    expect(await tunneled({ Origin: "http://127.0.0.1:1" })).toBe(401);
+    expect(await tunneled({ ...key, Origin: "http://127.0.0.1:2" })).toBeGreaterThanOrEqual(400);
+    expect(await tunneled({ ...key, Host: "attacker.test:1", Origin: "http://attacker.test:1" })).toBe(403);
     // Console이 자기를 부르는 요청도 같은 문을 지난다.
     expect((await fetch(`${origin}/api/v1/quota/summary`, { headers: { ...key, Origin: origin } })).status).toBe(200);
   });
