@@ -44,6 +44,11 @@ import type {
 import { projectCommodoreRoutines } from "../shared/world-routine-commands.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
+import {
+  MAX_WORLD_PLACE_RADIUS,
+  WORLD_VILLAGE_OVERFLOW_LAST_RING,
+  WORLD_VILLAGE_OVERFLOW_RINGS,
+} from "./engine/world-scale.js";
 import { getWorldT } from "./i18n/index.js";
 import {
   pruneLocalSpeeches,
@@ -222,7 +227,7 @@ export function resolvePlayerCurrentZone(
   return next;
 }
 const MAX_VISIBLE_OUTPOSTS = 8;
-export const MAX_WORLD_PLACE_RADIUS = 164.0;
+export { MAX_WORLD_PLACE_RADIUS };
 
 function nudgeClearOfBrook(x: number, z: number, clearance: number): { readonly x: number; readonly z: number } {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X) return { x, z };
@@ -289,7 +294,7 @@ function resolveVillageAnchor(
   // 30~36명+ 규모에서도 마을 원·광장·시냇물과 절대 겹치지 않는 최대 여유 자리를 선택한다.
   const overflowIdx = idx - VILLAGE_ANCHOR_SLOTS.length;
   const maxPlaceR = MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35;
-  const candidateRings = [94.0, 120.0, 136.0, 150.0, Math.min(158.0, maxPlaceR)];
+  const candidateRings = [...WORLD_VILLAGE_OVERFLOW_RINGS, Math.min(WORLD_VILLAGE_OVERFLOW_LAST_RING, maxPlaceR)];
   const steps = 72;
   const phase = -Math.PI * 0.85 + overflowIdx * 2.3999632297;
   let globalBestX = 0;

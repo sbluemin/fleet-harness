@@ -122,17 +122,60 @@ import {
   type WorldModelSlot,
 } from "./world-asset-registry.js";
 import { createWorldNavGrid, type WorldNavGrid } from "./world-nav-grid.js";
+import {
+  WORLD_BROOK_PLANE_SEGMENTS_X,
+  WORLD_BROOK_PLANE_WIDTH,
+  WORLD_CLOUD_DRIFT_HALF,
+  WORLD_CLOUD_INNER_LIFT_END_RADIUS,
+  WORLD_CLOUD_INNER_LIFT_START_RADIUS,
+  WORLD_FLOWER_CHUNK_GRID,
+  WORLD_FOOTHILL_CRAG_COUNT,
+  WORLD_FOOTHILL_CRAG_MIN_RADIUS,
+  WORLD_FOOTHILL_GROVE_COUNT,
+  WORLD_FOOTHILL_GROVE_MIN_RADIUS,
+  WORLD_GRASS_CHUNK_GRID,
+  WORLD_HORIZON_ATMO_END_RADIUS,
+  WORLD_HORIZON_ATMO_START_RADIUS,
+  WORLD_HORIZON_BACK_COUNT,
+  WORLD_HORIZON_BACK_MAX_RADIUS,
+  WORLD_HORIZON_BACK_MIN_RADIUS,
+  WORLD_HORIZON_FRONT_COUNT,
+  WORLD_HORIZON_FRONT_MAX_RADIUS,
+  WORLD_HORIZON_FRONT_MIN_RADIUS,
+  WORLD_MAX_FIREFLIES,
+  WORLD_MAX_FLOWERS,
+  WORLD_MAX_FLOWERS_PER_CHUNK,
+  WORLD_MAX_GRASS,
+  WORLD_MAX_GRASS_PER_CHUNK,
+  WORLD_MID_GROVE_MIN_RADIUS,
+  WORLD_MID_GROVE_SPAN,
+  WORLD_OUTER_GAZEBO_POS,
+  WORLD_OUTER_LIGHTHOUSE_POS,
+  WORLD_PLAY_RADIUS,
+  WORLD_RIM_ATMO_END_RADIUS,
+  WORLD_RIM_ATMO_START_RADIUS,
+  WORLD_RIM_COLOR_END_RADIUS,
+  WORLD_RIM_MIST_END_RADIUS,
+  WORLD_RIM_MIST_START_RADIUS,
+  WORLD_RIM_RIDGE_SHADE_END_RADIUS,
+  WORLD_RIM_RISE_END_RADIUS,
+  WORLD_RIM_SHOULDER_END_RADIUS,
+  WORLD_RIM_SHOULDER_PEAK_RADIUS,
+  WORLD_RIM_VALLEY_MIST_END_RADIUS,
+  WORLD_SPATIAL_GRID_HALF_EXTENT,
+  WORLD_TERRAIN_CORRIDOR_HALF_X,
+  WORLD_TERRAIN_SIZE,
+  worldGlslFloat,
+} from "./world-scale.js";
 
 /**
  * 넓게 펼쳐진 초원 마을(Meadow Village) + 심시티 스타일 사령관별 마을(Village) & Theater 구역(District) 3D 씬.
  *
- * - 지형 380×380m, 이동 반경 88m, 산맥 시작 r > 88m.
+ * - 지형 760×760m, 이동 반경 176m, 산맥 시작 r > 176m (크기 상수는 `world-scale.ts`).
  * - 정적 자연물(나무·덤불·울타리·다리·가로등·벤치·접지 AO)과 마을/구역 건축물(Tier 0~5)을
  *   `instanced-buckets.ts`로 배칭해 수십~수백 구역에서도 draw call을 낮게 유지하고 GPU 누수를 0으로 억제한다.
  * - 심시티 구역 호버/선택용 공유 셰이더 하이라이트 링 2개만 상주시켜 `setDistrictHighlight`로 즉시 이동한다.
  */
-
-export const WORLD_PLAY_RADIUS = 176;
 
 /** 중앙 길드 광장 좌측 앞마당 「함대 소집 종 (Parade Bell)」 좌표 및 피킹 반경 (넓힌 광장·우물·이정표 비충돌). */
 export const PARADE_BELL_POS = {
@@ -1540,7 +1583,7 @@ mat3 twNormalMat3(mat3 m) {
   }
 
   // 1. 초원 지형 메쉬 (760m x 760m 비균일 적응형 격자 — 시냇물 회랑 x∈[-176,176], z∈[-10,30]에서 0.95×0.62m 고해상도, 1 draw call)
-  const TERRAIN_SIZE = 760;
+  const TERRAIN_SIZE = WORLD_TERRAIN_SIZE;
   const BROOK_WATER_Y = -0.045;
   const BROOK_STEPPING_STONE_XS: readonly number[] = [-142.0, -98.0, -52.0, -26.0, 18.5, 50.0, 96.0, 140.0];
 
@@ -1560,8 +1603,8 @@ mat3 twNormalMat3(mat3 m) {
   function createAdaptiveTerrainGeometry(): { geometry: BufferGeometry; colorAttr: BufferAttribute } {
     const half = TERRAIN_SIZE * 0.5;
     const xs = buildAdaptiveAxis(-half, [
-      [-176, 6.8],
-      [176, 0.95],
+      [-WORLD_TERRAIN_CORRIDOR_HALF_X, 6.8],
+      [WORLD_TERRAIN_CORRIDOR_HALF_X, 0.95],
       [half, 6.8],
     ]);
     const zs = buildAdaptiveAxis(-half, [
@@ -1665,7 +1708,7 @@ mat3 twNormalMat3(mat3 m) {
         }
         // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
         float outerDistColor = length(vTerrainWorldPos.xz);
-        float hillMask = smoothstep(166.0, 208.0, outerDistColor);
+        float hillMask = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RIDGE_SHADE_END_RADIUS)}, outerDistColor);
         float hAng = 0.0;
         if (hillMask > 0.001) {
           hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
@@ -1745,10 +1788,10 @@ mat3 twNormalMat3(mat3 m) {
         #include <fog_fragment>
         // 176m 외곽 언덕 거리·고도 기반 3단 대기 원근 연무 (기슭 골짜기 안개 · 중턱 설선 명료도 · 상부 능선 하늘 동화)
         float outerDist = length(vTerrainWorldPos.xz);
-        float outerT = smoothstep(166.0, 344.0, outerDist);
+        float outerT = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_ATMO_END_RADIUS)}, outerDist);
         if (outerT > 0.001) {
-          float valleyMist = smoothstep(22.0, 2.0, vTerrainWorldPos.y) * smoothstep(166.0, 224.0, outerDist);
-          float crestVeil = smoothstep(40.0, 72.0, vTerrainWorldPos.y) * smoothstep(245.0, 348.0, outerDist);
+          float valleyMist = smoothstep(22.0, 2.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_VALLEY_MIST_END_RADIUS)}, outerDist);
+          float crestVeil = smoothstep(40.0, 72.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_MIST_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RISE_END_RADIUS)}, outerDist);
           float midAtmo = outerT * mix(0.14, 0.11, uNight);
           float valleyAtmo = valleyMist * mix(0.18, 0.12, uNight);
           float crestAtmo = crestVeil * mix(0.22, 0.16, uNight);
@@ -1766,7 +1809,7 @@ mat3 twNormalMat3(mat3 m) {
   root.add(terrainMesh);
 
   // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
-  const brookGeo = new PlaneGeometry(368, 56, 180, 28);
+  const brookGeo = new PlaneGeometry(WORLD_BROOK_PLANE_WIDTH, 56, WORLD_BROOK_PLANE_SEGMENTS_X, 28);
   brookGeo.rotateX(-Math.PI * 0.5);
   const brookWarmLightUniforms = Array.from({ length: BROOK_MAX_WARM_LIGHTS }, () => new Vector4(0, 0, 1, 0));
   const brookWarmLightCandidates: { readonly x: number; readonly z: number; readonly radius: number; readonly strength: number }[] = [];
@@ -1895,7 +1938,7 @@ mat3 twNormalMat3(mat3 m) {
   const CLOUD_WIND_Z = 0.32 / CLOUD_WIND_LEN;
   const CLOUD_PERP_X = -CLOUD_WIND_Z;
   const CLOUD_PERP_Z = CLOUD_WIND_X;
-  const CLOUD_DRIFT_HALF = 470;
+  const CLOUD_DRIFT_HALF = WORLD_CLOUD_DRIFT_HALF;
   const CLOUD_DRIFT_SPAN = CLOUD_DRIFT_HALF * 2;
 
   const driftingClouds: readonly DriftingCloudSpec[] = [
@@ -3321,16 +3364,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   let hoverFadeAlpha = 0;
   let hoverDisplayedDistrict: WorldDistrictSpec | null = null;
 
-  // 5. GPU 바람 파동(Wind Gust) 4×4 프러스텀 컬링 청크 인스탄싱 풀잎(6,400개, 12-tri 2단 곡선 터프트) & 들꽃(1,500개) & 야간 반딧불이(84개)
-  const GRASS_CHUNK_GRID = 8;
+  // 5. GPU 바람 파동(Wind Gust) 8×8 프러스텀 컬링 청크 인스탄싱 풀잎(28,000개, 12-tri 2단 곡선 터프트) & 6×6 청크 들꽃(5,400개) & 야간 반딧불이(128개)
+  const GRASS_CHUNK_GRID = WORLD_GRASS_CHUNK_GRID;
   const GRASS_CHUNK_COUNT = GRASS_CHUNK_GRID * GRASS_CHUNK_GRID;
-  const MAX_GRASS = 28000;
-  const MAX_GRASS_PER_CHUNK = 1100;
-  const FLOWER_CHUNK_GRID = 6;
+  const MAX_GRASS = WORLD_MAX_GRASS;
+  const MAX_GRASS_PER_CHUNK = WORLD_MAX_GRASS_PER_CHUNK;
+  const FLOWER_CHUNK_GRID = WORLD_FLOWER_CHUNK_GRID;
   const FLOWER_CHUNK_COUNT = FLOWER_CHUNK_GRID * FLOWER_CHUNK_GRID;
-  const MAX_FLOWERS = 5400;
-  const MAX_FLOWERS_PER_CHUNK = 360;
-  const MAX_FIREFLIES = 128;
+  const MAX_FLOWERS = WORLD_MAX_FLOWERS;
+  const MAX_FLOWERS_PER_CHUNK = WORLD_MAX_FLOWERS_PER_CHUNK;
+  const MAX_FIREFLIES = WORLD_MAX_FIREFLIES;
 
   function createGrassTuftGeometry(): BufferGeometry {
     const positions: number[] = [];
@@ -3859,11 +3902,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   let terrainZoneCache: TerrainTerraceCache[] = [];
   let terrainVillageCache: TerrainTerraceCache[] = [];
   let precomputedRoads: PrecomputedRoadSeg[] = [];
-  const roadGrid = new SpatialGrid2D(186, 16, 2048);
-  const colliderGrid = new SpatialGrid2D(186, 8, 8192);
-  const grassClearGrid = new SpatialGrid2D(186, 8, 4096);
-  const grassBoxGrid = new SpatialGrid2D(186, 8, 2048);
-  const occluderGrid = new SpatialGrid2D(186, 12, 8192);
+  const roadGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 16, 2048);
+  const colliderGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 8, 8192);
+  const grassClearGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 8, 4096);
+  const grassBoxGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 8, 2048);
+  const occluderGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 12, 8192);
   let maxColliderRadius = 1.5;
   let maxGrassClearRadius = 2.0;
   const gridQueryScratch: number[] = [];
@@ -4313,7 +4356,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return null;
   }
 
-  /** 연속 초원 지형 높이 계산 (마을 테라스 평탄화 + 88m 이후 산맥 상승 + 마른 골짜기 음수 침하 방지) */
+  /** 연속 초원 지형 높이 계산 (마을 테라스 평탄화 + 플레이 반경 이후 산맥 상승 + 마른 골짜기 음수 침하 방지) */
   function getTerrainBaseHeight(x: number, z: number): number {
     const rCenter2 = x * x + z * z;
 
@@ -4327,12 +4370,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 원경 목초지 언덕 & 산맥 실루엣 (r > 176m 부터 부드럽게 솟아오름)
     if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
       const rCenter = Math.sqrt(rCenter2);
-      const rimT = smoothstep(WORLD_PLAY_RADIUS, 348, rCenter);
+      const rimT = smoothstep(WORLD_PLAY_RADIUS, WORLD_RIM_RISE_END_RADIUS, rCenter);
       const ang = Math.atan2(z, x);
       const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
       // 앞 언덕의 둥근 어깨와 뒤 능선의 안부를 엇갈리게 배치한다. 플레이 반경 안쪽은 그대로 둔다.
       const fold = Math.sin(ang * 13 + Math.cos(ang * 4) * 1.5);
-      const shoulder = smoothstep(WORLD_PLAY_RADIUS + 12, 241, rCenter + fold * 12) * (1 - smoothstep(241, 298, rCenter));
+      const shoulder = smoothstep(WORLD_PLAY_RADIUS + 12, WORLD_RIM_SHOULDER_PEAK_RADIUS, rCenter + fold * 12) * (1 - smoothstep(WORLD_RIM_SHOULDER_PEAK_RADIUS, WORLD_RIM_SHOULDER_END_RADIUS, rCenter));
       h += shoulder * (6 + fold * 4) + rimT * rimT * (42 * ridge - fold * 4);
     }
 
@@ -4468,8 +4511,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return geo;
   }
 
-  const HORIZON_FRONT_COUNT = 132;
-  const HORIZON_BACK_COUNT = 104;
+  const HORIZON_FRONT_COUNT = WORLD_HORIZON_FRONT_COUNT;
+  const HORIZON_BACK_COUNT = WORLD_HORIZON_BACK_COUNT;
   const HORIZON_TREE_COUNT = HORIZON_FRONT_COUNT + HORIZON_BACK_COUNT;
   const horizonTrunkGeo = new CylinderGeometry(0.22, 0.42, 1.0, 5);
   horizonTrunkGeo.translate(0, 0.5, 0);
@@ -4538,7 +4581,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         /* glsl */ `
         #include <fog_fragment>
         float hDist = length(vHorizonWorldPos.xz);
-        float hT = smoothstep(172.0, 265.0, hDist);
+        float hT = smoothstep(${worldGlslFloat(WORLD_HORIZON_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_HORIZON_ATMO_END_RADIUS)}, hDist);
         float hAtmo = clamp(hT * mix(0.46, 0.32, uNight), 0.0, 0.52);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uAtmoColor, hAtmo);
         `,
@@ -4550,8 +4593,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   horizonTrunkInst.frustumCulled = true;
   horizonCanopyInst.frustumCulled = true;
 
-  const OUTER_LIGHTHOUSE_POS = { x: -182, z: -92 } as const;
-  const OUTER_GAZEBO_POS = { x: 178, z: -72 } as const;
+  const OUTER_LIGHTHOUSE_POS = WORLD_OUTER_LIGHTHOUSE_POS;
+  const OUTER_GAZEBO_POS = WORLD_OUTER_GAZEBO_POS;
 
   // 서쪽 언덕 「별빛 등대」 야간·노을 회전 볼류메트릭 황금빛 탐조등 빔 (끝단 알파 페이드 + 프레넬 소프트 엣지, 원반 단면 제거)
   const lighthouseBeamPivot = new Group();
@@ -4725,8 +4768,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const layerCount = isBackLayer ? HORIZON_BACK_COUNT : HORIZON_FRONT_COUNT;
     const baseAngle = (isBackLayer ? Math.PI / layerCount : 0) + (layerIdx / layerCount) * Math.PI * 2;
     const angleJitter = (hash2(i * 1.91, 3.73) - 0.5) * (isBackLayer ? 0.052 : 0.036);
-    const minR = isBackLayer ? 216.0 : 182.0;
-    const maxR = isBackLayer ? 248.0 : 204.0;
+    const minR = isBackLayer ? WORLD_HORIZON_BACK_MIN_RADIUS : WORLD_HORIZON_FRONT_MIN_RADIUS;
+    const maxR = isBackLayer ? WORLD_HORIZON_BACK_MAX_RADIUS : WORLD_HORIZON_FRONT_MAX_RADIUS;
     const waveAmp = isBackLayer ? 5.0 : 3.4;
     const groveWave =
       Math.sin(baseAngle * (isBackLayer ? 5.0 : 7.0) + (isBackLayer ? 1.7 : 0.6)) * waveAmp
@@ -4842,7 +4885,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     let rx = nextX;
     let rz = nextZ;
 
-    // 1. 외곽 목장 경계 (반경 88m 부드러운 원형 클램프)
+    // 1. 외곽 목장 경계 (플레이 반경 부드러운 원형 클램프)
     const distFromOrigin2 = rx * rx + rz * rz;
     if (distFromOrigin2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
       const s = WORLD_PLAY_RADIUS / Math.sqrt(distFromOrigin2);
@@ -6671,7 +6714,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
     lighthouseBeamPivot.position.set(lhx, lhy + 11.45, lhz);
 
-    // 2. 동쪽 언덕 「바람 전망 정자 (Hilltop Gazebo)」 (88, -36)
+    // 2. 동쪽 언덕 「바람 전망 정자 (Hilltop Gazebo)」 (178, -72)
     const gzx = OUTER_GAZEBO_POS.x;
     const gzz = OUTER_GAZEBO_POS.z;
     const gzy = getTerrainBaseHeight(gzx, gzz) - 0.32;
@@ -10609,14 +10652,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       // 176m 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
       const rDist = Math.hypot(vx, vz);
       if (rDist > WORLD_PLAY_RADIUS - 4) {
-        const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, 305, rDist);
+        const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, WORLD_RIM_COLOR_END_RADIUS, rDist);
         const slopeWave = Math.sin(vx * 0.026 + Math.cos(vz * 0.024) * 1.6) * 0.5 + 0.5;
         const crestFactor = smoothstep(10.0, 58.0, vy);
         const hollowFactor = 1 - smoothstep(1.2, 18.0, vy);
         tmpCol.lerp(cHillSlope, hillT * 0.50);
         tmpCol.lerp(cHillCrest, hillT * crestFactor * (0.30 + slopeWave * 0.24));
         tmpCol.lerp(cHillHollow, hillT * hollowFactor * 0.34);
-        const farMistT = smoothstep(245, 355, rDist);
+        const farMistT = smoothstep(WORLD_RIM_MIST_START_RADIUS, WORLD_RIM_MIST_END_RADIUS, rDist);
         tmpCol.lerp(cHillMist, farMistT * 0.28);
       }
 
@@ -11036,7 +11079,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     for (let mi = 0; mi < midOuterCount; mi += 1) {
       const baseAng = (mi / midOuterCount) * Math.PI * 2 + 0.14;
       const ang = baseAng + (hash2(mi * 3.7, 11.1) - 0.5) * 0.18;
-      const rad = 88.0 + hash2(mi * 5.3, 7.9) * 58.0;
+      const rad = WORLD_MID_GROVE_MIN_RADIUS + hash2(mi * 5.3, 7.9) * WORLD_MID_GROVE_SPAN;
       const [primary, secondary] = groveSpecies[mi % groveSpecies.length]!;
       forestGroves.push({
         x: Math.cos(ang) * rad,
@@ -11065,11 +11108,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     for (const [fx, fz, pKind, sKind] of outerFillGroves) {
       forestGroves.push({ x: fx, z: fz, radius: 9.2, count: 6, primary: pKind, secondary: sKind });
     }
-    const foothillCount = 38;
+    const foothillCount = WORLD_FOOTHILL_GROVE_COUNT;
     for (let fi = 0; fi < foothillCount; fi += 1) {
       const baseAng = (fi / foothillCount) * Math.PI * 2 + 0.07;
       const ang = baseAng + (hash2(fi * 4.9, 17.3) - 0.5) * 0.16;
-      const rad = 148.0 + hash2(fi * 6.1, 13.7) * 21.0;
+      const rad = WORLD_FOOTHILL_GROVE_MIN_RADIUS + hash2(fi * 6.1, 13.7) * 21.0;
       const [primary, secondary] = groveSpecies[(fi + 2) % groveSpecies.length]!;
       forestGroves.push({
         x: Math.cos(ang) * rad,
@@ -11383,10 +11426,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     // (e) 176m 산맥 경계 층상 암반 (foothill-crag.glb, r = 160..174m 전 방위 44기 보강)
     if (assetRegistry.hasCustomModel("foothill-crag")) {
-      const cragCount = 44;
+      const cragCount = WORLD_FOOTHILL_CRAG_COUNT;
       for (let ci = 0; ci < cragCount; ci += 1) {
         const ang = (ci / cragCount) * Math.PI * 2 + (hash2(ci * 2.9, 6.7) - 0.5) * 0.12;
-        const rad = 160.5 + hash2(ci * 5.1, 14.3) * 13.0;
+        const rad = WORLD_FOOTHILL_CRAG_MIN_RADIUS + hash2(ci * 5.1, 14.3) * 13.0;
         const cx = Math.cos(ang) * rad;
         const cz = Math.sin(ang) * rad;
         if (isInBrookChannel(cx, cz, 4.5)) continue;
@@ -13707,7 +13750,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const cx = wrapped * CLOUD_WIND_X + cl.cross * CLOUD_PERP_X;
         const cz = wrapped * CLOUD_WIND_Z + cl.cross * CLOUD_PERP_Z;
         const horizDist = Math.hypot(cx, cz);
-        const innerLift = (1 - smoothstep(210, 360, horizDist)) * 12.0;
+        const innerLift = (1 - smoothstep(WORLD_CLOUD_INNER_LIFT_START_RADIUS, WORLD_CLOUD_INNER_LIFT_END_RADIUS, horizDist)) * 12.0;
         const bobY = Math.sin(elapsed * 0.25 + ci * 1.3) * 0.32;
         const cloudY = cl.altY + innerLift + bobY;
         const effScale = cl.scale * Math.max(0.01, edgeFade);

@@ -1,4 +1,12 @@
 import { Vector4 } from "three";
+import {
+  WORLD_BROOK_DISCARD_X,
+  WORLD_BROOK_FADE_START_X,
+  WORLD_BROOK_TAPER_END_X,
+  WORLD_BROOK_TAPER_START_X,
+  WORLD_ROAD_BROOK_FADE_HALF_X,
+  worldGlslFloat,
+} from "./world-scale.js";
 
 /**
  * 초원 씬(meadow-scene.ts) 전용 WebGL2/GLSL3 셰이더 모음.
@@ -197,14 +205,14 @@ void main() {
   float across = wz - centerZ;
   float rawShore = abs(across) / halfWidth;
   // 강둑 요철(최대 0.118)과 페더(0.068)를 포함해도 수면 알파가 0인 바깥은 먼저 제외한다.
-  if (rawShore > 1.36 || abs(wx) >= 171.8) discard;
+  if (rawShore > 1.36 || abs(wx) >= ${worldGlslFloat(WORLD_BROOK_DISCARD_X)}) discard;
 
   // 완만한 자연 강변 굴곡(모래톱·잔자갈 굽이)을 더해 직선 리본 느낌 해소
   float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.14
     + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.065
     + (vnoise(vWorldPos.xz * 3.10) - 0.5) * 0.030;
   // 시냇물 양끝(±164.5..171.6m) 수로 폭 자연 테이퍼링 — 샘물 바위(±170.8m) 안쪽까지 자연 유입
-  float endNarrow = smoothstep(164.5, 171.6, abs(wx)) * 0.56;
+  float endNarrow = smoothstep(${worldGlslFloat(WORLD_BROOK_TAPER_START_X)}, ${worldGlslFloat(WORLD_BROOK_TAPER_END_X)}, abs(wx)) * 0.56;
   float effShore = rawShore + endNarrow + bankOrganic;
 
   // 목교 6기 교각·교대 부근 부드러운 물결 근접도 및 교량 하부 은은한 수면 음영
@@ -232,7 +240,7 @@ void main() {
   float shoreFeatherNoise = (vnoise(vWorldPos.xz * 1.75 + vec2(2.3, -1.7)) - 0.5) * 0.09
     + (pebFine - 0.5) * 0.045;
   float bankAlpha = 1.0 - smoothstep(0.82, 1.12, effShore + shoreFeatherNoise);
-  float channelFade = 1.0 - smoothstep(167.5, 171.8, abs(wx));
+  float channelFade = 1.0 - smoothstep(${worldGlslFloat(WORLD_BROOK_FADE_START_X)}, ${worldGlslFloat(WORLD_BROOK_DISCARD_X)}, abs(wx));
 
   vec3 col = vec3(0.0);
   float waterAlpha = 0.0;
@@ -738,7 +746,7 @@ const ROAD_RIBBON_MASK_BODY = /* glsl */ `
   if (across < 0.02) discard;
 
   float brookFade = 1.0;
-  if (abs(vWorldPos.x) < 134.0) {
+  if (abs(vWorldPos.x) < ${worldGlslFloat(WORLD_ROAD_BROOK_FADE_HALF_X)}) {
     float centerZ = 14.2
       - cos(vWorldPos.x * 0.068) * 4.2
       + sin(vWorldPos.x * 0.036 + 0.35) * 4.4

@@ -16,6 +16,7 @@ import {
   type WorldCameraMode,
   type WorldLifecycleState,
 } from "../../shared/world-types.js";
+import { WORLD_FLIGHT_CLAMP, WORLD_ORBIT_CLAMP } from "./world-scale.js";
 
 /**
  * 데스크톱 3인칭 플레이어 물리 이동(`WASD`/방향키 가감속, `Shift` 질주, `Space` 점프, 장애물 슬라이딩 충돌) 및
@@ -725,8 +726,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const cameraTarget = new Vector3(0.4, 1.45, 2.2);
 
   // 심시티 구역 선택 시 일시적인 쿼터뷰 포커스 상태 & RTS 하늘 비행 모드 상태
-  const ORBIT_CLAMP = 166;
-  const FLIGHT_CLAMP = 170;
+  const ORBIT_CLAMP = WORLD_ORBIT_CLAMP;
+  const FLIGHT_CLAMP = WORLD_FLIGHT_CLAMP;
   const FLIGHT_TARGET_ALT = 18.0;
   const FLIGHT_REDUCED_MOTION_ALT = 10.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;

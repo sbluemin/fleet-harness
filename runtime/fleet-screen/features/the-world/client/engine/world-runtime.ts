@@ -177,6 +177,15 @@ import {
   updateSpatialAmbience,
   type WorldFootstepSurface,
 } from "./world-audio.js";
+import {
+  WORLD_CAMERA_FAR,
+  WORLD_DISTRICT_PICK_MAX_DIST,
+  WORLD_GROUND_PICK_CLAMP,
+  WORLD_GROUND_PICK_MAX_DIST,
+  WORLD_LANDMARK_PICK_MAX_DIST,
+  WORLD_PLAZA_PROP_PICK_MAX_DIST,
+  WORLD_TROPHY_PICK_MAX_DIST,
+} from "./world-scale.js";
 
 /**
  * Three.js 0.187 메인 초원 월드 런타임 (성능 최적화 + 심시티 마을·구역 연동).
@@ -805,7 +814,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   acquireUnitGeometries();
 
   const scene = new Scene();
-  const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 1480);
+  const camera = new PerspectiveCamera(46, 16 / 9, 0.4, WORLD_CAMERA_FAR);
   // 초기 카메라가 지면 내부 원점(0,0,0)에 머물러 프리웜 렌더에 노출되지 않도록 개방된 광장 부감으로 초기화한다.
   camera.position.set(0, 5.2, 16.5);
   camera.lookAt(0, 1.1, 4.0);
@@ -5905,7 +5914,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return false;
       const mbY = meadow.getGroundHeight(MAILBOX_POS.x, MAILBOX_POS.z) + 0.95;
       const t = (mbY - origin.y) / direction.y;
-      if (t <= 0 || t > 180) return false;
+      if (t <= 0 || t > WORLD_PLAZA_PROP_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - MAILBOX_POS.x, wz - MAILBOX_POS.z) <= MAILBOX_POS.radius + 0.45;
@@ -5927,7 +5936,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return false;
       const py = meadow.getGroundHeight(STARLIGHT_POND_POS.x, STARLIGHT_POND_POS.z) + 0.15;
       const t = (py - origin.y) / direction.y;
-      if (t <= 0 || t > 180) return false;
+      if (t <= 0 || t > WORLD_PLAZA_PROP_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - STARLIGHT_POND_POS.x, wz - STARLIGHT_POND_POS.z) <= STARLIGHT_POND_POS.radius + 0.45;
@@ -6659,7 +6668,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const aXz = direction.x * direction.x + direction.z * direction.z;
       const hasDirY = Math.abs(direction.y) >= 1e-5;
       let best: WorldDistrictSpec | null = null;
-      let bestT = 420;
+      let bestT = WORLD_DISTRICT_PICK_MAX_DIST;
 
       for (let vi = 0; vi < currentVillages.length; vi += 1) {
         const v = currentVillages[vi]!;
@@ -6736,7 +6745,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return null;
 
       const t0 = (0.46 - origin.y) / direction.y;
-      if (t0 <= 0 || t0 > 920) return null;
+      if (t0 <= 0 || t0 > WORLD_GROUND_PICK_MAX_DIST) return null;
       const wx = origin.x + direction.x * t0;
       const wz = origin.z + direction.z * t0;
 
@@ -6765,19 +6774,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 아래쪽 지면을 향한 광선만 허용 (하늘 클릭 제외)
       if (direction.y >= -1e-4) return null;
 
-      const GROUND_CLAMP = 170;
+      const GROUND_CLAMP = WORLD_GROUND_PICK_CLAMP;
       const t0 = -origin.y / direction.y;
-      if (t0 <= 0 || t0 > 920) return null;
+      if (t0 <= 0 || t0 > WORLD_GROUND_PICK_MAX_DIST) return null;
       const wx0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t0));
       const wz0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t0));
 
       // 2차 실제 지형 높이 보정
       const gy = meadow.getGroundHeight(wx0, wz0);
       const t1 = (gy - origin.y) / direction.y;
-      const wx = t1 > 0 && t1 <= 920
+      const wx = t1 > 0 && t1 <= WORLD_GROUND_PICK_MAX_DIST
         ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t1))
         : wx0;
-      const wz = t1 > 0 && t1 <= 920
+      const wz = t1 > 0 && t1 <= WORLD_GROUND_PICK_MAX_DIST
         ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t1))
         : wz0;
 
@@ -6811,7 +6820,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       const nbY = meadow.getGroundHeight(WORLD_NOTICE_BOARD_POS.x, WORLD_NOTICE_BOARD_POS.z) + 1.1;
       const t = (nbY - origin.y) / direction.y;
-      if (t <= 0 || t > 220) return false;
+      if (t <= 0 || t > WORLD_LANDMARK_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - WORLD_NOTICE_BOARD_POS.x, wz - WORLD_NOTICE_BOARD_POS.z) <= WORLD_NOTICE_BOARD_POS.radius + 0.4;
@@ -6834,7 +6843,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return false;
       const ghY = meadow.getGroundHeight(WORLD_GUILD_HALL_POS.x, WORLD_GUILD_HALL_POS.z) + 1.8;
       const t = (ghY - origin.y) / direction.y;
-      if (t <= 0 || t > 220) return false;
+      if (t <= 0 || t > WORLD_LANDMARK_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - WORLD_GUILD_HALL_POS.x, wz - WORLD_GUILD_HALL_POS.z) <= WORLD_GUILD_HALL_POS.radius;
@@ -6857,7 +6866,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return false;
       const rtY = meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z) + 1.1;
       const t = (rtY - origin.y) / direction.y;
-      if (t <= 0 || t > 220) return false;
+      if (t <= 0 || t > WORLD_LANDMARK_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - WORLD_ROUNDTABLE_POS.x, wz - WORLD_ROUNDTABLE_POS.z) <= WORLD_ROUNDTABLE_POS.radius;
@@ -6884,7 +6893,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (groundY < 0.05) continue;
         const wmY = groundY + 1.55;
         const t = (wmY - origin.y) / direction.y;
-        if (t <= 0 || t > 220) continue;
+        if (t <= 0 || t > WORLD_LANDMARK_PICK_MAX_DIST) continue;
         const wx = origin.x + direction.x * t;
         const wz = origin.z + direction.z * t;
         const dist = Math.hypot(wx - pos.x, wz - pos.z);
@@ -6925,7 +6934,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (pos.y < 0.05) continue;
         const hitY = pos.y + 1.3;
         const t = (hitY - origin.y) / direction.y;
-        if (t <= 0 || t > 200) continue;
+        if (t <= 0 || t > WORLD_TROPHY_PICK_MAX_DIST) continue;
         const wx = origin.x + direction.x * t;
         const wz = origin.z + direction.z * t;
         const dist = Math.hypot(wx - pos.x, wz - pos.z);
@@ -6957,7 +6966,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return false;
       const cbY = meadow.getGroundHeight(WORLD_CAMPFIRE_BENCH_POS.x, WORLD_CAMPFIRE_BENCH_POS.z) + 0.55;
       const t = (cbY - origin.y) / direction.y;
-      if (t <= 0 || t > 180) return false;
+      if (t <= 0 || t > WORLD_PLAZA_PROP_PICK_MAX_DIST) return false;
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - WORLD_CAMPFIRE_BENCH_POS.x, wz - WORLD_CAMPFIRE_BENCH_POS.z) <= WORLD_CAMPFIRE_BENCH_POS.radius;
