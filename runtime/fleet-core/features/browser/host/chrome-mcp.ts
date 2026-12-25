@@ -24,6 +24,7 @@ import {
   type BrowserPluginOptions,
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
+import { SHARED_CHROME_GROUP, createChromeSharedGroup } from "./chrome-shared-group.js";
 import type { BrowserCondition } from "./semantic.js";
 
 export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
@@ -51,7 +52,9 @@ interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" 
  */
 export const CHROME_MCP_INSTRUCTIONS = [
   "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
-  "Commodores share a Chrome group with their Commanders and members, who can only access tabs in that group. Other AI groups are private. Omit tabId to use your selected tab; on chrome_tab_outside_group, call tabs_context to see permitted tabs.",
+  "By default, Commodores share a group with their Commanders and members, who are limited to that group. Other AI groups are private.",
+  "Use the Console-wide shared group only when opening the same resource separately could disrupt another participant's session. Reuse matching tabs. Leave them open by default so the next participant can resume the session.",
+  "Omit tabId to use your selected tab. Selection resets each turn. On chrome_tab_outside_group, call tabs_context for permitted tabs.",
   "groupTitle is the task only. Cleanup preserves user tabs. Login, 2FA and CAPTCHA require the person.",
 ].join("\n");
 
@@ -343,10 +346,10 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_context",
-    description: "List your group. all:true includes other permitted user tabs for unrestricted sessions. Use tabs_select before acting on a user tab.",
+    description: "List group tabs. Omit shared to stay in the current group. shared:true claims the shared group for you alone and confines all your fleet-chrome calls to it across turns. When done, use shared:false to release it and return to your default group. all:true includes other permitted user tabs for unrestricted sessions. Use tabs_select before acting on a user tab.",
     parameters: {
       type: "object",
-      properties: { all: { type: "boolean" } },
+      properties: { all: { type: "boolean" }, shared: { type: "boolean" } },
       additionalProperties: false,
     },
   },
@@ -435,7 +438,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
 ];
 
-type ChromeRefusal = "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required";
+type ChromeRefusal = "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
@@ -445,6 +448,8 @@ const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
   tab_not_found: "Fleet Chrome does not recognize this tabId; Chrome is still connected. Call tabs_context and confirm the intended tab before acting. Do not substitute another tab.",
   tab_required: "No tab is selected; Chrome is still connected. If the selected tab closed, its selection was cleared. Call tabs_context, confirm the intended target and any earlier result, and do not repeat an action already done.",
+  chrome_shared_in_use: "Your mode is unchanged. Do not open a competing session elsewhere. Coordinate with the participant named in holder or wait before retrying tabs_context with shared:true. There is no queue. retryAfterSeconds is the minimum wait for takeover due to inactivity. Each call by the holder restarts the 10-minute timer. Release or session end can allow an earlier claim.",
+  chrome_shared_lost: "To unblock fleet-chrome, call tabs_context with shared:true to reclaim the shared group or shared:false to return to your default group if you no longer need the shared session. Check the returned tabs and current page state before acting.",
 };
 
 /** Exact transport codes only: tab, debugger and page-script errors can also contain "closed" or "disconnected". */
@@ -476,16 +481,27 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
     en: "No Fleet Chrome tab is selected. Check the open tabs and the intended target.",
     ko: "선택한 탭이 없습니다. 열린 탭과 작업할 대상을 확인하세요.",
   },
+  chrome_shared_in_use: {
+    en: "Another participant is using the shared Chrome group.",
+    ko: "다른 참가자가 Chrome 공용 그룹을 사용 중입니다.",
+  },
+  chrome_shared_lost: {
+    en: "Another participant took over the shared Chrome group. The requested action did not run.",
+    ko: "Chrome 공용 그룹이 다른 참가자에게 넘어갔습니다. 요청한 작업은 실행되지 않았습니다.",
+  },
 };
 
-function refuse(reason: ChromeRefusal, language: "en" | "ko"): ToolResult {
+const SHARED_IN_BATCH = "No batch actions ran. Call tabs_context with shared outside browser_batch, then check the returned tabs before resubmitting actions.";
+
+function refuse(reason: ChromeRefusal, language: "en" | "ko", details?: { readonly holder?: string; readonly retryAfterSeconds: number }): ToolResult {
   return {
     content: [{
       type: "text",
       text: JSON.stringify({
         error: reason,
         reason,
-        retryable: false,
+        retryable: details !== undefined,
+        ...details,
         agentInstruction: REFUSAL_INSTRUCTION[reason],
         message: REFUSAL_MESSAGE[reason][language],
       }),
@@ -584,6 +600,8 @@ async function sanitizeChromeInput(
         throw new BrowserPolicyError("chrome_arguments_invalid", `Step ${i + 1} (${name}): ${issues.join("; ")}`);
       }
       let nestedInput = stripCallerFields(parsed.data as Record<string, unknown>);
+      // The whole batch runs in the group chosen when it was sent.
+      if (nestedInput.shared !== undefined) throw new BrowserPolicyError("chrome_shared_in_batch", SHARED_IN_BATCH);
       try {
         assertChromeCondition(name, nestedInput);
       } catch (error) {
@@ -680,6 +698,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const pluginOwners = new Map<string, string>();
   const pluginConnections = new Map<string, BrowserPluginConnection>();
   const activeCalls = new Map<AbortController, ChromeCaller>();
+  const sharedGroup = createChromeSharedGroup();
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
   const language = () => deps.language?.() ?? "en";
 
@@ -691,12 +710,35 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     }
   }
 
+  // Best-effort release must not throw.
+  const releaseTabs = async (owner: string, participant: string, reason: string) => {
+    if (!deps.chrome.connected()) return;
+    await deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => undefined);
+  };
+
   const fireRelease = (owner: string, participant: string, reason = "turn") => {
     abortCalls((caller) => caller.owner === owner && caller.participant === participant);
-    if (!deps.chrome.connected()) return;
-    void deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => {
-      // Best-effort release must not throw.
-    });
+    // A turn end stops operating shared tabs but keeps the claim, so a person can sign in between turns.
+    if (sharedGroup.holds(participant)) void releaseTabs(SHARED_CHROME_GROUP, participant, reason);
+    void releaseTabs(owner, participant, reason);
+  };
+
+  const endSession = (owner: string, participant: string, reason = "released") => {
+    fireRelease(owner, participant, reason);
+    sharedGroup.expire(participant);
+  };
+
+  const returnShared = (owner: string, participant: string) => {
+    if (sharedGroup.holds(participant)) {
+      abortCalls((caller) => caller.owner === owner && caller.participant === participant);
+      void releaseTabs(SHARED_CHROME_GROUP, participant, "returned");
+    }
+    sharedGroup.giveBack(participant);
+  };
+
+  const forgetShared = (id: string) => {
+    const participant = sharedGroup.forget(id);
+    if (participant) void releaseTabs(SHARED_CHROME_GROUP, participant, "released");
   };
 
   const executeTool = async (
@@ -706,14 +748,29 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     screenshotDelivery: "file" | "inline",
     signal?: AbortSignal,
   ): Promise<ToolResult> => {
+    const { shared, ...args } = parsedArgs;
+    const actorLabel = deps.service.resolveActorLabel(caller.participant);
+    if (shared === false) returnShared(caller.owner, caller.participant);
     if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
+    if (shared === true && !signal?.aborted) {
+      const label = [...new Set([caller.groupLabel, actorLabel])].filter(Boolean).join(" · ");
+      const claim = sharedGroup.claim({ owner: caller.owner, participant: caller.participant, label });
+      if (!claim.held) {
+        return refuse("chrome_shared_in_use", language(), {
+          ...(claim.holder ? { holder: claim.holder } : {}), retryAfterSeconds: claim.retryAfterSeconds,
+        });
+      }
+      if (claim.previous) await releaseTabs(SHARED_CHROME_GROUP, claim.previous, "taken_over");
+    }
+    if (sharedGroup.lost(caller.participant)) return refuse("chrome_shared_lost", language());
+    sharedGroup.renew(caller.participant);
     const call = new AbortController();
     activeCalls.set(call, caller);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
       let sanitizedInput: Record<string, unknown>;
       try {
-        sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, parsedArgs);
+        sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, args);
       } catch (error) {
         if (error instanceof BrowserPolicyError) {
           return {
@@ -727,15 +784,18 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         };
       }
       combinedSignal.throwIfAborted();
+      const inShared = sharedGroup.holds(caller.participant);
+      // Restricted for everyone, so an agent cannot move a user tab where other commodores reach it.
+      const group = inShared
+        ? { owner: SHARED_CHROME_GROUP, groupKey: SHARED_CHROME_GROUP, groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
+        : { owner: caller.owner, groupKey: caller.groupKey, groupLabel: caller.groupLabel, restrictToGroup: caller.restrictToGroup };
       const result = await deps.chrome.run({
         action: spec.id,
         input: sanitizedInput,
-        owner: caller.owner,
         participant: caller.participant,
-        groupKey: caller.groupKey,
-        groupLabel: caller.groupLabel,
-        restrictToGroup: caller.restrictToGroup,
-      }, combinedSignal, { spaceId: caller.spaceId, actorLabel: deps.service.resolveActorLabel(caller.participant) });
+        ...group,
+      }, combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
+      if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
         return {
           content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
@@ -750,7 +810,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           isError: true,
         };
       }
-      return formatChromeValue(deps, spec.id, caller.owner, result.value, screenshotDelivery, combinedSignal);
+      const value = inShared && spec.id === "tabs_context" && result.value && typeof result.value === "object"
+        ? { ...result.value, shared: true } : result.value;
+      return formatChromeValue(deps, spec.id, caller.owner, value, screenshotDelivery, combinedSignal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (DISCONNECT_CODES.has(message)) return refuse("chrome_disconnected", language());
@@ -847,7 +909,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         if (closing) return closing;
         closed = true;
         controller.abort();
-        endTurn();
+        endSession(owner, participant);
         if (commodore) {
           pluginConnections.delete(participant);
           closing = Promise.resolve();
@@ -919,11 +981,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const releaseCaller = (label: string, reason: string) => {
         const caller = callers.get(label);
         callers.delete(label);
-        if (caller) fireRelease(caller.owner, caller.participant, reason);
-        else {
-          const scope = scopeOf(deps, objectiveIdFromSessionLabel(label));
-          fireRelease(scope.contextId, scope.participantId, reason);
-        }
+        const scope = caller ? null : scopeOf(deps, objectiveIdFromSessionLabel(label));
+        const release = reason === "cancelled" ? fireRelease : endSession;
+        release(caller?.owner ?? scope!.contextId, caller?.participant ?? scope!.participantId, reason);
       };
       const cleanup = () => {
         for (const label of callers.keys()) releaseCaller(label, "released");
@@ -977,12 +1037,14 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const participant = `commodore-session:${groupKey}`;
       await pluginConnections.get(participant)?.dispose();
       abortCalls((caller) => caller.groupKey === groupKey);
+      forgetShared(participant);
       if (!deps.chrome.connected()) return;
       await deps.chrome.run({ action: "cleanup", input: { scope: "group" }, owner: groupKey, participant, groupKey }).catch(() => undefined);
     },
 
     async revokeObjective(objectiveId: string): Promise<void> {
       abortCalls((caller) => caller.owner === objectiveId);
+      forgetShared(objectiveId);
       deps.screenshots?.release(objectiveId);
       if (!deps.chrome.connected()) return;
       await deps.chrome.run({ action: "cleanup", input: {}, owner: objectiveId, participant: objectiveId }).catch(() => undefined);

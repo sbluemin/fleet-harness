@@ -242,6 +242,53 @@ describe("fleet-chrome MCP host", () => {
     }
   });
 
+  it("gives the shared group to one participant at a time and never drops a displaced one into its own group", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { host, calls } = makeFixture({ runImpl: async () => ({ value: { tabs: [] } }) });
+    const connect = (id: string) => {
+      const session = host.connectPlugin({ pluginId: "commodore", scopeId: `commodore:${id}`, enabled: () => true });
+      const call = async (name: string, args: unknown = {}) =>
+        JSON.parse(String((await execTool(session.tools.find((tool) => tool.name === name)!, args)).content[0]?.text));
+      return { session, call, participant: `commodore-session:commodore:${id}` };
+    };
+    const shared = { owner: "fleet:shared", groupKey: "fleet:shared", restrictToGroup: true };
+    try {
+      const a = connect("cmd-1");
+      const b = connect("cmd-2");
+      expect(await a.call("tabs_context", { shared: true })).toEqual({ tabs: [], shared: true });
+      expect(calls.at(-1)).toMatchObject({ ...shared, action: "tabs_context", input: {}, participant: a.participant });
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use", holder: "크롬 · Agent", retryAfterSeconds: 600 });
+      await b.call("navigate", { url: "https://b.example" });
+      expect(calls.at(-1)).toMatchObject({ owner: "commodore:cmd-2", groupKey: "commodore:cmd-2", restrictToGroup: false });
+
+      // The claim outlives a turn and an uncontended idle period.
+      a.session.endTurn();
+      expect(calls).toContainEqual({ action: "release", input: { reason: "turn" }, owner: "fleet:shared", participant: a.participant });
+      vi.advanceTimersByTime(601_000);
+      await a.call("observe");
+      expect(calls.at(-1)).toMatchObject(shared);
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use" });
+
+      vi.advanceTimersByTime(601_000);
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ shared: true });
+      const sent = calls.length;
+      expect(await a.call("navigate", { url: "https://a.example" })).toMatchObject({ error: "chrome_shared_lost" });
+      expect(await a.call("tabs_context")).toMatchObject({ error: "chrome_shared_lost" });
+      expect(await b.call("browser_batch", { actions: [{ name: "tabs_context", input: { shared: false } }] })).toMatchObject({ error: "chrome_shared_in_batch" });
+      expect(calls).toHaveLength(sent);
+      expect(await a.call("tabs_context", { shared: false })).toEqual({ tabs: [] });
+      expect(calls.at(-1)).toMatchObject({ groupKey: "commodore:cmd-1", restrictToGroup: false });
+
+      // A deleted holder frees the group without closing its tabs.
+      await host.revokeCommodore("cmd-2");
+      expect(calls.filter((command) => command.action === "cleanup").every((command) => command.groupKey === "commodore:cmd-2")).toBe(true);
+      expect(await a.call("tabs_context", { shared: true })).toMatchObject({ shared: true });
+    } finally {
+      await host.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("cleans up only the revoked objective owner and forwards browser_batch", async () => {
     const { host, calls, service, screenshots } = makeFixture();
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s-batch", enabled: () => true });

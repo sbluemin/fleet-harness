@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { FleetChromeCommand, FleetChromeResult } from "@fleet-console/protocol/desktop";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 
-export type ChromePreviewContext = Pick<BrowserChatPreview, "spaceId" | "actorLabel">;
+/** `ownerId` names the real owner when the command runs under the shared group's identity. */
+export type ChromePreviewContext = Pick<BrowserChatPreview, "spaceId" | "actorLabel"> & Partial<Pick<BrowserChatPreview, "ownerId">>;
 type Send = (command: FleetChromeCommand, signal?: AbortSignal) => Promise<FleetChromeResult>;
 
 export interface ChromePreviewOptions {
@@ -125,7 +126,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
     const result: BrowserChatPreview[] = [];
     for (const { owner, participant, context, target } of watches.values()) {
       if (target) result.push({
-        ...context, ownerId: owner, participantId: participant, tabId: target.id,
+        ownerId: owner, ...context, participantId: participant, tabId: target.id,
         source: "chrome", title: "Chrome", url: "", action: null,
       });
     }
