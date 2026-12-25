@@ -3,7 +3,7 @@
 import { Color, MeshStandardMaterial } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
-import { BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
+import { BROOK_REACH_MAX_Z, BROOK_REACH_MIN_Z, BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL } from "../meadow-shaders.js";
 import {
   WORLD_PLAY_RADIUS,
@@ -35,8 +35,20 @@ interface TerrainTerraceCache {
   readonly targetH: number;
 }
 
+/** 최근에 구한 땅 높이. 자리마다 칸 하나를 쓰고 겹치면 덮어쓴다. */
+interface HeightMemo {
+  readonly x: Float64Array;
+  readonly z: Float64Array;
+  readonly y: Float64Array;
+  terraceKey: string;
+}
+
+/** 마을 바닥판 정점(마을마다 약 1,400개)이 재건 사이에도 남아 있을 만큼 둔다. */
+const HEIGHT_MEMO_SIZE = 65536;
+
 export interface TerrainState {
   terrainTiles: TerrainTiles;
+  heightMemo: HeightMemo;
   /** `terrainTiles`를 마지막으로 칠할 때의 조건. */
   paintedInputs: RebuildInputs;
   paintVertex: (x: number, z: number, y: number, out: Color) => void;
@@ -61,6 +73,12 @@ export function initTerrainState(ctx: SceneContext): void {
   ctx.terrain.terrainDayTint = new Color(0xffffff);
   ctx.terrain.terrainNightTint = new Color(0x6d8ab8);
   ctx.terrain.paintVertex = () => {};
+  ctx.terrain.heightMemo = {
+    x: new Float64Array(HEIGHT_MEMO_SIZE).fill(Number.NaN),
+    z: new Float64Array(HEIGHT_MEMO_SIZE),
+    y: new Float64Array(HEIGHT_MEMO_SIZE),
+    terraceKey: "",
+  };
   ctx.terrain.paintedInputs = new Map();
   ctx.terrain.sampleBaseHeight = (x, z) => getTerrainBaseHeight(ctx, x, z);
 }
@@ -182,10 +200,28 @@ export function syncTerrainTerraceCaches(
     });
   }
   ctx.terrain.terrainVillageCache = nextVillages;
+  // 땅 높이가 재건 때 바뀌는 것은 테라스뿐이다. 하나라도 달라지면 기억한 높이를 모두 버린다.
+  const terraceKey = [...nextZones, ...nextVillages].map((t) => `${t.x},${t.z},${t.innerR},${t.outerR},${t.targetH}`).join("|");
+  if (terraceKey !== ctx.terrain.heightMemo.terraceKey) {
+    ctx.terrain.heightMemo.terraceKey = terraceKey;
+    ctx.terrain.heightMemo.x.fill(Number.NaN);
+  }
 }
 
 /** 연속 초원 지형 높이 계산 (마을 테라스 평탄화 + 플레이 반경 이후 산맥 상승 + 마른 골짜기 음수 침하 방지) */
 export function getTerrainBaseHeight(ctx: SceneContext, x: number, z: number): number {
+  // 물체 하나를 놓을 때 같은 자리를 여러 번 묻는다(놓을지 판단, 접지 그림자, 차폐물).
+  const { heightMemo } = ctx.terrain;
+  const slot = (Math.imul(Math.trunc(x * 1024), 73856093) ^ Math.imul(Math.trunc(z * 1024), 19349663)) & (HEIGHT_MEMO_SIZE - 1);
+  if (heightMemo.x[slot] === x && heightMemo.z[slot] === z) return heightMemo.y[slot]!;
+  const y = computeTerrainBaseHeight(ctx, x, z);
+  heightMemo.x[slot] = x;
+  heightMemo.z[slot] = z;
+  heightMemo.y[slot] = y;
+  return y;
+}
+
+function computeTerrainBaseHeight(ctx: SceneContext, x: number, z: number): number {
   const { brookScratchTerrain } = ctx.terrain;
   const { regionField } = ctx.regions;
   const rCenter2 = x * x + z * z;
@@ -253,7 +289,7 @@ export function getTerrainBaseHeight(ctx: SceneContext, x: number, z: number): n
   }
 
   // 시냇물 & 연못 수로 조각 (±BROOK_SPAN_HALF_X 전역, 양단 샘물 바위 안쪽까지 연속 굴착 + 수면 알파 페이드와 1:1 정렬)
-  if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5) {
+  if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5 && z > BROOK_REACH_MIN_Z && z < BROOK_REACH_MAX_Z) {
     const bp = brookProfileInto(x, brookScratchTerrain);
     const centerZ = bp.centerZ;
     const halfWidth = bp.halfWidth;
@@ -293,7 +329,7 @@ export function isWaterBlocked(ctx: SceneContext, x: number, z: number): boolean
   const { brookScratchWater } = ctx.terrain;
   const { regionField } = ctx.regions;
   if (regionField.isBlocked(x, z, ctx.terrain.sampleBaseHeight)) return true;
-  if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5) return false;
+  if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5 || z <= BROOK_REACH_MIN_Z || z >= BROOK_REACH_MAX_Z) return false;
   const bp = brookProfileInto(x, brookScratchWater);
   if (Math.abs(z - bp.centerZ) >= bp.halfWidth * 1.48 + 0.35) return false;
   if (isOnDeck(ctx, x, z)) return false;

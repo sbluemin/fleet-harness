@@ -67,6 +67,13 @@ export function brookProfile(x: number): BrookSample {
   return brookProfileInto(x, { centerZ: 0, halfWidth: 0 });
 }
 
+/**
+ * 강기슭까지 포함해 물길이 닿을 수 있는 z 범위. `brookProfileInto`의 진폭을 모두 더한 값보다 넉넉하다.
+ * 이 밖에서는 물길 단면을 계산할 필요가 없다.
+ */
+export const BROOK_REACH_MIN_Z = -7;
+export const BROOK_REACH_MAX_Z = 36;
+
 /** 시냇물 중심선의 수치 접선 기울기 `dz/dx` (목교 수직 정렬용). */
 export function brookSlope(x: number): number {
   const eps = 0.25;

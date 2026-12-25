@@ -376,13 +376,19 @@ export function disposeUnitGeometries(): void {
   for (const geo of geometries) geo.dispose();
 }
 
+const GEOMETRY_INDEX: Readonly<Record<UnitGeometryKey, number>> = {
+  box: 0, cylinder: 1, cylinderTapered: 2, cone: 3, sphere: 4, sphereLow: 5, treeBough: 6, leafCrown: 7, pineSkirt: 8,
+  bushBloom: 9, dodecaSmooth: 10, dodecaFlat: 11, octahedron: 12, planeXZ: 13, torusXZ: 14, torusLow: 15, gableWall: 16,
+};
+
 interface BucketEntry {
   readonly geoKey: UnitGeometryKey;
   readonly material: Material;
   readonly castShadow: boolean;
   readonly receiveShadow: boolean;
   readonly renderOrder: number;
-  readonly matrices: number[];
+  /** 앞에서부터 `colors.length`개만 쓴다. 모자라면 두 배로 늘린다. */
+  matrices: Float32Array;
   readonly colors: (number | null)[];
   readonly range: InstanceRange | null;
   /** 물체 하나가 구획 경계에서 갈라지지 않도록, 조각이 아니라 물체 원점의 x·z를 기억한다. */
@@ -404,7 +410,8 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
   const rangeSpan = options?.rangeSpan;
   const ranged: RangedInstances[] = [];
   let activeRange: InstanceRange | null = null;
-  const buckets = new Map<string, BucketEntry>();
+  const buckets: BucketEntry[] = [];
+  const bucketsByMaterial = new Map<Material, Map<number, BucketEntry>>();
   const frameStack: Matrix4[] = [];
   let totalInstances = 0;
 
@@ -416,8 +423,12 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
     const castShadow = options?.castShadow === true;
     const receiveShadow = options?.receiveShadow === true;
     const renderOrder = options?.renderOrder ?? 0;
-    const key = `${geoKey}|${material.uuid}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${renderOrder}${activeRange ? `|${activeRange}` : ""}`;
-    let entry = buckets.get(key);
+    // 조각마다 부르므로 문자열을 만들지 않는다. `renderOrder`는 소수일 수 있어 가장 큰 자리에 둔다.
+    const range = activeRange === null ? 0 : activeRange === "tree" ? 1 : 2;
+    const key = renderOrder * 4096 + GEOMETRY_INDEX[geoKey] * 12 + range * 4 + (castShadow ? 2 : 0) + (receiveShadow ? 1 : 0);
+    let ofMaterial = bucketsByMaterial.get(material);
+    if (!ofMaterial) bucketsByMaterial.set(material, (ofMaterial = new Map()));
+    let entry = ofMaterial.get(key);
     if (!entry) {
       entry = {
         geoKey,
@@ -425,13 +436,14 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
         castShadow,
         receiveShadow,
         renderOrder,
-        matrices: [],
+        matrices: new Float32Array(16 * 16),
         colors: [],
         range: activeRange,
         anchors: [],
         hasColor: false,
       };
-      buckets.set(key, entry);
+      ofMaterial.set(key, entry);
+      buckets.push(entry);
     }
     return entry;
   }
@@ -449,9 +461,13 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
       : localMatrix;
 
     const e = finalMat.elements;
-    for (let i = 0; i < 16; i += 1) {
-      bucket.matrices.push(e[i]!);
+    const offset = bucket.colors.length * 16;
+    if (offset === bucket.matrices.length) {
+      const grown = new Float32Array(offset * 2);
+      grown.set(bucket.matrices);
+      bucket.matrices = grown;
     }
+    for (let i = 0; i < 16; i += 1) bucket.matrices[offset + i] = e[i]!;
 
     if (options?.color !== undefined) {
       bucket.hasColor = true;
@@ -607,9 +623,8 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
       const geos = getUnitGeometries();
       const group = new Group();
       group.name = name;
-      const mat4 = new Matrix4();
 
-      for (const bucket of buckets.values()) {
+      for (const bucket of buckets) {
         const count = bucket.colors.length;
         if (count === 0) continue;
         const mesh = new InstancedMesh(geos[bucket.geoKey], bucket.material, count);
@@ -617,11 +632,9 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
         mesh.receiveShadow = bucket.receiveShadow;
         mesh.renderOrder = bucket.renderOrder;
 
-        for (let i = 0; i < count; i += 1) {
-          const offset = i * 16;
-          mat4.fromArray(bucket.matrices, offset);
-          mesh.setMatrixAt(i, mat4);
-          if (bucket.hasColor) {
+        mesh.instanceMatrix.array.set(bucket.matrices.subarray(0, count * 16));
+        if (bucket.hasColor) {
+          for (let i = 0; i < count; i += 1) {
             const hex = bucket.colors[i];
             if (hex !== null && hex !== undefined) {
               TMP_COLOR.setHex(hex);
@@ -644,18 +657,21 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
       return ranged;
     },
     getStats() {
-      return { bucketCount: buckets.size, totalInstances };
+      return { bucketCount: buckets.length, totalInstances };
     },
   };
 
   return builder;
 }
 
+/** 구획 번호 한 쌍을 숫자 하나로 묶는다. 구획 번호의 절댓값은 이 절반보다 훨씬 작다. */
+const TILE_KEY_ROW = 65536;
+
 function sortIntoTiles(mesh: InstancedMesh, range: InstanceRange, anchors: readonly number[], span: number): RangedInstances {
   const count = mesh.count;
-  const byTile = new Map<string, number[]>();
+  const byTile = new Map<number, number[]>();
   for (let i = 0; i < count; i += 1) {
-    const key = `${Math.floor(anchors[i * 2]! / span)},${Math.floor(anchors[i * 2 + 1]! / span)}`;
+    const key = Math.floor(anchors[i * 2]! / span) * TILE_KEY_ROW + Math.floor(anchors[i * 2 + 1]! / span);
     const list = byTile.get(key);
     if (list) list.push(i);
     else byTile.set(key, [i]);
@@ -668,12 +684,12 @@ function sortIntoTiles(mesh: InstancedMesh, range: InstanceRange, anchors: reado
   let cursor = 0;
   let tile = 0;
   for (const [key, list] of byTile) {
-    const [tx, tz] = key.split(",");
-    tiles.set([Number(tx), Number(tz), cursor, list.length], tile * 4);
+    const tx = Math.round(key / TILE_KEY_ROW);
+    tiles.set([tx, key - tx * TILE_KEY_ROW, cursor, list.length], tile * 4);
     tile += 1;
     for (const i of list) {
-      matrices.set(sourceMatrices.subarray(i * 16, i * 16 + 16), cursor * 16);
-      if (colors && sourceColors) colors.set(sourceColors.subarray(i * 3, i * 3 + 3), cursor * 3);
+      for (let k = 0; k < 16; k += 1) matrices[cursor * 16 + k] = sourceMatrices[i * 16 + k]!;
+      if (colors && sourceColors) for (let k = 0; k < 3; k += 1) colors[cursor * 3 + k] = sourceColors[i * 3 + k]!;
       cursor += 1;
     }
   }

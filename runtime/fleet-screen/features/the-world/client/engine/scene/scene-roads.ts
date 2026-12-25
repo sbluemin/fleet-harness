@@ -559,7 +559,7 @@ export function dressRoadsides(ctx: SceneContext, pass: WorldRebuildPass): void 
           addGrassClearZone(ctx, px, pz, 1.25 * scale);
           ctx.spatial.colliders.push({ x: px, z: pz, r: 0.95 * scale });
         }
-        placedMicroProps.push({ x: px, z: pz, r: 1.4 });
+        placedMicroProps.add(px, pz, 1.4);
       });
     }
   }
@@ -660,7 +660,7 @@ export function placeRoadMilestones(ctx: SceneContext, pass: WorldRebuildPass): 
       addContactShadow(ctx, bucketBuilder, mx, mz, 0.56, 0.48, myaw);
       addGrassClearZone(ctx, mx, mz, 0.85);
       ctx.spatial.colliders.push({ x: mx, z: mz, r: 0.48 });
-      placedMicroProps.push({ x: mx, z: mz, r: 1.2 });
+      placedMicroProps.add(mx, mz, 1.2);
     }
   }
 }

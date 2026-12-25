@@ -289,7 +289,7 @@ export function placePergolas(ctx: SceneContext, pass: WorldRebuildPass): void {
     for (const [px, pz, pyaw, inPlaza] of pergolaSpots) {
       if (!inPlaza && !isClearPropSpot(ctx, pass, px, pz, 2.8)) continue;
       if (hasPropOverlap(ctx, pass, px, pz, 2.4)) continue;
-      if (placedTrees.some((t) => Math.hypot(px - t.x, pz - t.z) < 3.6)) continue;
+      if (placedTrees.touches(px, pz, 3.6)) continue;
       const py = getTerrainBaseHeight(ctx, px, pz);
       if (py < 0.16) continue;
       queueInstancedSlot(ctx, "plaza-pergola", { x: px, y: py, z: pz, rotationY: pyaw, scale: 1.0 });
@@ -302,7 +302,7 @@ export function placePergolas(ctx: SceneContext, pass: WorldRebuildPass): void {
         }
       }
       addGrassClearZone(ctx, px, pz, 2.15);
-      placedMicroProps.push({ x: px, z: pz, r: 2.6 });
+      placedMicroProps.add(px, pz, 2.6);
     }
   }
 }
@@ -325,7 +325,7 @@ export function placeHeroBoulders(ctx: SceneContext, pass: WorldRebuildPass): vo
         addContactShadow(ctx, bucketBuilder, bx, bz, 1.05 * bsc, 0.85 * bsc);
         addGrassClearZone(ctx, bx, bz, 1.25 * bsc);
         ctx.spatial.colliders.push({ x: bx, z: bz, r: 0.92 * bsc });
-        placedMicroProps.push({ x: bx, z: bz, r: 1.6 });
+        placedMicroProps.add(bx, bz, 1.6);
       }
     }
   }
@@ -368,7 +368,7 @@ export function placeOuterHayBales(ctx: SceneContext, pass: WorldRebuildPass): v
       addContactShadow(ctx, bucketBuilder, hx, hz, 1.15 * hsc, 0.95 * hsc, hyaw);
       addGrassClearZone(ctx, hx, hz, 1.35 * hsc);
       ctx.spatial.colliders.push({ x: hx, z: hz, r: 0.95 * hsc });
-      placedMicroProps.push({ x: hx, z: hz, r: 2.0 });
+      placedMicroProps.add(hx, hz, 2.0);
     }
   }
 }
@@ -391,7 +391,7 @@ export function placeInnerHayBales(ctx: SceneContext, pass: WorldRebuildPass): v
       addContactShadow(ctx, bucketBuilder, hx, hz, 1.1, 0.9, hyaw);
       addGrassClearZone(ctx, hx, hz, 1.25);
       ctx.spatial.colliders.push({ x: hx, z: hz, r: 0.92 });
-      placedMicroProps.push({ x: hx, z: hz, r: 1.9 });
+      placedMicroProps.add(hx, hz, 1.9);
     }
   }
 }

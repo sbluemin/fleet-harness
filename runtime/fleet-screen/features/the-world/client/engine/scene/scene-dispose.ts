@@ -7,6 +7,7 @@ import { disposeFarTreeModels } from "./scene-far-trees.js";
 import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
 import { clearPropBatches } from "./scene-prop-batches.js";
+import { pruneCourtyards } from "./scene-architecture.js";
 import { disposeRoadRibbon } from "./scene-roads.js";
 import { clearSightEntries } from "./scene-sight-culling.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
@@ -223,6 +224,7 @@ export function disposeScene(ctx: SceneContext): void {
   brookGeo.dispose();
   brookMat.dispose();
   disposeRoadRibbon(ctx);
+  pruneCourtyards(ctx, []);
   roadDepthPrepassMat.dispose();
   roadRibbonMat.dispose();
   matWaterTile.dispose();

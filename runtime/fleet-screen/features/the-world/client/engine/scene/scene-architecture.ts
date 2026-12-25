@@ -2,6 +2,7 @@
 
 import {
   BufferAttribute,
+  type BufferGeometry,
   Color,
   Group,
   type Intersection,
@@ -18,7 +19,7 @@ import {
   type WorldVillageSpec,
   type WorldZoneSpec,
 } from "../../../shared/world-types.js";
-import type { InstancedBucketBuilder } from "../instanced-buckets.js";
+import { type InstancedBucketBuilder, markSharedGeometry } from "../instanced-buckets.js";
 import { createGateBannerTexture, createGatePlaqueTexture, createVillageSignTexture } from "../meadow-textures.js";
 import type { WindowGroundGlowAnchor } from "../sky-and-lighting.js";
 import type { WorldModelSlot } from "../world-asset-registry.js";
@@ -63,6 +64,8 @@ import {
 } from "./scene-village-theme.js";
 
 export interface ArchitectureState {
+  /** 마을별 바닥판. 재건 묶음이 버려져도 남는다. */
+  courtyards: Map<string, Courtyard>;
   customBladePivots: Object3D[];
   prevDistrictVisuals: Map<string, { tier: number; style: number; }>;
   staticStreetlampAnchors: Vector3[];
@@ -78,6 +81,7 @@ export interface ArchitectureState {
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initArchitectureState(ctx: SceneContext): void {
+  ctx.architecture.courtyards = new Map();
   ctx.architecture.customBladePivots = [];
   ctx.architecture.prevDistrictVisuals = new Map<string, { tier: number; style: number }>();
   ctx.architecture.staticStreetlampAnchors = [];
@@ -812,35 +816,44 @@ function buildDistrict(
   }
 }
 
-/** 사령관별 마을(Village) — 경계 울타리/석조 담장 · Blender 정문 아치/푯말/배너 · 자갈길 · 바이옴(meadow/sakura/autumn/citadel/snow) · 내부 Theater 구역 */
-export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, v: WorldVillageSpec): void {
-  const { assetRegistry } = ctx.core;
-  const {
-    matAccentBase, matBark, matBrass, matCanvas, matFoliageBase, matIron, matLanternGlass, matMarble, matPlasterWarm,
-    matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone, matVillageGravel, matWaterTile,
-    matWood, matWoodLight,
-  } = ctx.materials;
-  const {
-    fallbackStoneGatePlaqueGeo, fountainGeo, stoneGateBannerGeo, stoneGatePlaqueGeo, woodGateBannerGeo,
-    woodGatePlaqueGeo,
-  } = ctx.signage;
-  const { streetlampAnchors, windowGroundAnchors } = ctx.architecture;
-  const { customizerClearableObjects } = ctx.customizer;
-  const gy = getTerrainBaseHeight(ctx, v.x, v.z);
-  if (gy < 0.05) return;
+/** 마을 바닥판 한 장. 이 값들이 같으면 재건해도 그대로 다시 쓴다. */
+interface Courtyard {
+  readonly key: string;
+  readonly geometry: BufferGeometry;
+}
 
-  const theme = resolveEffectiveVillageTheme(v);
+function courtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: EffectiveVillageTheme): BufferGeometry {
+  const { courtyards } = ctx.architecture;
+  // 바닥판은 정사각이라 모서리까지 닿는 테라스를 모두 본다.
+  const reach = (v.radius + 1.8) * Math.SQRT2;
+  const terraces = [...ctx.terrain.terrainZoneCache, ...ctx.terrain.terrainVillageCache]
+    .filter((t) => Math.hypot(t.x - v.x, t.z - v.z) < t.outerR + reach)
+    .map((t) => `${t.x},${t.z},${t.innerR},${t.outerR},${t.targetH}`);
+  const key = [v.x, v.z, v.radius, v.gateAngle, v.overallTier, theme, ...terraces].join("|");
+  const known = courtyards.get(v.id);
+  if (known?.key === key) return known.geometry;
+  known?.geometry.dispose();
+  const geometry = markSharedGeometry(createCourtyardGeometry(ctx, v, theme));
+  courtyards.set(v.id, { key, geometry });
+  return geometry;
+}
+
+/** 사라진 마을의 바닥판을 놓아준다. `villages`를 비워 부르면 모두 놓아준다. */
+export function pruneCourtyards(ctx: SceneContext, villages: readonly WorldVillageSpec[]): void {
+  const { courtyards } = ctx.architecture;
+  const alive = new Set(villages.map((v) => v.id));
+  for (const [id, { geometry }] of [...courtyards]) {
+    if (alive.has(id)) continue;
+    geometry.dispose();
+    courtyards.delete(id);
+  }
+}
+
+function createCourtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: EffectiveVillageTheme): BufferGeometry {
   const isCitadelBiome = theme === "citadel";
   const isSakuraBiome = theme === "sakura";
   const isAutumnBiome = theme === "autumn";
   const isSnowTheme = theme === "snow";
-  const toneHex = TONE_ROOF_HEX[v.tone];
-  const gateCos = Math.cos(v.gateAngle);
-  const gateSin = Math.sin(v.gateAngle);
-  const gateFaceYaw = Math.atan2(gateCos, gateSin);
-
-  // 0. 마을 지면 실제 판석·자갈 텍스처 코트야드(지형 곡면 밀착 + 유기적 알파 경계로 초원과 자연스럽게 블렌딩, 평면 단색 원판 탈피)
-  // 석재 포장이 깔리는 마을(Tier 3 이상·citadel 바이옴)은 성벽 안쪽까지 깔끔한 석재 포장을 유지하고, 바깥 길·잔디와 만나는 외곽·정문 경계만 부드럽게 마감한다.
   const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
   const isHighTierStonePlaza = v.overallTier >= 4;
   const courtyardSpan = (v.radius + (useFlagstoneGround ? 1.8 : 1.1)) * 2;
@@ -899,6 +912,40 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
   cPos.needsUpdate = true;
   cUv.needsUpdate = true;
   courtyardGeo.computeVertexNormals();
+  return courtyardGeo;
+}
+
+/** 사령관별 마을(Village) — 경계 울타리/석조 담장 · Blender 정문 아치/푯말/배너 · 자갈길 · 바이옴(meadow/sakura/autumn/citadel/snow) · 내부 Theater 구역 */
+export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, v: WorldVillageSpec): void {
+  const { assetRegistry } = ctx.core;
+  const {
+    matAccentBase, matBark, matBrass, matCanvas, matFoliageBase, matIron, matLanternGlass, matMarble, matPlasterWarm,
+    matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone, matVillageGravel, matWaterTile,
+    matWood, matWoodLight,
+  } = ctx.materials;
+  const {
+    fallbackStoneGatePlaqueGeo, fountainGeo, stoneGateBannerGeo, stoneGatePlaqueGeo, woodGateBannerGeo,
+    woodGatePlaqueGeo,
+  } = ctx.signage;
+  const { streetlampAnchors, windowGroundAnchors } = ctx.architecture;
+  const { customizerClearableObjects } = ctx.customizer;
+  const gy = getTerrainBaseHeight(ctx, v.x, v.z);
+  if (gy < 0.05) return;
+
+  const theme = resolveEffectiveVillageTheme(v);
+  const isCitadelBiome = theme === "citadel";
+  const isSakuraBiome = theme === "sakura";
+  const isAutumnBiome = theme === "autumn";
+  const isSnowTheme = theme === "snow";
+  const toneHex = TONE_ROOF_HEX[v.tone];
+  const gateCos = Math.cos(v.gateAngle);
+  const gateSin = Math.sin(v.gateAngle);
+  const gateFaceYaw = Math.atan2(gateCos, gateSin);
+
+  // 0. 마을 지면 실제 판석·자갈 텍스처 코트야드(지형 곡면 밀착 + 유기적 알파 경계로 초원과 자연스럽게 블렌딩, 평면 단색 원판 탈피)
+  // 석재 포장이 깔리는 마을(Tier 3 이상·citadel 바이옴)은 성벽 안쪽까지 깔끔한 석재 포장을 유지하고, 바깥 길·잔디와 만나는 외곽·정문 경계만 부드럽게 마감한다.
+  const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
+  const courtyardGeo = courtyardGeometry(ctx, v, theme);
   const courtyardMesh = new Mesh(courtyardGeo, useFlagstoneGround ? matVillageFlagstone : matVillageGravel);
   courtyardMesh.position.set(v.x, 0, v.z);
   courtyardMesh.receiveShadow = true;

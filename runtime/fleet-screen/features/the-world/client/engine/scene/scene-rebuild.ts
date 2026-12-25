@@ -8,7 +8,7 @@ import { WORLD_MAIN_ROADS, WORLD_ROAD_LINKS } from "../world-layout.js";
 import type { NavRoad } from "../world-road-graph.js";
 import { WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { syncVillageBiomeParticlesInternal, triggerDistrictCelebration } from "./scene-ambient.js";
-import { buildVillage, buildZoneStructures, placeGateWelcomeStones } from "./scene-architecture.js";
+import { buildVillage, buildZoneStructures, placeGateWelcomeStones, pruneCourtyards } from "./scene-architecture.js";
 import type { SceneContext } from "./scene-context.js";
 import { mountInstanceRanges, rangeSpanFor, resetInstanceRanges } from "./scene-instance-range.js";
 import { rebuildMergedDynamicState, syncOutposts, syncVillageTrophies } from "./scene-dynamic-layers.js";
@@ -24,6 +24,7 @@ import {
 import { resetLiveInstances, syncLiveVillageStates } from "./scene-live-status.js";
 import { mountInstancedGlbSlots } from "./scene-lod.js";
 import { freezeStaticObjectTree } from "./scene-math.js";
+import type { PlacedField } from "./scene-placed-field.js";
 import { buildGrandGuildHall, buildPlazaCommons } from "./scene-plaza.js";
 import { placeHeroBoulders, placeInnerHayBales, placeOuterHayBales, placePergolas } from "./scene-props.js";
 import { addRegionStatics } from "./scene-regions.js";
@@ -77,10 +78,10 @@ export interface WorldRebuildPass {
   cGrassDeep: Color;
   tmpCol: Color;
   bucketBuilder: InstancedBucketBuilder;
-  placedTrees: { readonly x: number; readonly z: number }[];
+  placedTrees: PlacedField;
   /** 들꽃을 둥글게 심는 자리. `hasModel`은 들꽃 모델까지 이미 놓은 자리다. */
   gladeFlowerAnchors: { readonly x: number; readonly z: number; readonly count: number; readonly minR: number; readonly spread: number; readonly hasModel?: boolean }[];
-  placedMicroProps: { readonly x: number; readonly z: number; readonly r: number }[];
+  placedMicroProps: PlacedField;
   dummy: Object3D;
 }
 
@@ -177,6 +178,7 @@ function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
   buildFishingSpotMarkers(ctx, bucketBuilder, worldEpochGroup);
   buildBrookBridgesAndFlora(ctx, bucketBuilder);
 
+  pruneCourtyards(ctx, villages);
   for (const v of villages) {
     buildVillage(ctx, bucketBuilder, worldEpochGroup, v);
   }
