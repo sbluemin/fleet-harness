@@ -34,11 +34,10 @@ struct CommodoreMapPanelContext {
   let nowMs: Double
 }
 
-struct CommodoreMapPanel<Avatar: View>: View {
+struct CommodoreMapPanel: View {
   @ObservedObject var profile: CommodoreProfileStore
   let context: CommodoreMapPanelContext
   let node: CommodoreMapNode?
-  let avatar: () -> Avatar
   let onSelect: (String) -> Void
   let onAddDescription: () -> Void
   let onClose: () -> Void
@@ -61,10 +60,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
     VStack(alignment: .leading, spacing: 12) {
       content
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(EdgeInsets(top: 14, leading: 14, bottom: 18, trailing: 14))
-    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
+    .fleetCard()
     .onChange(of: node?.id) { _, _ in showAllShared = false }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("commodoreMapPanel")
@@ -91,66 +87,23 @@ struct CommodoreMapPanel<Avatar: View>: View {
 
   // MARK: Summary
 
-  private var metaLine: String {
-    [
-      context.facts.model,
-      context.facts.session.map(s.session),
-      context.facts.actions.map(s.handled),
-    ].compactMap { $0 }.joined(separator: " · ")
-  }
-
   @ViewBuilder
   private var summary: some View {
     let entries = context.entries
     let now = context.nowMs
     let filtered = entries.filter { MemoryProjection.matchesStatus($0, filter: context.statusFilter, nowMs: now) }
-    let stale = entries.filter { MemoryProjection.isStale($0, nowMs: now) }.count
-    let fresh = entries.filter { MemoryProjection.isFresh($0, nowMs: now) }.count
     let firstLine = context.descriptionText.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
 
-    HStack(spacing: 12) {
-      avatar().frame(width: 52, height: 52).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(context.name)
-          .fleetFont(.headline, weight: .bold)
-          .lineLimit(2)
-          .accessibilityAddTraits(.isHeader)
-        if !metaLine.isEmpty {
-          Text(metaLine).fleetFont(.caption1).foregroundStyle(.secondary).lineLimit(2)
-        }
-      }
-    }
     if !firstLine.isEmpty {
-      Text(firstLine).fleetFont(.subheadline).foregroundStyle(.primary)
+      Text(firstLine).fleetText(.aux).foregroundStyle(FleetPalette.text)
     } else if context.descriptionText.isEmpty && profile.canEdit && profile.view != nil {
       Button(s.addDescription, action: onAddDescription)
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: FleetSpace.touch)
         .disabled(profile.isSaving)
         .accessibilityIdentifier("commodoreMapAddDescription")
-    }
-    let stats: [Stat] = [
-      Stat(key: "memory", label: s.statMemory, value: entries.count, filter: nil),
-      Stat(key: "objectives", label: s.statObjectives, value: context.fullGraph.objectiveCount, filter: nil),
-      Stat(key: "links", label: s.statLinks, value: context.fullGraph.linkCount, filter: nil),
-      Stat(key: "stale", label: s.statStale, value: stale, filter: .stale),
-      Stat(key: "fresh", label: s.statFresh, value: fresh, filter: .fresh),
-      Stat(key: "rev", label: s.statRev, value: context.descriptionRev, filter: nil),
-    ]
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-      ForEach(stats, id: \.key) { stat in
-        if let filter = stat.filter {
-          Button {
-            onStatusFilter(context.statusFilter == filter ? nil : filter)
-          } label: {
-            statTile(value: stat.value, label: stat.label, active: context.statusFilter == filter, tint: filter)
-          }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(context.statusFilter == filter ? .isSelected : [])
-          .accessibilityIdentifier("commodoreMapStat.\(stat.key)")
-        } else {
-          statTile(value: stat.value, label: stat.label, active: false, tint: nil)
-        }
-      }
     }
     if let statusFilter = context.statusFilter {
       section(title: "\(s.status(statusFilter)) · \(filtered.count)") {
@@ -159,21 +112,21 @@ struct CommodoreMapPanel<Avatar: View>: View {
         } else {
           entryRows(filtered, sub: { MemoryProjection.formatDay($0.updated) })
         }
-        Button(s.filterClear) { onStatusFilter(nil) }
-          .fleetFont(.subheadline, weight: .semibold)
-          .padding(.top, 4)
       }
     }
     section(title: s.byBranch) {
       let branches = context.fullGraph.memoryBranches
       let counts = branches.map { branch in filtered.filter { $0.branch == branch }.count }
       let maxCount = max(1, counts.max() ?? 1)
-      VStack(spacing: 8) {
+      VStack(spacing: 0) {
         ForEach(Array(branches.enumerated()), id: \.element) { index, branch in
           HStack(spacing: 8) {
             Button(context.memoryStrings.branchLabel(branch)) { onSelect("mem:\(branch.rawValue)") }
-              .fleetFont(.subheadline)
-              .frame(width: 84, alignment: .leading)
+              .fleetText(.aux)
+              .buttonStyle(.plain)
+              .foregroundStyle(FleetPalette.text)
+              .frame(width: 96, alignment: .leading)
+              .frame(minHeight: 44)
             GeometryReader { geo in
               Capsule()
                 .fill(CommodoreMapSwatch.color(.branch(CommodoreMapBranch(branch)), dark: dark))
@@ -181,43 +134,11 @@ struct CommodoreMapPanel<Avatar: View>: View {
                 .frame(maxHeight: .infinity, alignment: .center)
             }
             .frame(height: 16)
-            Text("\(counts[index])").fleetFont(.caption1).foregroundStyle(.secondary).monospacedDigit()
+            Text("\(counts[index])").fleetText(.aux).foregroundStyle(FleetPalette.secondary).monospacedDigit()
           }
         }
       }
     }
-    section(title: s.tour) {
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(Array([s.tourHover, s.tourSelect, s.tourChips].enumerated()), id: \.offset) { index, line in
-          Text("\(index + 1). \(line)").fleetFont(.footnote).foregroundStyle(.secondary)
-        }
-      }
-    }
-  }
-
-  private struct Stat {
-    let key: String
-    let label: String
-    let value: Int
-    let filter: MemoryStatusFilter?
-  }
-
-  private func statTile(value: Int, label: String, active: Bool, tint: MemoryStatusFilter?) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text("\(value)").fleetFont(.headline, weight: .bold).monospacedDigit()
-      Text(label).fleetFont(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .background(
-      RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .fill(active ? CommodoreMapSwatch.status(tint ?? .fresh, dark: dark).opacity(0.16) : Color(.tertiarySystemFill))
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .stroke(tint.map { CommodoreMapSwatch.status($0, dark: dark).opacity(active ? 0.9 : 0.35) } ?? .clear, lineWidth: 1)
-    )
   }
 
   // MARK: Search results
@@ -258,25 +179,15 @@ struct CommodoreMapPanel<Avatar: View>: View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 8) {
           CommodoreMapSwatch(shape: shape)
-          if node.kind == .objective, let objId = node.objectiveId {
-            SwarmAttributedTitleView(
-              highlighted(node.label),
-              plainTitle: node.label,
-              referenceId: objId,
-              textStyle: .subheadline
-            )
-              .fleetFont(.subheadline).lineLimit(2)
-          } else {
-            Text(highlighted(node.label)).fleetFont(.subheadline).lineLimit(2)
-          }
+          Text(highlighted(node.label)).fleetText(.body).foregroundStyle(FleetPalette.text).lineLimit(2)
           statusBadge(entry.flatMap(rowStatus))
           Spacer(minLength: 4)
-          if let sub { Text(sub).fleetFont(.caption1).foregroundStyle(.secondary) }
+          if let sub { Text(sub).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
         }
         if let excerpt {
           (Text(excerpt.label.map { "\($0) · " } ?? "") + Text(highlighted(excerpt.text)))
-            .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
         }
       }
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -320,22 +231,22 @@ struct CommodoreMapPanel<Avatar: View>: View {
       Crumb(label: m.branchLabel(entry.branch), target: .node("mem:\(entry.branch.rawValue)")),
       Crumb(label: entry.topic, target: .node("topic:\(entry.branch.rawValue):\(entry.topic)")),
     ])
-    Text(highlighted(entry.title)).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
+    Text(highlighted(entry.title)).fleetText(.title, weight: .medium).accessibilityAddTraits(.isHeader)
     if !entry.description.isEmpty {
-      Text(highlighted(entry.description)).fleetFont(.subheadline)
+      Text(highlighted(entry.description)).fleetText(.aux)
     }
     FlowMeta(items: metaItems(entry, now: now))
     actionButton(s.requestReview, id: "commodoreMapRequestReview") { onRequestReview(entry) }
     if !entry.why.isEmpty {
-      section(title: m.whyLabel) { Text(highlighted(entry.why)).fleetFont(.subheadline) }
+      section(title: m.whyLabel) { Text(highlighted(entry.why)).fleetText(.aux) }
     }
     if !entry.how.isEmpty {
-      section(title: m.howLabel) { Text(highlighted(entry.how)).fleetFont(.subheadline) }
+      section(title: m.howLabel) { Text(highlighted(entry.how)).fleetText(.aux) }
     }
     if !entry.sources.isEmpty {
       section(title: m.sourcesLabel) {
         ForEach(entry.sources) { source in
-          row(title: source.title, sub: s.goals, shape: .ring, status: nil, objectiveReferenceId: source.objectiveId) {
+          row(title: source.title, sub: s.goals, shape: .ring, status: nil) {
             onSelect("obj:\(source.objectiveId)")
           }
         }
@@ -351,13 +262,13 @@ struct CommodoreMapPanel<Avatar: View>: View {
         entryRows(shownShared, sub: { m.branchLabel($0.branch) })
         if shared.count > limit {
           Button(showAllShared ? s.sharedLess : s.sharedMore(shared.count - limit)) { showAllShared.toggle() }
-            .fleetFont(.subheadline, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
         }
       }
     }
     Text(highlighted("commodore/memory/\(entry.ref).md"))
-      .fleetFont(.caption1)
-      .foregroundStyle(.secondary)
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
       .textSelection(.enabled)
   }
 
@@ -368,10 +279,10 @@ struct CommodoreMapPanel<Avatar: View>: View {
       FlowMeta.Item(text: m.verifiedStamp(entry.verified), color: nil),
     ]
     if MemoryProjection.isStale(entry, nowMs: now) {
-      items.append(FlowMeta.Item(text: "● \(m.staleAccessibility)", color: CommodoreMapSwatch.status(.stale, dark: dark)))
+      items.append(FlowMeta.Item(text: m.staleAccessibility, color: FleetPalette.warn))
     }
     if MemoryProjection.isFresh(entry, nowMs: now) {
-      items.append(FlowMeta.Item(text: "● \(s.detailFresh)", color: CommodoreMapSwatch.status(.fresh, dark: dark)))
+      items.append(FlowMeta.Item(text: s.detailFresh, color: nil))
     }
     return items
   }
@@ -386,15 +297,17 @@ struct CommodoreMapPanel<Avatar: View>: View {
     let shown = all.filter { MemoryProjection.matchesStatus($0, filter: context.statusFilter, nowMs: now) }
     let topics = Array(Set(shown.map(\.topic))).sorted()
     nav([crumbTop, Crumb(label: m.branchLabel(branch), target: nil)])
-    Text(m.branchLabel(branch)).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
+    Text(m.branchLabel(branch)).fleetText(.title, weight: .medium).accessibilityAddTraits(.isHeader)
     if let hint = m.branchHint(branch) {
-      Text(hint).fleetFont(.subheadline).foregroundStyle(.secondary)
+      Text(hint).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
     }
-    HStack(spacing: 6) {
-      statTile(value: all.count, label: s.statMemory, active: false, tint: nil)
-      statTile(value: Set(all.map(\.topic)).count, label: s.statTopics, active: false, tint: nil)
-      statTile(value: all.filter { MemoryProjection.isStale($0, nowMs: now) }.count, label: s.statStale, active: false, tint: nil)
-    }
+    Text([
+      "\(s.statMemory) \(all.count)",
+      "\(s.statTopics) \(Set(all.map(\.topic)).count)",
+      "\(s.statStale) \(all.filter { MemoryProjection.isStale($0, nowMs: now) }.count)",
+    ].joined(separator: " · "))
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
     if let statusFilter = context.statusFilter { filterBanner(statusFilter) }
     if topics.isEmpty {
       note(context.statusFilter != nil ? s.filterEmpty : m.empty)
@@ -416,7 +329,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
       $0.branch == branch && $0.topic == topic && MemoryProjection.matchesStatus($0, filter: context.statusFilter, nowMs: now)
     }
     nav([crumbTop, Crumb(label: m.branchLabel(branch), target: .node("mem:\(branch.rawValue)")), Crumb(label: topic, target: nil)])
-    Text(topic).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
+    Text(topic).fleetText(.title, weight: .medium).accessibilityAddTraits(.isHeader)
     if let statusFilter = context.statusFilter { filterBanner(statusFilter) }
     section(title: s.topicEntries) {
       if inTopic.isEmpty {
@@ -436,10 +349,10 @@ struct CommodoreMapPanel<Avatar: View>: View {
   @ViewBuilder
   private func objectiveDetail(node: CommodoreMapNode, objectiveId: String) -> some View {
     let linked = MemoryProjection.entriesForSource(objectiveId: objectiveId, in: context.entries)
-    nav([crumbTop, Crumb(label: s.goals, target: nil), Crumb(label: node.label, target: nil, objectiveReferenceId: objectiveId)])
-    SwarmTitleView(node.label, referenceId: objectiveId, textStyle: .title3)
-      .fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
-    Text(context.memoryStrings.sourceLead(linked.count)).fleetFont(.subheadline).foregroundStyle(.secondary)
+    nav([crumbTop, Crumb(label: s.goals, target: nil), Crumb(label: node.label, target: nil)])
+    Text(node.label)
+      .fleetText(.title, weight: .medium).accessibilityAddTraits(.isHeader)
+    Text(context.memoryStrings.sourceLead(linked.count)).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
     actionButton(context.memoryStrings.openConversation, id: "commodoreMapOpenObjective") { onOpenObjective(objectiveId) }
     entryRows(linked, sub: { context.memoryStrings.branchLabel($0.branch) })
   }
@@ -451,7 +364,6 @@ struct CommodoreMapPanel<Avatar: View>: View {
   private struct Crumb {
     let label: String
     let target: CrumbTarget?
-    var objectiveReferenceId: String? = nil
   }
 
   private func nav(_ trail: [Crumb]) -> some View {
@@ -465,11 +377,11 @@ struct CommodoreMapPanel<Avatar: View>: View {
         Button(action: onClose) {
           Image(systemName: "xmark")
             .font(.system(size: 13, weight: .semibold))
-            .frame(width: 32, height: 32)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityLabel(s.closePanel)
         .accessibilityIdentifier("commodoreMapPanelClose")
       }
@@ -479,31 +391,26 @@ struct CommodoreMapPanel<Avatar: View>: View {
   private func crumbs(_ trail: [Crumb]) -> some View {
     HStack(spacing: 4) {
       ForEach(Array(trail.enumerated()), id: \.offset) { index, crumb in
-        if index > 0 { Text("/").foregroundStyle(.tertiary) }
+        if index > 0 { Text("/").foregroundStyle(FleetPalette.secondary) }
         switch crumb.target {
         case .close:
-          Button(crumb.label, action: onClose).buttonStyle(.plain).foregroundStyle(Color.accentColor)
+          Button(crumb.label, action: onClose).buttonStyle(.plain).foregroundStyle(FleetPalette.text)
         case .node(let id):
-          Button(crumb.label) { onSelect(id) }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+          Button(crumb.label) { onSelect(id) }.buttonStyle(.plain).foregroundStyle(FleetPalette.text)
         case nil:
-          if let refId = crumb.objectiveReferenceId {
-            SwarmTitleView(crumb.label, referenceId: refId, textStyle: .footnote).foregroundStyle(.secondary)
-          } else {
-            Text(crumb.label).foregroundStyle(.secondary)
-          }
+          Text(crumb.label).foregroundStyle(FleetPalette.secondary)
         }
       }
     }
-    .fleetFont(.footnote, weight: .semibold)
+    .fleetText(.aux, weight: .medium)
     .lineLimit(1)
   }
 
   private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
-        .fleetFont(.caption1, weight: .bold)
-        .foregroundStyle(.secondary)
-        .textCase(.uppercase)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityAddTraits(.isHeader)
       content()
     }
@@ -511,16 +418,16 @@ struct CommodoreMapPanel<Avatar: View>: View {
   }
 
   private func note(_ text: String) -> some View {
-    Text(text).fleetFont(.footnote).foregroundStyle(.secondary)
+    Text(text).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
   }
 
   private func filterBanner(_ filter: MemoryStatusFilter) -> some View {
     Button { onStatusFilter(nil) } label: {
       Text("\(s.status(filter)) · \(s.filterClear)")
-        .fleetFont(.footnote, weight: .semibold)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(.tertiarySystemFill), in: Capsule())
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }
@@ -528,14 +435,12 @@ struct CommodoreMapPanel<Avatar: View>: View {
   private func actionButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(title)
-        .fleetFont(.subheadline, weight: .semibold)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: 36)
-        .background(Color.accentColor.opacity(0.14), in: Capsule())
+        .fleetText(.aux, weight: .medium)
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .foregroundStyle(Color.accentColor)
+    .foregroundStyle(FleetPalette.text)
     .accessibilityIdentifier(id)
   }
 
@@ -552,13 +457,9 @@ struct CommodoreMapPanel<Avatar: View>: View {
 
   @ViewBuilder
   private func statusBadge(_ status: MemoryStatusFilter?) -> some View {
-    if let status {
-      Text(s.status(status))
-        .fleetFont(.caption2, weight: .semibold)
-        .foregroundStyle(CommodoreMapSwatch.status(status, dark: dark))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(CommodoreMapSwatch.status(status, dark: dark).opacity(0.14), in: Capsule())
+    // Recently written is the normal state; only what is due for a check stands out.
+    if status == .stale {
+      Text(s.status(.stale)).fleetText(.aux).foregroundStyle(FleetPalette.warn).fixedSize()
     }
   }
 
@@ -577,21 +478,15 @@ struct CommodoreMapPanel<Avatar: View>: View {
     sub: String?,
     shape: CommodoreMapSwatch.Shape,
     status: MemoryStatusFilter?,
-    objectiveReferenceId: String? = nil,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 8) {
         CommodoreMapSwatch(shape: shape)
-        if let objectiveReferenceId {
-          SwarmTitleView(title, referenceId: objectiveReferenceId, textStyle: .subheadline)
-            .fleetFont(.subheadline).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
-        } else {
-          Text(title).fleetFont(.subheadline).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
-        }
+        Text(title).fleetText(.body).foregroundStyle(FleetPalette.text).lineLimit(2).multilineTextAlignment(.leading)
         statusBadge(status)
         Spacer(minLength: 4)
-        if let sub, !sub.isEmpty { Text(sub).fleetFont(.caption1).foregroundStyle(.secondary).lineLimit(1) }
+        if let sub, !sub.isEmpty { Text(sub).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(1) }
       }
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .contentShape(Rectangle())
@@ -607,7 +502,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
         let lower = AttributedString.Index(range.lowerBound, within: out),
         let upper = AttributedString.Index(range.upperBound, within: out)
       else { continue }
-      out[lower..<upper].backgroundColor = CommodoreMapSwatch.status(.fresh, dark: dark).opacity(0.28)
+      out[lower..<upper].backgroundColor = FleetPalette.text.opacity(0.12)
       out[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
     }
     return out
@@ -632,7 +527,7 @@ private struct FlowMeta: View {
 
   private var cells: some View {
     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-      Text(item.text).fleetFont(.caption1).foregroundStyle(item.color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+      Text(item.text).fleetText(.aux).foregroundStyle(item.color ?? FleetPalette.secondary)
     }
   }
 }

@@ -31,7 +31,7 @@ struct ConversationStrings: Sendable {
   }
   var loadOlder: String { ko ? "이전 기록 더 보기" : "Show older log" }
   var loadingOlder: String { ko ? "이전 기록 불러오는 중…" : "Loading older log…" }
-  var composerPlaceholder: String { ko ? "사령관에게 말하기" : "Say something to the Commodore" }
+  var composerPlaceholder: String { ko ? "사령관에게 말하기" : "Message the Commodore" }
   var composerAccessibilityLabel: String { ko ? "사령관에게 보낼 메시지" : "Message to the Commodore" }
   var composerReadOnlyHint: String {
     ko ? "읽기 전용 세션이라 메시지를 보낼 수 없어요." : "Read-only session. Messages cannot be sent."
@@ -42,7 +42,6 @@ struct ConversationStrings: Sendable {
   var sendButtonLabel: String { ko ? "보내기" : "Send" }
   var retryButtonLabel: String { ko ? "다시 시도" : "Try again" }
   var jumpToBottomLabel: String { ko ? "맨 아래로 이동" : "Jump to latest message" }
-  var writingLabel: String { ko ? "작성 중…" : "Writing…" }
   var pendingBadge: String { ko ? "대기 중" : "Waiting" }
   var undeliveredBadge: String { ko ? "전달되지 않음" : "Not delivered" }
   var messageSkipped: String { ko ? "처리되지 않음" : "Not processed" }
@@ -89,21 +88,6 @@ struct ConversationStrings: Sendable {
 
   func effortName(_ effort: String) -> String { effort == "xhigh" ? "XHigh" : effort.capitalized }
 
-  // Same words as the Console's COMMODORE_STEP_LABELS.
-  func stepLabel(_ step: String?) -> String? {
-    switch step {
-    case "think": return ko ? "구상 중" : "Thinking"
-    case "read": return ko ? "코드 탐색 중" : "Reading"
-    case "edit": return ko ? "코드 수정 중" : "Editing"
-    case "run": return ko ? "명령 실행 중" : "Running"
-    case "fetch": return ko ? "자료 조회 중" : "Fetching"
-    case "delegate": return ko ? "위임 지시 중" : "Delegating"
-    case "text": return ko ? "답변 작성 중" : "Writing"
-    case "compact": return ko ? "기억 정리 중" : "Compacting"
-    default: return nil
-    }
-  }
-
   func followUpLabel(_ state: ConversationFollowUp.State) -> String {
     switch state {
     case .sending: return ko ? "보내는 중" : "Sending"
@@ -112,26 +96,14 @@ struct ConversationStrings: Sendable {
     }
   }
 
-  func relayTitle(_ relay: ConversationRelay) -> String {
-    switch relay.peer {
-    case .commodore(_, let name):
-      if relay.incoming { return ko ? "\(name)에게서 받음" : "From \(name)" }
-      return ko ? "\(name)에게 보냄" : "To \(name)"
-    case .commander(_, let title):
-      let name = ko ? "\(title) 지휘관" : "\(title) Commander"
-      if relay.incoming { return ko ? "\(name)의 자문 요청" : "\(name) asked for advice" }
-      return ko ? "\(name)에게 자문 답변" : "Advice to \(name)"
-    }
+  var mailTitle: String { ko ? "사령관 간 메시지" : "Messages between Commodores" }
+  var mailEmpty: String { ko ? "다른 사령관과 주고받은 메시지가 없어요." : "No messages with other Commodores." }
+  func mailHeading(name: String, incoming: Bool) -> String {
+    if incoming { return ko ? "\(name)에게서 받음" : "From \(name)" }
+    return ko ? "\(name)에게 보냄" : "To \(name)"
   }
-  var consultWithoutAdvice: String { ko ? "의견 없이 마쳤어요." : "Closed without advice." }
-  var relayFailed: String { ko ? "전하지 못했어요" : "Couldn’t be delivered" }
-  func readMediaTitle(_ items: [ConversationReadMedia]) -> String {
-    let clips = items.filter(\.recording).count, images = items.count - clips
-    let parts = [
-      images > 0 ? (ko ? "이미지 \(images)개" : "\(images) image\(images == 1 ? "" : "s")") : nil,
-      clips > 0 ? (ko ? "녹화 \(clips)개" : "\(clips) recording\(clips == 1 ? "" : "s")") : nil,
-    ].compactMap { $0 }.joined(separator: " · ")
-    return ko ? "읽은 미디어 · \(parts)" : "Media read · \(parts)"
+  func mailFailed(name: String) -> String {
+    ko ? "\(name)에게 메시지를 전하지 못했어요." : "Couldn’t deliver the message to \(name)."
   }
   var openObjective: String { ko ? "목표 열기" : "Open objective" }
   var decisionKind: String { ko ? "승인" : "Approval" }
@@ -140,6 +112,8 @@ struct ConversationStrings: Sendable {
   var collapseDecision: String { ko ? "접기" : "Collapse" }
   var decisionExpanded: String { ko ? "펼쳐짐" : "Expanded" }
   var decisionCollapsed: String { ko ? "접힘" : "Collapsed" }
+  var answerMoreLabel: String { ko ? "답변 더보기" : "More for this answer" }
+  func recipientLine(_ names: String) -> String { ko ? "받는 이 \(names)" : "To \(names)" }
   var openLabel: String { ko ? "열기" : "Open" }
   var questionTitle: String { ko ? "사람에게 물음" : "Asked you" }
   var answerTitle: String { ko ? "사람이 답함" : "You answered" }
@@ -294,13 +268,13 @@ struct ConversationStrings: Sendable {
     Self.clockFormatter.string(from: Date(timeIntervalSince1970: ms / 1000.0))
   }
 
-  func timeDivider(ms: Double, now: Date, calendar: Calendar = .current) -> String {
+  /// Times stay behind a long press; only a new day is worth a line. Nothing stands above a chat that began today.
+  func dayDivider(ms: Double, after previous: Double?, now: Date, calendar: Calendar = .current) -> String? {
     let date = Date(timeIntervalSince1970: ms / 1000.0)
-    let time = Self.clockFormatter.string(from: date)
-    if calendar.isDate(date, inSameDayAs: now) { return time }
-    if calendar.isDateInYesterday(date) { return ko ? "어제 \(time)" : "Yesterday \(time)" }
-    let datePart = (ko ? Self.koDateFormatter : Self.enDateFormatter).string(from: date)
-    return "\(datePart) \(time)"
+    if let previous, calendar.isDate(Date(timeIntervalSince1970: previous / 1000.0), inSameDayAs: date) { return nil }
+    if calendar.isDate(date, inSameDayAs: now) { return previous == nil ? nil : (ko ? "오늘" : "Today") }
+    if calendar.isDateInYesterday(date) { return ko ? "어제" : "Yesterday" }
+    return (ko ? Self.koDateFormatter : Self.enDateFormatter).string(from: date)
   }
 
   private static let clockFormatter: DateFormatter = {

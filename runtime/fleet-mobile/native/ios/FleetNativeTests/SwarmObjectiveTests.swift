@@ -255,7 +255,6 @@ final class SwarmObjectiveTests: XCTestCase {
     XCTAssertFalse(swarmReview.allowsPlanAction)
     XCTAssertFalse(swarmReview.allowsHandOffAction)
     XCTAssertFalse(swarmReview.allowsExtendAction)
-    XCTAssertTrue(swarmReview.hasActionBarButtons)
 
     let swarmDone = ObjectiveItem(
       id: "o-swarm-done", commodoreId: "c1", title: "Swarm done",
@@ -267,7 +266,6 @@ final class SwarmObjectiveTests: XCTestCase {
     XCTAssertFalse(swarmDone.allowsPlanAction)
     XCTAssertFalse(swarmDone.allowsHandOffAction)
     XCTAssertFalse(swarmDone.allowsExtendAction)
-    XCTAssertFalse(swarmDone.hasActionBarButtons)
 
     // Live promotion from swarm -> members restores plan, handOff, and extend actions.
     let promoted = ObjectiveItem(
@@ -290,7 +288,6 @@ final class SwarmObjectiveTests: XCTestCase {
     )
     XCTAssertTrue(promotedDone.isSolo)
     XCTAssertTrue(promotedDone.allowsExtendAction)
-    XCTAssertTrue(promotedDone.hasActionBarButtons)
   }
 
   // MARK: - Wire Decoding Across Models & WS Events

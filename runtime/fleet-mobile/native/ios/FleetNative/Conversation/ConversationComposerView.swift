@@ -20,17 +20,17 @@ private struct FailedOriginalView: View {
           confirming = false
           expanded.toggle()
         }
-        .tint(FleetPalette.aurora)
+        .tint(FleetPalette.text)
         .frame(minHeight: 44)
       }
       if let discardAndSend {
         Button(action: discardAndSend) {
-          Text(strings.discardAndSend).fleetFont(.footnote, weight: .semibold)
+          Text(strings.discardAndSend).fleetText(.aux, weight: .medium)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(FleetPalette.aurora.opacity(0.12), in: Capsule())
+            .background(FleetPalette.raised, in: Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(FleetPalette.aurora)
+        .foregroundStyle(FleetPalette.text)
         .accessibilityIdentifier("conversationDiscardAndSend")
       }
       if expanded {
@@ -44,7 +44,7 @@ private struct FailedOriginalView: View {
         HStack {
           if confirming {
             Button(strings.cancel) { confirming = false }
-              .tint(FleetPalette.aurora)
+              .tint(FleetPalette.text)
           }
           Button(role: .destructive) {
             if confirming { discard() } else { confirming = true }
@@ -55,7 +55,7 @@ private struct FailedOriginalView: View {
         .frame(minHeight: 44)
       }
     }
-    .fleetFont(.footnote)
+    .fleetText(.aux)
     .padding(.horizontal, 12)
   }
 }
@@ -76,7 +76,6 @@ struct ConversationComposerView: View {
   var isThread = false
   let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
 
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.fleetFontScale) private var fontScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -125,13 +124,10 @@ struct ConversationComposerView: View {
 
       if !viewModel.canSend {
         Text(strings.composerReadOnlyHint)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
-          .padding(.vertical, 10)
-          .padding(.horizontal, 14)
-          .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+          .padding(.vertical, FleetSpace.m)
           .accessibilityIdentifier("conversationReadOnlyBanner")
       } else {
         VStack(alignment: .leading, spacing: 6) {
@@ -143,7 +139,7 @@ struct ConversationComposerView: View {
         .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] } }
       }
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, FleetSpace.m)
     .padding(.top, 2)
     .padding(.bottom, 6)
     .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: viewModel.sendError)
@@ -166,23 +162,23 @@ struct ConversationComposerView: View {
     if let prompt = viewModel.retryPrompt {
       VStack(alignment: .leading, spacing: 4) {
         Text(strings.retryQuestion)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 16) {
           Button { onRetryChoice(prompt, false) } label: {
             Text(strings.cancel)
-              .fleetFont(.body)
+              .fleetText(.body)
               .frame(minWidth: 44, minHeight: 44)
           }
           .accessibilityIdentifier("conversationRetryCancel")
           Button { onRetryChoice(prompt, true) } label: {
             Text(strings.sendAgain)
-              .fleetFont(.body, weight: .semibold)
+              .fleetText(.body, weight: .medium)
               .frame(minHeight: 44)
           }
           .accessibilityIdentifier("conversationRetryConfirm")
         }
-        .tint(FleetPalette.aurora)
+        .tint(FleetPalette.text)
       }
       .padding(.horizontal, 12)
       .id(prompt.nonce)
@@ -204,7 +200,7 @@ struct ConversationComposerView: View {
           .foregroundStyle(FleetPalette.coral)
           .accessibilityHidden(true)
         Text(sendError)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -233,20 +229,14 @@ struct ConversationComposerView: View {
         .disabled(viewModel.isClearingHistory)
       }
     } label: {
-      Image(systemName: "plus")
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(FleetPalette.text)
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
+      FleetComposerPlus()
     }
     .accessibilityLabel(strings.composerMenuLabel)
     .accessibilityIdentifier("conversationComposerMenu")
   }
 
   private var capsule: some View {
-    HStack(alignment: .bottom, spacing: 0) {
-      addMenu
-
+    FleetComposer(editor: editor, placeholder: placeholder, isEmpty: viewModel.document.text.isEmpty, fontSize: fontSize) {
       ReferenceTextView(
         document: $viewModel.document, state: editor, candidates: chips,
         avatar: { id in
@@ -255,49 +245,17 @@ struct ConversationComposerView: View {
         fontSize: fontSize, identifier: "conversationComposerInput",
         label: strings.composerAccessibilityLabel, onSend: submit
       )
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .overlay(alignment: .leading) {
-        if viewModel.document.text.isEmpty {
-          Text(placeholder)
-            .font(.system(size: fontSize))
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(2).minimumScaleFactor(0.82)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-      }
-
-      if showsStop { stopButton } else { sendButton }
+    } leading: {
+      addMenu
+    } trailing: {
+      if showsStop { stopButton }
+      else if viewModel.hasSendableContent || !attachments.isEmpty || viewModel.isSending { sendButton }
     }
-    .padding(.leading, 4)
-    .padding(.trailing, 2)
-    .padding(.vertical, 2)
-    .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
-  }
-
-  private func roundButton<Mark: View>(@ViewBuilder _ mark: () -> Mark) -> some View {
-    ZStack {
-      Circle()
-        .fill(accent.button)
-        .frame(width: 34, height: 34)
-      mark()
-    }
-    .frame(minWidth: 44, minHeight: 44)
-    .contentShape(Rectangle())
   }
 
   private var stopButton: some View {
     Button { viewModel.stopTurn() } label: {
-      roundButton {
-        if viewModel.isStoppingTurn {
-          ProgressView().controlSize(.small).tint(accent.icon)
-        } else {
-          Image(systemName: "stop.fill")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(accent.icon)
-        }
-      }
+      FleetRoundActionLabel(symbol: "stop.fill", isBusy: viewModel.isStoppingTurn)
     }
     .buttonStyle(.plain)
     .disabled(viewModel.isStoppingTurn)
@@ -307,15 +265,7 @@ struct ConversationComposerView: View {
 
   private var sendButton: some View {
     Button(action: submit) {
-      roundButton {
-        if viewModel.isSending {
-          ProgressView().controlSize(.small).tint(accent.icon)
-        } else {
-          Image(systemName: "arrow.up")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(accent.icon)
-        }
-      }
+      FleetRoundActionLabel(symbol: "arrow.up", isBusy: viewModel.isSending)
       .opacity(isArmed || viewModel.isSending ? 1 : 0.5)
       .animation(reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.0), value: isArmed)
     }
@@ -323,14 +273,5 @@ struct ConversationComposerView: View {
     .disabled(!isArmed)
     .accessibilityLabel(strings.sendButtonLabel)
     .accessibilityIdentifier("conversationSendButton")
-  }
-
-  private var capsuleBackground: Color {
-    FleetPalette.capsule
-      .opacity(colorScheme == .dark ? 0.92 : 0.94)
-  }
-
-  private var capsuleBorder: Color {
-    FleetPalette.capsuleRim
   }
 }

@@ -2,51 +2,69 @@ import SwiftUI
 
 #if os(iOS)
 
-struct ExtrasScaledFont: ViewModifier {
-  let baseSize: CGFloat
-  let weight: Font.Weight
-  let scale: SettingsFontScale
-  @ScaledMetric private var dynamicBase: CGFloat
-
-  init(baseSize: CGFloat, weight: Font.Weight = .regular, scale: SettingsFontScale) {
-    self.baseSize = baseSize
-    self.weight = weight
-    self.scale = scale
-    self._dynamicBase = ScaledMetric(wrappedValue: baseSize, relativeTo: .body)
-  }
-
-  func body(content: Content) -> some View {
-    content.font(.system(size: scale.scaledSize(dynamicBase), weight: weight))
-  }
-}
-
-extension View {
-  func extrasFont(_ baseSize: CGFloat, weight: Font.Weight = .regular, scale: SettingsFontScale) -> some View {
-    modifier(ExtrasScaledFont(baseSize: baseSize, weight: weight, scale: scale))
-  }
-}
-
-struct ExtrasCardGroup<Content: View>: View {
-  @ViewBuilder let content: () -> Content
+/// Icon only: the time beside it already says when this was read.
+struct SettingsRefreshButton: View {
+  let label: String
+  let isBusy: Bool
+  let action: () -> Void
 
   var body: some View {
-    VStack(spacing: 0) {
-      content()
+    Button(action: action) {
+      Group {
+        if isBusy {
+          ProgressView().controlSize(.small)
+        } else {
+          Image(systemName: "arrow.clockwise").font(.system(size: 16)).foregroundStyle(FleetPalette.text)
+        }
+      }
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
     }
-    .background(FleetPalette.panel)
-    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 20, style: .continuous)
-        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-    )
+    .buttonStyle(.plain)
+    .accessibilityLabel(label)
   }
 }
 
-var extrasDivider: some View {
-  Rectangle()
-    .fill(Color.primary.opacity(0.08))
-    .frame(height: 1)
-    .padding(.leading, 16)
+/// The one action a setting screen leads with.
+struct SettingsPrimaryLabel: View {
+  let title: String
+  var isBusy = false
+  var fills = false
+  @Environment(\.isEnabled) private var isEnabled
+
+  var body: some View {
+    HStack(spacing: FleetSpace.s) {
+      if isBusy { ProgressView().controlSize(.small).tint(FleetPalette.inverse) }
+      Text(title).fleetText(.body, weight: .medium)
+    }
+    .foregroundStyle(isEnabled || isBusy ? FleetPalette.inverse : FleetPalette.secondary)
+    .padding(.horizontal, FleetSpace.l)
+    .frame(maxWidth: fills ? .infinity : nil, minHeight: 44)
+    .background(isEnabled || isBusy ? FleetPalette.text : FleetPalette.hairline, in: Capsule())
+  }
+}
+
+/// A choice in a single line of filters.
+struct SettingsChip: View {
+  let title: String
+  let isSelected: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .fleetText(.aux, weight: isSelected ? .medium : .regular)
+        .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
+        .fixedSize()
+        .padding(.horizontal, FleetSpace.m)
+        .padding(.vertical, FleetSpace.s)
+        .background(isSelected ? FleetPalette.raised : .clear, in: Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
 }
 
 // MARK: - Diagonal Hatched Projection Bar & Meter
@@ -218,7 +236,7 @@ struct SettingsUsageDetailView: View {
     HStack(spacing: 8) {
       if let updated = lastUpdatedLabel {
         Text(updated)
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .padding(.leading, 4)
       }
@@ -227,36 +245,23 @@ struct SettingsUsageDetailView: View {
         showLegendSheet = true
       } label: {
         Image(systemName: "questionmark.circle")
-          .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(FleetPalette.secondary)
-          .frame(width: 32, height: 32)
-          .background(FleetPalette.panel, in: Circle())
+          .font(.system(size: 16))
+          .foregroundStyle(FleetPalette.text)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel(strings.usageLegendAction)
 
-      Button {
+      SettingsRefreshButton(
+        label: strings.usageRefresh,
+        isBusy: extrasStore.quotaLoading || extrasStore.antigravityRefreshing
+      ) {
         Task {
           await extrasStore.refreshAllQuota()
           nowMs = Date().timeIntervalSince1970 * 1000.0
         }
-      } label: {
-        HStack(spacing: 6) {
-          if extrasStore.quotaLoading || extrasStore.antigravityRefreshing {
-            ProgressView()
-              .controlSize(.small)
-          } else {
-            Image(systemName: "arrow.clockwise")
-              .font(.system(size: 13, weight: .semibold))
-          }
-          Text((extrasStore.quotaLoading || extrasStore.antigravityRefreshing) ? strings.usageRefreshing : strings.usageRefresh)
-            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(FleetPalette.panel, in: Capsule())
       }
-      .buttonStyle(.plain)
       .disabled(extrasStore.isQuotaBusy || !extrasStore.canWrite)
     }
   }
@@ -267,12 +272,12 @@ struct SettingsUsageDetailView: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(FleetPalette.secondary)
       Text(strings.readOnlyHint)
-        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var usageLegendSheet: some View {
@@ -303,7 +308,7 @@ struct SettingsUsageDetailView: View {
           Divider()
 
           Text(strings.usagePrivacyNote)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -325,7 +330,7 @@ struct SettingsUsageDetailView: View {
       swatch
         .padding(.top, 5)
       Text(text)
-        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
@@ -344,15 +349,12 @@ struct SettingsUsageDetailView: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(provider.id))
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         if let plan = provider.plan, !plan.isEmpty, !hasAccounts {
           Text(plan)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(Color.primary.opacity(0.06), in: Capsule())
         }
         Spacer(minLength: 0)
         if isAnthropicSpend && !editingAnthropicBudget && extrasStore.canWrite {
@@ -362,18 +364,16 @@ struct SettingsUsageDetailView: View {
             editingAnthropicBudget = true
           } label: {
             Text(strings.usageBudgetSet)
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.settingsAccent)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 4)
-              .background(FleetPalette.settingsAccent.opacity(0.12), in: Capsule())
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: 44)
           }
           .buttonStyle(.plain)
         }
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         if let accounts = multiAccounts, !accounts.rows.isEmpty {
           multiAccountCardContent(providerId: provider.id, provider: provider, accounts: accounts)
         } else {
@@ -411,18 +411,18 @@ struct SettingsUsageDetailView: View {
         HStack(spacing: 8) {
           VStack(alignment: .leading, spacing: 2) {
             Text(labels.label)
-              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             if !labels.detail.isEmpty {
               Text(labels.detail)
-                .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
           }
           Spacer(minLength: 0)
           Text(strings.usageUsingBadge)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.settingsAccent)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
         }
 
         if selected.quota.hasReadableWindows {
@@ -432,12 +432,12 @@ struct SettingsUsageDetailView: View {
           creditsAndBalanceBlock(provider: selected.quota)
           if selected.quota.status == "stale" {
             Text(strings.usageStale)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         } else {
           Text(accountStatusMessage(selected.quota))
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
@@ -450,7 +450,7 @@ struct SettingsUsageDetailView: View {
     // 2. Progressive disclosure for multi-account switching ("계정 N개 ∨")
     if accounts.rows.count > 1 || selectedRow == nil {
       let showList = isExpanded || selectedRow == nil
-      extrasDivider
+      SettingsRowLine()
       Button {
         if expandedAccounts.contains(providerId) {
           expandedAccounts.remove(providerId)
@@ -460,12 +460,12 @@ struct SettingsUsageDetailView: View {
       } label: {
         HStack(spacing: 8) {
           Text(strings.usageAccountsCount(accounts.rows.count))
-            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Spacer(minLength: 0)
           Image(systemName: showList ? "chevron.up" : "chevron.down")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -475,7 +475,7 @@ struct SettingsUsageDetailView: View {
 
       if showList {
         ForEach(accounts.rows) { row in
-          extrasDivider
+          SettingsRowLine()
           accountSwitcherRow(
             providerId: providerId,
             row: row,
@@ -506,19 +506,19 @@ struct SettingsUsageDetailView: View {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
           Text(labels.label)
-            .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
           if !labels.detail.isEmpty {
             Text(labels.detail)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
         Spacer(minLength: 0)
         if isSelected {
           Text(strings.usageUsingBadge)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.settingsAccent)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
         } else if !needsLogin {
           Button {
             Task {
@@ -534,13 +534,11 @@ struct SettingsUsageDetailView: View {
                 ProgressView().controlSize(.small)
               } else {
                 Text(strings.usageSelectAccount)
-                  .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.settingsAccent)
+                  .fleetText(.aux, weight: .medium)
+                  .foregroundStyle(FleetPalette.text)
               }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(FleetPalette.settingsAccent.opacity(canSelect ? 0.12 : 0.06), in: Capsule())
+            .frame(minHeight: 44)
           }
           .buttonStyle(.plain)
           .disabled(!canSelect)
@@ -557,12 +555,12 @@ struct SettingsUsageDetailView: View {
           }.joined(separator: " · ")
           if !previewText.isEmpty {
             Text(previewText)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         } else {
           Text(providerStatusMessage(row.quota))
-            .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
@@ -579,28 +577,28 @@ struct SettingsUsageDetailView: View {
     if let spend = provider.spend, provider.hasReadableWindows {
       spendRow(spend, isAnthropic: isAnthropicSpend)
       if editingAnthropicBudget && isAnthropicSpend {
-        extrasDivider
+        SettingsRowLine()
         anthropicBudgetForm(hasBudget: spend.budget != nil)
       }
       if let block = provider.block {
-        extrasDivider
+        SettingsRowLine()
         providerBlockStrip(block)
       }
       if !provider.windows.isEmpty || provider.creditBalance != nil || (provider.credits?.available ?? 0) > 0 {
-        extrasDivider
+        SettingsRowLine()
       }
     } else if let block = provider.block {
       providerBlockStrip(block)
-      if provider.hasReadableWindows { extrasDivider }
+      if provider.hasReadableWindows { SettingsRowLine() }
     }
 
     if provider.hasReadableWindows {
       ForEach(Array(provider.windows.enumerated()), id: \.element.id) { index, window in
-        if index > 0 { extrasDivider }
+        if index > 0 { SettingsRowLine() }
         windowMeterRow(window)
       }
       if provider.creditBalance != nil || (provider.credits?.available ?? 0) > 0 {
-        if !provider.windows.isEmpty { extrasDivider }
+        if !provider.windows.isEmpty { SettingsRowLine() }
         creditsAndBalanceBlock(provider: provider)
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
@@ -608,7 +606,7 @@ struct SettingsUsageDetailView: View {
     }
 
     if provider.hasReadableWindows && provider.status == "stale" {
-      extrasDivider
+      SettingsRowLine()
       noteRow(strings.usageStale)
     } else if !provider.hasReadableWindows {
       noteRow(providerStatusMessage(provider))
@@ -618,17 +616,17 @@ struct SettingsUsageDetailView: View {
   private func anthropicBudgetForm(hasBudget: Bool) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(strings.usageBudgetLabel)
-        .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.text)
 
       TextField("20", text: $budgetDraft)
         .keyboardType(.decimalPad)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
-        .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.body)
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(SettingsSurface.inset, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         .disabled(budgetSaving || !extrasStore.canWrite)
         .onChange(of: budgetDraft) { _, _ in
           budgetError = nil
@@ -636,11 +634,11 @@ struct SettingsUsageDetailView: View {
 
       if let budgetError {
         Text(budgetError == .invalid ? strings.usageBudgetInvalid : strings.usageBudgetFailed)
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
       } else {
         Text(strings.usageBudgetResetNote)
-          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
 
@@ -648,15 +646,7 @@ struct SettingsUsageDetailView: View {
         Button {
           submitAnthropicBudget()
         } label: {
-          HStack(spacing: 6) {
-            if budgetSaving { ProgressView().controlSize(.small) }
-            Text(strings.usageBudgetSave)
-              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          }
-          .foregroundStyle(.white)
-          .padding(.horizontal, 14)
-          .padding(.vertical, 8)
-          .background(FleetPalette.settingsAccent, in: Capsule())
+          SettingsPrimaryLabel(title: strings.usageBudgetSave, isBusy: budgetSaving)
         }
         .buttonStyle(.plain)
         .disabled(budgetSaving || !extrasStore.canWrite)
@@ -666,11 +656,8 @@ struct SettingsUsageDetailView: View {
           budgetError = nil
         } label: {
           Text(strings.usageBudgetCancel)
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.06), in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(budgetSaving)
@@ -682,7 +669,7 @@ struct SettingsUsageDetailView: View {
             clearAnthropicBudget()
           } label: {
             Text(strings.usageBudgetRemove)
-              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.coral)
               .padding(.horizontal, 10)
               .padding(.vertical, 8)
@@ -742,7 +729,7 @@ struct SettingsUsageDetailView: View {
         .foregroundStyle(FleetPalette.coral)
         .padding(.top, 1)
       Text(text)
-        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.coral)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
@@ -754,12 +741,12 @@ struct SettingsUsageDetailView: View {
 
   private func accountSelectErrorBanner(_ error: SettingsCodexAccountSelectError) -> some View {
     Text(error == .accountsChanged ? strings.usageCodexAccountsChanged : strings.usageCodexSelectFailed)
-      .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.coral)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
-      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func windowMeterRow(_ window: SettingsQuotaWindow) -> some View {
@@ -784,12 +771,12 @@ struct SettingsUsageDetailView: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(label)
-          .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 0)
         Text(roundedPct.map { strings.usageUsedPercent($0) } ?? "–")
-          .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(barColor)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(textColor(for: barColor))
       }
       if let clamped {
         UsageMeterBar(
@@ -803,13 +790,13 @@ struct SettingsUsageDetailView: View {
         HStack(spacing: 8) {
           if let riskNote {
             Text(riskNote)
-              .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(barColor)
+              .fleetText(.aux)
+              .foregroundStyle(textColor(for: barColor))
           }
           Spacer(minLength: 0)
           if let resetText {
             Text(resetText)
-              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -834,13 +821,13 @@ struct SettingsUsageDetailView: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(summaryText)
-          .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 0)
         if let pct = spend.usedPercent, pct.isFinite {
           Text("\(Int(max(0, pct).rounded()))%")
-            .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(barColor)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(textColor(for: barColor))
         }
       }
       if let pct = spend.usedPercent, pct.isFinite {
@@ -854,7 +841,7 @@ struct SettingsUsageDetailView: View {
       if let remainingDelta {
         let formattedAbs = SettingsQuotaRules.formatUsd(String(abs(remainingDelta)), localeIdentifier: localeIdForFormatting)
         Text(remainingDelta < 0 ? strings.usageBudgetOver(formattedAbs) : strings.usageBudgetLeft(formattedAbs))
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(remainingDelta < 0 ? FleetPalette.coral : FleetPalette.secondary)
       }
     }
@@ -871,30 +858,24 @@ struct SettingsUsageDetailView: View {
         HStack(spacing: 8) {
           if let balance {
             Text(balance.unlimited ? strings.usageUnlimitedCredits : strings.usageCreditBalance(balance.balance ?? "0"))
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 4)
-              .background(Color.primary.opacity(0.07), in: Capsule())
           }
           if let credits = visibleCredits {
             Text(strings.usageResetCredits(credits.available))
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 4)
-              .background(Color.primary.opacity(0.07), in: Capsule())
           }
           Spacer(minLength: 0)
         }
         if balance?.overageLimitReached == true {
           Text(strings.usageOverageReached)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.warn)
         }
         if let expiry = visibleCredits?.nextExpiresAt, expiry > nowMs {
           Text(strings.usageResetCreditsExpiry(strings.usageCountdownText(remainingMs: expiry - nowMs)))
-            .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
@@ -903,7 +884,7 @@ struct SettingsUsageDetailView: View {
 
   private func noteRow(_ text: String) -> some View {
     Text(text)
-      .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 16)
@@ -934,6 +915,11 @@ struct SettingsUsageDetailView: View {
     }
   }
 
+  /// The bar carries the color; a number is tinted only when it needs attention.
+  private func textColor(for bar: Color) -> Color {
+    bar == FleetPalette.aurora ? FleetPalette.secondary : bar
+  }
+
   private func colorForSeverity(_ severity: SettingsQuotaSeverity) -> Color {
     switch severity {
     case .critical: return FleetPalette.coral
@@ -943,9 +929,9 @@ struct SettingsUsageDetailView: View {
   }
 
   private func statusCard(_ text: String) -> some View {
-    ExtrasCardGroup {
+    SettingsGroup {
       Text(text)
-        .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.body)
         .foregroundStyle(FleetPalette.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -955,14 +941,14 @@ struct SettingsUsageDetailView: View {
   private func errorBanner(message: String, strings: SettingsStrings, onRetry: @escaping () -> Void) -> some View {
     HStack(spacing: 12) {
       Text(message)
-        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.coral)
       Spacer(minLength: 0)
       Button(strings.retry, action: onRetry)
-        .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+        .fleetText(.aux, weight: .medium)
     }
     .padding(12)
-    .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 }
 
@@ -1014,7 +1000,7 @@ struct SettingsModelsDetailView: View {
       }
 
       Text(strings.modelsPoolLede)
-        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
 
@@ -1031,25 +1017,25 @@ struct SettingsModelsDetailView: View {
       if let error = extrasStore.agentSettingsError {
         HStack(spacing: 12) {
           Text(error)
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 0)
           Button(strings.retry) {
             Task { await extrasStore.loadAgentSettings(force: true) }
           }
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .disabled(isBusy)
         }
         .padding(12)
-        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       }
 
       if let settings = extrasStore.agentSettings {
         routingPoolContent(settings: settings)
       } else if extrasStore.agentSettingsLoading {
-        ExtrasCardGroup {
+        SettingsGroup {
           Text(strings.modelsLoading)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -1057,9 +1043,9 @@ struct SettingsModelsDetailView: View {
       } else if !extrasStore.modelGroups.isEmpty {
         rosterFallbackContent
       } else if extrasStore.agentSettingsError == nil {
-        ExtrasCardGroup {
+        SettingsGroup {
           Text(strings.modelsUnavailable)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -1134,19 +1120,16 @@ struct SettingsModelsDetailView: View {
         HStack(spacing: 6) {
           ProgressView().controlSize(.small)
           Text(strings.saving)
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       } else if let summaryText {
         Text(summaryText)
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(FleetPalette.panel, in: Capsule())
       }
       Spacer(minLength: 0)
-      Button {
+      SettingsRefreshButton(label: strings.usageRefresh, isBusy: extrasStore.agentSettingsLoading) {
         Task {
           async let settings: Void = extrasStore.loadAgentSettings(force: true)
           async let quota: Void = extrasStore.loadQuotaSummary(force: true)
@@ -1154,24 +1137,10 @@ struct SettingsModelsDetailView: View {
           async let auth: Void = extrasStore.loadModelAuth(force: true)
           _ = await (settings, quota, roster, auth)
         }
-      } label: {
-        HStack(spacing: 6) {
-          if extrasStore.agentSettingsLoading {
-            ProgressView().controlSize(.small)
-          } else {
-            Image(systemName: "arrow.clockwise")
-              .font(.system(size: 13, weight: .semibold))
-          }
-          Text(extrasStore.agentSettingsLoading ? strings.usageRefreshing : strings.usageRefresh)
-            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(FleetPalette.panel, in: Capsule())
       }
-      .buttonStyle(.plain)
       .disabled(isBusy || !extrasStore.canWrite)
     }
+    .padding(.leading, FleetSpace.xs)
   }
 
   private var readOnlyBanner: some View {
@@ -1180,12 +1149,12 @@ struct SettingsModelsDetailView: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(FleetPalette.secondary)
       Text(strings.modelsReadOnlyBanner)
-        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   @ViewBuilder
@@ -1208,7 +1177,7 @@ struct SettingsModelsDetailView: View {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(FleetPalette.warn)
           Text(strings.modelsPoolWaitingBanner(count: waitingCount, providers: waitingProviderNames))
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
             .multilineTextAlignment(.leading)
           Spacer(minLength: 0)
@@ -1217,7 +1186,7 @@ struct SettingsModelsDetailView: View {
             .foregroundStyle(FleetPalette.secondary)
         }
         .padding(12)
-        .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       }
       .buttonStyle(.plain)
     }
@@ -1226,47 +1195,30 @@ struct SettingsModelsDetailView: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .center, spacing: 8) {
         Text(strings.modelsPoolHead)
-          .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.body, weight: .medium)
           .foregroundStyle(FleetPalette.text)
-        Text(strings.modelsCountLabel(settings.modelPool.models.count))
-          .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 2)
-          .background(Color.primary.opacity(0.06), in: Capsule())
         Spacer(minLength: 0)
-        Button {
-          activeSubSheet = .catalog
-        } label: {
-          Text(strings.modelsPoolAddButton)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.settingsAccent)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(FleetPalette.settingsAccent.opacity(0.14), in: Capsule())
-        }
-        .buttonStyle(.plain)
       }
       .padding(.horizontal, 4)
 
-      if !activePriority.isEmpty {
+      if activePriority.count > 1 {
         let priorityText = activePriority.enumerated()
           .map { "\($0.offset + 1) \(strings.providerDisplayName($0.element))" }
           .joined(separator: " · ")
         Text("\(strings.modelsPoolPin): \(priorityText)")
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 4)
       }
 
       if poolGroups.isEmpty {
-        ExtrasCardGroup {
+        SettingsGroup {
           VStack(alignment: .leading, spacing: 8) {
             Text(strings.modelsPoolEmptyTitle)
-              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Text(strings.modelsPoolEmptyHint)
-              .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -1281,7 +1233,7 @@ struct SettingsModelsDetailView: View {
           )
         }
         Text(strings.modelsPoolEffortHint)
-          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 4)
       }
@@ -1304,7 +1256,7 @@ struct SettingsModelsDetailView: View {
       return "\(installed)/\(snapshot.runtimes.count)"
     }
 
-    return ExtrasCardGroup {
+    return SettingsGroup {
       subScreenRow(
         icon: "plus.circle",
         title: strings.modelsPoolAddHead,
@@ -1312,15 +1264,15 @@ struct SettingsModelsDetailView: View {
       ) {
         activeSubSheet = .catalog
       }
-      extrasDivider
+      SettingsRowLine()
       subScreenRow(
-        icon: "key.fill",
+        icon: "key",
         title: strings.modelsProvidersTitle,
         trailing: strings.modelsProvidersConnectedCount(connected: connectedProvidersCount, total: totalProvidersCount)
       ) {
         activeSubSheet = .providers
       }
-      extrasDivider
+      SettingsRowLine()
       subScreenRow(
         icon: "terminal",
         title: strings.modelsRuntimesTitle,
@@ -1328,7 +1280,7 @@ struct SettingsModelsDetailView: View {
       ) {
         activeSubSheet = .runtimes
       }
-      extrasDivider
+      SettingsRowLine()
       subScreenRow(
         icon: "slider.horizontal.3",
         title: strings.modelsCompactTitle,
@@ -1346,27 +1298,7 @@ struct SettingsModelsDetailView: View {
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: icon)
-          .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(FleetPalette.settingsAccent)
-          .frame(width: 24, height: 24)
-        Text(title)
-          .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.text)
-        Spacer(minLength: 8)
-        if let trailing {
-          Text(trailing)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-        }
-        Image(systemName: "chevron.forward")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(FleetPalette.tertiary)
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 13)
-      .contentShape(Rectangle())
+      SettingsRowLabel(symbol: icon, title: title, value: trailing)
     }
     .buttonStyle(.plain)
   }
@@ -1374,35 +1306,24 @@ struct SettingsModelsDetailView: View {
   private var rosterFallbackContent: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(strings.modelsRosterFallbackNotice)
-        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
 
       ForEach(extrasStore.modelGroups) { group in
         VStack(alignment: .leading, spacing: 6) {
           Text(group.label)
-            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 4)
-          ExtrasCardGroup {
+          SettingsGroup {
             ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
-              if index > 0 { extrasDivider }
-              HStack(spacing: 8) {
-                Text(row.label)
-                  .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.text)
-                Spacer(minLength: 0)
-                if let ctx = row.contextWindow, ctx > 0 {
-                  Text(ModelsBadgeHelper.formatContextWindow(ctx))
-                    .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-              }
-              .padding(.horizontal, 16)
-              .padding(.vertical, 12)
+              if index > 0 { SettingsRowLine() }
+              SettingsRowLabel(
+                title: row.label,
+                value: row.contextWindow.flatMap { $0 > 0 ? ModelsBadgeHelper.formatContextWindow($0) : nil },
+                showsChevron: false
+              )
             }
           }
         }
@@ -1425,49 +1346,34 @@ struct SettingsModelsDetailView: View {
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(group.id))
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         if let quotaBadge {
           Text(quotaBadge.text)
-            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(quotaBadge.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(quotaBadge.color.opacity(0.12), in: Capsule())
         }
         Spacer(minLength: 0)
         Button {
           Task { await extrasStore.toggleProviderPriority(providerId: group.id) }
         } label: {
-          HStack(spacing: 4) {
-            if let priorityIndex {
-              Text("\(priorityIndex + 1)")
-                .extrasFont(11, weight: .bold, scale: appearanceStore.fontScale)
-                .foregroundStyle(.white)
-                .frame(minWidth: 16, minHeight: 16)
-                .background(FleetPalette.settingsAccent, in: Circle())
-            }
-            Text(strings.modelsPoolPin)
-              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(isPinned ? FleetPalette.settingsAccent : .secondary)
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(
-            isPinned ? FleetPalette.settingsAccent.opacity(0.14) : Color.primary.opacity(0.06),
-            in: Capsule()
-          )
+          Text(priorityIndex.map { "\(strings.modelsPoolPin) \($0 + 1)" } ?? strings.modelsPoolPin)
+            .fleetText(.aux, weight: isPinned ? .medium : .regular)
+            .foregroundStyle(isPinned ? FleetPalette.text : FleetPalette.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!extrasStore.canWrite || extrasStore.agentSettingsSaving)
         .accessibilityLabel("\(strings.providerDisplayName(group.id)), \(strings.modelsPoolPin)")
         .accessibilityValue(priorityIndex.map { "\($0 + 1)" } ?? "")
+        .accessibilityAddTraits(isPinned ? .isSelected : [])
       }
       .padding(.horizontal, 4)
 
-      ExtrasCardGroup {
+      SettingsGroup {
         ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, item in
-          if index > 0 { extrasDivider }
+          if index > 0 { SettingsRowLine() }
           poolEntryRow(
             entry: item.entry,
             catalogModel: catalogMap[item.entry.id],
@@ -1495,160 +1401,77 @@ struct SettingsModelsDetailView: View {
     let supportedSpeeds = catalogModel?.supportedSpeeds ?? [.standard]
     let writeDisabled = !extrasStore.canWrite || extrasStore.agentSettingsSaving
 
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(displayName)
-              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.text)
-            if let ctx = catalogModel?.contextWindow, ctx > 0 {
-              Text(ModelsBadgeHelper.formatContextWindow(ctx))
-                .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-            }
-          }
-          if waiting {
-            Text(strings.modelsPoolStateWaiting)
-              .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.warn)
-          } else if resting {
-            Text(strings.modelsPoolStateResting)
-              .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.coral)
-          }
-        }
-        Spacer(minLength: 0)
-        if canMoveUp || canMoveDown {
-          HStack(spacing: 2) {
-            Button {
-              Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: -1) }
-            } label: {
-              Image(systemName: "chevron.up")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(canMoveUp ? .primary : .tertiary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canMoveUp || writeDisabled)
-            .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveUp)")
+    let shownEfforts = ladder.filter { exposed.contains($0) }.map(Self.effortChipLabel)
+    let detail = (shownEfforts + (entry.effectiveSpeed == .standard ? [] : [strings.modelsSpeedLabel(entry.effectiveSpeed)]))
+      .joined(separator: " · ")
 
-            Button {
-              Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: 1) }
-            } label: {
-              Image(systemName: "chevron.down")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(canMoveDown ? .primary : .tertiary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canMoveDown || writeDisabled)
-            .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveDown)")
-          }
-        }
-        Button {
-          Task { await extrasStore.removeModelFromPool(modelId: entry.id) }
-        } label: {
-          Image(systemName: "xmark")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(width: 28, height: 28)
-            .background(Color.primary.opacity(0.06), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(writeDisabled)
-        .accessibilityLabel("\(displayName) \(strings.modelsPoolRemove)")
-      }
-
+    return Menu {
       if !ladder.isEmpty {
-        HStack(spacing: 8) {
-          Text(strings.modelsPoolEffortsLabel)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(minWidth: 38, alignment: .leading)
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-              ForEach(ladder, id: \.self) { level in
-                let isBase = SettingsRoutingPoolRules.baseEfforts.contains(level)
-                let isOn = exposed.contains(level)
-                if isBase {
-                  Text(Self.effortChipLabel(level))
-                    .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
-                } else {
-                  Button {
-                    Task { await extrasStore.toggleModelEffort(modelId: entry.id, level: level) }
-                  } label: {
-                    Text(Self.effortChipLabel(level))
-                      .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                      .foregroundStyle(isOn ? FleetPalette.settingsAccent : .secondary)
-                      .padding(.horizontal, 9)
-                      .padding(.vertical, 5)
-                      .background(
-                        isOn ? FleetPalette.settingsAccent.opacity(0.16) : Color.primary.opacity(0.05),
-                        in: Capsule()
-                      )
-                      .overlay(
-                        Capsule()
-                          .stroke(isOn ? FleetPalette.settingsAccent.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
-                      )
-                  }
-                  .buttonStyle(.plain)
-                  .disabled(writeDisabled)
-                  .accessibilityLabel("\(displayName) \(level.uppercased())")
-                  .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-              }
-            }
+        Section(strings.modelsPoolEffortsLabel) {
+          ForEach(ladder, id: \.self) { level in
+            // LOW and MEDIUM always stay on, so they are shown but cannot be switched.
+            Toggle(Self.effortChipLabel(level), isOn: Binding(
+              get: { SettingsRoutingPoolRules.baseEfforts.contains(level) || exposed.contains(level) },
+              set: { _ in Task { await extrasStore.toggleModelEffort(modelId: entry.id, level: level) } }
+            ))
+            .disabled(SettingsRoutingPoolRules.baseEfforts.contains(level))
           }
         }
       }
-
       if supportedSpeeds.count > 1 {
-        HStack(spacing: 8) {
-          Text(strings.modelsPoolSpeedLabel)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(minWidth: 38, alignment: .leading)
-          HStack(spacing: 6) {
-            ForEach(supportedSpeeds, id: \.self) { speed in
-              let isSelected = entry.effectiveSpeed == speed
-              Button {
-                Task { await extrasStore.setModelSpeed(modelId: entry.id, speed: speed) }
-              } label: {
-                Text(strings.modelsSpeedLabel(speed))
-                  .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(isSelected ? FleetPalette.settingsAccent : .secondary)
-                  .padding(.horizontal, 10)
-                  .padding(.vertical, 5)
-                  .background(
-                    isSelected ? FleetPalette.settingsAccent.opacity(0.16) : Color.primary.opacity(0.05),
-                    in: Capsule()
-                  )
-                  .overlay(
-                    Capsule()
-                      .stroke(isSelected ? FleetPalette.settingsAccent.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
-                  )
-              }
-              .buttonStyle(.plain)
-              .disabled(writeDisabled)
-              .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
+        Section(strings.modelsPoolSpeedLabel) {
+          Picker(strings.modelsPoolSpeedLabel, selection: Binding(
+            get: { entry.effectiveSpeed },
+            set: { speed in Task { await extrasStore.setModelSpeed(modelId: entry.id, speed: speed) } }
+          )) {
+            ForEach(supportedSpeeds, id: \.self) { Text(strings.modelsSpeedLabel($0)).tag($0) }
           }
-          Spacer(minLength: 0)
+          .pickerStyle(.inline)
         }
       }
+      Section {
+        if canMoveUp {
+          Button(strings.modelsPoolMoveUp, systemImage: "arrow.up") {
+            Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: -1) }
+          }
+        }
+        if canMoveDown {
+          Button(strings.modelsPoolMoveDown, systemImage: "arrow.down") {
+            Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: 1) }
+          }
+        }
+        Button(strings.modelsPoolRemove, systemImage: "minus.circle", role: .destructive) {
+          Task { await extrasStore.removeModelFromPool(modelId: entry.id) }
+        }
+      }
+    } label: {
+      HStack(spacing: FleetSpace.m) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(displayName).fleetText(.body).foregroundStyle(FleetPalette.text)
+          if !detail.isEmpty {
+            Text(detail).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
+          }
+        }
+        .multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
+        if waiting || resting {
+          Text(waiting ? strings.modelsPoolStateWaiting : strings.modelsPoolStateResting)
+            .fleetText(.aux)
+            .foregroundStyle(waiting ? FleetPalette.warn : FleetPalette.secondary)
+        }
+        Image(systemName: "ellipsis")
+          .font(.system(size: 16))
+          .foregroundStyle(FleetPalette.secondary)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, FleetSpace.l)
+      .padding(.vertical, FleetSpace.m)
+      .frame(minHeight: 54)
+      .contentShape(Rectangle())
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .buttonStyle(.plain)
+    .disabled(writeDisabled)
+    .accessibilityIdentifier("modelsPoolEntry_\(entry.id)")
   }
 
   private func buildPoolGroups(
@@ -1724,44 +1547,44 @@ struct SettingsConnectivityDetailView: View {
       if let error = extrasStore.statusError {
         HStack(spacing: 12) {
           Text(error)
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 0)
           Button(strings.retry) {
             Task { await extrasStore.loadConsoleStatus(force: true) }
           }
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .fleetText(.aux, weight: .medium)
         }
         .padding(12)
-        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       }
 
       if let status = extrasStore.consoleStatus {
-        ExtrasCardGroup {
+        SettingsGroup {
           infoRow(label: strings.consoleNameLabel, value: status.name)
-          extrasDivider
+          SettingsRowLine()
           infoRow(label: strings.consoleChannelLabel, value: status.channel)
-          extrasDivider
+          SettingsRowLine()
           infoRow(label: strings.consoleWorkspacesLabel, value: "\(status.workspaces)")
-          extrasDivider
+          SettingsRowLine()
           infoRow(
             label: strings.consolePortModeLabel,
             value: status.portMode == "static" ? strings.consolePortStatic : strings.consolePortDynamic
           )
-          extrasDivider
+          SettingsRowLine()
           infoRow(label: strings.consoleEffectivePortLabel, value: "\(status.effectivePort)")
         }
 
         if !status.portHonored {
           Text(strings.consolePortFallbackNote)
-            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.warn)
             .padding(.horizontal, 6)
         }
       } else if extrasStore.statusLoading {
-        ExtrasCardGroup {
+        SettingsGroup {
           Text(strings.consoleStatusLoading)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -1774,17 +1597,8 @@ struct SettingsConnectivityDetailView: View {
   }
 
   private func infoRow(label: String, value: String) -> some View {
-    HStack {
-      Text(label)
-        .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.text)
-      Spacer(minLength: 0)
-      Text(value)
-        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.secondary)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 13)
+    SettingsRowLabel(title: label, value: value, showsChevron: false)
+      .accessibilityElement(children: .combine)
   }
 }
 
@@ -1819,16 +1633,12 @@ struct SettingsWhatsNewDetailView: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 10) {
         ForEach([ResolvedSettingsLanguage.en, .ko], id: \.self) { choice in
-          chip(choice == .en ? "EN" : "한국어", selected: locale == choice) {
+          SettingsChip(title: choice == .en ? "EN" : "한국어", isSelected: locale == choice) {
             if choice == locale { refresh() } else { language = choice }
           }
         }
         Spacer()
-        if extrasStore.releaseNotesLoading { ProgressView().controlSize(.small) }
-        Button(action: refresh) {
-          Label(ko ? "새로고침" : "Refresh", systemImage: "arrow.clockwise")
-            .labelStyle(.iconOnly).frame(width: 44, height: 44)
-        }
+        SettingsRefreshButton(label: ko ? "새로고침" : "Refresh", isBusy: extrasStore.releaseNotesLoading, action: refresh)
         .disabled(extrasStore.releaseNotesLoading)
       }
       if extrasStore.releaseNotesError != nil {
@@ -1900,7 +1710,7 @@ struct SettingsWhatsNewDetailView: View {
           Text(versionLabel(note)).fontWeight(.semibold)
           Image(systemName: "chevron.down").font(.caption)
           Spacer()
-          if let date = note.date { Text(date).font(.footnote).foregroundStyle(.secondary) }
+          if let date = note.date { Text(date).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
         }
         .frame(minHeight: 44)
       }
@@ -1920,7 +1730,7 @@ struct SettingsWhatsNewDetailView: View {
       }
     }
     .padding(.horizontal, 14)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card))
   }
 
   private func productTabs(_ note: SettingsReleaseNote) -> some View {
@@ -1928,7 +1738,7 @@ struct SettingsWhatsNewDetailView: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           ForEach(note.tabs, id: \.self) { choice in
-            chip(strings.releaseTab(choice), selected: choice == tab) { tab = choice }.id(choice)
+            SettingsChip(title: strings.releaseTab(choice), isSelected: choice == tab) { tab = choice }.id(choice)
           }
         }
       }
@@ -1936,22 +1746,10 @@ struct SettingsWhatsNewDetailView: View {
     }
   }
 
-  private func chip(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(text).extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-        .fixedSize().padding(.horizontal, 12).padding(.vertical, 8)
-        .foregroundStyle(selected ? FleetPalette.settingsAccent : FleetPalette.secondary)
-        .background(selected ? FleetPalette.settingsAccent.opacity(0.14) : FleetPalette.panel, in: Capsule())
-        .frame(minHeight: 44)
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(selected ? .isSelected : [])
-  }
-
   private func banner(_ text: String, color: Color = FleetPalette.warn) -> some View {
-    Text(text).extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+    Text(text).fleetText(.aux)
       .foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading).padding(12)
-      .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+      .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: FleetRadius.card))
   }
 
   private func overview(_ note: SettingsReleaseNote) -> some View {
@@ -1959,18 +1757,18 @@ struct SettingsWhatsNewDetailView: View {
       let items = note.filteredSections(product).flatMap(\.items)
       if let first = items.first {
         Button { tab = product } label: {
-          ExtrasCardGroup {
+          SettingsGroup {
             VStack(alignment: .leading, spacing: 8) {
               HStack {
                 Text(strings.releaseTab(product, summary: true))
-                  .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+                  .fleetText(.body, weight: .medium)
                 Spacer()
                 Text(ko ? "\(items.count)건" : "\(items.count) \(items.count == 1 ? "update" : "updates")")
-                  .font(.caption).foregroundStyle(FleetPalette.secondary)
+                  .fleetText(.aux).foregroundStyle(FleetPalette.secondary)
                 Image(systemName: "chevron.right").font(.caption)
               }
               Text(verbatim: first.text)
-                .extrasFont(14, scale: appearanceStore.fontScale)
+                .fleetText(.aux)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
@@ -1984,16 +1782,16 @@ struct SettingsWhatsNewDetailView: View {
   private func sections(_ note: SettingsReleaseNote) -> some View {
     let content = SettingsStrings(language: extrasStore.releaseNotesLocale == "ko" && !note.localizationFallback ? .ko : .en)
     return ForEach(note.filteredSections(tab)) { section in
-      ExtrasCardGroup {
+      SettingsGroup {
         VStack(alignment: .leading, spacing: 10) {
           Text(content.releaseNoteHeading(section.heading))
-            .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+            .fleetText(.body, weight: .medium)
           ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
             HStack(alignment: .top, spacing: 6) {
               Text("•").foregroundStyle(FleetPalette.secondary)
               Text(verbatim: item.text).fixedSize(horizontal: false, vertical: true)
             }
-            .extrasFont(14, scale: appearanceStore.fontScale)
+            .fleetText(.aux)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2016,32 +1814,25 @@ struct SettingsHelpDetailView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      ExtrasCardGroup {
+      SettingsGroup {
         ForEach(Array(strings.helpTopics.enumerated()), id: \.offset) { index, topic in
-          if index > 0 { extrasDivider }
-          HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "questionmark.circle")
-              .font(.system(size: 18, weight: .medium))
-              .foregroundStyle(FleetPalette.secondary)
-              .frame(width: 24, height: 24)
-              .accessibilityHidden(true)
-            Text(topic)
-              .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.text)
-              .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-          }
+          if index > 0 { SettingsRowLine() }
+          Text(topic)
+            .fleetText(.body)
+            .foregroundStyle(FleetPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 16)
           .padding(.vertical, 13)
         }
       }
-      ExtrasCardGroup {
+      SettingsGroup {
         helpLink(strings.isKorean ? "GitHub 저장소" : "GitHub repository", path: "")
-        extrasDivider
+        SettingsRowLine()
         helpLink(strings.isKorean ? "최신 릴리스" : "Latest release", path: "/releases/latest")
       }
       Text(strings.helpNote)
-        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 6)
     }
@@ -2050,9 +1841,9 @@ struct SettingsHelpDetailView: View {
   private func helpLink(_ title: String, path: String) -> some View {
     Link(destination: URL(string: "https://github.com/sbluemin/fleet-harness" + path)!) {
       HStack {
-        Text(title).extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+        Text(title).fleetText(.body)
         Spacer()
-        Image(systemName: "arrow.up.right.square")
+        Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .medium)).foregroundStyle(FleetPalette.secondary)
       }
       .padding(16)
     }
@@ -2082,7 +1873,7 @@ struct SettingsVersionDetailView: View {
       Label(strings.updateDetail("waiting"), systemImage: "wifi")
     case .completed(let version):
       Label(strings.isKorean ? "업데이트 완료 · v\(version)" : "Update verified · v\(version)", systemImage: "checkmark.circle")
-        .foregroundStyle(FleetPalette.positive)
+        .foregroundStyle(FleetPalette.secondary)
     case .failed(let reason):
       Text(strings.updateDetail(reason)).foregroundStyle(FleetPalette.coral)
     case .unconfirmed(let reason):
@@ -2095,7 +1886,7 @@ struct SettingsVersionDetailView: View {
       } else if let block = extrasStore.updateBlock {
         Text(strings.updateDetail(block))
       } else if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
-        Text(strings.updateAvailableLabel(latest)).foregroundStyle(FleetPalette.settingsAccent)
+        Text(strings.updateAvailableLabel(latest)).foregroundStyle(FleetPalette.text)
       } else if extrasStore.consoleStatus != nil {
         Text(strings.upToDate)
       }
@@ -2111,7 +1902,7 @@ struct SettingsVersionDetailView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      ExtrasCardGroup {
+      SettingsGroup {
         if !extrasStore.isReadOnlySession {
           versionRow(
             label: strings.consoleVersionLabel,
@@ -2119,19 +1910,19 @@ struct SettingsVersionDetailView: View {
           )
         }
         if let channel = extrasStore.consoleStatus?.channel {
-          extrasDivider
+          SettingsRowLine()
           versionRow(label: strings.consoleChannelLabel, value: channel)
         }
         if let appVersion = extrasStore.mobileAppVersion {
-          if !extrasStore.isReadOnlySession { extrasDivider }
+          if !extrasStore.isReadOnlySession { SettingsRowLine() }
           versionRow(label: strings.mobileAppVersionLabel, value: "v\(appVersion)")
         }
       }
 
-      ExtrasCardGroup {
+      SettingsGroup {
         VStack(alignment: .leading, spacing: 12) {
           updateDetail
-            .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+            .fleetText(.body)
             .fixedSize(horizontal: false, vertical: true)
 
           Button {
@@ -2141,17 +1932,9 @@ struct SettingsVersionDetailView: View {
               Task { await extrasStore.checkForUpdates() }
             }
           } label: {
-            HStack(spacing: 8) {
-              if extrasStore.updateChecking || extrasStore.updateInFlight {
-                ProgressView().controlSize(.small)
-              }
-              Text(buttonLabel)
-                .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 11)
-            .background(FleetPalette.settingsAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .foregroundStyle(.white)
+            SettingsPrimaryLabel(
+              title: buttonLabel, isBusy: extrasStore.updateChecking || extrasStore.updateInFlight, fills: true
+            )
           }
           .buttonStyle(.plain)
           .disabled(extrasStore.updateChecking || extrasStore.statusLoading || extrasStore.updateInFlight
@@ -2177,17 +1960,8 @@ struct SettingsVersionDetailView: View {
   }
 
   private func versionRow(label: String, value: String) -> some View {
-    HStack {
-      Text(label)
-        .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.text)
-      Spacer(minLength: 0)
-      Text(value)
-        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.secondary)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 13)
+    SettingsRowLabel(title: label, value: value, showsChevron: false)
+      .accessibilityElement(children: .combine)
   }
 }
 

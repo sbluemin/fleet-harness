@@ -79,6 +79,49 @@ final class CommanderChatTests: XCTestCase {
     XCTAssertEqual(try journal(commander, [dispatch(member, copy: true), #"{"kind":"cleared"}"#]).lines, [])
   }
 
+  func testToolsMailAndNoticesAreReadButNeverDrawn() throws {
+    let journal = try journal(commander, [
+      #"{"kind":"dispatch","text":"내부 알림","by":{"kind":"plugin","pluginId":"objectives"}}"#,
+      #"{"kind":"tool-start","name":"Bash"}"#, #"{"kind":"tool","id":"t0","name":"Bash"}"#,
+      #"{"kind":"tool","id":"t1","name":"mcp__fleet-commander__member_message","toolDetail":{"sections":[{"kind":"message","text":"→ 검토자\n확인 부탁"}]}}"#,
+      #"{"kind":"tool-result","id":"t1","ok":false}"#, #"{"kind":"read-media","id":"m1"}"#,
+      #"{"kind":"command","name":"/compact"}"#, #"{"kind":"command-end","ok":true}"#,
+      #"{"kind":"text","text":"끝났어요"}"#, #"{"kind":"ask","id":"p1","form":"plan","plan":"1. 시작"}"#,
+      #"{"kind":"turn-end","ok":false}"#,
+    ])
+    let drawn = CommanderTimeline.merge([journal]).filter { $0.isConversation(commanderId: commander) }.map(\.body)
+    guard drawn.count == 3, case .message(let message) = drawn[0], case .ask = drawn[1],
+          case .failure = drawn[2] else { return XCTFail("\(drawn)") }
+    XCTAssertEqual(message.text, "끝났어요")
+    XCTAssertEqual(journal.pendingAsks.map(\.id), ["p1"])
+
+    // A member speaks here only when the person spoke to it; what it tells the commander is mail.
+    let asked = try self.journal(member, [
+      #"{"kind":"dispatch","text":"[message]","by":{"kind":"objectiveRecord","objectiveId":"\#(commander)","title":"c","roster":true}}"#,
+      #"{"kind":"text","text":"지휘관에게 하는 말"}"#, #"{"kind":"turn-end","ok":true}"#,
+      #"{"kind":"dispatch","text":"언제 돼요?","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h1","targetObjectiveId":"\#(member)"}}}"#,
+      #"{"kind":"text","text":"곧 돼요"}"#, #"{"kind":"turn-end","ok":true}"#,
+      #"{"kind":"dispatch","text":"다시","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h2","author":"commodore"}}}"#,
+      #"{"kind":"text","text":"사령관에게 하는 말"}"#, #"{"kind":"turn-end","ok":false}"#,
+    ])
+    let said = asked.lines.filter { $0.isConversation(commanderId: commander) }.map(\.body)
+    guard said.count == 3, case .message(let words) = said[0], case .message(let answer) = said[1],
+          case .failure = said[2] else { return XCTFail("\(said)") }
+    XCTAssertEqual([words.text, answer.text], ["언제 돼요?", "곧 돼요"])
+
+    // Words to everyone reach each of them as a copy without a target; a copy with one was said to someone else.
+    func answered(_ input: String) throws -> [String] {
+      try self.journal(member, [
+        #"{"kind":"dispatch","text":"다들 어때요?","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h3","copy":true\#(input)}}}"#,
+        #"{"kind":"text","text":"잘되고 있어요"}"#, #"{"kind":"turn-end","ok":true}"#,
+      ]).lines.filter { $0.isConversation(commanderId: commander) }.compactMap {
+        if case .message(let message) = $0.body, case .participant = $0.speaker { return message.text } else { return nil }
+      }
+    }
+    XCTAssertEqual(try answered(""), ["잘되고 있어요"])
+    XCTAssertEqual(try answered(#","targetObjectiveId":"\#(commander)""#), [])
+  }
+
   func testAMessageGoesToTheOneRecipientChosenLast() {
     let first = ComposerDocument("확인 부탁").addressed(to: .member(member), name: "검토자")
     XCTAssertEqual(CommanderDraft(first).recipient, .member(member))

@@ -81,7 +81,7 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
       let size = card.sizeThatFits(in: CGSize(width: width, height: safe.height))
       // Keep the floating controls intact. Home moves the console pill into its own
       // 44-point row with a 6-point gap at accessibility text sizes.
-      let bar = MobileHomeConversationShellView<EmptyView, EmptyView>.listBarDepth
+      let bar = FleetSpace.barDepth
       let extraRow: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 44 + 6 : 0
       let top = safe.minY + bar + extraRow + 4
       let y = top + size.height <= safe.maxY ? top : safe.minY
@@ -119,13 +119,13 @@ private struct PhoneObjectiveHandoffBanner: View {
     let ko = locale.language.languageCode?.identifier == "ko"
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
-        Image(systemName: "desktopcomputer")
         Text(ko ? "콘솔에서 이어 보기" : "Continue from Console")
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 0)
         Button(action: dismiss) {
           Text(ko ? "닫기" : "Dismiss")
-            .fleetFont(.subheadline)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
@@ -136,7 +136,7 @@ private struct PhoneObjectiveHandoffBanner: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: banner.handoff.commodoreName)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
           SwarmTitleView(
@@ -145,7 +145,7 @@ private struct PhoneObjectiveHandoffBanner: View {
             referenceId: banner.handoff.target.objectiveId,
             textStyle: .body
           )
-            .fleetFont(.body, weight: .medium)
+            .fleetText(.body, weight: .medium)
             .lineLimit(2)
         }
         Spacer(minLength: 0)
@@ -153,20 +153,18 @@ private struct PhoneObjectiveHandoffBanner: View {
           if banner.state == .checking {
             ProgressView().controlSize(.small)
           } else {
-            Text(ko ? "열기" : "Open").fleetFont(.subheadline, weight: .semibold)
+            Text(ko ? "열기" : "Open")
           }
         }
-        .buttonStyle(.borderedProminent)
-        .foregroundStyle(.white)
+        .buttonStyle(ObjectiveNeutralProminentButtonStyle())
         .layoutPriority(1)
-        .tint(FleetPalette.settingsAccent)
         .disabled(banner.state == .checking)
         .accessibilityLabel(ko ? "열기" : "Open")
         .accessibilityIdentifier("phoneHandoffOpen")
       }
       if banner.state == .failed {
         Text(ko ? "목표를 확인할 수 없어요. 다시 시도해 주세요." : "Couldn’t verify this objective. Please try again.")
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.coral)
           .padding(.top, 4)
       }
@@ -174,8 +172,7 @@ private struct PhoneObjectiveHandoffBanner: View {
     .foregroundStyle(FleetPalette.text)
     .padding(.horizontal, 16)
     .padding(.bottom, 12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18))
-    .overlay(RoundedRectangle(cornerRadius: 18).stroke(FleetPalette.capsuleRim))
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("phoneObjectiveHandoff")

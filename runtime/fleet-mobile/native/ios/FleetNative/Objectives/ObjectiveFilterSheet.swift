@@ -6,7 +6,7 @@ enum ObjectiveHighlightedText {
   static func make(
     _ text: String,
     query: String,
-    highlightColor: Color = FleetPalette.apex
+    highlightColor: Color = FleetPalette.warn
   ) -> AttributedString {
     var attributed = AttributedString(text)
     let ranges = ObjectiveSearchMatch.matchRanges(in: text, query: query)
@@ -45,7 +45,7 @@ struct ObjectiveActiveFiltersBar: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           Text(strings.filterScopeSummary(shown: shownCount, total: totalCount))
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
             .padding(.trailing, 2)
@@ -64,7 +64,7 @@ struct ObjectiveActiveFiltersBar: View {
           if filter.onlyAttention {
             filterChip(
               label: strings.filterOnlyAttention,
-              tint: FleetPalette.apex,
+              tint: FleetPalette.warn,
               id: "objectiveActiveChip_attention"
             ) {
               onClearAttention()
@@ -74,7 +74,7 @@ struct ObjectiveActiveFiltersBar: View {
           if filter.onlyDue {
             filterChip(
               label: strings.filterOnlyDue,
-              tint: FleetPalette.aurora,
+              tint: FleetPalette.secondary,
               id: "objectiveActiveChip_due"
             ) {
               onClearDue()
@@ -105,8 +105,8 @@ struct ObjectiveActiveFiltersBar: View {
       }
 
       Button(strings.filterClearAll, action: onClearAll)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.aurora)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.secondary)
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityIdentifier("objectiveActiveFiltersClearAll")
@@ -128,7 +128,7 @@ struct ObjectiveActiveFiltersBar: View {
     Button(action: onRemove) {
       HStack(spacing: 4) {
         Text(label)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(tint)
           .lineLimit(1)
         Image(systemName: "xmark")
@@ -137,7 +137,7 @@ struct ObjectiveActiveFiltersBar: View {
       }
       .padding(.horizontal, 9)
       .padding(.vertical, 5)
-      .background(tint.opacity(0.11), in: Capsule())
+      .background(FleetPalette.raised, in: Capsule())
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
@@ -186,7 +186,7 @@ struct ObjectiveFilterSheet: View {
             Button(strings.filterClearAll) {
               onClearAll()
             }
-            .fleetFont(.subheadline, weight: .medium)
+            .fleetText(.body, weight: .medium)
             .accessibilityIdentifier("objectiveFilterSheetClearAll")
           }
         }
@@ -194,7 +194,7 @@ struct ObjectiveFilterSheet: View {
           Button(strings.filterDone) {
             dismiss()
           }
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.body, weight: .medium)
           .accessibilityIdentifier("objectiveFilterSheetDone")
         }
       }
@@ -208,7 +208,7 @@ struct ObjectiveFilterSheet: View {
   private var quickConditionsSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(strings.filterQuickSectionTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
 
       VStack(spacing: 0) {
@@ -216,7 +216,7 @@ struct ObjectiveFilterSheet: View {
           title: strings.filterOnlyAttention,
           count: quickCounts.attention,
           isSelected: filter.onlyAttention,
-          tint: FleetPalette.apex,
+          tint: FleetPalette.warn,
           id: "objectiveFilterQuick_attention"
         ) {
           filter.onlyAttention.toggle()
@@ -228,7 +228,7 @@ struct ObjectiveFilterSheet: View {
           title: strings.filterOnlyDue,
           count: quickCounts.due,
           isSelected: filter.onlyDue,
-          tint: FleetPalette.aurora,
+          tint: FleetPalette.secondary,
           id: "objectiveFilterQuick_due"
         ) {
           filter.onlyDue.toggle()
@@ -246,11 +246,7 @@ struct ObjectiveFilterSheet: View {
           filter.onlyOverdue.toggle()
         }
       }
-      .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -266,11 +262,11 @@ struct ObjectiveFilterSheet: View {
       HStack(spacing: 12) {
         checkboxGlyph(isSelected: isSelected, tint: tint)
         Text(title)
-          .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+          .fleetText(.body, weight: isSelected ? .medium : .regular)
           .foregroundStyle(isSelected ? tint : FleetPalette.text)
         Spacer(minLength: 8)
         Text("\(count)")
-          .fleetFont(.subheadline, weight: .medium)
+          .fleetText(.body, weight: .medium)
           .monospacedDigit()
           .foregroundStyle(FleetPalette.secondary)
       }
@@ -291,13 +287,13 @@ struct ObjectiveFilterSheet: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text(strings.filterCommodoreSectionTitle(commodores.count))
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         Spacer()
         if !filter.selectedCommodoreIds.isEmpty {
           Text(strings.filterSelectedCount(filter.selectedCommodoreIds.count))
-            .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(FleetPalette.aurora)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.secondary)
         }
       }
 
@@ -306,7 +302,7 @@ struct ObjectiveFilterSheet: View {
           .font(.system(size: 14, weight: .medium))
           .foregroundStyle(FleetPalette.secondary)
         TextField(strings.filterCommodoreSearchPlaceholder, text: $commodoreSearchQuery)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled(true)
           .accessibilityIdentifier("objectiveFilterSheetCommodoreSearch")
@@ -324,11 +320,11 @@ struct ObjectiveFilterSheet: View {
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 9)
-      .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
 
       if filteredCommodores.isEmpty {
         Text(strings.filterCommodoreNoMatch)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 18)
@@ -351,12 +347,12 @@ struct ObjectiveFilterSheet: View {
                 )
                 .frame(width: 28, height: 28)
                 Text(owner.displayName)
-                  .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+                  .fleetText(.body, weight: isSelected ? .medium : .regular)
                   .foregroundStyle(FleetPalette.text)
                   .lineLimit(1)
                 Spacer(minLength: 8)
                 Text("\(count)")
-                  .fleetFont(.subheadline, weight: .medium)
+                  .fleetText(.body, weight: .medium)
                   .monospacedDigit()
                   .foregroundStyle(FleetPalette.secondary)
               }
@@ -375,11 +371,7 @@ struct ObjectiveFilterSheet: View {
             }
           }
         }
-        .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-        )
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       }
     }
   }

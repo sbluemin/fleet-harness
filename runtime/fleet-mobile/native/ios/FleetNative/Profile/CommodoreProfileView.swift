@@ -54,23 +54,21 @@ struct CommodoreProfileView: View {
         VStack(spacing: 12) {
           ProgressView()
           Text(strings.loading)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if store.view == nil, let err = store.errorMessage {
         VStack(spacing: 12) {
           Image(systemName: "exclamationmark.triangle")
-            .font(.title2)
-            .foregroundStyle(.secondary)
+            .fleetText(.title, weight: .medium)
+            .foregroundStyle(FleetPalette.secondary)
           Text(err)
-            .font(.subheadline)
+            .fleetText(.aux)
             .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-          Button(strings.retry) {
-            Task { await store.reload() }
-          }
-          .buttonStyle(.borderedProminent)
+            .foregroundStyle(FleetPalette.secondary)
+          Button { Task { await store.reload() } } label: { SettingsPrimaryLabel(title: strings.retry) }
+            .buttonStyle(.plain)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,6 +88,8 @@ struct CommodoreProfileView: View {
     .refreshable {
       await store.reload()
     }
+    .tint(FleetPalette.text)
+    .background(FleetPalette.canvas.ignoresSafeArea())
     .modifier(ProfileModelSheets(store: store, target: $modelTarget))
     .modifier(CommodoreLookEditing(store: store, isPresented: $showLookSheet))
     .sheet(isPresented: $showFolderBrowserSheet) {
@@ -126,10 +126,10 @@ struct CommodoreProfileView: View {
   private var deletedStateView: some View {
     VStack(spacing: 12) {
       Image(systemName: "checkmark.circle.fill")
-        .font(.largeTitle)
-        .foregroundStyle(.secondary)
+        .fleetText(.title, weight: .medium)
+        .foregroundStyle(FleetPalette.secondary)
       Text(strings.deletedBanner)
-        .font(.headline)
+        .fleetText(.body, weight: .medium)
     }
     .padding()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,66 +147,59 @@ struct CommodoreProfileView: View {
   }
 
   private var profileFormContent: some View {
-    Form {
-      if let err = store.errorMessage {
-        Section {
-          Label(err, systemImage: "exclamationmark.triangle.fill")
-            .font(.footnote)
-            .foregroundStyle(.red)
+    ScrollView {
+      VStack(alignment: .leading, spacing: FleetSpace.xl) {
+        if let err = store.errorMessage {
+          Text(err).fleetText(.aux).foregroundStyle(FleetPalette.coral).padding(.horizontal, FleetSpace.l)
+        } else if let notice = store.statusNotice {
+          Text(notice).fleetText(.aux).foregroundStyle(FleetPalette.secondary).padding(.horizontal, FleetSpace.l)
         }
-      } else if let notice = store.statusNotice {
-        Section {
-          Label(notice, systemImage: "checkmark.circle.fill")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+
+        if editsLook { headerSection }
+        if showsDescription { descriptionSection }
+        theatersSection
+        // The detail screen's Theaters row is about the folders alone; the rest stands in Settings.
+        if focus != .theaters || editsLook {
+          modelsSection
+          if store.canEdit { dangerSection }
         }
       }
-
-      headerSection
-      if showsDescription { descriptionSection }
-      theatersSection
-      modelsSection
-      if store.canEdit { dangerSection }
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.s)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
+    .scrollDismissesKeyboard(.interactively)
   }
 
+  /// Only where the detail screen is not behind this form, so its name and Edit button are out of reach.
   private var headerSection: some View {
-    Section {
-      VStack(spacing: 10) {
-        MongleAvatarView(input: avatarInput)
-
-        Text(store.displayName)
-          .font(.title3.weight(.semibold))
-          .multilineTextAlignment(.center)
-
-        if let view = store.view {
-          Text(statusLabel(for: view))
-            .font(.footnote)
-            .foregroundStyle(view.run.phase == "error" ? .red : .secondary)
-
-          Text(strings.usageLine(
-            session: view.run.sessionCount,
-            costUsd: view.run.costUsd,
-            actions: view.run.actions
-          ))
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        }
-
-        if editsLook, store.canEdit {
-          Button {
-            showLookSheet = true
-          } label: {
-            Label(strings.editLook, systemImage: "pencil")
-              .font(.subheadline.weight(.medium))
+    CardSection {
+      HStack(spacing: FleetSpace.m) {
+        MongleAvatarView(input: avatarInput).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(store.displayName)
+            .fleetText(.body, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
+          if let view = store.view, !view.boardReady || view.run.phase == "error" {
+            Text(statusLabel(for: view)).fleetText(.aux).foregroundStyle(FleetPalette.coral)
           }
-          .buttonStyle(.bordered)
+        }
+        Spacer(minLength: FleetSpace.s)
+        if store.canEdit {
+          Button { showLookSheet = true } label: {
+            Text(strings.editLook)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: FleetSpace.touch)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
           .disabled(store.isSaving || avatarBook == nil)
           .accessibilityIdentifier("commodoreProfileEditLook")
         }
       }
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 8)
+      .cardRow()
     }
   }
 
@@ -221,7 +214,7 @@ struct CommodoreProfileView: View {
         role: "commodore",
         state: state,
         activity: nil,
-        size: 84
+        size: 36
       )
     }
     return MongleAvatarInput(
@@ -230,7 +223,7 @@ struct CommodoreProfileView: View {
       role: "commodore",
       state: "idle",
       activity: nil,
-      size: 84
+      size: 36
     )
   }
 
@@ -250,15 +243,23 @@ struct CommodoreProfileView: View {
   }
 
   private var descriptionSection: some View {
-    Section {
+    CardSection(
+      title: strings.descriptionSection,
+      note: strings.descriptionFooter(
+        rev: store.view?.state.descriptionRev ?? 0,
+        count: store.descriptionDraft.count,
+        max: ProfileConstants.maxDescriptionLength
+      )
+    ) {
       TextEditor(text: $store.descriptionDraft)
+        .scrollContentBackground(.hidden)
         .frame(minHeight: 100)
-        .font(.body)
+        .fleetText(.body)
         .overlay(alignment: .topLeading) {
           if store.descriptionDraft.isEmpty {
             Text(strings.descriptionPlaceholder)
-              .font(.body)
-              .foregroundStyle(.tertiary)
+              .fleetText(.body)
+              .foregroundStyle(FleetPalette.secondary)
               .padding(.top, 8)
               .padding(.leading, 4)
               .allowsHitTesting(false)
@@ -269,8 +270,10 @@ struct CommodoreProfileView: View {
             store.descriptionDraft = String(newValue.prefix(ProfileConstants.maxDescriptionLength))
           }
         }
+        .cardRow()
 
       if store.isDescriptionDirty {
+        SettingsRowLine()
         Button {
           Task { await store.saveDescription() }
         } label: {
@@ -281,139 +284,138 @@ struct CommodoreProfileView: View {
               ProgressView()
             }
           }
+          .cardRow()
         }
+        .buttonStyle(.plain)
         .disabled(store.isSaving)
       }
-    } header: {
-      Text(strings.descriptionSection)
-    } footer: {
-      Text(strings.descriptionFooter(
-        rev: store.view?.state.descriptionRev ?? 0,
-        count: store.descriptionDraft.count,
-        max: ProfileConstants.maxDescriptionLength
-      ))
     }
   }
 
   private var theatersSection: some View {
-    Section {
+    CardSection(title: strings.theatersSection, note: strings.theatersHint) {
       if store.theaters.isEmpty {
         Text(strings.theatersEmpty)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
+          .cardRow()
       } else {
-        ForEach(store.theaters) { theater in
+        ForEach(Array(store.theaters.enumerated()), id: \.element.id) { index, theater in
+          if index > 0 { SettingsRowLine() }
           HStack {
             VStack(alignment: .leading, spacing: 2) {
               Text(theater.label)
-                .font(.body)
+                .fleetText(.body)
+                .foregroundStyle(FleetPalette.text)
               if theater.isMissing {
                 Text(strings.theaterMissing)
-                  .font(.caption)
-                  .foregroundStyle(.red)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.coral)
               }
             }
             Spacer()
             if store.canEdit {
-              Button(strings.removeTheater, role: .destructive) {
-                pendingRemovalTheater = theater
+              Button { pendingRemovalTheater = theater } label: {
+                Text(strings.removeTheater)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .frame(minHeight: FleetSpace.touch)
+                  .contentShape(Rectangle())
               }
-              .font(.subheadline)
+              .buttonStyle(.plain)
               .disabled(store.isSaving)
             }
           }
+          .cardRow()
         }
       }
 
       if store.canEdit {
+        SettingsRowLine()
         Button {
           showFolderBrowserSheet = true
         } label: {
-          Label(strings.addTheater, systemImage: "folder.badge.plus")
+          SettingsRowLabel(symbol: "folder.badge.plus", title: strings.addTheater, showsChevron: false)
         }
+        .buttonStyle(.plain)
         .disabled(store.isSaving)
         .accessibilityIdentifier("commodoreAddTheater")
       }
-    } header: {
-      Text(strings.theatersSection)
-    } footer: {
-      Text(strings.theatersHint)
     }
     .id(CommodoreProfileFocus.theaters)
   }
 
+  @ViewBuilder
   private var modelsSection: some View {
-    Section {
-      if let view = store.view {
-        Button {
-          modelTarget = .commodore
-        } label: {
-          HStack {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(strings.commodoreModelLabel)
-                .foregroundStyle(.primary)
-              Text(strings.commodoreModelHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-              Text(store.commodoreModelSummary(view))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-              if view.state.model == nil {
-                Text(strings.defaultTag)
-                  .font(.caption2)
-                  .foregroundStyle(.tertiary)
-              }
-            }
-            Image(systemName: "chevron.right")
-              .font(.caption)
-              .foregroundStyle(.tertiary)
-          }
-        }
-        .disabled(store.isSaving || !store.canEdit)
-
-        Button {
-          modelTarget = .commander
-        } label: {
-          HStack {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(strings.commanderModelLabel)
-                .foregroundStyle(.primary)
-              Text(strings.commanderModelHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(store.commanderModelSummary(view))
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-            Image(systemName: "chevron.right")
-              .font(.caption)
-              .foregroundStyle(.tertiary)
-          }
-        }
-        .disabled(store.isSaving || !store.canEdit)
+    if let view = store.view {
+      CardSection(title: strings.modelSection) {
+        modelRow(
+          strings.commodoreModelLabel,
+          [store.commodoreModelSummary(view), view.state.model == nil ? strings.defaultTag : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        ) { modelTarget = .commodore }
+        SettingsRowLine()
+        modelRow(strings.commanderModelLabel, store.commanderModelSummary(view)) { modelTarget = .commander }
       }
-    } header: {
-      Text(strings.modelSection)
     }
   }
 
+  private func modelRow(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { SettingsRowLabel(title: title, value: value) }
+      .buttonStyle(.plain)
+      .disabled(store.isSaving || !store.canEdit)
+  }
+
   private var dangerSection: some View {
-    Section {
+    CardSection {
       Button(role: .destructive) {
         showDeleteSheet = true
       } label: {
-        Label(strings.deleteCommodore, systemImage: "trash")
+        HStack(spacing: FleetSpace.m) {
+          Image(systemName: "trash").font(.system(size: 18)).frame(width: 24).accessibilityHidden(true)
+          Text(strings.deleteCommodore).fleetText(.body)
+        }
+        .foregroundStyle(FleetPalette.coral)
+        .cardRow()
       }
+      .buttonStyle(.plain)
       .disabled(store.isSaving)
-    } header: {
-      Text(strings.dangerSection)
     }
+  }
+}
+
+/// A titled group on the canvas. System lists round their groups more than `FleetRadius.card`.
+struct CardSection<Content: View>: View {
+  var title: String? = nil
+  var note: String? = nil
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: FleetSpace.s) {
+      if let title {
+        Text(title)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, FleetSpace.l)
+          .accessibilityAddTraits(.isHeader)
+      }
+      SettingsGroup { content }
+      if let note { SettingsNote(note) }
+    }
+  }
+}
+
+extension View {
+  func fleetFormSurface() -> some View {
+    scrollContentBackground(.hidden).background(FleetPalette.canvas).tint(FleetPalette.text)
+  }
+
+  func cardRow() -> some View {
+    frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, FleetSpace.l)
+      .padding(.vertical, FleetSpace.s)
+      .frame(minHeight: 54)
+      .contentShape(Rectangle())
   }
 }
 
@@ -571,111 +573,111 @@ private struct ProfileModelPickerSheet: View {
   var body: some View {
     NavigationStack {
       Form {
-        if let errorMessage {
+        Group {
+          if let errorMessage {
+            Section {
+              Label(errorMessage, systemImage: "exclamationmark.triangle.fill").fleetText(.aux).foregroundStyle(FleetPalette.coral)
+            }
+          }
+
           Section {
-            Label(errorMessage, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
-          }
-        }
-
-        Section {
-          Button {
-            selectedModel = nil
-          } label: {
-            HStack {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(resetTitle)
-                  .foregroundStyle(.primary)
-                Text(fallbackLabel)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
-              Spacer()
-              if selectedModel == nil {
-                Image(systemName: "checkmark")
-                  .foregroundStyle(.tint)
-              }
-            }
-          }
-        } footer: {
-          if role == .commander, selectedModel == nil, let guide, let summary = strings.poolSummary(guide) {
-            Text(summary).accessibilityIdentifier("commodoreRoutingPoolSummary")
-          }
-        }
-
-        if let model = selectedModel {
-          Section {
-            if availableEfforts.isEmpty {
-              Text(strings.effortLevels(0)).foregroundStyle(.secondary)
-            } else {
-              Picker(strings.effortLabel, selection: $selectedEffort) {
-                ForEach(availableEfforts, id: \.self) { effort in
-                  Text(ModelNames.effort(effort)).tag(effort)
+            Button {
+              selectedModel = nil
+            } label: {
+              HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(resetTitle)
+                    .foregroundStyle(FleetPalette.text)
+                  Text(fallbackLabel)
+                    .fleetText(.aux)
+                    .foregroundStyle(FleetPalette.secondary)
+                }
+                Spacer()
+                if selectedModel == nil {
+                  Image(systemName: "checkmark")
+                    .foregroundStyle(FleetPalette.text)
                 }
               }
-              .pickerStyle(.segmented)
             }
-
-            if let row = selectedRow, row.fastSupported || row.ultrafastSupported {
-              Picker(strings.speedLabel, selection: $selectedSpeed) {
-                Text(strings.speedStandard).tag("standard")
-                if row.fastSupported {
-                  Text(strings.speedFast).tag("fast")
-                }
-                if row.ultrafastSupported {
-                  Text(strings.speedUltrafast).tag("ultrafast")
-                }
-              }
-              .pickerStyle(.segmented)
-            }
-          } header: {
-            Text("\(ModelNames.display(model, in: groups)) · \(strings.effortLabel)")
           } footer: {
-            if let row = selectedRow, let threshold, !row.chips.isEmpty {
-              Text(strings.scoreReadout(row, effort: selectedEffort, threshold: threshold))
+            if role == .commander, selectedModel == nil, let guide, let summary = strings.poolSummary(guide) {
+              Text(summary).accessibilityIdentifier("commodoreRoutingPoolSummary")
             }
           }
-          .id(model)
-        }
 
-        if groups.isEmpty {
-          Section {
-            Text(strings.rosterEmpty)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
+          if let model = selectedModel {
+            Section {
+              if availableEfforts.isEmpty {
+                Text(strings.effortLevels(0)).foregroundStyle(FleetPalette.secondary)
+              } else {
+                Picker(strings.effortLabel, selection: $selectedEffort) {
+                  ForEach(availableEfforts, id: \.self) { effort in
+                    Text(ModelNames.effort(effort)).tag(effort)
+                  }
+                }
+                .pickerStyle(.segmented)
+              }
+
+              if let row = selectedRow, row.fastSupported || row.ultrafastSupported {
+                Picker(strings.speedLabel, selection: $selectedSpeed) {
+                  Text(strings.speedStandard).tag("standard")
+                  if row.fastSupported {
+                    Text(strings.speedFast).tag("fast")
+                  }
+                  if row.ultrafastSupported {
+                    Text(strings.speedUltrafast).tag("ultrafast")
+                  }
+                }
+                .pickerStyle(.segmented)
+              }
+            } header: {
+              Text("\(ModelNames.display(model, in: groups)) · \(strings.effortLabel)")
+            } footer: {
+              if let row = selectedRow, let threshold, !row.chips.isEmpty {
+                Text(strings.scoreReadout(row, effort: selectedEffort, threshold: threshold))
+              }
+            }
+            .id(model)
           }
-        } else {
-          ForEach(groups) { group in
-            Section(group.label) {
-              ForEach(group.rows) { row in
-                Button {
-                  selectedModel = row.modelId
-                  if let firstValid = row.chips.first(where: { $0.effort == selectedEffort })?.effort
-                      ?? row.defaultEffort
-                      ?? row.chips.first?.effort {
-                    selectedEffort = firstValid
-                  }
-                  if !row.fastSupported && !row.ultrafastSupported {
-                    selectedSpeed = "standard"
-                  } else if selectedSpeed == "ultrafast" && !row.ultrafastSupported {
-                    selectedSpeed = "standard"
-                  } else if selectedSpeed == "fast" && !row.fastSupported {
-                    selectedSpeed = "standard"
-                  }
-                } label: {
-                  HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                      Text(row.label)
-                        .foregroundStyle(.primary)
-                      let recommended = threshold.flatMap { row.recommendedEffort(threshold: $0) } != nil
-                      Text(recommended ? "◆ \(levelLabel(row))" : levelLabel(row))
-                        .font(.caption)
-                        .foregroundStyle(recommended ? FleetPalette.aurora : Color.secondary)
-                        .accessibilityLabel(levelLabel(row))
+
+          if groups.isEmpty {
+            Section {
+              Text(strings.rosterEmpty)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+          } else {
+            ForEach(groups) { group in
+              Section(group.label) {
+                ForEach(group.rows) { row in
+                  Button {
+                    selectedModel = row.modelId
+                    if let firstValid = row.chips.first(where: { $0.effort == selectedEffort })?.effort
+                        ?? row.defaultEffort
+                        ?? row.chips.first?.effort {
+                      selectedEffort = firstValid
                     }
-                    Spacer()
-                    if selectedModel == row.modelId || selectedModel == row.id {
-                      Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
+                    if !row.fastSupported && !row.ultrafastSupported {
+                      selectedSpeed = "standard"
+                    } else if selectedSpeed == "ultrafast" && !row.ultrafastSupported {
+                      selectedSpeed = "standard"
+                    } else if selectedSpeed == "fast" && !row.fastSupported {
+                      selectedSpeed = "standard"
+                    }
+                  } label: {
+                    HStack {
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(row.label)
+                          .foregroundStyle(FleetPalette.text)
+                        Text(levelLabel(row))
+                          .fleetText(.aux)
+                          .foregroundStyle(FleetPalette.secondary)
+                      }
+                      Spacer()
+                      if selectedModel == row.modelId || selectedModel == row.id {
+                        Image(systemName: "checkmark")
+                          .foregroundStyle(FleetPalette.text)
+                      }
                     }
                   }
                 }
@@ -683,7 +685,9 @@ private struct ProfileModelPickerSheet: View {
             }
           }
         }
+        .listRowBackground(FleetPalette.card)
       }
+      .fleetFormSurface()
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -753,11 +757,11 @@ private struct ProfileFolderBrowserSheet: View {
             let crumbs = listing.breadcrumbs
             ForEach(Array(crumbs.enumerated()), id: \.element.path) { index, crumb in
               if index > 1 {
-                Text(crumbs[0].path.hasSuffix("\\") ? "\\" : "/").foregroundStyle(.tertiary).accessibilityHidden(true)
+                Text(crumbs[0].path.hasSuffix("\\") ? "\\" : "/").foregroundStyle(FleetPalette.secondary).accessibilityHidden(true)
               }
               Button(crumb.label) { open(crumb.path) }
                 .buttonStyle(.borderless)
-                .foregroundStyle(index == crumbs.count - 1 ? Color.primary : Color.secondary)
+                .foregroundStyle(index == crumbs.count - 1 ? FleetPalette.text : FleetPalette.secondary)
                 .fontWeight(index == crumbs.count - 1 ? .semibold : .regular)
                 .frame(minWidth: 24, minHeight: 44)
                 .contentShape(Rectangle())
@@ -815,107 +819,111 @@ private struct ProfileFolderBrowserSheet: View {
   var body: some View {
     NavigationStack {
       List {
-        if let err = store.folderErrorMessage {
-          Section {
-            Label(err, systemImage: "exclamationmark.triangle.fill")
-              .font(.footnote)
-              .foregroundStyle(.red)
-          }
-        }
-
-        if let listing = store.folderListing {
-          Section {
-            if isEditingPath { pathField(listing) } else { pathBar(listing) }
-
-            Button {
-              pendingTrustPath = listing.path
-            } label: {
-              Label(strings.folderUseCurrent, systemImage: "checkmark.circle")
-            }
-            .disabled(store.isSaving)
-
-            if let parent = listing.parentPath {
-              Button {
-                filterText = ""
-                Task { await store.loadFolders(path: parent) }
-              } label: {
-                Label(strings.folderUp, systemImage: "arrow.up.left")
-              }
-            }
-          }
-
-          if listing.roots.count > 1 {
+        Group {
+          if let err = store.folderErrorMessage {
             Section {
-              ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                  ForEach(listing.roots, id: \.self) { root in
-                    Button(root) {
-                      filterText = ""
-                      Task { await store.loadFolders(path: root) }
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.caption.monospaced())
-                  }
-                }
-                .padding(.vertical, 2)
-              }
+              Label(err, systemImage: "exclamationmark.triangle.fill")
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.coral)
             }
           }
 
-          Section {
-            if filteredEntries.isEmpty {
-              Text(strings.folderNoSubfolders)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            } else {
-              ForEach(filteredEntries) { entry in
-                HStack {
-                  Button {
-                    filterText = ""
-                    Task { await store.loadFolders(path: entry.path) }
-                  } label: {
-                    HStack {
-                      Image(systemName: "folder")
-                        .foregroundStyle(entry.accessible ? .primary : .secondary)
-                      Text(entry.name)
-                        .foregroundStyle(entry.accessible ? .primary : .secondary)
-                      if !entry.accessible {
-                        Text(strings.folderInaccessible)
-                          .font(.caption2)
-                          .foregroundStyle(.secondary)
+          if let listing = store.folderListing {
+            Section {
+              if isEditingPath { pathField(listing) } else { pathBar(listing) }
+
+              Button {
+                pendingTrustPath = listing.path
+              } label: {
+                Label(strings.folderUseCurrent, systemImage: "checkmark.circle")
+              }
+              .disabled(store.isSaving)
+
+              if let parent = listing.parentPath {
+                Button {
+                  filterText = ""
+                  Task { await store.loadFolders(path: parent) }
+                } label: {
+                  Label(strings.folderUp, systemImage: "arrow.up.left")
+                }
+              }
+            }
+
+            if listing.roots.count > 1 {
+              Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 8) {
+                    ForEach(listing.roots, id: \.self) { root in
+                      Button(root) {
+                        filterText = ""
+                        Task { await store.loadFolders(path: root) }
+                      }
+                      .buttonStyle(.plain)
+                      .font(.caption.monospaced())
+                    }
+                  }
+                  .padding(.vertical, 2)
+                }
+              }
+            }
+
+            Section {
+              if filteredEntries.isEmpty {
+                Text(strings.folderNoSubfolders)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
+              } else {
+                ForEach(filteredEntries) { entry in
+                  HStack {
+                    Button {
+                      filterText = ""
+                      Task { await store.loadFolders(path: entry.path) }
+                    } label: {
+                      HStack {
+                        Image(systemName: "folder")
+                          .foregroundStyle(entry.accessible ? FleetPalette.text : FleetPalette.secondary)
+                        Text(entry.name)
+                          .foregroundStyle(entry.accessible ? FleetPalette.text : FleetPalette.secondary)
+                        if !entry.accessible {
+                          Text(strings.folderInaccessible)
+                            .fleetText(.aux)
+                            .foregroundStyle(FleetPalette.secondary)
+                        }
                       }
                     }
-                  }
-                  .disabled(!entry.accessible)
+                    .disabled(!entry.accessible)
 
-                  Spacer()
+                    Spacer()
 
-                  if entry.accessible {
-                    Button {
-                      pendingTrustPath = entry.path
-                    } label: {
-                      Image(systemName: "plus.circle")
+                    if entry.accessible {
+                      Button {
+                        pendingTrustPath = entry.path
+                      } label: {
+                        Image(systemName: "plus.circle")
+                      }
+                      .buttonStyle(.borderless)
+                      .disabled(store.isSaving)
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(store.isSaving)
                   }
                 }
               }
+            } footer: {
+              if listing.truncated {
+                Text(strings.folderTruncated)
+              }
             }
-          } footer: {
-            if listing.truncated {
-              Text(strings.folderTruncated)
+          } else if store.isLoadingFolders {
+            HStack {
+              ProgressView()
+              Text(strings.loading)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
             }
-          }
-        } else if store.isLoadingFolders {
-          HStack {
-            ProgressView()
-            Text(strings.loading)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
           }
         }
+        .listRowBackground(FleetPalette.card)
       }
+      .fleetFormSurface()
       .searchable(text: $filterText, prompt: strings.folderFilterPlaceholder)
       .scrollDismissesKeyboard(.interactively)
       .navigationTitle(strings.folderBrowserTitle)
@@ -979,33 +987,37 @@ struct ProfileDeleteSheet: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section {
-          VStack(alignment: .leading, spacing: 6) {
-            Text(strings.deleteQuestion(name)).fleetFont(.headline)
-            if !confirmsName { Text(strings.deleteLead).fleetFont(.subheadline).foregroundStyle(.secondary) }
-            Text(strings.deleteIrreversible).fleetFont(.subheadline).foregroundStyle(.red)
-          }
-          .padding(.vertical, 4)
-        }
-
-        if let error = store.deleteErrorMessage {
+        Group {
           Section {
-            Label(error, systemImage: "exclamationmark.triangle.fill").fleetFont(.footnote).foregroundStyle(.red)
-            if store.deletePreview == nil, !store.isDeletionBlocked {
-              Button(strings.retry) { reload() }
+            VStack(alignment: .leading, spacing: 6) {
+              Text(strings.deleteQuestion(name)).fleetText(.body, weight: .medium)
+              if !confirmsName { Text(strings.deleteLead).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+              Text(strings.deleteIrreversible).fleetText(.aux).foregroundStyle(FleetPalette.coral)
+            }
+            .padding(.vertical, 4)
+          }
+
+          if let error = store.deleteErrorMessage {
+            Section {
+              Label(error, systemImage: "exclamationmark.triangle.fill").fleetText(.aux).foregroundStyle(FleetPalette.coral)
+              if store.deletePreview == nil, !store.isDeletionBlocked {
+                Button(strings.retry) { reload() }
+              }
             }
           }
-        }
 
-        if store.isLoadingDeletePreview {
-          HStack(spacing: 10) {
-            ProgressView()
-            Text(strings.deletePreviewLoading).fleetFont(.subheadline).foregroundStyle(.secondary)
+          if store.isLoadingDeletePreview {
+            HStack(spacing: 10) {
+              ProgressView()
+              Text(strings.deletePreviewLoading).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
+            }
+          } else if let preview = store.deletePreview {
+            if confirmsName { nameStep(preview) } else { impactStep(preview) }
           }
-        } else if let preview = store.deletePreview {
-          if confirmsName { nameStep(preview) } else { impactStep(preview) }
         }
+        .listRowBackground(FleetPalette.card)
       }
+      .fleetFormSurface()
       .navigationTitle(strings.deleteCommodore)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -1052,12 +1064,12 @@ struct ProfileDeleteSheet: View {
     if !warnings.isEmpty {
       Section {
         ForEach(warnings, id: \.self) { line in
-          Label(line, systemImage: "exclamationmark.circle.fill").fleetFont(.footnote).foregroundStyle(FleetPalette.warn)
+          Label(line, systemImage: "exclamationmark.circle.fill").fleetText(.aux).foregroundStyle(FleetPalette.warn)
         }
       }
     }
     Section {
-      ForEach(strings.deleteImpact(preview), id: \.self) { Text($0).fleetFont(.subheadline) }
+      ForEach(strings.deleteImpact(preview), id: \.self) { Text($0).fleetText(.aux) }
     } header: {
       HStack {
         Text(strings.deletes)
@@ -1067,7 +1079,7 @@ struct ProfileDeleteSheet: View {
     }
     Section(strings.keeps) {
       ForEach(strings.deleteKept(preview), id: \.self) { line in
-        Text(line).fleetFont(.footnote).foregroundStyle(.secondary)
+        Text(line).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
       }
     }
   }

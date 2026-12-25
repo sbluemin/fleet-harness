@@ -39,11 +39,11 @@ struct ObjectiveWaitingInfo: View {
       if eligible, let waiting {
         VStack(alignment: .leading, spacing: 8) {
           Label(title(waiting.role), systemImage: "hourglass")
-            .fleetFont(.subheadline, weight: .semibold)
+            .fleetText(.body, weight: .medium)
             .foregroundStyle(FleetPalette.warn)
           if let question = waiting.question {
             Text(question)
-              .fleetFont(.subheadline)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.text)
               .lineLimit(4)
               .textSelection(.enabled)
@@ -58,7 +58,7 @@ struct ObjectiveWaitingInfo: View {
           } else if let onTalk {
             Button(action: onTalk) {
               Label(isKorean ? "사령관에게 말하기" : "Talk to the Commodore", systemImage: "bubble.left")
-                .fleetFont(.subheadline, weight: .medium)
+                .fleetText(.body, weight: .medium)
             }
             .accessibilityIdentifier("objectiveTalkToCommodore")
           }

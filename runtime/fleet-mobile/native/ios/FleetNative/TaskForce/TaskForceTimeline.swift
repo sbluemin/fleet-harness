@@ -34,7 +34,7 @@ enum TaskForceTimelineRow: Identifiable {
           }
         }
       }
-      guard folds.foldedEntryToTarget[entry.seq] == nil else { continue }
+      guard folds.foldedEntryToTarget[entry.seq] == nil, isShownInTaskforceRoom(entry) else { continue }
       if entry.seq == boundary { rows.append(.boundary) }
       rows.append(.entry(entry))
     }
@@ -95,7 +95,7 @@ struct TaskForceTopicChange: View {
         }
       }
     }
-    .fleetFont(.caption1)
+    .fleetText(.aux)
     .foregroundStyle(FleetPalette.secondary)
     .frame(maxWidth: .infinity)
     .padding(.horizontal, 10)

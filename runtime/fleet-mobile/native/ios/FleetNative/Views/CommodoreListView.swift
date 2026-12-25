@@ -82,7 +82,7 @@ struct CommodoreListView: View {
           Button(FleetAppLanguage.isKorean ? "다시 시도" : "Retry") { Task { await viewModel.refresh() } }
             .disabled(viewModel.isRefreshing)
         } else if let text = owner.last?.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Text(FleetAppLanguage.isKorean ? "최근 메시지" : "Recent message").font(.caption).foregroundStyle(.secondary)
+          Text(FleetAppLanguage.isKorean ? "최근 메시지" : "Recent message").fleetText(.aux).foregroundStyle(.secondary)
           Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading)
         } else if viewModel.isRefreshing {
           ProgressView()

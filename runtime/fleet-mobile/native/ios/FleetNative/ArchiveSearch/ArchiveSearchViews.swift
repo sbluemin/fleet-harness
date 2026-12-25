@@ -5,12 +5,7 @@ import UIKit
 
 enum ArchiveSearchPalette {
   static let canvas = FleetPalette.canvas
-  static let surface = FleetPalette.panel
   static let chipFill = FleetPalette.raised
-  static let selectedFill = FleetPalette.text.opacity(0.14)
-  static let hairline = FleetPalette.hairline
-  static let strongHairline = FleetPalette.strongHairline
-  static let doneAccent = FleetPalette.positive
 }
 
 struct ArchiveHomeActions {
@@ -42,14 +37,41 @@ private func highlightedAttributed(_ label: String, _ query: String) -> Attribut
         !match.indices.isEmpty else { return text }
   for (offset, index) in text.characters.indices.enumerated() where match.indices.contains(offset) {
     let next = text.characters.index(after: index)
-    text[index..<next].backgroundColor = FleetPalette.settingsAccent.opacity(0.22)
+    text[index..<next].backgroundColor = FleetPalette.text.opacity(0.12)
     text[index..<next].inlinePresentationIntent = .stronglyEmphasized
   }
   return text
 }
 
-private func highlighted(_ label: String, _ query: String) -> Text {
-  Text(highlightedAttributed(label, query))
+/// One result: what it is, one title, one line that tells it from others of the same name.
+private struct SearchResultRow<Lead: View>: View {
+  let title: AttributedString
+  var detail: AttributedString? = nil
+  @ViewBuilder let lead: Lead
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  var body: some View {
+    HStack(spacing: FleetSpace.m) {
+      lead.frame(width: 36, height: 36).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .fleetText(.body)
+          .foregroundStyle(FleetPalette.text)
+        if let detail, !detail.characters.isEmpty {
+          Text(detail)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+      .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+      .multilineTextAlignment(.leading)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, FleetSpace.m)
+    .padding(.vertical, FleetSpace.s)
+    .frame(minHeight: 52)
+    .contentShape(Rectangle())
+  }
 }
 
 private struct PaletteShortcut: Identifiable {
@@ -140,18 +162,11 @@ private struct ShortcutRows: View {
   var body: some View {
     ForEach(rows) { row in
       Button(action: row.run) {
-        HStack(spacing: 14) {
-          Image(systemName: row.icon).frame(width: 32)
-          highlighted(row.label, query.trimmingCharacters(in: CharacterSet(charactersIn: "> ")))
-            .font(.body.weight(.medium))
-          Spacer()
-          Image(systemName: "chevron.right").font(.caption).foregroundStyle(FleetPalette.secondary)
+        SearchResultRow(title: highlightedAttributed(row.label, query.trimmingCharacters(in: CharacterSet(charactersIn: "> ")))) {
+          Image(systemName: row.icon).font(.system(size: 18)).foregroundStyle(FleetPalette.text)
         }
-        .padding(.horizontal, 18)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(FleetRowPressStyle())
       .accessibilityIdentifier("paletteShortcut_\(row.id)")
     }
   }
@@ -170,11 +185,18 @@ struct LocalSettingsPalette: View {
     ZStack(alignment: .bottom) {
       ArchiveSearchPalette.canvas.ignoresSafeArea()
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
           ShortcutRows(rows: rows, query: query)
-          if rows.isEmpty { Text(strings.globalSearchEmpty).padding() }
+          if rows.isEmpty {
+            Text(strings.globalSearchEmpty)
+              .fleetText(.body)
+              .foregroundStyle(FleetPalette.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, FleetSpace.touch)
+          }
         }
-        .padding(.top, 12)
+        .padding(.horizontal, FleetSpace.s)
+        .padding(.top, FleetSpace.m)
         .padding(.bottom, 96)
       }
       ArchiveSearchBottomDock(query: $query, placeholder: strings.isKorean ? "설정 검색" : "Search settings",
@@ -226,12 +248,12 @@ struct GlobalSearchView: View {
             } : []
 
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            if !commandMode { filterBar }
             if !results.recentCards.isEmpty {
               recentSection(results.recentCards, generation: generation, visitID: visitID)
             }
 
-            if !commandMode { filterBar }
             if !shortcuts.isEmpty && !store.searchKey.query.isEmpty {
               ShortcutRows(rows: shortcuts, query: store.globalQuery)
             }
@@ -259,7 +281,6 @@ struct GlobalSearchView: View {
             if !results.archivedEntries.isEmpty {
               sectionHeader(strings.filterLabel(.archived))
               ArchiveRowsView(entries: results.archivedEntries, store: store, generation: generation, visitID: visitID, query: store.globalQuery)
-                .padding(.horizontal, 16)
             }
 
             if store.searchKey.query.isEmpty {
@@ -277,40 +298,35 @@ struct GlobalSearchView: View {
                     home?.open(row.id, visit: visitID)
                   }
                 } label: {
-                  VStack(alignment: .leading, spacing: 4) {
-                    SwarmAttributedTitleView(
-                      highlightedAttributed(row.title, store.globalQuery),
-                      plainTitle: row.title,
-                      mode: row.executionMode,
-                      referenceId: row.id.objectiveId,
-                      textStyle: .body
-                    )
-                    .font(.body.weight(.semibold))
-                    let name = store.data.commodores.first { $0.id == row.id.commodoreId }?.displayName
-                    let status = row.archived ? strings.filterLabel(.archived) : strings.faceLabel(row.done ? .done : .idle)
-                    Text([name, status].compactMap { $0 }.joined(separator: " · "))
-                      .font(.caption).foregroundStyle(FleetPalette.secondary)
+                  let owner = store.data.commodores.first { $0.id == row.id.commodoreId }
+                  let status = row.archived ? strings.filterLabel(.archived) : strings.faceLabel(row.done ? .done : .idle)
+                  SearchResultRow(
+                    title: highlightedAttributed(row.title, store.globalQuery),
+                    detail: AttributedString([owner?.displayName, status].compactMap { $0 }.joined(separator: " · "))
+                  ) {
+                    if let owner {
+                      avatar(owner.avatarBaseId, owner.avatarTone, "commodore", "idle")
+                    } else {
+                      Image(systemName: "checklist").font(.system(size: 18)).foregroundStyle(FleetPalette.text)
+                    }
                   }
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .padding(.horizontal, 16)
-                  .padding(.vertical, 8)
-                  .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FleetRowPressStyle())
               }
             }
             if store.globalFilter == .archived && !commandMode && store.data.archiveLoadState != .loaded {
               ArchiveLoadFeedback(store: store)
             } else if !results.hasAnyResults && extra.isEmpty && shortcuts.isEmpty {
               Text(strings.globalSearchEmpty)
-                .font(.subheadline)
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 36)
                 .accessibilityIdentifier("globalSearchEmpty")
             }
           }
-          .padding(.top, 12)
+          .padding(.horizontal, FleetSpace.s)
+          .padding(.top, FleetSpace.s)
           .padding(.bottom, 96)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -347,103 +363,47 @@ struct GlobalSearchView: View {
   }
 
   private func recentSection(_ cards: [SearchRecentCard], generation: UInt64, visitID: UUID?) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(strings.recentHeading)
-        .font(.headline.weight(.bold))
-        .padding(.horizontal, 18)
-
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 10) {
-          ForEach(cards) { card in
-            Button {
-              store.selectRecentCard(card, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true)
-            } label: {
-              VStack(alignment: .leading, spacing: 10) {
-                SwarmTitleView(
-                  card.title,
-                  mode: card.executionMode,
-                  referenceId: card.objectiveId,
-                  textStyle: .subheadline
-                )
-                  .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(FleetPalette.text)
-                  .lineLimit(2)
-                  .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                  MongleAvatarView(
-                    input: MongleAvatarInput(
-                      baseId: card.avatarBaseId,
-                      tone: card.avatarTone,
-                      role: card.avatarRole,
-                      state: card.avatarState,
-                      activity: nil,
-                      size: 34
-                    )
-                  )
-                  Text(card.meta)
-                    .font(.caption2)
-                    .foregroundStyle(FleetPalette.secondary)
-                    .lineLimit(1)
-                }
-              }
-              .padding(12)
-              .frame(width: 124, height: 124, alignment: .topLeading)
-              .background(ArchiveSearchPalette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                  .strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1)
-              )
-            }
-            .buttonStyle(.plain)
+    Group {
+      sectionHeader(strings.recentHeading)
+      ForEach(cards) { card in
+        Button {
+          store.selectRecentCard(card, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true)
+        } label: {
+          SearchResultRow(title: AttributedString(card.title), detail: AttributedString(card.meta)) {
+            avatar(card.avatarBaseId, card.avatarTone, card.avatarRole, card.avatarState)
           }
         }
-        .padding(.horizontal, 16)
+        .buttonStyle(FleetRowPressStyle())
       }
     }
   }
 
   private var filterBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
+      HStack(spacing: FleetSpace.xs) {
         ForEach(GlobalSearchFilter.allCases) { filter in
-          let isSelected = store.globalFilter == filter
-          Button {
+          SettingsChip(title: strings.filterLabel(filter), isSelected: store.globalFilter == filter) {
             store.globalFilter = filter
-          } label: {
-            Text(strings.filterLabel(filter))
-              .font(.subheadline.weight(isSelected ? .semibold : .regular))
-              .foregroundStyle(isSelected ? .primary : .secondary)
-              .padding(.horizontal, 14)
-              .frame(minHeight: 36)
-              .background(
-                isSelected ? ArchiveSearchPalette.selectedFill : ArchiveSearchPalette.chipFill,
-                in: Capsule()
-              )
-              .overlay(
-                Capsule()
-                  .strokeBorder(
-                    isSelected ? ArchiveSearchPalette.strongHairline : ArchiveSearchPalette.hairline,
-                    lineWidth: 1
-                  )
-              )
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(isSelected ? .isSelected : [])
           .accessibilityIdentifier("globalSearchFilter_\(filter.rawValue)")
         }
       }
-      .padding(.horizontal, 16)
     }
     .accessibilityLabel(strings.kindAria)
   }
 
   private func sectionHeader(_ title: String) -> some View {
     Text(title)
-      .font(.caption.weight(.semibold))
+      .fleetText(.aux, weight: .medium)
       .foregroundStyle(FleetPalette.secondary)
-      .padding(.horizontal, 18)
-      .padding(.top, 4)
+      .padding(.horizontal, FleetSpace.m)
+      .padding(.top, FleetSpace.l)
+      .padding(.bottom, FleetSpace.xs)
+      .accessibilityAddTraits(.isHeader)
+  }
+
+  private func avatar(_ baseId: Int, _ tone: String?, _ role: String, _ state: String) -> some View {
+    MongleAvatarView(input: MongleAvatarInput(baseId: baseId, tone: tone, role: role, state: state, activity: nil, size: 36))
   }
 
   private func commodoreRow(_ commodore: ArchiveSearchCommodoreInput, generation: UInt64, visitID: UUID?) -> some View {
@@ -455,37 +415,12 @@ struct GlobalSearchView: View {
     return Button {
       store.selectCommodore(id: commodore.commodoreId, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true)
     } label: {
-      HStack(spacing: 12) {
-        MongleAvatarView(
-          input: MongleAvatarInput(
-            baseId: commodore.avatarBaseId,
-            tone: commodore.avatarTone,
-            role: "commodore",
-            state: "idle",
-            activity: nil,
-            size: 48
-          )
-        )
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            highlighted(commodore.displayName, store.globalQuery)
-              .font(.body.weight(.semibold))
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            Spacer(minLength: 4)
-            kindPill(strings.commodoreBadge)
-          }
-          highlighted(subtitle, store.globalQuery)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(1)
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 8)
-      .contentShape(Rectangle())
+      SearchResultRow(
+        title: highlightedAttributed(commodore.displayName, store.globalQuery),
+        detail: highlightedAttributed(subtitle, store.globalQuery)
+      ) { avatar(commodore.avatarBaseId, commodore.avatarTone, "commodore", "idle") }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(FleetRowPressStyle())
   }
 
   private func taskForceRow(_ taskForce: ArchiveSearchTaskForceInput, generation: UInt64, visitID: UUID?, tfGen: UUID?, tfVisit: UUID?) -> some View {
@@ -502,28 +437,13 @@ struct GlobalSearchView: View {
         enforceDirectorySnapshot: true
       )
     } label: {
-      HStack(spacing: 12) {
-        TaskForceAvatarStackView(memberBaseIds: taskForce.memberAvatarBaseIds)
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            highlighted(taskForce.name, store.globalQuery)
-              .font(.body.weight(.semibold))
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            Spacer(minLength: 4)
-            kindPill(strings.taskForceBadge)
-          }
-          highlighted(subtitle, store.globalQuery)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(1)
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 8)
-      .contentShape(Rectangle())
+      SearchResultRow(
+        title: highlightedAttributed(taskForce.name, store.globalQuery),
+        detail: highlightedAttributed(subtitle, store.globalQuery)
+      ) { TaskForceAvatarStackView(memberBaseIds: taskForce.memberAvatarBaseIds) }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(FleetRowPressStyle())
+    .accessibilityValue(strings.taskForceBadge)
   }
 
   private func conversationRow(_ conversation: ArchiveSearchConversationInput, generation: UInt64, visitID: UUID?) -> some View {
@@ -541,43 +461,12 @@ struct GlobalSearchView: View {
         requireVisit: true
       )
     } label: {
-      HStack(spacing: 12) {
-        MongleAvatarView(
-          input: MongleAvatarInput(
-            baseId: conversation.avatarBaseId,
-            tone: conversation.avatarTone,
-            role: "commander",
-            state: conversation.face.rawValue,
-            activity: nil,
-            size: 48
-          )
-        )
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            SwarmAttributedTitleView(
-              highlightedAttributed(conversation.title, store.globalQuery),
-              plainTitle: conversation.title,
-              mode: conversation.executionMode,
-              referenceId: conversation.objectiveId,
-              textStyle: .body
-            )
-              .font(.body.weight(.semibold))
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            Spacer(minLength: 4)
-            kindPill(conversation.isCluster ? strings.clusterBadge : strings.conversationBadge)
-          }
-          highlighted(subtitle, store.globalQuery)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(1)
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 8)
-      .contentShape(Rectangle())
+      SearchResultRow(
+        title: highlightedAttributed(conversation.title, store.globalQuery),
+        detail: highlightedAttributed(subtitle, store.globalQuery)
+      ) { avatar(conversation.avatarBaseId, conversation.avatarTone, "commander", conversation.face.rawValue) }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(FleetRowPressStyle())
   }
 
   private func freshClusterRow(_ cluster: ArchiveSearchFreshClusterInput, generation: UInt64, visitID: UUID?) -> some View {
@@ -595,52 +484,12 @@ struct GlobalSearchView: View {
         requireVisit: true
       )
     } label: {
-      HStack(spacing: 12) {
-        MongleAvatarView(
-          input: MongleAvatarInput(
-            baseId: cluster.avatarBaseId,
-            tone: cluster.avatarTone,
-            role: "commander",
-            state: "fresh",
-            activity: nil,
-            size: 48
-          )
-        )
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            SwarmAttributedTitleView(
-              highlightedAttributed(cluster.title, store.globalQuery),
-              plainTitle: cluster.title,
-              mode: cluster.executionMode,
-              referenceId: cluster.objectiveId,
-              textStyle: .body
-            )
-              .font(.body.weight(.semibold))
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            Spacer(minLength: 4)
-            kindPill(strings.freshBadge)
-          }
-          highlighted(subtitle, store.globalQuery)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(1)
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 8)
-      .contentShape(Rectangle())
+      SearchResultRow(
+        title: highlightedAttributed(cluster.title, store.globalQuery),
+        detail: highlightedAttributed(subtitle, store.globalQuery)
+      ) { avatar(cluster.avatarBaseId, cluster.avatarTone, "commander", "fresh") }
     }
-    .buttonStyle(.plain)
-  }
-
-  private func kindPill(_ text: String) -> some View {
-    Text(text)
-      .font(.caption2.weight(.medium))
-      .foregroundStyle(FleetPalette.secondary)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 3)
-      .background(ArchiveSearchPalette.chipFill, in: Capsule())
+    .buttonStyle(FleetRowPressStyle())
   }
 }
 
@@ -655,6 +504,7 @@ struct ArchiveListView: View {
   @State private var selecting = false
   @State private var selected: Set<String> = []
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   init(store: ArchiveSearchStore, embedded: Bool = false, onOpenSearch: (() -> Void)? = nil) {
@@ -685,13 +535,13 @@ struct ArchiveListView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                   archiveGroups(now: context.date)
                 }
-                Text(strings.archivePhoneOnlyNote)
-                  .font(.footnote)
+                Text([retentionLabel, store.archiveBadgeCount == 0 ? strings.archivePhoneOnlyNote : nil]
+                  .compactMap { $0 }.joined(separator: "\n"))
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 20)
-                  .padding(.top, 4)
+                  .padding(.horizontal, FleetSpace.m)
               }
-              .padding(.top, 8)
+              .padding(.horizontal, FleetSpace.s)
               .padding(.bottom, 88)
             }
           }
@@ -723,66 +573,55 @@ struct ArchiveListView: View {
   }
 
   private var headerBar: some View {
-    HStack {
-      if !embedded {
-        Button(action: store.closeToDeparture) {
-          Image(systemName: "chevron.left")
-            .font(.body.weight(.semibold))
-            .frame(width: 44, height: 44)
-            .background(ArchiveSearchPalette.surface, in: Circle())
-            .overlay(Circle().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.backLabel)
-        .accessibilityIdentifier("archiveBackButton")
+    FleetTopBar {
+      if embedded {
+        Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
+      } else {
+        Button(action: store.closeToDeparture) { FleetBarIcon(symbol: "chevron.left") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(strings.backLabel)
+          .accessibilityIdentifier("archiveBackButton")
       }
-
-      Spacer(minLength: 8)
-
-      Text("\(strings.archiveTitle) · \(store.archiveBadgeCount)")
-        .font(.headline.weight(.bold))
-
-      Spacer(minLength: 8)
-
+    } center: {
+      Text(strings.archiveTitle)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue("\(store.archiveBadgeCount)")
+    } trailing: {
       Button {
         if let onOpenSearch {
           onOpenSearch()
         } else {
           store.openArchiveSearch()
         }
-      } label: {
-        Image(systemName: "magnifyingglass")
-          .font(.body.weight(.semibold))
-          .frame(width: 44, height: 44)
-          .background(ArchiveSearchPalette.surface, in: Circle())
-          .overlay(Circle().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
-      }
+      } label: { FleetBarIcon(symbol: "magnifyingglass") }
       .buttonStyle(.plain)
       .disabled(store.blockReason != nil)
       .accessibilityLabel(strings.archiveSearchAction)
       .accessibilityIdentifier("archiveSearchButton")
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 8)
   }
 
-  private var retentionLabel: String {
+  private var retentionLabel: String? {
     let ko = strings.isKorean
+    let status: String
     switch store.retention {
-    case .unknown: return ko ? "자동 정리 설정을 확인할 수 없어요." : "Auto-cleanup status unavailable."
-    case .loading: return strings.loadingLabel
-    case .off: return ko ? "자동 정리 꺼짐" : "Auto-cleanup off"
-    case .days(let days): return ko ? "보관 후 \(days)일 뒤 자동 정리" : "Auto-cleanup after \(days) days"
+    case .unknown: status = ko ? "자동 정리 설정을 확인할 수 없어요." : "Auto-cleanup status unavailable."
+    case .loading: return nil
+    case .off: status = ko ? "자동 정리 꺼짐" : "Auto-cleanup off"
+    case .days(let days): status = ko ? "보관 후 \(days)일 뒤 자동 정리" : "Auto-cleanup after \(days) days"
     }
+    return status + (ko ? " · 데스크톱에서 변경" : " · Change on desktop")
   }
 
   private var archiveControls: some View {
     let ko = strings.isKorean
     let visit = store.visitID
     let revision = store.data.archiveSnapshot?.revision
-    return VStack(alignment: .leading, spacing: 10) {
-      Text(retentionLabel + (store.retention == .loading ? "" : (ko ? " · 데스크톱에서 변경" : " · Change on desktop")))
-        .font(.footnote).foregroundStyle(FleetPalette.secondary)
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+    return layout {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           Picker(ko ? "사령관" : "Commodore", selection: $ownerID) {
@@ -803,7 +642,7 @@ struct ArchiveListView: View {
         .tint(FleetPalette.text)
       }
       if store.accessContext.canReadAndAct && (store.archiveBadgeCount > 0 || selecting) {
-        HStack {
+        HStack(spacing: 0) {
           Button(selecting ? (ko ? "취소" : "Cancel") : (ko ? "선택" : "Select")) {
             selecting.toggle()
             selected.removeAll()
@@ -823,11 +662,10 @@ struct ArchiveListView: View {
             .accessibilityIdentifier("archiveRestoreSelected")
           }
         }
-        .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
+        .buttonStyle(ArchiveTextButtonStyle())
         .disabled(store.isRestoreBusy)
       }
     }
-    .padding(.horizontal, 16)
   }
 
   @ViewBuilder
@@ -837,12 +675,12 @@ struct ArchiveListView: View {
     }
     let groups = Dictionary(grouping: rows, by: \.commodoreId)
     let owners = store.data.commodores.filter { groups[$0.id] != nil }
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 0) {
       if store.data.archiveLoadState != .loaded {
         ArchiveLoadFeedback(store: store)
       } else if rows.isEmpty {
         Text(ownerID == nil && age == .all ? strings.archiveEmpty : strings.archiveSearchEmpty)
-          .font(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 40)
@@ -851,12 +689,16 @@ struct ArchiveListView: View {
       ForEach(owners) { owner in
         let items = groups[owner.id] ?? []
         let count = items.filter { store.restoredRows[$0.id] == nil }.count
-        Text("\(owner.displayName) · \(count)").font(.headline)
+        Text("\(owner.displayName) · \(count)")
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, FleetSpace.m)
+          .padding(.top, FleetSpace.m)
+          .accessibilityAddTraits(.isHeader)
         ArchiveRowsView(entries: items, store: store, generation: store.interactionGeneration,
-                        visitID: store.visitID, selection: selecting ? $selected : nil)
+                        visitID: store.visitID, selection: selecting ? $selected : nil, showsOwner: false)
       }
     }
-    .padding(.horizontal, 16)
   }
 }
 
@@ -881,7 +723,7 @@ private struct ArchiveLoadFeedback: View {
       case .loaded: EmptyView()
       }
     }
-    .font(.subheadline)
+    .fleetText(.body)
     .foregroundStyle(FleetPalette.secondary)
     .frame(maxWidth: .infinity)
     .padding(.vertical, 28)
@@ -915,25 +757,21 @@ struct ArchiveInSearchView: View {
         let entries = store.archiveSearchEntries
         ScrollView {
           VStack(alignment: .leading, spacing: 12) {
-            Text(strings.archiveTitle)
-              .font(.title3.weight(.bold))
-              .padding(.horizontal, 18)
-
             if entries.isEmpty && store.data.archiveLoadState != .loaded {
               ArchiveLoadFeedback(store: store)
             } else if entries.isEmpty {
               Text(strings.archiveSearchEmpty)
-                .font(.subheadline)
+                .fleetText(.body)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 40)
                 .accessibilityIdentifier("archiveSearchEmpty")
             } else {
               ArchiveRowsView(entries: entries, store: store, generation: store.interactionGeneration, visitID: store.visitID, query: store.archiveQuery)
-                .padding(.horizontal, 16)
             }
           }
-          .padding(.top, 12)
+          .padding(.horizontal, FleetSpace.s)
+          .padding(.top, FleetSpace.s)
           .padding(.bottom, 96)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -976,64 +814,44 @@ struct ArchiveRowsView: View {
   var visitID: UUID? = nil
   var query: String = ""
   var selection: Binding<Set<String>>? = nil
+  /// Off where the list is already grouped by commodore.
+  var showsOwner = true
 
   @Environment(\.archiveHomeActions) private var home
   private var strings: ArchiveSearchStrings { store.strings }
 
   var body: some View {
-    LazyVStack(spacing: 8) {
+    LazyVStack(spacing: 0) {
       ForEach(entries) { entry in
-        let owner = store.data.commodores.first { $0.id == entry.commodoreId }
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(alignment: .top, spacing: 10) {
+        let owner = showsOwner ? store.data.commodores.first { $0.id == entry.commodoreId }?.displayName : nil
+        let detail = [owner, entry.archivedAtMs.map(strings.archivedWhen)].compactMap { $0 }.joined(separator: " · ")
+        HStack(spacing: 0) {
+          SearchResultRow(title: highlightedAttributed(entry.title, query), detail: highlightedAttributed(detail, query)) {
             MongleAvatarView(input: MongleAvatarInput(
-              baseId: entry.avatarBaseId, tone: entry.avatarTone, role: "commander", state: "ended", activity: nil, size: 32
+              baseId: entry.avatarBaseId, tone: entry.avatarTone, role: "commander", state: "ended", activity: nil, size: 36
             ))
-            VStack(alignment: .leading, spacing: 4) {
-              SwarmAttributedTitleView(
-                highlightedAttributed(entry.title, query),
-                plainTitle: entry.title,
-                mode: entry.executionMode,
-                referenceId: entry.rootObjectiveId,
-                textStyle: .body
-              )
-                .font(.body.weight(.medium))
-                .foregroundStyle(FleetPalette.text)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-              if let owner {
-                highlighted(owner.displayName, query).font(.caption.weight(.medium))
-              }
-              if let date = entry.archivedAtMs {
-                Text(strings.archivedWhen(epochMs: date)).font(.caption)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-            }
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let selection, store.accessContext.canReadAndAct, store.restoredRows[entry.id] == nil {
-              let checked = selection.wrappedValue.contains(entry.id)
-              Button {
-                if checked { selection.wrappedValue.remove(entry.id) }
-                else { selection.wrappedValue.insert(entry.id) }
-              } label: {
-                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                  .font(.title2).frame(width: 44, height: 44)
-              }
-              .tint(FleetPalette.text)
-              .accessibilityLabel(entry.title)
-              .accessibilityAddTraits(checked ? .isSelected : [])
-              .disabled(store.isRestoreBusy)
-            }
           }
-          if store.accessContext.canReadAndAct {
-            actions(entry).frame(maxWidth: .infinity, alignment: .trailing)
+          .accessibilityElement(children: .combine)
+          if let selection, store.accessContext.canReadAndAct, store.restoredRows[entry.id] == nil {
+            let checked = selection.wrappedValue.contains(entry.id)
+            Button {
+              if checked { selection.wrappedValue.remove(entry.id) }
+              else { selection.wrappedValue.insert(entry.id) }
+            } label: {
+              Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 20))
+                .foregroundStyle(checked ? FleetPalette.text : FleetPalette.secondary)
+                .frame(width: FleetSpace.touch, height: FleetSpace.touch)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(entry.title)
+            .accessibilityAddTraits(checked ? .isSelected : [])
+            .disabled(store.isRestoreBusy)
+          } else if store.accessContext.canReadAndAct {
+            actions(entry)
           }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(ArchiveSearchPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
       }
     }
   }
@@ -1041,15 +859,14 @@ struct ArchiveRowsView: View {
   @ViewBuilder
   private func actions(_ entry: ArchiveEntryInput) -> some View {
     if store.restoredRows[entry.id] == entry, let owner = entry.commodoreId {
-      HStack {
-        Text(strings.isKorean ? "복원됨" : "Restored").font(.subheadline).foregroundStyle(FleetPalette.positive)
-        Button(strings.isKorean ? "열기" : "Open") {
-          guard store.restoredRows[entry.id] == entry else { return }
-          home?.open(ObjectiveTargetKey(commodoreId: owner, objectiveId: entry.rootObjectiveId), visit: visitID)
-        }
-        .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
-        .accessibilityIdentifier("archiveOpen_\(entry.id)")
+      // The way back to the restored work is also the sign that it worked.
+      Button(strings.isKorean ? "열기" : "Open") {
+        guard store.restoredRows[entry.id] == entry else { return }
+        home?.open(ObjectiveTargetKey(commodoreId: owner, objectiveId: entry.rootObjectiveId), visit: visitID)
       }
+      .buttonStyle(ArchiveTextButtonStyle())
+      .accessibilityValue(strings.isKorean ? "복원됨" : "Restored")
+      .accessibilityIdentifier("archiveOpen_\(entry.id)")
     } else if selection == nil {
       Button {
         Task { await store.restore(entry: entry, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true) }
@@ -1057,24 +874,44 @@ struct ArchiveRowsView: View {
         if store.restoringTargetId == entry.targetId {
           ProgressView().controlSize(.small).tint(FleetPalette.text)
         } else {
-          Label(strings.archiveRestoreButton, systemImage: "arrow.uturn.backward")
-            .font(.subheadline.weight(.medium))
+          Text(strings.archiveRestoreButton)
         }
       }
-      .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
+      .buttonStyle(ArchiveTextButtonStyle())
       .disabled(store.isRestoreBusy)
       .accessibilityIdentifier("archiveRestore_\(entry.targetId)")
     }
   }
 }
 
+private struct ArchiveTextButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fleetText(.aux, weight: .medium)
+      .foregroundStyle(isEnabled ? FleetPalette.text : FleetPalette.secondary)
+      .fixedSize()
+      .padding(.horizontal, FleetSpace.m)
+      .frame(minWidth: FleetSpace.touch, minHeight: FleetSpace.touch)
+      .contentShape(Rectangle())
+      .opacity(configuration.isPressed ? 0.6 : 1)
+  }
+}
+
 // MARK: - Collapsible Archived Finished Section (Read-Only, Per Commodore)
+
+extension EnvironmentValues {
+  /// On where the section is the whole screen. Between other lists it stays silent while empty.
+  @Entry var archivedFinishedSaysEmpty = false
+}
 
 struct ArchivedFinishedSectionView: View {
   let commodoreId: String
   @ObservedObject var store: ArchiveSearchStore
   @State private var isExpanded = false
 
+  @Environment(\.archivedFinishedSaysEmpty) private var saysEmpty
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var strings: ArchiveSearchStrings { store.strings }
@@ -1095,105 +932,48 @@ struct ArchivedFinishedSectionView: View {
         } label: {
           HStack {
             Text(strings.archivedFinishedHeader(count: items.count))
-              .font(.footnote.weight(.medium))
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
             Spacer(minLength: 8)
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-              .font(.caption.weight(.semibold))
+              .font(.system(size: 13, weight: .medium))
               .foregroundStyle(FleetPalette.secondary)
           }
-          .padding(.horizontal, 16)
-          .frame(minHeight: 46)
+          .padding(.horizontal, FleetSpace.m)
+          .frame(minHeight: FleetSpace.touch)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("archivedFinishedToggle_\(commodoreId)")
 
         if isExpanded {
-          Divider().overlay(ArchiveSearchPalette.hairline)
-          VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-              if index > 0 {
-                Divider().overlay(ArchiveSearchPalette.hairline)
+          ForEach(items) { item in
+            Button {
+              store.openArchivedFinishedReadOnly(
+                commodoreId: item.commodoreId,
+                objectiveId: item.objectiveId,
+                expectedGeneration: generation
+              )
+            } label: {
+              SearchResultRow(title: AttributedString(item.title), detail: item.detail.map { AttributedString($0) }) {
+                MongleAvatarView(input: MongleAvatarInput(
+                  baseId: item.avatarBaseId, tone: item.avatarTone, role: "commander", state: "done", activity: nil, size: 36
+                ))
               }
-              Button {
-                store.openArchivedFinishedReadOnly(
-                  commodoreId: item.commodoreId,
-                  objectiveId: item.objectiveId,
-                  expectedGeneration: generation
-                )
-              } label: {
-                HStack(spacing: 12) {
-                  MongleAvatarView(
-                    input: MongleAvatarInput(
-                      baseId: item.avatarBaseId,
-                      tone: item.avatarTone,
-                      role: "commander",
-                      state: "done",
-                      activity: nil,
-                      size: 40
-                    )
-                  )
-                  VStack(alignment: .leading, spacing: 3) {
-                    SwarmTitleView(
-                      item.title,
-                      mode: item.executionMode,
-                      referenceId: item.objectiveId,
-                      textStyle: .subheadline
-                    )
-                      .font(.subheadline.weight(.medium))
-                      .foregroundStyle(FleetPalette.text)
-                      .lineLimit(1)
-                    HStack(spacing: 4) {
-                      Text(strings.faceLabel(.done))
-                        .foregroundStyle(ArchiveSearchPalette.doneAccent)
-                      if let detail = item.detail, !detail.isEmpty {
-                        Text("· \(detail)")
-                          .foregroundStyle(FleetPalette.secondary)
-                      }
-                    }
-                    .font(.caption)
-                    .lineLimit(1)
-                  }
-                  Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("archivedFinishedRow_\(item.objectiveId)")
             }
+            .buttonStyle(FleetRowPressStyle())
+            .accessibilityIdentifier("archivedFinishedRow_\(item.objectiveId)")
           }
         }
       }
-      .background(ArchiveSearchPalette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-          .strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1)
-      )
-      .padding(.horizontal, 14)
+      .padding(.horizontal, FleetSpace.s)
+    } else if saysEmpty {
+      FleetEmptyNote(title: strings.archivedFinishedEmpty)
     }
   }
 }
 
-// MARK: - More Tab Archive Badge & Toast Banner
-
-struct ArchiveMoreBadgeView: View {
-  let count: Int
-
-  var body: some View {
-    if count > 0 {
-      Text("\(count)")
-        .font(.caption2.weight(.bold).monospacedDigit())
-        .foregroundStyle(FleetPalette.secondary)
-        .padding(.horizontal, 7)
-        .frame(minWidth: 22, minHeight: 22)
-        .background(ArchiveSearchPalette.chipFill, in: Capsule())
-        .accessibilityIdentifier("archiveMoreBadge")
-    }
-  }
-}
+// MARK: - Toast Banner
 
 struct ArchiveToastBanner: View {
   let toast: ArchiveToastMessage
@@ -1204,7 +984,7 @@ struct ArchiveToastBanner: View {
   var body: some View {
     HStack(spacing: 10) {
       Text(messageText)
-        .font(.subheadline.weight(.medium))
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
         .lineLimit(2)
 
@@ -1222,26 +1002,21 @@ struct ArchiveToastBanner: View {
             )
           }
         }
-        .font(.subheadline.weight(.semibold))
+        .buttonStyle(ArchiveTextButtonStyle())
         .disabled(store.isRestoreBusy)
         .accessibilityIdentifier("archiveToastUndo")
 
         Button(strings.archiveTitle) {
           store.openArchiveFromReceiptToast()
         }
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(FleetPalette.secondary)
+        .buttonStyle(ArchiveTextButtonStyle())
         .accessibilityIdentifier("archiveToastOpenArchive")
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .background(ArchiveSearchPalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .strokeBorder(ArchiveSearchPalette.strongHairline, lineWidth: 1)
-    )
-    .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 3)
+    .padding(.leading, FleetSpace.l)
+    .padding(.trailing, FleetSpace.xs)
+    .frame(minHeight: 52)
+    .fleetComposerSurface()
     .task(id: toast.id) {
       if case .archivedWithUndo = toast.kind { return }
       try? await Task.sleep(for: .seconds(3))
@@ -1276,7 +1051,7 @@ private struct ArchiveSearchBottomDock: View {
   let onClose: () -> Void
 
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: FleetSpace.xs) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass")
           .foregroundStyle(FleetPalette.secondary)
@@ -1284,6 +1059,7 @@ private struct ArchiveSearchBottomDock: View {
 
         TextField(placeholder, text: $query)
           .focused(isFocused)
+          .fleetText(.body)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled(true)
           .submitLabel(.search)
@@ -1295,41 +1071,33 @@ private struct ArchiveSearchBottomDock: View {
             query = ""
             isFocused.wrappedValue = true
           } label: {
-            Image(systemName: "xmark")
-              .font(.caption.weight(.semibold))
+            Image(systemName: "xmark.circle.fill")
+              .font(.system(size: 16))
               .foregroundStyle(FleetPalette.secondary)
-              .frame(width: 34, height: 34)
-              .background(ArchiveSearchPalette.chipFill, in: Circle())
+              .frame(width: 44, height: 44)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel(clearLabel)
           .accessibilityIdentifier("archiveSearchClear")
         }
       }
-      .padding(.leading, 16)
-      .padding(.trailing, 10)
-      .frame(minHeight: 50)
-      .background(ArchiveSearchPalette.surface, in: Capsule())
-      .overlay(Capsule().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
+      .padding(.leading, FleetSpace.l)
+      .padding(.trailing, FleetSpace.xs)
+      .frame(minHeight: 52)
+      .fleetComposerSurface()
 
       if showCloseButton {
-        Button(action: onClose) {
-          Image(systemName: "xmark")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(FleetPalette.text)
-            .frame(width: 50, height: 50)
-            .background(ArchiveSearchPalette.surface, in: Circle())
-            .overlay(Circle().strokeBorder(ArchiveSearchPalette.strongHairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(closeLabel)
-        .accessibilityIdentifier("archiveSearchClose")
+        Button(action: onClose) { FleetBarIcon(symbol: "xmark") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(closeLabel)
+          .accessibilityIdentifier("archiveSearchClose")
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 10)
-    .padding(.bottom, 12)
-    .background(ArchiveSearchPalette.canvas.opacity(0.92))
+    .padding(.leading, FleetSpace.m)
+    .padding(.trailing, showCloseButton ? FleetSpace.xs : FleetSpace.m)
+    .padding(.vertical, FleetSpace.s)
+    .fleetDockBackdrop()
   }
 }
 
@@ -1342,10 +1110,10 @@ private struct TaskForceAvatarStackView: View {
       if ids.isEmpty {
         Circle()
           .fill(ArchiveSearchPalette.chipFill)
-          .frame(width: 48, height: 48)
+          .frame(width: 36, height: 36)
           .overlay(
             Image(systemName: "person.2.fill")
-              .font(.subheadline)
+              .font(.system(size: 15))
               .foregroundStyle(FleetPalette.secondary)
           )
       } else {
@@ -1357,14 +1125,14 @@ private struct TaskForceAvatarStackView: View {
               role: "commodore",
               state: "idle",
               activity: nil,
-              size: 32
+              size: 24
             )
           )
-          .offset(x: CGFloat(idx - 1) * 7, y: CGFloat(idx % 2) * 4)
+          .offset(x: CGFloat(idx - 1) * 6, y: CGFloat(idx % 2) * 4)
         }
       }
     }
-    .frame(width: 48, height: 48)
+    .frame(width: 36, height: 36)
   }
 }
 
@@ -1374,10 +1142,10 @@ private struct ArchiveSearchBlockedView: View {
   var body: some View {
     VStack(spacing: 10) {
       Image(systemName: "lock.shield")
-        .font(.title2)
+        .font(.system(size: 20))
         .foregroundStyle(FleetPalette.secondary)
       Text(message)
-        .font(.subheadline)
+        .fleetText(.body)
         .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 28)

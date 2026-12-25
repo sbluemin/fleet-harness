@@ -103,6 +103,7 @@ struct ArchiveSearchStrings: Sendable, Equatable {
 
   // MARK: - Archived Finished (Read-Only Collapsible)
 
+  var archivedFinishedEmpty: String { isKorean ? "보관한 완료 목표가 없어요." : "No archived completed objectives." }
   func archivedFinishedHeader(count: Int) -> String {
     isKorean ? "보관한 완료 \(count)" : "Archived completed \(count)"
   }

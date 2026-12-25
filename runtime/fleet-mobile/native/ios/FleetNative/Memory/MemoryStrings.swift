@@ -32,6 +32,9 @@ struct MemoryStrings: Sendable {
   var noMatch: String { isKorean ? "일치하는 기억이 없어요." : "No memory matches." }
   var failed: String { isKorean ? "기억을 불러오지 못했어요." : "Could not read the memory." }
 
+  var backToList: String { isKorean ? "기억 목록으로" : "Back to all memories" }
+  var expanded: String { isKorean ? "펼침" : "Expanded" }
+  var collapsed: String { isKorean ? "접힘" : "Collapsed" }
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterStale: String { isKorean ? "확인할 때" : "To verify" }
   var filterFresh: String { isKorean ? "최근 7일" : "Last 7 days" }

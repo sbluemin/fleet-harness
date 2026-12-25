@@ -43,17 +43,17 @@ struct ObjectiveSharedFolderSectionView: View {
       if showHeader {
         HStack {
           Text(strings.sharedFolderTitle)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Spacer()
           if case .loaded(let list) = state {
             Text("\(list.entries.count)")
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .monospacedDigit()
               .foregroundStyle(FleetPalette.secondary)
           }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.screen)
         .padding(.bottom, 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -65,10 +65,10 @@ struct ObjectiveSharedFolderSectionView: View {
           ProgressView()
             .controlSize(.small)
           Text(strings.sharedFolderLoading)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.screen)
         .padding(.vertical, 12)
         .accessibilityIdentifier("objectiveSharedFolderLoading")
 
@@ -78,16 +78,18 @@ struct ObjectiveSharedFolderSectionView: View {
             .foregroundStyle(FleetPalette.secondary)
             .accessibilityHidden(true)
           Text(message)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
           Spacer(minLength: 4)
           Button(strings.retry, action: onRetry)
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.l)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobileHomePalette.subtleFill)
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.bottom, FleetSpace.s)
 
       case .loaded(let list):
         if list.entries.isEmpty {
@@ -97,34 +99,34 @@ struct ObjectiveSharedFolderSectionView: View {
                 .foregroundStyle(FleetPalette.secondary)
                 .accessibilityHidden(true)
               Text(strings.sharedFolderEmpty)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, FleetSpace.screen)
             .padding(.vertical, 10)
             .accessibilityIdentifier("objectiveSharedFolderEmpty")
           } else {
             Text(strings.noneLabel)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.vertical, 8)
               .accessibilityIdentifier("objectiveSharedFolderEmpty")
           }
         } else {
           if list.truncated {
             Text(strings.sharedFolderTruncated)
-              .fleetFont(.caption2)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.bottom, 6)
           }
           let groups = ObjectiveFilesContract.groupSharedFolderEntries(list.entries)
           ForEach(groups) { group in
             Text(strings.sharedGroupLabel(group.id))
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.top, 8)
               .padding(.bottom, 4)
 
@@ -142,7 +144,7 @@ struct ObjectiveSharedFolderSectionView: View {
 
                   VStack(alignment: .leading, spacing: 3) {
                     Text(entry.fileName)
-                      .fleetFont(.subheadline, weight: .medium)
+                      .fleetText(.body, weight: .medium)
                       .foregroundStyle(FleetPalette.text)
                       .multilineTextAlignment(.leading)
                       .fixedSize(horizontal: false, vertical: true)
@@ -150,7 +152,7 @@ struct ObjectiveSharedFolderSectionView: View {
                     let subtitle = sharedSubtitle(for: entry)
                     if !subtitle.isEmpty {
                       Text(subtitle)
-                        .fleetFont(.caption1)
+                        .fleetText(.aux)
                         .foregroundStyle(FleetPalette.secondary)
                         .lineLimit(2)
                     }
@@ -160,10 +162,10 @@ struct ObjectiveSharedFolderSectionView: View {
 
                   Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(FleetPalette.tertiary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, FleetSpace.screen)
                 .padding(.vertical, 11)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -279,14 +281,14 @@ struct ObjectiveFileViewerSheet: View {
           .frame(width: 34, height: 30)
       }
       .disabled(!canPrev)
-      .foregroundStyle(dark ? .white.opacity(canPrev ? 1 : 0.35) : (canPrev ? FleetPalette.text : FleetPalette.tertiary))
+      .foregroundStyle(dark ? .white.opacity(canPrev ? 1 : 0.35) : (canPrev ? FleetPalette.text : FleetPalette.secondary))
       .accessibilityLabel(strings.fileViewerPreviousAction)
       .accessibilityIdentifier("objectiveFileViewerPrev")
 
       Spacer(minLength: 4)
 
       Text("\(currentIndex + 1) / \(items.count)")
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .monospacedDigit()
         .foregroundStyle(dark ? .white : FleetPalette.text)
         .accessibilityIdentifier("objectiveFileViewerCounter")
@@ -302,7 +304,7 @@ struct ObjectiveFileViewerSheet: View {
           .frame(width: 34, height: 30)
       }
       .disabled(!canNext)
-      .foregroundStyle(dark ? .white.opacity(canNext ? 1 : 0.35) : (canNext ? FleetPalette.text : FleetPalette.tertiary))
+      .foregroundStyle(dark ? .white.opacity(canNext ? 1 : 0.35) : (canNext ? FleetPalette.text : FleetPalette.secondary))
       .accessibilityLabel(strings.fileViewerNextAction)
       .accessibilityIdentifier("objectiveFileViewerNext")
     }
@@ -511,37 +513,34 @@ private struct ExternalResultViewerView: View {
         VStack(alignment: .leading, spacing: 14) {
           if !subtitle.isEmpty {
             Text(subtitle)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           if !badges.isEmpty {
             HStack(spacing: 6) {
               ForEach(badges, id: \.self) { badge in
                 Text(badge)
-                  .fleetFont(.caption2, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(MobileHomePalette.subtleFill, in: Capsule())
               }
             }
           }
           if let errorDetail, !errorDetail.isEmpty {
             Label(errorDetail, systemImage: "exclamationmark.triangle")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(FleetPalette.coral.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+              .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
           if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             Text(note)
-              .fleetFont(.body)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.text)
           }
           if let notice, !notice.isEmpty {
             Text(notice)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .padding(12)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -566,7 +565,7 @@ private struct ExternalResultViewerView: View {
             .accessibilityIdentifier("objectiveExternalOpenButton")
           } else {
             Text(strings.fileViewerUnsafeLink)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
           }
         }
@@ -672,7 +671,7 @@ private struct RemoteImageResultViewerView: View {
           ProgressView()
             .tint(.white)
           Text(strings.fileViewerLoading)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(.white.opacity(0.85))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -684,7 +683,7 @@ private struct RemoteImageResultViewerView: View {
             .font(.title2)
             .foregroundStyle(.white.opacity(0.8))
           Text(errorMessage ?? strings.fileViewerInvalidImage)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(.white.opacity(0.9))
             .multilineTextAlignment(.center)
           Button(strings.retry) {
@@ -700,12 +699,12 @@ private struct RemoteImageResultViewerView: View {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .fleetFont(.subheadline, weight: .semibold)
+            .fleetText(.body, weight: .medium)
             .foregroundStyle(.white)
             .lineLimit(1)
           if !subtitle.isEmpty {
             Text(subtitle)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(.white.opacity(0.75))
               .lineLimit(1)
           }
@@ -852,7 +851,7 @@ private struct RemoteTextResultViewerView: View {
           VStack(spacing: 12) {
             ProgressView()
             Text(strings.fileViewerLoading)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -861,26 +860,28 @@ private struct RemoteTextResultViewerView: View {
             if copied || errorMessage != nil || nextOffset != nil {
               HStack(spacing: 8) {
                 Text(statusBannerText)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(errorMessage != nil ? FleetPalette.coral : .secondary)
                   .frame(maxWidth: .infinity, alignment: .leading)
                 if fileChanged {
                   Button(strings.fileViewerReload) {
                     reloadTick += 1
                   }
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                 } else if nextOffset != nil {
                   Button(isLoadingMore ? strings.fileViewerLoading : strings.fileViewerLoadMore) {
                     Task { await loadMore() }
                   }
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .disabled(isLoadingMore)
                   .accessibilityIdentifier("objectiveSharedLoadMoreTop")
                 }
               }
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.l)
               .padding(.vertical, 8)
-              .background(MobileHomePalette.subtleFill)
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+              .padding(.horizontal, FleetSpace.screen)
+              .padding(.bottom, FleetSpace.s)
             }
 
             ScrollView {
@@ -956,7 +957,7 @@ private struct RemoteTextResultViewerView: View {
               .font(.title2)
               .foregroundStyle(FleetPalette.secondary)
             Text(errorMessage ?? strings.describeFileLoadError(code: nil, httpStatus: nil))
-              .fleetFont(.subheadline)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.text)
               .multilineTextAlignment(.center)
             Button(fileChanged ? strings.fileViewerReload : strings.retry) {
@@ -1239,14 +1240,14 @@ private struct NonPreviewableSharedFileView: View {
           .font(.system(size: 40))
           .foregroundStyle(FleetPalette.secondary)
         Text(strings.sharedNoPreview)
-          .fleetFont(.headline)
+          .fleetText(.body, weight: .medium)
         if !subtitle.isEmpty {
           Text(subtitle)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         Text(strings.sharedNoPreviewDetail)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 12)
@@ -1265,7 +1266,7 @@ private struct NonPreviewableSharedFileView: View {
 
         if let errorMessage {
           Text(errorMessage)
-            .fleetFont(.footnote)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.coral)
             .multilineTextAlignment(.center)
         }

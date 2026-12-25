@@ -6,7 +6,6 @@ struct ObjectiveMissionsListView: View {
   let objective: ObjectiveItem
   let participantActivities: [String: String]
   let pairedConsoleOrigin: String?
-  let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   @Binding var expandedRecordMissionIds: Set<String>
 
@@ -26,246 +25,120 @@ struct ObjectiveMissionsListView: View {
         let roleName = assignedMember?.role ?? strings.commanderRole
         let isExpanded = expandedRecordMissionIds.contains(mission.id)
         let isLoose = ObjectiveMissionStates.isLoose(mission)
+        let hasMore = isLoose || mission.hasSeparateBody || !mission.prerequisites.isEmpty || !mission.records.isEmpty
+        let unseen = mission.unseenRecordCount > 0 ? (strings.isKorean ? "새 기록 \(mission.unseenRecordCount)" : "\(mission.unseenRecordCount) new") : nil
 
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(alignment: .top, spacing: 10) {
-            if let assignedMember {
-              MongleAvatarView(
-                input: ObjectiveAvatarResolver.memberInput(
-                  for: assignedMember,
-                  objectiveDone: objective.isDone,
-                  book: avatarBook,
-                  size: 28
-                )
-              )
-            } else {
-              MongleAvatarView(
-                input: ObjectiveAvatarResolver.commanderInput(
-                  for: objective,
-                  book: avatarBook,
-                  size: 28
-                )
-              )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("#\(index + 1)")
-                  .fleetFont(.caption2, weight: .semibold)
-                  .monospacedDigit()
-                  .foregroundStyle(FleetPalette.secondary)
-
-                Text(mission.displayTitle)
-                  .fleetFont(.subheadline, weight: .medium)
-                  .foregroundStyle(mission.done ? .secondary : .primary)
-                  .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 4)
-
-                missionStateBadge(state)
-              }
-
-              Text(roleName)
-                .fleetFont(.caption1)
+        VStack(alignment: .leading, spacing: FleetSpace.s) {
+          Button { toggleRecords(mission.id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: FleetSpace.m) {
+              Text("\(index + 1)")
+                .fleetText(.aux)
+                .monospacedDigit()
                 .foregroundStyle(FleetPalette.secondary)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(mission.displayTitle)
+                  .fleetText(.body)
+                  .foregroundStyle(mission.done ? FleetPalette.secondary : FleetPalette.text)
+                  .fixedSize(horizontal: false, vertical: true)
+                Text([roleName, unseen].compactMap { $0 }.joined(separator: " · "))
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
+              }
+              .multilineTextAlignment(.leading)
+              Spacer(minLength: FleetSpace.s)
+              missionStateBadge(state)
+            }
+            .frame(minHeight: FleetSpace.touch)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(!hasMore)
+          .accessibilityElement(children: .combine)
+          .accessibilityValue(hasMore ? (isExpanded ? (strings.isKorean ? "펼침" : "Expanded") : (strings.isKorean ? "접힘" : "Collapsed")) : "")
+          .accessibilityIdentifier("objectiveMissionRecordsToggle_\(mission.id)")
 
+          if isExpanded {
+            VStack(alignment: .leading, spacing: FleetSpace.s) {
               if isLoose {
-                HStack(spacing: 5) {
-                  Image(systemName: "questionmark.diamond")
-                    .font(.system(size: 11, weight: .semibold))
-                  Text(strings.unplacedMissionHint)
-                }
-                .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(FleetPalette.warn)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .accessibilityIdentifier("objectiveMissionUnplaced_\(mission.id)")
+                Text(strings.unplacedMissionHint)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .accessibilityIdentifier("objectiveMissionUnplaced_\(mission.id)")
               }
-
-              if !mission.prerequisites.isEmpty {
-                prerequisitesStrip(
-                  mission: mission,
-                  indexById: indexById,
-                  missionById: missionById
-                )
-              }
-
               if mission.hasSeparateBody {
                 Text(ObjectiveLinkText.attributed(mission.text, pairedConsoleOrigin: pairedConsoleOrigin))
-                  .fleetFont(.caption1)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.text)
               }
-
-              if !mission.records.isEmpty {
-                missionRecordsBlock(mission: mission, isExpanded: isExpanded)
-              }
+              ForEach(mission.prerequisites, id: \.self) { prerequisite(mission: mission, id: $0, indexById: indexById, missionById: missionById) }
+              if !mission.records.isEmpty { missionRecords(mission) }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, FleetSpace.xl)
           }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.vertical, FleetSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture {
-          guard !mission.records.isEmpty else { return }
-          toggleRecords(mission.id)
-        }
         .id(mission.id)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("objectiveMissionRow_\(mission.id)")
-
-        if index < objective.missions.count - 1 {
-          Rectangle()
-            .fill(MobileHomePalette.hairline)
-            .frame(height: 1)
-            .padding(.leading, 54)
-            .padding(.trailing, 16)
-        }
       }
     }
-    .padding(.bottom, 4)
+    .padding(.bottom, FleetSpace.s)
   }
 
   private func missionStateBadge(_ state: ObjectiveMissionState) -> some View {
     let tint = Self.tint(for: state)
     return Text(strings.missionStateLabel(state))
-      .fleetFont(.caption2, weight: .semibold)
+      .fleetText(.aux)
       .foregroundStyle(tint)
-      .padding(.horizontal, 7)
-      .padding(.vertical, 2)
-      .background(tint.opacity(0.12), in: Capsule())
       .accessibilityIdentifier("objectiveMissionState_\(state.rawValue)")
   }
 
   private static func tint(for state: ObjectiveMissionState) -> Color {
     switch state {
-    case .done: return FleetPalette.positive
-    case .running: return FleetPalette.aurora
-    case .awaiting: return FleetPalette.apex
-    case .ready: return FleetPalette.text
+    case .done: return FleetPalette.secondary
+    case .running: return FleetPalette.secondary
+    case .awaiting: return FleetPalette.warn
+    case .ready: return FleetPalette.secondary
     case .blocked: return FleetPalette.secondary
-    case .unplaced: return FleetPalette.warn
+    case .unplaced: return FleetPalette.secondary
     case .error: return FleetPalette.coral
     }
   }
 
-  private func prerequisitesStrip(
-    mission: ObjectiveMission,
-    indexById: [String: Int],
-    missionById: [String: ObjectiveMission]
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          ForEach(mission.prerequisites, id: \.self) { prereqId in
-            let number = indexById[prereqId]
-            let isDone = missionById[prereqId]?.done ?? true
-            let label = number.map { strings.missionPrerequisiteChip($0) } ?? prereqId
-            HStack(spacing: 3) {
-              Image(systemName: isDone ? "checkmark.circle.fill" : "arrow.turn.down.right")
-                .font(.system(size: 10, weight: .semibold))
-              Text(label)
-                .fleetFont(.caption2, weight: .medium)
-                .monospacedDigit()
-            }
-            .foregroundStyle(isDone ? FleetPalette.positive : FleetPalette.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-              (isDone ? FleetPalette.positive : FleetPalette.secondary).opacity(0.11),
-              in: Capsule()
-            )
-            .accessibilityIdentifier("objectiveMissionPrereq_\(mission.id)_\(prereqId)")
-          }
-        }
-      }
-
-      let reasons: [(Int?, String)] = mission.prerequisites.compactMap { prereqId in
-        guard let reason = mission.why[prereqId]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !reason.isEmpty else { return nil }
-        return (indexById[prereqId], reason)
-      }
-      ForEach(Array(reasons.enumerated()), id: \.offset) { _, entry in
-        let prefix = entry.0.map { "#\($0) · " } ?? ""
-        Text(ObjectiveLinkText.attributed("\(prefix)\(entry.1)", pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.caption2)
-          .foregroundStyle(FleetPalette.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(.top, 2)
+  /// What has to come first, and why.
+  private func prerequisite(mission: ObjectiveMission, id: String, indexById: [String: Int], missionById: [String: ObjectiveMission]) -> some View {
+    let label = indexById[id].map { strings.missionPrerequisiteChip($0) } ?? id
+    let done = missionById[id]?.done ?? true ? strings.missionStateLabel(.done) : nil
+    let reason = mission.why[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let line = [label, done, reason?.isEmpty == false ? reason : nil].compactMap { $0 }.joined(separator: " · ")
+    return Text(ObjectiveLinkText.attributed(line, pairedConsoleOrigin: pairedConsoleOrigin))
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
+      .accessibilityIdentifier("objectiveMissionPrereq_\(mission.id)_\(id)")
   }
 
-  private func missionRecordsBlock(mission: ObjectiveMission, isExpanded: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Button {
-        toggleRecords(mission.id)
-      } label: {
-        HStack(spacing: 6) {
-          Text(strings.missionRecordsCountLabel(mission.records.count))
-            .fleetFont(.caption2, weight: .semibold)
-            .monospacedDigit()
-            .foregroundStyle(FleetPalette.aurora)
-
-          if mission.unseenRecordCount > 0 {
-            Text("+\(mission.unseenRecordCount)")
-              .fleetFont(.caption2, weight: .bold)
-              .monospacedDigit()
-              .foregroundStyle(FleetPalette.canvas)
-              .padding(.horizontal, 5)
-              .padding(.vertical, 1)
-              .background(FleetPalette.apex, in: Capsule())
+  private func missionRecords(_ mission: ObjectiveMission) -> some View {
+    VStack(alignment: .leading, spacing: FleetSpace.m) {
+      ForEach(mission.records) { record in
+        VStack(alignment: .leading, spacing: 2) {
+          if let age = strings.formatTimestamp(record.at) {
+            Text(age).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
           }
-
-          Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(FleetPalette.aurora)
-        }
-        .padding(.top, 2)
-      }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("objectiveMissionRecordsToggle_\(mission.id)")
-
-      if isExpanded {
-        VStack(alignment: .leading, spacing: 8) {
-          ForEach(Array(mission.records.enumerated()), id: \.element.id) { recIdx, record in
-            VStack(alignment: .leading, spacing: 3) {
-              HStack(spacing: 6) {
-                Text("#\(recIdx + 1)")
-                  .fleetFont(.caption2, weight: .semibold)
-                  .monospacedDigit()
-                  .foregroundStyle(FleetPalette.secondary)
-                if let age = strings.formatTimestamp(record.at) {
-                  Text(age)
-                    .fleetFont(.caption2)
-                    .foregroundStyle(FleetPalette.secondary)
-                }
-              }
-              ForEach(Array(record.lines.enumerated()), id: \.offset) { _, line in
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                  Text(ObjectiveLinkText.attributed(trimmed, pairedConsoleOrigin: pairedConsoleOrigin))
-                    .fleetFont(.caption1)
-                    .foregroundStyle(FleetPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-              }
+          ForEach(Array(record.lines.enumerated()), id: \.offset) { _, line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+              Text(ObjectiveLinkText.attributed(trimmed, pairedConsoleOrigin: pairedConsoleOrigin))
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.text)
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           }
         }
-        .accessibilityIdentifier("objectiveMissionRecordsExpanded_\(mission.id)")
-      } else if let latestLine = mission.latestRecordLine {
-        Text(ObjectiveLinkText.attributed(latestLine, pairedConsoleOrigin: pairedConsoleOrigin))
-          .fleetFont(.caption1)
-          .foregroundStyle(Color.primary.opacity(0.82))
-          .lineLimit(2)
-          .fixedSize(horizontal: false, vertical: true)
       }
     }
+    .accessibilityIdentifier("objectiveMissionRecordsExpanded_\(mission.id)")
   }
 
   private func toggleRecords(_ missionId: String) {

@@ -322,19 +322,14 @@ final class SettingsSessionEnvironment: ObservableObject {
     let resolved = displayStore.resolvedLanguage(deviceLocaleIdentifier: localeId)
     let strings = SettingsStrings(language: resolved)
 
-    let consoleVersionText: String? = {
-      let consolePart = extrasStore.consoleStatus.map { "Console v\($0.version)" }
-      let appPart = extrasStore.mobileAppVersion.map { "\(strings.appVersionLabel) \($0)" }
-      let parts = [consolePart, appPart].compactMap { $0 }
-      return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }()
-    let versionTrailing: String = {
+    let versionText = (extrasStore.consoleStatus?.version ?? extrasStore.mobileAppVersion).map { "v\($0)" }
+    let versionTrailing: String? = {
       if !isAuthorizedFull { return strings.isKorean ? "읽기 전용" : "Read-only" }
       if extrasStore.updateInFlight { return strings.isKorean ? "업데이트 중…" : "Updating…" }
       if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
         return "v\(latest) ↑"
       }
-      return strings.checkNow
+      return nil
     }()
 
     let modelsBody: SettingsSectionBodyProvider = { [weak self] _ in
@@ -463,8 +458,6 @@ final class SettingsSessionEnvironment: ObservableObject {
         group: .use,
         order: 10,
         title: strings.connectivityTitle,
-        value: extrasStore.consoleStatus.map { ":\($0.effectivePort)" },
-        valueInline: true,
         icon: .remote,
         keywords: SettingsStrings.connectivityKeywords,
         isAuthorized: isAuthorizedFull,
@@ -475,8 +468,6 @@ final class SettingsSessionEnvironment: ObservableObject {
         group: .about,
         order: 0,
         title: strings.whatsNewTitle,
-        value: extrasStore.consoleStatus?.version,
-        valueInline: true,
         icon: .spark,
         keywords: SettingsStrings.whatsNewKeywords,
         isAuthorized: isAuthorizedFull,
@@ -497,7 +488,7 @@ final class SettingsSessionEnvironment: ObservableObject {
         group: .about,
         order: 2,
         title: strings.versionTitle,
-        value: consoleVersionText,
+        value: versionText,
         trailingText: versionTrailing,
         trailingFailed: extrasStore.updateCheckError != nil,
         hasBadgeDot: extrasStore.effectiveUpdateAvailable,

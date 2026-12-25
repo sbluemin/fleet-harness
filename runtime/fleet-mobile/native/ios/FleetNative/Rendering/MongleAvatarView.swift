@@ -13,8 +13,14 @@ struct MongleAvatarInput: Equatable {
   var isStatic: Bool = false
 }
 
+extension EnvironmentValues {
+  /// Lists draw a still portrait; only whoever is at work moves.
+  @Entry var fleetStillAvatars = false
+}
+
 struct MongleAvatarView: View {
   let input: MongleAvatarInput
+  @Environment(\.fleetStillAvatars) private var still
 
   @ObservedObject private var engine = MongleMetalEngine.shared
   @Environment(\.scenePhase) private var scenePhase
@@ -25,6 +31,11 @@ struct MongleAvatarView: View {
   @State private var hasDrawnFirstFrame = false
 
   private var spec: MongleSpec? { MongleSpec.shared }
+  private var drawn: MongleAvatarInput {
+    var next = input
+    if still { next.isStatic = true }
+    return next
+  }
 
   private var fallbackColor: Color {
     guard let spec else { return .accentColor }
@@ -47,7 +58,7 @@ struct MongleAvatarView: View {
       if let spec, isPipelineReady {
         MongleMetalRepresentable(
           spec: spec,
-          input: input,
+          input: drawn,
           isLightBg: colorScheme == .light,
           reduceMotion: reduceMotion,
           isActive: isVisible && scenePhase == .active,

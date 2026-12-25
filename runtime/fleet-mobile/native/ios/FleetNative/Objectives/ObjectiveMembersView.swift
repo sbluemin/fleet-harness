@@ -46,9 +46,12 @@ struct ObjectiveMembersSectionView: View {
 
   @State private var expandedFailureIds: Set<String> = []
   @State private var expandedSwitchCauseIds: Set<String> = []
+  @State private var opened: MemberSheetTarget?
+  /// A second sheet can only follow once the first has gone.
+  @State private var afterSheet: (() -> Void)?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 0) {
       commanderRow
 
       ForEach(objective.members) { member in
@@ -60,17 +63,22 @@ struct ObjectiveMembersSectionView: View {
           onAddMember()
         } label: {
           Label(strings.addMemberAction, systemImage: "person.badge.plus")
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
         }
         .buttonStyle(ObjectiveSecondaryActionButtonStyle())
         .disabled(isMutating)
-        .padding(.top, 2)
+        .padding(.top, FleetSpace.s)
+        .padding(.leading, FleetSpace.m)
         .accessibilityIdentifier("objectiveAddMemberButton")
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.bottom, 12)
+    .padding(.horizontal, FleetSpace.s)
+    .padding(.bottom, FleetSpace.m)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .sheet(item: $opened, onDismiss: { afterSheet?(); afterSheet = nil }) { target in
+      memberSheet(target).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveMembersSection")
   }
 
@@ -79,7 +87,7 @@ struct ObjectiveMembersSectionView: View {
   private var commanderRow: some View {
     let rawState = ObjectiveMissionStates.shownActivity(participantActivities[objective.id] ?? "closed")
     let hasSession = objective.commander.started || objective.hasSession == true
-    let statusInfo = statusDisplay(state: rawState, outcome: objective.commander.outcome, failure: nil, assignedCount: nil)
+    let status = statusDisplay(state: rawState, outcome: objective.commander.outcome, failure: nil)
     let modelLabel = ObjectiveLaunchRosterParser.displayLabel(
       model: objective.commander.model,
       effort: objective.commander.effort,
@@ -89,41 +97,16 @@ struct ObjectiveMembersSectionView: View {
     )
     let next = hasSession ? objective.commander.next : nil
 
-    return VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .top, spacing: 10) {
-        MongleAvatarView(
-          input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 30)
-        )
-
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(strings.commanderRole)
-              .fleetFont(.subheadline, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-
-            if let statusInfo {
-              statusBadge(statusInfo.text, isFailed: statusInfo.isFailed, state: rawState)
-            }
-          }
-
-          Text(objective.isSolo ? strings.soloCommanderBrief : strings.commanderBrief)
-            .fleetFont(.caption1)
-            .foregroundStyle(FleetPalette.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
-        Spacer(minLength: 4)
-        chatButton(nil, name: strings.commanderRole)
-      }
-
-      if hasSession {
-        HStack(spacing: 8) {
-          modelChipButton(label: modelLabel, enabled: touchable && !isMutating, id: "objectiveCommanderModelButton") {
-            onOpenModelSheet(.commander)
-          }
-          Spacer(minLength: 0)
+    return VStack(alignment: .leading, spacing: FleetSpace.s) {
+      Button { opened = MemberSheetTarget(member: nil, model: hasSession ? modelLabel : nil) } label: {
+        FleetRow(title: strings.commanderRole, mark: status.isFailed ? .failed : rawState == "awaiting" ? .needsReply : nil, value: status.text) {
+          MongleAvatarView(input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 32))
+            .environment(\.fleetStillAvatars, rawState != "running")
         }
       }
+      .buttonStyle(FleetRowPressStyle())
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("objectiveCommanderRow")
 
       if let next {
         nextBubbleView(
@@ -133,10 +116,7 @@ struct ObjectiveMembersSectionView: View {
         )
       }
     }
-    .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    .accessibilityIdentifier("objectiveCommanderRow")
   }
 
   // MARK: - Member Row
@@ -146,13 +126,7 @@ struct ObjectiveMembersSectionView: View {
       ? ObjectiveMissionStates.shownActivity(participantActivities[member.id] ?? "closed")
       : "closed"
     let launched = member.sessionName != nil && rawState != "closed"
-    let assignedCount = objective.missions.filter { $0.member == member.id }.count
-    let statusInfo = statusDisplay(
-      state: rawState,
-      outcome: member.outcome,
-      failure: member.failure,
-      assignedCount: assignedCount
-    )
+    let status = statusDisplay(state: rawState, outcome: member.outcome, failure: member.failure)
     let modelLabel: String = {
       if launched {
         return ObjectiveLaunchRosterParser.displayLabel(
@@ -176,86 +150,16 @@ struct ObjectiveMembersSectionView: View {
     }()
     let next = launched ? member.next : nil
 
-    return VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .top, spacing: 10) {
-        MongleAvatarView(
-          input: ObjectiveAvatarResolver.memberInput(
-            for: member,
-            objectiveDone: objective.isDone,
-            book: avatarBook,
-            size: 30
-          )
-        )
-
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(member.role)
-              .fleetFont(.subheadline, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-
-            if case .commander = member.by {
-              Text(strings.memberProposedByCommander)
-                .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(FleetPalette.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(MobileHomePalette.subtleFill, in: Capsule())
-            }
-
-            if let statusInfo {
-              statusBadge(statusInfo.text, isFailed: statusInfo.isFailed, state: rawState)
-            }
-          }
-
-          if let brief = member.brief?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
-            Text(ObjectiveLinkText.attributed(brief, pairedConsoleOrigin: pairedConsoleOrigin))
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          } else {
-            Text(strings.memberNoBrief)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary.opacity(0.75))
-          }
-        }
-
-        Spacer(minLength: 4)
-        if member.sessionName != nil { chatButton(member.id, name: member.role) }
-      }
-      .contentShape(Rectangle())
-      .onTapGesture { if member.sessionName != nil { onOpenChat?(member.id) } }
-
-      HStack(spacing: 8) {
-        modelChipButton(
-          label: modelLabel,
-          enabled: touchable && !isMutating,
-          id: "objectiveMemberModelButton_\(member.id)"
-        ) {
-          onOpenModelSheet(.member(member))
-        }
-
-        Spacer(minLength: 4)
-
-        if touchable {
-          Button(strings.editObjectiveAction) {
-            onEditMember(member)
-          }
-          .fleetFont(.caption1, weight: .medium)
-          .foregroundStyle(FleetPalette.aurora)
-          .buttonStyle(.plain)
-          .disabled(isMutating)
-          .accessibilityIdentifier("objectiveMemberEdit_\(member.id)")
-
-          Button(strings.memberRemoveAction) {
-            onRemoveMember(member)
-          }
-          .fleetFont(.caption1, weight: .medium)
-          .foregroundStyle(FleetPalette.coral)
-          .buttonStyle(.plain)
-          .disabled(isMutating)
-          .accessibilityIdentifier("objectiveMemberRemove_\(member.id)")
+    return VStack(alignment: .leading, spacing: FleetSpace.s) {
+      Button { opened = MemberSheetTarget(member: member, model: modelLabel) } label: {
+        FleetRow(title: member.role, mark: status.isFailed ? .failed : rawState == "awaiting" ? .needsReply : nil, value: status.text) {
+          MongleAvatarView(input: ObjectiveAvatarResolver.memberInput(for: member, objectiveDone: objective.isDone, book: avatarBook, size: 32))
+            .environment(\.fleetStillAvatars, rawState != "running")
         }
       }
+      .buttonStyle(FleetRowPressStyle())
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("objectiveMemberRow_\(member.id)")
 
       if let next {
         nextBubbleView(
@@ -276,88 +180,111 @@ struct ObjectiveMembersSectionView: View {
             .foregroundStyle(FleetPalette.warn)
             .padding(.top, 2)
           Text(strings.memberNoReportToolNotice)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
         .accessibilityIdentifier("objectiveMemberNoReportTool_\(member.id)")
       }
     }
-    .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    .accessibilityIdentifier("objectiveMemberRow_\(member.id)")
   }
 
   // MARK: - Subcomponents
 
-  @ViewBuilder
-  private func chatButton(_ memberId: String?, name: String) -> some View {
-    if let onOpenChat {
-      Button { onOpenChat(memberId) } label: {
-        Image(systemName: "bubble.left.and.text.bubble.right")
-          .font(.system(size: 15, weight: .medium))
-          .foregroundStyle(FleetPalette.text)
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .padding(.vertical, -8)
-      .accessibilityLabel(strings.isKorean ? "\(name)와 대화" : "Chat with \(name)")
-      .accessibilityIdentifier("objectiveOpenChat_\(memberId ?? "commander")")
-    }
+  private struct MemberSheetTarget: Identifiable {
+    let member: ObjectiveMember?
+    /// Nil while there is no session whose model could change.
+    let model: String?
+    var id: String { member?.id ?? "commander" }
   }
 
-  private func modelChipButton(
-    label: String,
-    enabled: Bool,
-    id: String,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 5) {
-        Image(systemName: "cpu")
-          .font(.system(size: 11, weight: .medium))
-        Text(label)
-          .fleetFont(.caption1, weight: .medium)
-          .lineLimit(1)
-        if enabled {
-          Image(systemName: "chevron.down")
-            .font(.system(size: 9, weight: .semibold))
+  private func leaveSheet(then action: @escaping () -> Void) {
+    afterSheet = action
+    opened = nil
+  }
+
+  private func memberSheet(_ target: MemberSheetTarget) -> some View {
+    let member = target.member
+    let name = member?.role ?? strings.commanderRole
+    let brief = member.map { $0.brief?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+      ?? (objective.isSolo ? strings.soloCommanderBrief : strings.commanderBrief)
+    let canChat = onOpenChat != nil && (member == nil || member?.sessionName != nil)
+    let id = member?.id ?? "commander"
+    return NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: FleetSpace.s) {
+          Text(brief.isEmpty ? AttributedString(strings.memberNoBrief) : ObjectiveLinkText.attributed(brief, pairedConsoleOrigin: pairedConsoleOrigin))
+            .fleetText(.body)
+            .foregroundStyle(brief.isEmpty ? FleetPalette.secondary : FleetPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+          if case .commander = member?.by {
+            Text(strings.memberProposedByCommander).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
+          }
+          VStack(spacing: 0) {
+            if let member {
+              HStack(spacing: FleetSpace.m) {
+                Text(strings.missionsTitle).foregroundStyle(FleetPalette.text)
+                Spacer(minLength: FleetSpace.s)
+                Text("\(objective.missions.filter { $0.member == member.id }.count)").monospacedDigit().foregroundStyle(FleetPalette.secondary)
+              }
+              .fleetText(.body)
+              .frame(minHeight: 52)
+              .accessibilityElement(children: .combine)
+              .accessibilityIdentifier("objectiveMemberMissionCount_\(id)")
+            }
+            if canChat {
+              sheetRow(strings.isKorean ? "대화" : "Chat", id: "objectiveOpenChat_\(id)") { leaveSheet { onOpenChat?(member?.id) } }
+            }
+            if let model = target.model {
+              sheetRow(strings.isKorean ? "모델" : "Model", value: model, enabled: touchable && !isMutating,
+                       id: member == nil ? "objectiveCommanderModelButton" : "objectiveMemberModelButton_\(id)") {
+                leaveSheet { onOpenModelSheet(member.map { .member($0) } ?? .commander) }
+              }
+            }
+            if let member, touchable {
+              sheetRow(strings.editObjectiveAction, enabled: !isMutating, id: "objectiveMemberEdit_\(id)") { leaveSheet { onEditMember(member) } }
+              sheetRow(strings.memberRemoveAction, enabled: !isMutating, isDestructive: true, id: "objectiveMemberRemove_\(id)") {
+                leaveSheet { onRemoveMember(member) }
+              }
+            }
+          }
+          .padding(.top, FleetSpace.s)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(FleetSpace.screen)
+      }
+      .background(FleetPalette.panel)
+      .navigationTitle(name)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(strings.isKorean ? "닫기" : "Close") { opened = nil }.accessibilityIdentifier("objectiveMemberSheetClose")
         }
       }
-      .foregroundStyle(FleetPalette.text)
-      .padding(.horizontal, 9)
-      .padding(.vertical, 5)
-      .background(MobileHomePalette.canvas, in: Capsule())
-      .overlay(
-        Capsule()
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-      )
+    }
+    .tint(FleetPalette.text)
+  }
+
+  private func sheetRow(_ title: String, value: String? = nil, enabled: Bool = true, isDestructive: Bool = false,
+                        id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: FleetSpace.m) {
+        Text(title).foregroundStyle(isDestructive ? FleetPalette.coral : FleetPalette.text)
+        Spacer(minLength: FleetSpace.s)
+        if let value { Text(value).foregroundStyle(FleetPalette.secondary).lineLimit(1) }
+      }
+      .fleetText(.body)
+      .frame(minHeight: 52)
+      .contentShape(Rectangle())
+      .opacity(enabled ? 1 : 0.5)
     }
     .buttonStyle(.plain)
     .disabled(!enabled)
     .accessibilityIdentifier(id)
-  }
-
-  private func statusBadge(_ text: String, isFailed: Bool, state: String) -> some View {
-    let tint: Color = {
-      if isFailed { return FleetPalette.coral }
-      switch state {
-      case "running": return FleetPalette.aurora
-      case "awaiting": return FleetPalette.apex
-      default: return FleetPalette.secondary
-      }
-    }()
-    return Text(text)
-      .fleetFont(.caption2, weight: .semibold)
-      .foregroundStyle(tint)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(tint.opacity(0.12), in: Capsule())
   }
 
   @ViewBuilder
@@ -376,12 +303,12 @@ struct ObjectiveMembersSectionView: View {
     if next.isReserved {
       HStack(spacing: 8) {
         Text("\(strings.modelNextTurnBadge) → \(targetLabel)")
-          .fleetFont(.caption2, weight: .medium)
-          .foregroundStyle(FleetPalette.aurora)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 4)
         if touchable {
           Button(strings.modelCancelReservationAction, action: onCancel)
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .buttonStyle(.plain)
             .disabled(isMutating)
@@ -389,18 +316,18 @@ struct ObjectiveMembersSectionView: View {
         }
       }
       .padding(8)
-      .background(FleetPalette.aurora.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     } else if next.isFailed {
       let isCauseExpanded = expandedSwitchCauseIds.contains(id)
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
           Label("\(strings.modelNextFailedBadge) · \(targetLabel)", systemImage: "exclamationmark.triangle.fill")
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 4)
           if touchable {
             Button(strings.modelDismissFailureAction, action: onCancel)
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .buttonStyle(.plain)
               .disabled(isMutating)
@@ -416,7 +343,7 @@ struct ObjectiveMembersSectionView: View {
               Image(systemName: isCauseExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           }
           .buttonStyle(.plain)
@@ -430,7 +357,7 @@ struct ObjectiveMembersSectionView: View {
                 .fixedSize(horizontal: false, vertical: true)
               if let meta = cause.metadataSummary {
                 Text(meta)
-                  .fleetFont(.caption2)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
               }
             }
@@ -441,7 +368,7 @@ struct ObjectiveMembersSectionView: View {
         }
       }
       .padding(8)
-      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -454,7 +381,7 @@ struct ObjectiveMembersSectionView: View {
           .font(.system(size: 12))
           .foregroundStyle(FleetPalette.coral)
         Text(strings.memberFailureSummary(count: failure.consecutiveFailures))
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.coral)
         Spacer(minLength: 4)
         if !rawText.isEmpty {
@@ -466,7 +393,7 @@ struct ObjectiveMembersSectionView: View {
               Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
           }
           .buttonStyle(.plain)
@@ -488,15 +415,14 @@ struct ObjectiveMembersSectionView: View {
     }
     .padding(8)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func statusDisplay(
     state: String,
     outcome: String?,
-    failure: ObjectiveMemberFailure?,
-    assignedCount: Int?
-  ) -> (text: String, isFailed: Bool)? {
+    failure: ObjectiveMemberFailure?
+  ) -> (text: String, isFailed: Bool) {
     let isWorkingOrAwaiting = (state == "running" || state == "awaiting")
     if (outcome == "failed" || failure != nil) && !isWorkingOrAwaiting {
       return (strings.memberStatusFailed, true)
@@ -507,11 +433,7 @@ struct ObjectiveMembersSectionView: View {
     case "running": return (strings.memberStatusWorking, false)
     case "awaiting": return (strings.memberStatusAwaiting, false)
     case "idle": return (strings.memberStatusIdle, false)
-    case "closed":
-      if let assignedCount {
-        return (strings.memberAssignedMissionsCount(assignedCount), false)
-      }
-      return nil
+    case "closed": return (strings.memberStatusNotStarted, false)
     default:
       return (strings.memberStatusIdle, false)
     }
@@ -632,11 +554,11 @@ struct ObjectiveModelLaunchSheet: View {
         VStack(alignment: .leading, spacing: 16) {
           if isLaunched {
             Text(isWorking ? strings.modelSwitchNextTurnHint : strings.modelSwitchImmediateHint)
-              .fleetFont(.footnote)
-              .foregroundStyle(isWorking ? FleetPalette.aurora : FleetPalette.secondary)
+              .fleetText(.aux)
+              .foregroundStyle(isWorking ? FleetPalette.text : FleetPalette.secondary)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           if isMemberTarget {
@@ -647,7 +569,7 @@ struct ObjectiveModelLaunchSheet: View {
             HStack(spacing: 10) {
               ProgressView()
               Text(strings.modelRosterLoading)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
             .frame(maxWidth: .infinity)
@@ -655,7 +577,7 @@ struct ObjectiveModelLaunchSheet: View {
           } else if let loadError, roster.isEmpty {
             VStack(spacing: 10) {
               Text(loadError)
-                .fleetFont(.footnote)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.coral)
               Button(strings.retry) {
                 Task { await loadRoster() }
@@ -666,7 +588,7 @@ struct ObjectiveModelLaunchSheet: View {
             .padding(.vertical, 16)
           } else if roster.isEmpty {
             Text(strings.modelRosterEmpty)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity)
               .padding(.vertical, 16)
@@ -674,7 +596,7 @@ struct ObjectiveModelLaunchSheet: View {
             ForEach(roster) { group in
               VStack(alignment: .leading, spacing: 6) {
                 Text(group.label)
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
 
                 VStack(spacing: 0) {
@@ -692,9 +614,9 @@ struct ObjectiveModelLaunchSheet: View {
                     } label: {
                       HStack(spacing: 10) {
                         Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                          .foregroundStyle(isSelected ? FleetPalette.aurora : FleetPalette.secondary)
+                          .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
                         Text(row.label)
-                          .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
+                          .fleetText(.body, weight: isSelected ? .medium : .regular)
                           .foregroundStyle(FleetPalette.text)
                         Spacer()
                       }
@@ -710,11 +632,7 @@ struct ObjectiveModelLaunchSheet: View {
                     }
                   }
                 }
-                .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                  RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-                )
+                .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               }
             }
           }
@@ -725,11 +643,11 @@ struct ObjectiveModelLaunchSheet: View {
 
           if let submitError {
             Label(submitError, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               .accessibilityIdentifier("objectiveModelSheetError")
           }
         }
@@ -769,24 +687,20 @@ struct ObjectiveModelLaunchSheet: View {
     } label: {
       HStack(alignment: .top, spacing: 10) {
         Image(systemName: useRouting ? "largecircle.fill.circle" : "circle")
-          .foregroundStyle(useRouting ? FleetPalette.aurora : FleetPalette.secondary)
+          .foregroundStyle(useRouting ? FleetPalette.text : FleetPalette.secondary)
           .padding(.top, 2)
         VStack(alignment: .leading, spacing: 2) {
           Text(strings.modelRoutingLabel)
-            .fleetFont(.subheadline, weight: useRouting ? .semibold : .medium)
+            .fleetText(.body, weight: useRouting ? .medium : .regular)
             .foregroundStyle(FleetPalette.text)
           Text(strings.modelRoutingHint)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 4)
       }
       .padding(12)
-      .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(useRouting ? FleetPalette.aurora : MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("objectiveModelOption_routing")
@@ -795,7 +709,7 @@ struct ObjectiveModelLaunchSheet: View {
   private func effortSection(chips: [ObjectiveLaunchModelChip]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(strings.modelEffortSectionTitle)
-        .fleetFont(.caption1, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
 
       ScrollView(.horizontal, showsIndicators: false) {
@@ -816,7 +730,7 @@ struct ObjectiveModelLaunchSheet: View {
       submitError = nil
     } label: {
       Text(label)
-        .fleetFont(.caption1, weight: isSelected ? .semibold : .medium)
+        .fleetText(.aux, weight: isSelected ? .medium : .regular)
         .foregroundStyle(isSelected ? FleetPalette.canvas : FleetPalette.text)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -975,7 +889,7 @@ struct ObjectiveMemberEditorSheet: View {
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .accessibilityIdentifier("objectiveMemberEditorError")
           }

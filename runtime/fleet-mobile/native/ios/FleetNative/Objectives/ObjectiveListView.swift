@@ -182,6 +182,8 @@ final class ObjectiveBrowserScreenState: ObservableObject {
     if activeTab != preferred {
       activeTab = preferred
     }
+    // What is up for review waits on the person, and that list stands first.
+    if preferred == .review { boardMode = .triage }
   }
 
   func selectTab(_ column: ObjectiveFlowColumn) {
@@ -466,27 +468,13 @@ struct DirectObjectiveDetailContainer: View {
       VStack(spacing: 12) {
         ProgressView()
         Text(strings.loadingObjectives)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if showBackButton {
-          ToolbarItem(placement: .topBarLeading) {
-            Button { onReturnToOrigin?() } label: {
-              HStack(spacing: 4) {
-                Image(systemName: "chevron.backward")
-                Text(strings.backToOrigin)
-              }
-            }
-            .accessibilityIdentifier("objectiveDetailDirectBackButton")
-          }
-        }
-      }
       .accessibilityIdentifier("objectiveDetailLoading")
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .archived(let item), .unarchived(let item):
       ObjectiveDetailView(
@@ -508,21 +496,7 @@ struct DirectObjectiveDetailContainer: View {
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if showBackButton {
-          ToolbarItem(placement: .topBarLeading) {
-            Button { onReturnToOrigin?() } label: {
-              HStack(spacing: 4) {
-                Image(systemName: "chevron.backward")
-                Text(strings.backToOrigin)
-              }
-            }
-            .accessibilityIdentifier("objectiveDetailDirectBackButton")
-          }
-        }
-      }
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .blocked(let reason):
       ObjectiveBlockedStateView(
@@ -532,56 +506,32 @@ struct DirectObjectiveDetailContainer: View {
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
-            }
-          }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
-        }
-      }
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
 
     case .failed(let message):
       ContentUnavailableView {
         Label(strings.detailUnavailableTitle, systemImage: "exclamationmark.triangle")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(message)
-          .fleetFont(.body)
+          .fleetText(.body)
       } actions: {
         Button(strings.retry) {
           reloadTick += 1
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.borderedProminent)
         Button(strings.backToOrigin) {
           onReturnToOrigin?()
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.bordered)
         .tint(.primary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
-      .navigationTitle(strings.objectivesTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
-            }
-          }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
-        }
-      }
       .accessibilityIdentifier("objectiveDetailError")
+      .fleetPushedBar { ObjectiveDetailBar(strings: strings, onBack: onReturnToOrigin) { Color.clear.frame(height: 1) } }
     }
   }
 }
@@ -701,9 +651,9 @@ struct ObjectiveListView: View {
   @Environment(\.objectiveOwnerPort) private var ownerPort
   @AccessibilityFocusState private var focusedRowKey: ObjectiveTargetKey?
   @FocusState private var isSearchFocused: Bool
-  @Namespace private var tabUnderlineNamespace
   @State private var showingCreateSheet = false
   @State private var showingFilterSheet = false
+  @State private var showsSearch = false
   @State private var isArchivedCompletedExpanded = true
   @State private var selectedArchivedCompleted: ObjectiveItem?
   @StateObject private var packetState = ObjectiveDecisionPacketState()
@@ -729,24 +679,12 @@ struct ObjectiveListView: View {
     let triageSnapshot = store.triageSnapshot(filter: screenState.filter, today: today)
     let inTriage = screenState.boardMode == .triage
     let inTriagePacket = inTriage && screenState.triagePresentation == .packet
-    let commodoreCounts = inTriage
-      ? triageSnapshot.countsByCommodore
-      : store.commodoreObjectiveCounts(filter: screenState.filter, today: today)
-    let allScopeCount = commodoreCounts.values.reduce(0, +)
 
     VStack(spacing: 0) {
       flowHeaderBar
 
       if !store.isContentHidden {
-        boardModeBar(triageSnapshot: triageSnapshot)
-
-        if !inTriagePacket {
-          boardSearchBar
-
-          if !store.rosterCommodores.isEmpty {
-            commodoreFilterBar(totalCount: allScopeCount, countsByCommodore: commodoreCounts)
-          }
-        }
+        if !inTriagePacket, showsSearch || !screenState.filter.searchQuery.isEmpty { boardSearchBar }
 
         if screenState.filter.isActive {
           ObjectiveActiveFiltersBar(
@@ -766,12 +704,7 @@ struct ObjectiveListView: View {
           )
         }
 
-        if !inTriage {
-          flowTabBar(filteredAll: filteredAll)
-        }
-        Rectangle()
-          .fill(MobileHomePalette.hairline)
-          .frame(height: 1)
+        if !inTriagePacket { statusBar(waiting: triageSnapshot.filteredTotal) }
       }
 
       ScrollViewReader { proxy in
@@ -867,180 +800,48 @@ struct ObjectiveListView: View {
     }
   }
 
-  // MARK: - Board Mode Switcher (Board / Review Queue)
-
-  private func boardModeBar(triageSnapshot: ObjectiveTriageSnapshot) -> some View {
-    let showFilteredRatio = screenState.filter.isActive
-      && triageSnapshot.filteredTotal != triageSnapshot.unfilteredTotal
-    let badgeText: String? = showFilteredRatio
-      ? "\(triageSnapshot.filteredTotal)/\(triageSnapshot.unfilteredTotal)"
-      : (triageSnapshot.filteredTotal > 0 ? "\(triageSnapshot.filteredTotal)" : nil)
-
-    return HStack(spacing: 6) {
-      boardModeSegment(
-        mode: .board,
-        title: strings.boardModeBoard,
-        badge: nil,
-        badgeTint: FleetPalette.secondary,
-        id: "objectiveBoardMode_board"
-      )
-      boardModeSegment(
-        mode: .triage,
-        title: strings.boardModeTriage,
-        badge: badgeText,
-        badgeTint: FleetPalette.apex,
-        id: "objectiveBoardMode_triage"
-      )
-    }
-    .padding(3)
-    .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    .padding(.horizontal, 16)
-    .padding(.top, 4)
-    .padding(.bottom, 6)
-  }
-
-  private func boardModeSegment(
-    mode: ObjectiveBoardMode,
-    title: String,
-    badge: String?,
-    badgeTint: Color,
-    id: String
-  ) -> some View {
-    let isSelected = screenState.boardMode == mode
-    return Button {
-      screenState.selectBoardMode(mode)
-    } label: {
-      HStack(spacing: 6) {
-        Text(title)
-          .fleetFont(.subheadline, weight: isSelected ? .semibold : .medium)
-          .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
-        if let badge {
-          Text(badge)
-            .fleetFont(.caption2, weight: .semibold)
-            .monospacedDigit()
-            .foregroundStyle(isSelected ? FleetPalette.canvas : badgeTint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-              isSelected ? badgeTint : badgeTint.opacity(0.14),
-              in: Capsule()
-            )
-            .accessibilityIdentifier("\(id)_badge")
-        }
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 7)
-      .background(
-        isSelected ? MobileHomePalette.elevatedSurface : Color.clear,
-        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .accessibilityIdentifier(id)
-  }
-
-  // MARK: - Top Header Bar (mirrors 6272638ac MobileCommandBoard)
+  // MARK: - Top bar
 
   private var flowHeaderBar: some View {
-    let sheetFilterCount = screenState.filter.sheetFilterCount
-    return HStack(spacing: 0) {
+    FleetTopBar {
       if let onReturnToOrigin {
-        Button(action: onReturnToOrigin) {
-          Image(systemName: "chevron.backward")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(FleetPalette.text)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.backToOrigin)
-        .accessibilityIdentifier("objectiveListBackButton")
+        Button(action: onReturnToOrigin) { FleetBarIcon(symbol: "chevron.left") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(strings.backToOrigin)
+          .accessibilityIdentifier("objectiveListBackButton")
       } else {
-        Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+        Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
       }
-
-      Spacer(minLength: 8)
-
+    } center: {
       Text(strings.flowTitle)
-        .fleetFont(.headline, weight: .semibold)
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityLabel(strings.allObjectivesTitle)
-
-      Spacer(minLength: 8)
-
-      HStack(spacing: 0) {
-        if !store.isContentHidden {
-          Button {
-            showingFilterSheet = true
-          } label: {
-            ZStack(alignment: .topTrailing) {
-              Image(systemName: sheetFilterCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(sheetFilterCount > 0 ? FleetPalette.aurora : FleetPalette.text)
-                .frame(width: 40, height: 44)
-                .contentShape(Rectangle())
-              if sheetFilterCount > 0 {
-                Text("\(sheetFilterCount)")
-                  .font(.system(size: 10, weight: .bold))
-                  .monospacedDigit()
-                  .foregroundStyle(FleetPalette.canvas)
-                  .padding(.horizontal, 4)
-                  .frame(minWidth: 16, minHeight: 16)
-                  .background(FleetPalette.aurora, in: Capsule())
-                  .offset(x: -2, y: 6)
-              }
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(sheetFilterCount > 0 ? "\(strings.filterButtonTitle), \(sheetFilterCount)" : strings.filterButtonTitle)
-          .accessibilityIdentifier("objectiveListFilterButton")
-        }
-
-        if store.canWriteToSession && !creatableCommodores.isEmpty {
-          Button {
-            showingCreateSheet = true
-          } label: {
-            Image(systemName: "plus")
-              .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(FleetPalette.text)
-              .frame(width: 40, height: 44)
-              .contentShape(Rectangle())
-          }
+    } trailing: {
+      if store.canWriteToSession && !creatableCommodores.isEmpty {
+        Button { showingCreateSheet = true } label: { FleetBarIcon(symbol: "plus") }
           .buttonStyle(.plain)
           .disabled(store.isMutating || store.isContentHidden)
           .accessibilityLabel(strings.createObjectiveAction)
           .accessibilityIdentifier("objectiveListCreateButton")
-        }
-
-        Button {
-          store.refresh(reason: .manual)
-        } label: {
-          Group {
-            if store.isRefreshing {
-              ProgressView()
-                .controlSize(.small)
-            } else {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(FleetPalette.secondary)
-            }
-          }
-          .frame(width: 40, height: 44)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(store.isRefreshing || store.isContentHidden)
-        .accessibilityLabel(strings.refresh)
-        .accessibilityIdentifier("objectiveListRefreshButton")
       }
+      Menu {
+        Button {
+          showsSearch = true
+        } label: { Label(strings.isKorean ? "검색" : "Search", systemImage: "magnifyingglass") }
+          .accessibilityIdentifier("objectiveListSearchButton")
+        Button { showingFilterSheet = true } label: { Label(strings.isKorean ? "거르기" : "Filter", systemImage: "line.3.horizontal.decrease") }
+          .accessibilityIdentifier("objectiveListFilterButton")
+        Button { store.refresh(reason: .manual) } label: { Label(strings.refresh, systemImage: "arrow.clockwise") }
+          .disabled(store.isRefreshing)
+          .accessibilityIdentifier("objectiveListRefreshButton")
+      } label: { FleetBarIcon(symbol: "ellipsis") }
+        .disabled(store.isContentHidden)
+        .accessibilityLabel(strings.isKorean ? "플로우 메뉴" : "Flow menu")
+        .accessibilityIdentifier("objectiveListMenu")
     }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 4)
-    .background(MobileHomePalette.canvas)
+    .background(FleetPalette.canvas)
   }
 
   // MARK: - Board Search Bar
@@ -1053,7 +854,7 @@ struct ObjectiveListView: View {
         .accessibilityHidden(true)
 
       TextField(strings.boardSearchPlaceholder, text: $screenState.filter.searchQuery)
-        .fleetFont(.subheadline)
+        .fleetText(.body)
         .foregroundStyle(FleetPalette.text)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
@@ -1061,197 +862,67 @@ struct ObjectiveListView: View {
         .focused($isSearchFocused)
         .onSubmit { isSearchFocused = false }
         .accessibilityIdentifier("objectiveBoardSearchField")
+        .onAppear { if showsSearch, screenState.filter.searchQuery.isEmpty { isSearchFocused = true } }
 
-      if !screenState.filter.searchQuery.isEmpty {
-        Button {
-          screenState.filter.searchQuery = ""
-          isSearchFocused = false
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .font(.system(size: 16))
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.clearSearchAccessibility)
-        .accessibilityIdentifier("objectiveBoardSearchClear")
+      Button {
+        screenState.filter.searchQuery = ""
+        showsSearch = false
+        isSearchFocused = false
+      } label: {
+        Image(systemName: "xmark")
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(FleetPalette.secondary)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
       }
+      .buttonStyle(.plain)
+      .accessibilityLabel(strings.closeSearch)
+      .accessibilityIdentifier("objectiveBoardSearchClear")
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    .padding(.horizontal, 16)
-    .padding(.top, 4)
-    .padding(.bottom, 4)
+    .padding(.leading, FleetSpace.m)
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .padding(.horizontal, FleetSpace.screen)
+    .padding(.vertical, FleetSpace.xs)
   }
 
-  // MARK: - Circular Commodore Filter Bar
+  // MARK: - Status line
 
-  private func commodoreFilterBar(totalCount: Int, countsByCommodore: [String: Int]) -> some View {
-    let hasSpecificFilter = !screenState.filter.selectedCommodoreIds.isEmpty
+  /// What the agents are still reviewing among themselves is work in progress to the person.
+  private static func shown(_ column: ObjectiveFlowColumn) -> ObjectiveFlowColumn { column == .review ? .active : column }
 
+  private func statusBar(waiting: Int) -> some View {
+    let inTriage = screenState.boardMode == .triage
     return ScrollView(.horizontal, showsIndicators: false) {
-      HStack(alignment: .top, spacing: 14) {
-        allFilterCircle(count: totalCount, isSelected: !hasSpecificFilter)
-
-        ForEach(store.rosterCommodores) { owner in
-          let isSelected = screenState.filter.selectedCommodoreIds.contains(owner.commodoreId)
-          commodoreFilterCircle(
-            commodore: owner,
-            count: countsByCommodore[owner.commodoreId] ?? 0,
-            isSelected: isSelected,
-            dimmed: hasSpecificFilter && !isSelected
-          )
+      HStack(spacing: FleetSpace.xs) {
+        statusTab(strings.isKorean ? "답 필요" : "Needs reply", isSelected: inTriage, isWaiting: waiting > 0, id: "objectiveBoardMode_triage") {
+          screenState.selectBoardMode(.triage)
         }
-      }
-      .padding(.horizontal, 18)
-      .padding(.top, 8)
-      .padding(.bottom, 10)
-    }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(strings.filterLabel)
-  }
-
-  private func allFilterCircle(count: Int, isSelected: Bool) -> some View {
-    Button {
-      screenState.selectCommodoreFilter(nil, roster: store.rosterCommodores)
-    } label: {
-      VStack(spacing: 6) {
-        Text("\(count)")
-          .fleetFont(.subheadline, weight: .semibold)
-          .monospacedDigit()
-          .foregroundStyle(isSelected ? FleetPalette.canvas : Color.primary)
-          .padding(.horizontal, 8)
-          .frame(minWidth: 48, minHeight: 48)
-          .background(isSelected ? Color.primary : MobileHomePalette.subtleFill, in: Capsule())
-        Text(strings.filterAll)
-          .fleetFont(.caption1, weight: isSelected ? .semibold : .regular)
-          .foregroundStyle(isSelected ? .primary : .secondary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-      }
-      .frame(minWidth: 52)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(strings.filterAll), \(count)")
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .accessibilityIdentifier("objectiveFilter_all")
-  }
-
-  private func commodoreFilterCircle(
-    commodore: CommodoreSummary,
-    count: Int,
-    isSelected: Bool,
-    dimmed: Bool
-  ) -> some View {
-    Button {
-      screenState.tapQuickCommodore(commodore.commodoreId, roster: store.rosterCommodores)
-    } label: {
-      VStack(spacing: 6) {
-        ZStack(alignment: .bottomTrailing) {
-          MongleAvatarView(
-            input: ObjectiveAvatarResolver.commodoreInput(for: commodore, book: avatarBook, size: 44)
-          )
-          .frame(width: 48, height: 48)
-          .overlay(
-            Circle()
-              .strokeBorder(isSelected ? Color.primary : Color.clear, lineWidth: 2)
-          )
-
-          Text("\(count)")
-            .font(.system(size: 10, weight: .semibold))
-            .monospacedDigit()
-            .foregroundStyle(isSelected ? FleetPalette.canvas : FleetPalette.text)
-            .padding(.horizontal, 5)
-            .frame(minWidth: 18, minHeight: 16)
-            .background(
-              isSelected ? Color.primary : MobileHomePalette.elevatedSurface,
-              in: Capsule()
-            )
-            .overlay(
-              Capsule()
-                .strokeBorder(MobileHomePalette.hairline, lineWidth: isSelected ? 0 : 1)
-            )
-            .offset(x: 4, y: 2)
-        }
-        .opacity(dimmed ? 0.5 : 1.0)
-
-        Text(commodore.displayName)
-          .fleetFont(.caption1, weight: isSelected ? .semibold : .regular)
-          .foregroundStyle(isSelected ? .primary : .secondary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-          .fixedSize(horizontal: true, vertical: false)
-      }
-      .frame(minWidth: 52)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(commodore.displayName), \(count)")
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .accessibilityIdentifier("objectiveFilter_\(commodore.commodoreId)")
-  }
-
-  // MARK: - Flow Status Tabs
-
-  private func flowTabBar(filteredAll: [ObjectiveItem]) -> some View {
-    var countsByColumn: [ObjectiveFlowColumn: Int] = [:]
-    for item in filteredAll {
-      countsByColumn[item.flowColumn, default: 0] += 1
-    }
-
-    return ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(ObjectiveFlowColumn.allCases) { column in
-          let isSelected = screenState.activeTab == column
-          let count = countsByColumn[column] ?? 0
-
-          Button {
-            if reduceMotion {
-              screenState.selectTab(column)
-            } else {
-              withAnimation(.easeOut(duration: 0.2)) {
-                screenState.selectTab(column)
-              }
-            }
-          } label: {
-            VStack(spacing: 8) {
-              HStack(spacing: 4) {
-                Text(strings.flowColumnLabel(column))
-                  .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
-                  .foregroundStyle(isSelected ? column.tint : FleetPalette.secondary)
-                Text("\(count)")
-                  .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
-                  .monospacedDigit()
-                  .foregroundStyle(isSelected ? column.tint : FleetPalette.secondary)
-              }
-              .padding(.horizontal, 10)
-              .padding(.top, 8)
-
-              ZStack {
-                Rectangle()
-                  .fill(Color.clear)
-                  .frame(height: 2)
-                if isSelected {
-                  Rectangle()
-                    .fill(column.tint)
-                    .frame(height: 2)
-                    .matchedGeometryEffect(id: "flowTabUnderline", in: tabUnderlineNamespace)
-                }
-              }
-            }
-            .contentShape(Rectangle())
+        ForEach([ObjectiveFlowColumn.active, .fresh, .done]) { column in
+          statusTab(strings.flowColumnLabel(column), isSelected: !inTriage && Self.shown(screenState.activeTab) == column,
+                    id: "objectiveFlowTab_\(column.rawValue)") {
+            screenState.selectBoardMode(.board)
+            screenState.selectTab(column)
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(isSelected ? .isSelected : [])
-          .accessibilityLabel("\(strings.flowColumnLabel(column)), \(count)")
-          .accessibilityIdentifier("objectiveFlowTab_\(column.rawValue)")
         }
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, FleetSpace.m)
     }
+  }
+
+  private func statusTab(_ title: String, isSelected: Bool, isWaiting: Bool = false, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(isSelected ? FleetPalette.text : isWaiting ? FleetPalette.warn : FleetPalette.secondary)
+        .padding(.horizontal, FleetSpace.m)
+        .frame(minHeight: 36)
+        .background(isSelected ? FleetPalette.raised : .clear, in: Capsule())
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityIdentifier(id)
   }
 
   // MARK: - Banners & Content Body
@@ -1264,12 +935,12 @@ struct ObjectiveListView: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 6) {
         Text(message)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.text)
         Button(strings.retry) {
           store.retry()
         }
-        .fleetFont(.footnote, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
       }
       Spacer(minLength: 0)
     }
@@ -1293,7 +964,7 @@ struct ObjectiveListView: View {
       VStack(spacing: 12) {
         ProgressView()
         Text(strings.loadingObjectives)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity)
@@ -1304,10 +975,10 @@ struct ObjectiveListView: View {
     case .reconnecting:
       ContentUnavailableView {
         Label(strings.reconnectingTitle, systemImage: "arrow.triangle.2.circlepath")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(strings.reconnectingDescription)
-          .fleetFont(.body)
+          .fleetText(.body)
       }
       .padding(.vertical, 32)
       .accessibilityIdentifier("objectiveListReconnecting")
@@ -1323,15 +994,15 @@ struct ObjectiveListView: View {
     case .failed(let message):
       ContentUnavailableView {
         Label(strings.allObjectivesTitle, systemImage: "exclamationmark.triangle")
-          .fleetFont(.title2, weight: .semibold)
+          .fleetText(.title, weight: .medium)
       } description: {
         Text(message)
-          .fleetFont(.body)
+          .fleetText(.body)
       } actions: {
         Button(strings.retry) {
           store.retry()
         }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.borderedProminent)
       }
       .padding(.vertical, 24)
@@ -1395,58 +1066,28 @@ struct ObjectiveListView: View {
   @ViewBuilder
   private func boardContent(filteredAll: [ObjectiveItem], today: String) -> some View {
     let rows = filteredAll
-      .filter { $0.flowColumn == screenState.activeTab }
+      .filter { Self.shown($0.flowColumn) == Self.shown(screenState.activeTab) }
       .sorted(by: ObjectiveItem.flowSortOrder)
     let hasNoMatchesWithActiveFilter = !store.allObjectives.isEmpty && screenState.filter.isActive && filteredAll.isEmpty
     let searchQuery = screenState.filter.trimmedSearchQuery
 
     if hasNoMatchesWithActiveFilter {
-      ContentUnavailableView {
-        Label(
-          searchQuery.isEmpty ? strings.filterNoMatchesTitle : strings.filterNoMatchesQueryTitle(searchQuery),
-          systemImage: "line.3.horizontal.decrease.circle"
-        )
-          .fleetFont(.title2, weight: .semibold)
-      } description: {
-        Text(strings.filterNoMatchesDescription(total: store.allObjectives.count))
-          .fleetFont(.body)
-      } actions: {
-        Button(strings.filterResetAction) {
-          screenState.clearAllFilters()
-        }
-        .fleetFont(.body)
-        .buttonStyle(.bordered)
-      }
-      .padding(.vertical, 28)
+      FleetEmptyNote(
+        title: searchQuery.isEmpty ? strings.filterNoMatchesTitle : strings.filterNoMatchesQueryTitle(searchQuery),
+        detail: strings.filterNoMatchesDescription(total: store.allObjectives.count),
+        actionTitle: strings.filterResetAction,
+        action: { screenState.clearAllFilters() }
+      )
       .accessibilityIdentifier("objectiveListNoMatches")
     } else if rows.isEmpty {
-      ContentUnavailableView {
-        Label(
-          filteredAll.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(screenState.activeTab),
-          systemImage: "target"
-        )
-          .fleetFont(.title2, weight: .semibold)
-      } description: {
-        Text(
-          filteredAll.isEmpty
-            ? strings.emptyDescription
-            : strings.emptyColumnDescription(screenState.activeTab)
-        )
-          .fleetFont(.body)
-      } actions: {
-        Button(strings.refresh) {
-          store.refresh(reason: .manual)
-        }
-        .fleetFont(.body)
-        .buttonStyle(.bordered)
-      }
-      .padding(.vertical, 28)
+      FleetEmptyNote(
+        title: filteredAll.isEmpty ? strings.emptyTitle : strings.emptyColumnDescription(Self.shown(screenState.activeTab)),
+        detail: filteredAll.isEmpty ? strings.emptyDescription : nil
+      )
       .accessibilityIdentifier("objectiveListEmpty")
     } else {
-      ForEach(Array(rows.enumerated()), id: \.element.targetKey) { index, item in
+      ForEach(rows, id: \.targetKey) { item in
         let key = item.targetKey
-        let owner = store.scope?.commodore(for: item.commodoreId)
-        let theaterLabel = store.scope?.theaterLabel(commodoreId: item.commodoreId, theaterId: item.theaterId)
         let canArchiveRow = !item.isArchived && (item.isDone || item.hasSession == true)
           && (onArchiveRootRecord != nil || store.canWriteToSession)
         let archiveAction: (() -> Void)? = canArchiveRow ? {
@@ -1459,33 +1100,20 @@ struct ObjectiveListView: View {
 
         ObjectiveRowView(
           objective: item,
-          commodore: owner,
           commodoreName: store.scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId,
-          theaterLabel: theaterLabel,
-          searchQuery: searchQuery,
-          today: today,
-          avatarBook: avatarBook,
-          strings: strings,
-          reduceMotion: reduceMotion,
-          onArchive: archiveAction
+          searchQuery: searchQuery, today: today, strings: strings
         ) {
           onSelectObjective(item)
         }
         .id(key)
         .accessibilityFocused($focusedRowKey, equals: key)
         .contextMenu {
+          if let time = strings.formatTimestamp(item.effectiveUpdatedAt) { Text(time) }
           if let archiveAction {
             Button(action: archiveAction) {
               Label(strings.archiveAction, systemImage: "archivebox")
             }
           }
-        }
-
-        if index < rows.count - 1 {
-          Rectangle()
-            .fill(MobileHomePalette.hairline)
-            .frame(height: 1)
-            .padding(.horizontal, 18)
         }
       }
     }
@@ -1507,7 +1135,6 @@ struct ObjectiveListView: View {
   ) -> some View {
     let rawItems = store.archivedFinishedObjectives(for: commodoreId)
     let ownerName = store.scope?.commodoreName(for: commodoreId) ?? commodoreId
-    let owner = store.scope?.commodore(for: commodoreId)
     let items: [ObjectiveItem] = searchQuery.isEmpty ? rawItems : rawItems.filter { item in
       ObjectiveSearchMatch.cardSearchText(
         title: item.title,
@@ -1522,7 +1149,7 @@ struct ObjectiveListView: View {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
         Text(strings.archivedCompletedLoading)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
       }
       .padding(.horizontal, 18)
@@ -1531,13 +1158,13 @@ struct ObjectiveListView: View {
     } else if let errorText, items.isEmpty {
       HStack(spacing: 10) {
         Text(errorText)
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
         Spacer(minLength: 8)
         Button(strings.retry) {
           store.loadFinishedObjectives(commodoreId: commodoreId, force: true)
         }
-        .fleetFont(.footnote, weight: .semibold)
+        .fleetText(.aux, weight: .medium)
       }
       .padding(.horizontal, 18)
       .padding(.vertical, 10)
@@ -1557,7 +1184,7 @@ struct ObjectiveListView: View {
               .font(.caption)
               .foregroundStyle(FleetPalette.secondary)
             Text(strings.archivedCompletedHeader(count: items.count))
-              .fleetFont(.caption1, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
             Spacer(minLength: 4)
             Image(systemName: isArchivedCompletedExpanded ? "chevron.up" : "chevron.down")
@@ -1572,239 +1199,58 @@ struct ObjectiveListView: View {
         .accessibilityIdentifier("objectiveArchivedCompletedToggle_\(commodoreId)")
 
         if isArchivedCompletedExpanded {
-          Rectangle()
-            .fill(MobileHomePalette.hairline)
-            .frame(height: 1)
-
-          ForEach(Array(items.enumerated()), id: \.element.targetKey) { index, item in
-            let theaterLabel = store.scope?.theaterLabel(commodoreId: item.commodoreId, theaterId: item.theaterId)
+          ForEach(items, id: \.targetKey) { item in
             ObjectiveRowView(
-              objective: item,
-              commodore: owner,
-              commodoreName: ownerName,
-              theaterLabel: theaterLabel,
-              searchQuery: searchQuery,
-              today: today,
-              avatarBook: avatarBook,
-              strings: strings,
-              reduceMotion: reduceMotion,
-              onArchive: nil
+              objective: item, commodoreName: ownerName, searchQuery: searchQuery, today: today, strings: strings
             ) {
               selectedArchivedCompleted = item
             }
             .accessibilityIdentifier("objectiveArchivedCompletedRow_\(item.id)")
-
-            if index < items.count - 1 {
-              Rectangle()
-                .fill(MobileHomePalette.hairline)
-                .frame(height: 1)
-                .padding(.horizontal, 16)
-            }
           }
         }
       }
-      .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-      )
-      .padding(.horizontal, 16)
       .accessibilityIdentifier("objectiveArchivedCompletedSection_\(commodoreId)")
     }
   }
 }
 
-// MARK: - Flat Flow Objective Row View (mirrors 6272638ac MobileCommandBoard)
+// MARK: - Objective row
 
+/// A title, whose it is, and at most one mark. Everything else is one tap away.
 private struct ObjectiveRowView: View {
   let objective: ObjectiveItem
-  let commodore: CommodoreSummary?
   let commodoreName: String
-  let theaterLabel: String?
   let searchQuery: String
   let today: String
-  let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
-  let reduceMotion: Bool
-  let onArchive: (() -> Void)?
   let onTap: () -> Void
 
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  /// The owner, or while searching the words that matched.
+  private var detail: String {
+    if let match = ObjectiveSearchMatch.cardContextExcerpt(
+      title: objective.title, note: objective.trimmedNote, owner: commodoreName, query: searchQuery,
+      briefLabel: strings.matchBriefLabel, contextLabel: strings.matchContextLabel
+    ) {
+      return "\(match.label) · \(match.hasLeadingEllipsis ? "…" : "")\(match.text)\(match.hasTrailingEllipsis ? "…" : "")"
+    }
+    return commodoreName
+  }
+
+  private var mark: FleetRowMark? {
+    if objective.pendingReview != nil { return .needsReply }
+    if objective.commander.outcome == "failed" || objective.members.contains(where: { $0.failure != nil }) { return .failed }
+    return objective.isOverdue(today: today) ? .overdue : nil
+  }
 
   var body: some View {
-    let contextExcerpt = ObjectiveSearchMatch.cardContextExcerpt(
-      title: objective.title,
-      note: objective.trimmedNote,
-      owner: commodoreName,
-      query: searchQuery,
-      briefLabel: strings.matchBriefLabel,
-      contextLabel: strings.matchContextLabel
-    )
-    let overdue = objective.isOverdue(today: today)
-    let hasBrief = !objective.trimmedNote.isEmpty
-    let hasAttachments = !objective.attachments.isEmpty
-
-    HStack(alignment: .top, spacing: 6) {
-      Button(action: onTap) {
-        VStack(alignment: .leading, spacing: 6) {
-          SwarmAttributedTitleView(
-            ObjectiveHighlightedText.make(objective.title, query: searchQuery),
-            plainTitle: objective.title,
-            mode: objective.executionMode,
-            textStyle: .body
-          )
-            .fleetFont(.body, weight: .semibold)
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-            .fixedSize(horizontal: false, vertical: true)
-
-          if let contextExcerpt {
-            HStack(spacing: 0) {
-              Text("\(contextExcerpt.label) · \(contextExcerpt.hasLeadingEllipsis ? "…" : "")")
-              Text(ObjectiveHighlightedText.make(contextExcerpt.text, query: searchQuery))
-              if contextExcerpt.hasTrailingEllipsis {
-                Text("…")
-              }
-            }
-            .fleetFont(.caption1)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-          }
-
-          if let review = objective.pendingReview {
-            let label = review.title(ko: strings.isKorean)
-            Text(strings.isKorean ? "내 차례 · \(label)" : "Your turn · \(label)")
-              .fleetFont(.caption1, weight: .semibold)
-              .foregroundStyle(FleetPalette.apex)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(FleetPalette.apex.opacity(0.12), in: Capsule())
-            Text(review.summary(ko: strings.isKorean))
-              .fleetFont(.footnote)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-          }
-
-          if let latestDone = objective.latestCompletedMissionTitle {
-            Label(strings.latestCompletedMissionLine(latestDone), systemImage: "checkmark.circle")
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-          }
-
-          if objective.isStopped || objective.hasDueDate || objective.isArchived {
-            HStack(spacing: 6) {
-              if objective.isStopped {
-                Text(strings.stoppedStatusLabel)
-                  .fleetFont(.caption2, weight: .semibold)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 7)
-                  .padding(.vertical, 2)
-                  .background(MobileHomePalette.subtleFill, in: Capsule())
-              }
-
-              if objective.hasDueDate, let due = objective.trimmedDueDate {
-                let short = ObjectiveDueDate.shortLabel(due)
-                Text(overdue ? strings.dueOverdueBadge(short) : strings.dueShortBadge(short))
-                  .fleetFont(.caption1, weight: overdue ? .semibold : .medium)
-                  .foregroundStyle(overdue ? FleetPalette.coral : FleetPalette.secondary)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 2)
-                  .background(
-                    (overdue ? FleetPalette.coral : FleetPalette.secondary).opacity(0.12),
-                    in: Capsule()
-                  )
-              }
-
-              if objective.isArchived {
-                Text(strings.archivedBadge)
-                  .fleetFont(.caption2, weight: .medium)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 7)
-                  .padding(.vertical, 2)
-                  .background(MobileHomePalette.subtleFill, in: Capsule())
-              }
-            }
-          }
-
-          if let time = strings.formatTimestamp(objective.effectiveUpdatedAt) {
-            Text(time)
-              .fleetFont(.footnote)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-          }
-
-          HStack(spacing: 6) {
-            if let commodore {
-              MongleAvatarView(
-                input: ObjectiveAvatarResolver.commodoreInput(for: commodore, book: avatarBook, size: 18)
-              )
-            }
-            Text(ObjectiveHighlightedText.make(commodoreName, query: searchQuery))
-              .fleetFont(.footnote)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(1)
-
-            if let theaterLabel, !theaterLabel.isEmpty {
-              Text("· \(theaterLabel)")
-                .fleetFont(.footnote)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(1)
-            }
-
-            if let progressText = objective.missionProgressText {
-              ObjectiveProgressRing(
-                fraction: Double(objective.completedMissionCount) / Double(max(1, objective.totalMissionCount)),
-                color: objective.flowColumn.tint
-              )
-              Text(progressText)
-                .fleetFont(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(FleetPalette.secondary)
-            }
-
-            if hasBrief {
-              Image(systemName: "doc.text")
-                .font(.caption2)
-                .foregroundStyle(FleetPalette.tertiary)
-                .accessibilityLabel(strings.rowHasBriefLabel)
-            }
-
-            if hasAttachments {
-              Image(systemName: "photo")
-                .font(.caption2)
-                .foregroundStyle(FleetPalette.tertiary)
-                .accessibilityHidden(true)
-            }
-          }
-          .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(ObjectivePressButtonStyle(reduceMotion: reduceMotion))
-      .accessibilityElement(children: .combine)
-      .accessibilityLabel(accessibilityLabelText)
-      .accessibilityIdentifier("objectiveRow_\(objective.commodoreId)_\(objective.id)")
-
-      if let onArchive {
-        Menu {
-          Button(action: onArchive) {
-            Label(strings.archiveAction, systemImage: "archivebox")
-          }
-        } label: {
-          Image(systemName: "ellipsis")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(strings.rowMoreActionsAccessibility)
-        .accessibilityIdentifier("objectiveRowOverflow_\(objective.id)")
-      }
+    Button(action: onTap) {
+      FleetRow(title: objective.title, detail: detail, mark: mark, value: objective.isStopped ? strings.stoppedStatusLabel : nil) { EmptyView() }
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 16)
+    .buttonStyle(FleetRowPressStyle())
+    .padding(.horizontal, FleetSpace.s)
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(accessibilityLabelText)
+    .accessibilityIdentifier("objectiveRow_\(objective.commodoreId)_\(objective.id)")
   }
 
   private var accessibilityLabelText: String {
@@ -1814,10 +1260,10 @@ private struct ObjectiveRowView: View {
     }
     parts.append(objective.title)
     parts.append(commodoreName)
-    if let theaterLabel, !theaterLabel.isEmpty {
-      parts.append(theaterLabel)
-    }
     parts.append(objective.isStopped ? strings.stoppedStatusLabel : strings.flowColumnLabel(objective.flowColumn))
+    if objective.isOverdue(today: today), let due = objective.trimmedDueDate {
+      parts.append(strings.dueOverdueBadge(ObjectiveDueDate.shortLabel(due)))
+    }
     if let review = objective.pendingReview {
       parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
     }
@@ -1838,14 +1284,14 @@ struct ObjectiveBlockedStateView: View {
   var body: some View {
     ContentUnavailableView {
       Label(title, systemImage: symbolName)
-        .fleetFont(.title2, weight: .semibold)
+        .fleetText(.title, weight: .medium)
     } description: {
       Text(description)
-        .fleetFont(.body)
+        .fleetText(.body)
     } actions: {
       if let onReturn {
         Button(strings.backToOrigin, action: onReturn)
-          .fleetFont(.body)
+          .fleetText(.body)
           .buttonStyle(.bordered)
       }
     }
@@ -2074,7 +1520,7 @@ private struct CreateObjectiveSheet: View {
         } else if availableTheaters.isEmpty {
           Section {
             Text(strings.noTheaterAvailable)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -2103,7 +1549,7 @@ private struct CreateObjectiveSheet: View {
 
           if launchMode != .registerOnly && !store.isLaunchAvailable(for: selectedCommodoreId) {
             Text(strings.launchUnavailableReason)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         }
@@ -2128,7 +1574,7 @@ private struct CreateObjectiveSheet: View {
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
           }
         }
@@ -2198,27 +1644,9 @@ extension ObjectiveFlowColumn {
   var tint: Color {
     switch self {
     case .fresh: return FleetPalette.text
-    case .active: return FleetPalette.aurora
-    case .review: return FleetPalette.apex
-    case .done: return FleetPalette.positive
+    case .active: return FleetPalette.text
+    case .review: return FleetPalette.warn
+    case .done: return FleetPalette.secondary
     }
-  }
-}
-
-struct ObjectiveProgressRing: View {
-  let fraction: Double
-  let color: Color
-
-  var body: some View {
-    Circle()
-      .stroke(color.opacity(0.22), lineWidth: 2)
-      .overlay {
-        Circle()
-          .trim(from: 0, to: fraction)
-          .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-          .rotationEffect(.degrees(-90))
-      }
-      .frame(width: 12, height: 12)
-      .accessibilityHidden(true)
   }
 }

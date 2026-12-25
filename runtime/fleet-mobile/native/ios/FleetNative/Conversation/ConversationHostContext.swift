@@ -143,7 +143,6 @@ final class ConversationHostContext: ObservableObject {
         let settled: Settled?
       }
       let asks: [Ask]?
-      let transcriptClearedAt: Double?
     }
     let state: State
   }
@@ -161,7 +160,6 @@ final class ConversationHostContext: ObservableObject {
     let modelBefore = model
     if let next = try? ProfileJSONParser.parseCommodoreView(from: data), next != view { view = next }
     if let extras = try? JSONDecoder().decode(StateExtras.self, from: data) {
-      timeline.clearedAt = extras.state.transcriptClearedAt
       timeline.askStates = Dictionary((extras.state.asks ?? []).map { ask in
         (ask.id, ask.settled.map { $0.outcome == "withdrawn" ? "withdrawn" : "answered" } ?? "open")
       }, uniquingKeysWith: { _, last in last })

@@ -544,7 +544,7 @@ struct SettingsStrings: Equatable, Sendable {
     case "missing":
       return isKorean ? "설치 안 됨" : "Not installed"
     default:
-      return isKorean ? "확인 필요" : "Needs attention"
+      return isKorean ? "상태 알 수 없음" : "Unknown status"
     }
   }
 
@@ -784,7 +784,6 @@ struct SettingsStrings: Equatable, Sendable {
   }
 
   var versionTitle: String { isKorean ? "버전" : "Version" }
-  var appVersionLabel: String { isKorean ? "앱" : "App" }
   var consoleVersionLabel: String { isKorean ? "Console 버전" : "Console version" }
   var mobileAppVersionLabel: String { isKorean ? "모바일 앱 버전" : "Mobile app version" }
   var checkNow: String { isKorean ? "지금 확인" : "Check now" }

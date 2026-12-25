@@ -51,7 +51,7 @@ struct ObjectiveBriefMarkdownView: View {
         Button(action: onToggleExpand) {
           HStack(spacing: 4) {
             Text(isExpanded ? strings.showLess : strings.showMore)
-              .fleetFont(.caption1, weight: .medium)
+              .fleetText(.aux, weight: .medium)
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
               .font(.caption2.weight(.semibold))
           }
@@ -96,11 +96,11 @@ struct ObjectiveNoteAttachmentsView: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
           Text(strings.briefAttachmentsTitle)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
 
           Text(strings.briefAttachmentsCountLabel(count: attachments.count, max: Self.maxAttachments))
-            .fleetFont(.caption2, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
 
@@ -112,7 +112,7 @@ struct ObjectiveNoteAttachmentsView: View {
                 ProgressView()
                   .controlSize(.mini)
                 Text(strings.briefAttachmentUploading)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
               }
             } else if remainingSlots > 0 {
@@ -122,13 +122,13 @@ struct ObjectiveNoteAttachmentsView: View {
                 matching: .images
               ) {
                 Label(strings.briefAttachmentAddAction, systemImage: "photo.badge.plus")
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
               }
               .disabled(!canUpload)
               .accessibilityIdentifier("objectiveBriefAttachmentAdd")
             } else {
               Text(strings.briefAttachmentLimitReached)
-                .fleetFont(.caption2)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
           }
@@ -160,7 +160,7 @@ struct ObjectiveNoteAttachmentsView: View {
               .font(.caption)
               .foregroundStyle(FleetPalette.coral)
             Text(uploadError)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -290,7 +290,7 @@ private struct ObjectiveAttachmentThumbnailCell: View {
           )
 
           Text("#\(attachment.n)")
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 5)

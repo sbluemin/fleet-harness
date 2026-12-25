@@ -1330,8 +1330,7 @@ final class CommodoreConversationViewModel: ObservableObject {
   private func rebuildRows() {
     guard historyVerified, isActive, !revoked else { return }
     let next = ConversationProjector.project(
-      entries: entries, live: liveEvents, strings: strings,
-      ownerId: scopeKey.commodoreId, context: timelineContext, hasMore: hasMore
+      entries: entries, live: liveEvents, strings: strings, context: timelineContext
     )
     if next != rows { rows = next }
   }

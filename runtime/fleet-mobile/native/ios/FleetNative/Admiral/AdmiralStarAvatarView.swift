@@ -124,6 +124,7 @@ struct AdmiralStarAvatarView: View {
   var size: CGFloat = 44
   var staticPreview: Bool = false
 
+  @Environment(\.fleetStillAvatars) private var still
   @ObservedObject private var engine = AdmiralMetalEngine.shared
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var colorScheme
@@ -144,7 +145,7 @@ struct AdmiralStarAvatarView: View {
       attentionIsError: attentionIsError,
       size: size,
       isLightBg: colorScheme == .light,
-      frozen: reduceMotion || staticPreview
+      frozen: reduceMotion || staticPreview || still
     )
   }
 
@@ -188,210 +189,40 @@ struct AdmiralStarAvatarView: View {
   }
 }
 
-/// Home screen top entry card placed above the Commodore list when `experiments.admiral` is enabled.
-struct AdmiralHomeEntryCard: View {
-  let style: AdmiralStyle
-  let star: AdmiralStarStatus
-  let run: AdmiralRunStatus
-  let openAskCount: Int
+/// Admiral in Home, the split list and the drawer: a row like everyone else's. It observes its store alone, so the
+/// list around it does not redraw on every live delta.
+struct AdmiralEntryRow: View {
+  @ObservedObject var store: AdmiralStore
   let isSelected: Bool
+  let identifier: String
   let onOpen: () -> Void
 
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
   private var strings: AdmiralStrings { AdmiralStrings() }
-  private var attentionIsError: Bool {
-    run.phase == .error || star.reason == "admiral_turn_error"
-  }
+  private var attentionIsError: Bool { store.run.phase == .error || store.star.reason == "admiral_turn_error" }
 
-  private var badgeText: String? {
-    if star.state == .attention {
-      let n = max(openAskCount, star.attentionCount)
-      return n > 0 ? "\(n)" : "!"
-    }
-    if star.state == .working && star.activeTasks > 0 {
-      return "\(star.activeTasks)"
-    }
-    if star.state == .complete {
-      return strings.isKorean ? "새 보고" : "New"
-    }
-    return nil
-  }
-
-  private var badgeTint: Color {
-    switch star.state {
-    case .attention: return attentionIsError ? FleetPalette.coral : FleetPalette.warn
-    case .working: return FleetPalette.aurora
-    case .complete: return FleetPalette.positive
-    case .idle: return style.tone.color(for: colorScheme)
+  private var mark: FleetRowMark? {
+    switch store.star.state {
+    case .attention: return attentionIsError ? .failed : .needsReply
+    case .complete: return .unread
+    case .working, .idle: return nil
     }
   }
 
   var body: some View {
-    let subtitle = strings.starSubtitle(star: star, run: run)
     Button(action: onOpen) {
-      HStack(spacing: 14) {
+      FleetRow(title: strings.admiralName, mark: mark, isSelected: isSelected) {
         AdmiralStarAvatarView(
-          style: style,
-          starState: star.state,
-          activity: run.step,
-          attentionIsError: attentionIsError,
-          size: 50
+          style: store.style, starState: store.star.state, activity: store.run.step, attentionIsError: attentionIsError, size: 40
         )
-
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(strings.admiralName)
-              .fleetFont(.headline, weight: .bold)
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-
-            Text(strings.personalAgentBadge)
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(style.tone.color(for: colorScheme))
-              .padding(.horizontal, 7)
-              .padding(.vertical, 2)
-              .background(style.tone.color(for: colorScheme).opacity(0.14), in: Capsule())
-              .lineLimit(1)
-          }
-
-          Text(subtitle)
-            .fleetFont(.subheadline)
-            .foregroundStyle(star.state == .attention ? badgeTint : FleetPalette.secondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        if let badgeText {
-          Text(badgeText)
-            .fleetFont(.caption1, weight: .bold)
-            .foregroundStyle(star.state == .attention || star.state == .complete ? FleetPalette.inverse : badgeTint)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-              star.state == .attention || star.state == .complete
-                ? badgeTint
-                : badgeTint.opacity(0.16),
-              in: Capsule()
-            )
-            .lineLimit(1)
-        }
-
-        Image(systemName: "chevron.right")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(FleetPalette.tertiary)
-          .accessibilityHidden(true)
+        .environment(\.fleetStillAvatars, store.star.state != .working)
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .background(
-        isSelected ? MobileHomePalette.selectedRowFill : MobileHomePalette.elevatedSurface,
-        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-          .strokeBorder(
-            star.state == .attention
-              ? badgeTint.opacity(0.45)
-              : style.tone.color(for: colorScheme).opacity(colorScheme == .dark ? 0.28 : 0.22),
-            lineWidth: 1
-          )
-      )
-      .contentShape(Rectangle())
     }
-    .buttonStyle(MobileHomePressScaleStyle())
+    .buttonStyle(FleetRowPressStyle())
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(strings.admiralName), \(subtitle)")
+    .accessibilityLabel("\(strings.admiralName), \(strings.starSubtitle(star: store.star, run: store.run))")
     .accessibilityHint(strings.isKorean ? "제독 대화를 엽니다" : "Opens Admiral conversation")
-    .accessibilityIdentifier("mobileHomeAdmiralCard")
-  }
-}
-
-/// Glass drawer top entry row placed above the Commodore list when `experiments.admiral` is enabled.
-struct AdmiralDrawerEntryRow: View {
-  let style: AdmiralStyle
-  let star: AdmiralStarStatus
-  let run: AdmiralRunStatus
-  let isSelected: Bool
-  let onOpen: () -> Void
-  let onCloseDrawer: () -> Void
-
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-  private var strings: AdmiralStrings { AdmiralStrings() }
-  private var attentionIsError: Bool {
-    run.phase == .error || star.reason == "admiral_turn_error"
-  }
-
-  private var stateTint: Color {
-    switch star.state {
-    case .attention: return attentionIsError ? FleetPalette.coral : FleetPalette.warn
-    case .working: return FleetPalette.aurora
-    case .complete: return FleetPalette.positive
-    case .idle: return FleetPalette.secondary
-    }
-  }
-
-  var body: some View {
-    let subtitle = strings.sidebarSubtitle(for: star.state)
-    Button(action: onOpen) {
-      HStack(spacing: 12) {
-        AdmiralStarAvatarView(
-          style: style,
-          starState: star.state,
-          activity: run.step,
-          attentionIsError: attentionIsError,
-          size: 36
-        )
-
-        VStack(alignment: .leading, spacing: 2) {
-          Text(strings.admiralName)
-            .fleetFont(.body, weight: isSelected ? .bold : .semibold)
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(1)
-
-          Text(subtitle)
-            .fleetFont(.caption1, weight: star.state == .attention ? .semibold : .regular)
-            .foregroundStyle(stateTint)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        if star.state == .attention && star.attentionCount > 0 {
-          Text("\(star.attentionCount)")
-            .fleetFont(.caption2, weight: .bold)
-            .foregroundStyle(FleetPalette.inverse)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(stateTint, in: Capsule())
-        } else if isSelected {
-          Circle()
-            .fill(FleetPalette.text)
-            .frame(width: 6, height: 6)
-            .accessibilityHidden(true)
-        }
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
-      .background(
-        isSelected
-          ? RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MobileHomePalette.subtleFill)
-          : RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MobileHomePalette.subtleFill.opacity(0.45))
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(MobileHomeRowPressStyle())
-    .padding(.horizontal, 10)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(strings.admiralName), \(subtitle)")
-    .accessibilityAction(.escape, onCloseDrawer)
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    .accessibilityIdentifier("mobileHomeDrawerAdmiralRow")
+    .accessibilityIdentifier(identifier)
   }
 }
 
@@ -409,7 +240,7 @@ struct AdmiralReturnPill: View {
       HStack(spacing: 7) {
         AdmiralStarAvatarView(style: style, starState: starState, size: 20)
         Text(strings.returnChip)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
       }
@@ -424,42 +255,6 @@ struct AdmiralReturnPill: View {
     }
     .buttonStyle(MobileHomePressScaleStyle())
     .accessibilityIdentifier("admiralReturnPill")
-  }
-}
-
-/// Observes `AdmiralStore` locally so Home/Drawer/Root do not re-render on every Admiral live delta.
-struct AdmiralHomeEntryCardHost: View {
-  @ObservedObject var store: AdmiralStore
-  let isSelected: Bool
-  let onOpen: () -> Void
-
-  var body: some View {
-    AdmiralHomeEntryCard(
-      style: store.style,
-      star: store.star,
-      run: store.run,
-      openAskCount: store.openAskItems.count,
-      isSelected: isSelected,
-      onOpen: onOpen
-    )
-  }
-}
-
-struct AdmiralDrawerEntryRowHost: View {
-  @ObservedObject var store: AdmiralStore
-  let isSelected: Bool
-  let onOpen: () -> Void
-  let onCloseDrawer: () -> Void
-
-  var body: some View {
-    AdmiralDrawerEntryRow(
-      style: store.style,
-      star: store.star,
-      run: store.run,
-      isSelected: isSelected,
-      onOpen: onOpen,
-      onCloseDrawer: onCloseDrawer
-    )
   }
 }
 

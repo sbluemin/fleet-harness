@@ -607,13 +607,13 @@ struct CommodoreMapStrings: Sendable {
   var searchResults: String { isKorean ? "검색 결과" : "Search results" }
   func searchBack(_ n: Int) -> String { isKorean ? "검색 (\(n))" : "Search (\(n))" }
   var byBranch: String { isKorean ? "갈래별 기억" : "Memories by branch" }
-  var tour: String { isKorean ? "둘러보기" : "Take the tour" }
-  var tourHover: String { isKorean ? "점을 누르면 이어진 것만 밝아집니다." : "Tap a dot to light up only its connections." }
-  var tourSelect: String { isKorean ? "누르면 여기에 기억 내용이 열립니다." : "Tap one to open its memory here." }
-  var tourChips: String {
-    isKorean
-      ? "칩을 고르면 그 갈래·목표·링크만 보입니다. 아무것도 고르지 않으면 전부 보입니다."
-      : "Pick chips to show only those branches, objectives, or links. Pick none to show all."
+  var tourSelect: String {
+    isKorean ? "점을 누르면 이어진 것만 밝아지고, 지도 아래에 내용이 열립니다."
+      : "Tap a dot to light up its connections and open it below the map."
+  }
+  var tourFilter: String {
+    isKorean ? "메뉴에서 고른 것만 보입니다. 아무것도 고르지 않으면 전부 보입니다."
+      : "The menu picks what shows. With nothing picked, everything shows."
   }
   var detailFresh: String { isKorean ? "최근 갱신" : "Recently updated" }
   var requestReview: String { isKorean ? "채팅에서 재검증·수정 요청" : "Ask to verify or update in chat" }

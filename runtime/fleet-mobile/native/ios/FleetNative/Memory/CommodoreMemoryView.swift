@@ -55,7 +55,6 @@ struct CommodoreMemoryView: View {
             query: store.query,
             previousTitle: store.previousEntryTitle,
             strings: store.strings,
-            onBack: { store.popTrail() },
             onBackToRoot: { store.clearTrail() },
             onSelectEntry: { store.openEntry($0) },
             onSelectSource: { store.selectedSource = $0 },
@@ -68,6 +67,7 @@ struct CommodoreMemoryView: View {
         }
       }
     }
+    .tint(FleetPalette.text)
     .navigationTitle(store.currentEntry?.title ?? rootTitle ?? store.strings.title)
     .navigationBarTitleDisplayMode(.inline)
     .onAppear { store.start() }
@@ -103,10 +103,10 @@ struct CommodoreMemoryView: View {
           header
           content.frame(minHeight: 220)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.screen)
         .padding(.vertical, 12)
       }
-      .background(Color(uiColor: .systemGroupedBackground))
+      .background(FleetPalette.canvas)
     } else {
       content
     }
@@ -116,8 +116,8 @@ struct CommodoreMemoryView: View {
     VStack(spacing: 12) {
       ProgressView()
       Text(store.strings.loading)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(24)
@@ -127,13 +127,13 @@ struct CommodoreMemoryView: View {
     VStack(spacing: 12) {
       Image(systemName: "lock.shield")
         .font(.system(size: 32))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Text(store.strings.blockedTitle(reason))
-        .fleetFont(.headline)
+        .fleetText(.body, weight: .medium)
         .multilineTextAlignment(.center)
       Text(store.strings.blockedBody(reason))
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,15 +144,13 @@ struct CommodoreMemoryView: View {
     VStack(spacing: 14) {
       Image(systemName: "bookmark.slash")
         .font(.system(size: 32))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Text(message)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
-      Button(store.strings.retry) {
-        store.refresh(quiet: false)
-      }
-      .buttonStyle(.borderedProminent)
+      Button { store.refresh(quiet: false) } label: { SettingsPrimaryLabel(title: store.strings.retry) }
+        .buttonStyle(.plain)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(28)
@@ -167,7 +165,6 @@ struct CommodoreMemoryView: View {
         if store.entries.isEmpty {
           emptyStateCard
         } else {
-          headerRow
           if let inlineError = store.inlineError {
             inlineErrorBanner(inlineError)
           }
@@ -175,8 +172,8 @@ struct CommodoreMemoryView: View {
           statusFilterRow
           if store.branchGroups.isEmpty {
             Text(store.strings.noMatch)
-              .fleetFont(.subheadline)
-              .foregroundStyle(.secondary)
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.vertical, 28)
           } else {
@@ -186,10 +183,10 @@ struct CommodoreMemoryView: View {
           }
         }
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, FleetSpace.screen)
       .padding(.vertical, 12)
     }
-    .background(Color(uiColor: .systemGroupedBackground))
+    .background(FleetPalette.canvas)
     .refreshable {
       await store.refreshAsync()
     }
@@ -199,10 +196,10 @@ struct CommodoreMemoryView: View {
     VStack(spacing: 12) {
       Image(systemName: "bookmark")
         .font(.system(size: 30))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Text(store.strings.empty)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
     }
     .frame(maxWidth: .infinity)
@@ -210,50 +207,27 @@ struct CommodoreMemoryView: View {
     .padding(.horizontal, 20)
   }
 
-  private var headerRow: some View {
-    HStack(spacing: 8) {
-      Text(store.strings.meta(count: store.entries.count, latestTimestampMs: store.latestUpdatedMs))
-        .fleetFont(.caption1)
-        .foregroundStyle(.secondary)
-      Spacer()
-      if store.isRefreshing {
-        ProgressView()
-          .controlSize(.small)
-      } else {
-        Button {
-          store.refresh(quiet: true)
-        } label: {
-          Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13, weight: .medium))
-        }
-        .accessibilityLabel(store.strings.refresh)
-      }
-    }
-  }
-
   private func inlineErrorBanner(_ message: String) -> some View {
     HStack(spacing: 8) {
-      Image(systemName: "exclamationmark.triangle.fill")
-        .foregroundStyle(.orange)
       Text(message)
-        .fleetFont(.caption1)
-        .foregroundStyle(.primary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.text)
       Spacer()
       Button(store.strings.retry) {
         store.refresh(quiet: true)
       }
-      .fleetFont(.caption1, weight: .semibold)
+      .fleetText(.aux, weight: .medium)
     }
     .padding(12)
-    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var searchBar: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass")
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       TextField(store.strings.searchPlaceholder, text: $store.query)
-        .fleetFont(.subheadline)
+        .fleetText(.aux)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
       if !store.query.isEmpty {
@@ -261,61 +235,34 @@ struct CommodoreMemoryView: View {
           store.query = ""
         } label: {
           Image(systemName: "xmark.circle.fill")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .accessibilityLabel(store.strings.clearSearch)
       }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 9)
-    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var statusFilterRow: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        filterChip(
-          label: "\(store.strings.filterAll) \(store.entries.count)",
-          selected: store.statusFilter == nil,
-          tint: .primary
-        ) {
+      HStack(spacing: FleetSpace.xs) {
+        SettingsChip(title: "\(store.strings.filterAll) \(store.entries.count)", isSelected: store.statusFilter == nil) {
           store.statusFilter = nil
         }
         if store.staleCount > 0 {
-          filterChip(
-            label: "\(store.strings.filterStale) \(store.staleCount)",
-            selected: store.statusFilter == .stale,
-            tint: .orange
-          ) {
+          SettingsChip(title: "\(store.strings.filterStale) \(store.staleCount)", isSelected: store.statusFilter == .stale) {
             store.toggleStatusFilter(.stale)
           }
         }
         if store.freshCount > 0 {
-          filterChip(
-            label: "\(store.strings.filterFresh) \(store.freshCount)",
-            selected: store.statusFilter == .fresh,
-            tint: .green
-          ) {
+          SettingsChip(title: "\(store.strings.filterFresh) \(store.freshCount)", isSelected: store.statusFilter == .fresh) {
             store.toggleStatusFilter(.fresh)
           }
         }
       }
     }
-  }
-
-  private func filterChip(label: String, selected: Bool, tint: Color, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(label)
-        .fleetFont(.caption1, weight: selected ? .semibold : .regular)
-        .foregroundStyle(selected ? Color(uiColor: .systemBackground) : tint)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-          selected ? tint : Color(uiColor: .secondarySystemGroupedBackground),
-          in: Capsule()
-        )
-    }
-    .buttonStyle(.plain)
   }
 
   private func branchSection(_ group: MemoryBranchGroup) -> some View {
@@ -330,32 +277,30 @@ struct CommodoreMemoryView: View {
           VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
               Text(store.strings.branchLabel(group.branch))
-                .fleetFont(.subheadline, weight: .semibold)
-                .foregroundStyle(.primary)
+                .fleetText(.aux, weight: .medium)
+                .foregroundStyle(FleetPalette.text)
               Text("\(group.count)")
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                .fleetText(.aux, weight: .medium)
+                .foregroundStyle(FleetPalette.secondary)
             }
             if let hint = store.strings.branchHint(group.branch) {
               Text(hint)
-                .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
           Spacer()
           Image(systemName: "chevron.right")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .rotationEffect(.degrees(expanded ? 90 : 0))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, FleetSpace.xs)
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .accessibilityValue(expanded ? store.strings.expanded : store.strings.collapsed)
 
       if expanded {
         let nowMs = MemoryProjection.nowMs()
@@ -363,20 +308,20 @@ struct CommodoreMemoryView: View {
           VStack(alignment: .leading, spacing: 6) {
             if !topicGroup.topic.isEmpty {
               MemoryHighlightedText(text: topicGroup.topic, query: store.query)
-                .fleetFont(.caption1, weight: .semibold)
-                .foregroundStyle(.secondary)
+                .fleetText(.aux, weight: .medium)
+                .foregroundStyle(FleetPalette.secondary)
                 .padding(.horizontal, 6)
                 .padding(.top, 2)
             }
             VStack(spacing: 0) {
               ForEach(Array(topicGroup.entries.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
-                  Divider().padding(.leading, 14)
+                  SettingsRowLine(inset: FleetSpace.l)
                 }
                 memoryRow(item, stale: MemoryProjection.isStale(item, nowMs: nowMs))
               }
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
         }
       }
@@ -391,42 +336,36 @@ struct CommodoreMemoryView: View {
       HStack(alignment: .top, spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
           MemoryHighlightedText(text: item.title, query: store.query)
-            .fleetFont(.subheadline, weight: .semibold)
-            .foregroundStyle(.primary)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
             .multilineTextAlignment(.leading)
 
           if let excerpt {
             HStack(spacing: 0) {
               Text("\(store.strings.excerptFieldLabel(excerpt.field)) · ")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
               MemoryHighlightedText(text: excerpt.text, query: store.query)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
-            .fleetFont(.caption1)
-            .lineLimit(2)
+            .fleetText(.aux)
+            .lineLimit(1)
             .multilineTextAlignment(.leading)
           } else if !item.description.isEmpty {
             MemoryHighlightedText(text: item.description, query: store.query)
-              .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
-              .lineLimit(2)
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(1)
               .multilineTextAlignment(.leading)
           }
         }
         Spacer(minLength: 6)
-        HStack(spacing: 6) {
-          if stale {
-            Circle()
-              .fill(Color.orange)
-              .frame(width: 7, height: 7)
-              .accessibilityLabel(store.strings.staleAccessibility)
-          }
-          Text(MemoryProjection.formatDay(item.updated))
-            .fleetFont(.caption2)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
+        if stale {
+          Text(store.strings.filterStale)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.warn)
+            .fixedSize()
+            .accessibilityLabel(store.strings.staleAccessibility)
         }
-        .padding(.top, 3)
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 12)
@@ -444,7 +383,6 @@ private struct MemoryEntryDetailView: View {
   let query: String
   let previousTitle: String?
   let strings: MemoryStrings
-  let onBack: () -> Void
   let onBackToRoot: () -> Void
   let onSelectEntry: (String) -> Void
   let onSelectSource: (MemorySource) -> Void
@@ -465,23 +403,15 @@ private struct MemoryEntryDetailView: View {
 
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        // Inline trail back control (never replaces host close button)
-        HStack(spacing: 12) {
-          Button(action: onBack) {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.left")
-                .font(.system(size: 13, weight: .semibold))
-              Text(previousTitle ?? strings.title)
-                .fleetFont(.subheadline, weight: .medium)
-                .lineLimit(1)
-            }
+        if previousTitle != nil {
+          Button(action: onBackToRoot) {
+            Text(strings.backToList)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+              .frame(minHeight: FleetSpace.touch)
+              .contentShape(Rectangle())
           }
-          Spacer()
-          if previousTitle != nil {
-            Button(strings.title, action: onBackToRoot)
-              .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
-          }
+          .buttonStyle(.plain)
         }
 
         // Breadcrumb: Memory / Branch / Topic
@@ -494,45 +424,34 @@ private struct MemoryEntryDetailView: View {
             Text(entry.topic)
           }
         }
-        .fleetFont(.caption1)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
 
         // Title, description, stamps
         VStack(alignment: .leading, spacing: 8) {
           MemoryHighlightedText(text: entry.title, query: query)
-            .fleetFont(.title3, weight: .bold)
-            .foregroundStyle(.primary)
+            .fleetText(.title, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
 
           if !entry.description.isEmpty {
             MemoryHighlightedText(text: entry.description, query: query)
-              .fleetFont(.subheadline)
-              .foregroundStyle(.secondary)
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
           }
 
           HStack(spacing: 10) {
             Text(strings.updatedStamp(entry.updated))
             Text(strings.verifiedStamp(entry.verified))
             if stale {
-              HStack(spacing: 4) {
-                Circle()
-                  .fill(Color.orange)
-                  .frame(width: 7, height: 7)
-                Text(strings.dueForCheck)
-              }
-              .foregroundStyle(.orange)
-              .accessibilityLabel(strings.staleAccessibility)
+              Text(strings.dueForCheck)
+                .foregroundStyle(FleetPalette.warn)
+                .accessibilityLabel(strings.staleAccessibility)
             } else if fresh {
-              HStack(spacing: 4) {
-                Circle()
-                  .fill(Color.green)
-                  .frame(width: 7, height: 7)
-                Text(strings.recentlyUpdated)
-              }
-              .foregroundStyle(.green)
+              Text(strings.recentlyUpdated)
             }
           }
-          .fleetFont(.caption1)
-          .foregroundStyle(.secondary)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
         }
 
         // Review draft button (read-only policy: fills chat draft, never runs consolidate)
@@ -544,11 +463,11 @@ private struct MemoryEntryDetailView: View {
               Image(systemName: "text.bubble")
                 .font(.system(size: 13, weight: .medium))
               Text(strings.requestReviewButton)
-                .fleetFont(.subheadline, weight: .medium)
+                .fleetText(.aux, weight: .medium)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
           .buttonStyle(.plain)
         }
@@ -564,27 +483,27 @@ private struct MemoryEntryDetailView: View {
         if !entry.sources.isEmpty {
           VStack(alignment: .leading, spacing: 8) {
             Text(strings.sourcesLabel)
-              .fleetFont(.caption1, weight: .semibold)
-              .foregroundStyle(.secondary)
+              .fleetText(.aux, weight: .medium)
+              .foregroundStyle(FleetPalette.secondary)
               .padding(.horizontal, 4)
             VStack(spacing: 0) {
               ForEach(Array(entry.sources.enumerated()), id: \.element.id) { index, source in
-                if index > 0 { Divider().padding(.leading, 14) }
+                if index > 0 { SettingsRowLine(inset: FleetSpace.l) }
                 Button {
                   onSelectSource(source)
                 } label: {
                   HStack(spacing: 10) {
                     Text("◎")
-                      .fleetFont(.subheadline)
-                      .foregroundStyle(.secondary)
-                    SwarmTitleView(source.title, referenceId: source.objectiveId, textStyle: .subheadline)
-                      .fleetFont(.subheadline)
-                      .foregroundStyle(.primary)
+                      .fleetText(.aux)
+                      .foregroundStyle(FleetPalette.secondary)
+                    Text(source.title)
+                      .fleetText(.aux)
+                      .foregroundStyle(FleetPalette.text)
                       .multilineTextAlignment(.leading)
                     Spacer()
                     Image(systemName: "chevron.right")
                       .font(.system(size: 12, weight: .semibold))
-                      .foregroundStyle(.tertiary)
+                      .foregroundStyle(FleetPalette.secondary)
                   }
                   .padding(.horizontal, 14)
                   .padding(.vertical, 12)
@@ -594,12 +513,12 @@ private struct MemoryEntryDetailView: View {
                 .accessibilityLabel("\(strings.openObjectiveLabel): \(source.title)")
               }
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
         }
 
         if !links.isEmpty {
-          linkedEntriesSection(title: strings.linksLabel, items: links, icon: "↗", nowMs: nowMs)
+          linkedEntriesSection(title: strings.linksLabel, items: links, icon: "↗")
         }
 
         if !shared.isEmpty {
@@ -607,16 +526,15 @@ private struct MemoryEntryDetailView: View {
             linkedEntriesSection(
               title: "\(strings.sharedObjectiveMemoriesLabel) \(shared.count)",
               items: visibleShared,
-              icon: "◎",
-              nowMs: nowMs
+              icon: "◎"
             )
             if remainingShared > 0 {
               Button {
                 showAllShared.toggle()
               } label: {
                 Text(showAllShared ? strings.showFewer : strings.showMore(remainingShared))
-                  .fleetFont(.caption1, weight: .medium)
-                  .foregroundStyle(.secondary)
+                  .fleetText(.aux, weight: .medium)
+                  .foregroundStyle(FleetPalette.secondary)
                   .padding(.horizontal, 6)
               }
               .buttonStyle(.plain)
@@ -626,14 +544,14 @@ private struct MemoryEntryDetailView: View {
 
         // File path footer
         MemoryHighlightedText(text: "commodore/memory/\(entry.ref).md", query: query)
-          .font(.system(.caption2, design: .monospaced))
-          .foregroundStyle(.tertiary)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.top, 4)
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, FleetSpace.screen)
       .padding(.vertical, 12)
     }
-    .background(Color(uiColor: .systemGroupedBackground))
+    .background(FleetPalette.canvas)
     .onChange(of: entry.ref) { _, _ in
       showAllShared = false
     }
@@ -642,52 +560,47 @@ private struct MemoryEntryDetailView: View {
   private func detailCard(title: String, bodyText: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
       MemoryHighlightedText(text: bodyText, query: query)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.primary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.text)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
-  private func linkedEntriesSection(title: String, items: [MemoryEntry], icon: String, nowMs: Double) -> some View {
+  private func linkedEntriesSection(title: String, items: [MemoryEntry], icon: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux, weight: .medium)
+        .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
       VStack(spacing: 0) {
         ForEach(Array(items.enumerated()), id: \.element.id) { index, linked in
-          if index > 0 { Divider().padding(.leading, 14) }
+          if index > 0 { SettingsRowLine(inset: FleetSpace.l) }
           Button {
             onSelectEntry(linked.ref)
           } label: {
             HStack(spacing: 10) {
               Text(icon)
-                .fleetFont(.subheadline)
-                .foregroundStyle(.secondary)
+                .fleetText(.aux)
+                .foregroundStyle(FleetPalette.secondary)
               VStack(alignment: .leading, spacing: 2) {
                 Text(linked.title)
-                  .fleetFont(.subheadline, weight: .medium)
-                  .foregroundStyle(.primary)
+                  .fleetText(.aux, weight: .medium)
+                  .foregroundStyle(FleetPalette.text)
                   .multilineTextAlignment(.leading)
                 Text(strings.branchLabel(linked.branch))
-                  .fleetFont(.caption2)
-                  .foregroundStyle(.secondary)
+                  .fleetText(.aux)
+                  .foregroundStyle(FleetPalette.secondary)
               }
               Spacer()
-              if MemoryProjection.isStale(linked, nowMs: nowMs) {
-                Circle()
-                  .fill(Color.orange)
-                  .frame(width: 7, height: 7)
-              }
               Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -696,7 +609,7 @@ private struct MemoryEntryDetailView: View {
           .buttonStyle(.plain)
         }
       }
-      .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 }
@@ -714,39 +627,43 @@ private struct MemorySourceSheetView: View {
   var body: some View {
     NavigationStack {
       List {
-        Section {
-          Text(strings.sourceLead(entries.count))
-            .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
-          if let onOpenObjective {
-            Button(strings.openConversation, action: onOpenObjective)
-              .accessibilityIdentifier("commodoreMemoryOpenObjective")
+        Group {
+          Section {
+            Text(strings.sourceLead(entries.count))
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
+            if let onOpenObjective {
+              Button(strings.openConversation, action: onOpenObjective)
+                .accessibilityIdentifier("commodoreMemoryOpenObjective")
+            }
           }
-        }
-        Section(strings.title) {
-          ForEach(entries) { entry in
-            Button {
-              onSelectEntry(entry.ref)
-            } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(entry.title)
-                  .fleetFont(.subheadline, weight: .medium)
-                  .foregroundStyle(.primary)
-                Text("\(strings.branchLabel(entry.branch)) · \(entry.topic)")
-                  .fleetFont(.caption1)
-                  .foregroundStyle(.secondary)
+          Section(strings.title) {
+            ForEach(entries) { entry in
+              Button {
+                onSelectEntry(entry.ref)
+              } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(entry.title)
+                    .fleetText(.aux, weight: .medium)
+                    .foregroundStyle(FleetPalette.text)
+                  Text("\(strings.branchLabel(entry.branch)) · \(entry.topic)")
+                    .fleetText(.aux)
+                    .foregroundStyle(FleetPalette.secondary)
+                }
               }
             }
           }
         }
+        .listRowBackground(FleetPalette.card)
       }
+      .fleetFormSurface()
       .navigationTitle(source.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
-          SwarmTitleView(source.title, referenceId: source.objectiveId, textStyle: .headline)
-            .fleetFont(.headline, weight: .semibold)
-            .foregroundStyle(.primary)
+          Text(source.title)
+            .fleetText(.body, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -773,7 +690,7 @@ private struct MemoryHighlightedText: View {
     let ranges = MemoryProjection.highlightRanges(in: text, query: query)
     for range in ranges {
       if let attrRange = Range(range, in: result) {
-        result[attrRange].backgroundColor = Color.yellow.opacity(0.32)
+        result[attrRange].backgroundColor = FleetPalette.text.opacity(0.12)
       }
     }
     return result

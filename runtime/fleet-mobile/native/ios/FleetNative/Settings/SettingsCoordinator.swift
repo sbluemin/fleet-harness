@@ -59,7 +59,6 @@ struct SettingsRegisteredSection: Identifiable {
   let order: Int
   let title: String
   let value: String?
-  let valueInline: Bool
   let trailingText: String?
   let trailingFailed: Bool
   let hasBadgeDot: Bool
@@ -74,7 +73,6 @@ struct SettingsRegisteredSection: Identifiable {
     order: Int = 0,
     title: String,
     value: String? = nil,
-    valueInline: Bool = false,
     trailingText: String? = nil,
     trailingFailed: Bool = false,
     hasBadgeDot: Bool = false,
@@ -88,7 +86,6 @@ struct SettingsRegisteredSection: Identifiable {
     self.order = order
     self.title = title
     self.value = value
-    self.valueInline = valueInline
     self.trailingText = trailingText
     self.trailingFailed = trailingFailed
     self.hasBadgeDot = hasBadgeDot

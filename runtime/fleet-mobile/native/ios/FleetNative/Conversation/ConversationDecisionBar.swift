@@ -128,13 +128,21 @@ struct ConversationDecisionBar: View {
   // MARK: Card
 
   private func card(_ queue: AttentionQueue) -> some View {
-    // An overlay is offered only the line's own height, so the card brings its measured one.
-    ScrollView {
-      cardContent(queue).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+    let space = max(160, cardSpace - 6)
+    return Group {
+      if queue.selection?.request.kind == .ask {
+        // It scrolls its own questions, so the field being typed in and the send button stay above the keyboard.
+        cardContent(queue).environment(\.questionCardSpace, space).fixedSize(horizontal: false, vertical: true)
+      } else {
+        // An overlay is offered only the line's own height, so the card brings its measured one.
+        ScrollView {
+          cardContent(queue).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(height: min(max(cardHeight, 1), space))
+      }
     }
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollDismissesKeyboard(.interactively)
-    .frame(height: min(max(cardHeight, 1), max(160, cardSpace - 6)))
     .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     .shadow(color: .black.opacity(0.12), radius: 10, y: 2)
@@ -200,7 +208,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
       }
       Button(action: onToggle) {
         HStack(spacing: 6) {
-          Text(kind).foregroundStyle(FleetPalette.apex).fixedSize()
+          Text(kind).foregroundStyle(FleetPalette.warn).fixedSize()
           if isOpen {
             Text(strings.collapseDecision).foregroundStyle(FleetPalette.text).lineLimit(1)
           } else {
@@ -208,7 +216,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
               summary,
               mode: objectiveMode,
               referenceId: objectiveReferenceId,
-              textStyle: .caption1
+              textStyle: .subheadline
             )
               .foregroundStyle(FleetPalette.text).lineLimit(1)
           }
@@ -226,10 +234,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
       .accessibilityIdentifier("conversationDecisionToggle")
       trailing()
     }
-    .fleetFont(.caption1, weight: .semibold)
-    .padding(.horizontal, 4)
-    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+    .fleetText(.aux, weight: .medium)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("conversationDecisionBar")
   }
@@ -352,8 +357,8 @@ private struct ConversationObjectiveDecisionCard: View {
             referenceId: target.objectiveId,
             textStyle: .subheadline
           )
-            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
-          Text(row.detail).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+            .fleetText(.body, weight: .medium).foregroundStyle(FleetPalette.text)
+          Text(row.detail).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 0)
       }
@@ -361,7 +366,7 @@ private struct ConversationObjectiveDecisionCard: View {
         ForEach(objective.criteriaProposals) { proposal(for: $0, in: objective) }
       }
       if let error {
-        Text(error).fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
+        Text(error).fleetText(.aux).foregroundStyle(FleetPalette.coral)
       }
       HStack(spacing: 8) {
         if let onOpen {
@@ -387,9 +392,9 @@ private struct ConversationObjectiveDecisionCard: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(item.text ?? existing ?? "")
         .strikethrough(item.kind == "retire")
-        .fleetFont(.subheadline).foregroundStyle(FleetPalette.text)
+        .fleetText(.body).foregroundStyle(FleetPalette.text)
       if let reason = item.reason, !reason.isEmpty {
-        Text(reason).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
+        Text(reason).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
       }
       HStack(spacing: 8) {
         Button(store.strings.rejectProposal) {
@@ -413,4 +418,9 @@ private struct ConversationObjectiveDecisionCard: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
+}
+
+extension EnvironmentValues {
+  /// Height a question card may take above the composer. Nil where the screen itself scrolls the card.
+  @Entry var questionCardSpace: CGFloat? = nil
 }

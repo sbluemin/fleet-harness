@@ -5,6 +5,12 @@ struct TaskforceReadCursor: Codable, Equatable, Sendable {
   let readCommodoreCount: Int
 }
 
+/// Room bookkeeping (creation, joins, resumed discussion, unknown codes) stays in the ledger and is not drawn.
+func isShownInTaskforceRoom(_ entry: TaskForceEntry) -> Bool {
+  guard entry.kind == "system" else { return true }
+  return ["chain-paused", "close-proposed", "closed", "reopened", "topic-changed"].contains(entry.code)
+}
+
 func isCountableTaskforceReply(_ entry: TaskForceEntry) -> Bool {
   entry.kind == "commodore" && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 }

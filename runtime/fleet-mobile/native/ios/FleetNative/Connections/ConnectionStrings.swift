@@ -35,7 +35,6 @@ struct ConnectionStrings: Sendable {
   var clearInput: String { isKorean ? "입력 지우기" : "Clear input" }
   var linkPlaceholder: String { isKorean ? "액세스 링크 붙여넣기" : "Paste access link" }
   var repairPlaceholder: String { isKorean ? "새 액세스 링크 붙여넣기" : "Paste a new access link" }
-  var qrShort: String { "QR" }
   var pasteFooter: String {
     isKorean
       ? "일회용 링크 토큰과 세션은 저장하지 않으며, 페어링 정보는 이 기기의 Keychain에만 보관됩니다."
@@ -103,6 +102,20 @@ struct ConnectionStrings: Sendable {
     isKorean
       ? "페어링이 만료되었거나 해제되었습니다. 새 액세스 링크로 다시 페어링하세요."
       : "Pairing expired or was revoked. Re-pair with a new access link."
+  }
+
+  // MARK: - Connected Devices
+
+  var devicesTitle: String { isKorean ? "접속 기기" : "Connected devices" }
+
+  func devicesCount(_ count: Int) -> String {
+    if isKorean { return "접속 기기 \(count)대" }
+    return count == 1 ? "1 connected device" : "\(count) connected devices"
+  }
+
+  func deviceDetail(isThisDevice: Bool, isOnline: Bool) -> String {
+    let state = isOnline ? (isKorean ? "접속 중" : "Online") : (isKorean ? "자리 비움" : "Away")
+    return isThisDevice ? "\(isKorean ? "이 기기" : "This device") · \(state)" : state
   }
 
   // MARK: - QR Scanner

@@ -14,6 +14,7 @@ struct CommodoreMapView: View {
   let onRequest: (OwnerConversationRequest) -> Void
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dismiss) private var dismiss
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   @Environment(\.objectiveReferenceModes) private var referenceModes
 
@@ -89,7 +90,9 @@ struct CommodoreMapView: View {
         .id(selectedId)
       }
     }
-    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+    .background(FleetPalette.canvas.ignoresSafeArea())
+    .tint(FleetPalette.text)
+    .sheet(isPresented: $legendOpen) { legend }
     .environment(\.commodoreMapCoreColor, Color(cgColor: derived.layout.palette.core.cg()))
     .onAppear {
       memory.start()
@@ -109,17 +112,6 @@ struct CommodoreMapView: View {
     .onChange(of: selectedId) { _, next in
       if next != "desc" { profile.closeDescription() }
     }
-    .navigationBarBackButtonHidden(hasPanelBack)
-    .toolbar {
-      if hasPanelBack {
-        ToolbarItem(placement: .topBarLeading) {
-          Button(action: stepBack) {
-            Image(systemName: "chevron.left").frame(width: 44, height: 44)
-          }
-          .accessibilityLabel(isKorean ? "뒤로" : "Back")
-        }
-      }
-    }
     .onChange(of: derived.fullGraph.branchOrder) { _, order in
       let valid = Set(order)
       let pruned = picks.filter { chip in
@@ -130,22 +122,26 @@ struct CommodoreMapView: View {
     }
     .onChange(of: picks) { _, _ in dropHiddenSelection(derived) }
     .onChange(of: statusFilter) { _, _ in dropHiddenSelection(derived) }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("commodoreMapView")
+    .fleetPushedBar(onSwipeBack: hasPanelBack ? stepBack : nil) {
+      CommodoreBar(title: strings.title, backLabel: isKorean ? "뒤로" : "Back") {
+        if hasPanelBack { stepBack() } else { dismiss() }
+      }
+    }
   }
 
   private var hasPanelBack: Bool {
-    selectedId != nil || searchOpen || searching || legendOpen
+    selectedId != nil || searchOpen || searching
   }
 
   private func stepBack() {
     if selectedId != nil {
       closePanel()
-    } else if searchOpen || searching {
+    } else {
       searchFocused = false
       searchOpen = false
       query = ""
-    } else {
-      legendOpen = false
     }
   }
 
@@ -179,7 +175,7 @@ struct CommodoreMapView: View {
 
   @ViewBuilder
   private func stage(_ derived: CommodoreMapCache.Derived) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous)
     ZStack(alignment: .top) {
       CommodoreMapStageBackdrop(palette: derived.layout.palette)
       switch memory.phase {
@@ -188,7 +184,7 @@ struct CommodoreMapView: View {
       case .failed:
         stateMessage(strings.memoryFailed) {
           Button(strings.retry) { memory.refresh() }
-            .fleetFont(.subheadline, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .accessibilityIdentifier("commodoreMapRetry")
         }
       case .blocked(let reason):
@@ -216,7 +212,6 @@ struct CommodoreMapView: View {
       }
     }
     .clipShape(shape)
-    .overlay(shape.stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
   }
 
   private func stateMessage(_ text: String, progress: Bool = false) -> some View {
@@ -227,8 +222,8 @@ struct CommodoreMapView: View {
     VStack(spacing: 10) {
       if progress { ProgressView() }
       Text(text)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
       action()
     }
@@ -237,159 +232,153 @@ struct CommodoreMapView: View {
   }
 
   private func topBar(_ derived: CommodoreMapCache.Derived) -> some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 0) {
       searchField(derived)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 5) { chips(derived) }
-          .padding(.vertical, 1)
-      }
-      .accessibilityElement(children: .contain)
-      .accessibilityLabel(strings.chips)
-      Button {
-        command.fitToken += 1
-      } label: {
-        Image(systemName: "viewfinder")
-          .font(.system(size: 14, weight: .semibold))
-          .frame(width: 30, height: 30)
-          .background(.ultraThinMaterial, in: Circle())
-          .overlay(Circle().stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(.secondary)
-      .accessibilityLabel(strings.fit)
-      .accessibilityIdentifier("commodoreMapFit")
+      Spacer(minLength: FleetSpace.s)
+      Button { command.fitToken += 1 } label: { FleetBarIcon(symbol: "viewfinder") }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.fit)
+        .accessibilityIdentifier("commodoreMapFit")
+      Menu {
+        Section(strings.chips) { filterItems(derived) }
+        if isFiltering {
+          Button(strings.filterClear, systemImage: "xmark", action: clearFilters)
+        }
+        Section {
+          Button(strings.legendTitle, systemImage: "questionmark.circle") { legendOpen = true }
+            .accessibilityIdentifier("commodoreMapLegend")
+        }
+      } label: { FleetBarIcon(symbol: "ellipsis") }
+      .accessibilityLabel(isKorean ? "더보기" : "More")
+      .accessibilityIdentifier("commodoreMapMenu")
     }
-    .padding(.leading, 12)
-    .padding(.trailing, 4)
-    .padding(.top, 5)
+    .padding(.horizontal, FleetSpace.xs)
+    .padding(.top, FleetSpace.xs)
+  }
+
+  private var isFiltering: Bool { !picks.isEmpty || statusFilter != nil }
+
+  private func clearFilters() {
+    picks = []
+    statusFilter = nil
+  }
+
+  @ViewBuilder
+  private func filterItems(_ derived: CommodoreMapCache.Derived) -> some View {
+    let branches = derived.fullGraph.memoryBranches.map(CommodoreMapBranch.init) + [.description]
+    ForEach(branches, id: \.self) { branch in
+      filterItem(
+        branch == .description ? strings.descriptionLabel : memoryStrings.branchLabel(branch.memoryBranch ?? .person),
+        count: derived.chipCounts[branch] ?? 0, chip: .branch(branch)
+      )
+    }
+    filterItem(strings.goals, count: derived.fullGraph.objectiveCount, chip: .objective)
+    filterItem(strings.chipLink, count: derived.fullGraph.linkCount, chip: .link)
+    Divider()
+    ForEach([MemoryStatusFilter.stale, .fresh], id: \.self) { status in
+      Toggle(strings.status(status), isOn: Binding(
+        get: { statusFilter == status },
+        set: { statusFilter = $0 ? status : nil }
+      ))
+    }
+  }
+
+  private func filterItem(_ label: String, count: Int, chip: CommodoreMapChip) -> some View {
+    Toggle("\(label) \(count)", isOn: Binding(get: { picks.contains(chip) }, set: { _ in toggle(chip) }))
+  }
+
+  /// The menu closes over its choices, so what is on stays readable on the map.
+  private var filterSummary: String {
+    var names: [String] = []
+    if let statusFilter { names.append(strings.status(statusFilter)) }
+    names += picks.map { chip in
+      switch chip {
+      case .branch(.description): return strings.descriptionLabel
+      case .branch(let branch): return memoryStrings.branchLabel(branch.memoryBranch ?? .person)
+      case .objective: return strings.goals
+      case .link: return strings.chipLink
+      }
+    }.sorted()
+    return names.joined(separator: " · ")
   }
 
   @ViewBuilder
   private func searchField(_ derived: CommodoreMapCache.Derived) -> some View {
     if searchOpen || searching {
       HStack(spacing: 4) {
-        Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).foregroundStyle(FleetPalette.secondary)
         TextField(strings.search, text: $query)
           .focused($searchFocused)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .submitLabel(.search)
           .onSubmit { if let first = derived.searchMatches.first { selectFromPanel(first) } }
-          .fleetFont(.footnote)
-          .frame(width: 96)
+          .fleetText(.aux)
+          .frame(minWidth: 96, maxWidth: 200)
           .accessibilityIdentifier("commodoreMapSearchField")
         if searching {
           if !derived.searchMatches.isEmpty {
-            Text(strings.matches(derived.searchMatches.count)).fleetFont(.caption2).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Text(strings.matches(derived.searchMatches.count)).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(1).fixedSize()
           }
           Button {
             query = ""
             searchDetailOpen = false
             searchFocused = true
           } label: {
-            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).frame(width: 28, height: 28).contentShape(Rectangle())
+            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).frame(width: 44, height: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityLabel(strings.clearSearch)
         }
       }
-      .padding(.horizontal, 8)
-      .frame(height: 30)
-      .background(.ultraThinMaterial, in: Capsule())
-      .overlay(Capsule().stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
+      .padding(.leading, FleetSpace.m)
+      .padding(.trailing, searching ? 0 : FleetSpace.m)
+      .frame(minHeight: 44)
+      .background(FleetPalette.capsule, in: Capsule())
+      .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
       .onChange(of: searchFocused) { _, focused in if !focused && !searching { searchOpen = false } }
     } else {
       Button {
         searchOpen = true
         searchFocused = true
-      } label: {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: 13, weight: .semibold))
-          .frame(width: 30, height: 30)
-          .background(.ultraThinMaterial, in: Circle())
-          .overlay(Circle().stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
-      }
+      } label: { FleetBarIcon(symbol: "magnifyingglass") }
       .buttonStyle(.plain)
-      .foregroundStyle(.secondary)
-      .padding(.leading, -7)
       .accessibilityLabel(strings.search)
       .accessibilityIdentifier("commodoreMapSearchButton")
     }
   }
 
   @ViewBuilder
-  private func chips(_ derived: CommodoreMapCache.Derived) -> some View {
-    if let statusFilter {
-      chip(label: strings.status(statusFilter), count: nil, swatch: .status(statusFilter), pressed: true, trailingClose: true) {
-        self.statusFilter = nil
-      }
-    }
-    ForEach(derived.fullGraph.memoryBranches.map(CommodoreMapBranch.init) + [.description], id: \.self) { branch in
-      chip(
-        label: branch == .description ? strings.descriptionLabel : memoryStrings.branchLabel(branch.memoryBranch ?? .person),
-        count: derived.chipCounts[branch] ?? 0,
-        swatch: branch == .description ? .diamond : .dot(branch),
-        pressed: picks.contains(.branch(branch))
-      ) { toggle(.branch(branch)) }
-    }
-    chip(label: strings.goals, count: derived.fullGraph.objectiveCount, swatch: .ring, pressed: picks.contains(.objective)) {
-      toggle(.objective)
-    }
-    chip(label: strings.chipLink, count: derived.fullGraph.linkCount, swatch: .line, pressed: picks.contains(.link)) {
-      toggle(.link)
-    }
-  }
-
-  private func chip(
-    label: String,
-    count: Int?,
-    swatch: CommodoreMapSwatch.Shape,
-    pressed: Bool,
-    trailingClose: Bool = false,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 5) {
-        CommodoreMapSwatch(shape: swatch, size: 8)
-        Text(label).fleetFont(.caption1, weight: .bold).lineLimit(1)
-        if let count { Text("\(count)").fleetFont(.caption2).foregroundStyle(.secondary).monospacedDigit() }
-        if trailingClose { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary) }
-      }
-      .padding(.leading, 7)
-      .padding(.trailing, 8)
-      .frame(height: 26)
-      .background(pressed ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
-      .overlay(Capsule().stroke(pressed ? Color.accentColor.opacity(0.7) : Color(.separator).opacity(0.6), lineWidth: pressed ? 1 : 0.5))
-      .foregroundStyle(pressed ? Color.primary : Color.secondary)
-      .frame(minHeight: 44)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(pressed ? .isSelected : [])
-  }
-
-  @ViewBuilder
   private func overlays(_ derived: CommodoreMapCache.Derived) -> some View {
     ZStack(alignment: .bottom) {
       Color.clear.allowsHitTesting(false)
-      HStack(alignment: .bottom, spacing: 8) {
+      VStack(spacing: FleetSpace.s) {
         if let notice = notice(derived) {
           Text(notice)
-            .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
             .accessibilityAddTraits(.updatesFrequently)
             .accessibilityIdentifier("commodoreMapNotice")
         }
-        Spacer(minLength: 0)
-        legend
+        if isFiltering {
+          Button(action: clearFilters) {
+            HStack(spacing: FleetSpace.s) {
+              Text(filterSummary).lineLimit(2)
+              Image(systemName: "xmark").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+            }
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
+            .padding(.horizontal, FleetSpace.l)
+            .padding(.vertical, FleetSpace.s)
+            .frame(minHeight: 44)
+            .background(FleetPalette.capsule, in: Capsule())
+            .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("\(filterSummary). \(strings.filterClear)")
+          .accessibilityIdentifier("commodoreMapFilterClear")
+        }
       }
       .padding(12)
     }
@@ -402,43 +391,41 @@ struct CommodoreMapView: View {
   }
 
   private var legend: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Button {
-        legendOpen.toggle()
-      } label: {
-        Text(strings.legendTitle).fleetFont(.caption1, weight: .bold).frame(minHeight: 24)
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: FleetSpace.m) {
+          legendRow(.core, strings.legendCore)
+          legendRow(.diamond, strings.legendDescription)
+          legendRow(.dot(.memory(.theater)), strings.legendEntry)
+          legendRow(.ring, strings.legendObjective)
+          legendRow(.line, strings.legendLink)
+          legendRow(.line, strings.legendShared, dashed: true)
+          legendRow(.status(.fresh), strings.legendFresh)
+          legendRow(.status(.stale), strings.legendStale)
+          Text([strings.tourSelect, strings.tourFilter].joined(separator: "\n"))
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
+            .padding(.top, FleetSpace.s)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(FleetSpace.screen)
       }
-      .buttonStyle(.plain)
-      .accessibilityAddTraits(legendOpen ? .isSelected : [])
-      .accessibilityIdentifier("commodoreMapLegend")
-      if legendOpen {
-        legendRow(.core, strings.legendCore)
-        legendRow(.diamond, strings.legendDescription)
-        legendRow(.dot(.memory(.theater)), strings.legendEntry)
-        legendRow(.ring, strings.legendObjective)
-        legendRow(.line, strings.legendLink)
-        legendRow(.line, strings.legendShared, dashed: true)
-        legendRow(.status(.fresh), strings.legendFresh)
-        legendRow(.status(.stale), strings.legendStale)
-      }
+      .background(FleetPalette.panel)
+      .navigationTitle(strings.legendTitle)
+      .navigationBarTitleDisplayMode(.inline)
     }
-    .foregroundStyle(.secondary)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 6)
-    .frame(maxWidth: legendOpen ? 250 : nil, alignment: .leading)
-    .fixedSize(horizontal: !legendOpen, vertical: true)
-    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
   }
 
   private func legendRow(_ shape: CommodoreMapSwatch.Shape, _ text: String, dashed: Bool = false) -> some View {
-    HStack(spacing: 6) {
+    HStack(spacing: FleetSpace.m) {
       if dashed {
         Line().stroke(style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 3.5])).frame(width: 9, height: 2)
       } else {
         CommodoreMapSwatch(shape: shape, size: 9)
       }
-      Text(text).fleetFont(.caption2)
+      Text(text).fleetText(.body).foregroundStyle(FleetPalette.text)
     }
   }
 
@@ -477,7 +464,6 @@ struct CommodoreMapView: View {
           nowMs: derived.nowMs
         ),
         node: node,
-        avatar: { summaryAvatar },
         onSelect: selectFromPanel,
         onAddDescription: {
           picks = []
@@ -492,23 +478,10 @@ struct CommodoreMapView: View {
       )
       if let inline = memory.inlineError {
         Label(inline, systemImage: "exclamationmark.triangle")
-          .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.top, 8)
       }
-    }
-  }
-
-  /// The summary avatar holds still ("fresh", as the look sheet grid and archive search do) so an idle
-  /// map never keeps a Metal render loop running.
-  @ViewBuilder
-  private var summaryAvatar: some View {
-    if let look {
-      MongleAvatarView(input: MongleAvatarInput(
-        baseId: look.base, tone: look.tone, role: "commodore", state: "fresh", activity: nil, size: 52
-      ))
-    } else {
-      Circle().fill(Color(cgColor: CommodoreMapPalette.resolve(dark: colorScheme == .dark, tone: nil).core.cg()))
     }
   }
 

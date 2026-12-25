@@ -102,7 +102,7 @@ struct CommodoreSidebarRows<Row: View>: View {
         if !bucket.collapsed {
           if bucket.rows.isEmpty {
             Text(CommodoreSidebarStrings().empty)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.tertiary)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(.horizontal, inset)
@@ -136,10 +136,10 @@ private struct CommodoreSectionHeader: View {
     } label: {
       HStack(spacing: 6) {
         Text(name)
-          .fleetFont(.footnote, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         if collapsed {
-          Text("\(count)").fleetFont(.caption1).monospacedDigit().foregroundStyle(FleetPalette.tertiary)
+          Text("\(count)").fleetText(.aux).monospacedDigit().foregroundStyle(FleetPalette.tertiary)
         }
         Spacer(minLength: 4)
         Image(systemName: "chevron.right")
@@ -198,11 +198,11 @@ struct CommodoreSidebarFailureNotice: View {
           .foregroundStyle(FleetPalette.coral)
           .accessibilityHidden(true)
         Text(CommodoreSidebarStrings().failure(failure))
-          .fleetFont(.footnote)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.text)
           .frame(maxWidth: .infinity, alignment: .leading)
         Button(CommodoreSidebarStrings().dismiss, action: port.clearFailure)
-          .fleetFont(.footnote, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
       }
       .padding(12)
       .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -219,6 +219,7 @@ struct CommodoreSidebarFailureNotice: View {
 private struct CommodoreRowMenu: ViewModifier {
   let rowId: String
   let isCommodore: Bool
+  let lastAt: Double?
   @Environment(\.commodoreSidebar) private var port
   @Environment(\.commodoreRowActions) private var actions
   @Environment(\.commodoreSectionActions) private var sectionActions
@@ -227,6 +228,9 @@ private struct CommodoreRowMenu: ViewModifier {
     content
       .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
       .contextMenu {
+      if let lastAt, lastAt > 0 {
+        Text((FleetAppLanguage.isKorean ? "마지막 대화 " : "Last message ") + MobileHomeFormatting.relativeTimestamp(milliseconds: lastAt))
+      }
       if port.canEdit, let actions {
         let strings = CommodoreSidebarStrings()
         if port.state.supportsSections, let sectionActions {
@@ -266,8 +270,8 @@ private struct CommodoreRowMenu: ViewModifier {
 }
 
 extension View {
-  func commodoreRowMenu(_ rowId: String, isCommodore: Bool = true) -> some View {
-    modifier(CommodoreRowMenu(rowId: rowId, isCommodore: isCommodore))
+  func commodoreRowMenu(_ rowId: String, isCommodore: Bool = true, lastAt: Double? = nil) -> some View {
+    modifier(CommodoreRowMenu(rowId: rowId, isCommodore: isCommodore, lastAt: lastAt))
   }
 }
 
@@ -444,7 +448,7 @@ struct CommodoreReorderSheet<Avatar: View>: View {
       case .header(let section):
         HStack {
           Text(section?.name ?? strings.none)
-            .fleetFont(.footnote, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .accessibilityAddTraits(.isHeader)
           Spacer(minLength: 8)
@@ -456,7 +460,7 @@ struct CommodoreReorderSheet<Avatar: View>: View {
           }
         }
       case .slot:
-        Text(strings.dropHere).fleetFont(.footnote).foregroundStyle(FleetPalette.tertiary)
+        Text(strings.dropHere).fleetText(.aux).foregroundStyle(FleetPalette.tertiary)
       case .row(.commodore(let commodore)):
         HStack(spacing: 12) {
           sheet.avatar(commodore)

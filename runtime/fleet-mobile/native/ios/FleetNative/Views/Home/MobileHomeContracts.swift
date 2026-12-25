@@ -84,7 +84,6 @@ enum MobileHomeAccessibilityTarget: Hashable, Sendable {
   case moreSearch
   case tab(MobileHomeTab)
   case commodoreRow(String)
-  case returnCard
   case conversationHeader
   case conversationMenuButton
   case drawerHeader
@@ -179,7 +178,6 @@ enum MobileHomeMotionSpec {
   static let edgeGuardWidth: CGFloat = 32
   static let drawerMaxWidth: CGFloat = 388
   static let drawerTrailingMargin: CGFloat = 28
-  static let drawerCornerRadius: CGFloat = 24
   static let dragActivationDistance: CGFloat = 10
   static let horizontalDominanceRatio: CGFloat = 1.35
   static let flickVelocityThreshold: CGFloat = 420
@@ -247,8 +245,6 @@ enum MobileHomePalette {
   static let hairline = FleetPalette.hairline
   static let strongHairline = FleetPalette.strongHairline
   static let monogramBadge = FleetPalette.text
-  static let chatBadgeBackground = FleetPalette.positive.opacity(0.13)
-  static let chatBadgeForeground = FleetPalette.positive
   static let scrim = Color(uiColor: UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(white: 0.0, alpha: 0.46)

@@ -29,6 +29,8 @@ struct CommodoreSummary: Decodable, Equatable, Sendable, Identifiable {
   let active: Bool
   let run: CommodoreRunStatus
   let last: CommodoreLastMessage?
+  /// The Commodore's own latest words, which `last` is not when the person spoke last.
+  var lastResponse: CommodoreLastMessage? = nil
 
   var id: String { commodoreId }
 

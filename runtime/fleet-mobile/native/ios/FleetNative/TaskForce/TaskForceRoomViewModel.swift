@@ -18,21 +18,9 @@ enum TaskForceHomeFace: Equatable, Sendable, Identifiable {
     case .taskForce(let tf): return tf.id
     }
   }
-
-  var recentTimestampMs: Int {
-    switch self {
-    case .commodore(let c):
-      guard let at = c.last?.at, at.isFinite, at > 0 else { return 0 }
-      return Int(at)
-    case .taskForce(let tf):
-      return tf.preview?.at ?? tf.createdAt
-    }
-  }
 }
 
 enum TaskForceHomeOrdering {
-  static let splitRecentLimit = 8
-
   static func mixedList(
     commodores: [CommodoreSummary],
     taskForces: [TaskForceSummary],
@@ -48,23 +36,6 @@ enum TaskForceHomeOrdering {
     }.map(\.element)
   }
 
-  static func recentMixed(
-    commodores: [CommodoreSummary],
-    taskForces: [TaskForceSummary],
-    limit: Int = splitRecentLimit
-  ) -> [TaskForceHomeFace] {
-    let items = commodores.filter { ($0.last?.at ?? 0) > 0 }.map(TaskForceHomeFace.commodore)
-      + taskForces.filter { ($0.preview?.at ?? $0.createdAt) > 0 }.map(TaskForceHomeFace.taskForce)
-    return Array(
-      items.enumerated().sorted { lhs, rhs in
-        let l = lhs.element.recentTimestampMs
-        let r = rhs.element.recentTimestampMs
-        return l != r ? l > r : lhs.offset < rhs.offset
-      }
-      .prefix(max(0, limit))
-      .map(\.element)
-    )
-  }
 }
 
 @MainActor

@@ -100,9 +100,7 @@ struct AttentionRequestBannerView: View {
           bannerContent(
             titleText: titleText,
             subtitleText: subtitleText,
-            isLow: isLow,
-            objectiveMode: banner.objectiveExecutionMode,
-            objectiveId: banner.objectiveId
+            isLow: isLow
           )
           HStack(spacing: 8) {
             openButton
@@ -115,83 +113,46 @@ struct AttentionRequestBannerView: View {
           bannerContent(
             titleText: titleText,
             subtitleText: subtitleText,
-            isLow: isLow,
-            objectiveMode: banner.objectiveExecutionMode,
-            objectiveId: banner.objectiveId
+            isLow: isLow
           )
           openButton
           dismissButton
         }
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
-    .background(
-      AttentionPalette.elevatedSurface,
-      in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(
-          isLow ? AttentionPalette.urgentForeground.opacity(0.45) : AttentionPalette.strongHairline,
-          lineWidth: 1
-        )
-    )
-    .shadow(color: AttentionPalette.floatingShadow, radius: 14, x: 0, y: 6)
-    .padding(.horizontal, 14)
-    .padding(.top, 8)
+    .padding(.leading, FleetSpace.l)
+    .padding(.trailing, FleetSpace.xs)
+    .padding(.vertical, FleetSpace.s)
+    .fleetComposerSurface()
+    .padding(.horizontal, FleetSpace.m)
+    .padding(.top, FleetSpace.s)
     .accessibilityElement(children: .contain)
     .accessibilityAction(.escape, onDismiss)
     .accessibilityIdentifier("attentionRequestBanner")
   }
 
-  private func bannerContent(
-    titleText: String,
-    subtitleText: String,
-    isLow: Bool,
-    objectiveMode: String?,
-    objectiveId: String?
-  ) -> some View {
-    HStack(spacing: 10) {
-      RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .fill(isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground)
-        .frame(width: 34, height: 34)
-        .overlay {
-          Image(systemName: "desktopcomputer")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground)
-        }
-        .accessibilityHidden(true)
+  private func bannerContent(titleText: String, subtitleText: String, isLow: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(titleText)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
 
-      VStack(alignment: .leading, spacing: 2) {
-        SwarmTitleView(
-          titleText,
-          mode: objectiveMode,
-          referenceId: objectiveId,
-          textStyle: .subheadline
-        )
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-
-        Text(subtitleText)
-          .font(.caption.monospacedDigit().weight(.medium))
-          .foregroundStyle(isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityElement(children: .combine)
+      Text(subtitleText)
+        .fleetText(.aux)
+        .monospacedDigit()
+        .foregroundStyle(isLow ? FleetPalette.coral : FleetPalette.secondary)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
   }
 
   private var openButton: some View {
     Button(action: onOpen) {
-      Text(strings.bannerOpen)
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(AttentionPalette.primaryActionText)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 36)
-        .background(AttentionPalette.primaryActionFill, in: Capsule())
+      SettingsPrimaryLabel(title: strings.bannerOpen)
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
     }
     .buttonStyle(AttentionPressScaleStyle())
     .accessibilityIdentifier("attentionBannerOpenButton")
@@ -200,10 +161,10 @@ struct AttentionRequestBannerView: View {
   private var dismissButton: some View {
     Button(action: onDismiss) {
       Image(systemName: "xmark")
-        .font(.system(size: 12, weight: .bold))
+        .font(.system(size: 14, weight: .medium))
         .foregroundStyle(FleetPalette.secondary)
-        .frame(width: 36, height: 36)
-        .background(AttentionPalette.subtleFill, in: Circle())
+        .frame(width: FleetSpace.touch, height: FleetSpace.touch)
+        .contentShape(Rectangle())
     }
     .buttonStyle(AttentionPressScaleStyle())
     .accessibilityLabel(strings.bannerDismiss)

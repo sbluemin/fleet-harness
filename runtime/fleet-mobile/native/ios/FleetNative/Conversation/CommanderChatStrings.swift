@@ -41,9 +41,12 @@ struct CommanderChatStrings: Sendable, Equatable {
   var resting: String {
     pick("세션이 아직 열리지 않았어요. 메시지를 보내면 대화가 시작돼요.", "The session is not active yet. Send a message to start.")
   }
+  var directives: String { pick("사령관 지시", "Commodore directives") }
+  var menu: String { pick("대화 메뉴", "Conversation menu") }
+  var back: String { pick("뒤로", "Back") }
+  var conversationList: String { pick("대화 목록", "Conversations") }
   var openObjective: String { pick("목표 열기", "Open objective") }
   func sentTo(_ name: String) -> String { pick("받는 이 \(name)", "To \(name)") }
-  func relay(from sender: String, to recipient: String?) -> String { recipient.map { "\(sender) → \($0)" } ?? sender }
   func failure(name: String, code: String) -> String {
     switch code {
     case "turn_failed": return pick("\(name) 실행 턴 실패", "\(name) failed to complete its turn")

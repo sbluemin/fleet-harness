@@ -2,34 +2,12 @@ import Combine
 import SwiftUI
 import UIKit
 
+/// The person's own words sit on the same neutral surface everywhere. Colors people picked stay on the portraits.
 struct ConversationAccent {
-  let bubble: Color
-  let ink: Color
+  let bubble = FleetPalette.raised
+  let ink = FleetPalette.text
   let button = FleetPalette.text
   let icon = FleetPalette.inverse
-
-  init(tone: String?, dark: Bool) {
-    // Console identity bubbles in sRGB, dark and light respectively.
-    let colors: (Int, Int)
-    switch tone {
-    case "crimson": colors = (0xA57878, 0x975753)
-    case "amber": colors = (0xA78D71, 0x896335)
-    case "moss": colors = (0x7B977C, 0x54774D)
-    case "teal": colors = (0x689898, 0x337975)
-    case "cerulean": colors = (0x688FA9, 0x3C7391)
-    case "indigo": colors = (0x7C83A9, 0x616797)
-    case "plum": colors = (0x9680A2, 0x7E5E88)
-    case "rose": colors = (0xA47F94, 0x8D5972)
-    default:
-      bubble = FleetPalette.text
-      ink = FleetPalette.inverse
-      return
-    }
-    let value = dark ? colors.0 : colors.1
-    bubble = Color(.sRGB, red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255,
-                   blue: Double(value & 255) / 255)
-    ink = Color(white: 248/255)
-  }
 }
 
 private enum ConversationActivationKey: EnvironmentKey {
@@ -111,11 +89,15 @@ struct ConversationForeground: ViewModifier {
           guard current(turn) == phase else { return }
           if failed { Task { if current(turn) == phase { await viewModel.refresh() } } }
           else { session.conversationEvents.retryConnection() }
-        }.buttonStyle(.borderedProminent)
+        }
+        .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: false))
       }
       Button(strings.consolesTitle) { if current(turn) == phase { viewModel.openConsoleManager() } }
+        .buttonStyle(.plain)
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: FleetSpace.touch)
     }
-    .fleetFont(.body)
+    .fleetText(.body)
     .padding()
   }
 }
@@ -291,6 +273,7 @@ private struct ConversationBody: View {
   @Environment(\.commodoreDetailAvatarBook) private var loadedAvatarBook
   @Environment(\.locale) private var locale
   @State private var chatFile: ChatFileSelection?
+  @State private var showsMail = false
   @Environment(\.chatFiles) private var chatFiles
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.commodoreAttentionProjection) private var attentionProjection
@@ -467,12 +450,13 @@ private struct ConversationBody: View {
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
 
   var body: some View {
-    let accent = ConversationAccent(tone: tone, dark: colorScheme == .dark)
+    let accent = ConversationAccent()
+    let lastAnswerId = viewModel.isTurning ? nil : viewModel.rows.last { $0.item.isAnswer }?.id
     ScrollViewReader { proxy in
       ZStack(alignment: .bottomTrailing) {
         GeometryReader { viewportGeo in
           ScrollView {
-            LazyVStack(spacing: 12) {
+            LazyVStack(spacing: FleetSpace.xl) {
               if showHistory && viewModel.hasMore { loadOlderHeader }
 
               if !effectiveActive {
@@ -489,25 +473,20 @@ private struct ConversationBody: View {
                 ForEach(viewModel.rows) { row in
                   VStack(spacing: 8) {
                     if let divider = row.timeDivider {
-                      Text(divider)
-                        .fleetFont(.caption1)
-                        .monospacedDigit()
-                        .foregroundStyle(FleetPalette.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
-                        .accessibilityAddTraits(.isHeader)
+                      FleetConversationNote(text: divider).accessibilityAddTraits(.isHeader)
                     }
 
                     ConversationRowView(
                       row: row,
                       accent: accent,
-                      availableWidth: min(columnMaxWidth, viewportGeo.size.width - (horizontalSizeClass == .regular ? 48 : 32)),
+                      availableWidth: min(columnMaxWidth, viewportGeo.size.width - (horizontalSizeClass == .regular ? 48 : FleetSpace.screen * 2)),
                       strings: viewModel.strings,
                       commodoreId: viewModel.scopeKey.commodoreId,
                       commodoreName: viewModel.commodoreName,
                       attachmentTransport: session,
                       attachmentStrings: attachmentStrings,
                       avatarBook: avatarBook,
+                      isLastAnswer: row.id == lastAnswerId,
                       isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
                       onOpenObjective: openObjectiveAction,
                       onOpenCommodore: openCommodoreAction,
@@ -534,7 +513,7 @@ private struct ConversationBody: View {
             }
             .frame(maxWidth: columnMaxWidth)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
+            .padding(.horizontal, horizontalSizeClass == .regular ? 24 : FleetSpace.screen)
             .padding(.top, 12)
           }
           .safeAreaInset(edge: .top, spacing: 0) {
@@ -589,7 +568,7 @@ private struct ConversationBody: View {
                 .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.warn)
               Text(actionError)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
               Button {
@@ -637,10 +616,7 @@ private struct ConversationBody: View {
                     if let id = followUp.rowId { viewModel.reveal(rowId: id) }
                   }
                 }
-                ConversationWorkingCapsule(
-                  name: viewModel.commodoreName, step: viewModel.strings.stepLabel(viewModel.runStatus?.step),
-                  strings: viewModel.strings
-                )
+                FleetWorkingLine(text: viewModel.strings.workingLabel(name: viewModel.commodoreName))
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
               .frame(maxWidth: columnMaxWidth)
@@ -714,6 +690,10 @@ private struct ConversationBody: View {
       }
     }
     .modifier(ChatFilePresentation(selection: $chatFile, members: [viewModel.scopeKey.commodoreId]))
+    .sheet(isPresented: $showsMail) {
+      ConversationMailSheet(viewModel: viewModel, avatarBook: avatarBook, transport: session, attachmentStrings: attachmentStrings,
+                            onOpenCommodore: openCommodoreAction)
+    }
     .onChange(of: host.timeline, initial: true) { _, context in viewModel.applyTimelineContext(context) }
     .onChange(of: host.view?.run) { _, run in
       if let run { viewModel.seedRunStatus(phase: run.phase, step: run.step) }
@@ -735,6 +715,7 @@ private struct ConversationBody: View {
          !incoming.isEmpty, viewModel.canSend {
         viewModel.fillDraft(incoming, preservingExisting: true)
       }
+      if request.showsMail, canSend { showsMail = true }
       if let objectiveId = request.objectiveId,
          ConversationProjector.isValidObjectiveId(objectiveId),
          session.isValid, session.accessGrade == .full,
@@ -870,11 +851,10 @@ private struct ConversationBody: View {
           Text(viewModel.strings.loadOlder)
         }
       }
-      .fleetFont(.footnote, weight: .medium)
+      .fleetText(.aux, weight: .medium)
       .foregroundStyle(FleetPalette.secondary)
-      .padding(.horizontal, 14)
-      .padding(.vertical, 8)
-      .background(.ultraThinMaterial, in: Capsule())
+      .frame(maxWidth: .infinity, minHeight: FleetSpace.touch)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(viewModel.isLoadingOlder)
@@ -885,7 +865,7 @@ private struct ConversationBody: View {
   private var initialLoadingView: some View {
     VStack(spacing: 10) {
       ProgressView()
-      Text(viewModel.strings.loadingConversation).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+      Text(viewModel.strings.loadingConversation).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 48)
@@ -894,7 +874,7 @@ private struct ConversationBody: View {
 
   private var emptyStateView: some View {
     Text(viewModel.strings.emptyConversation)
-      .fleetFont(.footnote)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
@@ -904,7 +884,7 @@ private struct ConversationBody: View {
 
   private var readOnlyStateView: some View {
     Text(viewModel.strings.readOnlyConversationUnavailable)
-      .fleetFont(.footnote)
+      .fleetText(.aux)
       .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
@@ -915,9 +895,9 @@ private struct ConversationBody: View {
   private func loadErrorView(_ message: String) -> some View {
     VStack(spacing: 10) {
       Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(FleetPalette.warn)
-      Text(message).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
+      Text(message).fleetText(.aux).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
       Button(viewModel.strings.retryButtonLabel) { viewModel.retryInitialLoad() }
-        .fleetFont(.body)
+        .fleetText(.body)
         .buttonStyle(.bordered).controlSize(.small)
     }
     .frame(maxWidth: .infinity)
@@ -929,39 +909,20 @@ private struct ConversationBody: View {
   private var reconnectingPill: some View {
     HStack(spacing: 6) {
       ProgressView().controlSize(.mini)
-      Text(viewModel.strings.reconnectingBanner).fleetFont(.caption1, weight: .medium).lineLimit(1)
+      Text(viewModel.strings.reconnectingBanner).fleetText(.aux, weight: .medium).lineLimit(1)
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-    .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().strokeBorder(FleetPalette.warn.opacity(0.35), lineWidth: 0.5))
+    .padding(.horizontal, FleetSpace.m)
+    .padding(.vertical, FleetSpace.s)
+    .background(FleetPalette.canvas, in: Capsule())
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("conversationReconnectingPill")
   }
 
   private var jumpToBottomButton: some View {
-    Button { viewModel.jumpToBottom() } label: {
-      HStack(spacing: 4) {
-        if viewModel.unreadCountBelow > 0 {
-          Text("\(min(viewModel.unreadCountBelow, 99))")
-            .fleetFont(.caption2, weight: .bold)
-            .monospacedDigit()
-            .foregroundStyle(FleetPalette.inverse)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(FleetPalette.text, in: Capsule())
-        }
-        Image(systemName: "chevron.down")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(FleetPalette.text)
-      }
-      .padding(.horizontal, viewModel.unreadCountBelow > 0 ? 10 : 11)
-      .padding(.vertical, 10)
-      .background(.regularMaterial, in: Capsule())
-      .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 6, y: 2)
+    let count = viewModel.unreadCountBelow
+    return FleetJumpToEnd(label: count > 0 ? "\(viewModel.strings.jumpToBottomLabel), \(count)" : viewModel.strings.jumpToBottomLabel) {
+      viewModel.jumpToBottom()
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel(viewModel.strings.jumpToBottomLabel)
     .accessibilityIdentifier("conversationJumpToBottomButton")
   }
 
@@ -978,6 +939,7 @@ private struct ConversationRowView: View {
   let attachmentTransport: (any AttachmentTransport)?
   let attachmentStrings: AttachmentStrings
   let avatarBook: [String: MongleLook]
+  let isLastAnswer: Bool
   let isRecentlySent: Bool
   let onOpenObjective: (@MainActor (String) -> Void)?
   let onOpenCommodore: (@MainActor (String) -> Void)?
@@ -991,7 +953,6 @@ private struct ConversationRowView: View {
   @State private var arrived: Bool = false
 
   @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
-  private var bubbleRadius: CGFloat { colorScheme == .dark ? 22 : 18 }
 
   private var scaledMessageSize: CGFloat {
     fontScale.scaledSize(messageSize)
@@ -1022,7 +983,7 @@ private struct ConversationRowView: View {
                 )
               } else if attachments > 0 {
                 Label(strings.attachmentsCount(attachments), systemImage: "photo")
-                  .fleetFont(.caption1, weight: .medium)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(accent.ink)
               }
               ConversationQuoteList(quotes: quotes, strings: strings, ink: accent.ink)
@@ -1030,8 +991,8 @@ private struct ConversationRowView: View {
                 let leadRefId = lead?.openableObjectiveId ?? lead?.targetId
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {
-                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
-                      .fleetFont(.caption1, weight: .semibold)
+                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                      .fleetText(.aux, weight: .medium)
                       .underline()
                       .foregroundStyle(accent.ink)
                       .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -1039,18 +1000,17 @@ private struct ConversationRowView: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
                 } else {
-                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
-                    .fleetFont(.caption1, weight: .semibold)
+                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
               }
               if !text.isEmpty { personText(text, references: references) }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius))
+            .fleetPersonBubble()
             .contextMenu {
+              Text(strings.clockTime(ms: at))
               if let onQuote, !text.isEmpty {
                 Button {
                   onQuote(ConversationQuote(excerpt: text, sourceLabel: strings.youName))
@@ -1072,12 +1032,12 @@ private struct ConversationRowView: View {
 
             if let badge = deliveryBadge(state: state, note: note) {
               Text(badge.text)
-                .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(badge.warn ? FleetPalette.warn : Color.secondary)
+                .fleetText(.aux)
+                .foregroundStyle(badge.warn ? FleetPalette.coral : FleetPalette.secondary)
                 .padding(.trailing, 4)
             }
           }
-          .frame(maxWidth: max(0, min(680, availableWidth * 0.82, availableWidth - 48)), alignment: .trailing)
+          .frame(maxWidth: max(0, min(680, availableWidth * 0.78, availableWidth - 48)), alignment: .trailing)
         }
         .accessibilityElement(children: hasInteractiveObjectives ? .contain : .combine)
         .accessibilityLabel("\(strings.youName), \(strings.clockTime(ms: at)), \(text)")
@@ -1106,9 +1066,10 @@ private struct ConversationRowView: View {
                     reportLine(obj),
                     plainTitle: obj.title,
                     referenceId: obj.openableObjectiveId ?? (obj.id.isEmpty ? nil : obj.id),
-                    textStyle: .caption1
+                    textStyle: .subheadline
                   )
-                    .fleetFont(.caption1, weight: .semibold)
+                    .fleetText(.aux)
+                    .foregroundStyle(FleetPalette.secondary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                   if !isStreaming, let open = onOpenObjective, let objId = obj.openableObjectiveId {
@@ -1116,10 +1077,12 @@ private struct ConversationRowView: View {
                       HStack(spacing: 4) {
                         rowContent
                         Image(systemName: "chevron.right")
-                          .font(.system(size: 10, weight: .semibold))
+                          .font(.system(size: 11, weight: .medium))
                           .foregroundStyle(FleetPalette.secondary)
                           .accessibilityHidden(true)
                       }
+                      .frame(minHeight: 32)
+                      .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("conversationReportObjective:\(objId)")
@@ -1138,61 +1101,40 @@ private struct ConversationRowView: View {
               )
             }
 
-            if isStreaming {
-              HStack(spacing: 4) {
-                Circle().fill(FleetPalette.aurora.opacity(0.7)).frame(width: 6, height: 6)
-                Text(strings.writingLabel).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-              }
+            if isLastAnswer, !isStreaming, !text.isEmpty {
+              FleetAnswerActions(copyLabel: strings.copyActionLabel, moreLabel: strings.answerMoreLabel,
+                                 copy: { UIPasteboard.general.string = text }) { answerMenu(text, at: at) }
             }
           }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 13)
-          .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius))
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
           .contextMenu {
-            if !isStreaming, let onQuote, !text.isEmpty {
-              Button {
-                onQuote(ConversationQuote(excerpt: text, sourceLabel: commodoreName))
-              } label: {
-                Label(strings.quoteActionLabel, systemImage: "quote.bubble")
-              }
-            }
-            if !text.isEmpty {
-              Button {
-                UIPasteboard.general.string = text
-              } label: {
-                Label(strings.copyActionLabel, systemImage: "doc.on.doc")
-              }
+            if !isStreaming, !text.isEmpty {
+              answerMenu(text, at: at)
+              Button { UIPasteboard.general.string = text } label: { Label(strings.copyActionLabel, systemImage: "doc.on.doc") }
             }
           }
-          .frame(maxWidth: 680, alignment: .leading)
-          Spacer(minLength: 36)
         }
-        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI || hasFileLinks ? .contain : .combine)
-        .accessibilityLabel(hasOpenUI || hasFileLinks
+        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI || hasFileLinks || isLastAnswer ? .contain : .combine)
+        .accessibilityLabel(hasOpenUI || hasFileLinks || isLastAnswer
           ? "\(strings.commodoreName), \(strings.clockTime(ms: at))"
           : "\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
+        .accessibilityActions {
+          if !isStreaming, !text.isEmpty {
+            Button(strings.copyActionLabel) { UIPasteboard.general.string = text }
+            if let onQuote {
+              Button(strings.quoteActionLabel) { onQuote(ConversationQuote(excerpt: text, sourceLabel: commodoreName)) }
+            }
+          }
+        }
 
       case .note(_, _, _, let text, let isWarning):
-        Text(text)
-          .fleetFont(.caption1)
-          .foregroundStyle(isWarning ? FleetPalette.warn : Color.secondary)
-          .multilineTextAlignment(.center)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 4)
-          .frame(maxWidth: .infinity, alignment: .center)
-
-      case .relay(_, _, let at, let relay):
-        ConversationRelayCard(relay: relay, time: strings.clockTime(ms: at), avatarBook: avatarBook, strings: strings,
-                              transport: attachmentTransport, attachmentStrings: attachmentStrings,
-                              onOpenCommodore: onOpenCommodore, onOpenObjective: onOpenObjective)
+        FleetConversationNote(text: text, isWarning: isWarning)
 
       case .question(_, _, let at, let record):
-        ConversationQuestionCard(record: record, time: strings.clockTime(ms: at), strings: strings,
-                                 onOpenObjective: onOpenObjective)
+        ConversationQuestionCard(record: record, strings: strings, onOpenObjective: onOpenObjective)
+          .contextMenu { Text(strings.clockTime(ms: at)) }
 
-      case .media(_, _, _, let items):
-        ConversationMediaCard(commodoreId: commodoreId, items: items, strings: strings, transport: attachmentTransport,
-                              attachmentStrings: attachmentStrings)
       }
     }
     .onChange(of: isRecentlySent, initial: true) { _, sent in
@@ -1200,6 +1142,16 @@ private struct ConversationRowView: View {
         arrived = false
         let anim: Animation = reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.47, bounce: 0.0)
         withAnimation(anim) { arrived = true }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func answerMenu(_ text: String, at: Double) -> some View {
+    Text(strings.clockTime(ms: at))
+    if let onQuote {
+      Button { onQuote(ConversationQuote(excerpt: text, sourceLabel: commodoreName)) } label: {
+        Label(strings.quoteActionLabel, systemImage: "quote.bubble")
       }
     }
   }
@@ -1244,11 +1196,7 @@ private struct ConversationRowView: View {
   private func reportLine(_ goal: ConversationReportObjective) -> AttributedString {
     var line = AttributedString(goal.title)
     guard let action = strings.reportObjectiveStateLabel(goal.state) else { return line }
-    let active = ["planning", "started", "steer", "extend", "followup_retry"].contains(goal.state ?? "")
-    var suffix = AttributedString(" · \(action)")
-    suffix.font = Font(fontScale.preferredFont(for: .caption1, dynamicTypeSize: dynamicTypeSize)).weight(.medium)
-    suffix.foregroundColor = active ? FleetPalette.aurora : FleetPalette.secondary
-    line.append(suffix)
+    line.append(AttributedString(" · \(action)"))
     return line
   }
 
@@ -1298,7 +1246,7 @@ private struct ConversationRetryBandView: View {
           .fleetFont(.caption1)
           .foregroundStyle(phase == "error" ? FleetPalette.coral : FleetPalette.warn)
         Text(statusText)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -1332,52 +1280,9 @@ private struct ConversationRetryBandView: View {
     )
     .overlay(
       RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder((phase == "error" ? FleetPalette.coral : FleetPalette.warn).opacity(0.35), lineWidth: 1)
+        .strokeBorder(FleetPalette.hairline, lineWidth: 1)
     )
     .accessibilityIdentifier("conversationRetryBand")
-  }
-}
-
-/// What the running turn is doing. Stopping it is the composer's button.
-struct ConversationWorkingCapsule: View {
-  let name: String
-  let step: String?
-  let strings: ConversationStrings
-  /// Several participants at once word it themselves.
-  var label: String? = nil
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var pulse: Bool = false
-
-  var body: some View {
-    HStack(spacing: 8) {
-      HStack(spacing: 3) {
-        ForEach(0..<3, id: \.self) { index in
-          Circle()
-            .fill(FleetPalette.aurora)
-            .frame(width: 5, height: 5)
-            .opacity(pulse ? 1.0 : 0.32)
-            .animation(
-              reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true).delay(Double(index) * 0.16),
-              value: pulse
-            )
-        }
-      }
-      .accessibilityHidden(true)
-      if let step {
-        Text(name).lineLimit(1)
-        Text(step).foregroundStyle(FleetPalette.text).lineLimit(1).layoutPriority(1)
-      } else {
-        Text(label ?? strings.workingLabel(name: name)).lineLimit(1)
-      }
-    }
-    .fleetFont(.caption1, weight: .medium)
-    .foregroundStyle(FleetPalette.secondary)
-    .padding(.horizontal, 12)
-    .padding(.vertical, 5)
-    .background(.ultraThinMaterial, in: Capsule())
-    .onAppear { pulse = true }
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("conversationWorkingCapsule")
   }
 }
 

@@ -80,8 +80,8 @@ struct CommodoreRoutinesView: View {
     VStack(spacing: 12) {
       ProgressView()
       Text(store.strings.loading)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -90,129 +90,91 @@ struct CommodoreRoutinesView: View {
     VStack(spacing: 12) {
       Image(systemName: "exclamationmark.triangle")
         .font(.system(size: 28))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Text(message)
-        .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
-      Button(store.strings.retry) {
-        Task { await store.load() }
-      }
-      .buttonStyle(.borderedProminent)
+      Button { Task { await store.load() } } label: { SettingsPrimaryLabel(title: store.strings.retry) }
+        .buttonStyle(.plain)
     }
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var contentList: some View {
-    List {
-      if let errorMessage = store.errorMessage {
-        Section {
-          HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill")
-              .foregroundStyle(.red)
-            Text(errorMessage)
-              .fleetFont(.footnote)
-              .foregroundStyle(.red)
-            Spacer(minLength: 4)
-            Button {
-              store.errorMessage = nil
-            } label: {
-              Image(systemName: "xmark")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-          }
+    ScrollView {
+      VStack(alignment: .leading, spacing: FleetSpace.xl) {
+        if let errorMessage = store.errorMessage {
+          banner(errorMessage, color: FleetPalette.coral) { store.errorMessage = nil }
         }
-      }
-
-      if let notice = store.notice {
-        Section {
-          HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-              .foregroundStyle(.secondary)
-            Text(notice)
-              .fleetFont(.footnote)
-              .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Button {
-              store.notice = nil
-            } label: {
-              Image(systemName: "xmark")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-          }
+        if let notice = store.notice {
+          banner(notice, color: FleetPalette.secondary) { store.notice = nil }
         }
-      }
 
-      if store.routines.isEmpty {
-        Section {
-          VStack(alignment: .leading, spacing: 8) {
+        if store.routines.isEmpty {
+          VStack(alignment: .leading, spacing: FleetSpace.s) {
             Text(store.strings.emptyTitle)
-              .fleetFont(.body)
+              .fleetText(.body)
+              .foregroundStyle(FleetPalette.text)
             Text(store.strings.emptyExample)
-              .fleetFont(.footnote)
-              .foregroundStyle(.secondary)
+              .fleetText(.aux)
+              .foregroundStyle(FleetPalette.secondary)
           }
-          .padding(.vertical, 8)
-        }
-      } else {
-        Section {
-          ForEach(store.routines) { routine in
-            RoutineRowView(
-              routine: routine,
-              scheduleText: RoutinesFormatter.scheduleWord(
-                routine,
+          .padding(.horizontal, FleetSpace.l)
+        } else {
+          CardSection {
+            ForEach(Array(store.routines.enumerated()), id: \.element.id) { index, routine in
+              if index > 0 { SettingsRowLine() }
+              RoutineRowView(
+                routine: routine,
+                scheduleText: RoutinesFormatter.scheduleWord(
+                  routine,
+                  strings: store.strings,
+                  timeZoneIdentifier: store.snapshot?.routineTimeZone
+                ),
+                isBusy: store.isBusy,
                 strings: store.strings,
-                timeZoneIdentifier: store.snapshot?.routineTimeZone
-              ),
-              nextRunText: routine.enabled
-                ? RoutinesFormatter.timeWord(
-                    store.snapshot?.nextRunAtMs(for: routine.id),
-                    strings: store.strings,
-                    timeZoneIdentifier: store.snapshot?.routineTimeZone
-                  )
-                : nil,
-              isBusy: store.isBusy,
-              strings: store.strings,
-              onSelect: { selectedRoutineId = routine.id },
-              onToggle: { enabled in
-                Task { _ = await store.toggle(routine, enabled: enabled) }
-              }
-            )
-          }
-        } header: {
-          HStack {
-            Text(
-              store.strings.countSummary(
-                enabled: store.snapshot?.enabledCount ?? 0,
-                total: store.routines.count
+                onSelect: { selectedRoutineId = routine.id },
+                onToggle: { enabled in
+                  Task { _ = await store.toggle(routine, enabled: enabled) }
+                }
               )
-            )
-            Spacer()
-            if let tz = store.snapshot?.routineTimeZone {
-              Text(tz)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             }
           }
         }
       }
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.s)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
-    .listStyle(.insetGrouped)
+    .background(FleetPalette.canvas.ignoresSafeArea())
     .refreshable {
       await store.load(showLoadingIndicator: false)
     }
+  }
+
+  private func banner(_ text: String, color: Color, onClose: @escaping () -> Void) -> some View {
+    HStack(spacing: FleetSpace.s) {
+      Text(text).fleetText(.aux).foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading)
+      Button(action: onClose) {
+        Image(systemName: "xmark")
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(FleetPalette.secondary)
+          .frame(width: FleetSpace.touch, height: FleetSpace.touch)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(store.strings.close)
+    }
+    .padding(.leading, FleetSpace.l)
   }
 }
 
 private struct RoutineRowView: View {
   let routine: CommodoreRoutine
   let scheduleText: String
-  let nextRunText: String?
   let isBusy: Bool
   let strings: RoutinesStrings
   let onSelect: () -> Void
@@ -222,28 +184,13 @@ private struct RoutineRowView: View {
     HStack(spacing: 12) {
       Button(action: onSelect) {
         VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 6) {
-            Text(routine.name)
-              .fleetFont(.body, weight: .medium)
-              .foregroundStyle(routine.enabled ? .primary : .secondary)
-              .lineLimit(2)
-            if !routine.enabled {
-              Text(strings.offBadge)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.14), in: Capsule())
-            }
-          }
+          Text(routine.name)
+            .fleetText(.body)
+            .foregroundStyle(routine.enabled ? FleetPalette.text : FleetPalette.secondary)
+            .lineLimit(2)
           Text(scheduleText)
-            .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
-          if let nextRunText, nextRunText != "—" {
-            Text("\(strings.nextRunLabel) · \(nextRunText)")
-              .fleetFont(.caption1)
-              .foregroundStyle(.tertiary)
-          }
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -259,11 +206,11 @@ private struct RoutineRowView: View {
         EmptyView()
       }
       .labelsHidden()
+      .toggleStyle(SettingsSwitchStyle())
       .disabled(isBusy)
       .accessibilityLabel("\(routine.name) · \(routine.enabled ? strings.turnOff : strings.turnOn)")
     }
-    .padding(.vertical, 4)
-    .opacity(routine.enabled ? 1.0 : 0.72)
+    .cardRow()
   }
 }
 
@@ -281,104 +228,108 @@ private struct RoutineDetailSheet: View {
 
   var body: some View {
     List {
-      Section {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(routine.name)
-            .fleetFont(.headline, weight: .semibold)
+      Group {
+        Section {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(routine.name)
+              .fleetText(.body, weight: .medium)
 
-          LabeledContent(strings.scheduleLabel) {
-            Text(
-              RoutinesFormatter.scheduleWord(
-                routine,
-                strings: strings,
-                timeZoneIdentifier: timeZoneIdentifier
-              )
-            )
-            .multilineTextAlignment(.trailing)
-          }
-          .fleetFont(.footnote)
-
-          if let timeZoneIdentifier {
-            LabeledContent(strings.timeZoneLabel, value: timeZoneIdentifier)
-              .fleetFont(.footnote)
-          }
-
-          LabeledContent(strings.nextRunLabel) {
-            Text(
-              routine.enabled
-                ? RoutinesFormatter.timeWord(
-                    nextRunAtMs,
-                    strings: strings,
-                    timeZoneIdentifier: timeZoneIdentifier
-                  )
-                : strings.offLabel
-            )
-            .multilineTextAlignment(.trailing)
-          }
-          .fleetFont(.footnote)
-
-          if let lastRunAtMs = routine.lastRunAtMs {
-            LabeledContent(strings.lastRunLabel) {
+            LabeledContent(strings.scheduleLabel) {
               Text(
-                RoutinesFormatter.timeWord(
-                  lastRunAtMs,
+                RoutinesFormatter.scheduleWord(
+                  routine,
                   strings: strings,
                   timeZoneIdentifier: timeZoneIdentifier
                 )
               )
               .multilineTextAlignment(.trailing)
             }
-            .fleetFont(.footnote)
+            .fleetText(.aux)
+
+            if let timeZoneIdentifier {
+              LabeledContent(strings.timeZoneLabel, value: timeZoneIdentifier)
+                .fleetText(.aux)
+            }
+
+            LabeledContent(strings.nextRunLabel) {
+              Text(
+                routine.enabled
+                  ? RoutinesFormatter.timeWord(
+                      nextRunAtMs,
+                      strings: strings,
+                      timeZoneIdentifier: timeZoneIdentifier
+                    )
+                  : strings.offLabel
+              )
+              .multilineTextAlignment(.trailing)
+            }
+            .fleetText(.aux)
+
+            if let lastRunAtMs = routine.lastRunAtMs {
+              LabeledContent(strings.lastRunLabel) {
+                Text(
+                  RoutinesFormatter.timeWord(
+                    lastRunAtMs,
+                    strings: strings,
+                    timeZoneIdentifier: timeZoneIdentifier
+                  )
+                )
+                .multilineTextAlignment(.trailing)
+              }
+              .fleetText(.aux)
+            }
           }
+          .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
-      }
 
-      Section(strings.taskLabel) {
-        Text(routine.task)
-          .fleetFont(.body)
-          .textSelection(.enabled)
-      }
-
-      Section {
-        Button {
-          armedForRemoval = false
-          Task { await onToggle(!routine.enabled) }
-        } label: {
-          Label(
-            routine.enabled ? strings.turnOff : strings.turnOn,
-            systemImage: routine.enabled ? "pause.fill" : "play.fill"
-          )
+        Section(strings.taskLabel) {
+          Text(routine.task)
+            .fleetText(.body)
+            .textSelection(.enabled)
         }
-        .disabled(isBusy)
 
-        Button {
-          armedForRemoval = false
-          Task { await onRunNow() }
-        } label: {
-          Label(strings.runNow, systemImage: "bolt.fill")
-        }
-        .disabled(isBusy || !routine.enabled)
-      }
-
-      Section {
-        Button(role: .destructive) {
-          if !armedForRemoval {
-            armedForRemoval = true
-          } else {
-            Task { await onRemove() }
+        Section {
+          Button {
+            armedForRemoval = false
+            Task { await onToggle(!routine.enabled) }
+          } label: {
+            Label(
+              routine.enabled ? strings.turnOff : strings.turnOn,
+              systemImage: routine.enabled ? "pause.fill" : "play.fill"
+            )
           }
-        } label: {
-          Label(
-            armedForRemoval ? strings.confirmRemove : strings.remove,
-            systemImage: "trash"
-          )
-          .fontWeight(armedForRemoval ? .semibold : .regular)
+          .disabled(isBusy)
+
+          Button {
+            armedForRemoval = false
+            Task { await onRunNow() }
+          } label: {
+            Label(strings.runNow, systemImage: "bolt.fill")
+          }
+          .disabled(isBusy || !routine.enabled)
         }
-        .disabled(isBusy)
+
+        Section {
+          Button(role: .destructive) {
+            if !armedForRemoval {
+              armedForRemoval = true
+            } else {
+              Task { await onRemove() }
+            }
+          } label: {
+            Label(
+              armedForRemoval ? strings.confirmRemove : strings.remove,
+              systemImage: "trash"
+            )
+            .fontWeight(armedForRemoval ? .semibold : .regular)
+          }
+          .disabled(isBusy)
+        }
       }
+      .listRowBackground(FleetPalette.card)
     }
     .listStyle(.insetGrouped)
+    .fleetFormSurface()
     .onChange(of: routine.id) { _, _ in
       armedForRemoval = false
     }

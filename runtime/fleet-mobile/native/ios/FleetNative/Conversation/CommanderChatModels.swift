@@ -152,6 +152,25 @@ struct CommanderEntry: Equatable, Sendable, Identifiable {
   let owner: String
   let speaker: CommanderSpeaker
   var body: Body
+
+  /// The chat draws what the person and the commander said, a member's answer to the person's own words, questions,
+  /// and failures the person must know of. A member answering the commander is mail between sessions.
+  /// The journal still reads tool calls, mail between sessions and host notices; they are never drawn.
+  func isConversation(commanderId: String) -> Bool {
+    switch body {
+    case .message(let message):
+      switch speaker {
+      case .commodore, .named: return false
+      case .participant(let id) where id != commanderId && !message.answersPerson: return false
+      case .human, .participant: break
+      }
+      return !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !message.quotes.isEmpty || !message.attachmentIds.isEmpty
+    case .ask, .failure: return true
+    case .command(_, let state, _): return state == .failed
+    case .relay, .notice: return false
+    }
+  }
 }
 
 struct CommanderMessage: Equatable, Sendable {
@@ -165,6 +184,8 @@ struct CommanderMessage: Equatable, Sendable {
   var quotes: [ConversationQuote] = []
   var attachmentIds: [String] = []
   var media: [ConversationReadMedia] = []
+  /// Said in a turn the person opened or joined by speaking to this participant directly.
+  var answersPerson = false
 }
 
 /// One participant's conversation.
@@ -185,6 +206,8 @@ struct CommanderJournal: Equatable, Sendable {
   private var draftId: String?
   private var turn: String?
   private var lastClosedTurn: String?
+  /// Whether the open turn holds the person's own words. A new turn starts without them.
+  private var turnIsForPerson = false
   private var queue: [CommanderEntry] = []
   private var queueSeen: [String: Double] = [:]
 
@@ -234,6 +257,7 @@ struct CommanderJournal: Equatable, Sendable {
         turn = open()
         lastClosedTurn = nil
         step = "think"
+        turnIsForPerson = false
       }
       let origin = event.by, human = origin?.kind == "plugin" ? origin?.humanInput : nil
       let raw = event.text ?? ""
@@ -247,6 +271,8 @@ struct CommanderJournal: Equatable, Sendable {
       if origin?.kind == "objectiveRecord", origin?.roster == true, origin?.objectiveId != owner { break }
       let speaker: CommanderSpeaker = human?.author == "commodore" ? .commodore
         : origin?.kind == "objectiveRecord" ? .named(origin?.title ?? "") : .human
+      // A copy that names its target was said to someone else. Words to everyone are copies without one.
+      if speaker == .human, human?.copy != true || human?.targetObjectiveId == nil { turnIsForPerson = true }
       let split = ConversationQuoteCodec.split(human?.act == nil ? raw : Self.unquoted(raw))
       append(CommanderEntry(
         id: human.map { "human:\($0.id)" } ?? id, at: at, owner: owner, speaker: speaker,
@@ -273,7 +299,8 @@ struct CommanderJournal: Equatable, Sendable {
         turn = turn ?? open()
         draftId = id
         append(CommanderEntry(id: id, at: at, owner: owner, speaker: me,
-                              body: .message(CommanderMessage(text: String(text.prefix(Self.textLimit)), isStreaming: true))))
+                              body: .message(CommanderMessage(text: String(text.prefix(Self.textLimit)), isStreaming: true,
+                                                              answersPerson: turnIsForPerson))))
       }
 
     case "text":
@@ -285,7 +312,7 @@ struct CommanderJournal: Equatable, Sendable {
         entries[index].body = .message(message)
       } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         turn = turn ?? open()
-        append(CommanderEntry(id: id, at: at, owner: owner, speaker: me, body: .message(CommanderMessage(text: text))))
+        append(CommanderEntry(id: id, at: at, owner: owner, speaker: me, body: .message(CommanderMessage(text: text, answersPerson: turnIsForPerson))))
       }
       draftId = nil
 
@@ -342,6 +369,7 @@ struct CommanderJournal: Equatable, Sendable {
       closeDraft()
       lastClosedTurn = turn
       turn = nil
+      turnIsForPerson = false
       step = nil
       if event.ok == false, event.stopped != true {
         append(failure("turn_failed", id: "failure:\(lastClosedTurn ?? String(row.seq))", at: at))
