@@ -949,20 +949,23 @@ impl FleetChromeHost {
             return FleetChromeResult::err("host_registration_failed");
         }
 
-        let reload_tx = {
+        let (connected, reload_tx) = {
             let mut s = self.inner.lock();
             s.installed = true;
             if s.active_peer.is_none() {
                 s.bound_profile = None;
             }
             s.error = None;
-            s.active_peer
+            let reload_tx = s
+                .active_peer
                 .as_ref()
                 .filter(|p| p.version.as_deref() != Some(FLEET_CHROME_AVAILABLE_VERSION))
-                .map(|p| p.tx.clone())
+                .map(|p| p.tx.clone());
+            (s.active_peer.is_some(), reload_tx)
         };
 
-        if self.copy_folder_to_clipboard().is_err() {
+        // A connected extension reloads by itself, so an update leaves the person's clipboard alone.
+        if !connected && self.copy_folder_to_clipboard().is_err() {
             self.log.info("fleet-chrome clipboard copy skipped: clipboard_copy_failed");
         }
         if let Some(tx) = reload_tx {
