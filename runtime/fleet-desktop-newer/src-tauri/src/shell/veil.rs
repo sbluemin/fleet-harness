@@ -10,6 +10,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicU64;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -340,6 +342,8 @@ pub struct VeilController {
     entry_html_path: PathBuf,
     #[cfg(target_os = "macos")]
     active_veil: Mutex<Option<NativeVeilPtr>>,
+    #[cfg(target_os = "macos")]
+    veil_gen: Arc<AtomicU64>,
     signal_ready_flag: AtomicBool,
     signal_ready_notify: Notify,
     console_version: Mutex<Option<String>>,
@@ -361,6 +365,8 @@ impl VeilController {
             entry_html_path,
             #[cfg(target_os = "macos")]
             active_veil: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            veil_gen: Arc::new(AtomicU64::new(0)),
             signal_ready_flag: AtomicBool::new(false),
             signal_ready_notify: Notify::new(),
             console_version: Mutex::new(None),
@@ -470,13 +476,31 @@ impl VeilController {
         }
 
         let started = Instant::now();
-        let mounted = tokio::time::timeout(
-            Duration::from_millis(600),
+        // macOS keeps Electron's 600ms budget unchanged. Windows creates a new child WebView2
+        // controller on demand, so allow 2000ms for loaded VMs before falling back without a veil.
+        let show_timeout_ms: u64 = if cfg!(target_os = "windows") { 2_000 } else { 600 };
+        let mounted = match tokio::time::timeout(
+            Duration::from_millis(show_timeout_ms),
             self.mount_farewell_veil(&window),
         )
         .await
-        .ok()
-        .flatten();
+        {
+            Ok(Some(res)) => Some(res),
+            Ok(None) => {
+                self.log.info(format!(
+                    "quit farewell veil skipped (mount failed after {}ms)",
+                    started.elapsed().as_millis()
+                ));
+                None
+            }
+            Err(_) => {
+                self.log.info(format!(
+                    "quit farewell veil timed out after {}ms (limit={show_timeout_ms}ms)",
+                    started.elapsed().as_millis()
+                ));
+                None
+            }
+        };
 
         let Some((reduced, shown_at)) = mounted else {
             self.dismiss_veil();
@@ -505,22 +529,45 @@ impl VeilController {
     }
 
     async fn mount_farewell_veil(&self, window: &WebviewWindow) -> Option<(bool, Instant)> {
-        if !self.mount_veil_view(window, true).await {
+        let t0 = Instant::now();
+        let zoom_factor = self.window_ctrl.zoom_factor();
+        // Measure the Console brand anchor on the main window in parallel with mounting the veil.
+        let (mounted, brand_target) = tokio::join!(
+            self.mount_veil_view(window, true),
+            self.measure_brand_target(window, 120),
+        );
+        if !mounted {
             return None;
         }
-        let zoom_factor = self.window_ctrl.zoom_factor();
+        let mount_ms = t0.elapsed().as_millis();
+        #[cfg(not(target_os = "windows"))]
         self.set_veil_zoom(zoom_factor);
-        let brand_target = self.measure_brand_target(window, 120).await;
+
+        let t_veiled = Instant::now();
+        let veiled_snap = self.build_farewell_snapshot("veiled", zoom_factor, brand_target.clone());
+        let veiled_and_reduced = format!(
+            "{}\nmatchMedia('(prefers-reduced-motion: reduce)').matches ? '1' : '0'",
+            snapshot_script(&veiled_snap)
+        );
         let reduced = self
-            .eval_on_veil("matchMedia('(prefers-reduced-motion: reduce)').matches ? '1' : '0'")
+            .eval_on_veil(&veiled_and_reduced)
             .await
             .as_deref()
             == Some("1");
-        let veiled_snap = self.build_farewell_snapshot("veiled", zoom_factor, brand_target.clone());
-        let _ = self.eval_on_veil(&snapshot_script(&veiled_snap)).await;
+        let veiled_ms = t_veiled.elapsed().as_millis();
+
+        #[cfg(target_os = "windows")]
+        super::veil_windows::present_veil(&self.ctx.app, window).await;
+
         tokio::time::sleep(Duration::from_millis(FAREWELL_FIRST_FRAME_MS)).await;
+        let t_shown = Instant::now();
         let shown_snap = self.build_farewell_snapshot("shown", zoom_factor, brand_target);
         let _ = self.eval_on_veil(&snapshot_script(&shown_snap)).await;
+        let shown_ms = t_shown.elapsed().as_millis();
+        let total_ms = t0.elapsed().as_millis();
+        self.log.info(format!(
+            "quit farewell veil ready: mount+brand={mount_ms}ms veiled={veiled_ms}ms shown={shown_ms}ms total={total_ms}ms"
+        ));
         Some((reduced, Instant::now()))
     }
 
@@ -608,6 +655,7 @@ impl VeilController {
     pub fn dismiss_veil(&self) {
         #[cfg(target_os = "macos")]
         {
+            self.veil_gen.fetch_add(1, Ordering::SeqCst);
             let Some(ptr) = self.active_veil.lock().take() else { return };
             let raw = ptr.0;
             let window = self.window_ctrl.main_window();
@@ -641,6 +689,8 @@ impl VeilController {
         self.dismiss_veil();
         #[cfg(target_os = "macos")]
         {
+            let my_gen = self.veil_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            let veil_gen_cb = self.veil_gen.clone();
             let html_path = std::fs::canonicalize(&self.entry_html_path)
                 .unwrap_or_else(|_| self.entry_html_path.clone());
             let dir_path = html_path
@@ -661,6 +711,10 @@ impl VeilController {
                     WKWebViewConfiguration,
                 };
 
+                if veil_gen_cb.load(Ordering::SeqCst) != my_gen {
+                    let _ = tx.send(None);
+                    return;
+                }
                 let Some(mtm) = MainThreadMarker::new() else {
                     let _ = tx.send(None);
                     return;
@@ -724,6 +778,23 @@ impl VeilController {
             let Ok(Some(raw)) = rx.await else {
                 return false;
             };
+            if self.veil_gen.load(Ordering::SeqCst) != my_gen {
+                dispatch2::DispatchQueue::main().exec_async(move || unsafe {
+                    use objc2::{rc::Retained, MainThreadMarker};
+                    use objc2_web_kit::{WKContentWorld, WKWebView};
+                    let view: Retained<WKWebView> = Retained::from_raw(raw as *mut WKWebView)
+                        .expect("valid retained veil WKWebView");
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        let world = WKContentWorld::defaultClientWorld(mtm);
+                        view.configuration()
+                            .userContentController()
+                            .removeAllScriptMessageHandlersFromContentWorld(&world);
+                    }
+                    view.removeFromSuperview();
+                    drop(view);
+                });
+                return false;
+            }
             *self.active_veil.lock() = Some(NativeVeilPtr(raw));
 
             // Wait briefly for the local HTML document DOM to finish parsing (typically < 15ms).
@@ -742,11 +813,16 @@ impl VeilController {
         }
         #[cfg(target_os = "windows")]
         {
+            let t_mount = Instant::now();
             let bg_rgba = super::window::parse_hex_rgba_u8(&self.state.remembered_canvas_color());
+            let start_visible = !transparent;
+            let initial_zoom = transparent.then(|| self.window_ctrl.zoom_factor());
             if !super::veil_windows::mount_veil_view(
                 window,
                 &self.entry_html_path,
                 transparent,
+                start_visible,
+                initial_zoom,
                 bg_rgba,
                 &self.log,
             )
@@ -754,19 +830,29 @@ impl VeilController {
             {
                 return false;
             }
-            for _ in 0..80 {
+            let t_dom = Instant::now();
+            for _ in 0..300 {
                 if self
                     .eval_on_veil(
-                        "(document.readyState === 'complete' && document.getElementById('status-title')) ? '1' : '0'",
+                        "(document.readyState !== 'loading' && document.getElementById('status-title')) ? '1' : '0'",
                     )
                     .await
                     .as_deref()
                     == Some("1")
                 {
+                    self.log.info(format!(
+                        "windows veil doc ready in {}ms (total_mount={}ms, transparent={transparent})",
+                        t_dom.elapsed().as_millis(),
+                        t_mount.elapsed().as_millis(),
+                    ));
                     return true;
                 }
-                tokio::time::sleep(Duration::from_millis(15)).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
+            self.log.info(format!(
+                "windows veil doc poll exhausted after {}ms (transparent={transparent})",
+                t_dom.elapsed().as_millis()
+            ));
             true
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -776,6 +862,7 @@ impl VeilController {
         }
     }
 
+    #[cfg(not(target_os = "windows"))]
     fn set_veil_zoom(&self, _factor: f64) {
         #[cfg(target_os = "macos")]
         {
@@ -786,10 +873,6 @@ impl VeilController {
                 let veil: &WKWebView = &*(raw as *const WKWebView);
                 veil.setPageZoom(factor);
             });
-        }
-        #[cfg(target_os = "windows")]
-        {
-            super::veil_windows::set_veil_zoom(&self.ctx.app, _factor);
         }
     }
 

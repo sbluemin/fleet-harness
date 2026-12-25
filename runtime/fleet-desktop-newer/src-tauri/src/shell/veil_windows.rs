@@ -8,10 +8,10 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -69,6 +69,7 @@ thread_local! {
 }
 
 static FOCUS_PENDING: AtomicBool = AtomicBool::new(false);
+static VEIL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 struct ResetCell<'a>(&'a Cell<bool>);
 impl Drop for ResetCell<'_> {
@@ -138,14 +139,20 @@ fn is_expected_entry_source(source_url: &str, expected_canonical: &Path) -> bool
 }
 
 /// Mounts the child WebView2 veil on top of `window`'s client area.
+/// When `start_visible` is `false` (used by Quit Farewell), the controller stays hidden until
+/// `present_veil` is called after the initial `veiled` snapshot is pushed, avoiding an opaque flash.
 pub async fn mount_veil_view(
     window: &WebviewWindow,
     entry_html: &Path,
     transparent: bool,
+    start_visible: bool,
+    initial_zoom: Option<f64>,
     background_rgba: Option<(u8, u8, u8, u8)>,
     log: &Logger,
 ) -> bool {
+    let t_start = Instant::now();
     dismiss_veil(&window.app_handle().clone());
+    let my_gen = VEIL_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let expected_canonical =
         std::fs::canonicalize(entry_html).unwrap_or_else(|_| entry_html.to_path_buf());
     let Some(file_url) = file_url_for(entry_html) else {
@@ -160,11 +167,19 @@ pub async fn mount_veil_view(
         return false;
     };
     let hwnd_raw = raw_hwnd.0 as usize;
-    let (tx, rx) = oneshot::channel::<Result<(), String>>();
+    let (tx, rx) = oneshot::channel::<Result<u64, String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
     let tx_err = tx_slot.clone();
+    let log_cb = log.clone();
 
     let sent = window.with_webview(move |view| unsafe {
+        if VEIL_GENERATION.load(Ordering::SeqCst) != my_gen {
+            let sender = tx_slot.lock().take();
+            if let Some(sender) = sender {
+                let _ = sender.send(Err("veil superseded before controller create".into()));
+            }
+            return;
+        }
         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
         let existing_children = direct_children(hwnd);
         let env = view.environment();
@@ -174,7 +189,7 @@ pub async fn mount_veil_view(
         let res = env.CreateCoreWebView2Controller(
             hwnd,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |status, controller| {
-                let finish = |res: Result<(), String>| {
+                let finish = |res: Result<u64, String>| {
                     let sender = tx_done.lock().take();
                     if let Some(sender) = sender {
                         let _ = sender.send(res);
@@ -188,6 +203,16 @@ pub async fn mount_veil_view(
                     finish(Err("CreateCoreWebView2Controller returned null controller".into()));
                     return Ok(());
                 };
+                if VEIL_GENERATION.load(Ordering::SeqCst) != my_gen {
+                    let _ = controller.SetIsVisible(false);
+                    let _ = controller.Close();
+                    log_cb.info(format!(
+                        "windows veil controller arrived stale after {}ms (gen={my_gen}); closed",
+                        t_start.elapsed().as_millis()
+                    ));
+                    finish(Err("veil controller arrived after dismiss/supersede".into()));
+                    return Ok(());
+                }
                 window_windows::forward_shortcuts(&controller);
                 let webview = match controller.CoreWebView2() {
                     Ok(w) => w,
@@ -229,28 +254,35 @@ pub async fn mount_veil_view(
                         });
                     }
                 }
+                if let Some(zoom) = initial_zoom {
+                    if zoom > 0.0 && zoom.is_finite() {
+                        let _ = controller.SetZoomFactor(zoom);
+                    }
+                }
                 let mut rect = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rect);
                 let _ = controller.SetBounds(rect);
-                let _ = controller.SetIsVisible(true);
+                let _ = controller.SetIsVisible(start_visible);
 
                 // Win32 inserts newly created WS_CHILD windows at the bottom of the sibling Z-order
-                // (behind Tauri's main WebView2). Promote the veil's child HWND to HWND_TOP so it
-                // covers the main document cleanly (while the owned WS_POPUP caption overlay stays above).
+                // (behind Tauri's main WebView2). Track the veil's child HWND so we can promote it
+                // to HWND_TOP when visible (keeping the layered caption overlay and top resize strip above).
                 let veil_hwnd = direct_children(hwnd)
                     .into_iter()
                     .find(|c| !existing_children.contains(c))
                     .map(|raw| HWND(raw as *mut core::ffi::c_void));
-                if let Some(vh) = veil_hwnd {
-                    let _ = SetWindowPos(
-                        vh,
-                        Some(HWND_TOP),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
+                if start_visible {
+                    if let Some(vh) = veil_hwnd {
+                        let _ = SetWindowPos(
+                            vh,
+                            Some(HWND_TOP),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
                 }
 
                 // Private reply channel for `wait_for_retry_action` and `choose_startup_console`.
@@ -285,16 +317,20 @@ pub async fn mount_veil_view(
                 );
 
                 let _ = webview.Navigate(&HSTRING::from(url_clone));
-                if std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+                if start_visible
+                    && std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1")
+                {
                     let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
 
                 if let Some(old) = swap_veil(Some(ActiveVeil { controller, webview, veil_hwnd })) {
                     let _ = old.controller.Close();
                 }
-                // Keep transparent Windows caption buttons above and hit-testable over the veil.
-                window_windows::raise_caption_overlay();
-                finish(Ok(()));
+                if start_visible {
+                    // Keep transparent Windows caption buttons above and hit-testable over the veil.
+                    window_windows::raise_caption_overlay();
+                }
+                finish(Ok(t_start.elapsed().as_millis() as u64));
                 Ok(())
             })),
         );
@@ -311,7 +347,12 @@ pub async fn mount_veil_view(
         return false;
     }
     let ok = match tokio::time::timeout(Duration::from_secs(3), rx).await {
-        Ok(Ok(Ok(()))) => true,
+        Ok(Ok(Ok(create_ms))) => {
+            log.info(format!(
+                "windows veil controller ready in {create_ms}ms (transparent={transparent})"
+            ));
+            true
+        }
         Ok(Ok(Err(err))) => {
             log.error(format!("windows veil creation failed: {err}"));
             false
@@ -321,11 +362,12 @@ pub async fn mount_veil_view(
             false
         }
         Err(_) => {
+            VEIL_GENERATION.fetch_add(1, Ordering::SeqCst);
             log.error("windows veil creation timed out after 3s");
             false
         }
     };
-    if ok {
+    if ok && start_visible {
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             for delay_ms in [150u64, 500] {
@@ -339,6 +381,46 @@ pub async fn mount_veil_view(
     ok
 }
 
+/// Reveals a hidden veil (mounted with `start_visible = false`) on top of the main WebView2
+/// while keeping the Windows caption overlay and top resize strip above it.
+pub async fn present_veil(app: &AppHandle, window: &WebviewWindow) {
+    let Ok(raw_hwnd) = window.hwnd() else { return };
+    let hwnd_raw = raw_hwnd.0 as usize;
+    let (tx, rx) = oneshot::channel::<()>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+    let tx_cb = tx_slot.clone();
+    let queued = app.run_on_main_thread(move || {
+        if let Some(active) = active_veil() {
+            unsafe {
+                let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+                let mut rect = RECT::default();
+                if GetClientRect(hwnd, &mut rect).is_ok() {
+                    let _ = active.controller.SetBounds(rect);
+                }
+                let _ = active.controller.SetIsVisible(true);
+                if let Some(vh) = active.veil_hwnd {
+                    let _ = SetWindowPos(
+                        vh,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            window_windows::raise_caption_overlay();
+        }
+        if let Some(s) = tx_cb.lock().take() {
+            let _ = s.send(());
+        }
+    });
+    if queued.is_ok() {
+        let _ = tokio::time::timeout(Duration::from_millis(200), rx).await;
+    }
+}
+
 /// Resizes the active veil controller to match the main window's client rect (`WM_SIZE`)
 /// and keeps its child HWND above the main WebView2.
 pub fn resize_if_active(width: i32, height: i32) {
@@ -349,14 +431,6 @@ pub fn resize_if_active(width: i32, height: i32) {
             let _ = SetWindowPos(vh, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
-}
-
-pub fn set_veil_zoom(app: &AppHandle, factor: f64) {
-    let _ = app.run_on_main_thread(move || {
-        if let Some(active) = active_veil() {
-            let _ = unsafe { active.controller.SetZoomFactor(factor) };
-        }
-    });
 }
 
 /// Moves WebView2 keyboard focus to the main window's WebView2 controller so shortcuts
@@ -429,6 +503,7 @@ pub fn focus_active_webview(app: &AppHandle) {
 }
 
 pub fn dismiss_veil(app: &AppHandle) {
+    VEIL_GENERATION.fetch_add(1, Ordering::SeqCst);
     PENDING_ASYNC.clear();
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
