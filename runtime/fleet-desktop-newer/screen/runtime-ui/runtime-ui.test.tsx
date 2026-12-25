@@ -992,19 +992,27 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
     }
   });
 
-  it("prepares Option A window-level deviceFonts permission ('granted' when available, 'unavailable' when queryLocalFonts is absent)", () => {
+  it("prepares Option A window-level deviceFonts permission ('granted' when bridge or queryLocalFonts is available, 'unavailable' when neither exists)", () => {
     const fake = createMemoryDesktopBridge();
-    const withoutAny = createFontSlot(fake.bridge, { targetWindow: {} as Window });
+    const withBridge = createFontSlot(fake.bridge, { targetWindow: {} as Window });
+    expect(withBridge.deviceFonts.get()).toBe("granted");
+    withBridge.dispose();
+
+    const bridgeWithoutFonts = {
+      ...fake.bridge,
+      shell: { ...fake.bridge.shell, listDeviceFonts: undefined },
+    } as unknown as typeof fake.bridge;
+    const withoutAny = createFontSlot(bridgeWithoutFonts, { targetWindow: {} as Window });
     expect(withoutAny.deviceFonts.get()).toBe("unavailable");
     withoutAny.dispose();
 
-    const withQueryApi = createFontSlot(fake.bridge, {
+    const withQueryApi = createFontSlot(bridgeWithoutFonts, {
       targetWindow: { queryLocalFonts: async () => [] } as unknown as Window,
     });
     expect(withQueryApi.deviceFonts.get()).toBe("granted");
     withQueryApi.dispose();
 
-    const withProvider = createFontSlot(fake.bridge, {
+    const withProvider = createFontSlot(bridgeWithoutFonts, {
       targetWindow: {} as Window,
       deviceFontsProvider: { list: async () => [{ family: "Menlo", monospace: true }] },
     });

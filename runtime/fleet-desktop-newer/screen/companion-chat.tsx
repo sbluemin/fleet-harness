@@ -17,6 +17,7 @@ import {
 } from "./companion-chat-entry.js";
 import { installAppOriginFetch } from "./slots/app-fetch.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
+import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
 
 function bootCompanionChat(): void {
   installAppOriginFetch();
@@ -26,7 +27,15 @@ function bootCompanionChat(): void {
   }
 
   const resolved = resolveCompanionChatBridge();
-  const rawShell = (window.fleetDesktop as { readonly shell?: { readonly windowStartDrag?: () => Promise<unknown> } } | undefined)?.shell;
+  const rawShell = (window.fleetDesktop as {
+    readonly shell?: {
+      readonly windowStartDrag?: () => Promise<unknown>;
+      readonly clipboardWrite?: (input: { readonly text: string } | { readonly pngBytes: Uint8Array }) => Promise<{ readonly ok: boolean }>;
+    };
+  } | undefined)?.shell;
+  if (typeof rawShell?.clipboardWrite === "function") {
+    installWkClipboardFallback((input) => rawShell.clipboardWrite!(input));
+  }
   const disposeWindowDrag = typeof rawShell?.windowStartDrag === "function"
     ? installWindowDragRegion({ startDrag: () => { void rawShell.windowStartDrag?.().catch(() => {}); } })
     : () => {};

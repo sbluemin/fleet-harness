@@ -91,6 +91,25 @@
         "companion-chat"
       ]
     },
+    "shell.listDeviceFonts": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.clipboardWrite": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main",
+        "companion-chat"
+      ]
+    },
     "shell.titleBarSetBand": {
       "budget": {
         "capacity": 20,

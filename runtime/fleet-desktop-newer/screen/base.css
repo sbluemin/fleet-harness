@@ -65,3 +65,7 @@ body,
 .context-rail-chip-slot:empty {
   display: none;
 }
+
+.tfi-stage.fleet-chrome-intro {
+  grid-template-columns: minmax(0, 1fr);
+}

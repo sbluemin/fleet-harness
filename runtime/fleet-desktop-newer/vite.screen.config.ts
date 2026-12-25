@@ -260,6 +260,120 @@ const openInDefaultOsBrowser = (url: string) => { getScreenSlots()?.shell.openEx
         },
       ],
     ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/browser/client/i18n.ts")),
+      [
+        {
+          label: "browserI18n.chromeIntroEn",
+          target: `"terminal.browser.chrome.intro": "Use your signed-in Chrome alongside Fleet Browser.",`,
+          replacement: `"terminal.browser.chrome.intro": "Use your signed-in Chrome directly with Fleet.",`,
+        },
+        {
+          label: "browserI18n.chromeIntroKo",
+          target: `"terminal.browser.chrome.intro": "로그인된 일반 Chrome을 플릿 브라우저와 별도로 연결해요.",`,
+          replacement: `"terminal.browser.chrome.intro": "로그인된 일반 Chrome을 연결해요.",`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/onboarding/client/fleet-chrome-intro.tsx")),
+      [
+        {
+          label: "onboarding.fleetChromeIntroSingleCard",
+          target: `{(["chrome", "browser"] as const).map((tool) => (`,
+          replacement: `{(["chrome"] as const).map((tool) => (`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/commodore/client/composer-tool-items.tsx")),
+      [
+        {
+          label: "composerToolItems.dropFleetBrowserTool",
+          target: `  const plugins = [
+    item({ kind: "tool", id: "browser" }, browser, t("composer.deck.browserDesc"), tools.browser.disabledReason),
+    ...(tools.chrome.connected
+      ? [item({ kind: "tool", id: "chrome" }, t("composer.deck.chrome"), t("composer.deck.chromeDesc"), null)]
+      : chromeSettingsItems(tools.chrome, t)),
+    item({ kind: "tool", id: "computer" }, t("composer.deck.computer"), t("composer.deck.computerDesc"), tools.computer.disabledReason),
+  ];`,
+          replacement: `  const plugins = [
+    ...(tools.chrome.connected
+      ? [item({ kind: "tool", id: "chrome" }, t("composer.deck.chrome"), t("composer.deck.chromeDesc"), null)]
+      : chromeSettingsItems(tools.chrome, t)),
+    item({ kind: "tool", id: "computer" }, t("composer.deck.computer"), t("composer.deck.computerDesc"), tools.computer.disabledReason),
+  ];`,
+        },
+        {
+          label: "composerToolItems.dropFleetBrowserTabs",
+          target: `  return { plugins, tabs: tabs.length ? [{ id: "tabs", title: t("composer.deck.section.tabs"), items: tabs }] : [] };`,
+          replacement: `  void tabs;
+  return { plugins, tabs: [] };`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/browser/client/fleet-chrome-card.tsx")),
+      [
+        {
+          label: "fleetChromeCard.setupOwnedByOtherApp",
+          target: `    const status = await readChromeStatus(await activeServer.request(SETUP_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }));`,
+          replacement: `    const res = await activeServer.request(SETUP_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: unknown } | null;
+      if (body?.error === "host_owned_by_other_app" && current === generation && getActiveServer()?.id === activeId) {
+        publish({
+          ...snapshot,
+          status: snapshot.status ? { ...snapshot.status, error: "host_owned_by_other_app" } : snapshot.status,
+          loading: false,
+          busy: false,
+          feedback: null,
+        });
+        return;
+      }
+      throw new Error(\`fleet_chrome_http_\${res.status}\`);
+    }
+    const status = await readChromeStatus(res);`,
+        },
+        {
+          label: "fleetChromeCard.locale",
+          target: `  const t = getBrowserT(useConsoleLocale());`,
+          replacement: `  const locale = useConsoleLocale();
+  const t = getBrowserT(locale);`,
+        },
+        {
+          label: "fleetChromeCard.feedbackOwnedByOtherApp",
+          target: `  const feedbackText = feedback === null
+    ? null
+    : feedback.kind === "setup_failed"`,
+          replacement: `  const ownedByOtherApp = status?.error === "host_owned_by_other_app";
+  const feedbackText = feedback === null || (ownedByOtherApp && feedback.kind === "setup_failed")
+    ? null
+    : feedback.kind === "setup_failed"`,
+        },
+        {
+          label: "fleetChromeCard.errorOwnedByOtherApp",
+          target: `  // Preparing or updating while disconnected also lets another profile connect, so name the button shown now.
+  const errorText = status?.error !== "multi_profile_conflict"
+    ? status?.error`,
+          replacement: `  // Preparing or updating while disconnected also lets another profile connect, so name the button shown now.
+  const errorText = status?.error === "host_owned_by_other_app"
+    ? (locale === "ko"
+        ? "Chrome은 이미 다른 Fleet Console 앱에 연결돼 있어요. 이 앱에서는 연결할 수 없어요."
+        : "Chrome is already connected to another Fleet Console app, so this app can't connect to it.")
+    : status?.error !== "multi_profile_conflict"
+    ? status?.error`,
+        },
+      ],
+    ],
   ]);
 
   let isBuild = false;
