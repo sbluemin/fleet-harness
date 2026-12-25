@@ -215,22 +215,12 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     .tint(FleetPalette.text)
     .navigationTitle(name)
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      // The big name below speaks for the screen; the bar keeps only the round back (web detail bar).
-      ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-      ToolbarItem(placement: .topBarLeading) {
-        Button(action: onClose) {
-          Image(systemName: "chevron.left")
-            .font(.system(size: 16, weight: .semibold))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(isKorean ? "대화로 돌아가기" : "Back to conversation")
-        .accessibilityIdentifier("commodoreDetailBackButton")
-      }
-    }
     .accessibilityAction(.escape, onClose)
     .accessibilityIdentifier("commodoreDetailView")
+    .fleetPushedBar {
+      CommodoreBar(title: isKorean ? "사령관" : "Commodore", backLabel: isKorean ? "대화로 돌아가기" : "Back to conversation",
+                   backId: "commodoreDetailBackButton", onBack: onClose)
+    }
     .refreshable { await refresh() }
     .task { await load() }
     .onAppear {
@@ -562,6 +552,28 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
 
   @ViewBuilder
   private func destination(_ section: CommodoreDetailSection) -> some View {
+    if section == .map {
+      sectionBody(section) // brings its own bar, whose back closes a panel first
+    } else {
+      // The bar comes after the identifier, or its buttons would carry the screen's.
+      let stepBack = section == .info ? infoStepBack : nil
+      sectionBody(section)
+        .accessibilityIdentifier("commodoreDetailSection.\(section.rawValue)")
+        .fleetPushedBar(onSwipeBack: stepBack) {
+          CommodoreBar(title: section.title(isKorean), backLabel: isKorean ? "뒤로" : "Back") {
+            if let stepBack { stepBack() } else if path.last == section { path.removeLast() }
+          }
+        }
+    }
+  }
+
+  /// An open edit, then an open memory entry, closes before the screen does (web `memoryTrail`).
+  private var infoStepBack: (() -> Void)? {
+    if profile.editingDescription { return { profile.closeDescription() } }
+    return memory.trail.isEmpty ? nil : { memory.popTrail() }
+  }
+
+  private func sectionBody(_ section: CommodoreDetailSection) -> some View {
     Group {
       switch section {
       case .map:
@@ -596,7 +608,13 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
               ContentUnavailableView(isKorean ? "보관함에 연결할 수 없어요" : "Archive unavailable", systemImage: "archivebox")
             }
           }
-          .navigationTitle(isKorean ? "보관한 완료 목표" : "Archived completed objectives")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(FleetPalette.canvas.ignoresSafeArea())
+          .fleetPushedBar {
+            CommodoreBar(title: isKorean ? "보관한 완료 목표" : "Archived completed", backLabel: isKorean ? "뒤로" : "Back") {
+              showArchive = false
+            }
+          }
         }
       case .theaters:
         CommodoreProfileView(store: profile, focus: .theaters, showsDescription: false, title: section.title(isKorean))
@@ -612,26 +630,8 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
           onOpenObjective: { id in onRequest(OwnerConversationRequest(objectiveId: id)) },
           onRequestReview: { draft in onRequest(OwnerConversationRequest(draft: draft)) }
         )
-        // An open memory entry steps back to the previous entry first (web `memoryTrail`), then to the detail.
         .onChange(of: memory.trail) { _, trail in
           if !trail.isEmpty { profile.closeDescription() }
-        }
-        .navigationBarBackButtonHidden(!memory.trail.isEmpty || profile.editingDescription)
-        .toolbar {
-          if !memory.trail.isEmpty || profile.editingDescription {
-            ToolbarItem(placement: .topBarLeading) {
-              Button {
-                if profile.editingDescription { profile.closeDescription() } else { memory.popTrail() }
-              } label: {
-                Image(systemName: "chevron.left")
-                  .font(.system(size: 17, weight: .semibold))
-                  .frame(width: 44, height: 44)
-                  .contentShape(Rectangle())
-              }
-              .accessibilityLabel(isKorean ? "뒤로" : "Back")
-              .accessibilityIdentifier("commodoreDetailMemoryBackButton")
-            }
-          }
         }
       }
     }
@@ -652,7 +652,6 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     .onDisappear {
       if section == .info || section == .map { profile.closeDescription() }
     }
-    .accessibilityIdentifier("commodoreDetailSection.\(section.rawValue)")
   }
 
   // MARK: Values
@@ -846,6 +845,31 @@ struct CommodoreDescriptionCard: View {
     if let error = store.descriptionError {
       Label(error, systemImage: "exclamationmark.triangle.fill")
         .fleetText(.aux).foregroundStyle(FleetPalette.coral)
+    }
+  }
+}
+
+/// Back and a short name: the bar of every screen under the Commodore detail.
+struct CommodoreBar: View {
+  let title: String
+  let backLabel: String
+  var backId = "commodoreScreenBackButton"
+  let onBack: () -> Void
+
+  var body: some View {
+    FleetTopBar {
+      Button(action: onBack) { FleetBarIcon(symbol: "chevron.left") }
+        .buttonStyle(.plain)
+        .accessibilityLabel(backLabel)
+        .accessibilityIdentifier(backId)
+    } center: {
+      Text(title)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(1)
+        .accessibilityAddTraits(.isHeader)
+    } trailing: {
+      Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
     }
   }
 }
