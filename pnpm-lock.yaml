@@ -78,15 +78,15 @@ importers:
       '@fleet-console/agent-runtime':
         specifier: workspace:*
         version: link:foundation/agent-runtime
+      '@fleet-console/models':
+        specifier: workspace:*
+        version: link:features/models/runtime
       '@fleet-console/approval':
         specifier: workspace:*
         version: link:foundation/approval
       '@fleet-console/infra':
         specifier: workspace:*
         version: link:foundation/infra
-      '@fleet-console/models':
-        specifier: workspace:*
-        version: link:features/models/runtime
       '@fleet-console/process':
         specifier: workspace:*
         version: link:foundation/process
@@ -380,69 +380,6 @@ importers:
       ws:
         specifier: ^8.18.0
         version: 8.21.0
-
-  runtime/fleet-desktop-newer:
-    devDependencies:
-      '@fleet-console/protocol':
-        specifier: workspace:*
-        version: link:../fleet-protocol
-      '@fleet-console/screen':
-        specifier: workspace:*
-        version: link:../fleet-screen
-      '@fleet-console/ui':
-        specifier: workspace:*
-        version: link:../fleet-screen/foundation/ui
-      '@fontsource-variable/cascadia-code':
-        specifier: ^5.2.2
-        version: 5.2.2
-      '@fontsource-variable/fira-code':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource-variable/jetbrains-mono':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/manrope':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/source-code-pro':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource/nanum-gothic-coding':
-        specifier: ^5.3.0
-        version: 5.3.0
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: ^19.0.0
-        version: 19.2.3(@types/react@19.2.17)
-      '@vitejs/plugin-react':
-        specifier: ^5.0.0
-        version: 5.2.0(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-      esbuild:
-        specifier: ^0.27.0
-        version: 0.27.7
-      jsdom:
-        specifier: ^29.1.1
-        version: 29.1.1(@noble/hashes@2.2.0)
-      pretendard:
-        specifier: ^1.3.9
-        version: 1.3.9
-      react:
-        specifier: 19.2.7
-        version: 19.2.7
-      react-dom:
-        specifier: 19.2.7
-        version: 19.2.7(react@19.2.7)
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
-      vite:
-        specifier: ^7.2.7
-        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
-      vitest:
-        specifier: 4.1.10
-        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
 
   runtime/fleet-openui:
     dependencies:

@@ -45,7 +45,6 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 ### fleet-desktop
 
 #### Added
-- 더 가벼운 Mac·Windows 데스크톱 앱 Fleet을 릴리스의 `Fleet-Desktop` 파일로 설치해 써 볼 수 있습니다. Fleet Console과 같은 콘솔, 대화, 목표를 쓰며 두 앱 중 하나만 켤 수 있고, Fleet Browser는 들어 있지 않습니다. Windows 설치 파일에는 서명이 없어 실행 전에 경고가 나올 수 있습니다.
 - 플릿 크롬 확장에 새 버전이 있으면 알림을 받고 한 번에 업데이트할 수 있어요.
 
 #### Changed
