@@ -268,15 +268,11 @@ pub fn install_app_menu(
     // 4) Window Menu
     let win_sub = Submenu::new(app, labels.window, true)?;
     win_sub.append(&PredefinedMenuItem::close_window(app, Some(labels.close_window))?)?;
-    #[cfg(target_os = "macos")]
-    {
-        let _ = win_sub.set_as_windows_menu_for_nsapp();
-    }
 
     let menu = Menu::with_items(app, &[&app_sub, &edit_sub, &view_sub, &win_sub])?;
     app.set_menu(menu)?;
 
-    configure_macos_menu_items(labels.zoom_in);
+    configure_macos_menu_items(app, labels.view, labels.zoom_in);
     Ok(())
 }
 
@@ -616,61 +612,211 @@ fn append_update_item<C: MenuContainer>(
 /// - Visible Zoom In gets exact `⌘+` (`keyEquivalent = "+"`, `Command`)
 /// - Hidden alternate zoom items (`⌘=`, `⌘Num+`, `⌘Num-`) get `hidden = true` AND
 ///   `allowsKeyEquivalentWhenHidden = true` so AppKit honors all 5 zoom shortcuts
-/// - Ensures `NSApp.windowsMenu` is registered after `set_menu` so macOS populates
-///   window management items (Fill, Center, Move & Resize, Full Screen, Window list)
-fn configure_macos_menu_items(zoom_in_title: &'static str) {
+/// - Registers `NSApp.windowsMenu` exactly once per `NSMenu` (avoiding duplicate
+///   separators before the window list across repeated rebuilds/locale switches)
+/// - Inserts a `toggleFullScreen:` item (`⌃⌘F`) if AppKit has not already added one
+///   anywhere in `mainMenu` (so switching UI language on Korean macOS never drops it
+///   and automatic insertion never duplicates it)
+fn configure_macos_menu_items(
+    app: &AppHandle<Wry>,
+    view_title: &'static str,
+    zoom_in_title: &'static str,
+) {
     #[cfg(target_os = "macos")]
     {
-        dispatch2::DispatchQueue::main().exec_async(move || {
-            use objc2::MainThreadMarker;
-            use objc2_app_kit::{NSApplication, NSEventModifierFlags};
-            use objc2_foundation::NSString;
-
-            let Some(mtm) = MainThreadMarker::new() else { return };
-            let app = NSApplication::sharedApplication(mtm);
-            let Some(main_menu) = app.mainMenu() else { return };
-            let count = main_menu.numberOfItems();
-            for i in 0..count {
-                let Some(top_item) = main_menu.itemAtIndex(i) else { continue };
-                let Some(sub) = top_item.submenu() else { continue };
-                // Index 3 is the Window menu (App=0, Edit=1, View=2, Window=3).
-                if i == 3 {
-                    app.setWindowsMenu(Some(&sub));
-                }
-                let sub_count = sub.numberOfItems();
-                for j in 0..sub_count {
-                    let Some(item) = sub.itemAtIndex(j) else { continue };
-                    let title = item.title().to_string();
-                    if title == zoom_in_title {
-                        item.setKeyEquivalent(&NSString::from_str("+"));
-                        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
-                    } else if title == "__hidden_zoom_in_eq" {
-                        item.setKeyEquivalent(&NSString::from_str("="));
-                        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
-                        item.setHidden(true);
-                        item.setAllowsKeyEquivalentWhenHidden(true);
-                    } else if title == "__hidden_zoom_in_num" {
-                        item.setKeyEquivalent(&NSString::from_str("+"));
-                        item.setKeyEquivalentModifierMask(
-                            NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
-                        );
-                        item.setHidden(true);
-                        item.setAllowsKeyEquivalentWhenHidden(true);
-                    } else if title == "__hidden_zoom_out_num" {
-                        item.setKeyEquivalent(&NSString::from_str("-"));
-                        item.setKeyEquivalentModifierMask(
-                            NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
-                        );
-                        item.setHidden(true);
-                        item.setAllowsKeyEquivalentWhenHidden(true);
-                    }
-                }
+        // `app.set_menu` queues `init_app_menu` via `app.run_on_main_thread`; scheduling our
+        // AppKit adjustments on the same FIFO main-thread queue ensures they run right after
+        // the new NSMenu is installed as NSApp.mainMenu.
+        let _ = app.run_on_main_thread(move || {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                apply_macos_menu_items(mtm, view_title, zoom_in_title);
             }
         });
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = zoom_in_title;
+        let _ = (app, view_title, zoom_in_title);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_menu_items(
+    mtm: objc2::MainThreadMarker,
+    view_title: &'static str,
+    zoom_in_title: &'static str,
+) {
+    use objc2::sel;
+    use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+    use objc2_foundation::{ns_string, NSString};
+
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(main_menu) = app.mainMenu() else { return };
+    let count = main_menu.numberOfItems();
+
+    let mut view_menu: Option<objc2::rc::Retained<NSMenu>> = None;
+    let mut win_menu: Option<objc2::rc::Retained<NSMenu>> = None;
+
+    for i in 0..count {
+        let Some(top_item) = main_menu.itemAtIndex(i) else { continue };
+        let Some(sub) = top_item.submenu() else { continue };
+        // Menu order: App=0, Edit=1, View=2, Window=3.
+        if i == 2 {
+            view_menu = Some(sub.clone());
+        } else if i == 3 {
+            win_menu = Some(sub.clone());
+        }
+        let sub_count = sub.numberOfItems();
+        for j in 0..sub_count {
+            let Some(item) = sub.itemAtIndex(j) else { continue };
+            let title = item.title().to_string();
+            if title == zoom_in_title {
+                item.setKeyEquivalent(&NSString::from_str("+"));
+                item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+            } else if title == "__hidden_zoom_in_eq" {
+                item.setKeyEquivalent(&NSString::from_str("="));
+                item.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+                item.setHidden(true);
+                item.setAllowsKeyEquivalentWhenHidden(true);
+            } else if title == "__hidden_zoom_in_num" {
+                item.setKeyEquivalent(&NSString::from_str("+"));
+                item.setKeyEquivalentModifierMask(
+                    NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
+                );
+                item.setHidden(true);
+                item.setAllowsKeyEquivalentWhenHidden(true);
+            } else if title == "__hidden_zoom_out_num" {
+                item.setKeyEquivalent(&NSString::from_str("-"));
+                item.setKeyEquivalentModifierMask(
+                    NSEventModifierFlags::Command | NSEventModifierFlags::NumericPad,
+                );
+                item.setHidden(true);
+                item.setAllowsKeyEquivalentWhenHidden(true);
+            }
+        }
+    }
+
+    if let Some(ref wm) = win_menu {
+        // Guard against calling setWindowsMenu: twice on the same NSMenu, which causes
+        // AppKit to append an extra separator before the window list on each call.
+        let already_windows = app
+            .windowsMenu()
+            .as_deref()
+            .is_some_and(|existing| std::ptr::eq(existing, &**wm));
+        if !already_windows {
+            app.setWindowsMenu(Some(wm));
+        }
+        collapse_duplicate_separators(wm);
+    }
+
+    if !main_menu_has_toggle_full_screen(&main_menu) {
+        let fs_title = localized_enter_full_screen_title();
+        let fs_item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                mtm.alloc(),
+                &NSString::from_str(&fs_title),
+                Some(sel!(toggleFullScreen:)),
+                ns_string!("f"),
+            )
+        };
+        fs_item.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::Control | NSEventModifierFlags::Command,
+        );
+        fs_item.setEnabled(true);
+
+        let sys_view_title = localized_system_view_title();
+        if view_title == sys_view_title {
+            if let Some(ref vm) = view_menu {
+                vm.addItem(&fs_item);
+            }
+        } else if let Some(ref wm) = win_menu {
+            wm.insertItem_atIndex(&fs_item, 0);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn main_menu_has_toggle_full_screen(main_menu: &objc2_app_kit::NSMenu) -> bool {
+    let target = objc2::sel!(toggleFullScreen:);
+    for i in 0..main_menu.numberOfItems() {
+        let Some(top) = main_menu.itemAtIndex(i) else { continue };
+        let Some(sub) = top.submenu() else { continue };
+        for j in 0..sub.numberOfItems() {
+            let Some(item) = sub.itemAtIndex(j) else { continue };
+            if item.action() == Some(target) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn collapse_duplicate_separators(menu: &objc2_app_kit::NSMenu) {
+    let mut prev_sep = false;
+    let mut i: isize = 0;
+    while i < menu.numberOfItems() {
+        let Some(item) = menu.itemAtIndex(i) else { break };
+        if item.isSeparatorItem() {
+            if prev_sep {
+                menu.removeItemAtIndex(i);
+                continue;
+            }
+            prev_sep = true;
+        } else {
+            prev_sep = false;
+        }
+        i += 1;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn appkit_menu_command_string(key: &str) -> Option<String> {
+    use objc2_foundation::{ns_string, NSBundle, NSString};
+    let bundle = NSBundle::bundleWithIdentifier(ns_string!("com.apple.AppKit"))?;
+    let k = NSString::from_str(key);
+    let localized = bundle.localizedStringForKey_value_table(
+        &k,
+        None,
+        Some(ns_string!("MenuCommands")),
+    );
+    Some(localized.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn system_prefers_korean() -> bool {
+    use objc2_foundation::NSLocale;
+    let langs = NSLocale::preferredLanguages();
+    langs
+        .firstObject()
+        .map(|s| s.to_string().to_ascii_lowercase().starts_with("ko"))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn localized_enter_full_screen_title() -> String {
+    if let Some(s) = appkit_menu_command_string("Enter Full Screen") {
+        if s != "Enter Full Screen" {
+            return s;
+        }
+    }
+    if system_prefers_korean() {
+        "전체 화면 시작".to_string()
+    } else {
+        "Enter Full Screen".to_string()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn localized_system_view_title() -> String {
+    if let Some(s) = appkit_menu_command_string("View") {
+        if s != "View" {
+            return s;
+        }
+    }
+    if system_prefers_korean() {
+        "보기".to_string()
+    } else {
+        "View".to_string()
     }
 }
 
