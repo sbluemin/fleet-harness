@@ -1429,6 +1429,7 @@ impl ComputerUseHost {
             if is_sse {
                 let mut stream = response.bytes_stream();
                 let mut buffer = String::new();
+                let mut decoder = crate::core::utf8::Utf8Stream::default();
                 let watchdog_dur = Duration::from_millis(3 * HEARTBEAT_MS);
 
                 loop {
@@ -1444,8 +1445,7 @@ impl ComputerUseHost {
                     if bytes.is_empty() {
                         continue;
                     }
-                    let text = String::from_utf8_lossy(&bytes);
-                    buffer.push_str(&text);
+                    buffer.push_str(&decoder.push(&bytes));
                     if buffer.len() > RELAY_MAX_BYTES {
                         cancel.cancel();
                         break;

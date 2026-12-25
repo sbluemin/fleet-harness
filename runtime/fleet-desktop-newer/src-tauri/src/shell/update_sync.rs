@@ -428,6 +428,7 @@ impl ManagedUpdateSync {
             tokio::time::interval(Duration::from_millis(UPDATE_MANAGER_RENEW_MS));
         renew_interval.tick().await;
         let mut buf = String::new();
+        let mut decoder = crate::core::utf8::Utf8Stream::default();
         let mut ok_stream = true;
         let mut consumed: HashSet<String> = HashSet::new();
 
@@ -453,7 +454,7 @@ impl ManagedUpdateSync {
                 maybe_chunk = stream.next() => {
                     match maybe_chunk {
                         Some(Ok(bytes)) => {
-                            buf.push_str(&String::from_utf8_lossy(&bytes));
+                            buf.push_str(&decoder.push(&bytes));
                             if buf.len() > 16_384 {
                                 buf.clear();
                                 ok_stream = false;

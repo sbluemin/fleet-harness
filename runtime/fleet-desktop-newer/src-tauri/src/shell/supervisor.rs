@@ -1268,11 +1268,12 @@ async fn pipe_stream<R: AsyncRead + Unpin>(
     stderr_monitor: Option<Arc<StartupMonitor>>,
 ) {
     let mut buf = [0u8; 4096];
+    let mut decoder = crate::core::utf8::Utf8Stream::default();
     while let Ok(n) = stream.read(&mut buf).await {
         if n == 0 {
             break;
         }
-        let text = String::from_utf8_lossy(&buf[..n]);
+        let text = decoder.push(&buf[..n]);
         let trimmed = text.trim_end_matches('\n');
         if let Some(ref mon) = stderr_monitor {
             let mut tail = mon.stderr_tail.lock();

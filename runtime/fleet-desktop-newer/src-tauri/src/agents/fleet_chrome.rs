@@ -1219,6 +1219,7 @@ impl FleetChromeConnector {
                 {
                     let mut stream = resp.bytes_stream();
                     let mut buf = String::new();
+                    let mut decoder = crate::core::utf8::Utf8Stream::default();
                     let watchdog = Duration::from_secs(30);
 
                     loop {
@@ -1234,7 +1235,7 @@ impl FleetChromeConnector {
                         if bytes.is_empty() {
                             continue;
                         }
-                        buf.push_str(&String::from_utf8_lossy(&bytes));
+                        buf.push_str(&decoder.push(&bytes));
                         if buf.len() > FLEET_CHROME_LIMIT {
                             stream_cancel.cancel();
                             break;

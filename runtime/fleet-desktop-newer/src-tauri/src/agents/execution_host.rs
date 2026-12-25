@@ -187,6 +187,7 @@ impl ExecutionHost {
 
         let mut state = StreamState::default();
         let mut buffer = String::new();
+        let mut decoder = crate::core::utf8::Utf8Stream::default();
         let mut stream = resp.bytes_stream();
 
         loop {
@@ -202,7 +203,7 @@ impl ExecutionHost {
                 }
             };
 
-            let piece = String::from_utf8_lossy(&chunk);
+            let piece = decoder.push(&chunk);
             if buffer.len() + piece.len() > MAX_SSE_BUFFER_BYTES {
                 self.log.error("execution host SSE buffer exceeded limit; reconnecting");
                 return true;

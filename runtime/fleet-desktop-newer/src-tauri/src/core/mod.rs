@@ -9,6 +9,7 @@ pub mod hub;
 pub mod log;
 pub mod ports;
 pub mod types;
+pub mod utf8;
 pub mod webhost;
 
 pub type AnyError = Box<dyn std::error::Error + Send + Sync>;
