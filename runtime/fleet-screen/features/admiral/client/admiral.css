@@ -502,8 +502,18 @@
   --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
 }
 
+/* 안 보이는 말풍선은 투명도를 0보다 조금 크게 둔다. 0이면 층을 비워 두었다가 보일 때 새로 그린다. 투명도는 면과 글자에
+   따로 건다. 둘을 묶어 걸면 그 묶음을 매번 다시 합성한다. */
+.admiral-thought-stack {
+  --admiral-thought-off: 0.002;
+  display: grid;
+  place-items: center;
+}
+
 .admiral-thought-bubble {
   position: relative;
+  grid-area: 1 / 1;
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -512,7 +522,7 @@
   padding: 11px 18px;
   border: 0;
   border-radius: var(--radius-xl);
-  background: var(--admiral-thought-face);
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--t-md);
@@ -523,7 +533,26 @@
   word-break: keep-all;
   cursor: pointer;
   outline: none;
-  transition: background 180ms ease, transform 180ms ease;
+  transition: transform 180ms ease;
+}
+
+.admiral-thought-bubble::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--admiral-thought-face);
+  opacity: var(--admiral-thought-off);
+  transition: background 180ms ease;
+  will-change: opacity;
+}
+
+.admiral-thought-bubble.is-current {
+  pointer-events: auto;
+}
+
+.admiral-thought-bubble.is-current::before {
+  opacity: 1;
 }
 
 .admiral-thought-bubble:active {
@@ -531,17 +560,49 @@
 }
 
 .admiral-thought-text {
+  position: relative;
   display: inline-block;
-  opacity: 1;
-  filter: blur(0);
-  transform: translateY(0) scale(1);
-  transition: opacity 280ms ease, filter 280ms ease, transform 280ms ease;
+  opacity: var(--admiral-thought-off);
+  transform: translateY(2px);
+  transition: opacity 280ms ease, transform 280ms ease;
+  will-change: opacity, transform;
 }
 
-.admiral-thought-text.is-swapping {
-  opacity: 0;
-  filter: blur(5px);
-  transform: translateY(2px) scale(0.985);
+.admiral-thought-bubble.is-current:not(.is-swapping) .admiral-thought-text:not(.is-blurred) {
+  opacity: 1;
+  transform: none;
+}
+
+/* 흐려졌다 또렷해지는 글자. filter는 바뀌는 동안 화면 전체를 다시 합성하게 하므로, 그림자로 미리 흐려 둔 글자를 겹쳐 투명도만 바꾼다. */
+.admiral-thought-text.is-blurred {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: inherit;
+  color: transparent;
+  text-shadow: 0 0 5px var(--text-primary);
+  pointer-events: none;
+}
+
+.admiral-thought-bubble.is-current .admiral-thought-text.is-blurred {
+  animation: admiral-thought-blur-in 280ms ease;
+}
+
+.admiral-thought-bubble.is-swapping .admiral-thought-text.is-blurred {
+  animation: admiral-thought-blur-out 240ms ease;
+}
+
+@keyframes admiral-thought-blur-in {
+  35% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes admiral-thought-blur-out {
+  65% {
+    opacity: 0.55;
+  }
 }
 
 .admiral-thought-lobe,
@@ -586,6 +647,8 @@
     transparent 74%
   );
   pointer-events: none;
+  /* 층을 고정한다. 재주가 끼어들 때마다 다른 층으로 옮겨지면 화면을 다시 그린다. */
+  will-change: transform;
 }
 
 :root[data-theme="light"] .admiral-welcome-aura {
@@ -667,9 +730,10 @@
     margin-left: 22px;
   }
 
+  /* transform으로 소수 배율을 걸면 안의 제독이 움직이는 동안 창 전체를 계속 다시 합성한다. zoom으로 줄이고 자리는 여백으로 지킨다. */
   .admiral-welcome-avatar-slot {
-    transform: scale(0.82);
-    margin-top: 0;
+    zoom: 0.82;
+    margin-block: 12.3px;
   }
 
   .admiral-welcome-title {
@@ -696,7 +760,7 @@
 
   .admiral-thought-text {
     transition: none;
-    filter: none;
+    animation: none;
   }
 }
 
@@ -706,7 +770,7 @@
 
 .admiral-welcome[data-reduced-motion="true"] .admiral-thought-text {
   transition: none;
-  filter: none;
+  animation: none;
 }
 
 .admiral-report-option {

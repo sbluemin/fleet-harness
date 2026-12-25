@@ -107,9 +107,6 @@ export function AdmiralWelcomeHero({
   }, [paused, reducedMotion]);
 
   const activeIndex = reducedMotion ? 0 : index;
-  const active = ADMIRAL_THOUGHTS[activeIndex] ?? ADMIRAL_THOUGHTS[0]!;
-  const thoughtText = t(active.textKey);
-  const promptText = t(active.promptKey);
   const hint = t("admiral.welcome.thoughtHint");
 
   return (
@@ -127,19 +124,30 @@ export function AdmiralWelcomeHero({
           onFocus={() => setPaused(true)}
           onBlur={() => setPaused(false)}
         >
-          <button
-            type="button"
-            className="admiral-thought-bubble"
-            data-testid="admiral-welcome-thought"
-            data-thought-index={activeIndex}
-            title={hint}
-            aria-label={`${thoughtText} — ${hint}`}
-            onClick={() => onSelectPrompt(promptText)}
-          >
-            <span className={`admiral-thought-text${swapping ? " is-swapping" : ""}`}>
-              {thoughtText}
-            </span>
-          </button>
+          {/* 말풍선을 모두 세워 두고 투명도로만 바꾼다. 글자를 갈아 끼우면 그때마다 화면을 새로 그린다. */}
+          <div className="admiral-thought-stack">
+            {ADMIRAL_THOUGHTS.map((thought, at) => {
+              const current = at === activeIndex;
+              const text = t(thought.textKey);
+              return (
+                <button
+                  key={thought.textKey}
+                  type="button"
+                  className={`admiral-thought-bubble${current ? " is-current" : ""}${current && swapping ? " is-swapping" : ""}`}
+                  data-testid={current ? "admiral-welcome-thought" : undefined}
+                  data-thought-index={at}
+                  title={hint}
+                  aria-label={`${text} — ${hint}`}
+                  aria-hidden={current ? undefined : true}
+                  tabIndex={current ? undefined : -1}
+                  onClick={() => onSelectPrompt(t(thought.promptKey))}
+                >
+                  <span className="admiral-thought-text">{text}</span>
+                  <span className="admiral-thought-text is-blurred" aria-hidden="true">{text}</span>
+                </button>
+              );
+            })}
+          </div>
           <span className="admiral-thought-lobe" aria-hidden="true" />
           <span className="admiral-thought-bead" aria-hidden="true" />
         </div>

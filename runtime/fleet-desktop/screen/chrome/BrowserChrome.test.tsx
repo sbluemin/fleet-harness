@@ -580,7 +580,7 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     expect(initialFace?.getAttribute("data-commodore-id")).toBe("cmd-bori");
     expect(initialFace?.getAttribute("data-avatar-base")).toBe("17");
     expect(initialFace?.getAttribute("data-avatar-promoted")).toBe("true");
-    expect(initialFace?.querySelector("canvas.mongle-avatar.is-commodore")).not.toBeNull();
+    expect(initialFace?.querySelector(".mongle-avatar.is-commodore")).not.toBeNull();
 
     // 2. Spaces popover renders default home glyph + each commodore's own avatar (including fallback).
     act(() => {

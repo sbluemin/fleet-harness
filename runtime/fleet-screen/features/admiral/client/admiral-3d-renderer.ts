@@ -7,6 +7,26 @@ import {
   planAtlasBatches,
   type AtlasBatch,
 } from "@fleet-console/ui/mongle-3d-renderer";
+import {
+  buildSheet,
+  canPlaySheet,
+  changesOnlyPacing,
+  clearIdleSheets,
+  detachPlacement,
+  keepsOwnMotion,
+  playInterlude,
+  playSheet,
+  prefersLightMotion,
+  releaseSheet,
+  removePlacement,
+  takeIdleSheet,
+  type DrawnFrames,
+  type FrameSheet,
+  type SheetBuilder,
+  type SheetCrop,
+  type SheetPlacement,
+} from "@fleet-console/ui/frame-sheet";
+import { admiralLoopSec, computeLoopedAdmiralRig, withLoopedAdmiralRhythm } from "./admiral-loop.js";
 import { admiralWorkSlot, admiralWorkTime } from "../../the-world/shared/admiral-work-motion.js";
 import {
   ADMIRAL_CAPE_CODE,
@@ -29,6 +49,7 @@ import {
   type AdmiralAvatarCape,
   type AdmiralAvatarHat,
   type AdmiralStarTrick,
+  type ComputeAdmiralRigInput,
 } from "./admiral-3d-glsl.js";
 
 /**
@@ -39,6 +60,8 @@ import {
  * - IntersectionObserver·숨은 탭·inert 레이어를 존중해 보이지 않는 캔버스의 GPU 비용을 0으로 유지한다.
  * - `prefers-reduced-motion: reduce` 및 `data-state-motion="inactive"`에서는 랜덤 트릭·회전을 중단하고 정적 자세를 유지한다.
  * - `data-state-motion="stepped"`에서는 저빈도 페이싱(작업/트릭 30fps, 대기 10fps)을 유지한다.
+ * - 쉬는·끝난·부르는 모습이 이어지면 한 바퀴를 프레임 시트로 만들어 올리고 그리기를 멈춘다. 쉬는 동안의 재주도 저마다
+ *   시트로 만들어 끼워 튼다. 일하는 몸짓은 바퀴가 없어 지금처럼 직접 그린다.
  * - WebGL2 불가 환경(jsdom 등)에서는 예외 없이 2D 캔버스 폴백(`data-star-renderer="fallback"`)으로 안전 전환한다.
  */
 
@@ -76,7 +99,7 @@ interface FramePacing {
 const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
 const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
 const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
-const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false };
+const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 1000 / 30, anchored: false };
 
 const ATLAS_MAX_SIZE = 1024;
 const ATLAS_GRANULE = 64;
@@ -86,6 +109,10 @@ const RAF_CHAIN_MS = 20;
 const LINK_POLL_MS = 40;
 const MIN_INTERSECTION = 0.000001;
 const FRAME_ATTR_INTERVAL_MS = 500;
+/** 이만큼 같은 모습이면 시트를 만든다. */
+const SHEET_SETTLE_MS = 800;
+const SHEET_FULL_FPS = 120;
+const FRAG_SRC_LOOPED = withLoopedAdmiralRhythm(ADMIRAL_FRAG_SRC);
 
 interface Uniforms {
   readonly uTime: WebGLUniformLocation | null;
@@ -101,6 +128,7 @@ interface Uniforms {
   readonly uBaseCol: WebGLUniformLocation | null;
   readonly uFragOffset: WebGLUniformLocation | null;
   readonly uLoopZero: WebGLUniformLocation | null;
+  readonly uLoop: WebGLUniformLocation | null;
   readonly uRig0: WebGLUniformLocation | null;
   readonly uRig1: WebGLUniformLocation | null;
   readonly uRig2: WebGLUniformLocation | null;
@@ -138,6 +166,7 @@ interface DrawParams {
   readonly cape: number;
   readonly mini: number;
   readonly lightBg: number;
+  readonly loop: number;
   readonly color: MongleRgb;
   readonly rig: AdmiralAnimRig;
 }
@@ -176,7 +205,19 @@ interface MountedAdmiral {
   domTrickCount: number;
   domMotion: AdmiralMotionMode | null;
   domPhase: AdmiralStarPhase | null;
+  /** 바퀴에 맞추지 않고 원래 박자로 그리는 자리. */
+  readonly ownMotion: boolean;
+  settledSince: number;
+  /** 지금 모습에 맞는 시트의 열쇠. */
+  wantedSheet: string | null;
+  rejectedSheet: string | null;
+  placement: SheetPlacement | null;
+  sheetRetired: boolean;
+  trickSheets: Map<ActiveTrick, FrameSheet>;
+  interlude: SheetPlacement | null;
 }
+
+type ActiveTrick = Exclude<AdmiralStarTrick, "none">;
 
 interface NextDue {
   gate: number;
@@ -257,7 +298,7 @@ function syncCanvasDom(
   now: number,
   frameIncremented: boolean,
 ): void {
-  const ds = entry.canvas.dataset;
+  const ds = (entry.canvas.closest?.<HTMLElement>("[data-admiral-avatar]") ?? entry.canvas).dataset;
   if (!ds) return;
   if (entry.domRenderer !== rendererKind) {
     entry.domRenderer = rendererKind;
@@ -350,6 +391,8 @@ function advanceIdleTrick(entry: MountedAdmiral, now: number, frozen: boolean): 
 }
 
 function releaseCanvasBacking(entry: MountedAdmiral): void {
+  leaveSheet(entry);
+  entry.wantedSheet = null;
   entry.ctx = undefined;
   entry.frozenKey = null;
   entry.lastDrawKey = null;
@@ -392,9 +435,17 @@ function handleIntersectionEntries(entries: readonly IntersectionObserverEntry[]
   refreshVisibility(changed);
 }
 
-function invalidateAllStatic(): void {
+function invalidateAllStatic(keepSheets = false): void {
   const motion = currentMotionMode();
+  if (!keepSheets) {
+    clearIdleSheets();
+    dropSheetWork();
+  }
   for (const entry of mounted.values()) {
+    if (!keepSheets) {
+      entry.rejectedSheet = null;
+      retireSheet(entry);
+    }
     entry.frozenKey = null;
     entry.lastDrawKey = null;
     if (motion === "frozen") resetEntryTrick(entry);
@@ -424,12 +475,12 @@ function ensureDocumentObservers(): void {
   });
 
   if (typeof MutationObserver !== "undefined" && document.documentElement) {
-    const observer = new MutationObserver(() => {
-      invalidateAllStatic();
+    const observer = new MutationObserver((records) => {
+      invalidateAllStatic(changesOnlyPacing(records));
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion"],
     });
 
     const layers = new MutationObserver(() => refreshVisibility(intersecting));
@@ -463,6 +514,7 @@ function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifor
     uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
     uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
     uLoopZero: gl.getUniformLocation(program, "uLoopZero"),
+    uLoop: gl.getUniformLocation(program, "uLoop"),
     uRig0: gl.getUniformLocation(program, "uRig0"),
     uRig1: gl.getUniformLocation(program, "uRig1"),
     uRig2: gl.getUniformLocation(program, "uRig2"),
@@ -524,7 +576,7 @@ function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
 
   gl.shaderSource(vs, ADMIRAL_VERT_SRC);
   gl.compileShader(vs);
-  gl.shaderSource(fs, ADMIRAL_FRAG_SRC);
+  gl.shaderSource(fs, FRAG_SRC_LOOPED);
   gl.compileShader(fs);
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
@@ -665,6 +717,7 @@ function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): 
   gl.uniform1i(u.uHat, p.hat);
   gl.uniform1i(u.uCape, p.cape);
   gl.uniform1i(u.uMini, p.mini);
+  gl.uniform1f(u.uLoop, p.loop);
   gl.uniform1i(u.uLightBg, p.lightBg);
   gl.uniform3f(u.uBaseCol, p.color[0], p.color[1], p.color[2]);
   gl.uniform1i(u.uLoopZero, 0);
@@ -704,6 +757,8 @@ function copyToTarget(
   if (ctx) {
     ctx.clearRect(0, 0, res, res);
     ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+    // 새 모습을 그린 뒤에 시트를 걷어야 빈 순간이 없다.
+    leaveSheet(entry);
     renderStats.copies += 1;
   }
   entry.renderedFrames += 1;
@@ -764,6 +819,203 @@ function renderJobs(
       copyBatch(batch, jobs, activeEngine.surface as HTMLCanvasElement, motion, now);
     }
   }
+}
+
+/** 지금 시트가 더는 맞지 않는다. 다음 그리기에서 새 모습을 캔버스에 그린 뒤 걷힌다. */
+function retireSheet(entry: MountedAdmiral): void {
+  entry.wantedSheet = null;
+  entry.sheetRetired = entry.placement !== null;
+}
+
+function leaveSheet(entry: MountedAdmiral): void {
+  // 자리가 모자라 내리는 시트는 다시 쓰지 않으니 들고 있지 않는다.
+  const keep = entry.placement?.sheet.key !== entry.rejectedSheet;
+  if (entry.interlude) detachPlacement(entry.interlude);
+  entry.interlude = null;
+  for (const sheet of entry.trickSheets.values()) releaseSheet(sheet, keep);
+  entry.trickSheets.clear();
+  if (!entry.placement) return;
+  removePlacement(entry.placement, keep);
+  entry.placement = null;
+  entry.sheetRetired = false;
+  entry.lastDrawKey = null;
+  entry.canvas.style.visibility = "";
+}
+
+function enterSheet(entry: MountedAdmiral, sheet: FrameSheet): void {
+  const host = entry.canvas.parentElement;
+  if (!host) {
+    releaseSheet(sheet, true);
+    return;
+  }
+  leaveSheet(entry);
+  entry.placement = playSheet(host, sheet, startTime);
+  entry.canvas.style.visibility = "hidden";
+}
+
+/** 만들고 있는 시트 한 장. 재주는 쉬는 바퀴가 올라간 뒤에 하나씩 만든다. */
+let sheetWork: { readonly entry: MountedAdmiral; readonly builder: SheetBuilder; readonly trick: ActiveTrick | null } | null = null;
+
+function dropSheetWork(): void {
+  sheetWork?.builder.cancel();
+  sheetWork = null;
+}
+
+function drawSheetFrames(
+  paramsAt: (frame: number) => DrawParams,
+  frames: readonly number[],
+  res: number,
+  crop: SheetCrop,
+  columns: number,
+): DrawnFrames | null {
+  const activeEngine = engine;
+  const slot = activeEngine?.program;
+  if (!activeEngine || slot?.status !== "ready") return null;
+  const { gl } = activeEngine;
+  fitSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, nowMs());
+  gl.useProgram(slot.program);
+  const surfaceHeight = activeEngine.surface.height;
+  frames.forEach((frame, index) => {
+    const x = (index % columns) * crop.width;
+    const y = Math.floor(index / columns) * crop.height;
+    const viewportX = x - crop.x;
+    const viewportY = surfaceHeight - (y - crop.y) - res;
+    gl.viewport(viewportX, viewportY, res, res);
+    gl.scissor(x, surfaceHeight - y - crop.height, crop.width, crop.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    applyUniforms(gl, slot.uniforms, paramsAt(frame));
+    gl.uniform2f(slot.uniforms.uFragOffset, -viewportX, MAX_GL_SIZE - res - viewportY);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  });
+  return {
+    source: () => activeEngine.bitmapSnapshot
+      ? (activeEngine.surface as OffscreenCanvas).transferToImageBitmap()
+      : (activeEngine.surface as HTMLCanvasElement),
+    read: (width, height) => {
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, surfaceHeight - height, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    },
+  };
+}
+
+function advanceSheetWork(activeEngine: SharedEngine): void {
+  if (!sheetWork) return;
+  const { entry, builder, trick } = sheetWork;
+  if (!visible.has(entry) || entry.wantedSheet === null || !builder.key.startsWith(entry.wantedSheet)) {
+    dropSheetWork();
+    return;
+  }
+  const result = builder.step();
+  if (!result) return;
+  sheetWork = null;
+  activeEngine.surface.width = ATLAS_GRANULE;
+  activeEngine.surface.height = ATLAS_GRANULE;
+  if (result === "failed") {
+    // 재주를 담을 자리가 없으면 쉬는 바퀴도 두지 않는다. 재주마다 다시 그리면 줄어드는 것이 없다.
+    entry.rejectedSheet = entry.wantedSheet;
+    entry.sheetRetired = entry.placement !== null;
+    return;
+  }
+  if (trick) entry.trickSheets.set(trick, result);
+  else enterSheet(entry, result);
+}
+
+/** 쉬는 바퀴 위에 끼워 틀 재주 가운데 아직 없는 것을 찾거나 만들기 시작한다. */
+function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: number, fps: number): void {
+  const base = entry.wantedSheet;
+  if (base === null || sheetWork) return;
+  for (const trick of ADMIRAL_IDLE_TRICKS) {
+    if (entry.trickSheets.has(trick)) continue;
+    const key = `${base}|${trick}`;
+    const ready = takeIdleSheet(key);
+    if (ready) {
+      entry.trickSheets.set(trick, ready);
+      continue;
+    }
+    const durationMs = ADMIRAL_TRICK_DURATION_MS[trick];
+    const frames = Math.ceil((durationMs / 1000) * fps);
+    const paramsAt = (frame: number): DrawParams => ({
+      ...params,
+      time: (frame / frames) * (durationMs / 1000),
+      rig: computeLoopedAdmiralRig({
+        state: "idle", prevState: "idle", transBlend: 1, attentionTone: "warn", timeSec: 0, frozen: false, trick, trickProgress: frame / frames,
+      }),
+    });
+    sheetWork = {
+      entry,
+      trick,
+      builder: buildSheet({
+        key, res, frames, durationMs, surfaceMax: ATLAS_MAX_SIZE,
+        draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
+      }),
+    };
+    return;
+  }
+}
+
+/** 같은 모습이 이어지는 제독의 시트를 찾거나 만들기 시작한다. */
+function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, fps: number, now: number): number {
+  const { state, attentionTone } = entry.spec;
+  const key = [
+    "admiral", fps, res, state, attentionTone, params.hat, params.cape, params.mini, params.lightBg, params.fuzz, params.color.join(","),
+  ].join("|");
+  if (entry.wantedSheet !== key) {
+    entry.wantedSheet = key;
+    entry.settledSince = now;
+  }
+  // 재주를 담을 자리가 없어 내린 바퀴는 남아 있어도 다시 올리지 않는다. 올렸다 내리기를 되풀이한다.
+  if (entry.rejectedSheet === key) return Number.POSITIVE_INFINITY;
+  const ready = takeIdleSheet(key);
+  if (ready) {
+    enterSheet(entry, ready);
+    return Number.POSITIVE_INFINITY;
+  }
+  const wait = entry.settledSince + SHEET_SETTLE_MS - now;
+  if (wait > 0) return wait;
+  if (sheetWork) return 0;
+  const frames = Math.ceil(params.loop * fps);
+  const paramsAt = (frame: number): DrawParams => {
+    const timeSec = (frame / frames) * params.loop;
+    return {
+      ...params,
+      time: timeSec,
+      rig: computeLoopedAdmiralRig({ state, prevState: state, transBlend: 1, attentionTone, timeSec, frozen: false, trick: "none", trickProgress: 0 }),
+    };
+  };
+  sheetWork = {
+    entry,
+    trick: null,
+    builder: buildSheet({
+      key, res, frames, durationMs: params.loop * 1000, surfaceMax: ATLAS_MAX_SIZE,
+      draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
+    }),
+  };
+  return 0;
+}
+
+/** 시트로 도는 제독의 재주를 제때 튼다. 다음에 살필 때까지 남은 시간을 돌려준다. */
+function runSheetTricks(entry: MountedAdmiral, now: number, motion: AdmiralMotionMode): number {
+  if (entry.spec.state !== "idle") return Number.POSITIVE_INFINITY;
+  const running = entry.activeTrick;
+  advanceIdleTrick(entry, now, false);
+  if (entry.activeTrick !== running) {
+    if (entry.interlude) detachPlacement(entry.interlude);
+    entry.interlude = null;
+    if (entry.activeTrick !== "none") {
+      const sheet = entry.trickSheets.get(entry.activeTrick);
+      if (!sheet || !entry.placement) {
+        // 아직 만들지 못한 재주는 직접 그린다.
+        entry.sheetRetired = true;
+        return 0;
+      }
+      entry.interlude = playInterlude(entry.placement, sheet);
+    }
+    syncCanvasDom(entry, "webgl2", motion, now, false);
+  }
+  return entry.activeTrick === "none"
+    ? Math.max(0, (entry.nextTrickAt ?? now) - now)
+    : Math.max(0, entry.trickStartedAt + entry.trickDurationMs - now);
 }
 
 /**
@@ -930,9 +1182,15 @@ function renderFallback2D(
   syncCanvasDom(entry, "fallback", motion, now, true);
 }
 
-function framePacingFor(entry: MountedAdmiral, motion: AdmiralMotionMode): FramePacing {
+/** 시트가 초당 넘기는 장수. 직접 그릴 때와 같다. 창이 뒤로 가서 느려진 동안에도 앞에 있을 때의 장수로 만든다. */
+function sheetFpsFor(entry: MountedAdmiral, motion: AdmiralMotionMode): number {
+  const { period } = framePacingFor(entry, prefersLightMotion() ? motion : "active", false);
+  return period > 0 ? 1000 / period : SHEET_FULL_FPS;
+}
+
+function framePacingFor(entry: MountedAdmiral, motion: AdmiralMotionMode, behind = isPacingStepped()): FramePacing {
   const activeMotion = entry.spec.state !== "idle" || entry.activeTrick !== "none" || entry.transProgress < 1;
-  if (motion === "stepped" || isPacingStepped()) {
+  if (motion === "stepped" || behind) {
     return activeMotion ? STEPPED_ACTIVE_PACING : STEPPED_IDLE_PACING;
   }
   if (!activeMotion && entry.spec.size <= 44) return SMALL_IDLE_PACING;
@@ -1033,6 +1291,8 @@ function renderEntries(
   const motion = currentMotionMode();
   const frozen = motion === "frozen";
   const jobs = new Map<string, DrawJob>();
+  /** 쉬는 바퀴는 올라갔고 재주 시트가 남았을 수 있는 제독. */
+  const sheeted: MountedAdmiral[] = [];
   const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
   const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
 
@@ -1043,6 +1303,16 @@ function renderEntries(
     if (isLinking) {
       syncCanvasDom(entry, "webgl2", motion, now, false);
       continue;
+    }
+
+    if (entry.placement && !entry.sheetRetired && !frozen && entry.placement.sheet.res === res) {
+      const due = runSheetTricks(entry, now, motion);
+      if (!entry.sheetRetired) {
+        plain.gate = Math.min(plain.gate, due);
+        plain.target = Math.min(plain.target, due);
+        if (spec.state === "idle") sheeted.push(entry);
+        continue;
+      }
     }
 
     const trickProgress = advanceIdleTrick(entry, now, frozen);
@@ -1091,7 +1361,7 @@ function renderEntries(
     if (workSlot !== null && entry.workSlot !== workSlot) entry.workActivity = spec.activity;
     entry.workSlot = workSlot;
 
-    const rig = computeAdmiralRig(createEmptyAdmiralRig(), {
+    const rigInput: ComputeAdmiralRigInput = {
       state: spec.state,
       prevState: entry.prevState,
       transBlend: frozen ? 1 : entry.transProgress,
@@ -1102,7 +1372,8 @@ function renderEntries(
       frozen,
       trick: entry.activeTrick,
       trickProgress,
-    });
+    };
+    const rig = entry.ownMotion ? computeAdmiralRig(createEmptyAdmiralRig(), rigInput) : computeLoopedAdmiralRig(rigInput);
 
     if (useFallback) {
       renderFallback2D(entry, res, rig, motion, now);
@@ -1118,10 +1389,21 @@ function renderEntries(
       cape: ADMIRAL_CAPE_CODE[spec.cape],
       mini: spec.size <= 24 ? 1 : 0,
       lightBg: lightBg ? 1 : 0,
+      loop: entry.ownMotion ? 0 : admiralLoopSec(spec.state),
       color: resolveAdmiralStarRgb(spec.tone),
       rig,
     };
 
+    const steady = !frozen && !immediate && entry.transProgress >= 1 && entry.activeTrick === "none" && spec.state !== "working";
+    if (steady && entry.observed && !entry.ownMotion && canPlaySheet(canvas)) {
+      const due = considerSheet(entry, params, res, sheetFpsFor(entry, motion), now);
+      if (entry.placement && !entry.sheetRetired) {
+        plain.gate = 0;
+        plain.target = 0;
+        continue;
+      }
+      plain.target = Math.min(plain.target, Math.max(0, due));
+    }
     const key = drawKey(res, params);
     if (entry.lastDrawKey === key && canvas.width === res && canvas.height === res) {
       syncCanvasDom(entry, "webgl2", motion, now, false);
@@ -1140,6 +1422,31 @@ function renderEntries(
   }
   if (!useFallback && activeEngine && programSlot?.status === "ready" && jobs.size > 0) {
     renderJobs(activeEngine, programSlot, [...jobs.values()], motion, now);
+  }
+
+  if (!immediate && activeEngine && programSlot?.status === "ready") {
+    for (const entry of sheeted) {
+      const { spec } = entry;
+      const trickFps = prefersLightMotion() ? 1000 / STEPPED_ACTIVE_PACING.period : SHEET_FULL_FPS;
+      considerTrickSheets(entry, {
+        time: 0,
+        fuzz,
+        state: ADMIRAL_STATE_CODE[spec.state],
+        attentionTone: 0,
+        hat: ADMIRAL_HAT_CODE[spec.hat],
+        cape: ADMIRAL_CAPE_CODE[spec.cape],
+        mini: spec.size <= 24 ? 1 : 0,
+        lightBg: lightBg ? 1 : 0,
+        loop: admiralLoopSec(spec.state),
+        color: resolveAdmiralStarRgb(spec.tone),
+        rig: createEmptyAdmiralRig(),
+      }, resolveCanvasResolution(spec.size), trickFps);
+    }
+    if (sheetWork) {
+      advanceSheetWork(activeEngine);
+      plain.gate = 0;
+      plain.target = 0;
+    }
   }
 
   if (!immediate) sleepFor(plain, anchored, now);
@@ -1189,6 +1496,14 @@ export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DS
     domTrickCount: -1,
     domMotion: null,
     domPhase: null,
+    ownMotion: keepsOwnMotion(canvas),
+    settledSince: 0,
+    wantedSheet: null,
+    rejectedSheet: null,
+    placement: null,
+    sheetRetired: false,
+    trickSheets: new Map(),
+    interlude: null,
   };
 
   mounted.set(canvas, entry);
@@ -1238,6 +1553,7 @@ export function updateAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3D
   }
   entry.spec = spec;
   entry.frozenKey = null;
+  retireSheet(entry);
   syncCanvasDom(entry, entry.domRenderer ?? (engineUnavailable ? "fallback" : "webgl2"), motion, nowMs(), false);
   if (visible.has(entry)) {
     if (typeof requestAnimationFrame === "function") {
