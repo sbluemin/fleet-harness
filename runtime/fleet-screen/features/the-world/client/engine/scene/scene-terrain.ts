@@ -20,6 +20,7 @@ import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel, meadowSunPatch, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { changedBounds, RebuildInputCollector, type RebuildInputs } from "./scene-rebuild-diff.js";
+import { sinkGroundUnderRoads } from "./scene-road-bed.js";
 import { addRoadInput, minRoadDistance } from "./scene-road-query.js";
 import type { MeadowFootstepSurface, MeadowSurfaceType } from "./scene-types.js";
 import { createTerrainTiles, type TerrainTiles } from "./scene-terrain-tiles.js";
@@ -153,6 +154,7 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     height: ctx.terrain.sampleBaseHeight,
     paint: (x, z, y, out) => ctx.terrain.paintVertex(x, z, y, out),
     requiredStep: (minX, minZ, maxX, maxZ) => requiredTerrainStep(ctx, minX, minZ, maxX, maxZ),
+    sink: (grid, drop) => sinkGroundUnderRoads(ctx, grid, drop),
   });
 }
 
