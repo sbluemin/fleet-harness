@@ -234,7 +234,7 @@ pub async fn bootstrap_node_runtime(
 
         let arch_clone = archive_path.clone();
         let stage_clone = staging.clone();
-        tokio::task::spawn_blocking(move || extract_tar_gz_strip1(&arch_clone, &stage_clone))
+        tokio::task::spawn_blocking(move || extract_node_archive(&arch_clone, &stage_clone))
             .await
             .map_err(|e| format!("node_runtime_extract_failed: {e}"))??;
         let _ = fs::remove_file(&archive_path);
@@ -252,6 +252,62 @@ pub async fn bootstrap_node_runtime(
         let _ = fs::remove_dir_all(&staging);
     }
     result
+}
+
+fn extract_node_archive(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let is_zip = archive_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    if is_zip {
+        extract_zip_strip1(archive_path, dest)
+    } else {
+        extract_tar_gz_strip1(archive_path, dest)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn extract_zip_strip1(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive_path).map_err(|e| format!("zip_open_failed: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("zip_invalid: {e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("zip_entry_failed: {e}"))?;
+        let raw_name = entry.name().replace('\\', "/");
+        let mut comps = Path::new(&raw_name).components();
+        // Strip first path component (e.g. `node-v22.23.1-win-x64/`).
+        let _ = comps.next();
+        let mut rel = PathBuf::new();
+        for comp in comps {
+            match comp {
+                Component::Normal(part) => rel.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err("zip_path_traversal_refused".into());
+                }
+            }
+        }
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let out_path = dest.join(&rel);
+        if entry.is_dir() || raw_name.ends_with('/') {
+            fs::create_dir_all(&out_path).map_err(|e| format!("zip_mkdir_failed: {e}"))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("zip_mkdir_failed: {e}"))?;
+            }
+            let mut out = File::create(&out_path).map_err(|e| format!("zip_create_failed: {e}"))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("zip_copy_failed: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn extract_zip_strip1(_archive_path: &Path, _dest: &Path) -> Result<(), String> {
+    Err("zip_unsupported_on_this_platform".into())
 }
 
 /// Safely extracts a `.tar.gz` archive stripping 1 leading component and rejecting path traversal.
@@ -289,27 +345,56 @@ fn extract_tar_gz_strip1(archive_path: &Path, dest: &Path) -> Result<(), String>
     Ok(())
 }
 
+fn retry_windows_lock<F, T>(mut op: F) -> std::io::Result<T>
+where
+    F: FnMut() -> std::io::Result<T>,
+{
+    if !cfg!(target_os = "windows") {
+        return op();
+    }
+    let delays = [50u64, 100, 200, 400];
+    for (idx, &wait_ms) in delays.iter().enumerate() {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(err) => {
+                let retryable = matches!(
+                    err.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+                ) || matches!(err.raw_os_error(), Some(5 | 32 | 33));
+                if !retryable || idx + 1 == delays.len() {
+                    return Err(err);
+                }
+                std::thread::sleep(Duration::from_millis(wait_ms));
+            }
+        }
+    }
+    op()
+}
+
 fn replace_dir_with_rollback(target: &Path, staging: &Path) -> Result<(), String> {
     let backup = sibling_with_suffix(target, ".rollback");
     let mut moved_current = false;
     let res: Result<(), String> = (|| {
         if target.exists() {
             if backup.exists() {
-                fs::remove_dir_all(&backup).map_err(|e| format!("rollback_cleanup_failed: {e}"))?;
+                retry_windows_lock(|| fs::remove_dir_all(&backup))
+                    .map_err(|e| format!("rollback_cleanup_failed: {e}"))?;
             }
-            fs::rename(target, &backup).map_err(|e| format!("rollback_move_failed: {e}"))?;
+            retry_windows_lock(|| fs::rename(target, &backup))
+                .map_err(|e| format!("rollback_move_failed: {e}"))?;
             moved_current = true;
         } else if backup.exists() {
             moved_current = true;
         }
-        fs::rename(staging, target).map_err(|e| format!("promote_rename_failed: {e}"))?;
+        retry_windows_lock(|| fs::rename(staging, target))
+            .map_err(|e| format!("promote_rename_failed: {e}"))?;
         Ok(())
     })();
     if res.is_err() && moved_current && !target.exists() {
-        let _ = fs::rename(&backup, target);
+        let _ = retry_windows_lock(|| fs::rename(&backup, target));
     }
     if res.is_ok() && moved_current {
-        let _ = fs::remove_dir_all(&backup);
+        let _ = retry_windows_lock(|| fs::remove_dir_all(&backup));
     }
     res
 }
@@ -879,25 +964,26 @@ fn build_console_installer_env(
 fn normalize_prefix_installation(root: &Path) -> Result<(), String> {
     let pkg_root = root.join("node_modules").join(CONSOLE_PACKAGE_NAME);
     let held = sibling_with_suffix(root, ".package");
-    let _ = fs::remove_dir_all(&held);
-    fs::rename(&pkg_root, &held).map_err(|e| format!("console_normalize_move_failed: {e}"))?;
+    let _ = retry_windows_lock(|| fs::remove_dir_all(&held));
+    retry_windows_lock(|| fs::rename(&pkg_root, &held))
+        .map_err(|e| format!("console_normalize_move_failed: {e}"))?;
     let move_res: Result<(), String> = (|| {
         for entry in fs::read_dir(&held).map_err(|e| format!("console_normalize_readdir_failed: {e}"))? {
             let entry = entry.map_err(|e| format!("console_normalize_entry_failed: {e}"))?;
             let dest = root.join(entry.file_name());
             if dest.exists() {
                 if dest.is_dir() {
-                    let _ = fs::remove_dir_all(&dest);
+                    let _ = retry_windows_lock(|| fs::remove_dir_all(&dest));
                 } else {
-                    let _ = fs::remove_file(&dest);
+                    let _ = retry_windows_lock(|| fs::remove_file(&dest));
                 }
             }
-            fs::rename(entry.path(), &dest)
+            retry_windows_lock(|| fs::rename(entry.path(), &dest))
                 .map_err(|e| format!("console_normalize_rename_failed: {e}"))?;
         }
         Ok(())
     })();
-    let _ = fs::remove_dir_all(&held);
+    let _ = retry_windows_lock(|| fs::remove_dir_all(&held));
     move_res?;
     fs::write(
         root.join(DESKTOP_RESOURCE_ROOT_MARKER),

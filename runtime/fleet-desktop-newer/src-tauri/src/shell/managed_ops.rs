@@ -15,8 +15,9 @@ use serde_json::{json, Value};
 use crate::core::{
     bridge::{BridgeError, To},
     ctx::Ctx,
-    hub::Fact,
 };
+#[cfg(target_os = "macos")]
+use crate::core::hub::Fact;
 use super::{
     environment::read_installed_version,
     lifecycle::{self, console_lifecycle_actions, now_epoch_ms},
@@ -265,14 +266,14 @@ impl ManagedOps {
     }
 
     fn installed_console_version(&self) -> Option<String> {
-        if self.ctx.env.packaged {
-            read_installed_version(&self.ctx.env.runtime_root.join("console/latest"))
-        } else {
-            super::environment::resolve_dev_runtime()
-                .ok()
-                .map(|r| r.service_version)
-                .filter(|v| !v.is_empty())
+        if !self.ctx.env.packaged {
+            if let Ok(rt) = super::environment::resolve_dev_runtime() {
+                if !rt.service_version.is_empty() {
+                    return Some(rt.service_version);
+                }
+            }
         }
+        read_installed_version(&self.ctx.env.runtime_root.join("console/latest"))
     }
 }
 
@@ -412,9 +413,10 @@ pub fn register_managed_bridge_handlers(ctx: &Ctx, ops: Arc<ManagedOps>) {
 }
 
 /// Observes macOS wake notifications (`NSWorkspaceDidWakeNotification`) and emits `connections.wake`.
-pub fn install_wake_observer(ctx: &Ctx) {
+pub fn install_wake_observer(_ctx: &Ctx) {
     #[cfg(target_os = "macos")]
     {
+        let ctx = _ctx;
         let hub = ctx.hub.clone();
         let bridge = ctx.ctx_bridge_arc();
         let log = ctx.log.clone();

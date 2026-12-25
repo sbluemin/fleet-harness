@@ -4,8 +4,10 @@
 
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 use parking_lot::Mutex;
 use tauri::WebviewWindow;
+#[cfg(target_os = "macos")]
 use tokio::sync::oneshot;
 
 use crate::core::types::RemoteApprovalPrompt;

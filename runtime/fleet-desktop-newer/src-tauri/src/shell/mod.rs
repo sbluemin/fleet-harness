@@ -68,6 +68,7 @@ static ACTIVE_BASE: OnceLock<Arc<Base>> = OnceLock::new();
 pub struct Base {
     ctx: Ctx,
     owner_id: String,
+    uses_managed_runtime: bool,
     state: Arc<DesktopStateStore>,
     window_ctrl: Arc<WindowController>,
     veil: Arc<VeilController>,
@@ -105,18 +106,29 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         let root = ctx.env.runtime_root.join("console").join("latest");
         let version = environment::read_installed_version(&root).unwrap_or_default();
         (None, root, version)
-    } else {
-        let rt = environment::resolve_dev_runtime()?;
+    } else if let Ok(rt) = environment::resolve_dev_runtime() {
         let root = rt.service_root.clone();
         let ver = rt.service_version.clone();
         (Some(rt), root, ver)
+    } else {
+        // Test bundles moved outside a worktree (with a `development` marker) have no worktree
+        // `runtime/fleet-console/dist`; fall back to installing managed Node + Console under runtime_root.
+        let root = ctx.env.runtime_root.join("console").join("latest");
+        let version = environment::read_installed_version(&root).unwrap_or_default();
+        ctx.log.info(format!(
+            "worktree fleet-console dist unavailable; using managed runtime under {}",
+            ctx.env.runtime_root.display()
+        ));
+        (None, root, version)
     };
+    let uses_managed_runtime = fixed_runtime.is_none();
     if !service_version.is_empty() {
         veil.set_console_version(Some(service_version.clone()));
     }
 
     let service_env = environment::build_service_env(
         &ctx.env,
+        uses_managed_runtime,
         &app_version,
         &service_root,
         &owner_id,
@@ -130,7 +142,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         service_version,
         service_env,
         fixed_runtime,
-        ctx.env.packaged,
+        uses_managed_runtime,
         ctx.log.clone(),
     ));
     let managed = ManagedManager::new(
@@ -185,6 +197,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
     let base = Arc::new(Base {
         ctx: ctx.clone(),
         owner_id,
+        uses_managed_runtime,
         state,
         window_ctrl,
         veil,
@@ -206,13 +219,14 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
 pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
     let agent_env = deps.agents.console_environment();
     let app_version = ctx.app.package_info().version.to_string();
-    let service_root = if ctx.env.packaged {
+    let service_root = if base.uses_managed_runtime {
         ctx.env.runtime_root.join("console").join("latest")
     } else {
         environment::resolve_dev_runtime()?.service_root
     };
     let full_env = environment::build_service_env(
         &ctx.env,
+        base.uses_managed_runtime,
         &app_version,
         &service_root,
         &base.owner_id,
@@ -275,7 +289,7 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
 }
 
 async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
-    let initial_state = if base.ctx.env.packaged {
+    let initial_state = if base.uses_managed_runtime {
         EntryState::Checking
     } else {
         EntryState::Dev
@@ -283,15 +297,16 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
     base.veil.mount_startup_veil(initial_state).await;
     base.window_ctrl.show_initial_entry_window();
 
-    // Packaged macOS builds launched from Finder inherit a minimal PATH; probe the user's
-    // interactive login shell PATH (1s timeout, fallback on failure) before starting Console (G9).
-    if base.ctx.env.packaged {
+    // Packaged builds and standalone dev bundles outside a worktree hydrate PATH (login shell on macOS,
+    // Registry on Windows) and install/update managed Node + Console under `ctx.env.runtime_root`.
+    if base.uses_managed_runtime {
         let raw_env: HashMap<String, String> = std::env::vars().collect();
         let login_path = environment::read_interactive_login_shell_path(true, &raw_env).await;
         let app_version = base.ctx.app.package_info().version.to_string();
         let service_root = base.ctx.env.runtime_root.join("console").join("latest");
         let hydrated_env = environment::build_service_env(
             &base.ctx.env,
+            true,
             &app_version,
             &service_root,
             &base.owner_id,
@@ -383,7 +398,7 @@ async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
             }
         }
 
-        if base.ctx.env.packaged && should_check_contract {
+        if base.uses_managed_runtime && should_check_contract {
             if let Some(origin) = origin_from_endpoint(&console_url) {
                 let contract = runtime::check_home_console_contract(&origin).await;
                 let ok = if retrying_incompatible {
@@ -688,9 +703,10 @@ fn install_terminate_handler(base: &Arc<Base>) {
 
 /// Handles POSIX SIGTERM, SIGINT, and SIGHUP via the same graceful quit flow as Cmd+Q
 /// (matching Electron's before-quit path; SIGKILL remains uncatchable so Console adoption works).
-fn install_termination_signal_handlers(base: Arc<Base>) {
+fn install_termination_signal_handlers(_base: Arc<Base>) {
     #[cfg(unix)]
     {
+        let base = _base;
         use tokio::signal::unix::{signal, SignalKind};
         tauri::async_runtime::spawn(async move {
             let Ok(mut sigterm) = signal(SignalKind::terminate()) else {

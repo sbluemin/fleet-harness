@@ -384,6 +384,7 @@ pub async fn read_interactive_login_shell_path(
 /// Builds the full sanitized child environment for the managed Console.
 pub fn build_service_env(
     desktop_env: &DesktopEnv,
+    uses_managed_runtime: bool,
     app_version: &str,
     service_root: &Path,
     owner_id: &str,
@@ -395,7 +396,7 @@ pub fn build_service_env(
     let is_windows = cfg!(target_os = "windows");
     let sep = if is_windows { ';' } else { ':' };
     let sep_str = if is_windows { ";" } else { ":" };
-    let service_base = if desktop_env.packaged {
+    let service_base = if uses_managed_runtime {
         let fallbacks = desktop_executable_search_paths(&desktop_env.home, &sanitized);
         if let Some(extra_path) = hydrated_path {
             let mut entries: Vec<String> = Vec::new();
@@ -460,7 +461,7 @@ pub fn build_service_env(
 
     service_env.insert("FLEET_CONSOLE_DESKTOP_VERSION".into(), app_version.into());
     service_env.insert(UPDATE_MANAGER_ENV.into(), "home-v1".into());
-    if desktop_env.packaged {
+    if uses_managed_runtime {
         service_env.insert(
             DESKTOP_CONSOLE_SOURCE_ENV.into(),
             DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE.into(),

@@ -90,9 +90,10 @@ impl TrayController {
 }
 
 /// Applies the Fleet Console Dock icon on macOS (`identity.ts applyDesktopDockIcon`).
-pub fn apply_dock_icon(ctx: &Ctx) {
+pub fn apply_dock_icon(_ctx: &Ctx) {
     #[cfg(target_os = "macos")]
     {
+        let ctx = _ctx;
         let icon_path = resolve_build_asset(&ctx.env.resources, "icon.png");
         let Ok(bytes) = std::fs::read(&icon_path) else {
             return;

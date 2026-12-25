@@ -333,7 +333,7 @@ impl WindowController {
         let builder = {
             let mut b = builder.decorations(false);
             if let Some(icon) = super::tray::load_window_icon(&self.ctx) {
-                b = b.icon(icon);
+                b = b.icon(icon)?;
             }
             b
         };
@@ -697,9 +697,10 @@ impl WindowController {
         }
     }
 
-    pub fn place_traffic_lights_on(&self, window: &WebviewWindow) {
+    pub fn place_traffic_lights_on(&self, _window: &WebviewWindow) {
         #[cfg(target_os = "macos")]
         {
+            let window = _window;
             if window.is_fullscreen().unwrap_or(false) {
                 return;
             }
