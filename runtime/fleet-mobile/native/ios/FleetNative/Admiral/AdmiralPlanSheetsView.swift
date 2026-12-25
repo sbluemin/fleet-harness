@@ -315,7 +315,7 @@ struct AdmiralPlanShipDetailSheet: View {
           .font(.system(size: 12, weight: .semibold))
         Text(title)
           .fleetText(.aux, weight: .medium)
-          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
       }
       .foregroundStyle(
         !enabled
