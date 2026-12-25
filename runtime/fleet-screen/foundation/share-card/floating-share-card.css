@@ -70,6 +70,8 @@
   --lightbox-height: min(512px, calc(100% - 128px));
   --lightbox-center: calc(50% + 14px);
   container: fc-share-lightbox / inline-size;
+  /* 미끄러지는 화면이 대화 칸을 벗어나 옆 레일·패널을 덮지 않게 한다. */
+  overflow: clip;
 }
 
 .fc-share-stack-overlay.has-maximized .fc-share-stack-anchor {
@@ -236,22 +238,22 @@
   filter: brightness(0.90) saturate(0.86);
 }
 
-/* hover 시 뒤쪽 가장자리가 미세하게 호흡하듯 반응 (대화 본문 가림 없음) */
-.fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
+/* hover 시 뒤쪽 가장자리가 미세하게 호흡하듯 반응 (대화 본문 가림 없음). 확대 중에는 넘겨 볼 이웃의 자리를 흔들지 않는다. */
+.fc-share-stack-overlay:not(.has-maximized) .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
   transform: translate3d(-13px, 13px, 0) scale(0.96);
   filter: brightness(0.92);
 }
 
-.fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
+.fc-share-stack-overlay:not(.has-maximized) .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
   transform: translate3d(-24px, 24px, 0) scale(0.92);
   filter: brightness(0.76);
 }
 
-:root[data-theme="light"] .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
+:root[data-theme="light"] .fc-share-stack-overlay:not(.has-maximized) .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
   filter: brightness(0.98) saturate(0.96);
 }
 
-:root[data-theme="light"] .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
+:root[data-theme="light"] .fc-share-stack-overlay:not(.has-maximized) .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
   filter: brightness(0.94) saturate(0.92);
 }
 
