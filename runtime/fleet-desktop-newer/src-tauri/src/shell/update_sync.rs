@@ -401,10 +401,6 @@ impl ManagedUpdateSync {
             return (false, false);
         }
 
-        // Flush any pending completed/failed result from the previous generation.
-        self.try_flush_pending(client, conn, &server_id, &lease_id, &generation)
-            .await;
-
         let sse_resp = client
             .get(format!("{}{UPDATE_MANAGER_PATH}/events", conn.origin))
             .header("Authorization", format!("Bearer {}", conn.token))
@@ -421,6 +417,11 @@ impl ManagedUpdateSync {
             self.release_lease(client, conn, &lease_id).await;
             return (false, false);
         }
+
+        // The Console takes a result only from a manager whose event stream is open; an earlier one is refused as
+        // stale and the finished update stays "unconfirmed".
+        self.try_flush_pending(client, conn, &server_id, &lease_id, &generation)
+            .await;
 
         let mut stream = resp.bytes_stream();
         let mut renew_interval =
