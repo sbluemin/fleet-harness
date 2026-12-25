@@ -45,16 +45,17 @@ struct ComputerUseStopButton: View {
             .accessibilityHidden(true)
         }
         Text(strings.stopButtonTitle(target: target.name, multiple: multiple))
-          .font(.caption.weight(.semibold))
+          .fleetText(.aux, weight: .medium)
           .lineLimit(1)
           .truncationMode(.tail)
       }
       .foregroundStyle(AttentionPalette.urgentForeground)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
-      .frame(minHeight: 30)
+      .padding(.horizontal, FleetSpace.m)
+      .padding(.vertical, FleetSpace.xs)
+      .frame(minHeight: 32)
       .background(AttentionPalette.urgentBackground, in: Capsule())
-      .overlay(Capsule().strokeBorder(AttentionPalette.urgentForeground.opacity(0.28), lineWidth: 1))
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
     }
     .buttonStyle(AttentionPressScaleStyle())
     .disabled(stopping || !store.canControl)
@@ -66,8 +67,6 @@ struct ComputerUseStopButton: View {
 /// One line that names who uses the computer, with an optional trailing action slot and failure notice.
 struct ComputerUseStrip<Action: View>: View {
   let name: String?
-  var objectiveMode: String? = nil
-  var objectiveReferenceId: String? = nil
   var errorMessage: String? = nil
   @ViewBuilder let action: () -> Action
 
@@ -75,35 +74,20 @@ struct ComputerUseStrip<Action: View>: View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
         Image(systemName: "desktopcomputer")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(FleetPalette.warn)
+          .font(.system(size: 15))
+          .foregroundStyle(FleetPalette.text)
           .accessibilityHidden(true)
-        if let name, !name.isEmpty {
-          SwarmTitleView(
-            name,
-            mode: objectiveMode,
-            referenceId: objectiveReferenceId,
-            textStyle: .footnote,
-            suffix: " · \(RemoteControlStrings().usingComputer)"
-          )
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(2)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          Text(RemoteControlStrings().usingComputer)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(2)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        Text(name.flatMap { $0.isEmpty ? nil : "\($0) · \(RemoteControlStrings().usingComputer)" } ?? RemoteControlStrings().usingComputer)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(2)
+          .truncationMode(.middle)
+          .frame(maxWidth: .infinity, alignment: .leading)
         action()
       }
       if let errorMessage, !errorMessage.isEmpty {
         Text(errorMessage)
-          .font(.caption.weight(.medium))
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(AttentionPalette.urgentForeground)
           .accessibilityIdentifier("computerUseStopError")
       }
@@ -111,21 +95,15 @@ struct ComputerUseStrip<Action: View>: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .frame(minHeight: 36)
-    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("computerUseStrip")
   }
 }
 
 extension ComputerUseStrip where Action == EmptyView {
-  init(name: String?, objectiveMode: String? = nil, objectiveReferenceId: String? = nil) {
-    self.init(
-      name: name,
-      objectiveMode: objectiveMode,
-      objectiveReferenceId: objectiveReferenceId,
-      errorMessage: nil
-    ) { EmptyView() }
+  init(name: String?) {
+    self.init(name: name, errorMessage: nil) { EmptyView() }
   }
 }
 
@@ -134,17 +112,12 @@ private struct ComputerUseOperatorStrip: View {
   let displayName: String?
   let store: RemoteControlStore?
   let operators: [RemoteControlNames.NamedOperator]
-  var names: RemoteControlNames? = nil
-  var fallbackObjectiveId: String? = nil
 
   var body: some View {
     let strings = RemoteControlStrings()
     if let store, store.canControl, operators.count == 1, let single = operators.first {
-      let objId = single.entry.objectiveId ?? fallbackObjectiveId
       ComputerUseStrip(
         name: single.name ?? displayName,
-        objectiveMode: names?.executionMode(for: objId),
-        objectiveReferenceId: objId,
         errorMessage: store.hasStopFailure(for: single.id) ? strings.stopFailed : nil
       ) {
         ComputerUseStopButton(store: store, target: single, multiple: false)
@@ -154,11 +127,11 @@ private struct ComputerUseOperatorStrip: View {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
           Image(systemName: "desktopcomputer")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(FleetPalette.warn)
+            .font(.system(size: 15))
+            .foregroundStyle(FleetPalette.text)
             .accessibilityHidden(true)
           Text(strings.usingComputer(displayName))
-            .font(.footnote.weight(.semibold))
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -174,23 +147,18 @@ private struct ComputerUseOperatorStrip: View {
         .scrollIndicators(.hidden)
         if hasFailure {
           Text(strings.stopFailed)
-            .font(.caption.weight(.medium))
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(AttentionPalette.urgentForeground)
             .accessibilityIdentifier("computerUseStopError")
         }
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
-      .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("computerUseStrip")
     } else {
-      ComputerUseStrip(
-        name: displayName,
-        objectiveMode: names?.executionMode(for: fallbackObjectiveId),
-        objectiveReferenceId: fallbackObjectiveId
-      )
+      ComputerUseStrip(name: displayName)
     }
   }
 }
@@ -203,22 +171,15 @@ struct ComputerUseStatus: View {
   var body: some View {
     if let users {
       let displayName = users.isEmpty ? nil : users.joined(separator: ", ")
-      let objId = context.flatMap { $0.names.objectiveId(for: $0.store.computerUse) }
       if let context, context.isFullAccess, context.store.canControl {
         let operators = context.names.operators(of: context.store.computerUse)
         ComputerUseOperatorStrip(
           displayName: displayName,
           store: context.store,
-          operators: operators,
-          names: context.names,
-          fallbackObjectiveId: objId
+          operators: operators
         )
       } else {
-        ComputerUseStrip(
-          name: displayName,
-          objectiveMode: context?.names.executionMode(for: objId),
-          objectiveReferenceId: objId
-        )
+        ComputerUseStrip(name: displayName)
       }
     }
   }
@@ -239,54 +200,34 @@ struct BrowserHandoffCard<Action: View>: View {
     let strings = RemoteControlStrings()
     let remaining = handoff.expiresAt.map { AttentionStrings.secondsLeft(expiresAt: $0, nowMs: nowMs) }
     let isLow = remaining.map { $0 <= AttentionComputerCardView.lowThresholdSeconds } ?? false
-    let tint = isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground
-    let fill = isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground
 
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .top, spacing: 10) {
-        Image(systemName: "globe")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(tint)
-          .frame(width: 34, height: 34)
-          .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(strings.handoffTitle).font(.subheadline.weight(.bold)).foregroundStyle(FleetPalette.text)
-          if let source { Text(source).font(.caption).foregroundStyle(FleetPalette.secondary) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    VStack(alignment: .leading, spacing: FleetSpace.m) {
+      AttentionCardHead(title: strings.handoffTitle, detail: source ?? "") {
         if let remaining {
           Text(AttentionStrings.current.remainingCompact(remaining))
-            .font(.caption.monospacedDigit().weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(fill, in: Capsule())
+            .fleetText(.aux, weight: .medium)
+            .monospacedDigit()
+            .foregroundStyle(isLow ? FleetPalette.coral : FleetPalette.warn)
             .fixedSize()
         }
       }
-      Text(handoff.reason).font(.footnote).foregroundStyle(FleetPalette.text)
+      Text(handoff.reason).fleetText(.body).foregroundStyle(FleetPalette.text)
       if let errorMessage, !errorMessage.isEmpty {
         Text(errorMessage)
-          .font(.caption.weight(.medium))
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(AttentionPalette.urgentForeground)
           .accessibilityIdentifier("browserHandoffExtendError_\(handoff.spaceId)")
       }
       HStack(spacing: 8) {
-        Label(strings.handoffOnComputer, systemImage: "desktopcomputer")
-          .font(.caption.weight(.semibold))
+        Text(strings.handoffOnComputer)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
         action()
       }
     }
     .fixedSize(horizontal: false, vertical: true)
-    .padding(14)
-    .background(AttentionPalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(isLow ? AttentionPalette.urgentForeground.opacity(0.45) : AttentionPalette.hairline, lineWidth: 1)
-    )
+    .fleetCard()
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("browserHandoffCard_\(handoff.spaceId)")
   }
@@ -327,14 +268,14 @@ struct LiveBrowserHandoffCard: View {
               ProgressView().controlSize(.mini)
             }
             Text(strings.handoffExtend)
-              .font(.caption.weight(.semibold))
+              .fleetText(.aux, weight: .medium)
               .fixedSize()
           }
-          .foregroundStyle(AttentionPalette.awaitingForeground)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .frame(minHeight: 32)
-          .background(AttentionPalette.awaitingBackground, in: Capsule())
+          .foregroundStyle(FleetPalette.text)
+          .padding(.horizontal, FleetSpace.l)
+          .frame(minHeight: 44)
+          .background(FleetPalette.capsule, in: Capsule())
+          .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
         }
         .buttonStyle(AttentionPressScaleStyle())
         .disabled(extendState.isPending)
@@ -461,8 +402,7 @@ struct RemoteControlDock: View {
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(FleetPalette.panel.opacity(0.94), in: Capsule())
-            .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+            .background(FleetPalette.canvas, in: Capsule())
             .padding(.trailing, 6)
             .offset(y: 10)
             .allowsHitTesting(false)
@@ -477,9 +417,7 @@ struct RemoteControlDock: View {
         ComputerUseOperatorStrip(
           displayName: stripName,
           store: store,
-          operators: matchingOperators,
-          names: resolver,
-          fallbackObjectiveId: resolver.objectiveId(for: store.computerUse, commodoreId: commodoreId)
+          operators: matchingOperators
         )
       }
     }
@@ -511,7 +449,6 @@ struct RemoteControlDock: View {
         store: store,
         target: target,
         name: name(target),
-        objectiveMode: resolver.executionMode(for: target.objectiveId),
         stopOperator: stopOperator(for: target),
         isVisible: isCardVisible,
         onEnlarge: { enlargedScreenShare = target }
@@ -537,9 +474,7 @@ struct RemoteControlDock: View {
       ComputerUseOperatorStrip(
         displayName: stripName,
         store: store,
-        operators: stripOperators,
-        names: resolver,
-        fallbackObjectiveId: resolver.objectiveId(for: store.computerUse, commodoreId: commodoreId)
+        operators: stripOperators
       )
         .frame(height: height)
     }
@@ -552,7 +487,6 @@ private struct ScreenShareCard: View {
   let store: RemoteControlStore
   let target: ScreenShareTarget
   let name: String?
-  var objectiveMode: String? = nil
   let stopOperator: RemoteControlNames.NamedOperator?
   let isVisible: Bool
   let onEnlarge: () -> Void
@@ -574,9 +508,7 @@ private struct ScreenShareCard: View {
     }
     .padding(10)
     .frame(maxHeight: .infinity)
-    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
-    .shadow(color: AttentionPalette.floatingShadow, radius: 8, y: 2)
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("screenShareCard")
     .task(id: isVisible) {
@@ -591,7 +523,7 @@ private struct ScreenShareCard: View {
         if isLive, isVisible, let image = store.picture(for: target.id).image {
           Image(uiImage: image).resizable().scaledToFit()
         } else {
-          Image(systemName: isLive ? "desktopcomputer" : "eye.slash").foregroundStyle(FleetPalette.tertiary)
+          Image(systemName: isLive ? "desktopcomputer" : "eye.slash").foregroundStyle(FleetPalette.secondary)
         }
       }
       .frame(width: 104)
@@ -599,28 +531,14 @@ private struct ScreenShareCard: View {
       .accessibilityLabel(RemoteControlStrings().previewLabel)
 
       VStack(alignment: .leading, spacing: 3) {
-        if let name, !name.isEmpty {
-          SwarmTitleView(
-            name,
-            mode: objectiveMode,
-            referenceId: target.objectiveId,
-            textStyle: .footnote,
-            suffix: " · \(RemoteControlStrings().usingComputer)"
-          )
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(2)
-            .truncationMode(.middle)
-        } else {
-          Text(RemoteControlStrings().usingComputer)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(2)
-            .truncationMode(.middle)
-        }
+        Text(RemoteControlStrings().usingComputer(name))
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(2)
+          .truncationMode(.middle)
         if let stopOperator, store.hasStopFailure(for: stopOperator.id) {
           Text(RemoteControlStrings().stopFailed)
-            .font(.caption.weight(.medium))
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(AttentionPalette.urgentForeground)
             .lineLimit(1)
             .accessibilityIdentifier("computerUseStopError_\(stopOperator.id)")
@@ -632,7 +550,7 @@ private struct ScreenShareCard: View {
 
       if isLive {
         Image(systemName: "arrow.up.left.and.arrow.down.right")
-          .font(.caption.weight(.semibold))
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
           .accessibilityHidden(true)
       }
@@ -661,12 +579,14 @@ private struct ScreenShareStatus: View {
           if let seconds = picture.staleSeconds(at: context.date) {
             Text(strings.previewStale(seconds)).foregroundStyle(FleetPalette.warn)
           } else {
-            Text(picture.image == nil ? strings.previewWaiting : strings.previewLive)
+            // A moving picture says it is live; only a wait or a delay needs words.
+            Text(picture.image == nil ? strings.previewWaiting : "")
+              .accessibilityLabel(picture.image == nil ? strings.previewWaiting : strings.previewLive)
           }
         }
       }
     }
-    .font(.caption)
+    .fleetText(.aux)
     .foregroundStyle(FleetPalette.secondary)
   }
 }
@@ -695,11 +615,11 @@ private struct ScreenShareViewer: View {
     .safeAreaInset(edge: .top) {
       HStack(alignment: .top, spacing: 12) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(strings.usingComputer(name)).font(.subheadline.weight(.semibold)).lineLimit(2)
+          Text(strings.usingComputer(name)).fleetText(.aux, weight: .medium).lineLimit(2)
           if let target { ScreenShareStatus(store: store, target: target) }
           if let stopOperator, store.hasStopFailure(for: stopOperator.id) {
             Text(strings.stopFailed)
-              .font(.caption.weight(.medium))
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(AttentionPalette.urgentForeground)
               .accessibilityIdentifier("computerUseStopError_\(stopOperator.id)")
           }
@@ -709,7 +629,7 @@ private struct ScreenShareViewer: View {
           ComputerUseStopButton(store: store, target: stopOperator, multiple: false)
         }
         Button { dismiss() } label: {
-          Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+          Image(systemName: "xmark").fleetText(.body, weight: .medium).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(strings.close)
         .accessibilityIdentifier("screenShareViewerClose")
@@ -753,7 +673,7 @@ private struct BrowserPreviewCard: View {
           if isVisible, let image = picture.image {
             Image(uiImage: image).resizable().scaledToFit()
           } else {
-            Image(systemName: "globe").foregroundStyle(FleetPalette.tertiary)
+            Image(systemName: "globe").foregroundStyle(FleetPalette.secondary)
           }
         }
         .frame(width: 104)
@@ -762,7 +682,7 @@ private struct BrowserPreviewCard: View {
 
         VStack(alignment: .leading, spacing: 3) {
           Text(headline)
-            .font(.footnote.weight(.semibold))
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(2)
             .truncationMode(.tail)
@@ -771,16 +691,14 @@ private struct BrowserPreviewCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
 
         Image(systemName: "arrow.up.left.and.arrow.down.right")
-          .font(.caption.weight(.semibold))
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
           .accessibilityHidden(true)
       }
       .multilineTextAlignment(.leading)
       .padding(10)
       .frame(maxHeight: .infinity)
-      .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
-      .shadow(color: AttentionPalette.floatingShadow, radius: 8, y: 2)
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
       .contentShape(Rectangle())
     }
     .buttonStyle(AttentionPressScaleStyle())
@@ -815,7 +733,7 @@ private struct BrowserPreviewStatus: View {
         Text(strings.browserActionLabel(preview.action))
       }
     }
-    .font(.caption)
+    .fleetText(.aux)
     .foregroundStyle(FleetPalette.secondary)
   }
 
@@ -863,12 +781,12 @@ private struct BrowserPreviewViewer: View {
     .safeAreaInset(edge: .top) {
       HStack(alignment: .top, spacing: 12) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(headline).font(.subheadline.weight(.semibold)).lineLimit(2)
+          Text(headline).fleetText(.aux, weight: .medium).lineLimit(2)
           if let preview { BrowserPreviewStatus(preview: preview, picture: picture) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         Button { dismiss() } label: {
-          Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+          Image(systemName: "xmark").fleetText(.body, weight: .medium).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(strings.close)
         .accessibilityIdentifier("browserPreviewViewerClose")
