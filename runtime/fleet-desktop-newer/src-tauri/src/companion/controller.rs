@@ -178,6 +178,17 @@ impl CompanionController {
             }),
         });
 
+        #[cfg(target_os = "windows")]
+        {
+            let ctrl_act = controller.clone();
+            platform::set_chat_activate_handler(Arc::new(move |active| {
+                let ctrl = ctrl_act.clone();
+                tauri::async_runtime::spawn(async move {
+                    ctrl.handle_chat_focus_change(active);
+                });
+            }));
+        }
+
         // Register global shortcut at startup only if already enabled.
         controller.sync_global_shortcut();
         controller
@@ -730,16 +741,23 @@ impl CompanionController {
     }
 
     fn unveil_chat(&self) {
-        let was_veiled = {
+        let (was_veiled, should_focus) = {
             let mut s = self.inner.lock();
             if let Some(c) = s.chat_veil_cancel.take() {
                 c.cancel();
             }
-            std::mem::replace(&mut s.chat_veiled, false)
+            let v = std::mem::replace(&mut s.chat_veiled, false);
+            (v, s.chat_open && !s.chat_behind && !self.ctx.env.start_inactive)
         };
         if was_veiled {
             if let Some(win) = self.chat_window() {
                 platform::set_chat_opacity(&win, 1.0);
+                #[cfg(target_os = "windows")]
+                if should_focus {
+                    platform::focus_chat_webview(&win);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = should_focus;
             }
         }
     }
@@ -838,52 +856,14 @@ impl CompanionController {
                     this.close_chat_internal(true, true);
                 }
             }
-            WindowEvent::Focused(false) => {
-                let (open, planning, behind, space_recent) = {
-                    let s = this.inner.lock();
-                    if !s.chat_open || s.quitting || s.disposed {
-                        return;
-                    }
-                    let recent = s
-                        .space_changed_at
-                        .is_some_and(|t| t.elapsed() < Duration::from_millis(SPACE_SWITCH_BLUR_MS));
-                    (s.chat_open, s.chat_planning, s.chat_behind, recent)
-                };
-                if !open {
-                    return;
-                }
-                if planning {
-                    if !behind {
-                        {
-                            let mut s = this.inner.lock();
-                            s.chat_behind = true;
-                            s.previous_front_pid = None;
-                        }
-                        if space_recent {
-                            if let Some(cw) = this.chat_window() {
-                                platform::hide_window(&cw);
-                            }
-                        }
-                        this.emit_state_changed();
-                    }
-                } else {
-                    this.close_chat_internal(true, false);
-                }
-            }
-            WindowEvent::Focused(true) => {
-                let was_behind = {
-                    let mut s = this.inner.lock();
-                    if s.chat_behind {
-                        s.chat_behind = false;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if was_behind {
-                    this.clear_overlay_hover();
-                    this.emit_state_changed();
-                }
+            WindowEvent::Focused(focused) => {
+                // On Windows, tao's Focused(false) fires spuriously when focus moves into the
+                // WebView2 child HWND (WM_KILLFOCUS) and misses WM_NCACTIVATE(FALSE). Use
+                // WM_ACTIVATE from chat_subclass_proc instead.
+                #[cfg(not(target_os = "windows"))]
+                this.handle_chat_focus_change(*focused);
+                #[cfg(target_os = "windows")]
+                let _ = focused;
             }
             WindowEvent::Resized(_) => {
                 let should_save = {
@@ -930,6 +910,55 @@ impl CompanionController {
         }
         self.emit_chat_target_changed();
         self.emit_state_changed();
+    }
+
+    fn handle_chat_focus_change(&self, focused: bool) {
+        if !focused {
+            let (open, planning, behind, space_recent) = {
+                let s = self.inner.lock();
+                if !s.chat_open || s.quitting || s.disposed {
+                    return;
+                }
+                let recent = s
+                    .space_changed_at
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(SPACE_SWITCH_BLUR_MS));
+                (s.chat_open, s.chat_planning, s.chat_behind, recent)
+            };
+            if !open {
+                return;
+            }
+            if planning {
+                if !behind {
+                    {
+                        let mut s = self.inner.lock();
+                        s.chat_behind = true;
+                        s.previous_front_pid = None;
+                    }
+                    if space_recent {
+                        if let Some(cw) = self.chat_window() {
+                            platform::hide_window(&cw);
+                        }
+                    }
+                    self.emit_state_changed();
+                }
+            } else {
+                self.close_chat_internal(true, false);
+            }
+        } else {
+            let was_behind = {
+                let mut s = self.inner.lock();
+                if s.chat_behind {
+                    s.chat_behind = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if was_behind {
+                self.clear_overlay_hover();
+                self.emit_state_changed();
+            }
+        }
     }
 
     fn close_chat_internal(&self, emit: bool, mut restore_focus: bool) {
