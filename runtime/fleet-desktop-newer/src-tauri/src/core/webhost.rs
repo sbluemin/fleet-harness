@@ -41,6 +41,15 @@ pub trait SchemeHandler: Send + Sync {
     fn handle(&self, request: AppRequest, reply: AppReply);
 }
 
+/// Implemented by connect (download.rs). Main thread.
+pub trait DownloadHandler: Send + Sync {
+    /// False cancels. Otherwise WebKit writes to `destination`, which must not exist yet: hand out a temporary neighbour of
+    /// the chosen file so a failed download never costs the person the file it would have replaced.
+    fn decide(&self, caller: &Caller, url: &tauri::Url, destination: &mut std::path::PathBuf) -> bool;
+    /// `success` false: remove the temporary file and leave the chosen one as it was.
+    fn finished(&self, caller: &Caller, url: &tauri::Url, success: bool);
+}
+
 struct Task { task: Retained<ProtocolObject<dyn WKURLSchemeTask>>, cancelled: CancellationToken }
 thread_local! {
     static TASKS: RefCell<HashMap<u64, Task>> = RefCell::default();
@@ -92,7 +101,7 @@ impl AppReply {
     }
 }
 
-struct Shared { bridge: Arc<Bridge>, scheme: OnceLock<Arc<dyn SchemeHandler>>, log: Logger }
+struct Shared { bridge: Arc<Bridge>, scheme: OnceLock<Arc<dyn SchemeHandler>>, download: OnceLock<Arc<dyn DownloadHandler>>, log: Logger }
 struct Identity { shared: Arc<Shared>, caller: Caller }
 
 define_class!(
@@ -200,10 +209,12 @@ impl WebHost {
             // JSON is valid JavaScript apart from nothing since ES2019; the shim freezes this receiver.
             drop(on_main(move || { if let Some(view) = app.get_webview(&label) { let _ = view.eval(format!("__fleetDesktopDeliver({envelope})")); } }));
         }));
-        Arc::new(Self { app, shared: Arc::new(Shared { bridge, scheme: OnceLock::new(), log }) })
+        Arc::new(Self { app, shared: Arc::new(Shared { bridge, scheme: OnceLock::new(), download: OnceLock::new(), log }) })
     }
 
     pub fn set_scheme_handler(&self, handler: Arc<dyn SchemeHandler>) { let _ = self.shared.scheme.set(handler); }
+
+    pub fn set_download_handler(&self, handler: Arc<dyn DownloadHandler>) { let _ = self.shared.download.set(handler); }
 
     /// Start a window for one Fleet document. The owner adds size, chrome and level, then builds it on the main thread.
     /// Call `closed` when the window is destroyed.
@@ -226,6 +237,7 @@ impl WebHost {
         self.shared.bridge.attach(label, role);
         let owner = label.to_owned();
         let log = self.shared.log.clone();
+        let (shared, saver) = (self.shared.clone(), Caller { label: label.into(), role });
         WebviewWindowBuilder::new(&self.app, label, WebviewUrl::CustomProtocol(url.parse().expect("document url")))
             .with_webview_configuration(self.configuration(label, role))
             .initialization_script(shim)
@@ -234,6 +246,15 @@ impl WebHost {
                 let allowed = url.scheme() == SCHEME && url.host_str() == Some("app") && url.port().is_none() && !url.path().starts_with("/s/");
                 if !allowed { log.info("blocked navigation outside the app document"); }
                 allowed
+            })
+            // Without a handler wry cancels every download.
+            .on_download(move |_, event| {
+                let Some(handler) = shared.download.get() else { return false };
+                match event {
+                    tauri::webview::DownloadEvent::Requested { url, destination } => handler.decide(&saver, &url, destination),
+                    tauri::webview::DownloadEvent::Finished { url, success, .. } => { handler.finished(&saver, &url, success); true }
+                    _ => true,
+                }
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_page_load(move |_, payload| {
