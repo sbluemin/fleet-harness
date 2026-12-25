@@ -1746,6 +1746,10 @@ void main() {
     vec3 tintSrgb = mix(vec3(1.0, 0.97, 0.88), mix(uBaseCol, vec3(1.0), 0.55), mix(0.22, 0.30, hoverNight));
     // 야간 UnrealBloomPass 임계치(1.08~1.14) 미만으로 선형 휘도를 유지해 auto·eco 공통으로 블룸 과포화를 방지한다.
     outlineColLin = toLinear(tintSrgb) * mix(1.04, 0.62, hoverNight) * hoverBreath;
+#ifdef ADMIRAL_CONSOLE_AURA
+    // 대화창이 열려 있는 동안에도 흰 테두리 대신 후광과 같은 색으로 감싼다.
+    outlineColLin = admiralStateAura(max(uAdmiralState, 0), 0) * 1.25 * hoverBreath;
+#endif
 
     if (hitMat >= 0.0) {
       float hoverRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), mix(2.8, 3.0, hoverNight));
