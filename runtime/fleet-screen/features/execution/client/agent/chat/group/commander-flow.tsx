@@ -23,6 +23,7 @@ import {
   type FlowMessageEntry,
   type FlowNode,
   type FlowPostStageItem,
+  type FlowRecoveredIncident,
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
 import {
@@ -835,6 +836,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     for (const item of loop.postStages) {
       if (item.kind === "reports") {
         if (item.reports.length > 0) items.push(item);
+      } else if (item.kind === "recovered") {
+        if (item.incidents.length > 0) items.push(item);
       } else if (hasRenderableMessage(item.entry)) {
         items.push(item);
       }
@@ -1213,6 +1216,20 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             />
           );
         }
+        if (stage.kind === "recovered") {
+          const isRecoveredOpen = Boolean(reportsOpenMap[stage.id]);
+          return (
+            <FlowRecoveredStage
+              key={stage.id}
+              stageKey={stage.id}
+              incidents={stage.incidents}
+              open={isRecoveredOpen}
+              isActiveWaypoint={activeStageKey === stage.id}
+              language={language}
+              onToggle={() => toggleReports(stage.id)}
+            />
+          );
+        }
         const note = stage.entry;
         const noteKey = stage.id;
         const isCurrentNote = activeStageKey === noteKey;
@@ -1506,12 +1523,142 @@ function FlowErrorCard({
           <span aria-hidden="true">{isWarn ? "▲" : "●"}</span>
           <span>{error.title}</span>
         </span>
-        <span className="commander-flow-alert-code">
-          {error.code}{timeText ? ` · ${timeText}` : ""}
-        </span>
+        {timeText ? (
+          <span className="commander-flow-alert-code">{timeText}</span>
+        ) : null}
       </div>
       <div className="commander-flow-alert-detail">{error.detail}</div>
       {error.code === CHROME_DISCONNECTED_CODE ? <FleetChromeRecoveryAction language={language === "ko" ? "ko" : "en"} /> : null}
+    </div>
+  );
+}
+
+function formatRecoveredTimeRange(incidents: readonly FlowRecoveredIncident[], language: ConsoleLocale | undefined): string {
+  const times = incidents
+    .flatMap((item) => [item.at, item.endAt])
+    .filter((value): value is number => value !== null && Number.isFinite(value));
+  if (times.length === 0) return "";
+  const first = formatStageClock(Math.min(...times), language);
+  const last = formatStageClock(Math.max(...times), language);
+  return first && last && first !== last ? `${first}–${last}` : (first || last);
+}
+
+function FlowRecoveredStage({
+  stageKey,
+  incidents,
+  open,
+  isActiveWaypoint,
+  language,
+  onToggle,
+}: {
+  readonly stageKey: string;
+  readonly incidents: readonly FlowRecoveredIncident[];
+  readonly open: boolean;
+  readonly isActiveWaypoint: boolean;
+  readonly language: ConsoleLocale | undefined;
+  readonly onToggle: () => void;
+}) {
+  const t = getGroupT(language);
+  const single = incidents.length === 1 ? incidents[0]! : null;
+  const allDelivery = incidents.every((item) => item.kind === "delivery");
+  const title = single
+    ? single.title
+    : allDelivery
+      ? t("group.flow.recovered.deliveryMany", { count: incidents.length })
+      : t("group.flow.recovered.stageMany", { count: incidents.length });
+  const timeRange = formatRecoveredTimeRange(incidents, language);
+  const toggleLabel = open ? t("group.flow.recovered.collapse") : t("group.flow.recovered.expand");
+  const previewText = single
+    ? [
+        single.speakers.length > 3
+          ? t("group.flow.recovered.moreActors", {
+              names: single.speakers.slice(0, 3).map((speaker) => speaker.name).join(" · "),
+              count: single.speakers.length - 3,
+            })
+          : single.speakers.length > 1
+            ? single.speakers.map((speaker) => speaker.name).join(" · ")
+            : "",
+        single.detail,
+        single.recoveryNote,
+      ].filter(Boolean).join(" · ")
+    : incidents.map((item) => item.title).join(" · ");
+
+  return (
+    <div
+      className={`commander-flow-stage is-recovered${isActiveWaypoint ? " is-active" : ""}`}
+      data-flow-stage="recovered"
+    >
+      <div className="commander-flow-waypoint-rail">
+        <button
+          type="button"
+          className="commander-flow-waypoint-dot is-interactive is-recovered"
+          data-flow-waypoint-anchor="recovered"
+          data-flow-waypoint-active={isActiveWaypoint ? "true" : undefined}
+          aria-expanded={open}
+          aria-label={`${title} · ${toggleLabel}`}
+          onClick={onToggle}
+        >
+          <span className="commander-flow-waypoint-core" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="commander-flow-stage-content">
+        <div className="commander-flow-stage-head">
+          <button
+            type="button"
+            className="commander-flow-stage-title-btn is-recovered"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            {title}
+          </button>
+          {timeRange ? <span className="commander-flow-stage-meta">{timeRange}</span> : null}
+          <button
+            type="button"
+            className="commander-flow-record-btn"
+            data-flow-record-toggle={stageKey}
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            <span>{toggleLabel}</span>
+            <ChevronGlyph direction={open ? "up" : "down"} />
+          </button>
+        </div>
+
+        {open ? (
+          <div className="commander-flow-reports-grid" data-flow-record-body={stageKey}>
+            {incidents.map((item) => {
+              const clock = item.at !== null
+                ? new Date(item.at).toLocaleTimeString(language === "ko" ? "ko-KR" : "en-US", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    hour12: false,
+                  })
+                : "";
+              return (
+                <div key={item.id} className="commander-flow-report-card is-recovered" data-flow-recovered={item.code}>
+                  <div className="commander-flow-report-head">
+                    <span className="commander-flow-recovered-title">{item.title}</span>
+                    {clock ? <span className="commander-flow-stage-meta">{clock}</span> : null}
+                  </div>
+                  <div className="commander-flow-report-body">{item.detail}</div>
+                  {item.speakers.length > 1 ? (
+                    <div className="commander-flow-recovered-actors">
+                      {item.speakers.map((speaker) => speaker.name).join(" · ")}
+                    </div>
+                  ) : null}
+                  {item.recoveryNote ? (
+                    <div className="commander-flow-recovered-note">{item.recoveryNote}</div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : previewText ? (
+          <p className="commander-flow-reports-preview">{previewText}</p>
+        ) : null}
+      </div>
     </div>
   );
 }

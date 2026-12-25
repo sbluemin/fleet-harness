@@ -894,7 +894,10 @@ export function chatEventsFromRuntimeEvent(event: RuntimeEvent, options: ChatEve
         return [{ kind: "turn-end", ok: true, ...durationMs,
           ...(result.answer !== undefined && result.answer.trim().length > 0 ? { answer: capText(result.answer) } : {}) }];
       }
-      const failure = result.status === "cancelled" ? { error: "cancelled" } : {
+      if (result.status === "cancelled") {
+        return [{ kind: "turn-end", ok: false, stopped: true, ...durationMs }];
+      }
+      const failure = {
         error: result.failure.reason ?? result.failure.code,
         ...(result.failure.details === undefined ? {} : { error_details: result.failure.details }),
         ...(result.failure.lastMessage === undefined ? {} : { last_assistant_message: result.failure.lastMessage }),

@@ -7,7 +7,6 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
 import com.dotobokuri.fleet.nativeapp.ui.FleetSectionLabel
 import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
-import com.dotobokuri.fleet.nativeapp.ui.fleetSwitchColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -188,19 +186,6 @@ private fun AccountUsageBlock(
         BodyText(detail.accountsNone)
       }
 
-      if (provider == SettingsAccountProvider.CLAUDE) {
-        val allowed = state.claudeUsageAllowed
-        if (allowed != null) {
-          RowDivider()
-          ClaudeUsageSwitch(
-            allowed = allowed,
-            enabled = state.canWriteSession && !state.quotaBusy,
-            strings = strings,
-            onChange = controller::setClaudeUsageAllowed,
-          )
-        }
-      }
-
       if (expanded) {
         accounts.rows.filter { it.id != accounts.selectedId }.forEach { row ->
           RowDivider()
@@ -214,11 +199,6 @@ private fun AccountUsageBlock(
     }
 
     state.accountSelectError(provider)?.let { ExtrasNotice(strings.codexSelectErrorMessage(it), NoticeTone.ERROR) }
-    if (provider == SettingsAccountProvider.CLAUDE) {
-      state.claudeUsageError?.let {
-        ExtrasNotice(detail.claudeUsageError(it, strings.usageAccountsChanged), NoticeTone.ERROR)
-      }
-    }
   }
 }
 
@@ -261,29 +241,6 @@ private fun AccountUsage(
       row.refreshing -> BodyText(strings.detail.accountsRefreshing)
       else -> StatusText(row.quota, row.needsLogin, state, strings, onOpenProviders)
     }
-  }
-}
-
-@Composable
-internal fun ClaudeUsageSwitch(allowed: Boolean, enabled: Boolean, strings: SettingsStrings, onChange: (Boolean) -> Unit) {
-  Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Text(
-      text = strings.detail.claudeUsageLabel,
-      style = MaterialTheme.typography.bodyLarge,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
-    Switch(
-      checked = allowed,
-      enabled = enabled,
-      onCheckedChange = onChange,
-      colors = fleetSwitchColors(),
-      modifier = Modifier.semantics { stateDescription = if (allowed) strings.toggleOn else strings.toggleOff },
-    )
   }
 }
 
@@ -603,7 +560,7 @@ private fun statusMessage(
   }
   return when (provider.status) {
     "not_connected" -> when (provider.id) {
-      "claude" -> if (needsLogin) strings.usageSignedOut else detail.claudeUsageOff
+      "claude" -> if (needsLogin) strings.usageSignedOut else strings.usageUnavailable
       "anthropic" -> detail.anthropicSignedOut
       else -> strings.usageSignedOut
     }

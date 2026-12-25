@@ -192,7 +192,7 @@ export function openClaudeInstallGuide(): void {
   window.open(CLAUDE_CODE_INSTALL_URL, "_blank", "noopener,noreferrer");
 }
 
-/** 채팅에서도 사용량 수집 설정은 건드리지 않고 두 화면이 공유하는 CLI 로그인 카드를 연다. */
+/** 채팅에서도 두 화면이 공유하는 CLI 로그인 카드를 연다. */
 export function openCommodoreLoginCard(): void {
   openModelsPage("providers");
 }

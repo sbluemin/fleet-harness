@@ -30,6 +30,11 @@ import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import {
+  WORLD_FX_BOUND_RADIUS,
+  WORLD_SKY_RING_RADIUS_X,
+  WORLD_SKY_RING_RADIUS_Z,
+} from "./world-scale.js";
 
 /**
  * 「더 월드」 리빙 워크플로우 3D 비주얼 엔진 (60fps zero-GC 풀링).
@@ -2004,7 +2009,7 @@ export function createLivingWorkflowFx(
   }
 
   // 모든 동적 FX InstancedMesh에 176m 월드 경계 구체를 부여해 frustumCulled=false 낭비를 제거한다.
-  const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), 220);
+  const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), WORLD_FX_BOUND_RADIUS);
   root.traverse((obj) => {
     if (obj instanceof InstancedMesh) {
       obj.boundingSphere = worldFxBoundSphere;
@@ -2030,8 +2035,8 @@ export function createLivingWorkflowFx(
 
   const skyRings: SkyRingState[] = Array.from({ length: SKY_RING_COUNT }, (_, idx) => {
     const angle = (idx / SKY_RING_COUNT) * Math.PI * 2;
-    const rx = 88.0;
-    const rz = 78.0;
+    const rx = WORLD_SKY_RING_RADIUS_X;
+    const rz = WORLD_SKY_RING_RADIUS_Z;
     const x = Math.cos(angle) * rx;
     const z = Math.sin(angle) * rz;
     const gy = getGroundHeight(x, z);

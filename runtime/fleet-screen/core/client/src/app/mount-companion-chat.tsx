@@ -30,8 +30,16 @@ import { installTaskforces } from "../../../../features/commodore/client/taskfor
 import { connectWorldStoreEvents } from "../../../../features/the-world/client/world-store.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { installAdmiralState, leaveAdmiralPlanStage, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
-import { CompanionAdmiralChat, type CompanionChatNotice } from "./companion-admiral.js";
+import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import {
+  companionChatSignals,
+  createCompanionChatTargetStore,
+  type CompanionChatSignals,
+  type CompanionChatTarget,
+  type CompanionChatTargetStore,
+} from "./companion-chat-target.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import {
@@ -133,17 +141,6 @@ export interface CompanionMainWindowTarget {
 
 type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
 
-export interface CompanionChatTarget {
-  readonly open: boolean;
-  readonly connectionId: string | null;
-  /** 답을 기다리는 첫 질문으로 바로 간다. */
-  readonly openAsk?: boolean;
-  /** `chat`·`ask`는 알림이나 배지가 골라, 입안 무대가 떠 있으면 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
-  readonly openMode?: "chat" | "ask" | "plan";
-  /** 바탕화면에서 고른 소식 하나로 바로 간다. 같은 `seq`는 한 번만 따른다. */
-  readonly notice?: CompanionChatNotice & { readonly seq: number };
-}
-
 export interface CompanionChatOptions {
   readonly initialTarget: CompanionChatTarget;
   readonly initialTheme?: CompanionChatTheme;
@@ -164,90 +161,17 @@ export interface CompanionChatHandle extends ScreenHandle {
   setLocale(locale: string): void;
 }
 
-interface CompanionUiSnapshot {
-  readonly open: boolean;
-  readonly connectionId: string | null;
-  readonly openAsk: boolean;
-  readonly openPlan: boolean;
-  /** 제독이나 단축키로 열어 바로 말을 걸 때다. 소식이나 메뉴로 고른 것이 있으면 거짓이다. */
-  readonly openComposer: boolean;
-  /** 아직 보여 주지 않은 소식. */
-  readonly notice: CompanionChatNotice | null;
-  readonly selectionNonce: number;
-  readonly leaveStageNonce: number;
+/** 별도 창 문서가 대상과 함께 들고 있는 것. */
+interface CompanionWindowState {
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
 }
 
-interface CompanionUiStore {
-  get(): CompanionUiSnapshot;
-  subscribe(listener: () => void): () => void;
-  update(patch: Partial<CompanionUiSnapshot>): void;
-  setTarget(next: CompanionChatTarget): void;
-  /** 입안 무대가 떠 있는가. 화면을 다시 그릴 일은 아니다. */
-  planning(): boolean;
-  setPlanning(planning: boolean): void;
-}
-
-function leavesStage(target: CompanionChatTarget): boolean {
-  return target.open && (target.openMode === "chat" || target.openMode === "ask");
-}
+type CompanionUiStore = CompanionChatTargetStore<CompanionWindowState>;
 
 function normalizeLocale(raw: string | undefined): CompanionChatLocale {
   return typeof raw === "string" && raw.toLowerCase().startsWith("ko") ? "ko" : "en";
-}
-
-function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChatLocale): CompanionUiStore {
-  let snapshot: CompanionUiSnapshot = {
-    open: false,
-    connectionId: null,
-    openAsk: false,
-    openPlan: false,
-    openComposer: false,
-    notice: null,
-    selectionNonce: 0,
-    leaveStageNonce: 0,
-    theme,
-    locale,
-    connection: "connecting",
-  };
-  let planning = false;
-  let noticeSeq: number | null = null;
-  const listeners = new Set<() => void>();
-  const update = (patch: Partial<CompanionUiSnapshot>): void => {
-    const next = { ...snapshot, ...patch };
-    if ((Object.keys(patch) as (keyof CompanionUiSnapshot)[]).every((key) => snapshot[key] === next[key])) return;
-    snapshot = next;
-    for (const listener of [...listeners]) listener();
-  };
-  return {
-    get: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    update,
-    planning: () => planning,
-    setPlanning(next) { planning = next; },
-    setTarget(next) {
-      const notice = next.open ? next.notice : undefined;
-      // 같은 대상을 다시 알린 것이면 이미 보여 준 소식으로 돌아가지 않는다.
-      const repeated = notice !== undefined && notice.seq === noticeSeq;
-      if (notice) noticeSeq = notice.seq;
-      update({
-        open: next.open,
-        connectionId: next.connectionId,
-        openAsk: next.open && !notice && next.openAsk === true,
-        notice: repeated ? snapshot.notice : notice ? { kind: notice.kind, id: notice.id } : null,
-        openPlan: next.open && next.openMode === "plan",
-        openComposer: next.open && !next.openMode && !notice,
-        // 같은 대상을 다시 눌러도 질문으로 다시 옮겨 가도록 여는 횟수를 센다.
-        selectionNonce: snapshot.selectionNonce + (next.open ? 1 : 0),
-        leaveStageNonce: snapshot.leaveStageNonce + (planning && leavesStage(next) ? 1 : 0),
-      });
-    },
-  };
 }
 
 interface CompanionSseHub {
@@ -447,11 +371,6 @@ function blurFocusedElement(container: HTMLElement | null): void {
   }
 }
 
-function hasOpenPopupInside(popupRoot: HTMLElement | null): boolean {
-  if (!popupRoot) return false;
-  return popupRoot.childElementCount > 0;
-}
-
 function applyCompanionChatTheme(theme: CompanionChatTheme, locale: CompanionChatLocale): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = theme;
@@ -587,12 +506,7 @@ function CompanionChatApp({
   useEffect(() => {
     if (!ui.open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (hasOpenPopupInside(popupRootRef.current)) return;
-      if (shellRef.current?.querySelector('[data-modal-open="true"], .context-rail-fly')) return;
-      if (readAdmiralSnapshot().railDrawerOpen) return;
-      // 입안하던 것을 실수로 닫지 않는다. '대화로'로 돌아온 뒤 닫는다.
-      if (uiStore.planning()) return;
+      if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current, uiStore.planning())) return;
       event.preventDefault();
       blurFocusedElement(shellRef.current);
       onClose();
@@ -652,11 +566,7 @@ function CompanionChatApp({
               <CompanionServerBody
                 store={activeServer}
                 locale={locale}
-                askNonce={ui.openAsk ? ui.selectionNonce : 0}
-                planNonce={ui.openPlan ? ui.selectionNonce : 0}
-                composerNonce={ui.openComposer ? ui.selectionNonce : 0}
-                leaveStageNonce={ui.leaveStageNonce}
-                notice={ui.notice}
+                signals={companionChatSignals(ui)}
                 onNoticeShown={forgetNotice}
                 events={sseHub}
                 onPlanning={onPlanning}
@@ -684,11 +594,7 @@ function CompanionChatApp({
 function CompanionServerBody({
   store,
   locale,
-  askNonce,
-  planNonce,
-  composerNonce,
-  leaveStageNonce,
-  notice,
+  signals,
   onNoticeShown,
   events,
   onPlanning,
@@ -698,11 +604,7 @@ function CompanionServerBody({
 }: {
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
-  readonly askNonce: number;
-  readonly planNonce: number;
-  readonly composerNonce: number;
-  readonly leaveStageNonce: number;
-  readonly notice: CompanionChatNotice | null;
+  readonly signals: CompanionChatSignals;
   readonly onNoticeShown: () => void;
   readonly events: CompanionChatEvents;
   readonly onPlanning: (planning: boolean) => void;
@@ -765,7 +667,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} {...signals} onNoticeShown={onNoticeShown} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} host="desktop" />;
 }
 
 /**
@@ -814,7 +716,11 @@ export function mountCompanionChat(
 
   const initialTheme: CompanionChatTheme = options.initialTheme === "light" ? "light" : "dark";
   const initialLocale: CompanionChatLocale = normalizeLocale(options.initialLocale);
-  const uiStore = createCompanionUiStore(initialTheme, initialLocale);
+  const uiStore: CompanionUiStore = createCompanionChatTargetStore<CompanionWindowState>({
+    theme: initialTheme,
+    locale: initialLocale,
+    connection: "connecting",
+  });
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
   });
@@ -1170,8 +1076,6 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.open) syncActiveServerForConnection(next.connectionId);
-    // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
-    if (leavesStage(next) && uiStore.planning()) leaveAdmiralPlanStage();
     uiStore.setTarget(next);
   };
 

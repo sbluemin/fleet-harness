@@ -579,7 +579,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
 
   const expandedView = expandedId ? pool.entries.find((item) => item.entry.id === expandedId) ?? null : null;
   const enabledSet = new Set(pool.entries.map((item) => item.entry.id));
-  // 담기 목록은 선택기 로스터에 나오는 공급자만 보인다(로스터가 signed_out·not_connected를 거르고, Claude의 not_connected와
+  // 담기 목록은 선택기 로스터에 나오는 공급자만 보인다(로스터가 signed_out·not_connected를 거르고, 사용량을 읽지 못했거나
   // 아직 모르는 상태는 남긴다). 이미 담긴 칩은 이 거름과 무관하게 「로그인 대기」로 남는다.
   const catalogGroups = pool.providers.filter((group) => pool.providerVisible(group.id));
   const anyVisibleGroups = catalogGroups.some((group) => group.models.some((model) => matchesModel(group.id, model)));

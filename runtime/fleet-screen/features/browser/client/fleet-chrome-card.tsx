@@ -1,9 +1,10 @@
-import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFleetChromeStatus, type FleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrome";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { SettingsGroup, SettingsItem } from "../../settings/client/preferences-context.js";
 import { SettingsReturnToWork } from "../../settings/client/settings-door.js";
@@ -15,6 +16,9 @@ const COPY_ENDPOINT = "/api/v1/browser/chrome/copy";
 const CHROME_EXTENSIONS_URL = "chrome://extensions";
 const POLL_INTERVAL_MS = 1_000;
 const CONNECTED_REFRESH_MS = 3_000;
+const NOTICE_REFRESH_MS = 5 * 60_000;
+/** 확장이 새 버전으로 다시 연결되기를 기다리는 한도. */
+const UPDATE_WAIT_MS = 20_000;
 const GUIDE_STEPS = [1, 2, 3, 4] as const;
 
 export type FleetChromeGuideStep = (typeof GUIDE_STEPS)[number];
@@ -227,6 +231,73 @@ export function useFleetChromeStatus(): FleetChromeStoreState {
   }, [guidePolling, connectedPolling, serverId]);
 
   return state;
+}
+
+export interface FleetChromeUpdateNotice {
+  readonly visible: boolean;
+  readonly version: string;
+  readonly availableVersion: string;
+  readonly stage: "ready" | "updating" | "failed";
+  readonly apply: () => void;
+}
+
+/**
+ * 플릿 크롬 새 버전 알림. 연결돼 있을 때만 알린다 — 끊긴 확장에는 새 버전을 불러오라고 시킬 수 없다.
+ * 원격 접속에는 이 경로가 없으므로 읽지 않는다.
+ */
+export function useFleetChromeUpdateNotice(store: ServerStore | null): FleetChromeUpdateNotice {
+  const { status } = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const open = useOptionalSlotValue(store?.connection.status ?? null, null) === "open";
+  const local = store !== null && store.connection.accessPath !== "remote";
+  const [progress, setProgress] = useState<{ readonly store: ServerStore; readonly stage: "updating" | "failed"; readonly from: string; readonly to: string } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!local || !open) return;
+    const refresh = () => { void loadFleetChromeStatus(); };
+    refresh();
+    const timer = window.setInterval(refresh, NOTICE_REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [store, local, open]);
+
+  const outdated = status !== null && isFleetChromeUpdateAvailable(status);
+  const mine = progress !== null && progress.store === store ? progress : null;
+  const updating = mine?.stage === "updating";
+  const failed = mine?.stage === "failed" && outdated;
+
+  const apply = () => {
+    if (store === null || status === null || updating) return;
+    const attempt = { store, from: status.version ?? "", to: status.availableVersion };
+    const live = () => mounted.current && getActiveServer() === store;
+    setProgress({ ...attempt, stage: "updating" });
+    void (async () => {
+      await runFleetChromeSetup();
+      const deadline = Date.now() + UPDATE_WAIT_MS;
+      while (live() && snapshot.feedback?.kind !== "setup_failed") {
+        if (snapshot.status?.connected && !isFleetChromeUpdateAvailable(snapshot.status)) { setProgress(null); return; }
+        if (Date.now() >= deadline) break;
+        await new Promise((resolve) => { window.setTimeout(resolve, POLL_INTERVAL_MS); });
+        if (live()) await loadFleetChromeStatus();
+      }
+      if (mounted.current) setProgress(live() ? { ...attempt, stage: "failed" } : null);
+    })();
+  };
+
+  return {
+    visible: local && (updating || failed || (outdated && status.connected)),
+    version: updating ? mine.from : status?.version ?? "",
+    availableVersion: updating ? mine.to : status?.availableVersion ?? "",
+    stage: updating ? "updating" : failed ? "failed" : "ready",
+    apply,
+  };
 }
 
 function renderKeyHint(text: string, keys: string) {

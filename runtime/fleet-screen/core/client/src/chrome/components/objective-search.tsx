@@ -61,8 +61,7 @@ import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
-import { clearCommandBoardWorldReturn, closeCommandBoard, openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
-import { closeStageView } from "../../../../../features/workspace/client/conversation/stage-view-store.js";
+import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { AdmiralAvatar, openAdmiralConversation } from "../../../../../features/admiral/client/index.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
@@ -559,19 +558,6 @@ export function ObjectiveSearch({
       openTaskforce(taskforceId, { focusComposer: false });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
-    openAdmiralInConsole: () => {
-      closeCommandBoard();
-      closeStageView();
-      openAdmiralConversation({ focusComposer: true });
-      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-    },
-    syncAdmiralInWorld: () => {
-      clearCommandBoardWorldReturn();
-      closeCommandBoard();
-      closeStageView();
-      openAdmiralConversation({ focusComposer: false });
-      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-    },
     closeStageView: () => {},
   });
 
@@ -764,8 +750,9 @@ export function ObjectiveSearch({
 
   const selectAdmiral = () => {
     previousFocusRef.current = null;
-    contextNav.openAdmiral();
     closeObjectiveSearch();
+    // 보던 화면과 월드는 그대로 두고 대화창만 연다.
+    openAdmiralConversation();
   };
 
   const selectTaskforce = (taskforceId: string) => {
@@ -1040,15 +1027,15 @@ export function ObjectiveSearch({
                       </span>
                       {starState === "working" ? (
                         <span className="objective-search-status is-running">
-                          {admiralT("admiral.sidebarSubtitle.working")}
+                          {admiralT("admiral.statusLine.working")}
                         </span>
                       ) : starState === "attention" ? (
                         <span className="objective-search-status is-awaiting">
-                          {admiralT("admiral.sidebarSubtitle.attention")}
+                          {admiralT("admiral.statusLine.attention")}
                         </span>
                       ) : starState === "complete" ? (
                         <span className="objective-search-status">
-                          {admiralT("admiral.sidebarSubtitle.complete")}
+                          {admiralT("admiral.statusLine.complete")}
                         </span>
                       ) : null}
                       <ChevronGlyph direction="right" className="objective-search-row-arrow is-spacer" />

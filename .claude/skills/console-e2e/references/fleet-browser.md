@@ -14,7 +14,7 @@ For a cross-origin iframe, locate the link or field with `capture`. Use `compute
 
 Use two tabs on the same isolated Console. Leave the shared cookie alone. A normal write first confirms both views update. Then hold one **response** in A after the server has read or committed the old value. Delaying the request itself can reverse the writes.
 
-For example, with the [Admiral seed](seed.md#restore-an-admiral-question), POST `{"cape":"aurora"}` to `/api/v1/admiral/style` in B. In A open Seed 1. To pause just the next `POST /api/v1/admiral/state` result while events keep flowing, run this in A, then return to Admiral.
+For example, with the [Admiral seed](seed.md#restore-an-admiral-question), POST `{"cape":"aurora"}` to `/api/v1/admiral/style` in B. In A open Seed 1. To pause just the next `POST /api/v1/admiral/state` result while events keep flowing, run this in A, then open the Admiral chat from its floating avatar.
 
 ```js
 const read = Response.prototype.json;

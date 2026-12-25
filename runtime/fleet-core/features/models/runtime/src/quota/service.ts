@@ -29,7 +29,7 @@ export interface QuotaService {
   peekSummary(): QuotaSummaryDto | undefined;
   /** 캐시를 내주기 전에 연결 목록만 맞춘다. 변경 알림이면 직전 선택부터 즉시 무효화한다. */
   syncAccounts(changed?: boolean): Promise<void>;
-  /** CLI 계정이 바뀌어도 수집 동의를 그대로 따르며, 다른 공급자의 자격은 읽지 않는다. */
+  /** CLI 계정이 바뀌면 Claude만 다시 읽는다. 다른 공급자의 자격은 읽지 않는다. */
   syncClaudeAuth(): Promise<void>;
   /** 로그인·로그아웃이 알려 준 확정값. 이전 진행 중 조회가 이 값을 되살리지 못한다. */
   record(id: ProviderId, value: ProviderResult): void;
@@ -52,8 +52,6 @@ export interface QuotaService {
 }
 
 export interface QuotaServiceDeps {
-  readonly isClaudeConnected: (pin?: AccountPin) => Promise<boolean>;
-  readonly isClaudeSignedOut?: () => boolean;
   readonly fetchClaude: FetchAccount;
   readonly fetchCodex: FetchAccount;
   readonly listCodexAccounts?: () => Promise<AccountRoster>;
@@ -65,7 +63,6 @@ export interface QuotaServiceDeps {
    */
   readonly lastGoodStore?: QuotaLastGoodStore;
   readonly now?: () => number;
-  readonly platform?: NodeJS.Platform;
   /** 공급자 status가 바뀔 때. 로스터가 메뉴를 다시 읽게 하는 자리. 실패는 조회를 막지 않는다. */
   readonly onProviderStatusChanged?: () => void;
 }
@@ -207,19 +204,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
 
   async function load(provider: ProviderId, force: boolean, pin?: AccountPin): Promise<ProviderDto> {
     const id = pin && provider !== "anthropic" ? keyOf(provider, pin) : provider;
-    if (provider === "claude") {
-      const revision = revisions.get(id);
-      const connected = await deps.isClaudeConnected(pin);
-      if (revision !== revisions.get(id)) return cache.get(id)?.value ?? { status: "not_connected" };
-      if (!connected || (!pin && deps.isClaudeSignedOut?.())) {
-        const value: ProviderDto = connected ? { status: "signed_out" }
-          : { status: "not_connected", method: (deps.platform ?? process.platform) === "darwin" ? "keychain" : "file" };
-        if (inFlight.has(id)) revisions.set(id, (revision ?? 0) + 1);
-        cache.set(id, { value, expiresAt: now() });
-        forget(id);
-        return value;
-      }
-    }
     // 계정 행의 강제 갱신 중에는 일반 읽기도 합류해야 stale=1 후속 읽기가 옛 값을 다시 싣지 않는다.
     const pending = inFlight.get(id);
     if (pin && pending) return pending.task;
@@ -415,7 +399,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const key = keyOf(provider, { id, connectionKey });
       const cached = cache.get(key);
       const current = cached && withoutLapsedWindows(cached.value, at);
-      const refreshing = !cached || !current || (cached.expiresAt <= at && current.status !== "not_connected") || inFlight.has(key);
+      const refreshing = !cached || !current || cached.expiresAt <= at || inFlight.has(key);
       if (refreshing) expired = true;
       return {
         id, primary, shortTag,
@@ -441,7 +425,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         return;
       }
       revisions.set("claude", (revisions.get("claude") ?? 0) + 1);
-      cache.set("claude", { value: { status: "not_connected" }, expiresAt: now() });
+      cache.set("claude", { value: { status: "error" }, expiresAt: now() });
       forget("claude");
       await load("claude", true);
       notifyStatus();
@@ -479,9 +463,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const read = (id: ProviderId): ProviderDto | null => {
         const cached = cache.get(id);
         if (!cached) return null;
-        // 다시 읽어도 upstream을 부르지 않는 항목(연결 전 Claude)은 갱신을 예고하지 않는다.
-        const waitsOnUpstream = cached.value.status !== "not_connected";
-        if (cached.expiresAt <= at && waitsOnUpstream) expired = true;
+        if (cached.expiresAt <= at) expired = true;
         // stale은 조회 경로와 같은 판정(남은 창이 없으면 오류)을, 성공값은 창이 모두 지나면 기다림을 고른다.
         const value = cached.value.status === "stale" ? presentable(cached.value, at) : withoutLapsedWindows(cached.value, at);
         return value === null ? null : withRisk(value);

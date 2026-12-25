@@ -16,6 +16,7 @@ import {
   type WorldCameraMode,
   type WorldLifecycleState,
 } from "../../shared/world-types.js";
+import { WORLD_FLIGHT_CLAMP, WORLD_ORBIT_CLAMP } from "./world-scale.js";
 
 /**
  * 데스크톱 3인칭 플레이어 물리 이동(`WASD`/방향키 가감속, `Shift` 질주, `Space` 점프, 장애물 슬라이딩 충돌) 및
@@ -230,7 +231,7 @@ export interface PlayerAndCameraController {
     },
   ): void;
   clearDistrictFocus(): void;
-  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 176m 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
+  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
   setOverviewMode(enabled: boolean, options?: { readonly reducedMotion?: boolean | undefined }): void;
   isOverviewMode(): boolean;
   /** 별빛 링 통과 시 단기 비행 가속 부스트(+14m/s, FOV 펀치)를 발동한다. */
@@ -500,6 +501,11 @@ const TERRAIN_SIGHT_CLEARANCE_MARGIN = 0.08;
 const TERRAIN_LOW_ANGLE_MAX_PITCH = 0.22;
 const TERRAIN_LOW_ANGLE_FULL_PITCH = 0.06;
 const MAX_TERRAIN_SIGHT_LIFT = 1.65;
+const TERRAIN_ARM_SAMPLES = 14;
+/** 카메라 가까운 면이 차지하는 반폭(m). */
+const CAMERA_FOOTPRINT = 0.6;
+/** 지지대를 아무리 줄여도 캐릭터와 이만큼은 떨어진다(m). */
+const TERRAIN_ARM_MIN_DIST = 2.4;
 
 /**
  * 카메라–대상(제독·대화 상대 흉부) 시선 선분에 중간 지형 능선·언덕이 실제로 닿을 때만
@@ -532,6 +538,43 @@ function computeTerrainSightLift(
     }
   }
   return neededLift > MAX_TERRAIN_SIGHT_LIFT ? MAX_TERRAIN_SIGHT_LIFT : neededLift;
+}
+
+/** 급경사에서 화면 앞면이 비탈에 잠기지 않도록 카메라 둘레의 가장 높은 땅을 잰다. */
+function highestGroundAround(x: number, z: number, getGroundHeight: (x: number, z: number) => number): number {
+  return Math.max(
+    getGroundHeight(x, z),
+    getGroundHeight(x + CAMERA_FOOTPRINT, z),
+    getGroundHeight(x - CAMERA_FOOTPRINT, z),
+    getGroundHeight(x, z + CAMERA_FOOTPRINT),
+    getGroundHeight(x, z - CAMERA_FOOTPRINT),
+  );
+}
+
+/** 카메라 지지대가 절벽·급경사에 파묻히기 직전까지의 비율(0..1). 완만한 언덕은 위의 수직 보정에 맡긴다. */
+function computeTerrainArmRatio(
+  lookX: number,
+  lookY: number,
+  lookZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  getGroundHeight: (x: number, z: number) => number,
+): number {
+  let clearT = 0;
+  let clearExcess = Number.NEGATIVE_INFINITY;
+  for (let i = 1; i <= TERRAIN_ARM_SAMPLES; i += 1) {
+    const t = i / TERRAIN_ARM_SAMPLES;
+    const ground = getGroundHeight(lookX + (camX - lookX) * t, lookZ + (camZ - lookZ) * t);
+    const excess = ground + TERRAIN_SIGHT_CLEARANCE_MARGIN - (lookY + (camY - lookY) * t) - MAX_TERRAIN_SIGHT_LIFT;
+    if (excess > 0) {
+      const cross = clearExcess > Number.NEGATIVE_INFINITY ? -clearExcess / (excess - clearExcess) : 0;
+      return clearT + cross / TERRAIN_ARM_SAMPLES;
+    }
+    clearT = t;
+    clearExcess = excess;
+  }
+  return 1;
 }
 
 export function createPlayerAndCameraController(): PlayerAndCameraController {
@@ -572,6 +615,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let smoothedEffDist = 9.8;
   let springArmDist = 9.8;
   let terrainSightLift = 0;
+  let terrainArmRatio = 1;
   let smoothedEffPitch = 0.28;
   let smoothedFov = 44;
   let smoothedDistrictLateral = 0;
@@ -725,12 +769,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const cameraTarget = new Vector3(0.4, 1.45, 2.2);
 
   // 심시티 구역 선택 시 일시적인 쿼터뷰 포커스 상태 & RTS 하늘 비행 모드 상태
-  const ORBIT_CLAMP = 166;
-  const FLIGHT_CLAMP = 170;
+  const ORBIT_CLAMP = WORLD_ORBIT_CLAMP;
+  const FLIGHT_CLAMP = WORLD_FLIGHT_CLAMP;
   const FLIGHT_TARGET_ALT = 18.0;
   const FLIGHT_REDUCED_MOTION_ALT = 10.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;
-  const FLIGHT_MAX_WORLD_ALT = 48.0;
+  /** 고산 봉우리(약 90m)를 넘어갈 수 있는 높이. */
+  const FLIGHT_MAX_WORLD_ALT = 110.0;
   const GROUND_WALK_SPEED = 6.4;
   const GROUND_SPRINT_SPEED = 10.6;
   const ORBIT_PAN_SPEED = 28;
@@ -3198,8 +3243,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
           const speedMag = Math.hypot(player.vx, player.vz);
           player.moveSpeed = speedMag < 0.08 ? 0 : speedMag;
-          player.x = Math.max(-FLIGHT_CLAMP, Math.min(FLIGHT_CLAMP, player.x + player.vx * opts.dt));
-          player.z = Math.max(-FLIGHT_CLAMP, Math.min(FLIGHT_CLAMP, player.z + player.vz * opts.dt));
+          player.x += player.vx * opts.dt;
+          player.z += player.vz * opts.dt;
+          const flightRadius = Math.hypot(player.x, player.z);
+          if (flightRadius > FLIGHT_CLAMP) {
+            player.x *= FLIGHT_CLAMP / flightRadius;
+            player.z *= FLIGHT_CLAMP / flightRadius;
+          }
 
           if (spaceEdge && player.barrelRollTimer <= 0.02) {
             player.barrelRollTimer = BARREL_ROLL_SEC;
@@ -4911,10 +4961,30 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const lookX = cameraTarget.x + lateralShiftX;
       const lookY = cameraTarget.y;
       const lookZ = cameraTarget.z + lateralShiftZ;
-      const cxPos = lookX + Math.sin(effYaw) * Math.cos(effPitch) * finalDist;
-      const czPos = lookZ + Math.cos(effYaw) * Math.cos(effPitch) * finalDist;
-      const groundUnderCam = opts.getGroundHeight(cxPos, czPos);
-      const rawCyPos = lookY + Math.sin(effPitch) * finalDist + barrelCamJitterY;
+      let desiredArmRatio = 1;
+      if (opts.lifecycle === "open" && opts.cameraMode === "follow") {
+        desiredArmRatio = computeTerrainArmRatio(
+          lookX,
+          lookY,
+          lookZ,
+          lookX + Math.sin(effYaw) * Math.cos(effPitch) * finalDist,
+          lookY + Math.sin(effPitch) * finalDist,
+          lookZ + Math.cos(effYaw) * Math.cos(effPitch) * finalDist,
+          opts.getGroundHeight,
+        );
+      }
+      // 벽이 다가올 때는 바로 당기고, 트이면 천천히 되돌린다.
+      if (snapTerrainSightLift || desiredArmRatio < terrainArmRatio) {
+        terrainArmRatio = desiredArmRatio;
+      } else {
+        terrainArmRatio += (desiredArmRatio - terrainArmRatio) * (1 - Math.exp(-opts.dt * 3.5));
+        if (desiredArmRatio - terrainArmRatio < 1e-3) terrainArmRatio = desiredArmRatio;
+      }
+      const armDist = Math.min(finalDist, Math.max(TERRAIN_ARM_MIN_DIST, finalDist * terrainArmRatio));
+      const cxPos = lookX + Math.sin(effYaw) * Math.cos(effPitch) * armDist;
+      const czPos = lookZ + Math.cos(effYaw) * Math.cos(effPitch) * armDist;
+      const groundUnderCam = highestGroundAround(cxPos, czPos, opts.getGroundHeight);
+      const rawCyPos = lookY + Math.sin(effPitch) * armDist + barrelCamJitterY;
       const baseCyPos = Math.max(groundUnderCam + 0.85, rawCyPos);
 
       let desiredTerrainLift = 0;
@@ -4980,7 +5050,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const cyPos = baseCyPos + terrainSightLift;
       // 음수 피치로 하늘을 올려다볼 때 지면 충돌 가드(groundUnderCam + 0.85)를 유지한 채 시선만 상향 보정한다.
       // 지형 가림 보정으로 카메라가 올라간 만큼만 비례해 상향 보정을 덜어 경계 튐 없이 시야를 연다.
-      const pitchDip = effPitch < 0 ? -Math.sin(effPitch) * finalDist : 0;
+      const pitchDip = effPitch < 0 ? -Math.sin(effPitch) * armDist : 0;
       const rawSkyLookLift = Math.min(pitchDip, Math.max(0, baseCyPos - rawCyPos));
       const skyLookLift = Math.max(0, rawSkyLookLift - terrainSightLift * 0.85);
 

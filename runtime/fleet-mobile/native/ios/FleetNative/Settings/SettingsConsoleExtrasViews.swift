@@ -387,9 +387,6 @@ struct SettingsUsageDetailView: View {
       if provider.id == "claude", let selectError = extrasStore.claudeSelectError {
         accountSelectErrorBanner(selectError)
       }
-      if provider.id == "claude", let connectError = extrasStore.claudeConnectError {
-        claudeConnectErrorBanner(connectError)
-      }
     }
   }
 
@@ -402,7 +399,6 @@ struct SettingsUsageDetailView: View {
     let selectedRow = accounts.rows.first(where: { $0.id == accounts.selectedId })
     let isExpanded = expandedAccounts.contains(providerId)
       || (selectedRow.map { SettingsQuotaRules.needsAccountLogin(provider: providerId, row: $0) } ?? false)
-    let isClaude = providerId == "claude"
 
     // 1. Representative (selected) account header & meters shown first
     if let selected = selectedRow {
@@ -440,7 +436,7 @@ struct SettingsUsageDetailView: View {
               .foregroundStyle(FleetPalette.secondary)
           }
         } else {
-          Text(providerStatusMessage(selected.quota))
+          Text(accountStatusMessage(selected.quota))
             .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
             .foregroundStyle(FleetPalette.secondary)
         }
@@ -451,39 +447,7 @@ struct SettingsUsageDetailView: View {
       noteRow(strings.usageAccountsNone)
     }
 
-    // 2. Claude usage collection consent toggle for the selected account
-    if isClaude, let selectedId = accounts.selectedId {
-      let currentStatus = selectedRow?.quota.status ?? provider.status
-      let usageAllowed = currentStatus == "ok" || currentStatus == "stale" || currentStatus == "expired"
-      extrasDivider
-      HStack(spacing: 12) {
-        Text(strings.usageClaudeConsentLabel)
-          .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.text)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        if extrasStore.claudeConnectBusy {
-          ProgressView().controlSize(.small)
-        } else {
-          Toggle(
-            strings.usageClaudeConsentLabel,
-            isOn: Binding(
-              get: { usageAllowed },
-              set: { next in
-                Task { await extrasStore.setClaudeUsageConnected(next, accountId: selectedId) }
-              }
-            )
-          )
-          .labelsHidden()
-          .tint(FleetPalette.settingsAccent)
-          .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy)
-        }
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 11)
-    }
-
-    // 3. Progressive disclosure for multi-account switching ("계정 N개 ∨")
+    // 2. Progressive disclosure for multi-account switching ("계정 N개 ∨")
     if accounts.rows.count > 1 || selectedRow == nil {
       let showList = isExpanded || selectedRow == nil
       extrasDivider
@@ -798,22 +762,6 @@ struct SettingsUsageDetailView: View {
       .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
-  private func claudeConnectErrorBanner(_ error: SettingsClaudeConnectError) -> some View {
-    let text: String
-    switch error {
-    case .migrationPending: text = strings.usageClaudeMigrationPending
-    case .accountConflict: text = strings.usageCodexAccountsChanged
-    case .failed: text = strings.usageClaudeConsentFailed
-    }
-    return Text(text)
-      .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-      .foregroundStyle(FleetPalette.coral)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-  }
-
   private func windowMeterRow(_ window: SettingsQuotaWindow) -> some View {
     windowMeterContent(window)
       .padding(.horizontal, 16)
@@ -966,18 +914,23 @@ struct SettingsUsageDetailView: View {
     message.range(of: #"^([a-z0-9_]+|HTTP [0-9]{3})$"#, options: .regularExpression) != nil
   }
 
+  /// An older Console reports a signed-in Claude account as `not_connected` when its usage switch was left off.
+  private func accountStatusMessage(_ quota: SettingsQuotaProvider) -> String {
+    quota.id == "claude" && quota.status == "not_connected" ? strings.usageUnavailable : providerStatusMessage(quota)
+  }
+
   private func providerStatusMessage(_ provider: SettingsQuotaProvider) -> String {
     if provider.id == "antigravity" && provider.status == "not_connected" {
       return strings.usageAntigravityAutoNote
     }
     let message = provider.message?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let message, isUsageCode(message) { return strings.usageUnavailable }
     switch provider.status {
     case "signed_out", "not_connected": return strings.usageSignedOut
     case "expired": return strings.usageExpired
     case "no_subscription": return strings.usageNoSubscription
     case "unavailable": return strings.usageUnavailable
-    default: return message ?? strings.usageUnavailable
+    // Console reports most failures as short English diagnostics. Only a certificate failure tells the person what to fix.
+    default: return message.flatMap { $0.hasPrefix("Certificate verification failed") ? $0 : nil } ?? strings.usageUnavailable
     }
   }
 

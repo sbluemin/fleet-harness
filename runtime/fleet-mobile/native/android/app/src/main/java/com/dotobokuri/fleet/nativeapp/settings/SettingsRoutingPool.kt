@@ -142,6 +142,7 @@ internal object SettingsRoutingPoolCodec {
     return if (idx >= 0) idx else providerOrder.size
   }
 
+  /** An older Console reports a signed-in Claude as `not_connected` when its usage switch was left off. */
   fun isProviderCatalogVisible(status: String?, providerId: String?): Boolean {
     if (providerId == "claude" && status == "not_connected") return true
     return status != "signed_out" && status != "not_connected"

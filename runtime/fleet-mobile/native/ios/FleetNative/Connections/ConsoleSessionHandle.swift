@@ -79,7 +79,6 @@ enum ConsoleRoute: String, Sendable {
   case memberNextCancel = "/api/v1/objectives/member/next-cancel"
   case commanderNextCancel = "/api/v1/objectives/commander/next-cancel"
   case quotaAntigravityRefresh = "/api/v1/quota/antigravity/refresh"
-  case quotaConnect = "/api/v1/quota/connect"
   case quotaAnthropicBudget = "/api/v1/quota/anthropic-budget"
   case quotaClaudeStart = "/api/v1/quota/claude/start"
   case quotaClaudeCancel = "/api/v1/quota/claude/cancel"

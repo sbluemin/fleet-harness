@@ -30,15 +30,14 @@
  *   /api/v1/quota[/...], /api/v1/models/oauth[/...], /api/v1/models/quota[/...], /api/v1/models/accounts[/...], /api/v1/commodore/cli-status
  *   (also with encoded or doubled slashes, a trailing slash, or an absolute URL on another origin). Inside it only the
  *   routes the client really calls are answered, with the product's methods:
- *     POST /api/v1/commodore/cli-status    POST /api/v1/quota/connect   GET /api/v1/quota/summary
+ *     POST /api/v1/commodore/cli-status    GET  /api/v1/quota/summary
  *     GET  /api/v1/quota/claude/auth       POST /api/v1/quota/claude/select
  *     POST /api/v1/quota/claude/start      GET  /api/v1/quota/claude/status?loginId=
  *     POST /api/v1/quota/claude/paste      POST /api/v1/quota/claude/cancel
  *   Everything else in the scope (other providers, logout, budgets, the direct model routes, a wrong method, extra
  *   body fields or query keys) is refused locally with 4xx and recorded as "rejected". Requests outside the scope go to
- *   nativeFetch unchanged. `quota/summary` and `quota/connect` return a status skeleton only (no usage numbers; Quota
- *   numbers stay each objective's own mock). New accounts do not consent to usage collection. Connect with
- *   { provider: "claude", connected: boolean, id } for the selected account; selection does not transfer consent.
+ *   nativeFetch unchanged. `quota/summary` returns a status skeleton only (no usage numbers; Quota numbers stay each
+ *   objective's own mock). Usage has no opt-in: every signed-in account reads "ok".
  *
  * Verify without a browser or host:
  *   pnpm --filter @fleet-console/screen exec vitest run tests/claude-auth-client-fixture.test.ts
@@ -79,7 +78,6 @@ export function createClaudeAuthFixture(options) {
   const ROUTES = [
     { method: "POST", path: "/api/v1/commodore/cli-status" },
     { method: "GET", path: "/api/v1/quota/summary" },
-    { method: "POST", path: "/api/v1/quota/connect" },
     { method: "GET", path: "/api/v1/quota/claude/auth" },
     { method: "POST", path: "/api/v1/quota/claude/select" },
     { method: "POST", path: "/api/v1/quota/claude/start" },
@@ -139,22 +137,12 @@ export function createClaudeAuthFixture(options) {
         provider: "claude",
         status: state === "missing" ? "missing" : selected ? "signed_in" : "signed_out",
         ...(selected ? { accountId: selected.id, email: selected.email } : {}),
-        usageConnected: selected?.quota.status === "ok",
       } };
     }
     if (path === "/api/v1/quota/claude/select") {
       const account = accounts.find((row) => row.id === body?.id);
       if (!account || !exactKeys(body, ["id"]) || keys.length > 0) return { status: 400, body: { error: "invalid_request" }, rejected: true };
       if (selected !== account) { selected = account; revision++; }
-      return { status: 200, body: skeleton() };
-    }
-    if (path === "/api/v1/quota/connect") {
-      if (!body || !exactKeys(body, ["provider", "connected", "id"]) || !idOk(body.id) || body.provider !== "claude" || typeof body.connected !== "boolean" || keys.length > 0) {
-        return { status: 400, body: { error: "invalid_connect_request" }, rejected: true };
-      }
-      if (body.id !== selected?.id) return { status: 409, body: { error: "status_changed" }, rejected: true };
-      const status = body.connected ? "ok" : "not_connected";
-      if (selected.quota.status !== status) { selected.quota.status = status; revision++; }
       return { status: 200, body: skeleton() };
     }
     if (path === "/api/v1/quota/claude/start") {
@@ -186,7 +174,7 @@ export function createClaudeAuthFixture(options) {
         login.status = { state: "signed_in" };
         if (login.create) {
           const id = `fake${String(sequence).padStart(4, "0")}`;
-          const row = { id, primary: accounts.length === 0, shortTag: id, email: `${id}@fixture.invalid`, quota: { status: "not_connected" } };
+          const row = { id, primary: accounts.length === 0, shortTag: id, email: `${id}@fixture.invalid`, quota: { status: "ok" } };
           accounts.push(row);
           selected ??= row;
           revision++;

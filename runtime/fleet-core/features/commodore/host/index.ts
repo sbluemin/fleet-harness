@@ -48,6 +48,7 @@ import type { OwnedProcessPort } from "@fleet-console/process";
 import { createCommodoreSupervisor } from "./supervisor.js";
 import { COMMODORE_CHANNEL, isAdmiralDelegationEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ApprovalCore } from "@fleet-console/approval";
+import { assignWorldVillageSeats } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
 
 export interface CommodoreFeatureDeps {
@@ -184,7 +185,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     resolveGlobalPlugin,
     onDeleted: forgetTaskforceRow,
   });
-  const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
+  const created = (commodoreId: string) => {
+    deps.created?.(commodoreId);
+    assignVillageSeats();
+  };
+  const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), created });
   const supervisor = createCommodoreSupervisor({
     accountRevision: (model) => runtimeRevision(deps.agent.runtimes, model),
     store, agent, isolatedAgent, board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
@@ -328,6 +333,14 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       });
     return [...new Set([...stored, ...missingCommodores, ...missingTaskforces])];
   };
+  /** 더 월드 마을 자리 번호가 없는 사령관에게 목록 순서대로 빈 번호를 준다. 실패해도 생성과 기동을 막지 않는다. */
+  const assignVillageSeats = () => {
+    try {
+      const ids = orderedIds().filter((id) => entities.dirOf(id) !== null && store.read(id) !== null);
+      const seats = assignWorldVillageSeats(ids.map((id) => store.read(id)?.world?.villageSeat));
+      ids.forEach((id, index) => store.setVillageSeat(id, seats[index]!));
+    } catch (error) { console.warn(`[commodore] village seat assignment failed: ${error instanceof Error ? error.message : String(error)}`); }
+  };
   /** 사이드바 행 이동의 쓰기 판정 — 사령관은 소유 판정, TF는 존재 판정을 쓴다. 둘 다 아니면 404다. */
   const assertRowWritable = (id: string) => {
     if (entities.dirOf(id)) { ownership.assertWritable(id); return; }
@@ -414,7 +427,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       if (first && state) emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
       else deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" });
     },
-    create: (alias) => { const id = ownership.create(); deps.created?.(id); store.setAlias(id, alias); store.announceCreated(id); return id; },
+    create: (alias) => { const id = ownership.create(); created(id); store.setAlias(id, alias); store.announceCreated(id); return id; },
     addTheater: async (id, folderGrantId) => {
       const root = deps.folderGrants?.consume(folderGrantId);
       if (!root) throw new CommodoreStoreError("invalid_folder_grant");
@@ -745,7 +758,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     routes,
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,
-    sync: () => { restored = true; supervisor.sync("restart"); },
+    sync: () => { restored = true; assignVillageSeats(); supervisor.sync("restart"); },
     /** 응답 말투가 바뀌었다 — 진행 중인 턴은 끊지 않고 다음 턴을 새 세션으로 연다(모델 변경과 같은 경로). */
     replaceSessionNext: (commodoreId: string) => supervisor.replaceSessionNext(commodoreId),
     /** 목표 세션에 활성화된 전역 플러그인 목록(`objectiveSessionPlugins` 결과)과 표시 이름. */

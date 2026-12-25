@@ -672,7 +672,7 @@ class SettingsContractTest {
     assertEquals(listOf("claude", "codex"), decoded.catalogProviders.map { it.id })
     // Legacy fast:true decodes to FAST.
     assertEquals(RoutingPoolSpeed.FAST, decoded.modelPool.models[0].speed)
-    // Visibility: claude not_connected is visible; codex signed_out and antigravity not_connected are hidden; null is visible.
+    // Visibility: claude not_connected (older Consoles) is visible; codex signed_out and antigravity not_connected are hidden; null is visible.
     assertTrue(decoded.isProviderVisible("claude"))
     assertFalse(decoded.isProviderVisible("codex"))
     assertFalse(decoded.isProviderVisible("antigravity"))
@@ -779,7 +779,7 @@ class SettingsContractTest {
       controller.saveCompactCeiling(CompactCeiling.Late)
       assertTrue(port.agentSettingsPuts.isEmpty())
 
-      // Sign-in, keys, consent and budgets are writes too.
+      // Sign-in, keys and budgets are writes too.
       val connections = controller.connections
       connections.saveAnthropicKey("sk-read-only")
       connections.deleteAnthropicKey()

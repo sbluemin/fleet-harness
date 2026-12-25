@@ -53,7 +53,7 @@ export interface ModelAssignmentExposure {
 /** 로그인 술어를 통과한 노출 모델. `critical` 제외 전의 가시 집합이다. */
 export function visibleDelegationModels(exposure: Pick<ModelAssignmentExposure, "delegationModels" | "quota">): readonly CatalogModel[] {
   return exposure.delegationModels.filter((model) =>
-    isProviderCatalogVisible(exposure.quota?.[model.provider]?.status, model.provider));
+    isProviderCatalogVisible(exposure.quota?.[model.provider]?.status));
 }
 
 /** 쿼터 관측 이후 확정된 배정을 보완한다. 병렬 판단은 같은 스냅샷을 읽을 수 있다. */

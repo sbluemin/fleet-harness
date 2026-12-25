@@ -14,6 +14,7 @@ import {
   type WorldDevelopmentTier,
   type WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import { assignWorldVillageSeats } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   formatCommodoreModelLabel,
   formatCommodoreStatusLabel,
@@ -44,6 +45,11 @@ import type {
 import { projectCommodoreRoutines } from "../shared/world-routine-commands.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
+import {
+  MAX_WORLD_PLACE_RADIUS,
+} from "./engine/world-scale.js";
+import type { WorldRegionId } from "./engine/regions/region-contract.js";
+import { nearestMainRoadPoint, resolveVillageSeat, WORLD_REGION_SITES } from "./engine/world-layout.js";
 import { getWorldT } from "./i18n/index.js";
 import {
   pruneLocalSpeeches,
@@ -149,7 +155,7 @@ const MAX_DISTRICTS_PER_VILLAGE = 12;
 let lastResolvedZoneCache: WorldCurrentZoneInfo | null = null;
 
 /**
- * 플레이어의 월드 좌표 `(playerX, playerZ)`가 속한 현재 체류 구역(사령관 마을 · 중앙 길드 광장 · 별빛 초원)을 판별한다.
+ * 플레이어의 월드 좌표 `(playerX, playerZ)`가 속한 현재 체류 구역(사령관 마을 · 중앙 길드 광장 · 네 지역 · 별빛 초원)을 판별한다.
  * 프레임 루프에서 호출 가능하도록 구역 정보가 불변이면 직전 불변 객체를 그대로 재사용해 0-GC를 유지한다.
  */
 export function resolvePlayerCurrentZone(
@@ -158,6 +164,7 @@ export function resolvePlayerCurrentZone(
   villages: readonly WorldVillageSpec[],
   plazaLabel: string,
   meadowLabel: string,
+  regionLabels: Readonly<Record<WorldRegionId, string>>,
   prev?: WorldCurrentZoneInfo | null,
 ): WorldCurrentZoneInfo {
   let matchedVillage: WorldVillageSpec | null = null;
@@ -188,6 +195,13 @@ export function resolvePlayerCurrentZone(
     tone = matchedVillage.tone;
     villageId = matchedVillage.id;
   } else {
+    let region: WorldRegionId | null = null;
+    for (let i = 0; i < WORLD_REGION_SITES.length; i += 1) {
+      const site = WORLD_REGION_SITES[i]!;
+      const dx = playerX - site.x;
+      const dz = playerZ - site.z;
+      if (dx * dx + dz * dz < site.radius * site.radius) region = site.id;
+    }
     const pdx = playerX - PLAZA_X;
     const pdz = playerZ - PLAZA_Z;
     if (pdx * pdx + pdz * pdz <= PLAZA_ZONE_RADIUS * PLAZA_ZONE_RADIUS) {
@@ -195,6 +209,11 @@ export function resolvePlayerCurrentZone(
       kind = "plaza";
       label = plazaLabel;
       tone = "amber";
+    } else if (region) {
+      id = `region:${region}`;
+      kind = "region";
+      label = regionLabels[region];
+      tone = "teal";
     } else {
       id = "starlight-meadow";
       kind = "meadow";
@@ -222,7 +241,7 @@ export function resolvePlayerCurrentZone(
   return next;
 }
 const MAX_VISIBLE_OUTPOSTS = 8;
-export const MAX_WORLD_PLACE_RADIUS = 164.0;
+export { MAX_WORLD_PLACE_RADIUS };
 
 function nudgeClearOfBrook(x: number, z: number, clearance: number): { readonly x: number; readonly z: number } {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X) return { x, z };
@@ -241,25 +260,6 @@ function clampToWorldRadius(x: number, z: number, maxR: number): { readonly x: n
   return { x: x * s, z: z * s };
 }
 
-/**
- * 사령관 마을 앵커 프리셋 (이동 반경 176m, 확장 중앙 광장 r>=20m 및 ±172m 시냇물 회피, 인접 마을 간격 넉넉히 확보).
- * 1링(0~5, r≈52~57m): 초원 핵심 경관 권역 / 2링(6~11, r≈89~96m): 중외곽 확장 권역.
- */
-const VILLAGE_ANCHOR_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
-  { x: -36.0, z: -38.0 }, // 0: 북서 초원 (1링)
-  { x: 36.0, z: -38.0 },  // 1: 북동 초원 (1링)
-  { x: 0.0, z: -52.0 },   // 2: 북쪽 언덕 (1링)
-  { x: 34.0, z: 46.0 },   // 3: 남동 벚꽃 언덕 (1링, 목교 건너)
-  { x: -34.0, z: 46.0 },  // 4: 남서 강변 초원 (1링, 목교 건너)
-  { x: 0.0, z: 56.0 },    // 5: 남쪽 계곡 (1링)
-  { x: -84.0, z: -30.0 }, // 6: 서북 초원 (2링)
-  { x: 84.0, z: -30.0 },  // 7: 동북 초원 (2링)
-  { x: -58.0, z: -76.0 }, // 8: 외곽 북서 (2링)
-  { x: 58.0, z: -76.0 },  // 9: 외곽 북동 (2링)
-  { x: -64.0, z: 68.0 },  // 10: 외곽 남서 (2링)
-  { x: 64.0, z: 68.0 },   // 11: 외곽 남동 (2링)
-];
-
 const FALLBACK_OUTPOST_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
   { x: -32.0, z: -12.0 },
   { x: 32.0, z: -12.0 },
@@ -275,64 +275,6 @@ interface PlacedCircle {
   readonly x: number;
   readonly z: number;
   readonly radius: number;
-}
-
-function resolveVillageAnchor(
-  idx: number,
-  villageRadius: number,
-  placedVillages: readonly PlacedCircle[],
-): { readonly x: number; readonly z: number } {
-  const preset = VILLAGE_ANCHOR_SLOTS[idx];
-  if (preset) return preset;
-
-  // 12명 초과 사령관은 2~4링(94m · 120m · 136m · 150m · 158m)에서 72방향 세밀 탐색으로
-  // 30~36명+ 규모에서도 마을 원·광장·시냇물과 절대 겹치지 않는 최대 여유 자리를 선택한다.
-  const overflowIdx = idx - VILLAGE_ANCHOR_SLOTS.length;
-  const maxPlaceR = MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35;
-  const candidateRings = [94.0, 120.0, 136.0, 150.0, Math.min(158.0, maxPlaceR)];
-  const steps = 72;
-  const phase = -Math.PI * 0.85 + overflowIdx * 2.3999632297;
-  let globalBestX = 0;
-  let globalBestZ = -120;
-  let globalBestClearance = Number.NEGATIVE_INFINITY;
-
-  for (let ri = 0; ri < candidateRings.length; ri += 1) {
-    const ringR = candidateRings[ri]!;
-    let ringBestX = 0;
-    let ringBestZ = -ringR;
-    let ringBestClearance = Number.NEGATIVE_INFINITY;
-
-    for (let si = 0; si < steps; si += 1) {
-      const ang = phase + (si / steps) * Math.PI * 2;
-      const rawX = Math.cos(ang) * ringR;
-      const rawZ = Math.sin(ang) * ringR;
-      const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 3.0);
-      const clamped = clampToWorldRadius(clear.x, clear.z, maxPlaceR);
-      const plazaClear = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + villageRadius + 4.0);
-      const brookClear = distanceToBrookEdge(clamped.x, clamped.z) - (villageRadius + 2.5);
-      let minClearance = Math.min(plazaClear, brookClear);
-      for (let pi = 0; pi < placedVillages.length; pi += 1) {
-        const pv = placedVillages[pi]!;
-        const c = Math.hypot(clamped.x - pv.x, clamped.z - pv.z) - (pv.radius + villageRadius);
-        if (c < minClearance) minClearance = c;
-      }
-      if (minClearance > ringBestClearance) {
-        ringBestClearance = minClearance;
-        ringBestX = clamped.x;
-        ringBestZ = clamped.z;
-      }
-    }
-
-    if (ringBestClearance > globalBestClearance) {
-      globalBestClearance = ringBestClearance;
-      globalBestX = ringBestX;
-      globalBestZ = ringBestZ;
-    }
-    if (ringBestClearance >= 6.5) {
-      return { x: ringBestX, z: ringBestZ };
-    }
-  }
-  return { x: globalBestX, z: globalBestZ };
 }
 
 function resolveOutpostAnchor(
@@ -371,6 +313,11 @@ function resolveOutpostAnchor(
     const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS);
 
     let minClearance = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + OUTPOST_R + 2.0);
+    minClearance = Math.min(minClearance, nearestMainRoadPoint(clamped.x, clamped.z).distance - (OUTPOST_R + 2.2));
+    for (const region of WORLD_REGION_SITES) {
+      const c = Math.hypot(clamped.x - region.x, clamped.z - region.z) - (region.radius + OUTPOST_R);
+      if (c < minClearance) minClearance = c;
+    }
     for (let vi = 0; vi < allVillages.length; vi += 1) {
       const v = allVillages[vi]!;
       const c = Math.hypot(clamped.x - v.x, clamped.z - v.z) - (v.radius + OUTPOST_R + 1.4);
@@ -515,18 +462,6 @@ function computeVillageLayout(
   return { villageRadius: 12.7, placements };
 }
 
-function estimateVillageRadius(theaterCount: number): number {
-  const count = Math.min(theaterCount, MAX_DISTRICTS_PER_VILLAGE);
-  if (count <= 0) return 6.4;
-  if (count === 1) return 7.2;
-  if (count === 2) return 8.7;
-  if (count === 3) return 8.9;
-  if (count === 4) return 9.1;
-  if (count === 5) return 9.2;
-  if (count === 6) return 9.4;
-  return 12.7;
-}
-
 // 오두막(-2.15, -2.35, r=1.78), 브리핑 테이블(0.55, -0.45, r=0.92), 모루(-3.25, 0.95, r=0.65),
 // 터미널(3.15, 0.45, r=0.72), 망원경(2.75, 0.95, r=0.72)과 actorRadius(0.46) 포함 충분한 여유를 확보한 작업 위치
 const MEMBER_OFFSETS: readonly { readonly dx: number; readonly dz: number }[] = [
@@ -575,6 +510,7 @@ export function buildWorldSnapshot(
   const t = getWorldT(locale);
   const isEn = localeStr.toLowerCase().startsWith("en");
   const commodores = deps.readCommodores();
+  const seats = assignWorldVillageSeats(commodores.map((row) => row.world?.villageSeat));
   const metricsByTheaterId = deps.readTheaterMetrics();
   const trophyRollups = deps.readTrophyVillageRollups?.() ?? {};
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
@@ -704,9 +640,8 @@ export function buildWorldSnapshot(
       projectedRoutines.push(item);
     }
 
-    const estRadius = estimateVillageRadius(row.theaters.length);
-    const anchor = resolveVillageAnchor(idx, estRadius, villages);
-    const gateAngle = Math.atan2(PLAZA_Z - anchor.z, PLAZA_X - anchor.x);
+    const anchor = resolveVillageSeat(seats[idx]!);
+    const { gateAngle } = anchor;
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
 
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
@@ -846,7 +781,7 @@ export function buildWorldSnapshot(
     });
 
     const overallDev = computeDevelopmentProgress(totalEntries, anyTruncated);
-    const biome: WorldVillageBiome = villageBiomes[row.commodoreId] ?? resolveDefaultVillageBiome(idx, overallDev.tier);
+    const biome: WorldVillageBiome = villageBiomes[row.commodoreId] ?? resolveDefaultVillageBiome(seats[idx]!, overallDev.tier);
     const landmark: WorldVillageLandmark = villageLandmarks[row.commodoreId] ?? "default";
     const emblem: WorldVillageEmblem = villageEmblems[row.commodoreId] ?? "star";
     const village: WorldVillageSpec = {

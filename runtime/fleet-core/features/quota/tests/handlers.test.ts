@@ -20,16 +20,7 @@ import {
 import { createQuotaFeature } from "../host/index.js";
 import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
 import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import type { LoginPort, SettingsSerializer, SpendBudgetPort } from "../host/handlers.js";
-
-function createSerializer(): SettingsSerializer {
-  let chain = Promise.resolve();
-  return <T>(objectiveRecord: () => Promise<T>) => {
-    const result = chain.then(objectiveRecord, objectiveRecord);
-    chain = result.then(() => undefined, () => undefined);
-    return result;
-  };
-}
+import type { LoginPort, SpendBudgetPort } from "../host/handlers.js";
 
 function harness(
   method: string,
@@ -38,17 +29,10 @@ function harness(
   contentType = "application/json",
 ) {
   const writes: Array<{ status: number; payload: unknown }> = [];
-  const writeJson = vi.fn(async () => {});
-  const readJson = vi.fn(async (): Promise<Record<string, unknown>> => ({ claudeConnected: true }));
   const ctx = {
     host: {
       isLocalCliRequest: () => true,
-      getClaudeAccounts: () => ({
-        auth: async () => ({ status: "signed_in", accountId: "aa1122334455" }),
-        list: async () => ({ selectedId: "aa1122334455", rows: [{ id: "aa1122334455" }, { id: "bb1122334455" }] }),
-      }),
       security: { isTerminalAuthorized: () => true },
-      storage: { read: readJson, write: writeJson },
       http: {
         readJsonBody: async () => body,
         writeJson: (_res: unknown, status: number, payload: unknown) => writes.push({ status, payload }),
@@ -73,10 +57,7 @@ function harness(
     req,
     res: {} as ServerResponse,
     service,
-    serializeSettings: createSerializer(),
     writes,
-    readJson,
-    writeJson,
   };
 }
 
@@ -95,36 +76,18 @@ describe("quota route handlers", () => {
     expect(test.service.getSummary).toHaveBeenCalledWith({ force: false });
   });
 
-  it("guards the settings-writing connect route with method, auth, and media-type gates", async () => {
-    const request = { provider: "claude", connected: true, id: "aa1122334455" };
-    const wrongMethod = harness("GET", "/api/v1/quota/connect", request);
-    await handleConnect(wrongMethod.req, wrongMethod.res, wrongMethod.ctx, wrongMethod.service, wrongMethod.serializeSettings);
-    expect(wrongMethod.writes).toEqual([{ status: 405, payload: { error: "method_not_allowed" } }]);
-
-    const wrongType = harness("POST", "/api/v1/quota/connect", request, "text/plain");
-    await handleConnect(wrongType.req, wrongType.res, wrongType.ctx, wrongType.service, wrongType.serializeSettings);
-    expect(wrongType.writes).toEqual([{ status: 415, payload: { error: "unsupported_media_type" } }]);
-
-    const unauthorized = harness("POST", "/api/v1/quota/connect", request);
+  it("answers an older app's usage switch with the current summary, and only for authorized JSON posts", async () => {
+    // 구버전 앱은 끄기·켜기 모두 이 요청을 보낸다. 거절하면 그 화면에 오류가 남는다.
+    for (const connected of [true, false]) {
+      const legacy = harness("POST", "/api/v1/quota/connect", { provider: "claude", connected, id: "aa1122334455" });
+      await handleConnect(legacy.req, legacy.res, legacy.ctx, legacy.service);
+      expect(legacy.writes).toMatchObject([{ status: 200, payload: { providers: { claude: { status: "ok" } } } }]);
+    }
+    const unauthorized = harness("POST", "/api/v1/quota/connect", {});
     (unauthorized.ctx.host.security as unknown as { isTerminalAuthorized: () => boolean }).isTerminalAuthorized = () => false;
-    await handleConnect(unauthorized.req, unauthorized.res, unauthorized.ctx, unauthorized.service, unauthorized.serializeSettings);
+    await handleConnect(unauthorized.req, unauthorized.res, unauthorized.ctx, unauthorized.service);
     expect(unauthorized.writes).toEqual([{ status: 401, payload: { error: "unauthorized" } }]);
-    expect(unauthorized.writeJson).not.toHaveBeenCalled();
-
-    const pending = harness("POST", "/api/v1/quota/connect", request);
-    pending.writeJson.mockRejectedValue(new Error("quota_migration_pending"));
-    await handleConnect(pending.req, pending.res, pending.ctx, pending.service, pending.serializeSettings);
-    expect(pending.writes).toEqual([{ status: 409, payload: { error: "quota_migration_pending" } }]);
-    expect(pending.service.getSummary).not.toHaveBeenCalled();
-
-    const stale = harness("POST", "/api/v1/quota/connect", { ...request, id: "bb1122334455" });
-    await handleConnect(stale.req, stale.res, stale.ctx, stale.service, stale.serializeSettings);
-    expect(stale.writes[0]?.status).toBe(409);
-    expect(stale.writeJson).not.toHaveBeenCalled();
-
-    const own = harness("POST", "/api/v1/quota/connect", request);
-    await handleConnect(own.req, own.res, own.ctx, own.service, own.serializeSettings);
-    expect(own.writeJson).toHaveBeenCalledWith({ claudeAccountIds: [request.id] });
+    expect(unauthorized.service.getSummary).not.toHaveBeenCalled();
   });
 
   it("forwards provider sign-in calls to Console only for authorized callers", async () => {
@@ -636,12 +599,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
 
     const feature = createQuotaFeature({
       isLocalCliRequest: () => true,
-      getClaudeAccounts: () => ({
-        auth: async () => ({ status: "signed_in", accountId: "aa1122334455" }),
-        list: async () => ({ selectedId: "aa1122334455", rows: [{ id: "aa1122334455" }, { id: "bb1122334455" }] }),
-      }),
       server: { origin: () => "http://127.0.0.1:1" },
-      storage: { read: async () => ({}), write: async () => {} },
       antigravityCache: store,
       antigravityScopeKey: "scope-test",
       readAntigravityUsage: readUsage,

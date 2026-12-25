@@ -1,12 +1,14 @@
 /**
- * 더 월드 시냇물(Brook) 및 6개 목교의 단일 진실 곡선 기하학.
+ * 더 월드 시냇물(Brook) 및 목교의 단일 진실 곡선 기하학.
  *
  * `meadow-scene.ts`(3D 지형·수면·목교), `world-projection.ts`(마을·구역 수로 회피),
  * `fishing-controller.ts`(시냇가 낚시 좌표 판정)가 모두 이 모듈을 공유해
  * 지형·물길·다리·낚시 지점이 100% 일치한다.
  */
 
-export const BROOK_SPAN_HALF_X = 172;
+import { WORLD_BROOK_SPAN_HALF_X } from "./world-scale.js";
+
+export const BROOK_SPAN_HALF_X = WORLD_BROOK_SPAN_HALF_X;
 
 export interface BrookSample {
   readonly centerZ: number;
@@ -28,7 +30,9 @@ export interface BrookBridgeSpec {
     | "east-mid"
     | "west-mid"
     | "east-outer"
-    | "west-outer";
+    | "west-outer"
+    | "east-far"
+    | "west-far";
   readonly x: number;
   readonly z: number;
   readonly yaw: number;
@@ -41,7 +45,7 @@ export interface BrookBridgeSpec {
 /**
  * 자연스러운 지브리풍 S자 곡류 시냇물 중심선 및 가변 강폭.
  *
- * - 176m 확장 초원(±172m) 전 구간에서 부드러운 S자 곡류(z≈4.1..24.3m)와 완만한 연못 폭을 유지하며
+ * - 강이 흐르는 전 구간에서 부드러운 S자 곡류(z≈4.1..24.3m)와 완만한 연못 폭을 유지하며
  *   중앙 광장 및 다중 링 사령관 마을 앵커와 여유 간격을 유지한다.
  */
 export function brookProfileInto(x: number, out: MutableBrookSample): MutableBrookSample {
@@ -93,7 +97,7 @@ function makeBridge(
   };
 }
 
-/** 중앙 목교 2기 + 중외곽 목교 2기(x≈±64) + 외곽 산책로 목교 2기(x≈±126), 총 6기. */
+/** 중앙 목교 2기 + 중외곽 목교 2기(x≈±64) + 외곽 산책로 목교 2기(x≈±126) + 순환로 목교 2기(x≈±168), 총 8기. */
 export const BROOK_BRIDGES: readonly BrookBridgeSpec[] = [
   makeBridge("east-central", 8.6, false),
   makeBridge("west-central", -11.5, false),
@@ -101,6 +105,8 @@ export const BROOK_BRIDGES: readonly BrookBridgeSpec[] = [
   makeBridge("west-mid", -64.0, true),
   makeBridge("east-outer", 126.0, true),
   makeBridge("west-outer", -126.0, true),
+  makeBridge("east-far", 168.0, true),
+  makeBridge("west-far", -168.0, true),
 ];
 
 /** 좌표에서 시냇물 중심선까지의 근사 최단 거리(공간 음향·배치 클리어존용). */

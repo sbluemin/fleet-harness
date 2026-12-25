@@ -1,5 +1,6 @@
 import type { MarkdownLinkTarget } from "./link-activation.js";
 import { OPENUI_LANGUAGES } from "@fleet-console/openui/actions";
+import { TARGET_GLYPH_PATH } from "./target-glyph.js";
 import { siteIconName, siteIconSvg } from "./site-icons.js";
 import { Marked, Renderer, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";
@@ -608,7 +609,7 @@ function fileIconSvg(path: string): string {
 }
 
 function objectiveIconSvg(): string {
-  return '<svg class="md-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1"/><circle cx="8" cy="8" r="2.2"/><path d="M8 8 13.4 2.6"/><path d="M10.9 2.6h2.5v2.5"/></svg>';
+  return `<svg class="md-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${TARGET_GLYPH_PATH}"/></svg>`;
 }
 
 function commodoreIconSvg(): string {

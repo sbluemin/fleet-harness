@@ -1,7 +1,7 @@
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import { createObjectivesClient, objectivesCommodoreBoard } from "../../../../features/objectives/client/index.js";
 import { createCommodoreClient } from "../../../../features/commodore/client/index.js";
-import { ADMIRAL_SURFACE_ID, createAdmiralClient } from "../../../../features/admiral/client/index.js";
+import { createAdmiralClient } from "../../../../features/admiral/client/index.js";
 import { consoleExecution, installConsoleExecution } from "./execution.js";
 import { useMemo } from "react";
 import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
@@ -32,12 +32,11 @@ import { createTheWorldClient } from "../../../../features/the-world/client/inde
 import { onWorldExitToConsole } from "../../../../features/the-world/client/world-store.js";
 import {
   clearCommandBoardWorldReturn,
-  isCommandBoardOpen,
   restoreCommandBoardFromWorld,
   suspendCommandBoardForWorld,
 } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { closeStageView, getActiveStageViewId } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 const builtInPlugins = [quotaClient];
@@ -96,10 +95,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       return surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string"
         ? surface.params.taskforceId
         : null;
-    },
-    isAdmiralSelectedInConsole: () => {
-      const surface = getConversationSurface();
-      return !isCommandBoardOpen() && getActiveStageViewId() === null && surface?.surfaceId === ADMIRAL_SURFACE_ID;
     },
     // 더 월드는 GPU를 적극 쓰는 3D 모드이므로 콘솔의 '가벼운 모션(lightMotion)' 절전 설정 영향을 받지 않는다.
     // 대신 OS 접근성 설정(prefers-reduced-motion)만 반영해 카메라 공전·추격·워프 등 모든 소비자에서 접근성을 일관 보존한다.
@@ -175,7 +170,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openCreateTaskforce: bridge.openCreateTaskforce,
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         syncSelectedTaskforceInConsole: bridge.syncSelectedTaskforceInConsole,
-        syncSelectedAdmiralInConsole: bridge.syncSelectedAdmiralInConsole,
         syncSelectedObjectiveInWorld: bridge.syncSelectedObjectiveInWorld,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
@@ -221,7 +215,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       };
     },
   });
-  const providers: readonly ClientFeatureDescriptor[] = [admiral.descriptor, ...baseProviders, theWorld.descriptor];
+  const providers: readonly ClientFeatureDescriptor[] = [...baseProviders, theWorld.descriptor];
   const railPanelIds = new Set<string>();
   const railPanels: RailPanelDescriptor[] = [];
   // 표면 id는 페인 저장소가 쓰는 주소다. rail 패널과 같은 규칙으로 접두 없이 두고
@@ -295,7 +289,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       const cleanups = [
         onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); }),
         installConsoleExecution(deps),
-        admiral.install({ api: deps.api, consoleEvents: deps.consoleEvents, models: deps.models, conversation: deps.conversation }),
+        admiral.install({ api: deps.api, consoleEvents: deps.consoleEvents, models: deps.models }),
         commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
         objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }),
         installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
@@ -322,7 +316,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,
     }))),
-    sidebarTopEntries: [admiral.descriptor, theWorld.descriptor, ...baseProviders].flatMap((plugin) => (plugin.sidebarTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
+    sidebarTopEntries: [theWorld.descriptor, ...baseProviders].flatMap((plugin) => (plugin.sidebarTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     stageViews,
     sidebarFooterEntries: providers.flatMap((plugin) => (plugin.sidebarFooterEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     composerTopEntries: providers.flatMap((plugin) => (plugin.composerTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),

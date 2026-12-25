@@ -24,7 +24,6 @@ export async function startConsoleExecution(
   ctx: ConsoleRuntimeContext,
   organize: import("../../../features/execution/host/agent/routes.js").AgentOrganizeActions,
   quota: {
-    readonly storage: import("../../../features/quota/host/storage.js").QuotaSettingsHost;
     readonly readAntigravityQuota: () => ProviderDto;
     readonly spawnCliAuthProcess: OwnedProcessPort["spawnOwned"] & import("@fleet-console/agent-runtime/claude").ClaudeProcessSpawner;
     readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
@@ -56,7 +55,7 @@ export async function startConsoleExecution(
   const { store: modelSettingsStore, homes, recordAnthropicCost, ensureClaudeNativeModels, onClaudeNativeModelsChanged,
     readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startModelPool({
     ...ctx,
-    host: { ...ctx.host, storage: quota.storage },
+    host: ctx.host,
     readAntigravityQuota: quota.readAntigravityQuota,
     spawnCliAuthProcess: quota.spawnCliAuthProcess,
     readUserPaths,

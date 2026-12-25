@@ -4,7 +4,7 @@ export {
   type CompanionChatHandle,
   type CompanionChatLocale,
   type CompanionChatOptions,
-  type CompanionChatTarget,
   type CompanionChatTheme,
   type CompanionMainWindowTarget,
 } from "./mount-companion-chat.js";
+export type { CompanionChatTarget } from "./companion-chat-target.js";

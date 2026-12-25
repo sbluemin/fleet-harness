@@ -76,6 +76,7 @@ function makeFixture(options: {
     useContext: (id) => ({ contextId: id === "member" ? "obj-a" : id, participantId: `part:${id}` }),
     commodoreExists: (id) => id === "cmd-1" || id === "cmd-2",
     commodoreLabel: () => "크롬",
+    consoleId: () => "console-1",
     language: () => options.language ?? "en",
   });
   return { host, chrome, calls, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
@@ -109,26 +110,29 @@ describe("fleet-chrome MCP host", () => {
     await execTool(nav1, { url: "https://a.example", groupTitle: "🔍 Check A" });
     await execTool(nav2, { url: "https://b.example", groupTitle: "🧪 Check B" });
 
-    expect(calls[0]).toEqual({
+    // Each navigate lists the group's tabs first, under the same authority.
+    const [listing, first, , second] = calls;
+    expect(listing).toEqual({ ...first, action: "tabs_context", input: {} });
+    expect(first).toEqual({
       action: "navigate",
       input: { url: "https://a.example", groupTitle: "🔍 Check A" },
       owner: "commodore:cmd-1",
       participant: "commodore-session:commodore:cmd-1",
       groupKey: "commodore:cmd-1", groupLabel: "크롬", restrictToGroup: false,
     });
-    expect(calls[1]?.owner).toMatch(/^plugin-chrome:/);
-    expect(calls[1]?.groupKey).toBe(calls[1]?.owner);
-    const request = (extra: object) => isFleetChromeRequest({ id: "r", command: { ...calls[0], ...extra } });
+    expect(second?.owner).toMatch(/^plugin-chrome:/);
+    expect(second?.groupKey).toBe(second?.owner);
+    const request = (extra: object) => isFleetChromeRequest({ id: "r", command: { ...first, ...extra } });
     expect(request({})).toBe(true);
     expect(request({ groupKey: 1 })).toBe(false);
     expect(request({ groupLabel: "a".repeat(257) })).toBe(false);
     expect(request({ restrictToGroup: "false" })).toBe(false);
-    expect(calls[1]?.participant).not.toBe(calls[0]?.participant);
-    expect(calls[1]?.input).toEqual({ url: "https://b.example", groupTitle: "🧪 Check B" });
+    expect(second?.participant).not.toBe(first?.participant);
+    expect(second?.input).toEqual({ url: "https://b.example", groupTitle: "🧪 Check B" });
 
     p1.endTurn();
     await new Promise((r) => setTimeout(r, 0));
-    expect(calls[2]).toMatchObject({ action: "release", owner: "commodore:cmd-1", participant: "commodore-session:commodore:cmd-1" });
+    expect(calls[4]).toMatchObject({ action: "release", owner: "commodore:cmd-1", participant: "commodore-session:commodore:cmd-1" });
 
     await host.revokeCommodore("cmd-1");
     expect(calls.at(-1)).toMatchObject({ action: "cleanup", input: { scope: "group" }, groupKey: "commodore:cmd-1" });
@@ -242,6 +246,127 @@ describe("fleet-chrome MCP host", () => {
     }
   });
 
+  it("gives the shared group to one participant at a time and never drops a displaced one into its own group", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { host, calls } = makeFixture({ runImpl: async () => ({ value: { tabs: [] } }) });
+    const connect = (id: string) => {
+      const session = host.connectPlugin({ pluginId: "commodore", scopeId: `commodore:${id}`, enabled: () => true });
+      const call = async (name: string, args: unknown = {}) =>
+        JSON.parse(String((await execTool(session.tools.find((tool) => tool.name === name)!, args)).content[0]?.text));
+      return { session, call, participant: `commodore-session:commodore:${id}` };
+    };
+    const shared = { owner: "fleet:shared:console-1", groupKey: "fleet:shared:console-1", restrictToGroup: true };
+    try {
+      const a = connect("cmd-1");
+      const b = connect("cmd-2");
+      await a.call("navigate", { url: "https://a.example" });
+      expect(await a.call("tabs_context", { shared: true })).toEqual({ tabs: [], shared: true });
+      expect(calls.at(-1)).toMatchObject({ ...shared, action: "tabs_context", input: {}, participant: a.participant });
+      expect(calls).toContainEqual({ action: "release", input: { reason: "shared" }, owner: "commodore:cmd-1", participant: a.participant });
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use", holder: "크롬 · Agent", retryAfterSeconds: 600 });
+      await b.call("navigate", { url: "https://b.example" });
+      expect(calls.at(-1)).toMatchObject({ owner: "commodore:cmd-2", groupKey: "commodore:cmd-2", restrictToGroup: false });
+
+      // The claim outlives a turn and an uncontended idle period.
+      a.session.endTurn();
+      expect(calls).toContainEqual({ action: "release", input: { reason: "turn" }, owner: "fleet:shared:console-1", participant: a.participant });
+      vi.advanceTimersByTime(601_000);
+      await a.call("observe");
+      expect(calls.at(-1)).toMatchObject(shared);
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use" });
+
+      vi.advanceTimersByTime(601_000);
+      expect(await b.call("tabs_context", { shared: true })).toMatchObject({ shared: true });
+      const sent = calls.length;
+      expect(await a.call("navigate", { url: "https://a.example" })).toMatchObject({ error: "chrome_shared_lost" });
+      expect(await a.call("tabs_context")).toMatchObject({ error: "chrome_shared_lost" });
+      expect(await b.call("browser_batch", { actions: [{ name: "tabs_context", input: { shared: false } }] })).toMatchObject({ error: "chrome_shared_in_batch" });
+      expect(calls).toHaveLength(sent);
+      expect(await a.call("tabs_context", { shared: false })).toEqual({ tabs: [] });
+      expect(calls.at(-1)).toMatchObject({ groupKey: "commodore:cmd-1", restrictToGroup: false });
+
+      // A deleted holder frees the group without closing its tabs.
+      await host.revokeCommodore("cmd-2");
+      expect(calls.filter((command) => command.action === "cleanup").every((command) => command.groupKey === "commodore:cmd-2")).toBe(true);
+      expect(await a.call("tabs_context", { shared: true })).toMatchObject({ shared: true });
+    } finally {
+      await host.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("continues a free tab at the same address without navigating it, and never takes over a busy or ungrouped one", async () => {
+    const url = "https://app.example/form";
+    const group = "Fleet · 크롬";
+    const open = (id: string, extra = {}) => ({ id, title: id, url, groupTitle: group, busy: false, ...extra });
+    let tabs: object[] = [];
+    let currentTabId: string | null = null;
+    let selectError: string | undefined;
+    let page = {};
+    const answer = (action: string, input: Record<string, unknown>): FleetChromeResult => {
+      if (action === "tabs_context") return { value: { tabs, currentTabId, activeGroup: group } };
+      if (action === "tabs_select") return selectError ? { error: selectError } : { value: { tabId: input.tabId, url, ...page } };
+      return { value: action === "tabs_create" ? { tabId: "new", url: input.url } : { ok: true } };
+    };
+    const { host, calls } = makeFixture({ runImpl: async ({ action, input }) => {
+      if (action !== "browser_batch") return answer(action, input as Record<string, unknown>);
+      const actions = (input as { actions: { name: string; input: Record<string, unknown> }[] }).actions;
+      return { value: { results: actions.map((step, index) => ({ index, name: step.name, ...answer(step.name, step.input) })), completed: actions.length } };
+    } });
+    const session = host.connectPlugin({ pluginId: "commodore", scopeId: "commodore:cmd-1", enabled: () => true });
+    const run = async (name: string, args: unknown) => {
+      calls.length = 0;
+      return JSON.parse(String((await execTool(session.tools.find((tool) => tool.name === name)!, args)).content[0]?.text));
+    };
+    const sent = () => calls.map((command) => command.action);
+    try {
+      const busy = open("busy", { busy: true });
+      const dragged = open("dragged", { groupTitle: null });
+      const sibling = open("sibling", { url: "https://www.app.example/list" });
+      tabs = [busy, dragged, sibling, open("free"), open("elsewhere", { url: "https://other.example/" })];
+      expect(await run("navigate", { url, groupTitle: "Task" })).toMatchObject({ tabId: "free", reused: true, note: expect.stringContaining("not reloaded") });
+      expect(sent()).toEqual(["tabs_context", "tabs_select"]);
+      expect(calls[1]).toMatchObject({ input: { tabId: "free", groupTitle: "Task" }, groupKey: "commodore:cmd-1" });
+
+      const batch = { actions: [{ name: "tabs_context" }, { name: "navigate", input: { url } }, { name: "observe" }] };
+      expect((await run("browser_batch", batch)).results[1]).toMatchObject({ name: "navigate", value: { tabId: "free", reused: true } });
+      expect(JSON.stringify(calls)).not.toContain('"navigate"');
+
+      // A sleeping tab has no page to operate. An active one may hold a person's input, so it is never reloaded.
+      page = { active: false, overlayReason: "restricted_page" };
+      expect(await run("navigate", { url })).toMatchObject({ tabId: "free", reused: true });
+      expect(calls.at(-1)).toMatchObject({ action: "navigate", input: { tabId: "free", url: "reload" } });
+      page = { active: true, overlayReason: "restricted_page" };
+      await run("navigate", { url });
+      expect(sent()).toEqual(["tabs_context", "tabs_select"]);
+      // The page can also move on between the listing and the selection.
+      page = { url: "https://app.example/login" };
+      expect(await run("navigate", { url })).toMatchObject({ tabId: "new", url, reused: false });
+      page = {};
+
+      // Another participant can claim the tab between the listing and the selection.
+      selectError = "tab_in_use";
+      expect(await run("navigate", { url })).toMatchObject({ tabId: "new", reused: false });
+      expect(sent()).toEqual(["tabs_context", "tabs_select", "tabs_create"]);
+      selectError = undefined;
+
+      tabs = [busy, dragged, sibling];
+      const opened = await run("navigate", { url });
+      expect(opened).toMatchObject({ tabId: "new", reused: false });
+      expect(opened.relatedTabs.map((tab: { tabId: string }) => tab.tabId)).toEqual(["busy", "dragged", "sibling"]);
+
+      tabs = [open("free")];
+      expect(await run("tabs_create", { url })).toMatchObject({ tabId: "new", relatedTabs: [{ tabId: "free", busy: false }] });
+      expect(sent()).toEqual(["tabs_context", "tabs_create"]);
+
+      currentTabId = "selected";
+      expect(await run("navigate", { url })).toEqual({ ok: true });
+      expect(sent()).toEqual(["tabs_context", "navigate"]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("cleans up only the revoked objective owner and forwards browser_batch", async () => {
     const { host, calls, service, screenshots } = makeFixture();
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s-batch", enabled: () => true });
@@ -254,8 +379,8 @@ describe("fleet-chrome MCP host", () => {
       compact_tabs: true,
     });
     expect(res.isError).toBe(false);
-    expect(calls[0]?.action).toBe("browser_batch");
-    expect(calls[0]?.input).toEqual({
+    expect(calls[1]?.action).toBe("browser_batch");
+    expect(calls[1]?.input).toEqual({
       actions: [
         { name: "navigate", input: { url: "https://example.com" } },
         { name: "observe", input: {} },

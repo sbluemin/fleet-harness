@@ -1154,6 +1154,52 @@ describe("AgentChatRegistry — stopping a turn", () => {
     // 중지는 오류 줄을 세우지 않는다 — 사용자가 스스로 한 일에 고장 표식을 붙이지 않는다.
     expect(kinds(seen)).not.toContain("error");
     await registry.disposeAll();
+
+    // 콘솔 정지(interruptForConsole)로 자식이 cancelled 결과로 닫혀도 실패(turn_failed/cancelled)가 아니라 중단(stopped/interrupted)으로 정산한다.
+    const cancelTranscript = writeTranscript("sess-stop-console", []);
+    const cancelOutcomes: string[] = [];
+    const cancelSeen: AgentChatJournalEvent[] = [];
+    let cancelChild: ReturnType<typeof fakeSession> | null = null;
+    const cancelRegistry = new AgentChatRegistry(vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
+      configDir: tempDir("chat-stop-console-"),
+      models,
+      openSession: vi.fn(async () => {
+        cancelChild = fakeSession([], {
+          onInterrupt: () => { cancelChild?.emit({ type: "result", subtype: "cancelled", is_error: true, duration_ms: 1200 }); },
+        });
+        return cancelChild;
+      }),
+      dispose: vi.fn(async () => {}),
+    })) as never);
+    const cancelSession = await cancelRegistry.ensure("op-stop-console", () => ({
+      ...seedFor(cancelTranscript),
+      onTurnEnd: (output) => { cancelOutcomes.push(output.outcome); },
+    }));
+    cancelSession.subscribe((entry) => cancelSeen.push(entry));
+    cancelSession.send("go");
+    await vi.waitFor(() => { expect(kinds(cancelSeen)).toContain("turn-start"); });
+    expect(await cancelSession.interruptForConsole()).toBe(true);
+    expect(cancelSeen.map((entry) => entry.event).find((event) => event.kind === "turn-end")).toMatchObject({ kind: "turn-end", ok: false, stopped: true });
+    expect(cancelOutcomes).toEqual(["interrupted"]);
+    expect(kinds(cancelSeen)).not.toContain("error");
+    await cancelRegistry.disposeAll();
+
+    // 콘솔 종료·재시작(dispose)으로 열린 턴이 끊길 때도 사유 없는 실패(unknown)가 아니라 중단(stopped/interrupted)으로 닫는다.
+    const disposeTranscript = writeTranscript("sess-stop-dispose", []);
+    const disposeOutcomes: string[] = [];
+    const disposeSeen: AgentChatJournalEvent[] = [];
+    const { factory: disposeFactory } = createHangingSdkFactory();
+    const disposeRegistry = new AgentChatRegistry(disposeFactory);
+    const disposeSession = await disposeRegistry.ensure("op-stop-dispose", () => ({
+      ...seedFor(disposeTranscript),
+      onTurnEnd: (output) => { disposeOutcomes.push(output.outcome); },
+    }));
+    disposeSession.subscribe((entry) => disposeSeen.push(entry));
+    disposeSession.send("go");
+    await vi.waitFor(() => { expect(kinds(disposeSeen)).toContain("turn-start"); });
+    await disposeRegistry.dispose("op-stop-dispose");
+    expect(disposeSeen.map((entry) => entry.event).find((event) => event.kind === "turn-end")).toMatchObject({ kind: "turn-end", ok: false, stopped: true });
+    expect(disposeOutcomes).toEqual(["interrupted"]);
   });
 
   /** 마지막으로 실린 예약 전량. REPLACE 시맨틱이라 최신 하나가 곧 지금의 사정이다. */
