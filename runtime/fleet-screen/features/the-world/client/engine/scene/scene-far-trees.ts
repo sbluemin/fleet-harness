@@ -36,6 +36,12 @@ export function createFarTreeModels(ctx: SceneContext): FarTreeModels {
   };
 }
 
+/** 공유 표시가 붙어 있어 `disposeObjectTree`가 건너뛰므로 따로 해제한다. 재질은 `ownMat`이 맡는다. */
+export function disposeFarTreeModels(models: FarTreeModels): void {
+  models.round.dispose();
+  models.pointed.dispose();
+}
+
 /** 아래에서 위로 색을 이어 정점 색을 굽는다. */
 function paint(source: BufferGeometry, bottomHex: number, topHex: number): BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source;
