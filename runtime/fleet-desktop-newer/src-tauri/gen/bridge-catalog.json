@@ -1,0 +1,712 @@
+{
+  "actions": {
+    "shell.signalReady": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.setLocale": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.setAppearance": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.storageSet": {
+      "budget": {
+        "capacity": 60,
+        "refillPerSecond": 60
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.openLocalPath": {
+      "budget": {
+        "capacity": 3,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.openExternal": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.windowMinimize": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.windowToggleMaximize": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.windowClose": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.titleBarSetBand": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.titleBarSetBackdropTransparent": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedRun": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedRequestPermission": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedPrepareCapture": {
+      "budget": {
+        "capacity": 6,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedClearCapture": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.chooseStartupConsole": {
+      "budget": {
+        "capacity": 2,
+        "refillPerSecond": 0.2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedWslList": {
+      "budget": {
+        "capacity": 6,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedWslInspect": {
+      "budget": {
+        "capacity": 6,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedWslAdd": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedGetDetails": {
+      "budget": {
+        "capacity": 15,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedCheckTools": {
+      "budget": {
+        "capacity": 6,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedTakeOver": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedMaintenance": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedRemove": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "shell.managedOpenLogsFolder": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.add": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.forget": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.rename": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.join": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.setClosed": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.cancelRelay": {
+      "budget": {
+        "capacity": 120,
+        "refillPerSecond": 60
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.socketOpen": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "connections.socketSend": {
+      "budget": {
+        "capacity": 240,
+        "refillPerSecond": 120
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "connections.socketSendPresence": {
+      "budget": {
+        "capacity": 40,
+        "refillPerSecond": 24
+      },
+      "roles": [
+        "companion-chat"
+      ]
+    },
+    "connections.socketAck": {
+      "budget": {
+        "capacity": 240,
+        "refillPerSecond": 120
+      },
+      "roles": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "connections.socketClose": {
+      "budget": {
+        "capacity": 30,
+        "refillPerSecond": 10
+      },
+      "roles": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "updates.check": {
+      "budget": {
+        "capacity": 4,
+        "refillPerSecond": 0.25
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "updates.download": {
+      "budget": {
+        "capacity": 3,
+        "refillPerSecond": 0.2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "updates.install": {
+      "budget": {
+        "capacity": 2,
+        "refillPerSecond": 0.2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "companion.getState": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 10
+      },
+      "roles": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.enter": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "companion.setEnabled": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "companion.setPointerPassthrough": {
+      "budget": {
+        "capacity": 120,
+        "refillPerSecond": 60
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "companion.openChat": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.setChatPlanning": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "companion-chat"
+      ]
+    },
+    "companion.chatReady": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 1
+      },
+      "roles": [
+        "companion-chat"
+      ]
+    },
+    "companion.closeChat": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "companion-chat",
+        "companion-overlay",
+        "main"
+      ]
+    },
+    "companion.openMainWindow": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "companion-overlay",
+        "companion-chat",
+        "main"
+      ]
+    },
+    "companion.openExternal": {
+      "budget": {
+        "capacity": 5,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "companion-chat"
+      ]
+    },
+    "companion.savePosition": {
+      "budget": {
+        "capacity": 30,
+        "refillPerSecond": 10
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "companion.setShortcut": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "companion.summonChat": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 3
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "companion.setSnoozed": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "companion.resetPosition": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "companion.setPreferences": {
+      "budget": {
+        "capacity": 20,
+        "refillPerSecond": 5
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "companion.selectDisplay": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "companion-overlay"
+      ]
+    },
+    "streamSender.reportCapabilities": {
+      "budget": {
+        "capacity": 10,
+        "refillPerSecond": 2
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "streamSender.syncComputerTargets": {
+      "budget": {
+        "capacity": 60,
+        "refillPerSecond": 20
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "streamSender.sendPacket": {
+      "budget": {
+        "capacity": 300,
+        "refillPerSecond": 240
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "streamSender.reportTargetEvent": {
+      "budget": {
+        "capacity": 60,
+        "refillPerSecond": 20
+      },
+      "roles": [
+        "main"
+      ]
+    },
+    "streamSender.ackFrame": {
+      "budget": {
+        "capacity": 120,
+        "refillPerSecond": 60
+      },
+      "roles": [
+        "main"
+      ]
+    }
+  },
+  "events": {
+    "shell.insetsChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.windowStateChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.titleBarCutoutsChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.storagePrefixRemoved": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.managedTargetsChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.managedDetailsChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "shell.openBrowserHandoff": {
+      "audience": [
+        "main"
+      ]
+    },
+    "connections.changed": {
+      "audience": [
+        "main"
+      ]
+    },
+    "connections.externalAdd": {
+      "audience": [
+        "main"
+      ]
+    },
+    "connections.wake": {
+      "audience": [
+        "main"
+      ]
+    },
+    "connections.socketMessage": {
+      "audience": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "connections.socketClosed": {
+      "audience": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "updates.stateChanged": {
+      "audience": [
+        "main"
+      ]
+    },
+    "companion.stateChanged": {
+      "audience": [
+        "main",
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.displayChanged": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.chatTargetChanged": {
+      "audience": [
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.themeChanged": {
+      "audience": [
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.localeChanged": {
+      "audience": [
+        "companion-overlay",
+        "companion-chat"
+      ]
+    },
+    "companion.appearanceInvalidated": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.pointerChanged": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.focusCommodore": {
+      "audience": [
+        "main"
+      ]
+    },
+    "companion.summonRequested": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.positionReset": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.preferencesChanged": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "companion.powerPaused": {
+      "audience": [
+        "companion-overlay"
+      ]
+    },
+    "streamSender.command": {
+      "audience": [
+        "main"
+      ]
+    },
+    "streamSender.frame": {
+      "audience": [
+        "main"
+      ]
+    }
+  }
+}

@@ -1,0 +1,792 @@
+/**
+ * `companion` 도메인 브리지 동작·푸시 주제 목록과 순수 인자 검증.
+ *
+ * - Node·DOM·Electron을 가져오지 않는다.
+ * - `companion-overlay`(3D 캐릭터 오버레이)와 `companion-chat`(별도 대화 창) 문서는
+ *   최소 권한 역할(`allowedRoles`·`audience`)로 잠긴다.
+ * - 제독의 상태와 대화는 기존 `/s/<connectionId>/api/v1/...` 중계 경로를 그대로 쓰며,
+ *   서버 출처·호스트·포트·쿠키·토큰은 절대 이 DTO에 싣지 않는다.
+ */
+
+import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import {
+  isCompanionAppearanceInvalidationKind,
+  type CompanionAppearanceInvalidationKind,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import { isValidConnectionId } from "./connections.js";
+import {
+  isAllowedExternalUrl,
+  type BridgeActionSpec,
+  type BridgeEventSpec,
+  type BridgeOpenExternalResult,
+} from "./shell.js";
+
+export {
+  isCompanionAppearanceInvalidationKind,
+  type CompanionAppearanceInvalidationKind,
+};
+
+export interface CompanionWorkArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scaleFactor: number;
+}
+
+/** 오버레이 뷰포트(주 디스플레이 `workArea` 좌상단 원점) 기준 DIP 좌표. */
+export interface CompanionAnchor {
+  readonly x: number;
+  readonly y: number;
+  /** 제독의 키. 채팅 창이 몸을 비켜 서는 데 쓴다. */
+  readonly actorSize?: number;
+}
+
+export type CompanionMotionMode = "calm" | "lively" | "still";
+
+/** `plan`은 작전 입안을 고른 채 연다. */
+export type CompanionChatOpenMode = "chat" | "ask" | "plan";
+
+export interface CompanionDisplayDescriptor {
+  readonly id: number;
+  readonly label: string;
+  readonly active: boolean;
+}
+
+/** 제독의 키(CSS px). `auto`는 화면 크기에 맞춘 30~45다. */
+export type CompanionActorSize = "auto" | number;
+export const COMPANION_MIN_ACTOR_SIZE = 30;
+export const COMPANION_MAX_ACTOR_SIZE = 112;
+
+export interface CompanionBehaviorPreferences {
+  readonly actorSize: CompanionActorSize;
+  readonly motionMode: CompanionMotionMode;
+  readonly hideOnFullScreen: boolean;
+  readonly stillOnBattery: boolean;
+}
+
+export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
+
+export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  actorSize: "auto",
+  motionMode: "calm",
+  hideOnFullScreen: true,
+  stillOnBattery: false,
+};
+
+/** 작업 영역 대비 정규화(0..1)된 제독 위치. */
+export interface CompanionSavedPosition {
+  readonly xRatio: number;
+  readonly yRatio: number;
+}
+
+export type CompanionConnectionKind = "home" | "remote" | "wsl";
+
+/**
+ * 호스트(`ownScreenRegistry`)가 컴패니언 문서에 노출하는 최소 허용 연결 정보.
+ * 서버 출처·호스트·포트·인증서 지문·쿠키·토큰은 절대 싣지 않는다.
+ */
+export interface CompanionConnectionDescriptor {
+  readonly id: string;
+  readonly kind: CompanionConnectionKind;
+  readonly label: string;
+}
+
+/**
+ * macOS 비활성 오버레이(`focusable: false`, `setIgnoreMouseEvents(true, { forward: true })`)에
+ * 전달하는 오버레이 로컬 DIP 포인터 위치. 오버레이 영역 밖이거나 대화 창에 가려지면 `inside: false`다.
+ */
+export type CompanionOverlayPointerState =
+  | { readonly inside: true; readonly x: number; readonly y: number }
+  | { readonly inside: false };
+
+export const DEFAULT_COMPANION_SHORTCUT_ACCELERATOR = "Alt+Shift+M";
+
+export type CompanionShortcutStatus = "registered" | "conflict" | "disabled";
+
+export interface CompanionShortcutState {
+  readonly enabled: boolean;
+  readonly accelerator: string;
+  readonly status: CompanionShortcutStatus;
+}
+
+export interface CompanionSetShortcutInput {
+  readonly enabled?: boolean;
+  readonly accelerator?: string;
+}
+
+export interface CompanionStateSnapshot {
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly snoozed?: boolean;
+  readonly paused?: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  /** 컴패니언이 따르는 서버. 시작할 때 고른 서버이고, 고르지 않았으면 집 서버다. */
+  readonly serverConnectionId?: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[];
+  readonly displays?: readonly CompanionDisplayDescriptor[];
+  readonly chatOpen: boolean;
+  /** 채팅이 열려 있으면 어느 서버의 제독과 이야기하는지. */
+  readonly chatConnectionId: string | null;
+  /** 열린 채팅 창이 입안 무대를 보이고 있다. 출항 연출이 끝날 때까지 참이다. */
+  readonly chatPlanning: boolean;
+  /** 채팅 창이 앞에 있다. 입안 창은 다른 앱을 누르면 닫히지 않고 뒤로 가므로 `chatOpen`과 다를 수 있다. */
+  readonly chatInFront: boolean;
+  readonly shortcut?: CompanionShortcutState;
+  readonly preferences?: CompanionBehaviorPreferences;
+  readonly batteryStillActive?: boolean;
+}
+
+export interface CompanionChatTarget {
+  readonly open: boolean;
+  readonly connectionId: string | null;
+  readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
+}
+
+/** 바탕화면 목록이나 배지에서 고른 소식. 같은 대상을 다시 알려도 `seq`가 같으면 화면은 한 번만 옮겨 간다. */
+export interface CompanionChatNoticeTarget extends CompanionChatNoticeInput {
+  readonly seq: number;
+}
+
+export interface CompanionChatNoticeInput {
+  readonly kind: "approval" | "ask" | "review";
+  readonly id: string;
+}
+
+export interface CompanionOpenChatInput {
+  readonly connectionId?: string;
+  readonly anchor?: CompanionAnchor;
+  /** 답을 기다리는 질문이 있는가. */
+  readonly openAsk?: boolean;
+  /** 배지나 메뉴로 무엇을 열지 골랐을 때만 온다. 제독의 몸을 누르면 없다. */
+  readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeInput;
+}
+
+/** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
+export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce";
+export type CompanionModelsSection = "pool" | "providers";
+
+export interface CompanionOpenMainWindowInput {
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+  readonly askId?: string;
+  /** 주면 메인 창이 그 화면을 연다 — 컴패니언 「설정」 카드의 「모델에서 담기」가 모델 페이지를 연다. */
+  readonly surface?: CompanionMainWindowSurface;
+  /** 모델 페이지의 탭. */
+  readonly section?: CompanionModelsSection;
+  /** `surface`가 `taskforce`일 때 열 태스크포스. */
+  readonly taskforceId?: string;
+}
+
+/** `companion.focusCommodore` 페이로드 — 메인 창이 열면서 고를 서버·사령관·목표, 또는 세울 화면. */
+export interface CompanionFocusTarget {
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+  readonly askId?: string;
+  readonly surface?: CompanionMainWindowSurface;
+  readonly section?: CompanionModelsSection;
+  readonly taskforceId?: string;
+}
+
+/** 바탕화면에 제독을 보일지. 입안 창이 앞에 있으면 그 안의 제독과 둘로 보이지 않게 내린다. */
+export function showsAdmiral(state: {
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly snoozed?: boolean | undefined;
+  readonly chatPlanning?: boolean | undefined;
+  readonly chatInFront?: boolean | undefined;
+}): boolean {
+  return state.enabled && state.overlayVisible && state.snoozed !== true
+    && !(state.chatPlanning === true && state.chatInFront === true);
+}
+
+/** 투명 오버레이 문서(`fleet-desktop://app/companion-overlay.html`) 전용 최소 부트스트랩. */
+export interface CompanionOverlayBootstrapData {
+  readonly schemaVersion: 1;
+  readonly document: "companion-overlay";
+  readonly platform: "darwin" | "win32" | "unknown";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly snoozed?: boolean;
+  readonly paused?: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  /** 컴패니언이 따르는 서버. 시작할 때 고른 서버이고, 고르지 않았으면 집 서버다. */
+  readonly serverConnectionId?: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[];
+  readonly displays?: readonly CompanionDisplayDescriptor[];
+  readonly workArea: CompanionWorkArea;
+  readonly chatOpen: boolean;
+  /** `CompanionStateSnapshot`의 같은 값. */
+  readonly chatPlanning: boolean;
+  readonly chatInFront: boolean;
+  /** 사람이 마지막으로 놓은 제독의 자리. */
+  readonly position?: CompanionSavedPosition;
+  readonly preferences?: CompanionBehaviorPreferences;
+  /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
+  readonly batteryStillActive?: boolean;
+  readonly shortcut?: CompanionShortcutState;
+}
+
+/** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
+export interface CompanionChatBootstrapData {
+  readonly schemaVersion: 1;
+  readonly document: "companion-chat";
+  readonly platform: "darwin" | "win32" | "unknown";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[];
+  readonly open: boolean;
+  readonly connectionId: string | null;
+  readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
+}
+
+export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+export const COMPANION_OBJECTIVE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+const COMPANION_SHORTCUT_MODIFIERS = new Set([
+  "Command",
+  "Cmd",
+  "Control",
+  "Ctrl",
+  "CommandOrControl",
+  "CmdOrCtrl",
+  "Alt",
+  "Option",
+  "AltGr",
+  "Shift",
+  "Super",
+  "Meta",
+]);
+const COMPANION_SHORTCUT_KEY_PATTERN = /^(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Return|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right|Plus|Minus|Period|Comma|Slash|Backslash|BracketLeft|BracketRight|Semicolon|Quote|Backquote)$/u;
+const MAX_DISPLAY_LABEL_LENGTH = 120;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+const MIN_ANCHOR_COORD = -16_384;
+const MAX_ANCHOR_COORD = 32_768;
+
+export function isValidCompanionObjectiveId(value: unknown): value is string {
+  return typeof value === "string"
+    && value !== "."
+    && value !== ".."
+    && COMPANION_OBJECTIVE_ID_PATTERN.test(value);
+}
+
+export function isValidCompanionShortcutAccelerator(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 64 || CONTROL_CHAR_PATTERN.test(trimmed)) return false;
+  const parts = trimmed.split("+");
+  if (parts.length < 2 || parts.length > 4) return false;
+  const key = parts[parts.length - 1]!;
+  if (!COMPANION_SHORTCUT_KEY_PATTERN.test(key)) return false;
+  const seen = new Set<string>();
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const mod = parts[i]!;
+    if (!COMPANION_SHORTCUT_MODIFIERS.has(mod) || seen.has(mod)) return false;
+    seen.add(mod);
+  }
+  return true;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validateEmptyObject(raw: unknown): Record<string, never> | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  return Object.keys(raw).length === 0 ? {} : null;
+}
+
+export function isValidCompanionCommodoreId(value: unknown): value is string {
+  return typeof value === "string"
+    && value !== "."
+    && value !== ".."
+    && COMPANION_COMMODORE_ID_PATTERN.test(value);
+}
+
+export function sanitizeCompanionConnectionLabel(raw: string, fallback: string): string {
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/gu, "").trim();
+  if (cleaned.length === 0) return fallback;
+  return cleaned.length > MAX_DISPLAY_LABEL_LENGTH ? cleaned.slice(0, MAX_DISPLAY_LABEL_LENGTH) : cleaned;
+}
+
+function validateSetEnabledArgs(raw: unknown): { readonly enabled: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.enabled !== "boolean") return null;
+  return { enabled: raw.enabled };
+}
+
+function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.snoozed !== "boolean") return null;
+  return { snoozed: raw.snoozed };
+}
+
+function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.passthrough !== "boolean") return null;
+  return { passthrough: raw.passthrough };
+}
+
+function validateSetChatPlanningArgs(raw: unknown): { readonly planning: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.planning !== "boolean") return null;
+  return { planning: raw.planning };
+}
+
+function validateAnchor(raw: unknown): CompanionAnchor | null {
+  if (!isPlainRecord(raw)) return null;
+  const { x, y, actorSize } = raw;
+  if (actorSize !== undefined && (typeof actorSize !== "number" || !isValidCompanionActorSize(actorSize))) return null;
+  if (
+    typeof x !== "number"
+    || typeof y !== "number"
+    || !Number.isFinite(x)
+    || !Number.isFinite(y)
+    || x < MIN_ANCHOR_COORD
+    || x > MAX_ANCHOR_COORD
+    || y < MIN_ANCHOR_COORD
+    || y > MAX_ANCHOR_COORD
+  ) {
+    return null;
+  }
+  return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
+}
+
+const NOTICE_ID = /^[\w:.-]{1,200}$/u;
+
+function validateChatNotice(raw: unknown): CompanionChatNoticeInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { kind, id } = raw;
+  if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
+  return typeof id === "string" && NOTICE_ID.test(id) ? { kind, id } : null;
+}
+
+function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { connectionId, openAsk, openMode } = raw;
+  if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
+  if (openAsk !== undefined && typeof openAsk !== "boolean") return null;
+  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan") return null;
+  const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
+  if (anchor === null) return null;
+  const notice = raw.notice === undefined ? undefined : validateChatNotice(raw.notice);
+  if (notice === null) return null;
+  return {
+    ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(anchor !== undefined ? { anchor } : {}),
+    ...(notice !== undefined ? { notice } : {}),
+    ...(openAsk !== undefined ? { openAsk } : {}),
+    ...(openMode !== undefined ? { openMode } : {}),
+  };
+}
+
+export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
+  return value === "calm" || value === "lively" || value === "still";
+}
+
+export function isValidCompanionActorSize(value: unknown): value is CompanionActorSize {
+  return value === "auto" || (
+    typeof value === "number" && Number.isInteger(value)
+    && value >= COMPANION_MIN_ACTOR_SIZE && value <= COMPANION_MAX_ACTOR_SIZE
+  );
+}
+
+export function normalizeCompanionBehaviorPreferences(
+  raw: unknown,
+  fallback: CompanionBehaviorPreferences = DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+): CompanionBehaviorPreferences {
+  if (!isPlainRecord(raw)) return { ...fallback };
+  return {
+    actorSize: isValidCompanionActorSize(raw.actorSize) ? raw.actorSize : fallback.actorSize,
+    motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
+    hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
+    stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
+  };
+}
+
+function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0 || keys.length > 4) return null;
+  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean } = {};
+  for (const key of keys) {
+    const value = raw[key];
+    if (key === "motionMode") {
+      if (!isValidCompanionMotionMode(value)) return null;
+      patch.motionMode = value;
+    } else if (key === "actorSize") {
+      if (!isValidCompanionActorSize(value)) return null;
+      patch.actorSize = value;
+    } else if (key === "hideOnFullScreen" || key === "stillOnBattery") {
+      if (typeof value !== "boolean") return null;
+      patch[key] = value;
+    } else {
+      return null;
+    }
+  }
+  return patch;
+}
+
+function validateSelectDisplayArgs(raw: unknown): { readonly displayId: number } | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length !== 1 || keys[0] !== "displayId") return null;
+  if (typeof raw.displayId !== "number" || !Number.isSafeInteger(raw.displayId)) return null;
+  return { displayId: raw.displayId };
+}
+
+function validateSavePositionArgs(raw: unknown): CompanionSavedPosition | null {
+  if (!isPlainRecord(raw)) return null;
+  const { xRatio, yRatio } = raw;
+  if (typeof xRatio !== "number" || typeof yRatio !== "number" || !Number.isFinite(xRatio) || !Number.isFinite(yRatio)) {
+    return null;
+  }
+  return {
+    xRatio: Math.min(1, Math.max(0, xRatio)),
+    yRatio: Math.min(1, Math.max(0, yRatio)),
+  };
+}
+
+function validateCompanionOpenExternalArgs(raw: unknown): { readonly url: string } | null {
+  if (!isPlainRecord(raw) || typeof raw.url !== "string") return null;
+  if (!isAllowedExternalUrl(raw.url)) return null;
+  return { url: raw.url };
+}
+
+function validateSetShortcutArgs(raw: unknown): CompanionSetShortcutInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0 || keys.length > 2) return null;
+  let enabled: boolean | undefined;
+  let accelerator: string | undefined;
+  for (const key of keys) {
+    if (key === "enabled") {
+      if (typeof raw.enabled !== "boolean") return null;
+      enabled = raw.enabled;
+    } else if (key === "accelerator") {
+      if (!isValidCompanionShortcutAccelerator(raw.accelerator)) return null;
+      accelerator = raw.accelerator.trim();
+    } else {
+      return null;
+    }
+  }
+  return {
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(accelerator !== undefined ? { accelerator } : {}),
+  };
+}
+
+function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0) return {};
+  let connectionId: string | undefined;
+  let commodoreId: string | undefined;
+  let objectiveId: string | undefined;
+  let askId: string | undefined;
+  let surface: CompanionMainWindowSurface | undefined;
+  let section: CompanionModelsSection | undefined;
+  let taskforceId: string | undefined;
+  for (const key of keys) {
+    if (key === "connectionId") {
+      if (raw.connectionId === undefined) continue;
+      if (!isValidConnectionId(raw.connectionId)) return null;
+      connectionId = raw.connectionId;
+    } else if (key === "commodoreId") {
+      if (raw.commodoreId === undefined) continue;
+      if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
+      commodoreId = raw.commodoreId;
+    } else if (key === "objectiveId") {
+      if (raw.objectiveId === undefined) continue;
+      if (!isValidCompanionObjectiveId(raw.objectiveId)) return null;
+      objectiveId = raw.objectiveId;
+    } else if (key === "askId") {
+      if (!isValidCompanionObjectiveId(raw.askId)) return null;
+      askId = raw.askId;
+    } else if (key === "surface") {
+      if (raw.surface === undefined) continue;
+      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce") return null;
+      surface = raw.surface;
+    } else if (key === "section") {
+      if (raw.section === undefined) continue;
+      if (raw.section !== "pool" && raw.section !== "providers") return null;
+      section = raw.section;
+    } else if (key === "taskforceId") {
+      if (raw.taskforceId === undefined) continue;
+      if (typeof raw.taskforceId !== "string" || !TASKFORCE_ID.test(raw.taskforceId)) return null;
+      taskforceId = raw.taskforceId;
+    } else {
+      return null;
+    }
+  }
+  if (section !== undefined && surface !== "models") return null;
+  if ((surface === "taskforce") !== (taskforceId !== undefined)) return null;
+  if ((surface === "admiral" || surface === "taskforce") && (commodoreId || objectiveId)) return null;
+  if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
+  return {
+    ...(askId ? { askId } : {}),
+    ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(commodoreId !== undefined ? { commodoreId } : {}),
+    ...(objectiveId !== undefined ? { objectiveId } : {}),
+    ...(surface !== undefined ? { surface } : {}),
+    ...(section !== undefined ? { section } : {}),
+    ...(taskforceId !== undefined ? { taskforceId } : {}),
+  };
+}
+
+function defineCompanionAction<TName extends string, TArgs, TResult>(
+  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
+): BridgeActionSpec<TName, TArgs, TResult> {
+  return spec;
+}
+
+export const COMPANION_BRIDGE_ACTIONS = {
+  getState: defineCompanionAction<"companion.getState", Record<string, never>, CompanionStateSnapshot>({
+    name: "companion.getState",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    validate: validateEmptyObject,
+  }),
+  enter: defineCompanionAction<"companion.enter", Record<string, never>, { readonly ok: true }>({
+    name: "companion.enter",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
+  setEnabled: defineCompanionAction<"companion.setEnabled", { readonly enabled: boolean }, CompanionStateSnapshot>({
+    name: "companion.setEnabled",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSetEnabledArgs,
+  }),
+  setPointerPassthrough: defineCompanionAction<
+    "companion.setPointerPassthrough",
+    { readonly passthrough: boolean },
+    { readonly ok: true }
+  >({
+    name: "companion.setPointerPassthrough",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSetPointerPassthroughArgs,
+  }),
+  openChat: defineCompanionAction<"companion.openChat", CompanionOpenChatInput, { readonly ok: true }>({
+    name: "companion.openChat",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay", "companion-chat"],
+    validate: validateOpenChatArgs,
+  }),
+  /** 채팅이 입안 무대를 보이기 시작했거나 끝냈다. 창의 크기와 자리는 메인 프로세스가 정한다. */
+  setChatPlanning: defineCompanionAction<"companion.setChatPlanning", { readonly planning: boolean }, { readonly ok: true }>({
+    name: "companion.setChatPlanning",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateSetChatPlanningArgs,
+  }),
+  /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
+  chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({
+    name: "companion.chatReady",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateEmptyObject,
+  }),
+  closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
+    name: "companion.closeChat",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat", "companion-overlay", "main"],
+    validate: validateEmptyObject,
+  }),
+  openMainWindow: defineCompanionAction<
+    "companion.openMainWindow",
+    CompanionOpenMainWindowInput,
+    { readonly ok: true }
+  >({
+    name: "companion.openMainWindow",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay", "companion-chat", "main"],
+    validate: validateOpenMainWindowArgs,
+  }),
+  openExternal: defineCompanionAction<
+    "companion.openExternal",
+    { readonly url: string },
+    BridgeOpenExternalResult
+  >({
+    name: "companion.openExternal",
+    budget: { capacity: 5, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateCompanionOpenExternalArgs,
+  }),
+  savePosition: defineCompanionAction<"companion.savePosition", CompanionSavedPosition, { readonly ok: true }>({
+    name: "companion.savePosition",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSavePositionArgs,
+  }),
+  setShortcut: defineCompanionAction<
+    "companion.setShortcut",
+    CompanionSetShortcutInput,
+    CompanionStateSnapshot
+  >({
+    name: "companion.setShortcut",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSetShortcutArgs,
+  }),
+  summonChat: defineCompanionAction<"companion.summonChat", Record<string, never>, { readonly ok: true }>({
+    name: "companion.summonChat",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
+  setSnoozed: defineCompanionAction<"companion.setSnoozed", { readonly snoozed: boolean }, CompanionStateSnapshot>({
+    name: "companion.setSnoozed",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSetSnoozedArgs,
+  }),
+  resetPosition: defineCompanionAction<"companion.resetPosition", Record<string, never>, { readonly ok: true }>({
+    name: "companion.resetPosition",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
+  }),
+  setPreferences: defineCompanionAction<
+    "companion.setPreferences",
+    CompanionBehaviorPreferencesPatch,
+    CompanionStateSnapshot
+  >({
+    name: "companion.setPreferences",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSetPreferencesArgs,
+  }),
+  selectDisplay: defineCompanionAction<
+    "companion.selectDisplay",
+    { readonly displayId: number },
+    { readonly ok: true }
+  >({
+    name: "companion.selectDisplay",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSelectDisplayArgs,
+  }),
+} as const;
+
+export const COMPANION_BRIDGE_EVENTS = {
+  "companion.stateChanged": {
+    topic: "companion.stateChanged",
+    subscribeMethod: "companionStateChanged",
+    audience: ["main", "companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.stateChanged", "companionStateChanged", CompanionStateSnapshot>,
+  "companion.displayChanged": {
+    topic: "companion.displayChanged",
+    subscribeMethod: "companionDisplayChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.displayChanged",
+    "companionDisplayChanged",
+    { readonly workArea: CompanionWorkArea; readonly displays?: readonly CompanionDisplayDescriptor[] }
+  >,
+  "companion.chatTargetChanged": {
+    topic: "companion.chatTargetChanged",
+    subscribeMethod: "companionChatTargetChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.chatTargetChanged", "companionChatTargetChanged", CompanionChatTarget>,
+  "companion.themeChanged": {
+    topic: "companion.themeChanged",
+    subscribeMethod: "companionThemeChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.themeChanged", "companionThemeChanged", { readonly theme: "dark" | "light" }>,
+  "companion.localeChanged": {
+    topic: "companion.localeChanged",
+    subscribeMethod: "companionLocaleChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.localeChanged", "companionLocaleChanged", { readonly locale: string }>,
+  "companion.appearanceInvalidated": {
+    topic: "companion.appearanceInvalidated",
+    subscribeMethod: "companionAppearanceInvalidated",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.appearanceInvalidated",
+    "companionAppearanceInvalidated",
+    { readonly kind: CompanionAppearanceInvalidationKind }
+  >,
+  "companion.pointerChanged": {
+    topic: "companion.pointerChanged",
+    subscribeMethod: "companionPointerChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.pointerChanged",
+    "companionPointerChanged",
+    CompanionOverlayPointerState
+  >,
+  "companion.focusCommodore": {
+    topic: "companion.focusCommodore",
+    subscribeMethod: "companionFocusCommodore",
+    audience: ["main"],
+  } as BridgeEventSpec<
+    "companion.focusCommodore",
+    "companionFocusCommodore",
+    CompanionFocusTarget
+  >,
+  "companion.summonRequested": {
+    topic: "companion.summonRequested",
+    subscribeMethod: "companionSummonRequested",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.summonRequested",
+    "companionSummonRequested",
+    { readonly openMode?: "plan" }
+  >,
+  "companion.positionReset": {
+    topic: "companion.positionReset",
+    subscribeMethod: "companionPositionReset",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<"companion.positionReset", "companionPositionReset", Record<string, never>>,
+  "companion.preferencesChanged": {
+    topic: "companion.preferencesChanged",
+    subscribeMethod: "companionPreferencesChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.preferencesChanged",
+    "companionPreferencesChanged",
+    { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }
+  >,
+  "companion.powerPaused": {
+    topic: "companion.powerPaused",
+    subscribeMethod: "companionPowerPaused",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.powerPaused",
+    "companionPowerPaused",
+    { readonly paused: boolean }
+  >,
+} as const;

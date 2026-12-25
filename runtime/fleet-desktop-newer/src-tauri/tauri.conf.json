@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fleet Console Newer",
+  "identifier": "com.dotobokuri.fleet-console-newer",
+  "build": { "frontendDist": "../assets/entry" },
+  "app": { "macOSPrivateApi": true, "withGlobalTauri": false, "windows": [], "security": { "csp": null, "capabilities": [] } },
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns"], "category": "DeveloperTool" }
+}
