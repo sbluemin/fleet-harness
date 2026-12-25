@@ -68,6 +68,7 @@ struct CommodoreMemoryView: View {
         }
       }
     }
+    .tint(FleetPalette.text)
     .navigationTitle(store.currentEntry?.title ?? rootTitle ?? store.strings.title)
     .navigationBarTitleDisplayMode(.inline)
     .onAppear { store.start() }
