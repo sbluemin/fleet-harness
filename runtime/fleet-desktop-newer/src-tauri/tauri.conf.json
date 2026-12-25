@@ -4,5 +4,5 @@
   "identifier": "com.dotobokuri.fleet-console-newer",
   "build": { "frontendDist": "../assets/entry" },
   "app": { "macOSPrivateApi": true, "withGlobalTauri": false, "windows": [], "security": { "csp": null, "capabilities": [] } },
-  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns"], "category": "DeveloperTool" }
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"], "category": "DeveloperTool" }
 }

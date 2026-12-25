@@ -22,9 +22,11 @@ pub fn run() {
     if !shell::acquire_single_instance(&env, &log) {
         return;
     }
-    tauri::Builder::default()
-        // tao brings the app to the front at launch by default, which would take focus from the person in background runs.
-        .activate_ignoring_other_apps(!env.start_inactive)
+    let builder = tauri::Builder::default();
+    // tao brings the app to the front at launch by default, which would take focus from the person in background runs.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!env.start_inactive);
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             wire(app.handle(), env.clone(), log.clone()).map_err(|error| error as Box<dyn std::error::Error>)
@@ -37,7 +39,7 @@ pub fn run() {
 fn wire(app: &tauri::AppHandle, env: Arc<DesktopEnv>, log: Logger) -> crate::core::Result<()> {
     let bridge = Arc::new(Bridge::new(log.clone()));
     let hub = Arc::new(Hub::new());
-    let host = WebHost::new(app.clone(), bridge.clone(), log.clone(), env.user_data.join("webview"));
+    let host = WebHost::new(app.clone(), bridge.clone(), log.clone(), &env);
     let ctx = Ctx { app: app.clone(), env, log, bridge, hub, host };
 
     crate::core::e2e::start(&ctx);

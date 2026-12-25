@@ -206,6 +206,9 @@ fn configuration(shared: &Arc<Shared>, label: &str, role: Role) -> Retained<WKWe
         if awake(role) {
             off.extend(["HiddenPageDOMTimerThrottlingEnabled", "HiddenPageDOMTimerThrottlingAutoIncreases", "PageVisibilityBasedProcessSuppressionEnabled"]);
         }
+        if shared.software_rendering {
+            off.extend(["AcceleratedDrawingEnabled", "CanvasUsesAcceleratedDrawing", "UseGPUProcessForDOMRenderingEnabled", "UseGPUProcessForCanvasRenderingEnabled", "UseGPUProcessForWebGLEnabled"]);
+        }
         let features: Retained<NSArray<AnyObject>> = msg_send![objc2::class!(WKPreferences), _features];
         for feature in features.iter() {
             let key: Retained<NSString> = msg_send![&*feature, key];

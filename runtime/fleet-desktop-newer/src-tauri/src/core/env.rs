@@ -16,13 +16,13 @@ pub struct DesktopEnv {
     pub data_dir: PathBuf,
     /// FLEET_CONSOLE_DATA_DIR (FLEET_CONSOLE_DIR when packaged) or <data_dir>/console
     pub console_dir: PathBuf,
-    /// FLEET_DESKTOP_DATA_DIR or ~/Library/Application Support/Fleet Console Newer
+    /// FLEET_DESKTOP_DATA_DIR or Fleet Console Newer in ~/Library/Application Support (macOS) or %APPDATA% (Windows)
     pub user_data: PathBuf,
     /// <data_dir>/desktop/runtime
     pub runtime_root: PathBuf,
-    /// Contents/Resources when packaged, <package>/dist in development. Holds screen/, shim.js, entry/, build/, fleet-chrome/, fleet-chrome-extension/.
+    /// Contents/Resources (macOS) or resources\\ beside the executable (Windows) when packaged, <package>/dist in development. Holds screen/, shim.js, entry/, build/, fleet-chrome/, fleet-chrome-extension/.
     pub resources: PathBuf,
-    /// Contents/Helpers when packaged, <package>/dist/helpers in development.
+    /// Contents/Helpers (macOS) or helpers\\ beside the executable (Windows) when packaged, <package>/dist/helpers in development.
     pub helpers: PathBuf,
     /// FLEET_E2E_DESKTOP_BACKGROUND=1: never take focus. Honored in every build so QA can run beside a person.
     pub start_inactive: bool,
@@ -40,6 +40,26 @@ fn absolute(name: &str) -> Result<Option<PathBuf>> {
     }
 }
 
+/// Where the system keeps per-user application data; the shipped Desktop's Electron uses the same parent.
+fn application_data(home: &Path) -> PathBuf {
+    #[cfg(windows)]
+    return env::var_os("APPDATA").map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join("AppData/Roaming"));
+    #[cfg(not(windows))]
+    home.join("Library/Application Support")
+}
+
+/// The packaged layout around this executable: (resources, helpers). None for a binary run from the build folder.
+fn bundle(executable: &Path) -> Option<(PathBuf, PathBuf)> {
+    let folder = executable.parent()?;
+    #[cfg(windows)]
+    return folder.join("resources/screen").is_dir().then(|| (folder.join("resources"), folder.join("helpers")));
+    #[cfg(not(windows))]
+    {
+        let contents = folder.parent()?;
+        contents.ends_with("Contents").then(|| (contents.join("Resources"), contents.join("Helpers")))
+    }
+}
+
 /// True for the shipped Desktop's data (~/.fleet, its user data) and anything inside.
 fn belongs_to_shipped_desktop(home: &Path, path: &Path) -> bool {
     let real = |path: &Path| {
@@ -52,16 +72,15 @@ fn belongs_to_shipped_desktop(home: &Path, path: &Path) -> bool {
         }
     };
     let path = real(path);
-    [home.join(".fleet"), home.join("Library/Application Support/Fleet Console")].iter().any(|root| path.starts_with(real(root)))
+    [home.join(".fleet"), application_data(home).join("Fleet Console")].iter().any(|root| path.starts_with(real(root)))
 }
 
 impl DesktopEnv {
     pub fn resolve() -> Result<Self> {
-        let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-        let executable = env::current_exe()?;
-        let contents = executable.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
-        let bundled = contents.ends_with("Contents");
-        let packaged = bundled && !contents.join("Resources/development").exists();
+        const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = PathBuf::from(env::var_os(HOME).ok_or_else(|| format!("{HOME} is not set"))?);
+        let bundle = bundle(&env::current_exe()?);
+        let packaged = bundle.as_ref().is_some_and(|(resources, _)| !resources.join("development").exists());
         // A session or terminal started by the shipped Desktop can hand down variables that point at its live data. That
         // Console keeps its lock elsewhere, so both apps would write the same files without noticing each other.
         let mut ignored = Vec::new();
@@ -76,7 +95,7 @@ impl DesktopEnv {
             None => (if packaged { absolute("FLEET_CONSOLE_DIR")? } else { None }).unwrap_or_else(|| data_dir.join("console")),
         };
         let user_data = absolute("FLEET_DESKTOP_DATA_DIR")?
-            .unwrap_or_else(|| home.join("Library/Application Support").join(PRODUCT_NAME));
+            .unwrap_or_else(|| application_data(&home).join(PRODUCT_NAME));
         // A test run that asked for isolation must not fall back to the person's own ~/.fleet-newer.
         if !packaged && !ignored.is_empty() {
             return Err(format!("{} points at the shipped Desktop's data; use a folder outside ~/.fleet", ignored.join(", ")).into());
@@ -85,8 +104,8 @@ impl DesktopEnv {
         Ok(Self {
             packaged,
             runtime_root: data_dir.join("desktop/runtime"),
-            resources: if bundled { contents.join("Resources") } else { dist.clone() },
-            helpers: if bundled { contents.join("Helpers") } else { dist.join("helpers") },
+            resources: bundle.as_ref().map_or_else(|| dist.clone(), |(resources, _)| resources.clone()),
+            helpers: bundle.map_or_else(|| dist.join("helpers"), |(_, helpers)| helpers),
             start_inactive: env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() == Ok("1"),
             home,
             data_dir,
@@ -97,7 +116,7 @@ impl DesktopEnv {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::belongs_to_shipped_desktop;
 

@@ -43,11 +43,11 @@ aes-gcm = "0.10"
 thiserror = "2"
 parking_lot = "0.12"
 chrono = "0.4"
-libc = "0.2"
 serde_yaml_ng = "0.10"
 libwebp-sys = "0.14"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 security-framework = "3"
 objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
@@ -65,6 +65,7 @@ objc2-screen-capture-kit = "0.3"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+png = "0.18"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.62", features = [
   "Data_Xml_Dom", "Foundation", "Foundation_Collections", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Graphics_Imaging",

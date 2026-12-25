@@ -111,6 +111,8 @@ fn environment(shared: &Shared) -> windows::core::Result<ICoreWebView2Environmen
     let scheme = CoreWebView2CustomSchemeRegistration::new(SCHEME.into());
     let (sender, receiver) = mpsc::channel();
     unsafe {
+        // The first window has not initialized COM yet. S_FALSE only says someone already did.
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
         scheme.set_treat_as_secure(true);
         scheme.set_has_authority_component(true);
         scheme.set_allowed_origins(vec![APP_ORIGIN.into()]);

@@ -56,6 +56,10 @@ struct Shared {
     /// Where a webview engine that needs a profile folder keeps it.
     #[allow(dead_code)]
     profile: PathBuf,
+    /// Test builds only, FLEET_E2E_DESKTOP_SOFTWARE_RENDERING=1: WebKit draws nothing but the background in a Parallels macOS
+    /// guest (Safari included) unless its hardware paths are off.
+    #[allow(dead_code)]
+    software_rendering: bool,
 }
 
 impl Shared {
@@ -88,10 +92,11 @@ impl Shared {
 pub struct WebHost { shared: Arc<Shared>, platform: platform::Host }
 
 impl WebHost {
-    pub fn new(app: AppHandle, bridge: Arc<Bridge>, log: Logger, profile: PathBuf) -> Arc<Self> {
+    pub fn new(app: AppHandle, bridge: Arc<Bridge>, log: Logger, env: &super::env::DesktopEnv) -> Arc<Self> {
+        let software_rendering = !env.packaged && std::env::var("FLEET_E2E_DESKTOP_SOFTWARE_RENDERING").as_deref() == Ok("1");
         let target = app.clone();
         bridge.set_deliver(Box::new(move |label, envelope| platform::deliver(&target, label, envelope)));
-        let shared = Arc::new(Shared { app, bridge, scheme: OnceLock::new(), download: OnceLock::new(), log, profile });
+        let shared = Arc::new(Shared { app, bridge, scheme: OnceLock::new(), download: OnceLock::new(), log, profile: env.user_data.join("webview"), software_rendering });
         Arc::new(Self { shared, platform: platform::Host::default() })
     }
 
