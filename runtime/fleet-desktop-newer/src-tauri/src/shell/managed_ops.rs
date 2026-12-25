@@ -110,10 +110,9 @@ impl ManagedOps {
             console_lifecycle_actions(state.management, state.lifecycle, state.identity_proven, true)
         };
         let version = self.installed_console_version();
-        let perms = read_macos_permissions();
         let rev = self.revision.load(Ordering::SeqCst);
 
-        json!({
+        let mut details = json!({
             "target": HOME_CONNECTION_KEY,
             "label": "Home",
             "home": true,
@@ -134,11 +133,13 @@ impl ManagedOps {
             "failure": if failed { json!("install") } else { Value::Null },
             "unverified": false,
             "maintenance": null,
-            "permissions": {
-                "screenRecording": perms.0,
-                "accessibility": perms.1,
-            }
-        })
+        });
+        // Only macOS asks for these; elsewhere the key is absent and the screen shows no permission rows.
+        if cfg!(target_os = "macos") {
+            let (screen_recording, accessibility) = read_macos_permissions();
+            details["permissions"] = json!({ "screenRecording": screen_recording, "accessibility": accessibility });
+        }
+        details
     }
 
     pub async fn refresh_and_emit_home_details(&self) -> Value {
