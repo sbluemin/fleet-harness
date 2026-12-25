@@ -694,9 +694,7 @@ async function boot(): Promise<void> {
     createSession: (connection: ManagedBrowserConnection, surface: BrowserSurfaceHost) => createDesktopBrowserViews({
     shell: () => {
       if (!window || window.isDestroyed()) return null;
-      if (typeof window.base.isVisible === "function" && !window.base.isVisible()) {
-        return hiddenBrowserParkingHost;
-      }
+      if (!window.isVisible()) return hiddenBrowserParkingHost;
       const scale = (base: BaseWindow) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } };
       return createOwnScreenPageHost(window, scale);
     },
@@ -1532,7 +1530,7 @@ async function boot(): Promise<void> {
           return {
             windowId: ownScreenMainWindowId,
             pageHost: createOwnScreenPageHost(active, ownScreenDisplayScale),
-            getContentBounds: () => active.base.getContentBounds(),
+            getContentBounds: () => active.getContentBounds(),
             getZoomFactor: () => (active.consoleContents.isDestroyed() ? 1 : active.consoleContents.getZoomFactor()),
             isDestroyed: () => active.isDestroyed(),
           };
@@ -2213,7 +2211,7 @@ async function boot(): Promise<void> {
         }
         deliverCompanionFocus();
       },
-      getMainWindowBounds: () => (window && !window.isDestroyed() ? window.base.getBounds() : null),
+      getMainWindowBounds: () => (window && !window.isDestroyed() ? window.getBounds() : null),
       getBridge: () => screenBridge,
       onCloseSenderSockets: (contents) => {
         ownScreenSocketRelay.closeForSender(contents);
@@ -2538,12 +2536,14 @@ async function boot(): Promise<void> {
           // 숨기기·띄우기마다 setBackgroundThrottling 을 바꾸지 않는다. macOS 에서 숨은 동안 다시 불러온 문서는
           // 띄울 때 false 로 바꾸면 보임 상태를 전달받지 못해, 창 크기를 바꿀 때까지 빈 화면에 멈춘다.
           backgroundThrottling: true,
+          // Windows에서는 창을 줄였다 숨겨도 버퍼가 그대로여서 macOS에만 건다.
+          ...(process.platform === "darwin" ? { hideRelease: { displayBounds: (bounds) => screen.getDisplayMatching(bounds).bounds } } : {}),
         });
         window = createdWindow;
         ownScreenController.resetSignalReady();
         // maximize()는 숨은 창도 먼저 띄우므로 첫 show 뒤에 건다.
         if (initialWindow.maximized) createdWindow.base.once("show", () => createdWindow.base.maximize());
-        trackWindowState(createdWindow.base, desktopState.window);
+        trackWindowState(createdWindow.base, desktopState.window, createdWindow);
         overlayRefresher = process.platform === "win32"
           ? createTitleBarOverlayRefresher(createdWindow.base, {
             screen,
@@ -2551,14 +2551,10 @@ async function boot(): Promise<void> {
             getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
           })
           : null;
-        createdWindow.base.on("show", () => {
-          companionController.setMainWindowVisible(true);
+        createdWindow.onVisibilityChange((visible) => {
+          companionController.setMainWindowVisible(visible);
           browserHost.places();
-          hiddenBrowserParkingHost.hide();
-        });
-        createdWindow.base.on("hide", () => {
-          companionController.setMainWindowVisible(false);
-          browserHost.places();
+          if (visible) hiddenBrowserParkingHost.hide();
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
@@ -2603,7 +2599,7 @@ async function boot(): Promise<void> {
           windowId: ownScreenMainWindowId,
           openerContents: createdWindow.consoleContents,
           hostWindow: createdWindow.base,
-          getContentBounds: () => createdWindow.base.getContentBounds(),
+          getContentBounds: () => createdWindow.getContentBounds(),
           getZoomFactor: () =>
             (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
           createSlotView: (_slot, opts, sanitized) =>
@@ -2666,6 +2662,7 @@ async function boot(): Promise<void> {
         });
         // 칸의 자리와 페이지 자리는 이 셸이 정한다 — 창 크기가 바뀌면 같은 틱에 Console·크롬·페이지를 함께 다시 놓는다.
         createdWindow.base.on("resize", () => {
+          if (createdWindow.isReleasing()) return;
           const bounds = createdWindow.stack.layoutConsole();
           startupEntry?.setBounds(bounds);
           ownScreenPageSlots.notifyMainWindowResized();
