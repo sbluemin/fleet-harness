@@ -3876,6 +3876,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.admiralTrail = undefined;
 
     // 단일 제독 4상태 별빛 오라 링 (조작·이동·이모트 중에도 playerRig 발밑/주변에 중첩 유지)
+    // 날아오르면 땅에서 떨어지므로 다시 수평이 된다.
+    const auraTilt = Math.max(0, 1 - p.flightAlt);
     admiralAuraFx.update({
       enabled: admiralRuntimeState.enabled,
       visible: currentLifecycle === "open" && playerRig.group.visible && !customizerOpen && !pondViewOpen,
@@ -3884,6 +3886,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       x: p.x,
       y: pGround + p.flightAlt,
       z: p.z,
+      slopeX: playerContactTilt.slopeX * auraTilt,
+      slopeZ: playerContactTilt.slopeZ * auraTilt,
       elapsed,
       nightFactor,
       reducedMotion: reduceMotionNow,

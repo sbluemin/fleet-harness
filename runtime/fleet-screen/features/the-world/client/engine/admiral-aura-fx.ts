@@ -126,6 +126,9 @@ export interface AdmiralAuraFxUpdateInput {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  /** 링을 눕힐 기울기: +x, +z로 1m 갈 때 땅이 오르는 높이. 0이면 수평이다. */
+  readonly slopeX: number;
+  readonly slopeZ: number;
   readonly elapsed: number;
   readonly nightFactor: number;
   readonly reducedMotion: boolean;
@@ -212,6 +215,8 @@ export function createAdmiralAuraFx(scene: Scene): AdmiralAuraFx {
   const tmpQuat = new Quaternion();
   const tmpScale = new Vector3();
   const tmpAxis = new Vector3(0, 1, 0);
+  const ringUp = new Vector3(0, 1, 0);
+  const ringNormal = new Vector3();
   const tmpColor = new Color();
   let lastMoteStateKey = -1;
 
@@ -238,6 +243,7 @@ export function createAdmiralAuraFx(scene: Scene): AdmiralAuraFx {
               : 2.68;
 
       ringMesh.position.set(input.x, input.y + 0.06, input.z);
+      ringMesh.quaternion.setFromUnitVectors(ringUp, ringNormal.set(-input.slopeX, 1, -input.slopeZ).normalize());
       ringMesh.scale.set(ringDiameter, 1, ringDiameter);
       ringMat.uniforms["uTime"]!.value = animTime;
       ringMat.uniforms["uNight"]!.value = input.nightFactor;
