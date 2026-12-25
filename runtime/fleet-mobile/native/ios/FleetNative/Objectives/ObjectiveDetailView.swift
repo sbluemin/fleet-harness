@@ -1210,10 +1210,6 @@ struct ObjectiveDetailView: View {
         .padding(.horizontal, FleetSpace.screen)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-
-        if index < objective.criteria.count - 1 {
-          rowDivider(leading: 42)
-        }
       }
     }
     .padding(.bottom, 4)
@@ -1314,10 +1310,6 @@ struct ObjectiveDetailView: View {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-
-        if index < ordered.count - 1 {
-          rowDivider(leading: 16)
-        }
       }
     }
     .padding(.top, 12)
@@ -1444,10 +1436,6 @@ struct ObjectiveDetailView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(strings.fileViewerOpenAccessibility(title))
         .accessibilityIdentifier("objectiveResult:\(entry.id)")
-
-        if index < objective.results.count - 1 {
-          rowDivider(leading: 54)
-        }
       }
     }
     .padding(.top, 12)
@@ -1461,13 +1449,6 @@ struct ObjectiveDetailView: View {
       .fill(MobileHomePalette.hairline)
       .frame(height: 1)
       .padding(.horizontal, FleetSpace.screen)
-  }
-
-  private func rowDivider(leading: CGFloat) -> some View {
-    Rectangle()
-      .fill(MobileHomePalette.hairline)
-      .frame(height: 1)
-      .padding(.leading, leading)
   }
 
   private func sectionHeader(title: String, countText: String) -> some View {
