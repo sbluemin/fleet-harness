@@ -1555,6 +1555,11 @@ unsafe extern "system" fn main_subclass_proc(
                     );
                 }
             }
+            if msg == WM_SETFOCUS {
+                if let Some(app) = APP_HANDLE.get() {
+                    super::veil_windows::focus_active_webview(app);
+                }
+            }
             refresh_caption_overlay();
             return res;
         }

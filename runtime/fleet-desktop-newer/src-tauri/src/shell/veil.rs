@@ -310,6 +310,8 @@ impl VeilController {
         if !self.ctx.env.start_inactive {
             if let Some(window) = self.window_ctrl.main_window() {
                 let _ = window.set_focus();
+                #[cfg(target_os = "windows")]
+                super::veil_windows::focus_main_webview(&window);
             }
         }
     }
