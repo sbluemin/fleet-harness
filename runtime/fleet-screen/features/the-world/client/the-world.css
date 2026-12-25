@@ -27013,6 +27013,18 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: oklch(34% 0.018 250 / 68%);
 }
 
+/* 월드 루트 밖에 뜨는 제독 대화창에도 낮의 고른 칩 토큰을 준다. 값은 `.the-world-root`의 낮·고대비 정의와 같다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover {
+  --world-glass-chip-active-bg: oklch(100% 0 none / 94%);
+  --world-glass-chip-active-border: oklch(64% 0.014 248 / 46%);
+  --world-glass-chip-active-shadow: inset 0 1px 0 oklch(100% 0 none / 98%), 0 2px 8px -2px oklch(42% 0.018 235 / 16%), 0 1px 2px oklch(40% 0.016 235 / 10%);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"][data-the-world-contrast="high"] .console-admiral-popover {
+  --world-glass-chip-active-bg: oklch(91.5% 0.008 245 / 99%);
+  --world-glass-chip-active-border: oklch(26% 0.018 250 / 82%);
+}
+
 /* ─── 단일 제독(`playerRig` = 제독) 4상태 HUD/드로어 칩 · 위임 질문 배지 ─── */
 
 .the-world-root .the-world-admiral-ask-pill {
