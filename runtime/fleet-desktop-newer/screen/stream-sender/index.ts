@@ -36,6 +36,7 @@ import {
   type VideoEncoderConstructorLike,
   type VideoFrameLike,
 } from "./target-encoder.js";
+import { buildFrameLanePath, subscribeNativeTrackFrames } from "../slots/capture-preview.js";
 
 export type {
   TargetEncoderEnv,
@@ -91,11 +92,32 @@ export interface RawVideoFrameConstructorLike {
 export interface DesktopStreamSenderOptions extends TargetEncoderEnv {
   readonly VideoFrame?: RawVideoFrameConstructorLike;
   readonly probeCapabilities?: () => Promise<RemoteStreamCapabilities>;
+  readonly fetchFrame?: typeof fetch;
 }
 
 const MAX_RAW_FRAME_LONG_EDGE = 1920;
 const MAX_RAW_FRAME_PIXELS = 1920 * 1080;
 const MAX_RAW_FRAME_BYTES = MAX_RAW_FRAME_PIXELS * 4;
+const FRAME_URL_PREFIX = "/__frame/";
+const APP_ORIGIN_FRAME_PREFIX = "fleet-desktop://app/__frame/";
+
+function resolveSafeFrameUrl(payload: BridgeStreamSenderRawFrame): string | null {
+  if (typeof payload.frameUrl === "string" && payload.frameUrl.length > 0) {
+    if (payload.frameUrl.startsWith(FRAME_URL_PREFIX)) {
+      const id = payload.frameUrl.slice(FRAME_URL_PREFIX.length);
+      return buildFrameLanePath(id);
+    }
+    if (payload.frameUrl.startsWith(APP_ORIGIN_FRAME_PREFIX)) {
+      const id = payload.frameUrl.slice(APP_ORIGIN_FRAME_PREFIX.length);
+      return buildFrameLanePath(id);
+    }
+    return null;
+  }
+  if (typeof payload.frameId === "string" && payload.frameId.length > 0) {
+    return buildFrameLanePath(payload.frameId);
+  }
+  return null;
+}
 
 export interface DesktopStreamSenderHandle {
   /** Inject directly into `ManagedConsoleControls.remoteStreamSender`. */
@@ -113,11 +135,14 @@ export async function probeWebCodecsEncoderCapabilities(
     ?? (typeof globalThis.VideoEncoder === "function"
       ? (globalThis.VideoEncoder as unknown as VideoEncoderConstructorLike)
       : undefined);
-  const trackProcessorAvailable = hasTrackProcessor
-    ?? (typeof (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor === "function");
+  // WKWebView lacks MediaStreamTrackProcessor on the main thread (W4) but supports VideoEncoder
+  // and VideoFrame directly via `/__frame/<id>` raw BGRA frames and native capture taps.
+  const canFeedFrames = hasTrackProcessor
+    ?? (typeof (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor === "function"
+      || typeof globalThis.VideoFrame === "function");
   const jpeg = typeof OffscreenCanvas !== "undefined";
 
-  if (!ctor || !trackProcessorAvailable) {
+  if (!ctor || !canFeedFrames) {
     return { codecs: [], jpeg };
   }
 
@@ -147,6 +172,7 @@ interface ActiveSlotRecord {
   readonly encoder: TargetStreamEncoder;
   readonly enqueueFrame: ((frame: VideoFrameLike) => void) | null;
   readonly closeFrameStream: (() => void) | null;
+  detachNativeTap: (() => void) | null;
   readonly onCaptureUnavailable: (streamEpoch: number, reason: "capture-unavailable" | "offscreen-capture") => void;
 }
 
@@ -180,6 +206,11 @@ export function createDesktopStreamSender(
       options.MediaStreamTrackProcessor !== undefined ? true : undefined,
     ));
 
+  const fetchFrameImpl = options.fetchFrame
+    ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
+  const hasTrackProcessor = options.MediaStreamTrackProcessor !== undefined
+    || typeof (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor === "function";
+
   let disposed = false;
   const slots = new Map<string, ActiveSlotRecord>();
   const frameSeqByFrame = new WeakMap<VideoFrameLike, number>();
@@ -190,6 +221,8 @@ export function createDesktopStreamSender(
     const active = slots.get(streamKey);
     if (!active) return;
     slots.delete(streamKey);
+    active.detachNativeTap?.();
+    active.detachNativeTap = null;
     active.closeFrameStream?.();
     active.encoder.stop();
   };
@@ -289,16 +322,153 @@ export function createDesktopStreamSender(
       },
     };
 
+    const createRawFramePipeline = (): {
+      readonly frameStream: ReadableStream<VideoFrameLike>;
+      readonly enqueueFrame: (frame: VideoFrameLike) => void;
+      readonly closeFrameStream: () => void;
+    } => {
+      const pendingFrames: VideoFrameLike[] = [];
+      let frameController: ReadableStreamDefaultController<VideoFrameLike> | null = null;
+      let pullWaiting = false;
+      let streamClosed = false;
+
+      const closePendingFrames = (): void => {
+        while (pendingFrames.length > 0) {
+          const queued = pendingFrames.shift()!;
+          try {
+            queued.close();
+          } catch {
+            // Ignore already-closed frame.
+          }
+        }
+      };
+
+      const frameStream = new ReadableStream<VideoFrameLike>(
+        {
+          start(controller) {
+            frameController = controller;
+          },
+          pull(controller) {
+            if (pendingFrames.length > 0) {
+              pullWaiting = false;
+              controller.enqueue(pendingFrames.shift()!);
+            } else {
+              pullWaiting = true;
+            }
+          },
+          cancel() {
+            streamClosed = true;
+            pullWaiting = false;
+            closePendingFrames();
+          },
+        },
+        // Keep unconsumed VideoFrames in `pendingFrames` so cancel()/stopSlot() closes every one deterministically.
+        { highWaterMark: 0 },
+      );
+
+      const enqueueFrame = (frame: VideoFrameLike): void => {
+        if (streamClosed || !frameController) {
+          try {
+            frame.close();
+          } catch {
+            // Ignore already-closed frame.
+          }
+          return;
+        }
+        if (pullWaiting) {
+          pullWaiting = false;
+          try {
+            frameController.enqueue(frame);
+          } catch {
+            try {
+              frame.close();
+            } catch {
+              // Ignore already-closed frame.
+            }
+          }
+        } else {
+          pendingFrames.push(frame);
+        }
+      };
+
+      const closeFrameStream = (): void => {
+        streamClosed = true;
+        pullWaiting = false;
+        closePendingFrames();
+        if (frameController) {
+          try {
+            frameController.close();
+          } catch {
+            // Ignore already-closed controller.
+          }
+        }
+      };
+
+      return { frameStream, enqueueFrame, closeFrameStream };
+    };
+
     if (command.channel === "computer-use") {
       const tracked = computerTargetsByConn.get(command.connectionId)?.get(command.targetId);
       const track = tracked?.track ?? null;
-      if (!tracked || tracked.offscreen || tracked.minimized || !track || track.readyState === "ended") {
+      if (tracked && (tracked.offscreen || tracked.minimized)) {
         callbacks.onCaptureUnavailable(
           command.streamEpoch,
-          tracked?.offscreen ? "offscreen-capture" : "capture-unavailable",
+          tracked.offscreen ? "offscreen-capture" : "capture-unavailable",
         );
         return;
       }
+
+      // If a borrowed track exists and MediaStreamTrackProcessor is available (and it is not backed
+      // by our WKWebView native preview tap), keep the direct track processor path.
+      const nativeTapProbe = track
+        ? subscribeNativeTrackFrames(track, () => undefined, () => undefined)
+        : null;
+      const hasNativeTap = nativeTapProbe !== null;
+      nativeTapProbe?.();
+
+      if (track && track.readyState !== "ended" && hasTrackProcessor && !hasNativeTap) {
+        const encoder = createTargetStreamEncoder(
+          {
+            channel: "computer-use",
+            targetId: command.targetId,
+            streamEpoch: command.streamEpoch,
+            mode,
+            quality: command.quality,
+            track,
+            ownsStream: false,
+            ...(viewport ? { viewport } : {}),
+          },
+          callbacks,
+          options,
+        );
+        if (terminated) return;
+        slots.set(command.streamKey, {
+          streamKey: command.streamKey,
+          connectionId: command.connectionId,
+          channel: "computer-use",
+          targetId: command.targetId,
+          encoder,
+          enqueueFrame: null,
+          closeFrameStream: null,
+          detachNativeTap: null,
+          onCaptureUnavailable: callbacks.onCaptureUnavailable,
+        });
+        return;
+      }
+
+      // WKWebView W4 & Rust publisher raw-frame path: receive BGRA frames either via
+      // `streamSender.frame` (`/__frame/<id>`) or via our local preview's NativeFrameTap.
+      if (!VideoFrameCtor) {
+        callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+        return;
+      }
+      if (!tracked && hasTrackProcessor && !hasNativeTap) {
+        // Preserve existing contract when MediaStreamTrackProcessor mode expects a synced local track.
+        callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+        return;
+      }
+
+      const { frameStream, enqueueFrame, closeFrameStream } = createRawFramePipeline();
       const encoder = createTargetStreamEncoder(
         {
           channel: "computer-use",
@@ -306,110 +476,81 @@ export function createDesktopStreamSender(
           streamEpoch: command.streamEpoch,
           mode,
           quality: command.quality,
-          track,
-          ownsStream: false,
+          frameStream,
+          preScaled: false,
+          skipInputFpsThrottle: false,
+          onFrameConsumed: (consumedFrame) => {
+            const frameSeq = frameSeqByFrame.get(consumedFrame);
+            if (frameSeq === undefined || disposed) return;
+            if (slots.get(command.streamKey)?.encoder.streamEpoch !== command.streamEpoch) return;
+            void bridge.streamSender
+              .ackFrame({
+                streamKey: command.streamKey,
+                streamEpoch: command.streamEpoch,
+                frameSeq,
+              })
+              .catch(() => undefined);
+          },
           ...(viewport ? { viewport } : {}),
         },
         callbacks,
         options,
       );
-      if (terminated) return;
+      if (terminated) {
+        closeFrameStream();
+        return;
+      }
+
+      let detachNativeTap: (() => void) | null = null;
+      if (track && hasNativeTap) {
+        detachNativeTap = subscribeNativeTrackFrames(
+          track,
+          (nativeFrame) => {
+            if (disposed || slots.get(command.streamKey)?.encoder.streamEpoch !== command.streamEpoch) return;
+            try {
+              const vf = new VideoFrameCtor(nativeFrame.bgra, {
+                format: "BGRA",
+                codedWidth: nativeFrame.width,
+                codedHeight: nativeFrame.height,
+                timestamp: nativeFrame.timestampUs,
+              });
+              enqueueFrame(vf);
+            } catch {
+              // Ignore malformed native tap frame.
+            }
+          },
+          () => {
+            const active = slots.get(command.streamKey);
+            if (!active || active.encoder.streamEpoch !== command.streamEpoch) return;
+            if (active.detachNativeTap !== null) {
+              stopSlot(command.streamKey);
+              callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+            }
+          },
+        );
+      }
+
       slots.set(command.streamKey, {
         streamKey: command.streamKey,
         connectionId: command.connectionId,
         channel: "computer-use",
         targetId: command.targetId,
         encoder,
-        enqueueFrame: null,
-        closeFrameStream: null,
+        enqueueFrame,
+        closeFrameStream,
+        detachNativeTap,
         onCaptureUnavailable: callbacks.onCaptureUnavailable,
       });
       return;
     }
 
-    // Browser watched tab raw BGRA presentation frames (`webContents.beginFrameSubscription`),
-    // adapted into a `ReadableStream<VideoFrameLike>` for the shared `TargetStreamEncoder`.
+    // Raw BGRA presentation frames adapted into a `ReadableStream<VideoFrameLike>` for `TargetStreamEncoder`.
     if (!VideoFrameCtor) {
       callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
       return;
     }
 
-    const pendingFrames: VideoFrameLike[] = [];
-    let frameController: ReadableStreamDefaultController<VideoFrameLike> | null = null;
-    let pullWaiting = false;
-    let streamClosed = false;
-
-    const closePendingFrames = (): void => {
-      while (pendingFrames.length > 0) {
-        const queued = pendingFrames.shift()!;
-        try {
-          queued.close();
-        } catch {
-          // Ignore already-closed frame.
-        }
-      }
-    };
-
-    const frameStream = new ReadableStream<VideoFrameLike>(
-      {
-        start(controller) {
-          frameController = controller;
-        },
-        pull(controller) {
-          if (pendingFrames.length > 0) {
-            pullWaiting = false;
-            controller.enqueue(pendingFrames.shift()!);
-          } else {
-            pullWaiting = true;
-          }
-        },
-        cancel() {
-          streamClosed = true;
-          pullWaiting = false;
-          closePendingFrames();
-        },
-      },
-      // Keep unconsumed VideoFrames in `pendingFrames` so cancel()/stopSlot() closes every one deterministically.
-      { highWaterMark: 0 },
-    );
-
-    const enqueueFrame = (frame: VideoFrameLike): void => {
-      if (streamClosed || !frameController) {
-        try {
-          frame.close();
-        } catch {
-          // Ignore already-closed frame.
-        }
-        return;
-      }
-      if (pullWaiting) {
-        pullWaiting = false;
-        try {
-          frameController.enqueue(frame);
-        } catch {
-          try {
-            frame.close();
-          } catch {
-            // Ignore already-closed frame.
-          }
-        }
-      } else {
-        pendingFrames.push(frame);
-      }
-    };
-
-    const closeFrameStream = (): void => {
-      streamClosed = true;
-      pullWaiting = false;
-      closePendingFrames();
-      if (frameController) {
-        try {
-          frameController.close();
-        } catch {
-          // Ignore already-closed controller.
-        }
-      }
-    };
+    const { frameStream, enqueueFrame, closeFrameStream } = createRawFramePipeline();
 
     const encoder = createTargetStreamEncoder(
       {
@@ -451,24 +592,30 @@ export function createDesktopStreamSender(
       encoder,
       enqueueFrame,
       closeFrameStream,
+      detachNativeTap: null,
       onCaptureUnavailable: callbacks.onCaptureUnavailable,
     });
   };
 
-  const handleIncomingRawFrame = (payload: BridgeStreamSenderRawFrame): void => {
+  const deliverRawFrameBytes = (payload: BridgeStreamSenderRawFrame, bgra: Uint8Array): void => {
     if (disposed || !VideoFrameCtor) return;
     const slot = slots.get(payload.streamKey);
     if (
       !slot
-      || slot.channel !== "browser"
       || slot.encoder.streamEpoch !== payload.streamEpoch
       || !slot.enqueueFrame
     ) {
       return;
     }
+    // If Rust publisher is driving this slot via `streamSender.frame`, detach any local preview tap
+    // so frames are never double-fed into the encoder.
+    if (slot.detachNativeTap) {
+      slot.detachNativeTap();
+      slot.detachNativeTap = null;
+    }
     if (
       payload.pixelFormat !== "BGRA"
-      || !(payload.bgra instanceof Uint8Array)
+      || !(bgra instanceof Uint8Array)
       || !Number.isSafeInteger(payload.width)
       || !Number.isSafeInteger(payload.height)
       || payload.width < 2
@@ -476,8 +623,8 @@ export function createDesktopStreamSender(
       || payload.width > MAX_RAW_FRAME_LONG_EDGE
       || payload.height > MAX_RAW_FRAME_LONG_EDGE
       || payload.width * payload.height > MAX_RAW_FRAME_PIXELS
-      || payload.bgra.byteLength > MAX_RAW_FRAME_BYTES
-      || payload.bgra.byteLength !== payload.width * payload.height * 4
+      || bgra.byteLength > MAX_RAW_FRAME_BYTES
+      || bgra.byteLength !== payload.width * payload.height * 4
     ) {
       return;
     }
@@ -486,7 +633,7 @@ export function createDesktopStreamSender(
     }
     let frame: VideoFrameLike;
     try {
-      frame = new VideoFrameCtor(payload.bgra, {
+      frame = new VideoFrameCtor(bgra, {
         format: "BGRA",
         codedWidth: payload.width,
         codedHeight: payload.height,
@@ -499,6 +646,31 @@ export function createDesktopStreamSender(
     }
     frameSeqByFrame.set(frame, payload.frameSeq);
     slot.enqueueFrame(frame);
+  };
+
+  const handleIncomingRawFrame = (payload: BridgeStreamSenderRawFrame): void => {
+    if (disposed || !VideoFrameCtor) return;
+    const slot = slots.get(payload.streamKey);
+    if (
+      !slot
+      || slot.encoder.streamEpoch !== payload.streamEpoch
+      || !slot.enqueueFrame
+    ) {
+      return;
+    }
+    if (payload.bgra instanceof Uint8Array) {
+      deliverRawFrameBytes(payload, payload.bgra);
+      return;
+    }
+    const frameUrl = resolveSafeFrameUrl(payload);
+    if (!frameUrl || !fetchFrameImpl) return;
+    void fetchFrameImpl(frameUrl, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok || disposed) return;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        deliverRawFrameBytes(payload, bytes);
+      })
+      .catch(() => undefined);
   };
 
   const unsubscribeFrames = bridge.on.streamSenderFrame(handleIncomingRawFrame);

@@ -132,8 +132,24 @@ export interface BridgeManagedPrepareCaptureInput {
 }
 
 export type BridgeManagedPrepareCaptureResult =
-  | { readonly ok: true; readonly expiresInMs: number }
+  | { readonly ok: true; readonly expiresInMs: number; readonly captureId?: string }
   | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
+
+export interface BridgeManagedClearCaptureInput {
+  readonly captureId?: string;
+}
+
+export interface BridgeCapturePreviewFrameEvent {
+  readonly captureId: string;
+  readonly frameId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly timestampUs: number;
+}
+
+export interface BridgeCapturePreviewEndedEvent {
+  readonly captureId: string;
+}
 
 export interface BridgeWslDistro {
   readonly name: string;
@@ -427,6 +443,21 @@ function validateClipboardWriteArgs(raw: unknown): BridgeClipboardWriteInput | n
   return null;
 }
 
+const CAPTURE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+
+function validateManagedClearCaptureArgs(raw: unknown): BridgeManagedClearCaptureInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0) return {};
+  if (keys.length === 1 && keys[0] === "captureId") {
+    if (raw.captureId === undefined) return {};
+    if (typeof raw.captureId !== "string" || !CAPTURE_ID_PATTERN.test(raw.captureId)) return null;
+    return { captureId: raw.captureId };
+  }
+  return null;
+}
+
 function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: string } | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
@@ -598,13 +629,13 @@ export const SHELL_BRIDGE_ACTIONS = {
   }),
   managedClearCapture: defineShellAction<
     "shell.managedClearCapture",
-    Record<string, never>,
+    BridgeManagedClearCaptureInput,
     { readonly ok: true }
   >({
     name: "shell.managedClearCapture",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
-    validate: validateEmptyObject,
+    validate: validateManagedClearCaptureArgs,
   }),
   chooseStartupConsole: defineShellAction<"shell.chooseStartupConsole", Record<string, never>, { readonly target: string | null }>({
     name: "shell.chooseStartupConsole",
@@ -728,4 +759,14 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellOpenBrowserHandoff",
     BridgeBrowserOpenHandoffEvent
   >("shell.openBrowserHandoff", "shellOpenBrowserHandoff", { audience: "main" }),
+  "shell.capturePreviewFrame": defineEvent<
+    "shell.capturePreviewFrame",
+    "shellCapturePreviewFrame",
+    BridgeCapturePreviewFrameEvent
+  >("shell.capturePreviewFrame", "shellCapturePreviewFrame", { audience: "main" }),
+  "shell.capturePreviewEnded": defineEvent<
+    "shell.capturePreviewEnded",
+    "shellCapturePreviewEnded",
+    BridgeCapturePreviewEndedEvent
+  >("shell.capturePreviewEnded", "shellCapturePreviewEnded", { audience: "main" }),
 } as const;

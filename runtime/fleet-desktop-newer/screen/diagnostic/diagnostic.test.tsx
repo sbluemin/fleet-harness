@@ -390,6 +390,8 @@ describe("Diagnostic screen", () => {
         shellManagedTargetsChanged: () => () => {},
         shellManagedDetailsChanged: () => () => {},
         shellOpenBrowserHandoff: () => () => {},
+        shellCapturePreviewFrame: () => () => {},
+        shellCapturePreviewEnded: () => () => {},
         connectionsChanged: () => () => {},
         connectionsExternalAdd: () => () => {},
         connectionsWake: () => () => {},

@@ -59,7 +59,11 @@ export interface BridgeStreamSenderRawFrame {
   readonly height: number;
   readonly timestampUs: number;
   readonly pixelFormat: "BGRA";
-  readonly bgra: Uint8Array;
+  readonly bgra?: Uint8Array;
+  /** App-origin frame lane path (`/__frame/<id>`) fetched as Uint8Array by the screen adapter. */
+  readonly frameUrl?: string;
+  /** Bare frame id under `/__frame/<id>` (alternative to `frameUrl`). */
+  readonly frameId?: string;
   readonly cssWidth?: number;
   readonly cssHeight?: number;
 }
