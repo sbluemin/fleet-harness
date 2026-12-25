@@ -1,0 +1,435 @@
+import { Suspense, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
+import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
+import {
+  CommodoreReferenceInput,
+  canAppendReferences,
+  EMPTY_REFERENCE_VALUE,
+  outgoingReference,
+  type CommodoreReferenceInputHandle,
+  type CommodoreReferenceValue,
+  type SlashCommandOverrides,
+} from "../../commodore/client/commodore-reference-input.js";
+import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
+import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
+import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
+import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
+import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
+import { useAdmiralModelRoster } from "./admiral-context-rail.js";
+import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
+import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
+import { LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
+import {
+  clearAdmiralPendingDraft,
+  clearAdmiralPlanStageError,
+  loadAdmiralState,
+  sendAdmiralMessage,
+  setAdmiralCommandMode,
+  setAdmiralComposing,
+  setAdmiralCoordinates,
+  stopAdmiralTurn,
+  useAdmiralSnapshot,
+} from "./admiral-state.js";
+import { formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import type { AdmiralComposerRingHandle } from "./stage/index.js";
+
+type AdmiralComposerMode = "ask" | "full" | "plan";
+
+const MODES: readonly AdmiralComposerMode[] = ["ask", "full", "plan"];
+
+/** 부르는 쪽이 더하는 `/` 명령. 넘기지 않은 명령은 목록에 없다. */
+export type AdmiralComposerSlashCommands = Pick<SlashCommandOverrides, "panelOpen" | "onSetPanelOpen" | "panelCopy" | "onSelectClear">;
+
+interface AdmiralComposerControl {
+  readonly inputRef: RefObject<CommodoreReferenceInputHandle | null>;
+  readonly attachInput: (handle: CommodoreReferenceInputHandle | null) => void;
+}
+
+interface AdmiralComposerSharedProps {
+  readonly composer: AdmiralComposerControl;
+  readonly language: AdmiralLanguage;
+  /** 보내기 단추 앞에 놓을 부르는 쪽의 단추. */
+  readonly actions?: ReactNode;
+  readonly slashCommands?: AdmiralComposerSlashCommands | undefined;
+}
+
+interface AdmiralComposerProps extends AdmiralComposerSharedProps {
+  /** 작전 입안을 골랐다. 고른 모드를 켜거나 다른 자리로 넘기는 것은 부르는 쪽이 정한다. */
+  readonly onPlanPick: () => void;
+  /** 입안의 말을 보내기 시작했다. 넘기지 않으면 입안을 이 자리에서 쓰지 않으며, 늘 보통 말로 보내고 테두리 눈금과 금줄도 그리지 않는다. */
+  readonly onPlanSend?: (() => void) | undefined;
+}
+
+interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
+  readonly placeholder: string;
+  /** 보내는 말이 작전 입안의 말이다. */
+  readonly plan: boolean;
+  readonly onType: () => void;
+  readonly onSend: () => void;
+}
+
+/**
+ * 입력창을 두는 자리가 부른다. 제독 상태를 불러오고, 초점과 채울 글의 요청을 입력창에 잇는다.
+ * 입력창이 다른 틀로 옮겨 새로 생겨도 이 훅은 남아 있어야 초점이 따라간다.
+ */
+export function useAdmiralComposer(language: AdmiralLanguage): AdmiralComposerControl {
+  const { focusComposerNonce, installed, pendingDraft } = useAdmiralSnapshot();
+  const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
+  // 입력칸은 틀을 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
+  const inputElementRef = useRef<HTMLElement | null>(null);
+  const carryInputFocusRef = useRef(false);
+  const attachInput = useCallback((handle: CommodoreReferenceInputHandle | null) => {
+    inputRef.current = handle;
+    if (!handle) {
+      carryInputFocusRef.current = inputElementRef.current !== null && inputElementRef.current === document.activeElement;
+      inputElementRef.current = null;
+      return;
+    }
+    inputElementRef.current = handle.getElement();
+    const free = document.activeElement === null || document.activeElement === document.body;
+    if (carryInputFocusRef.current && free) handle.focus({ preventScroll: true });
+    carryInputFocusRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    if (installed) void loadAdmiralState(language);
+  }, [installed, language]);
+
+  useEffect(() => {
+    if (focusComposerNonce > 0) inputRef.current?.focus({ preventScroll: true });
+  }, [focusComposerNonce]);
+
+  useEffect(() => {
+    if (!pendingDraft) return;
+    const safeText = pendingDraft.text.replaceAll(CONVERSATION_REFERENCE_MARK, "");
+    const draft = readAdmiralDraft();
+    const prev = draft.read();
+    draft.set({
+      text: prev.text.trim() ? `${prev.text}\n${safeText}` : safeText,
+      references: prev.references,
+    });
+    clearAdmiralPendingDraft(pendingDraft.nonce);
+    inputRef.current?.focus({ preventScroll: true });
+  }, [pendingDraft]);
+
+  return useMemo(() => ({ inputRef, attachInput }), [attachInput]);
+}
+
+/** 보내지 못한 글을 그사이 쓴 글 앞에 되돌린다. 겹치거나 한도를 넘는 멘션은 이름만 글로 남긴다. */
+function prependUnsent(unsent: CommodoreReferenceValue, rest: CommodoreReferenceValue): CommodoreReferenceValue {
+  if (!rest.text.trim()) return { text: unsent.text, references: unsent.references };
+  const references = [...unsent.references];
+  let index = 0;
+  const text = rest.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => {
+    const reference = rest.references[index++];
+    if (!reference) return "";
+    if (!canAppendReferences([...references, reference])) return reference.title;
+    references.push(reference);
+    return CONVERSATION_REFERENCE_MARK;
+  });
+  return { text: `${unsent.text}\n${text}`, references };
+}
+
+/** 입력창 위에 서는 안내. 보내지 못한 까닭과 첨부하지 못한 까닭을 보인다. */
+export function AdmiralComposerNotices({ language }: { readonly language: AdmiralLanguage }) {
+  const t = getAdmiralT(language);
+  const compT = composerT(language);
+  const { error } = useAdmiralSnapshot();
+  const { draft } = useAdmiralDraft();
+  const notice = composerAttachmentNoticeText(useComposerAttachmentSnapshot(draft.attachments).notice, compT);
+  return (
+    <>
+      {error ? (
+        <p className="objectives-commodore-failure" role="alert">
+          {error === "attachment_budget_exceeded"
+            ? compT("composer.attach.commodoreBudget")
+            : error === "unknown_operation"
+              ? compT("composer.deck.invalidReference")
+            : error === "approval_limit"
+              ? t("admiral.approval.error.approval_limit")
+              // 코드는 안내 문구로 바꾸고, 이미 문장인 오류는 그대로 둔다.
+              : /^[\w-]+$/u.test(error)
+                ? formatAdmiralTurnFailure(error, undefined, language)
+                : `${t("admiral.conversation.errorPrefix")} ${error}`}
+        </p>
+      ) : null}
+      {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
+    </>
+  );
+}
+
+/** 모드 캡슐까지 갖춘 입력창. */
+export function AdmiralComposer({ composer, language, actions, slashCommands, onPlanPick, onPlanSend }: AdmiralComposerProps) {
+  const t = getAdmiralT(language);
+  const snap = useAdmiralSnapshot();
+  const { draft, value } = useAdmiralDraft();
+  const attachments = useComposerAttachmentSnapshot(draft.attachments);
+  const { inputRef } = composer;
+  const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const modeBarRef = useRef<HTMLDivElement | null>(null);
+  const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
+  const command = snap.state?.command;
+  // 화면에 보이는 모드로 정하지 않는다. 전권 위임을 끄는 요청이 도는 동안에는 입안을 골랐어도 전권 위임으로 보이고, 그때 보통 말로 나가면 승인 없이 일이 시작된다.
+  const plan = onPlanSend !== undefined && snap.composing === "plan";
+  // 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
+  const mode: AdmiralComposerMode = command === "full" ? "full" : plan ? "plan" : "ask";
+
+  const handleSelectMode = useCallback((nextMode: AdmiralComposerMode) => {
+    if (nextMode === "plan") {
+      onPlanPick();
+      return;
+    }
+    setAdmiralComposing("chat");
+    const targetCommand: AdmiralCommandMode = nextMode;
+    if ((command ?? "ask") !== targetCommand) {
+      void setAdmiralCommandMode(targetCommand);
+    }
+    inputRef.current?.focus({ preventScroll: true });
+  }, [command, inputRef, onPlanPick]);
+
+  const handleModeKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    const buttons = [...(modeBarRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    const focused = buttons.indexOf(event.target as HTMLButtonElement);
+    const from = focused < 0 ? MODES.indexOf(mode) : focused;
+    // 화살표는 초점만 옮긴다. 지나가기만 해도 전권 위임이 켜지면 승인 없이 일이 나간다. 고르는 것은 Enter나 스페이스다.
+    buttons[(from + delta + MODES.length) % MODES.length]?.focus();
+  }, [mode]);
+
+  const handleType = useCallback(() => { ringRef.current?.pulseKey(); }, []);
+  const handleSend = useCallback(() => {
+    if (plan) onPlanSend?.();
+    else ringRef.current?.pulseSend();
+  }, [onPlanSend, plan]);
+
+  // 전권 위임 중 새 위임이 나가면 입력창 금줄에 도장 파동을 보낸다.
+  const delegationCount = snap.state?.delegations.length ?? 0;
+  const prevDelegationCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevDelegationCountRef.current;
+    prevDelegationCountRef.current = delegationCount;
+    if (prev > 0 && delegationCount > prev && command === "full") {
+      ringRef.current?.pulseDeed();
+    }
+  }, [command, delegationCount]);
+
+  const placeholder = mode === "full"
+    ? t("admiral.composer.placeholderFull")
+    : mode === "plan"
+      ? t("admiral.composer.placeholderPlan")
+      : t("admiral.composer.placeholder");
+  const modeNoteText = mode === "full"
+    ? t("admiral.composer.modeNoteFull")
+    : mode === "plan"
+      ? t("admiral.composer.modeNotePlan")
+      : t("admiral.composer.modeNoteAsk");
+
+  return (
+    <div
+      ref={capsuleRef}
+      className={`fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes${attachments.items.length ? " has-attachments" : ""}${mode === "full" ? " is-admiral-mode-full" : mode === "plan" ? " is-admiral-mode-plan" : ""}`}
+      data-admiral-mode={mode}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) inputRef.current?.focus();
+      }}
+    >
+      {onPlanSend && mode !== "ask" ? (
+        <Suspense fallback={null}>
+          <LazyAdmiralComposerRing
+            hostRef={capsuleRef}
+            mode={mode === "full" ? "auto" : "plan"}
+            working={snap.state?.run.phase === "turn" || snap.sending || value.sending}
+            ringRef={ringRef}
+          />
+        </Suspense>
+      ) : null}
+      <div className="admiral-composer-modebar">
+        <div
+          ref={modeBarRef}
+          className="admiral-composer-modes"
+          role="radiogroup"
+          aria-label={t("admiral.composer.modesAria")}
+          onKeyDown={handleModeKeyDown}
+        >
+          {MODES.map((modeKey) => {
+            const checked = mode === modeKey;
+            const label = modeKey === "ask"
+              ? t("admiral.composer.modeAsk")
+              : modeKey === "full"
+                ? t("admiral.composer.modeFull")
+                : t("admiral.composer.modePlan");
+            return (
+              <button
+                key={modeKey}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                tabIndex={checked ? 0 : -1}
+                disabled={snap.commandPending}
+                className="admiral-composer-mode-btn"
+                data-mode={modeKey}
+                data-label={label}
+                data-testid={`admiral-mode-${modeKey}`}
+                onClick={() => handleSelectMode(modeKey)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="admiral-composer-mode-note">{modeNoteText}</span>
+      </div>
+      <div className="admiral-composer-input-row">
+        <AdmiralComposerRow
+          composer={composer}
+          language={language}
+          actions={actions}
+          slashCommands={slashCommands}
+          placeholder={placeholder}
+          plan={plan}
+          onType={handleType}
+          onSend={handleSend}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
+export function AdmiralComposerRow({ composer, language, actions, slashCommands, placeholder, plan, onType, onSend }: AdmiralComposerRowProps) {
+  const t = getAdmiralT(language);
+  const ct = getCommodoreT(language);
+  const compT = composerT(language);
+  const { state, sending: snapSending, planStageError } = useAdmiralSnapshot();
+  const roster = useAdmiralModelRoster();
+  const operations = useAdmiralOperationMentions(language);
+  const { draft, value: draftValue } = useAdmiralDraft();
+  const sending = snapSending || draftValue.sending;
+  const attachments = useComposerAttachmentSnapshot(draft.attachments);
+  const { inputRef, attachInput } = composer;
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const addFiles = (files: readonly File[]) => {
+    // 보내는 동안 붙인 파일은 다음 말의 첨부로 남는다.
+    draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
+  };
+
+  const composingRef = useRef(false);
+  // 조합하던 입력칸이 사라지면 끝났다는 알림이 오지 않는다.
+  useEffect(() => () => { if (composingRef.current) draft.setComposition(false); }, [draft]);
+
+  const handleSend = useCallback(async () => {
+    const value = draft.read();
+    const text = value.text.trim();
+    const sent = draft.attachments.read();
+    if (!text || sending || value.sending || sent.uploading) return;
+    onSend();
+    // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
+    draft.set(EMPTY_REFERENCE_VALUE);
+    // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
+    inputRef.current?.focus({ preventScroll: true });
+    const ok = await sendAdmiralMessage(text, language, {
+      references: value.references.map(outgoingReference),
+      attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
+      ...(plan ? { plan: true } : {}),
+    });
+    if (ok) {
+      draft.attachments.releaseSent(sent.items.map((item) => item.key));
+    } else {
+      await draft.compositionSettled();
+      draft.set(prependUnsent(value, draft.read()));
+    }
+  }, [draft, inputRef, language, onSend, plan, sending]);
+
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      if (!event.repeat) void handleSend();
+    }
+  }, [handleSend]);
+
+  const handleChange = useCallback((next: CommodoreReferenceValue) => {
+    draft.set(next);
+    if (attachments.notice) draft.attachments.clearNotice();
+    if (planStageError) clearAdmiralPlanStageError();
+    onType();
+  }, [attachments.notice, draft, onType, planStageError]);
+
+  const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
+  const slashOverrides = useMemo<SlashCommandOverrides>(() => ({
+    roster,
+    currentModelId: coords.model,
+    currentEffort: coords.effort,
+    onSelectModel: (model) => {
+      void setAdmiralCoordinates({
+        model,
+        effort: coords.effort,
+        ...(coords.speed ? { speed: coords.speed } : {}),
+      });
+    },
+    onSelectEffort: (effort) => {
+      void setAdmiralCoordinates({
+        model: coords.model,
+        effort: effort as AgentEffort,
+        ...(coords.speed ? { speed: coords.speed } : {}),
+      });
+    },
+    ...slashCommands,
+  }), [roster, coords.model, coords.effort, coords.speed, slashCommands]);
+
+  const armed = draftValue.text.trim().length > 0 && !sending && !attachments.uploading;
+  const stopMode = state?.run.phase === "turn" && !draftValue.text.trim() && !attachments.items.length && !sending;
+
+  return (
+    <>
+      <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
+      <ComposerAttachmentMenu t={ct} ct={compT} referenceLabel={t("admiral.composer.mention")} disabled={false} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <CommodoreReferenceInput
+        ref={attachInput}
+        selectionMemory={draft.selectionMemory}
+        onFiles={addFiles}
+        isFile={isComposerAttachmentCandidate}
+        onAttachImage={() => fileRef.current?.click()}
+        t={ct}
+        theaterId="admiral"
+        surface="admiral"
+        operations={operations}
+        slashOverrides={slashOverrides}
+        className="fc-composer-input objectives-commodore-composer-input"
+        value={draftValue}
+        placeholder={placeholder}
+        ariaLabel={t("admiral.composer.aria")}
+        testId="admiral-composer-input"
+        onChange={handleChange}
+        onCompositionStart={() => { composingRef.current = true; draft.setComposition(true); }}
+        onCompositionEnd={() => { composingRef.current = false; draft.setComposition(false); }}
+        onKeyDown={handleKeyDown}
+      />
+      {actions ? <div className="objectives-commodore-composer-actions">{actions}</div> : null}
+      {stopMode ? (
+        <ComposerSendButton
+          className="is-stop"
+          aria-label={t("admiral.composer.stop")}
+          title={t("admiral.composer.stop")}
+          data-testid="admiral-stop-button"
+          onClick={() => void stopAdmiralTurn()}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+        </ComposerSendButton>
+      ) : (
+        <ComposerSendButton
+          className={armed ? undefined : "is-idle"}
+          aria-busy={sending || undefined}
+          aria-label={t("admiral.composer.send")}
+          title={t("admiral.composer.send")}
+          disabled={!armed}
+          data-testid="admiral-send-button"
+          onClick={() => void handleSend()}
+        />
+      )}
+    </>
+  );
+}
