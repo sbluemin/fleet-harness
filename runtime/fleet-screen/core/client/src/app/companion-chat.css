@@ -511,7 +511,8 @@
 
 /* ── 퀵 입력 ──
    채팅과 같은 화면에서 머리와 대화만 걷은 모습이다. 입력창을 새로 만들지 않아 넓어져도 쓰던 글, 커서, 조합이 이어진다.
-   사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다. */
+   사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다.
+   바탕화면 묶음은 스타일이 실리는 순서가 다르다. 카드 이름까지 붙여 순서로 지지 않게 한다. */
 .companion-chat-shell.companion-chat-card[data-form="quick"] {
   border-radius: 22px;
   overflow: visible;
@@ -519,7 +520,7 @@
   container-type: normal;
 }
 
-.companion-admiral-stage[data-form="quick"] {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] {
   position: relative;
   display: flex;
   flex: none;
@@ -528,7 +529,7 @@
   overflow: visible;
 }
 
-.companion-admiral-stage[data-form="quick"] :is(
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(
   .companion-chat-body,
   .conversation-main,
   .conversation-body,
@@ -541,7 +542,7 @@
   display: contents;
 }
 
-.companion-admiral-stage[data-form="quick"] :is(
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(
   .companion-chat-pill-row,
   .context-rail-overlay,
   .group-chat-log,
@@ -552,7 +553,7 @@
   display: none;
 }
 
-.companion-admiral-stage[data-form="quick"] .group-chat-dock {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .group-chat-dock {
   position: static;
   width: 100%;
   max-width: none;
@@ -561,7 +562,7 @@
   background: none;
 }
 
-.companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
 
 /* 제독 쪽에서 자라며 나온다. 콘솔에서든 바탕화면의 창에서든 같은 움직임이다. */
 .companion-chat-card[data-form="quick"][data-placed] { animation: companion-quick-in 260ms var(--ease-spring); }
@@ -579,7 +580,7 @@
 }
 
 /* 질문 줄도 입력창과 한 면이다. */
-.companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell {
   padding: 1px 1px 0;
   border-width: 0;
   border-radius: 0;
@@ -588,7 +589,7 @@
 }
 
 /* 펼친 질문은 대화 높이의 몫으로 자라는데 퀵에는 대화가 없다. 소식과 같은 키까지 자란다. */
-.companion-admiral-stage[data-form="quick"] .commodore-decision-shell .commodore-decision-card { max-height: min(320px, 100vh - 180px); }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .commodore-decision-shell .commodore-decision-card { max-height: min(320px, 100vh - 180px); }
 
 /* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. 테두리의 색은 테마, 초점, 모드가 저마다 정하므로 굵기를 없앤다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .fc-composer-capsule.admiral-composer-with-modes {
@@ -599,23 +600,23 @@
 }
 
 /* 금줄과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
-.companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
   margin-top: 0;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 
-.companion-admiral-stage[data-form="quick"] .admiral-composer-modes { grid-column: 1 / -1; }
-.companion-admiral-stage[data-form="quick"] .admiral-composer-mode-btn { flex: 1; padding-inline: 6px; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-composer-modes { grid-column: 1 / -1; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-composer-mode-btn { flex: 1; padding-inline: 6px; }
 
-.companion-admiral-stage[data-form="quick"] .companion-notice-cards {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .companion-notice-cards {
   min-height: 0;
   max-height: 320px;
   padding: 6px 12px 0;
 }
 
-.companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .companion-notice-cards,
-.companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .admiral-conversation-shell .admiral-composer-modebar {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .companion-notice-cards,
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .admiral-conversation-shell .admiral-composer-modebar {
   border-top: 1px solid var(--hairline);
 }
 

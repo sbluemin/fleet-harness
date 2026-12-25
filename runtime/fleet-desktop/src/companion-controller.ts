@@ -84,6 +84,10 @@ const CHAT_PASSTHROUGH_POLL_MS = 16;
 const CHAT_IDLE_MS = 20_000;
 /** 콘솔 창이 끝내 뜨지 않으면 비워 둔 채팅 창을 거둔다. */
 const CONSOLE_HANDOFF_MS = 2_000;
+/** 보낸 말이 제독 곁에 그려질 때까지 채팅 창을 남겨 두는 시간. */
+const WORDS_HANDOFF_MS = 120;
+/** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
+const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
 const QUICK_DEFAULT_HEIGHT = 92;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
@@ -484,6 +488,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 입안 창이 다른 앱 뒤로 갔다. 일반 대화는 포커스를 잃으면 닫히므로 입안 중에만 참이 된다. */
   let chatBehind = false;
   let conversationBounds: CompanionBounds | null = null;
+  /** 퀵 입력의 카드가 제자리에 그려졌다. 그때까지 제독 곁의 말을 남겨 두어 둘 다 없는 순간을 만들지 않는다. */
+  let quickShown = false;
+  let quickShownTimer: ReturnType<typeof setTimeout> | null = null;
   let previousFrontAppPid: number | null = null;
   let chatShowGeneration = 0;
   let pendingSummonOnOverlayLoad: { readonly openMode?: "plan" } | null = null;
@@ -784,7 +791,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatOpen,
     chatConnectionId,
     chatPlanning,
-    chatInFront: chatOpen && !chatBehind,
+    chatInFront: isChatInFront(),
     shortcut: currentShortcutState(),
     preferences: effectivePreferences(),
     batteryStillActive: isBatteryStillActive(),
@@ -1271,6 +1278,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const isChatInFront = (): boolean => chatOpen && !chatBehind && (talk.form !== "quick" || quickShown);
+
+  const markQuickShown = (): void => {
+    if (quickShownTimer !== null) clearTimeout(quickShownTimer);
+    quickShownTimer = null;
+    if (quickShown || talk.form !== "quick") return;
+    quickShown = true;
+    emitStateChanged();
+  };
+
   const hideChatWindow = (): void => {
     stopChatHits();
     if (!chatWindow || chatWindow.isDestroyed()) return;
@@ -1314,7 +1331,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           // 이미 포커스가 없을 수 있다.
         }
       }
-      hideChatWindow();
+      if (wasOpen && next.words !== null && overlayVisible) {
+        // 제독 곁의 말이 카드가 있던 자리에서 이어 나온다. 창을 먼저 숨기면 그 사이가 빈다. 안쪽은 같은 소식을 받아 스스로 비운다.
+        stopChatHits();
+        // Windows에서 누를 자리를 지우면 그림도 함께 잘린다. 숨길 때까지 둔다.
+        if (platform === "darwin") applyChatHits();
+        setTimeout(() => { if (!chatOpen) hideChatWindow(); }, WORDS_HANDOFF_MS);
+      } else hideChatWindow();
       if (wasPlanning) applyChatLayer();
     }
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
@@ -1499,8 +1522,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     startChatHits();
 
     // 아직 불러오는 중인 대화 창은 bootstrap + did-finish-load로 최신 대상을 받는다.
-    emitChatTargetChanged();
+    // 카드가 그려졌는지를 먼저 알려야 오버레이가 제독 곁의 말을 일찍 거두지 않는다.
     emitStateChanged();
+    emitChatTargetChanged();
   };
 
   const teardownWindowsForDisableOrQuit = (emit: boolean, keepChat = false): void => {
@@ -1709,6 +1733,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!wasOpen) {
       quickHeight = QUICK_DEFAULT_HEIGHT;
       chatOverflow = { top: 0, bottom: 0 };
+      quickShown = false;
+      if (quickShownTimer !== null) clearTimeout(quickShownTimer);
+      quickShownTimer = setTimeout(markQuickShown, QUICK_SHOWN_TIMEOUT_MS);
     }
     ensureAndShowChatWindow(captureWait, keepBounds);
     return { ok: true };
@@ -1872,7 +1899,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         workArea,
         chatOpen,
         chatPlanning,
-        chatInFront: chatOpen && !chatBehind,
+        chatInFront: isChatInFront(),
         talk,
         ...(position ? { position } : {}),
         preferences: effectivePreferences(),
@@ -2075,6 +2102,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     setQuickSize({ height, top, bottom }: CompanionQuickSizeInput): { readonly ok: true } {
       if (talk.form !== "quick") return { ok: true };
+      if (height > 0) markQuickShown();
       chatOverflow = { top, bottom };
       if (height > 0 && height !== quickHeight) {
         quickHeight = height;

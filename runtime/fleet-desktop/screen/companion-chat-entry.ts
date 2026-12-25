@@ -732,21 +732,11 @@ export interface CompanionChatSlotsOptions extends CompanionHomeRelayOptions {
   readonly openExternal?: (url: string) => void;
 }
 
-const COMPANION_THEME_FALLBACK_BG: Readonly<Record<CompanionChatTheme, string>> = {
-  dark: "#121212",
-  light: "#fcfcfc",
-};
-
 function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
   if (typeof document === "undefined") return;
   const resolved: CompanionChatTheme = theme === "light" ? "light" : "dark";
-  const bg = `var(--canvas-abyss, ${COMPANION_THEME_FALLBACK_BG[resolved]})`;
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved;
-  document.documentElement.style.backgroundColor = bg;
-  if (document.body) {
-    document.body.style.backgroundColor = bg;
-  }
 }
 
 export interface CompanionChatSlotsHandle {

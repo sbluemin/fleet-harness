@@ -95,6 +95,8 @@ describe("Admiral talk contract on the desktop", () => {
     try {
       const seen = steps.map(({ does }) => {
         host.does(does);
+        // 제독 곁의 말이 이어받는 동안 비운 창이 잠깐 남는다.
+        vi.advanceTimersByTime(150);
         return { does, view: admiralTalkContractView(host.talk()), window: host.isShown() };
       });
       // 콘솔을 열 때는 카드만 비운다. 창까지 숨기면 콘솔 창이 늦게 떠서, 투명한 창은 콘솔이 보일 때까지 남는다.
