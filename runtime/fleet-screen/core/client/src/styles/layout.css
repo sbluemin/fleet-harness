@@ -252,6 +252,11 @@
   transform: none;
   transition-delay: 0s;
 }
+/* 말풍선은 띄울 때 새로 붙는다 — 시작 모습이 없으면 전이 없이 바로 나타난다. */
+@starting-style {
+  .console-toolbar-tip.is-visible { opacity: 0; transform: translateY(-4px); }
+  .console-toolbar-tip.is-visible[data-placement="above"] { transform: translateY(4px); }
+}
 .console-toolbar-tip::after {
   position: absolute;
   bottom: 100%;

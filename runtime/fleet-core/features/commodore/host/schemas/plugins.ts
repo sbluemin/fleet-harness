@@ -48,6 +48,8 @@ export const globalPluginSetSchema = z.object({
   trusted: z.boolean().optional(),
   /** 목표의 지휘관·구성원 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
   forObjectives: z.boolean().optional(),
+  /** 제독 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
+  forAdmiral: z.boolean().optional(),
 }).strict();
 
 const pluginServerSchema = z.string().regex(segment);
