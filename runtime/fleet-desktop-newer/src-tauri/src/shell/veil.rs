@@ -155,6 +155,10 @@ impl VeilController {
         *self.console_version.lock() = version;
     }
 
+    pub fn reset_signal_ready(&self) {
+        self.signal_ready_flag.store(false, Ordering::SeqCst);
+    }
+
     pub fn signal_ready(&self) {
         self.signal_ready_flag.store(true, Ordering::SeqCst);
         self.signal_ready_notify.notify_waiters();
