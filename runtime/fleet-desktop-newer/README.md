@@ -20,7 +20,7 @@ Run from `runtime/fleet-desktop-newer` (ensure `export PATH="$HOME/.cargo/bin:$P
 
 | Task | Command |
 |---|---|
-| Regenerate Rust bridge catalog | `pnpm generate` |
+| Regenerate the Rust bridge catalog and Companion placement test cases | `pnpm generate` |
 | Build shim, assets, helper, and screen | `pnpm build` (or `node scripts/build.mjs --skip-screen --skip-helper`) |
 | Build shim / screen individually | `pnpm build:shim`, `pnpm build:screen` |
 | Typecheck screen & check Rust | `pnpm typecheck`, `pnpm check:rust` |

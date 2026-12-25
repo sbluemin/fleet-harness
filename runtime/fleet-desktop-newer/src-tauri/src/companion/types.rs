@@ -711,7 +711,12 @@ pub fn validate_open_main_window(raw: &Value) -> Option<CompanionOpenMainWindowI
     Some(out)
 }
 
-// ── Geometry (matching companion-controller.ts) ─────────────────────────────
+// ── Geometry (matching protocol companion-chat-placement.ts) ────────────────
+
+/// `Math.round`: halves go up, also below zero on displays left of or above the main one.
+fn js_round(value: f64) -> i32 {
+    (value + 0.5).floor() as i32
+}
 
 pub fn compute_companion_chat_bounds(
     work_area: CompanionWorkArea,
@@ -750,7 +755,7 @@ pub fn compute_companion_chat_bounds(
     let fits_below = below_y <= max_y;
 
     if fits_right || fits_left {
-        let preferred_y = (screen_y as f64 - height as f64 * 0.65).round() as i32;
+        let preferred_y = js_round(screen_y as f64 - height as f64 * 0.65);
         return CompanionBounds {
             x: if fits_right { right_candidate } else { left_candidate },
             y: preferred_y.clamp(min_y, max_y),
@@ -760,7 +765,7 @@ pub fn compute_companion_chat_bounds(
     }
 
     if fits_above || fits_below {
-        let preferred_x = (screen_x as f64 - width as f64 / 2.0).round() as i32;
+        let preferred_x = js_round(screen_x as f64 - width as f64 / 2.0);
         return CompanionBounds {
             x: preferred_x.clamp(min_x, max_x),
             y: if fits_above { above_y } else { below_y },
@@ -780,7 +785,7 @@ pub fn compute_companion_chat_bounds(
         } else {
             screen_x - clearance_x - fitted_w
         };
-        let preferred_y = (screen_y as f64 - height as f64 * 0.65).round() as i32;
+        let preferred_y = js_round(screen_y as f64 - height as f64 * 0.65);
         return CompanionBounds {
             x: preferred_x.clamp(min_x, fitted_max_x),
             y: preferred_y.clamp(min_y, max_y),
@@ -791,7 +796,7 @@ pub fn compute_companion_chat_bounds(
 
     let prefer_right = screen_x <= work_area.x + work_area.width / 2;
     let preferred_x = if prefer_right { right_candidate } else { left_candidate };
-    let preferred_y = (screen_y as f64 - height as f64 * 0.65).round() as i32;
+    let preferred_y = js_round(screen_y as f64 - height as f64 * 0.65);
     CompanionBounds {
         x: preferred_x.clamp(min_x, max_x),
         y: preferred_y.clamp(min_y, max_y),
@@ -861,6 +866,22 @@ mod tests {
         assert_eq!(plan.height, PLANNING_HEIGHT);
         assert!(plan.x >= wa.x + CHAT_EDGE_MARGIN);
         assert!(plan.x + plan.width <= wa.x + wa.width - CHAT_EDGE_MARGIN);
+    }
+
+    #[test]
+    fn placement_matches_the_protocol_module() {
+        type Bounds = (i32, i32, i32, i32);
+        type Case = (Bounds, Option<(i32, i32, u32)>, (i32, i32), Bounds, Bounds, Bounds, Bounds);
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../gen/companion-placement-cases.json")).unwrap();
+        let bounds = |(x, y, width, height): Bounds| CompanionBounds { x, y, width, height };
+        for case in cases {
+            let ((x, y, width, height), anchor, size, chat, planning, moved, fitted) = case;
+            let wa = CompanionWorkArea { x, y, width, height, scale_factor: 1.0 };
+            let anchor = anchor.map(|(x, y, actor)| CompanionAnchor { x, y, actor_size: Some(actor) });
+            assert_eq!(compute_companion_chat_bounds(wa, anchor, size), bounds(chat), "chat {case:?}");
+            assert_eq!(compute_companion_planning_bounds(wa, bounds(chat), anchor), bounds(planning), "planning {case:?}");
+            assert_eq!(fit_companion_bounds(wa, bounds(moved)), bounds(fitted), "fit {case:?}");
+        }
     }
 
     #[test]

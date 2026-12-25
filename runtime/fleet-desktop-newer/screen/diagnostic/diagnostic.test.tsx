@@ -299,6 +299,10 @@ describe("Diagnostic screen", () => {
             chatConnectionId: null, chatPlanning: false, chatInFront: false,
           };
         },
+        async setPreferences(args) {
+          realCalls.push({ method: "companion.setPreferences", args });
+          return this.getState();
+        },
         async summonChat() {
           realCalls.push({ method: "companion.summonChat", args: {} });
           return { ok: true };

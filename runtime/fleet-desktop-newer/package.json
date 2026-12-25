@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "node scripts/generate-bridge-catalog.mjs",
+    "generate": "node scripts/generate-bridge-catalog.mjs && node scripts/generate-companion-placement-cases.mjs",
     "build": "node scripts/build.mjs",
     "build:assets": "node scripts/copy-assets.mjs",
     "build:helper": "node scripts/build-computer-use-helper.mjs",

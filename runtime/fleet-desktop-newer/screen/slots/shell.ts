@@ -7,9 +7,11 @@ import {
   type BridgeWindowState,
   type DesktopBridgeClient,
 } from "../bridge-client.js";
+import type { CompanionStateSnapshot } from "../../bridge/companion.js";
 import { createDesktopStreamSender } from "../stream-sender/index.js";
 import { createNativeCapturePreview, type NativeCapturePreviewHandle } from "./capture-preview.js";
 import type {
+  DesktopCompanionBehavior,
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
   DeviceStorage,
@@ -310,12 +312,18 @@ export function createShellSlot(
   };
   const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
   const companionServerId = createSlotValue<string | null>(bootstrap.companion?.serverConnectionId ?? null);
+  const companionBehavior = createSlotValue<DesktopCompanionBehavior | null>(null);
+  const applyCompanionBehavior = ({ preferences, batteryStillActive }: CompanionStateSnapshot): void => {
+    if (preferences) companionBehavior.set({ preferences, batteryStillActive: batteryStillActive === true });
+  };
+  void bridge.companion.getState().then(applyCompanionBehavior, () => undefined);
   const companionEnterListeners = new Set<() => void>();
   let lastCompanionActive = false;
   const unsubCompanionState = bridge.on.companionStateChanged((next) => {
     // 서버를 먼저 바꿔야 새로 켜진 값을 옛 서버의 설정과 견주지 않는다.
     companionServerId.set(next.serverConnectionId ?? null);
     companionEnabled.set(next.enabled === true);
+    applyCompanionBehavior(next);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
     }
@@ -362,6 +370,10 @@ export function createShellSlot(
     },
     summonChat() {
       void bridge.companion.summonChat().catch(() => undefined);
+    },
+    behavior: companionBehavior,
+    setPreferences(patch) {
+      void bridge.companion.setPreferences(patch).then(applyCompanionBehavior, () => undefined);
     },
     onFocusCommodore(listener) {
       return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section, taskforceId, askId }) => {

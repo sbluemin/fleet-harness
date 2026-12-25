@@ -13,6 +13,7 @@ import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   bridgeRejectionError,
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
   isValidCompanionShortcutAccelerator,
@@ -77,6 +78,7 @@ import {
   type CompanionFocusTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
+  type CompanionBehaviorPreferencesPatch,
   type CompanionSetShortcutInput,
   type CompanionShortcutState,
   type CompanionStateSnapshot,
@@ -242,6 +244,7 @@ export interface DesktopBridgeClient {
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
     setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
     summonChat(): Promise<{ readonly ok: true }>;
+    setPreferences(input: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
@@ -406,6 +409,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setEnabled",
     "setShortcut",
     "summonChat",
+    "setPreferences",
     "enter",
     "closeChat",
     "openMainWindow",
@@ -1530,6 +1534,15 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async summonChat() {
         record("companion.summonChat", {});
         return { ok: true };
+      },
+      async setPreferences(input) {
+        record("companion.setPreferences", input);
+        companionState = {
+          ...companionState,
+          preferences: { ...(companionState.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES), ...input },
+        };
+        companionStateChanged.emit(companionState);
+        return companionState;
       },
       async openMainWindow(input) {
         record("companion.openMainWindow", input ?? {});

@@ -534,6 +534,7 @@
         "refillPerSecond": 5
       },
       "roles": [
+        "main",
         "companion-overlay"
       ]
     },
