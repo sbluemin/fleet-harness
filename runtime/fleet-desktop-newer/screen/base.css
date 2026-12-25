@@ -69,3 +69,18 @@ body,
 .tfi-stage.fleet-chrome-intro {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* WKWebView ignores custom `::-webkit-scrollbar` width (10px) for `scrollbar-gutter: stable`
+   whenever an `overflow-y: auto` container does not overflow — reserving 17px under macOS
+   "Always" and 0px under "When scrolling", then jumping to 10px once overflow begins.
+   Setting `overflow-y: scroll` instantiates the transparent custom 10px scrollbar immediately
+   so all 4 states (Always/WhenScrolling × non-overflow/overflow) match Electron within 0px.
+   Gated to WKWebView (`data-fleet-webview="webkit"`) so WebView2 (Chromium) keeps stock CSS. */
+html[data-fleet-webview="webkit"] :is(
+  .group-chat-log,
+  .agent-chat-log,
+  .commodore-objective-panel-list,
+  .commodore-plugins-stage-scroll
+) {
+  overflow-y: scroll;
+}

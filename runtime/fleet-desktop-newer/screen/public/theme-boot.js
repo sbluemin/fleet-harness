@@ -23,6 +23,13 @@
   // Keep the Desktop document marker in sync with the detached browser and popup documents.
   root.setAttribute("data-view-mode", "desktop");
 
+  // Mark macOS WKWebView documents before first paint so WebKit-specific CSS/layout fixes
+  // stay inactive on Chromium-based WebView2 (Windows).
+  const wkHandlers = window.webkit && window.webkit.messageHandlers;
+  if (wkHandlers && typeof wkHandlers.fleetDesktop === "object" && wkHandlers.fleetDesktop !== null) {
+    root.setAttribute("data-fleet-webview", "webkit");
+  }
+
   // Detached browser windows may receive an authoritative scheme pushed from shell.setAppearance.
   const directTheme = bootstrap && bootstrap.theme;
   if (directTheme === "dark" || directTheme === "light") {

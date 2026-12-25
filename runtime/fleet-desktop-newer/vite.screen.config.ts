@@ -451,6 +451,85 @@ const openInDefaultOsBrowser = (url: string) => { getScreenSlots()?.shell.openEx
 }
 
 /**
+ * Keeps `scrollbar-gutter: stable` / `stable both-edges` geometry identical to Electron in WKWebView:
+ * - Guards that every `fleet-screen` stylesheet declaring `scrollbar-gutter: stable` is covered by
+ *   the `html[data-fleet-webview="webkit"]` `overflow-y: scroll` rule in `screen/base.css`.
+ * - Adjusts `chat-view.tsx`'s `--agent-chat-gutter` measurement on WKWebView, where `clientWidth`
+ *   only subtracts one scrollbar edge (10px) under `stable both-edges` even though both edges
+ *   reserve 10px in layout (Chromium subtracts both edges = 20px, so `/ 2` gives 10px there).
+ */
+function webkitScrollbarGutterPlugin(): Plugin {
+  const coveredCssFiles = new Set<string>([
+    canonicalPath(path.resolve(fleetScreenDir, "features/execution/client/agent/chat/chat.css")),
+    canonicalPath(path.resolve(fleetScreenDir, "features/execution/client/agent/chat/group/group-chat.css")),
+    canonicalPath(path.resolve(fleetScreenDir, "features/commodore/client/commodore-objective-panel.css")),
+    canonicalPath(path.resolve(fleetScreenDir, "features/commodore/client/commodore-plugins-stage.css")),
+  ]);
+  const chatViewPath = canonicalPath(path.resolve(fleetScreenDir, "features/execution/client/agent/chat/chat-view.tsx"));
+  const chatViewTarget = `const gutter = bothEdges ? Math.max(0, (log.offsetWidth - log.clientWidth) / 2) : 0;`;
+  const chatViewReplacement = `const gutterDivisor = typeof document !== "undefined" && document.documentElement.dataset.fleetWebview === "webkit" ? 1 : 2;
+      const gutter = bothEdges ? Math.max(0, (log.offsetWidth - log.clientWidth) / gutterDivisor) : 0;`;
+  const SCROLLBAR_GUTTER_STABLE = /scrollbar-gutter\s*:\s*stable\b/iu;
+
+  let isBuild = false;
+  let hitChatView = false;
+  const hitCssFiles = new Set<string>();
+
+  return {
+    name: "webkit-scrollbar-gutter",
+    enforce: "pre",
+    configResolved(config) {
+      isBuild = config.command === "build";
+    },
+    buildStart() {
+      if (!fs.existsSync(chatViewPath)) {
+        this.error(`[webkit-scrollbar-gutter] Expected chat-view.tsx is missing: ${chatViewPath}`);
+      }
+      for (const cssFile of coveredCssFiles) {
+        if (!fs.existsSync(cssFile)) {
+          this.error(`[webkit-scrollbar-gutter] Expected covered CSS file is missing: ${cssFile}`);
+        }
+      }
+    },
+    transform(code, id) {
+      const key = canonicalPath(id);
+      if (key === chatViewPath) {
+        if (!code.includes(chatViewTarget)) {
+          this.error(
+            `[webkit-scrollbar-gutter] Expected gutter measurement snippet not found in ${id}. `
+              + "Upstream chat-view.tsx changed; update webkitScrollbarGutterPlugin in vite.screen.config.ts.",
+          );
+        }
+        hitChatView = true;
+        return { code: code.replace(chatViewTarget, chatViewReplacement), map: null };
+      }
+      if (normalizePath(id).endsWith(".css") && key.startsWith(fleetScreenDir) && SCROLLBAR_GUTTER_STABLE.test(code)) {
+        if (!coveredCssFiles.has(key)) {
+          this.error(
+            `[webkit-scrollbar-gutter] Uncovered stylesheet uses "scrollbar-gutter: stable": ${id}. `
+              + "Add its selector to screen/base.css and register the file in webkitScrollbarGutterPlugin.",
+          );
+        }
+        hitCssFiles.add(key);
+      }
+      return null;
+    },
+    buildEnd(err) {
+      if (err || !isBuild) return;
+      if (!hitChatView) {
+        this.error(`[webkit-scrollbar-gutter] chat-view.tsx transform was never triggered during build.`);
+      }
+      for (const cssFile of coveredCssFiles) {
+        if (!hitCssFiles.has(cssFile)) {
+          this.error(`[webkit-scrollbar-gutter] Covered stylesheet ${cssFile} no longer matched "scrollbar-gutter: stable".`);
+        }
+      }
+      console.info(`[webkit-scrollbar-gutter] ok: css=${hitCssFiles.size}, chatView=patched`);
+    },
+  };
+}
+
+/**
  * Mirrors every `-webkit-app-region: drag|no-drag` and `app-region: drag|no-drag` CSS declaration
  * into the inherited custom property `--fleet-app-region` so WKWebView (which drops `app-region`
  * during CSS parsing) can still read the exact cascade result via `getComputedStyle`.
@@ -568,7 +647,7 @@ export default defineConfig({
   root: screenDir,
   publicDir: path.resolve(screenDir, "public"),
   base: "/",
-  plugins: [appRegionCustomPropertyPlugin(), noFleetBrowserPlugin(), react(), verifySingleReactCopy()],
+  plugins: [appRegionCustomPropertyPlugin(), webkitScrollbarGutterPlugin(), noFleetBrowserPlugin(), react(), verifySingleReactCopy()],
   resolve: {
     dedupe: ["react", "react-dom"],
   },
