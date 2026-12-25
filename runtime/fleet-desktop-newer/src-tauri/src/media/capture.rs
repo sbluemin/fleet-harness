@@ -123,6 +123,106 @@ fn process_start_matches(expected: u64, observed_secs: f64) -> bool {
     }
 }
 
+/// Maximum output BGRA frame byte budget (64 MiB).
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+/// Windows `FILETIME` epoch (1601-01-01) to Unix epoch (1970-01-01) offset in 100-ns ticks.
+#[cfg(any(windows, test))]
+const WINDOWS_TO_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
+
+/// Converts a Windows `FILETIME` (100-ns ticks since 1601-01-01 UTC) into Unix epoch seconds.
+#[cfg(any(windows, test))]
+fn filetime_to_unix_secs(low: u32, high: u32) -> Option<f64> {
+    let ticks = ((high as u64) << 32) | (low as u64);
+    if ticks <= WINDOWS_TO_UNIX_EPOCH_100NS {
+        return None;
+    }
+    Some((ticks - WINDOWS_TO_UNIX_EPOCH_100NS) as f64 / 10_000_000.0)
+}
+
+/// Copies and optionally bilinearly downscales pitched SDR sRGB BGRA8888 pixels into tightly packed
+/// BGRA8888 (`stride == out_w * 4`) with opaque alpha (`0xFF`).
+#[cfg(any(windows, test))]
+fn pack_and_scale_bgra(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    row_pitch: usize,
+    out_w: u32,
+    out_h: u32,
+) -> Option<Bytes> {
+    if src_w < 2 || src_h < 2 || out_w < 2 || out_h < 2 {
+        return None;
+    }
+    let src_row_bytes = (src_w as usize).checked_mul(4)?;
+    if row_pitch < src_row_bytes {
+        return None;
+    }
+    let min_src_len = (src_h as usize - 1)
+        .checked_mul(row_pitch)?
+        .checked_add(src_row_bytes)?;
+    if src.len() < min_src_len {
+        return None;
+    }
+    let out_stride = (out_w as usize).checked_mul(4)?;
+    let out_total = out_stride.checked_mul(out_h as usize)?;
+    if out_total == 0 || out_total > MAX_FRAME_BYTES {
+        return None;
+    }
+
+    let mut out = vec![0u8; out_total];
+    if out_w == src_w && out_h == src_h {
+        for y in 0..out_h as usize {
+            let src_row = &src[y * row_pitch..y * row_pitch + out_stride];
+            let dst_row = &mut out[y * out_stride..(y + 1) * out_stride];
+            dst_row.copy_from_slice(src_row);
+            for px in dst_row.chunks_exact_mut(4) {
+                px[3] = 0xFF;
+            }
+        }
+        return Some(Bytes::from(out));
+    }
+
+    // Bilinear downscale in SDR sRGB BGRA8888 (fixed-point 16.16 weights).
+    let sw_max = (src_w - 1) as u64;
+    let sh_max = (src_h - 1) as u64;
+    let x_step = ((src_w as u64) << 16) / (out_w as u64);
+    let y_step = ((src_h as u64) << 16) / (out_h as u64);
+
+    for dy in 0..out_h as usize {
+        let sy_fp = (dy as u64) * y_step;
+        let y0 = ((sy_fp >> 16).min(sh_max)) as usize;
+        let y1 = (y0 + 1).min(sh_max as usize);
+        let wy1 = (sy_fp & 0xFFFF) as u32;
+        let wy0 = 65536 - wy1;
+        let row0 = &src[y0 * row_pitch..y0 * row_pitch + src_row_bytes];
+        let row1 = &src[y1 * row_pitch..y1 * row_pitch + src_row_bytes];
+        let dst_row = &mut out[dy * out_stride..(dy + 1) * out_stride];
+
+        for dx in 0..out_w as usize {
+            let sx_fp = (dx as u64) * x_step;
+            let x0 = ((sx_fp >> 16).min(sw_max)) as usize;
+            let x1 = (x0 + 1).min(sw_max as usize);
+            let wx1 = (sx_fp & 0xFFFF) as u32;
+            let wx0 = 65536 - wx1;
+
+            let i00 = x0 * 4;
+            let i10 = x1 * 4;
+            let d = dx * 4;
+
+            for c in 0..3 {
+                let top = (row0[i00 + c] as u64 * wx0 as u64 + row0[i10 + c] as u64 * wx1 as u64) >> 16;
+                let bot = (row1[i00 + c] as u64 * wx0 as u64 + row1[i10 + c] as u64 * wx1 as u64) >> 16;
+                let val = (top * wy0 as u64 + bot * wy1 as u64 + 32768) >> 16;
+                dst_row[d + c] = val.min(255) as u8;
+            }
+            dst_row[d + 3] = 0xFF;
+        }
+    }
+
+    Some(Bytes::from(out))
+}
+
 /// Checks OS screen recording permission without prompting the user.
 /// macOS checks `CGPreflightScreenCaptureAccess()`; Windows has no TCC screen recording gate.
 pub fn has_screen_recording_permission() -> bool {
@@ -230,7 +330,6 @@ mod macos {
     const CONTENT_TIMEOUT: Duration = Duration::from_secs(5);
     const START_TIMEOUT: Duration = Duration::from_secs(5);
     const WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
-    const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
     /// Returns process launch time in Unix epoch seconds via AppKit or BSD `proc_pidinfo`.
     fn process_launch_secs(pid: i32) -> Option<f64> {
@@ -778,5 +877,39 @@ mod tests {
             .downcast_ref::<CaptureError>()
             .expect("error should downcast to CaptureError");
         assert_eq!(capture_err.reason_code(), "unavailable");
+    }
+
+    #[test]
+    fn converts_windows_filetime_and_packs_or_scales_sdr_bgra() {
+        // 2025-01-01T00:00:00Z = 1_735_689_600 Unix seconds.
+        let unix_secs: u64 = 1_735_689_600;
+        let ticks = WINDOWS_TO_UNIX_EPOCH_100NS + unix_secs * 10_000_000;
+        let observed = filetime_to_unix_secs(ticks as u32, (ticks >> 32) as u32).unwrap();
+        assert!((observed - unix_secs as f64).abs() < 1e-3);
+        assert!(filetime_to_unix_secs(0, 0).is_none());
+
+        // Tight packing from pitched BGRA with alpha forced to 0xFF.
+        let mut pitched = vec![0u8; 2 * 16]; // width=2 (8 bytes), row_pitch=16
+        pitched[0..4].copy_from_slice(&[10, 20, 30, 0]);
+        pitched[4..8].copy_from_slice(&[40, 50, 60, 128]);
+        pitched[16..20].copy_from_slice(&[70, 80, 90, 0]);
+        pitched[20..24].copy_from_slice(&[100, 110, 120, 255]);
+        let packed = pack_and_scale_bgra(&pitched, 2, 2, 16, 2, 2).unwrap();
+        assert_eq!(packed.len(), 16);
+        assert_eq!(&packed[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&packed[4..8], &[40, 50, 60, 255]);
+        assert_eq!(&packed[8..12], &[70, 80, 90, 255]);
+        assert_eq!(&packed[12..16], &[100, 110, 120, 255]);
+
+        // Downscaling 4x4 uniform color -> 2x2 preserves color and opaque alpha.
+        let mut src4 = Vec::with_capacity(4 * 4 * 4);
+        for _ in 0..16 {
+            src4.extend_from_slice(&[12, 34, 56, 0]);
+        }
+        let scaled = pack_and_scale_bgra(&src4, 4, 4, 16, 2, 2).unwrap();
+        assert_eq!(scaled.len(), 16);
+        for px in scaled.chunks_exact(4) {
+            assert_eq!(px, &[12, 34, 56, 255]);
+        }
     }
 }
