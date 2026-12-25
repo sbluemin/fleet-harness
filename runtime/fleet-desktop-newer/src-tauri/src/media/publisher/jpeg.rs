@@ -1,0 +1,239 @@
+//! Native BGRA8888 -> JPEG encoding via macOS ImageIO + CoreGraphics.
+//!
+//! Used for direct JPEG fallback when native `media::capture` is active and no renderer
+//! WebCodecs/Canvas encoder is attached (e.g., capability wait timed out to JPEG-only).
+
+#[cfg(target_os = "macos")]
+pub fn encode_bgra_to_jpeg(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    quality: u8,
+) -> Option<Vec<u8>> {
+    use std::ffi::{c_void, CString};
+    use std::ptr;
+
+    if width == 0 || height == 0 || stride < width.saturating_mul(4) {
+        return None;
+    }
+    let min_bytes = (stride as usize).checked_mul(height as usize)?;
+    if bgra.len() < min_bytes {
+        return None;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFRelease(cf: *const c_void);
+        fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
+        fn CFDataGetLength(the_data: *const c_void) -> isize;
+        fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            c_str: *const i8,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFNumberCreate(
+            allocator: *const c_void,
+            the_type: isize,
+            value_ptr: *const c_void,
+        ) -> *const c_void;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+        fn CGColorSpaceRelease(space: *mut c_void);
+        fn CGDataProviderCreateWithData(
+            info: *mut c_void,
+            data: *const c_void,
+            size: usize,
+            release_data: Option<extern "C" fn(*mut c_void, *const c_void, usize)>,
+        ) -> *mut c_void;
+        fn CGDataProviderRelease(provider: *mut c_void);
+        fn CGImageCreate(
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bits_per_pixel: usize,
+            bytes_per_row: usize,
+            space: *mut c_void,
+            bitmap_info: u32,
+            provider: *mut c_void,
+            decode: *const f64,
+            should_interpolate: bool,
+            intent: i32,
+        ) -> *mut c_void;
+        fn CGImageRelease(image: *mut c_void);
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    extern "C" {
+        static kCGImageDestinationLossyCompressionQuality: *const c_void;
+        fn CGImageDestinationCreateWithData(
+            data: *mut c_void,
+            uti_type: *const c_void,
+            count: usize,
+            options: *const c_void,
+        ) -> *mut c_void;
+        fn CGImageDestinationAddImage(
+            idst: *mut c_void,
+            image: *mut c_void,
+            properties: *const c_void,
+        );
+        fn CGImageDestinationFinalize(idst: *mut c_void) -> bool;
+    }
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_NUMBER_FLOAT64_TYPE: isize = 13;
+    // kCGImageAlphaNoneSkipFirst (6) | kCGBitmapByteOrder32Little (2 << 12) = BGRA8888
+    const BITMAP_INFO_BGRA: u32 = 6 | (2 << 12);
+
+    let uti_cstr = CString::new("public.jpeg").ok()?;
+    let q_f64: f64 = (quality.clamp(1, 100) as f64) / 100.0;
+
+    unsafe {
+        let color_space = CGColorSpaceCreateDeviceRGB();
+        if color_space.is_null() {
+            return None;
+        }
+        let provider = CGDataProviderCreateWithData(
+            ptr::null_mut(),
+            bgra.as_ptr().cast(),
+            min_bytes,
+            None,
+        );
+        if provider.is_null() {
+            CGColorSpaceRelease(color_space);
+            return None;
+        }
+        let image = CGImageCreate(
+            width as usize,
+            height as usize,
+            8,
+            32,
+            stride as usize,
+            color_space,
+            BITMAP_INFO_BGRA,
+            provider,
+            ptr::null(),
+            false,
+            0,
+        );
+        CGDataProviderRelease(provider);
+        CGColorSpaceRelease(color_space);
+        if image.is_null() {
+            return None;
+        }
+
+        let mutable_data = CFDataCreateMutable(ptr::null(), 0);
+        if mutable_data.is_null() {
+            CGImageRelease(image);
+            return None;
+        }
+        let uti = CFStringCreateWithCString(
+            ptr::null(),
+            uti_cstr.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        if uti.is_null() {
+            CFRelease(mutable_data.cast());
+            CGImageRelease(image);
+            return None;
+        }
+        let dest = CGImageDestinationCreateWithData(mutable_data, uti, 1, ptr::null());
+        CFRelease(uti);
+        if dest.is_null() {
+            CFRelease(mutable_data.cast());
+            CGImageRelease(image);
+            return None;
+        }
+
+        let q_num = CFNumberCreate(
+            ptr::null(),
+            K_CF_NUMBER_FLOAT64_TYPE,
+            (&q_f64 as *const f64).cast(),
+        );
+        let props = if !q_num.is_null() {
+            let keys = [kCGImageDestinationLossyCompressionQuality];
+            let vals = [q_num];
+            CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        } else {
+            ptr::null()
+        };
+
+        CGImageDestinationAddImage(dest, image, props);
+        let finalized = CGImageDestinationFinalize(dest);
+
+        if !props.is_null() {
+            CFRelease(props);
+        }
+        if !q_num.is_null() {
+            CFRelease(q_num);
+        }
+        CFRelease(dest.cast());
+        CGImageRelease(image);
+
+        let result = if finalized {
+            let len = CFDataGetLength(mutable_data.cast());
+            let ptr = CFDataGetBytePtr(mutable_data.cast());
+            if len >= 3 && !ptr.is_null() {
+                Some(std::slice::from_raw_parts(ptr, len as usize).to_vec())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        CFRelease(mutable_data.cast());
+        result
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn encode_bgra_to_jpeg(
+    _bgra: &[u8],
+    _width: u32,
+    _height: u32,
+    _stride: u32,
+    _quality: u8,
+) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::media::publisher::wire::{is_valid_jpeg_prefix, parse_jpeg_dimensions};
+
+    #[test]
+    fn encodes_black_bgra_frame_to_valid_jpeg() {
+        let width = 320u32;
+        let height = 180u32;
+        let stride = width * 4;
+        let mut bgra = vec![0u8; (stride * height) as usize];
+        for px in bgra.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        let jpeg = encode_bgra_to_jpeg(&bgra, width, height, stride, 72).expect("encode jpeg");
+        assert!(is_valid_jpeg_prefix(&jpeg));
+        assert_eq!(parse_jpeg_dimensions(&jpeg), Some((320, 180)));
+    }
+}
