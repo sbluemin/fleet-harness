@@ -332,12 +332,12 @@ describe("commander chat client CLI failure state", () => {
     expect(loop.errors).toHaveLength(2);
     const m1DeliveryErr = loop.errors.find((err) => err.code === "delivery_failed");
     const m6TurnErr = loop.errors.find((err) => err.code === "member_turn_failed");
-    expect(m1DeliveryErr?.title).toContain("전언 입력 오류");
-    expect(m1DeliveryErr?.title).not.toContain("대상 미존재");
-    expect(m1DeliveryErr?.title).not.toContain("없는 수신자");
+    expect(m1DeliveryErr?.speaker?.objectiveId).toBe("m1");
     expect(m1DeliveryErr?.detail).not.toContain("invalid arguments");
-    expect(m6TurnErr?.title).toContain("구성원 6");
+    expect(m6TurnErr?.speaker?.objectiveId).toBe("m6");
     expect(m6TurnErr?.detail).not.toContain("unknown");
+    // Input-argument error with empty recipients must not fabricate a synthetic missing-recipient branch node.
+    expect(loop.nodes.filter((node) => node.role === "branch")).toHaveLength(memberIds.length);
 
     // Recovered incidents sit chronologically inside postStages BEFORE the 12:28 reports & commander note.
     const recoveredStages = loop.postStages.filter((stage) => stage.kind === "recovered");
@@ -347,9 +347,9 @@ describe("commander chat client CLI failure state", () => {
     const groupedTurn = allRecovered.find((inc) => inc.kind === "turn");
     expect(groupedTurn?.count).toBe(5);
     expect(groupedTurn?.detail).not.toContain("unknown");
-    // m2's forbidden_target recovered after confirmed report to Commander, with plain copy.
+    // m2's forbidden_target recovered after confirmed report to Commander without leaking raw codes.
     const m2Rec = allRecovered.find((inc) => inc.kind === "delivery");
-    expect(m2Rec?.title).toContain("전언 거절");
+    expect(m2Rec?.speakers.map((speaker) => speaker.objectiveId)).toEqual(["m2"]);
     expect(m2Rec?.detail).not.toContain("forbidden_target");
     // First stage in postStages is the earlier recovered incident, NOT piled after the final reports.
     expect(loop.postStages[0]?.kind).toBe("recovered");
