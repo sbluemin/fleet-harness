@@ -44,6 +44,7 @@ import {
   type SheetBuilder,
   type SheetCrop,
   type SheetPlacement,
+  type SheetShadow,
 } from "./frame-sheet.js";
 import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop-glsl.js";
 
@@ -109,6 +110,8 @@ export interface Mongle3DSpec {
    * 발화자 표식이다. 대화 표식은 쉬는 동안 늘 정지하고, 가벼운 모션에서는 작업 중·호출이 아니면 정지한다.
    */
   readonly placement: MonglePlacement;
+  /** 겹쳐 서는 작은 아바타의 그림자를 그림에 담는다. */
+  readonly shadow?: boolean;
 }
 
 export type MonglePlacement = "live" | "transcript";
@@ -956,7 +959,14 @@ function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number
   const ctx = entry.ctx;
   if (!ctx) return;
   ctx.clearRect(0, 0, res, res);
+  const shadow = entry.spec.shadow ? miniShadow(res / entry.spec.size) : null;
+  if (shadow) {
+    ctx.shadowColor = shadow.color;
+    ctx.shadowOffsetY = shadow.offsetY;
+    ctx.shadowBlur = shadow.sigma * 2;
+  }
   ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+  if (shadow) ctx.shadowColor = "transparent";
   // 새 모습을 그린 뒤에 시트를 걷어야 빈 순간이 없다.
   leaveSheet(entry, true);
   renderStats.copies += 1;
@@ -1018,6 +1028,11 @@ function copyBatch(batch: AtlasBatch, jobs: readonly DrawJob[], source: CanvasIm
 /** 셰이더 값 가운데 시각과 전이만 뺀 열쇠. 같으면 한 바퀴의 모든 프레임이 같다. */
 function sheetKeyFor(res: number, fps: number, p: DrawParams): string {
   return `${fps}|${drawKey(res, { ...p, time: 0, prevState: p.state, prevActivity: p.activity, prevLoop: p.loop, transBlend: 1 })}`;
+}
+
+/** 겹쳐 서는 작은 아바타의 그림자. CSS `drop-shadow(0 1px 1.5px rgb(0 0 0 / 22%))`와 같다. */
+function miniShadow(scale: number): SheetShadow {
+  return { offsetY: scale, sigma: 1.5 * scale, color: "rgb(0 0 0 / 22%)" };
 }
 
 /** 시트가 초당 넘기는 장수. 직접 그릴 때와 같다. 창이 뒤로 가서 느려진 동안에도 앞에 있을 때의 장수로 만든다. */
@@ -1131,7 +1146,8 @@ function advanceSheetWork(activeEngine: SharedEngine): void {
 /** 같은 모습이 이어지는 아바타의 시트를 찾거나 만들기 시작한다. */
 function considerSheet(entry: MountedAvatar, params: DrawParams, res: number, variant: ShaderVariant, now: number): number {
   const fps = sheetFpsFor(entry.spec);
-  const key = sheetKeyFor(res, fps, params);
+  const shadow = entry.spec.shadow ? miniShadow(res / entry.spec.size) : null;
+  const key = `${sheetKeyFor(res, fps, params)}${shadow ? `|shadow${shadow.sigma}` : ""}`;
   if (entry.wantedSheet !== key) {
     entry.wantedSheet = key;
     entry.settledSince = now;
@@ -1155,6 +1171,7 @@ function considerSheet(entry: MountedAvatar, params: DrawParams, res: number, va
       frames,
       durationMs: periodSec * 1000,
       surfaceMax: ATLAS_MAX_SIZE,
+      shadow,
       draw: (indices, size, crop, columns) => drawSheetFrames(variant, params, periodSec / frames, indices, size, crop, columns),
     }),
   };

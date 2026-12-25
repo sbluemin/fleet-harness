@@ -193,8 +193,17 @@ export interface SheetRequest {
   readonly durationMs: number;
   /** 표면이 커질 수 있는 한 변. */
   readonly surfaceMax: number;
+  /** 그림에 함께 담을 그림자. CSS `filter`로 얹으면 시트가 넘어갈 때마다 화면을 GPU로 다시 합성한다. */
+  readonly shadow?: SheetShadow | null;
   /** `frames`번째 프레임들을 `res` 크기로 그리고 `crop`만 남긴다. 지금 그릴 수 없으면 null 이다. */
   readonly draw: (frames: readonly number[], res: number, crop: SheetCrop, columns: number) => DrawnFrames | null;
+}
+
+/** CSS `drop-shadow(0 offsetY sigma color)`와 같은 그림자. 길이는 기기 픽셀이다. */
+export interface SheetShadow {
+  readonly offsetY: number;
+  readonly sigma: number;
+  readonly color: string;
 }
 
 /** 시트 한 장을 여러 프레임에 나눠 만든다. */
@@ -206,7 +215,7 @@ export interface SheetBuilder {
 }
 
 export function buildSheet(request: SheetRequest): SheetBuilder {
-  const { key, res, frames, surfaceMax } = request;
+  const { key, res, frames, surfaceMax, shadow } = request;
   let sheet: FrameSheet | null = null;
   let next = 0;
   return {
@@ -229,11 +238,21 @@ export function buildSheet(request: SheetRequest): SheetBuilder {
       const source = drawn.source();
       for (let index = 0; index < count; index += 1) {
         const cell = sheetCell(sheet, next + index);
+        if (shadow) {
+          sheet.context.save();
+          sheet.context.beginPath();
+          sheet.context.rect(cell.x, cell.y, crop.width, crop.height);
+          sheet.context.clip();
+          sheet.context.shadowColor = shadow.color;
+          sheet.context.shadowOffsetY = shadow.offsetY;
+          sheet.context.shadowBlur = shadow.sigma * 2;
+        }
         sheet.context.drawImage(
           source,
           (index % columns) * crop.width, Math.floor(index / columns) * crop.height, crop.width, crop.height,
           cell.x, cell.y, crop.width, crop.height,
         );
+        if (shadow) sheet.context.restore();
       }
       if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) source.close();
       next += count;
@@ -269,15 +288,16 @@ function findCrop(request: SheetRequest): SheetCrop | null {
     if (y > bottom) bottom = y;
   }
   if (right < left) return null;
-  // 드문드문 읽은 만큼 한 칸 넉넉히 잡는다.
+  // 드문드문 읽은 만큼 한 칸 넉넉히 잡는다. 그림자가 있으면 번지는 만큼 더 잡는다.
   const scale = request.res / PROBE_RES;
-  const x = Math.max(0, Math.floor((left - 1) * scale));
-  const y = Math.max(0, Math.floor((top - 1) * scale));
+  const spread = request.shadow ? Math.ceil(request.shadow.sigma * 3 + request.shadow.offsetY) : 0;
+  const x = Math.max(0, Math.floor((left - 1) * scale) - spread);
+  const y = Math.max(0, Math.floor((top - 1) * scale) - spread);
   return {
     x,
     y,
-    width: Math.min(request.res, Math.ceil((right + 2) * scale)) - x,
-    height: Math.min(request.res, Math.ceil((bottom + 2) * scale)) - y,
+    width: Math.min(request.res, Math.ceil((right + 2) * scale) + spread) - x,
+    height: Math.min(request.res, Math.ceil((bottom + 2) * scale) + spread) - y,
   };
 }
 

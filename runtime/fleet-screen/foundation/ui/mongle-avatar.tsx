@@ -114,6 +114,8 @@ interface MongleAvatarProps {
    * 아니면 정지한다. 기본은 지금 상태를 보여 주는 살아 있는 자리(`live`)다.
    */
   readonly placement?: MonglePlacement;
+  /** 겹쳐 서는 자리의 작은 그림자. CSS `filter`로 얹으면 둘레가 움직이는 동안 화면을 GPU로 다시 합성하므로 그림에 담는다. */
+  readonly shadow?: boolean;
 }
 
 export function MongleAvatar({
@@ -129,6 +131,7 @@ export function MongleAvatar({
   className,
   hideBadge = false,
   placement = "live",
+  shadow = false,
 }: MongleAvatarProps) {
   const preset = mongleBase(base);
   const tier = mongleTier(size);
@@ -151,7 +154,8 @@ export function MongleAvatar({
     mini: tier === "mini",
     hideBadge,
     placement,
-  }), [acting, hat, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, size, state, tempo, tier, tone]);
+    shadow,
+  }), [acting, hat, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, shadow, size, state, tempo, tier, tone]);
 
   const specRef = useRef(spec);
   specRef.current = spec;

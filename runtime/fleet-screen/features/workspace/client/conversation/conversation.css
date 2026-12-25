@@ -493,7 +493,6 @@
   border-radius: 0;
   background: transparent;
   flex-shrink: 0;
-  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 22%));
 }
 
 .side-bar-cluster-avatars.is-header .side-bar-cluster-avatars-mini + .side-bar-cluster-avatars-mini {

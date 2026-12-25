@@ -778,6 +778,7 @@ function ClusterRowAvatarHeader({ lead, members, decorative = true, size: full =
             size={miniSize}
             label=""
             decorative
+            shadow
           />
         </span>
       ))}
