@@ -52,7 +52,7 @@ describe("hidden window buffer release", () => {
     expect(state).toEqual({ bounds: ORIGINAL, visible: false, viewVisible: false, opacity: 1, ignoresMouse: false, minimum: [900, 560] });
 
     shell.show();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(HIDE_RELEASE_MS);
     expect(seen).toEqual([false, true]);
     expect(state).toMatchObject({ bounds: ORIGINAL, visible: true, viewVisible: true, opacity: 1 });
   });
