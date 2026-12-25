@@ -120,11 +120,13 @@ Section "Install"
   WriteRegDWORD HKCU "${REG_UNINSTALL_KEY}" "EstimatedSize" "$0"
 
   ; Silent self-update relaunch support (`staging-*.exe /S --force-run`).
-  IfSilent 0 +5
+  IfSilent 0 skip_force_run
     ${GetParameters} $R1
+    ClearErrors
     ${GetOptions} $R1 "--force-run" $R2
-    IfErrors +2 0
+    IfErrors skip_force_run 0
       Exec '"$INSTDIR\${APP_EXE}"'
+  skip_force_run:
 SectionEnd
 
 Section "Uninstall"
