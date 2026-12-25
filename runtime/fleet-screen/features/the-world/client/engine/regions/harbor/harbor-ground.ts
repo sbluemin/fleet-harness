@@ -119,7 +119,9 @@ function estuaryDistance(x: number, z: number): number {
   const brook = brookProfile(PLACE.x + x);
   const half = mix(brook.halfWidth, ESTUARY_HALF, smooth(-38, 2, x)) + Math.max(0, x - 2) * 0.3;
   // 모래톱은 다리 위쪽에서 서서히 좁아져 풀밭 둑으로 바뀐다.
-  return half - Math.abs(z - brook.centerZ) - Math.max(0, -40 - x) * 0.8;
+  // 끝나는 x에서는 뒤 언덕이 사라지는 거리(74)보다 멀어져, 끊어도 땅에 단이 생기지 않는다.
+  const fade = Math.max(0, -56 - x) / 16;
+  return half - Math.abs(z - brook.centerZ) - Math.max(0, -40 - x) * 0.8 - fade * fade * 60;
 }
 
 /** 바다·강어귀 물가까지의 거리. 물 안이 양수, 뭍이 음수. */
@@ -172,7 +174,8 @@ function carveRiver(x: number, z: number, h: number, baseY: number): number {
   let bed = mix(h, -0.58, bank);
   bed = Math.min(bed, mix(bed, -0.11, shelf));
   const w = regionWeight(x, z);
-  if (w >= 0.999) return bed;
+  // 어귀의 모래 바닥으로 서서히 넘긴다.
+  if (w >= 0.999) return mix(bed, h, smooth(-40, -28, x));
   return Math.min(h, baseY + (Math.min(bed, baseY) - baseY) / Math.max(w, 0.06));
 }
 
@@ -181,7 +184,7 @@ function groundHeight(x: number, z: number, baseY: number): number {
   let h = harborSeaFloor(x, z, baseY);
   if (d < -8) {
     // 모래 뒤로 낮은 언덕이 이어져, 길목에서 바다가 한 번에 열린다.
-    const back = smooth(8, 20, -d) * (1 - smooth(40, 74, -d));
+    const back = smooth(8, 20, -d) * (1 - smooth(40, 74, -d)) * smooth(-90, -74, x);
     h += back * (0.42 + 0.34 * Math.sin(x * 0.17 + z * 0.06) + 0.24 * Math.sin(z * 0.19 - x * 0.08));
   }
   if (z < -52 && x > -40) {

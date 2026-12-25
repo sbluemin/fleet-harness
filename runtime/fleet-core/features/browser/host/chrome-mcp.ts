@@ -25,6 +25,7 @@ import {
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
 import { createChromeSharedGroup } from "./chrome-shared-group.js";
+import { runWithTabReuse } from "./chrome-tab-reuse.js";
 import type { BrowserCondition } from "./semantic.js";
 
 export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
@@ -55,7 +56,8 @@ interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" 
 export const CHROME_MCP_INSTRUCTIONS = [
   "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
   "By default, Commodores share a group with their Commanders and members, who are limited to that group. Other AI groups are private.",
-  "Use the Console-wide shared group only when opening the same resource separately could disrupt another participant's session. Reuse matching tabs. Leave them open by default so the next participant can resume the session.",
+  "Use the Console-wide shared group only when opening the same resource separately could disrupt another participant's session. Leave its tabs open by default so the next participant can resume the session.",
+  "Before opening a tab in any group, check tabs_context and continue in a matching tab with tabs_select.",
   "Omit tabId to use your selected tab. Selection resets each turn. On chrome_tab_outside_group, call tabs_context for permitted tabs.",
   "groupTitle is the task only. Cleanup preserves user tabs. Login, 2FA and CAPTCHA require the person.",
 ].join("\n");
@@ -204,7 +206,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "navigate",
-    description: "Navigate the selected Chrome tab. Opens a grouped tab if none is selected.",
+    description: "Navigate the selected Chrome tab. If none is selected, continues your group's free tab at the same URL without reloading (reused:true), otherwise opens a grouped tab. relatedTabs lists tabs already open on that site.",
     parameters: {
       type: "object",
       properties: {
@@ -357,7 +359,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_create",
-    description: "Open a tab in your Chrome group.",
+    description: "Always open a new tab in your Chrome group, even if the page is already open. relatedTabs lists tabs already open on that site.",
     parameters: {
       type: "object",
       properties: {
@@ -795,12 +797,11 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const group = inShared
         ? { owner: sharedKey(), groupKey: sharedKey(), groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
         : { owner: caller.owner, groupKey: caller.groupKey, groupLabel: caller.groupLabel, restrictToGroup: caller.restrictToGroup };
-      const result = await deps.chrome.run({
-        action: spec.id,
-        input: sanitizedInput,
-        participant: caller.participant,
-        ...group,
-      }, combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
+      const result = await runWithTabReuse((action, input) => {
+        combinedSignal.throwIfAborted();
+        return deps.chrome.run({ action, input, participant: caller.participant, ...group },
+          combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
+      }, spec.id, sanitizedInput);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
         return {
