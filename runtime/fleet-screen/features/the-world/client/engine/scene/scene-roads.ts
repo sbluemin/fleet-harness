@@ -315,7 +315,7 @@ export function buildRoadRibbonMesh(
 }
 
 /** 보이는 구획의 길만 그리도록 리본을 나누는 한 변(m)과 진행 방향 표본 간격(m). */
-const ROAD_CHUNK_SIZE = 132;
+const ROAD_CHUNK_SIZE = 264;
 const ROAD_RIBBON_STEP = 1.4;
 
 interface RoadRibbonChunk {
