@@ -121,6 +121,7 @@ import {
   createAdmiralIdleTrickScheduler,
 } from "./admiral-trick-presentation.js";
 import { createChristmasDecorations } from "./christmas-decorations.js";
+import { type ContactTilt, createContactTilt, updateContactTilt } from "./contact-tilt.js";
 import { acquireUnitGeometries, releaseUnitGeometries } from "./instanced-buckets.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import {
@@ -1320,6 +1321,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     readonly rig: MongleActorRig;
     shadowEnabled: boolean;
     poseInitialized: boolean;
+    readonly contactTilt: ContactTilt;
     lodStage: "full" | "mid" | "far-proxy" | "hidden";
     bodyVisible: boolean;
     farProxyIndex: number;
@@ -1617,9 +1619,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     warmLightStrength: 0,
     rainUmbrella: 0,
     snowWeather: 0,
+    groundSlopeX: 0,
+    groundSlopeZ: 0,
     admiralStarState: undefined as WorldAdmiralStarState | undefined,
     admiralTrail: undefined as WorldAdmiralTrail | undefined,
   };
+  const playerContactTilt = createContactTilt();
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
   const commanderPositions: Vector3[] = [];
   const projTop: ProjectedScratch = { x: 0, y: 0, w: 0 };
@@ -3819,6 +3824,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         : 0;
     poseScratch.rainUmbrella = playerRainUmbrella;
     poseScratch.snowWeather = p.flightAlt < 0.6 ? snowWeatherLevel : 0;
+    updateContactTilt(playerContactTilt, meadow.getGroundHeight, p.x, p.z, pGround, dt);
+    poseScratch.groundSlopeX = playerContactTilt.slopeX;
+    poseScratch.groundSlopeZ = playerContactTilt.slopeZ;
 
     // 단일 제독 5초 유휴 → 공용 5종 대기 트릭 & 사용자 직접 조작 즉시 우선 처리
     const userControlActive =
@@ -4234,6 +4242,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.warmLightStrength = actorWarmStrength;
           poseScratch.rainUmbrella = actorRainUmbrella;
           poseScratch.snowWeather = actorSnowWeather;
+          // 중거리는 세 프레임에 한 번만 자세를 잡으므로 그만큼 한꺼번에 따라간다.
+          updateContactTilt(entry.contactTilt, meadow.getGroundHeight, m.x, m.z, gy, isMidLod ? dt * 3 : dt);
+          poseScratch.groundSlopeX = entry.contactTilt.slopeX;
+          poseScratch.groundSlopeZ = entry.contactTilt.slopeZ;
           entry.rig.updatePose(poseScratch);
           entry.poseInitialized = true;
         }
@@ -5412,6 +5424,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       rig,
       shadowEnabled: true,
       poseInitialized: false,
+      contactTilt: createContactTilt(),
       lodStage: "full",
       bodyVisible: true,
       farProxyIndex: -1,
