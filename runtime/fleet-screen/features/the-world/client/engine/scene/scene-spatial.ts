@@ -6,6 +6,7 @@ import { WORLD_PLAY_RADIUS, WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scal
 import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel } from "./scene-math.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { isMeadowGround } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { SpatialGrid2D } from "./scene-spatial-grid.js";
 import { getGroundHeight, getTerrainBaseHeight } from "./scene-terrain.js";
@@ -182,8 +183,9 @@ export function isInVillageEntranceSightCorridor(ctx: SceneContext, tx: number, 
 export function hasPropOverlap(ctx: SceneContext, pass: WorldRebuildPass, px: number, pz: number, r: number): boolean {
   const { streetlampAnchors } = ctx.architecture;
   const { placedMicroProps } = pass;
-  return placedMicroProps.some((p) => Math.hypot(px - p.x, pz - p.z) < p.r + r)
-  || streetlampAnchors.some((a) => Math.hypot(px - a.x, pz - a.z) < r + 1.6);
+  const lampReachSq = (r + 1.6) * (r + 1.6);
+  return placedMicroProps.some((p) => (px - p.x) * (px - p.x) + (pz - p.z) * (pz - p.z) < (p.r + r) * (p.r + r))
+  || streetlampAnchors.some((a) => (px - a.x) * (px - a.x) + (pz - a.z) * (pz - a.z) < lampReachSq);
 }
 
 // 4a-8. 신규 환경 .glb 구역별 특화 배치 (파고라·마일스톤·들꽃군락·징검다리·산기슭암반·석조아치·건초더미)
@@ -191,7 +193,7 @@ export function isClearPropSpot(ctx: SceneContext, pass: WorldRebuildPass, px: n
   const { villages, zones } = pass;
   const r = Math.hypot(px, pz);
   if (!allowNearPlaza && r < 18.0) return false;
-  if (r > WORLD_PLAY_RADIUS - 2.0) return false;
+  if (r > WORLD_PLAY_RADIUS - 2.0 || !isMeadowGround(ctx, px, pz)) return false;
   if (isInBrookChannel(px, pz, clearance)) return false;
   if (getTerrainBaseHeight(ctx, px, pz) < 0.16) return false;
   if (zones.some((z) => z.kind !== "plaza" && Math.hypot(px - z.x, pz - z.z) < z.radius + clearance)) return false;

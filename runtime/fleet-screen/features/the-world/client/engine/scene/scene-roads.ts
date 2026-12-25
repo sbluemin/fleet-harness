@@ -15,15 +15,13 @@ import {
 } from "three";
 
 import type { WorldVillageSpec } from "../../../shared/world-types.js";
-import { brookProfile } from "../brook-geometry.js";
 import { markSharedMaterial } from "../instanced-buckets.js";
 import { ROAD_RIBBON_DEPTH_FRAGMENT, ROAD_RIBBON_FRAGMENT, ROAD_RIBBON_VERTEX } from "../meadow-shaders.js";
-import { WORLD_PLAY_RADIUS, WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scale.js";
+import { nearestMainRoadPoint, WORLD_MAIN_ROADS } from "../world-layout.js";
+import { WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scale.js";
 import {
   BRIDGE_EAST,
-  BRIDGE_EAST_OUTER,
   BRIDGE_WEST,
-  BRIDGE_WEST_OUTER,
   BRIDGES,
   fromBridgeLocal,
 } from "./scene-bridges.js";
@@ -31,6 +29,7 @@ import type { SceneContext } from "./scene-context.js";
 import { freezeStaticObjectTree, hash2, isInBrookChannel, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addHangingStreetlamp, addWoodenSignpost } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { isMeadowGround } from "./scene-regions.js";
 import {
   distSqPointToSegment2D,
   minRoadDistance,
@@ -42,9 +41,10 @@ import {
 } from "./scene-road-query.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import { SpatialGrid2D } from "./scene-spatial-grid.js";
-import { addGrassClearZone, hasPropOverlap } from "./scene-spatial.js";
+import { addGrassClearZone, hasPropOverlap, isClearPropSpot } from "./scene-spatial.js";
 import { getTerrainBaseHeight } from "./scene-terrain.js";
 import type { SceneFrame } from "./scene-update.js";
+import { addBushAndRockCluster, tryAddMeadowTree } from "./scene-vegetation.js";
 import { isStonePavedVillage, villageGateRadius } from "./scene-village-theme.js";
 
 export interface RoadsState {
@@ -111,7 +111,7 @@ export function setupRoadMaterials(ctx: SceneContext): void {
 }
 
 /**
- * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 단일 병합 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
+ * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 구획별 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
  * - 5점 횡단면(0..1)과 전체 도로 합집합 정규 거리(`aRoadEdge`)로 교차로 내부 어두운 경계 띠를 없애고,
  *   정적 가로등/모닥불 온기(`aLampWarm`)를 정점에 베이킹해 야간 가로등 아래만 은은한 호박빛이 스미게 한다.
  */
@@ -120,7 +120,6 @@ export function buildRoadRibbonMesh(
   segments: readonly RoadSegment[],
   villages: readonly WorldVillageSpec[],
 ): Group | null {
-  const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
   const { campfireGroundAnchors, lampGroundAnchors } = ctx.architecture;
   const highTierPlazas = villages.filter((v) => isStonePavedVillage(v));
   interface RoadPolylineCache {
@@ -173,11 +172,20 @@ export function buildRoadRibbonMesh(
 
   if (caches.length === 0) return null;
 
+  const cacheGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 16, 4096);
+  const cacheHits: number[] = [];
+  cacheGrid.clear(caches.length);
+  for (let i = 0; i < caches.length; i += 1) {
+    const c = caches[i]!;
+    cacheGrid.insertAABB(i, c.minX, c.minZ, c.maxX, c.maxZ);
+  }
+
   // 모든 비-교량 도로 합집합 기준 정규 거리 (0=중앙선/교차로 내부, 1=최외곽 풀밭 경계)
   const evalUnionRoadEdge = (x: number, z: number): number => {
     let best = 1.6;
-    for (let ci = 0; ci < caches.length; ci += 1) {
-      const c = caches[ci]!;
+    const hitCount = cacheGrid.queryBox(x, z, x, z, cacheHits);
+    for (let k = 0; k < hitCount; k += 1) {
+      const c = caches[cacheHits[k]!]!;
       if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
       const xs = c.xs;
       const zs = c.zs;
@@ -219,21 +227,25 @@ export function buildRoadRibbonMesh(
     return Math.min(1.0, warm);
   };
 
-  const positions: number[] = [];
-  const roadEdges: number[] = [];
-  const lampWarms: number[] = [];
-  const indices: number[] = [];
+  const chunks = new Map<string, RoadRibbonChunk>();
   const COLS = 5;
-  let vertOffset = 0;
 
   for (let si = 0; si < caches.length; si += 1) {
     const cache = caches[si]!;
     const seg = cache.seg;
     const segLen = cache.segLen;
     const halfW = cache.halfW;
+    const chunkKey = `${Math.floor(cache.xs[0]! / ROAD_CHUNK_SIZE)}:${Math.floor(cache.zs[0]! / ROAD_CHUNK_SIZE)}`;
+    let chunk = chunks.get(chunkKey);
+    if (!chunk) {
+      chunk = { positions: [], roadEdges: [], lampWarms: [], tints: [], indices: [] };
+      chunks.set(chunkKey, chunk);
+    }
+    const { positions, roadEdges, lampWarms, tints, indices } = chunk;
+    const vertOffset = positions.length / 3;
     // 교차점/정문 접합부 틈새를 막고 단독 끝단은 합집합 거리(>= 1.28)로 알파 0까지 둥글게 페이드되도록 연장
     const extT = Math.min(0.35, (halfW * 1.28) / segLen);
-    const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / 0.72));
+    const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / ROAD_RIBBON_STEP));
     // 세그먼트별 미세 고도 오프셋(0..0.0085m)으로 평지 교차점에서도 깊이 선패스 단일 승자 확정
     // (최대 yLift 0.0285m < 캐릭터 AO 블롭 0.032m < 가로등 헤일로 0.068m)
     const yLift = 0.020 + (si % 48) * 0.00018;
@@ -277,6 +289,13 @@ export function buildRoadRibbonMesh(
         }
         roadEdges.push(edgeVal);
         lampWarms.push(evalLampWarmth(vx, vz));
+        if (seg.tint) {
+          const { color, placement } = seg.tint;
+          const inside = placement.radius - Math.hypot(vx - placement.x, vz - placement.z);
+          tints.push(color.r, color.g, color.b, smoothstep(5, 26, inside));
+        } else {
+          tints.push(0, 0, 0, 0);
+        }
       }
 
       if (i < steps) {
@@ -291,31 +310,44 @@ export function buildRoadRibbonMesh(
         }
       }
     }
-    vertOffset += (steps + 1) * COLS;
   }
 
-  if (positions.length === 0) return null;
+  const group = new Group();
+  group.name = "meadow-road-ribbon-group";
+  for (const chunk of chunks.values()) mountRoadRibbonChunk(ctx, group, chunk);
+  return group;
+}
+
+/** 보이는 구획의 길만 그리도록 리본을 나누는 한 변(m)과 진행 방향 표본 간격(m). */
+const ROAD_CHUNK_SIZE = 264;
+const ROAD_RIBBON_STEP = 1.4;
+
+interface RoadRibbonChunk {
+  readonly positions: number[];
+  readonly roadEdges: number[];
+  readonly lampWarms: number[];
+  readonly tints: number[];
+  readonly indices: number[];
+}
+
+function mountRoadRibbonChunk(ctx: SceneContext, group: Group, chunk: RoadRibbonChunk): void {
+  const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
+  const { positions, roadEdges, lampWarms, tints, indices } = chunk;
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
   geo.setAttribute("aRoadEdge", new BufferAttribute(new Float32Array(roadEdges), 1));
+  geo.setAttribute("aRoadTint", new BufferAttribute(new Float32Array(tints), 4));
   geo.setAttribute("aLampWarm", new BufferAttribute(new Float32Array(lampWarms), 1));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
 
-  const group = new Group();
-  group.name = "meadow-road-ribbon-group";
-
   const depthMesh = new Mesh(geo, roadDepthPrepassMat);
   depthMesh.renderOrder = 0.5;
-  depthMesh.frustumCulled = false;
   group.add(depthMesh);
 
   const colorMesh = new Mesh(geo, roadRibbonMat);
   colorMesh.renderOrder = 1;
-  colorMesh.frustumCulled = false;
   group.add(colorMesh);
-
-  return group;
 }
 
 /** 광장·목교·마을 정문을 잇는 길 구간 목록을 만든다. */
@@ -325,12 +357,6 @@ export function buildRoadNetwork(ctx: SceneContext, pass: WorldRebuildPass): voi
   const eastSouth = (pass.eastSouth = fromBridgeLocal(BRIDGE_EAST, 0, BRIDGE_EAST.halfSpan + 0.45));
   const westNorth = fromBridgeLocal(BRIDGE_WEST, 0, -BRIDGE_WEST.halfSpan - 0.35);
   const westSouth = (pass.westSouth = fromBridgeLocal(BRIDGE_WEST, 0, BRIDGE_WEST.halfSpan + 0.45));
-  const rightmostBridge = BRIDGES.reduce((best, cur) => (cur.x > best.x ? cur : best), BRIDGE_EAST_OUTER);
-  const leftmostBridge = BRIDGES.reduce((best, cur) => (cur.x < best.x ? cur : best), BRIDGE_WEST_OUTER);
-  const eastOuterNorth = fromBridgeLocal(rightmostBridge, 0, -rightmostBridge.halfSpan - 0.4);
-  const eastOuterSouth = fromBridgeLocal(rightmostBridge, 0, rightmostBridge.halfSpan + 0.45);
-  const westOuterNorth = fromBridgeLocal(leftmostBridge, 0, -leftmostBridge.halfSpan - 0.4);
-  const westOuterSouth = fromBridgeLocal(leftmostBridge, 0, leftmostBridge.halfSpan + 0.45);
 
   // 중앙 광장 → 중앙 목교 2기 진입로 + 전체 목교 직선 교량 구간
   ctx.roads.roadSegments.push({ ax: 1.6, az: 2.0, bx: eastNorth.x, bz: eastNorth.z, width: 1.45, curveAmp: 1.35, curvePhase: 0.45 });
@@ -351,174 +377,31 @@ export function buildRoadNetwork(ctx: SceneContext, pass: WorldRebuildPass): voi
     });
   }
 
-  const villageGateNodes: {
-    readonly v: WorldVillageSpec;
-    readonly outerX: number;
-    readonly outerZ: number;
-    readonly isSouth: boolean;
-  }[] = [];
+  for (const road of WORLD_MAIN_ROADS) {
+    for (let i = 1; i < road.points.length; i += 1) {
+      const a = road.points[i - 1]!;
+      const b = road.points[i]!;
+      ctx.roads.roadSegments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, width: road.width, curveAmp: 0, curvePhase: 0 });
+    }
+  }
 
-  for (let vi = 0; vi < villages.length; vi += 1) {
-    const v = villages[vi]!;
+  // 마을 정문은 가장 가까운 큰 길로 난다.
+  for (const v of villages) {
     const gCos = Math.cos(v.gateAngle);
     const gSin = Math.sin(v.gateAngle);
     const gateInnerR = villageGateRadius(v);
-    const gateInnerX = v.x + gCos * gateInnerR;
-    const gateInnerZ = v.z + gSin * gateInnerR;
-    const gateOuterX = v.x + gCos * (v.radius + 2.8);
-    const gateOuterZ = v.z + gSin * (v.radius + 2.8);
-    const isSouth = v.z > brookProfile(v.x).centerZ + 1.5;
-    villageGateNodes.push({ v, outerX: gateOuterX, outerZ: gateOuterZ, isSouth });
-
-    // 1) 정문 앞마당 → 정문 입구 직선 에이프런 (울타리 측면 관통 방지)
+    const road = nearestMainRoadPoint(v.x, v.z);
     ctx.roads.roadSegments.push({
-      ax: gateOuterX,
-      az: gateOuterZ,
-      bx: gateInnerX,
-      bz: gateInnerZ,
+      ax: road.x,
+      az: road.z,
+      bx: v.x + gCos * gateInnerR,
+      bz: v.z + gSin * gateInnerR,
       width: 1.40,
       curveAmp: 0,
       curvePhase: 0,
     });
-    // 2) 광장/남부 목교 남단 → 정문 앞마당 자연스러운 다중 하모닉 S자 시골 오솔길 (직선 바퀴살 느낌 탈피)
-    const startPt = isSouth
-      ? (v.x >= -2 ? eastSouth : westSouth)
-      : { x: 0, z: -1.2 };
-    const segLen = Math.hypot(gateOuterX - startPt.x, gateOuterZ - startPt.z);
-    const baseSign = vi % 2 === 0 ? 1 : -1;
-    const baseCurveAmp = segLen >= 16 ? Math.min(5.2, Math.max(3.2, segLen * 0.115)) : 1.15;
-    const curvePhase = (hash2(v.x, v.z) - 0.5) * 0.55;
-    const curvePhase2 = 0.65 + (hash2(v.z, v.x) - 0.5) * 0.6;
-    // 중간 경유 마을 석재 담장을 정면 관통하지 않도록 두 곡률 부호의 최소 여유 거리를 비교해 우회 방향 선택
-    const scoreMainRoadSign = (s: number): number => {
-      const cand: RoadSegment = {
-        ax: startPt.x,
-        az: startPt.z,
-        bx: gateOuterX,
-        bz: gateOuterZ,
-        width: 1.35,
-        curveAmp: baseCurveAmp * s,
-        curvePhase,
-        curveAmp2: segLen >= 22 ? baseCurveAmp * s * -0.34 : 0,
-        curvePhase2,
-      };
-      let minMargin = Infinity;
-      for (const st of [0.25, 0.42, 0.58, 0.75]) {
-        const pt = sampleRoadPoint(cand, st);
-        for (let oi = 0; oi < villages.length; oi += 1) {
-          if (oi === vi) continue;
-          const ov = villages[oi]!;
-          const margin = Math.hypot(pt.x - ov.x, pt.z - ov.z) - (ov.radius + 2.6);
-          if (margin < minMargin) minMargin = margin;
-        }
-      }
-      return minMargin;
-    };
-    const posMargin = scoreMainRoadSign(baseSign);
-    const negMargin = posMargin < 0 ? scoreMainRoadSign(-baseSign) : posMargin;
-    const sign = negMargin > posMargin + 0.35 ? -baseSign : baseSign;
-    const curveAmp = baseCurveAmp * sign;
-    const curveAmp2 = segLen >= 22 ? curveAmp * -0.34 : 0;
-    ctx.roads.roadSegments.push({
-      ax: startPt.x,
-      az: startPt.z,
-      bx: gateOuterX,
-      bz: gateOuterZ,
-      width: 1.35,
-      curveAmp,
-      curvePhase,
-      curveAmp2,
-      curvePhase2,
-      isMainRoad: true,
-    });
   }
 
-  // 1b. 외곽 순환 산책로(Outer Scenic Ring Loop): 동/서 외곽 목교 2기와 인접 마을 정문 앞마당을 자연 곡선으로 순환 연결
-  const northLoop = villageGateNodes
-    .filter((n) => !n.isSouth)
-    .sort((a, b) => a.v.x - b.v.x);
-  const southLoop = villageGateNodes
-    .filter((n) => n.isSouth)
-    .sort((a, b) => b.v.x - a.v.x);
-
-  const pushScenicLoopLeg = (ax: number, az: number, bx: number, bz: number, idx: number, preferOutward: boolean) => {
-    const len = Math.hypot(bx - ax, bz - az);
-    if (len < 6.0) return;
-    const midX = (ax + bx) * 0.5;
-    const midZ = (az + bz) * 0.5;
-    const dx = (bx - ax) / len;
-    const dz = (bz - az) / len;
-    const perpX = -dz;
-    const perpZ = dx;
-    // 마을 중심과 겹치지 않는 방향으로 자연스러운 시골길 굽이(3.2..5.4m) 부여
-    const baseAmp = Math.min(5.4, Math.max(3.2, len * 0.11));
-    const dotOrigin = perpX * midX + perpZ * midZ;
-    let dirSign = preferOutward ? (dotOrigin >= 0 ? 1 : -1) : (idx % 2 === 0 ? 1 : -1);
-    // 후보 곡선의 전 구간(25/50/75%) 중 다른 마을과 겹치는 정도가 적은 방향으로 우회
-    const phase1 = (hash2(ax, bz) - 0.5) * 0.45;
-    const scoreLoopSign = (s: number): number => {
-      const cand: RoadSegment = {
-        ax,
-        az,
-        bx,
-        bz,
-        width: 1.24,
-        curveAmp: baseAmp * s,
-        curvePhase: phase1,
-        curveAmp2: baseAmp * -0.26 * s,
-        curvePhase2: 0.7,
-      };
-      let minMargin = Infinity;
-      for (const st of [0.25, 0.50, 0.75]) {
-        const pt = sampleRoadPoint(cand, st);
-        for (let vi2 = 0; vi2 < villages.length; vi2 += 1) {
-          const v2 = villages[vi2]!;
-          const margin = Math.hypot(pt.x - v2.x, pt.z - v2.z) - (v2.radius + 2.4);
-          if (margin < minMargin) minMargin = margin;
-        }
-      }
-      return minMargin;
-    };
-    const curMargin = scoreLoopSign(dirSign);
-    if (curMargin < 0 && scoreLoopSign(-dirSign) > curMargin + 0.35) {
-      dirSign = -dirSign;
-    }
-    ctx.roads.roadSegments.push({
-      ax,
-      az,
-      bx,
-      bz,
-      width: 1.24,
-      curveAmp: baseAmp * dirSign,
-      curvePhase: phase1,
-      curveAmp2: baseAmp * -0.26 * dirSign,
-      curvePhase2: 0.7,
-      isMainRoad: len >= 20,
-    });
-  };
-
-  if (northLoop.length > 0) {
-    pushScenicLoopLeg(westOuterNorth.x, westOuterNorth.z, northLoop[0]!.outerX, northLoop[0]!.outerZ, 0, false);
-    for (let i = 0; i < northLoop.length - 1; i += 1) {
-      const a = northLoop[i]!;
-      const b = northLoop[i + 1]!;
-      pushScenicLoopLeg(a.outerX, a.outerZ, b.outerX, b.outerZ, i + 1, false);
-    }
-    const lastN = northLoop[northLoop.length - 1]!;
-    pushScenicLoopLeg(lastN.outerX, lastN.outerZ, eastOuterNorth.x, eastOuterNorth.z, northLoop.length + 1, false);
-  }
-  if (southLoop.length > 0) {
-    pushScenicLoopLeg(eastOuterSouth.x, eastOuterSouth.z, southLoop[0]!.outerX, southLoop[0]!.outerZ, 10, false);
-    for (let i = 0; i < southLoop.length - 1; i += 1) {
-      const a = southLoop[i]!;
-      const b = southLoop[i + 1]!;
-      pushScenicLoopLeg(a.outerX, a.outerZ, b.outerX, b.outerZ, 11 + i, false);
-    }
-    const lastS = southLoop[southLoop.length - 1]!;
-    pushScenicLoopLeg(lastS.outerX, lastS.outerZ, westOuterSouth.x, westOuterSouth.z, 20, false);
-  } else if (northLoop.length > 0) {
-    pushScenicLoopLeg(eastOuterSouth.x, eastOuterSouth.z, westOuterSouth.x, westOuterSouth.z, 21, true);
-  }
   for (const zSpec of zones) {
     if (zSpec.kind === "plaza" || zSpec.kind === "village" || zSpec.kind === "outpost") continue;
     if (zSpec.kind === "garden") {
@@ -548,57 +431,109 @@ export function placeRoadsideProps(ctx: SceneContext, pass: WorldRebuildPass): v
   addHangingStreetlamp(ctx, bucketBuilder, 8.6, 5.2, -0.8, true);
   addHangingStreetlamp(ctx, bucketBuilder, -9.2, 5.8, 0.8, true);
 
-  // 4a-1. 34~60m 장거리 마을 간 오솔길 양옆 길가 가로등 + 낮은 시골 울타리 + 정문 앞 디딤돌 (0 추가 draw call)
-  for (let si = 0; si < ctx.roads.roadSegments.length; si += 1) {
-    const seg = ctx.roads.roadSegments[si]!;
-    if (!seg.isMainRoad) continue;
-    const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
-    if (segLen < 18) continue;
-    const stops: readonly number[] = segLen >= 38 ? [0.27, 0.53, 0.77] : [0.35, 0.67];
-    for (let k = 0; k < stops.length; k += 1) {
-      const pt = sampleRoadPoint(seg, stops[k]!);
-      const side = (si + k) % 2 === 0 ? 1 : -1;
-      const offset = seg.width + 1.15;
-      const lx = pt.x + pt.perpX * offset * side;
-      const lz = pt.z + pt.perpZ * offset * side;
-      const ly = getTerrainBaseHeight(ctx, lx, lz);
-      if (ly < 0.16 || isInBrookChannel(lx, lz, 1.4)) continue;
-      if (Math.hypot(lx, lz) < 15.5 || Math.hypot(lx, lz) > WORLD_PLAY_RADIUS - 3.5) continue;
-      if (zones.some((z) => z.kind !== "plaza" && Math.hypot(lx - z.x, lz - z.z) < z.radius + 2.0)) continue;
-      if (villages.some((v) => Math.hypot(lx - v.x, lz - v.z) < v.radius + 2.2)) continue;
-      if (streetlampAnchors.some((a) => Math.hypot(lx - a.x, lz - a.z) < 9.2)) continue;
-      const armYaw = Math.atan2(-pt.perpX * side, -pt.perpZ * side);
-      addHangingStreetlamp(ctx, bucketBuilder, lx, lz, armYaw, true);
-    }
+  // 4a-1. 큰 길을 따라 가로등과 낮은 울타리를 번갈아 놓는다.
+  for (const [roadIndex, road] of WORLD_MAIN_ROADS.entries()) {
+    const isTrunk = road.width >= 1.8;
+    const lampGap = isTrunk ? 38 : 58;
+    walkRoad(road.points, lampGap, lampGap * 0.45, (x, z, dirX, dirZ, index) => {
+      const side = (roadIndex + index) % 2 === 0 ? 1 : -1;
+      const offset = road.width + 1.15;
+      const lx = x - dirZ * offset * side;
+      const lz = z + dirX * offset * side;
+      if (getTerrainBaseHeight(ctx, lx, lz) < 0.16 || isInBrookChannel(lx, lz, 1.4) || !isMeadowGround(ctx, lx, lz)) return;
+      if (Math.hypot(lx, lz) < 15.5) return;
+      if (zones.some((zone) => zone.kind !== "plaza" && Math.hypot(lx - zone.x, lz - zone.z) < zone.radius + 2.0)) return;
+      if (villages.some((v) => Math.hypot(lx - v.x, lz - v.z) < v.radius + 2.2)) return;
+      if (streetlampAnchors.some((anchor) => Math.hypot(lx - anchor.x, lz - anchor.z) < 9.2)) return;
+      const rd = minRoadDistance(ctx, lx, lz);
+      if (rd.dist < rd.halfWidth + 0.7) return;
+      addHangingStreetlamp(ctx, bucketBuilder, lx, lz, Math.atan2(dirZ * side, -dirX * side), true);
+    });
 
-    // 긴 오솔길 중간 굽이에 소박한 목장 울타리(4기둥) — 도로 침범 시 반대편 1회 재시도 후 불가 시 생략
-    if (segLen >= 24) {
-      const midT = 0.44 + (si % 3) * 0.08;
-      const fSide = si % 2 === 0 ? -1 : 1;
-      const fSpanT = Math.min(0.14, 3.6 / segLen);
-      const pA = sampleRoadFrame(seg, Math.max(0.15, midT - fSpanT));
-      const pB = sampleRoadFrame(seg, Math.min(0.85, midT + fSpanT));
-      const fOff = roadRibbonHalfWidth(seg.width) + 1.15;
-      for (const side of [fSide, -fSide]) {
-        const fax = pA.x + pA.nx * fOff * side;
-        const faz = pA.z + pA.nz * fOff * side;
-        const fbx = pB.x + pB.nx * fOff * side;
-        const fbz = pB.z + pB.nz * fOff * side;
-        const fmx = (fax + fbx) * 0.5;
-        const fmz = (faz + fbz) * 0.5;
-        const fenceClear =
-          !isInBrookChannel(fax, faz, 1.6)
-          && !isInBrookChannel(fbx, fbz, 1.6)
-          && !isInBrookChannel(fmx, fmz, 1.6)
-          && Math.hypot(fmx, fmz) > 17.5
-          && Math.hypot(fmx, fmz) < WORLD_PLAY_RADIUS - 4.0
-          && !zones.some((z) => z.kind !== "plaza" && Math.hypot(fmx - z.x, fmz - z.z) < z.radius + 3.2)
-          && !villages.some((v) => Math.hypot(fmx - v.x, fmz - v.z) < v.radius + 3.5);
-        if (fenceClear && addFenceRun(ctx, bucketBuilder, fax, faz, fbx, fbz, 4)) {
-          break;
-        }
+    // 길가 목장 울타리(4기둥) — 막히면 반대편을 한 번 더 본다.
+    walkRoad(road.points, 74, 34, (x, z, dirX, dirZ, index) => {
+      const offset = roadRibbonHalfWidth(road.width) + 1.15;
+      const firstSide = (roadIndex + index) % 2 === 0 ? -1 : 1;
+      for (const side of [firstSide, -firstSide]) {
+        const mx = x - dirZ * offset * side;
+        const mz = z + dirX * offset * side;
+        const clear =
+          !isInBrookChannel(mx, mz, 4.5)
+          && Math.hypot(mx, mz) > 17.5
+          && isMeadowGround(ctx, mx, mz)
+          && !zones.some((zone) => zone.kind !== "plaza" && Math.hypot(mx - zone.x, mz - zone.z) < zone.radius + 4.5)
+          && !villages.some((v) => Math.hypot(mx - v.x, mz - v.z) < v.radius + 5);
+        if (clear && addFenceRun(ctx, bucketBuilder, mx - dirX * 3.6, mz - dirZ * 3.6, mx + dirX * 3.6, mz + dirZ * 3.6, 4)) break;
       }
+    });
+  }
+}
+
+/** 길을 걷는 내내 가까운 볼거리가 이어지도록 길섶에 나무·덤불·들꽃·바위를 놓는다. */
+export function dressRoadsides(ctx: SceneContext, pass: WorldRebuildPass): void {
+  const { assetRegistry } = ctx.core;
+  const { bucketBuilder, gladeFlowerAnchors, placedMicroProps } = pass;
+  const treeKinds = ["oak", "blossom", "birch", "pine", "cypress"] as const;
+  for (const road of WORLD_MAIN_ROADS) {
+    for (const side of [-1, 1] as const) {
+      walkRoad(road.points, 13, side > 0 ? 4 : 10.5, (x, z, dirX, dirZ) => {
+        const roll = hash2(x * 1.7, z * 2.3);
+        const offset = road.width + 2.6 + hash2(z * 1.3, x * 3.1) * 8.5;
+        const px = x - dirZ * offset * side;
+        const pz = z + dirX * offset * side;
+        if (roll < 0.40) {
+          const kind = treeKinds[Math.floor(hash2(Math.floor(px / 90), Math.floor(pz / 90)) * treeKinds.length)]!;
+          tryAddMeadowTree(ctx, pass, px, pz, 0.98 + hash2(px, pz) * 0.6, kind, 1.4, 4.2);
+          return;
+        }
+        if (!isClearPropSpot(ctx, pass, px, pz, 1.2) || hasPropOverlap(ctx, pass, px, pz, 1.2)) return;
+        const y = getTerrainBaseHeight(ctx, px, pz);
+        const rotationY = hash2(pz, px) * Math.PI * 2;
+        if (roll < 0.62) {
+          addBushAndRockCluster(ctx, bucketBuilder, px, pz, 0.9 + hash2(px, pz) * 0.5);
+        } else if (roll < 0.88 && assetRegistry.hasCustomModel("wildflower-cluster")) {
+          for (let k = 0; k < 3; k += 1) {
+            const angle = rotationY + k * 2.1;
+            const fx = px + Math.cos(angle) * 1.1;
+            const fz = pz + Math.sin(angle) * 1.1;
+            queueInstancedSlot(ctx, "wildflower-cluster", { x: fx, y: getTerrainBaseHeight(ctx, fx, fz) - 0.02, z: fz, rotationY: angle, scale: 0.95 + hash2(fx, fz) * 0.4 });
+          }
+          gladeFlowerAnchors.push({ x: px, z: pz, count: 12, minR: 0.8, spread: 3.2, hasModel: true });
+        } else if (assetRegistry.hasCustomModel("mossy-boulder")) {
+          const scale = 0.8 + hash2(px, pz) * 0.5;
+          queueInstancedSlot(ctx, "mossy-boulder", { x: px, y: y - 0.03, z: pz, rotationY, scale });
+          addContactShadow(ctx, bucketBuilder, px, pz, 1.05 * scale, 0.85 * scale, rotationY);
+          addGrassClearZone(ctx, px, pz, 1.25 * scale);
+          ctx.spatial.colliders.push({ x: px, z: pz, r: 0.95 * scale });
+        }
+        placedMicroProps.push({ x: px, z: pz, r: 1.4 });
+      });
     }
+  }
+}
+
+/** 꺾은선을 따라 일정한 간격마다 자리와 진행 방향을 알린다. */
+function walkRoad(
+  points: readonly { readonly x: number; readonly z: number }[],
+  gap: number,
+  start: number,
+  visit: (x: number, z: number, dirX: number, dirZ: number, index: number) => void,
+): void {
+  let next = start;
+  let index = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length < 0.001) continue;
+    const dirX = (b.x - a.x) / length;
+    const dirZ = (b.z - a.z) / length;
+    while (next <= length) {
+      visit(a.x + dirX * next, a.z + dirZ * next, dirX, dirZ, index);
+      index += 1;
+      next += gap;
+    }
+    next -= length;
   }
 }
 
@@ -612,12 +547,18 @@ export function placeCrossroadSigns(ctx: SceneContext, pass: WorldRebuildPass): 
     [-17.8, -14.5, -0.52],
     [eastSouth.x + 2.8, eastSouth.z + 2.8, 2.85],
     [westSouth.x - 2.8, westSouth.z + 2.6, -2.75],
-    [1.2, -46.0, 0.08],
-    [-52.0, -7.5, -1.15],
-    [54.0, -8.0, 1.15],
-    [-98.0, -24.0, -0.95],
-    [98.0, -24.0, 0.95],
-    [0.0, 74.0, 3.14],
+    [4.6, -94.0, 0.08],
+    [-64.0, -20.0, -1.15],
+    [64.0, -20.0, 1.15],
+    [11.6, 100.0, 3.05],
+    [10.8, -173.0, 0.05],
+    [177.0, -32.0, 1.35],
+    [-177.0, -32.0, -1.35],
+    [-11.2, 177.0, 3.1],
+    [95.0, -146.0, 0.78],
+    [-95.0, -146.0, -0.78],
+    [92.0, 148.0, 2.4],
+    [-92.0, 148.0, -2.4],
   ];
   for (const [sx, sz, syaw] of crossroadSigns) {
     const sy = getTerrainBaseHeight(ctx, sx, sz);
@@ -638,30 +579,26 @@ export function placeRoadMilestones(ctx: SceneContext, pass: WorldRebuildPass): 
   // (b) 길가 석조 이정표 마일스톤 (road-milestone.glb)
   if (assetRegistry.hasCustomModel("road-milestone")) {
     const milestoneCoords: [number, number, number][] = [[4.2, -16.2, 0.25]];
-    for (let si = 0; si < ctx.roads.roadSegments.length && milestoneCoords.length < 18; si += 1) {
-      const seg = ctx.roads.roadSegments[si]!;
-      if (!seg.isMainRoad) continue;
-      const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
-      if (segLen < 28) continue;
-      const pt = sampleRoadPoint(seg, 0.50);
-      const side = si % 2 === 0 ? -1 : 1;
-      const off = seg.width + 1.30;
-      const mx = pt.x + pt.perpX * off * side;
-      const mz = pt.z + pt.perpZ * off * side;
-      const my = getTerrainBaseHeight(ctx, mx, mz);
-      if (
-        my < 0.16
-        || isInBrookChannel(mx, mz, 1.6)
-        || Math.hypot(mx, mz) < 18.0
-        || Math.hypot(mx, mz) > WORLD_PLAY_RADIUS - 4.0
-        || villages.some((v) => Math.hypot(mx - v.x, mz - v.z) < v.radius + 2.4)
-        || milestoneCoords.some(([ex, ez]) => Math.hypot(mx - ex, mz - ez) < 22.0)
-        || hasPropOverlap(ctx, pass, mx, mz, 1.4)
-      ) {
-        continue;
-      }
-      const yaw = Math.atan2(-pt.perpX * side, -pt.perpZ * side);
-      milestoneCoords.push([mx, mz, yaw]);
+    for (const [roadIndex, road] of WORLD_MAIN_ROADS.entries()) {
+      walkRoad(road.points, 130, 64, (x, z, dirX, dirZ, index) => {
+        const side = (roadIndex + index) % 2 === 0 ? -1 : 1;
+        const offset = road.width + 1.30;
+        const mx = x - dirZ * offset * side;
+        const mz = z + dirX * offset * side;
+        const rd = minRoadDistance(ctx, mx, mz);
+        if (
+          getTerrainBaseHeight(ctx, mx, mz) < 0.16
+          || isInBrookChannel(mx, mz, 1.6)
+          || !isMeadowGround(ctx, mx, mz)
+          || Math.hypot(mx, mz) < 18.0
+          || rd.dist < rd.halfWidth + 0.7
+          || villages.some((v) => Math.hypot(mx - v.x, mz - v.z) < v.radius + 2.4)
+          || hasPropOverlap(ctx, pass, mx, mz, 1.4)
+        ) {
+          return;
+        }
+        milestoneCoords.push([mx, mz, Math.atan2(dirZ * side, -dirX * side)]);
+      });
     }
     for (const [mx, mz, myaw] of milestoneCoords) {
       const my = getTerrainBaseHeight(ctx, mx, mz);

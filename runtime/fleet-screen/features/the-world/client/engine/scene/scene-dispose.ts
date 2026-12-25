@@ -20,7 +20,7 @@ export function disposeScene(ctx: SceneContext): void {
     fountainGeo, roundtableWoodGeo, signHardwareGeo, signPlaqueGeo, signPostGeo, stoneGateBannerGeo,
     stoneGatePlaqueGeo, topArmGeo, woodGateBannerGeo, woodGatePlaqueGeo,
   } = ctx.signage;
-  const { terrainGeo, terrainMat } = ctx.terrain;
+  const { terrainMat, terrainTiles } = ctx.terrain;
   const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
   const { brookGeo, brookMat, dockIceHoleRidgeGeo, dockIceHoleRimGeo, dockIceHoleWaterGeo } = ctx.water;
   const {
@@ -217,7 +217,7 @@ export function disposeScene(ctx: SceneContext): void {
   highlightGeo.dispose();
   hoverHighlightMat.dispose();
   selectedHighlightMat.dispose();
-  terrainGeo.dispose();
+  terrainTiles.dispose();
   terrainMat.dispose();
   brookGeo.dispose();
   brookMat.dispose();

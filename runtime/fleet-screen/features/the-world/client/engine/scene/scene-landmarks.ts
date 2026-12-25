@@ -11,6 +11,7 @@ import { bindWellWater } from "./scene-materials.js";
 import { hash2, isInBrookChannel, smoothstep } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addHangingStreetlamp, addHouseRoof, addWoodenBench } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { isMeadowGround } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import { addCameraOccluder, addGrassClearZone, hasPropOverlap, isClearPropSpot } from "./scene-spatial.js";
@@ -142,7 +143,7 @@ export function buildOuterHilltopLandmarks(ctx: SceneContext, b: InstancedBucket
   }
   lighthouseBeamPivot.position.set(lhx, lhy + 11.45, lhz);
 
-  // 2. 동쪽 언덕 「바람 전망 정자 (Hilltop Gazebo)」 (178, -72)
+  // 2. 동쪽 언덕 「바람 전망 정자 (Hilltop Gazebo)」
   const gzx = OUTER_GAZEBO_POS.x;
   const gzz = OUTER_GAZEBO_POS.z;
   const gzy = getTerrainBaseHeight(ctx, gzx, gzz) - 0.32;
@@ -204,19 +205,21 @@ export function placeHillWindmills(ctx: SceneContext, pass: WorldRebuildPass): v
   const { customBladePivots } = ctx.architecture;
   const { bucketBuilder, gladeFlowerAnchors, villages, worldEpochGroup, zones } = pass;
 
-  // 4a-3. 외곽 초원 전원 풍차 언덕 4곳 (176m 확장 언덕 포인트)
+  // 4a-3. 고리길에서 멀리 보이는 전원 풍차 언덕 최대 6곳
   const hillWindmillCandidates: readonly [number, number, number][] = [
-    [-86.0, -104.0, 0.55],
-    [92.0, 56.0, -2.15],
-    [-96.0, 62.0, 2.25],
-    [88.0, -102.0, -0.55],
-    [-132.0, -34.0, 1.20],
-    [134.0, -28.0, -1.20],
+    [-70.0, -118.0, 0.55],
+    [118.0, 132.0, -2.15],
+    [346.0, -246.0, -1.20],
+    [-234.0, -354.0, 0.40],
+    [-250.0, 354.0, 2.75],
+    [346.0, 176.0, -1.70],
+    [-150.0, -330.0, 0.80],
+    [232.0, 354.0, 3.05],
   ];
   let placedHillWindmills = 0;
   const hasCustomWindmillModel = assetRegistry.hasCustomModel("windmill");
   for (const [wx, wz, wyaw] of hillWindmillCandidates) {
-    if (placedHillWindmills >= 4) break;
+    if (placedHillWindmills >= 6) break;
     if (isInBrookChannel(wx, wz, 5.0)) continue;
     if (zones.some((z) => z.kind !== "plaza" && Math.hypot(wx - z.x, wz - z.z) < z.radius + 5.2)) continue;
     if (villages.some((v) => Math.hypot(wx - v.x, wz - v.z) < v.radius + 5.8)) continue;
@@ -276,7 +279,7 @@ export function placeMeadowGlades(ctx: SceneContext, pass: WorldRebuildPass): vo
   const { matPlaster, matRoofBase, matStone, matStoneDark, matTimber, matWaterTile } = ctx.materials;
   const { bucketBuilder, gladeFlowerAnchors, villages, worldEpochGroup, zones } = pass;
 
-  // 4a-4. 마을 사이 넓은 공터 우물 쉼터 & 피크닉 정원 14곳 (176m 전역 내·중·외곽 분산)
+  // 4a-4. 마을 사이 넓은 공터 우물 쉼터와 피크닉 정원
   const meadowGlades: readonly [number, number, "oak" | "blossom", number, boolean][] = [
     [-28.0, -22.0, "blossom", 0.55, true],
     [29.0, -22.5, "oak", -0.60, false],
@@ -291,15 +294,21 @@ export function placeMeadowGlades(ctx: SceneContext, pass: WorldRebuildPass): vo
     [106.0, -16.0, "blossom", -1.15, true],
     [-86.0, 78.0, "blossom", 2.15, false],
     [88.0, 76.0, "oak", -2.15, false],
-    [0.0, -112.0, "blossom", 0.15, true],
-    [-74.0, -114.0, "oak", 0.65, false],
-    [76.0, -112.0, "blossom", -0.65, false],
-    [0.0, 122.0, "oak", 3.14, true],
+    [24.0, -140.0, "blossom", 0.15, true],
+    [-24.0, 146.0, "oak", 3.0, true],
+    [104.0, -196.0, "blossom", 0.40, true],
+    [-216.0, -308.0, "oak", 2.90, true],
+    [-300.0, -262.0, "blossom", -1.40, false],
+    [300.0, -240.0, "oak", 1.40, true],
+    [-250.0, 300.0, "blossom", 0.20, true],
+    [232.0, 106.0, "oak", 3.10, false],
+    [-232.0, -106.0, "blossom", 0.10, true],
+    [104.0, 250.0, "oak", 1.30, false],
   ];
   const hasCustomWell = assetRegistry.hasCustomModel("well");
   let placedGlades = 0;
   for (const [gx, gz, treeKind, faceYaw, withWell] of meadowGlades) {
-    if (placedGlades >= 14) break;
+    if (placedGlades >= 24) break;
     const gy = getTerrainBaseHeight(ctx, gx, gz);
     if (gy < 0.20 || isInBrookChannel(gx, gz, 3.6)) continue;
     if (zones.some((z) => z.kind !== "plaza" && Math.hypot(gx - z.x, gz - z.z) < z.radius + 3.8)) continue;
@@ -363,7 +372,7 @@ export function placeFoothillCrags(ctx: SceneContext, pass: WorldRebuildPass): v
   const { assetRegistry } = ctx.core;
   const { bucketBuilder, placedMicroProps, villages } = pass;
 
-  // (e) 176m 산맥 경계 층상 암반 (foothill-crag.glb, r = 160..174m 전 방위 44기 보강)
+  // (e) 산맥 경계 층상 암반 (foothill-crag.glb)
   if (assetRegistry.hasCustomModel("foothill-crag")) {
     const cragCount = WORLD_FOOTHILL_CRAG_COUNT;
     for (let ci = 0; ci < cragCount; ci += 1) {
@@ -374,7 +383,7 @@ export function placeFoothillCrags(ctx: SceneContext, pass: WorldRebuildPass): v
       if (isInBrookChannel(cx, cz, 4.5)) continue;
       if (villages.some((v) => Math.hypot(cx - v.x, cz - v.z) < v.radius + 4.5)) continue;
       const cy = getTerrainBaseHeight(ctx, cx, cz);
-      if (cy < 0.18) continue;
+      if (cy < 0.18 || !isMeadowGround(ctx, cx, cz)) continue;
       const csc = 0.88 + hash2(cx, cz) * 0.58;
       queueInstancedSlot(ctx, "foothill-crag", {
         x: cx,
@@ -396,19 +405,21 @@ export function placeRuinArches(ctx: SceneContext, pass: WorldRebuildPass): void
   const { assetRegistry } = ctx.core;
   const { bucketBuilder, gladeFlowerAnchors, placedMicroProps } = pass;
 
-  // (f) 외곽 탐험용 이끼 낀 고대 석조 아치 (ruin-arch.glb, 5곳 은은한 랜드마크)
+  // (f) 외곽 탐험용 이끼 낀 고대 석조 아치 (ruin-arch.glb, 고리길 길목)
   if (assetRegistry.hasCustomModel("ruin-arch")) {
     const ruinCandidates: readonly [number, number, number][] = [
-      [-18.0, -150.0, 0.12],
-      [144.0, -48.0, -1.25],
-      [24.0, 146.0, 2.95],
-      [-144.0, 56.0, 1.35],
-      [110.0, 110.0, -2.35],
-      [-112.0, -108.0, 0.78],
+      [92.0, -182.0, 0.35],
+      [-92.0, -182.0, -0.35],
+      [138.0, -308.0, 0.80],
+      [-346.0, -238.0, 1.45],
+      [-94.0, 186.0, 2.80],
+      [94.0, 226.0, -2.80],
+      [-138.0, 308.0, 2.35],
+      [346.0, 236.0, -1.45],
     ];
     let ruinsPlaced = 0;
     for (const [rx, rz, ryaw] of ruinCandidates) {
-      if (ruinsPlaced >= 5) break;
+      if (ruinsPlaced >= 8) break;
       if (!isClearPropSpot(ctx, pass, rx, rz, 3.2) || hasPropOverlap(ctx, pass, rx, rz, 2.8)) continue;
       const ry = getTerrainBaseHeight(ctx, rx, rz);
       queueInstancedSlot(ctx, "ruin-arch", { x: rx, y: ry - 0.04, z: rz, rotationY: ryaw, scale: 1.05 });

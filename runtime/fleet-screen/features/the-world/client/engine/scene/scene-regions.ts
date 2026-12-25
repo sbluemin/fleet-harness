@@ -38,6 +38,7 @@ export function addRegionStatics(ctx: SceneContext): void {
       streetlampAnchors.push(new Vector3(x, getGroundHeight(ctx, x, z) + 0.18, z));
     }
     for (const path of definition.paths ?? []) {
+      const tint = path.color === undefined ? undefined : { color: new Color(path.color), placement };
       for (let i = 1; i < path.points.length; i += 1) {
         const a = path.points[i - 1]!;
         const b = path.points[i]!;
@@ -49,6 +50,7 @@ export function addRegionStatics(ctx: SceneContext): void {
           width: path.width,
           curveAmp: 0,
           curvePhase: 0,
+          tint,
         });
       }
     }
@@ -133,4 +135,9 @@ export function updateRegionStages(ctx: SceneContext, frame: SceneFrame): void {
       cameraZ: cameraPos.z,
     });
   }
+}
+
+/** 초원 물체를 놓을 수 있는 땅인지 — 지역 안은 지역이 스스로 꾸민다. */
+export function isMeadowGround(ctx: SceneContext, x: number, z: number): boolean {
+  return ctx.regions.regionField.regionAt(x, z) === null;
 }

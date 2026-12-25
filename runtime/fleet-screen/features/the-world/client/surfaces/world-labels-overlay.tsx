@@ -33,6 +33,7 @@ import { setWorldPerfSkyPins } from "../engine/village-aura-controller.js";
 import { formatActorInteractAria, getWorldT } from "../i18n/index.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
 import { resolveVillageSkyPinStatus } from "../village-aura-state.js";
+import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { setCurrentZone } from "../world-store.js";
 import {
@@ -555,6 +556,13 @@ export const WorldLabelsOverlay = memo(
     plazaLabelRef.current = t("theWorld.projection.plazaLabel");
     const meadowLabelRef = useRef("");
     meadowLabelRef.current = t("theWorld.hud.zoneMeadow");
+    const regionLabelsRef = useRef<Record<WorldRegionId, string>>({ forest: "", harbor: "", canyon: "", alpine: "" });
+    regionLabelsRef.current = {
+      forest: t("theWorld.region.forest"),
+      harbor: t("theWorld.region.harbor"),
+      canyon: t("theWorld.region.canyon"),
+      alpine: t("theWorld.region.alpine"),
+    };
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
@@ -1500,6 +1508,7 @@ export const WorldLabelsOverlay = memo(
           villagesRef.current,
           plazaLabelRef.current,
           meadowLabelRef.current,
+          regionLabelsRef.current,
         );
         const currentVillageId = resolvedZone.villageId ?? null;
         const zoneSignature = `${resolvedZone.id}|${resolvedZone.label}`;

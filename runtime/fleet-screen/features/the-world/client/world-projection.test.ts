@@ -13,6 +13,7 @@ import {
 
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { distanceToBrookEdge } from "./engine/brook-geometry.js";
+import { nearestMainRoadPoint, WORLD_REGION_SITES } from "./engine/world-layout.js";
 import {
   ACTOR_COMMAND_REACTION_DURATION_SEC,
   resolveActorCommandReactionPreset,
@@ -343,8 +344,23 @@ describe("world village 2-ring district clearance and shared-theater projection"
   });
 });
 
-describe("world 176m multi-ring village placement invariants", () => {
-  it("keeps 18, 30, and 36 commodore villages non-overlapping, clear of plaza and brook, and within MAX_WORLD_PLACE_RADIUS", () => {
+describe("village seats across the wide meadow", () => {
+  it("keeps every other village in place when a Commodore leaves, the list is reordered or a village grows", () => {
+    const place = (rows: readonly ConsoleCommodoreSummary[]) => new Map(
+      buildWorldSnapshot(createWorldDepsFixture({ locale: "ko", commodores: rows, asksByCommodoreId: new Map() }), null)
+        .villages.map((v) => [v.commodoreId, `${v.x},${v.z},${v.gateAngle}`]),
+    );
+    const rows = Array.from({ length: 6 }, (_, seat) => ({ ...makeSummary({ commodoreId: `cmd-${seat}`, alias: `${seat}` }), world: { villageSeat: seat } }));
+    const before = place(rows);
+    // 구역이 늘어 마을이 커져도 자리는 번호만 따른다.
+    const theaters = Array.from({ length: 9 }, (_, i) => ({ theaterId: `th-${i}`, label: `${i}`, status: "available" as const }));
+    const after = place([rows[5]!, { ...rows[3]!, theaters }, rows[0]!, rows[4]!, rows[1]!]);
+    for (const [id, position] of after) expect(position).toBe(before.get(id));
+    // 자리 번호를 싣지 않는 옛 호스트에서는 목록 순서가 곧 첫 배정이다.
+    expect(place(rows.map(({ world: _world, ...row }) => row))).toEqual(before);
+  });
+
+  it("keeps 18, 30, and 36 commodore villages non-overlapping, clear of plaza, brook, main roads and regions", () => {
     for (const count of [18, 30, 36] as const) {
       const commodores: ConsoleCommodoreSummary[] = Array.from({ length: count }, (_, idx) => {
         // Mix small, medium, and large (up to 9-district, r=12.7m) villages to stress-test clearance.
@@ -380,6 +396,10 @@ describe("world 176m multi-ring village placement invariants", () => {
 
         const brookClearance = distanceToBrookEdge(a.x, a.z) - a.radius;
         expect(brookClearance).toBeGreaterThanOrEqual(2.0);
+        expect(nearestMainRoadPoint(a.x, a.z).distance - a.radius).toBeGreaterThanOrEqual(4.0);
+        for (const region of WORLD_REGION_SITES) {
+          expect(Math.hypot(a.x - region.x, a.z - region.z)).toBeGreaterThan(region.radius + a.radius);
+        }
 
         for (let j = i + 1; j < snapshot.villages.length; j += 1) {
           const b = snapshot.villages[j]!;

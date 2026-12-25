@@ -2,8 +2,6 @@ import { Vector4 } from "three";
 import {
   WORLD_BROOK_DISCARD_X,
   WORLD_BROOK_FADE_START_X,
-  WORLD_BROOK_TAPER_END_X,
-  WORLD_BROOK_TAPER_START_X,
   WORLD_RIM_ATMO_END_RADIUS,
   WORLD_RIM_ATMO_START_RADIUS,
   WORLD_RIM_MIST_START_RADIUS,
@@ -218,9 +216,7 @@ void main() {
   float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.14
     + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.065
     + (vnoise(vWorldPos.xz * 3.10) - 0.5) * 0.030;
-  // 시냇물 양끝(±164.5..171.6m) 수로 폭 자연 테이퍼링 — 샘물 바위(±170.8m) 안쪽까지 자연 유입
-  float endNarrow = smoothstep(${worldGlslFloat(WORLD_BROOK_TAPER_START_X)}, ${worldGlslFloat(WORLD_BROOK_TAPER_END_X)}, abs(wx)) * 0.56;
-  float effShore = rawShore + endNarrow + bankOrganic;
+  float effShore = rawShore + bankOrganic;
 
   // 목교 6기 교각·교대 부근 부드러운 물결 근접도 및 교량 하부 은은한 수면 음영
   float dMin = min(
@@ -712,13 +708,16 @@ void main() {
 export const ROAD_RIBBON_VERTEX = /* glsl */ `
 in float aRoadEdge;
 in float aLampWarm;
+in vec4 aRoadTint;
 out vec3 vWorldPos;
 out float vRoadEdge;
 out float vLampWarm;
+out vec4 vRoadTint;
 
 void main() {
   vRoadEdge = aRoadEdge;
   vLampWarm = aLampWarm;
+  vRoadTint = aRoadTint;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -794,6 +793,7 @@ uniform float fogDensity;
 in vec3 vWorldPos;
 in float vRoadEdge;
 in float vLampWarm;
+in vec4 vRoadTint;
 out vec4 fragColor;
 
 uniform float uNight;
@@ -819,6 +819,8 @@ ${ROAD_RIBBON_MASK_BODY}
   base += vec3(0.11, 0.12, 0.105) * worn * (0.50 + nBroad);
   base *= 0.86 + nBroad * 0.14 + nFine * 0.14;
   base += vec3(0.46, 0.45, 0.43) * gravel * (1.0 - 0.74 * worn);
+  // 지역 길은 밝기 무늬를 그대로 두고 색만 옮긴다(0.5는 초원 흙길의 평균 밝기).
+  base = mix(base, vRoadTint.rgb * dot(base, vec3(0.299, 0.587, 0.114)) / 0.5, vRoadTint.a);
 
   // 태양광 · 노을 · 밤하늘 색조 반응 (밤에는 잔디보다 차분한 따뜻한 밤흙 톤으로 가라앉히고 가로등 아래만 은은한 호박빛)
   float sunset = clamp(1.0 - abs(uNight - 0.38) * 2.6, 0.0, 1.0);

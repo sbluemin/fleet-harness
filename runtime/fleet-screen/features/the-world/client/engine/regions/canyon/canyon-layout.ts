@@ -112,11 +112,14 @@ for (let s = TRAIL_START_S + 4; s >= -66; s -= 5) trailPath.push(gorgePoint(s, t
 // 마지막 몇 걸음은 물가로 꺾어 폭포를 마주 보고 멈춘다.
 trailPath.push(gorgePoint(-68, true, 3.4), gorgePoint(-70, true, 1.4));
 
+/** 마른 흙길. 초원 길의 회백색 대신 붉은 땅에 어울리는 색. */
+const PATH_COLOR = 0xd08a58;
+
 export const PATHS: readonly RegionPath[] = [
-  { points: rampPath, width: 1.5 },
-  { points: trailPath, width: 1.25 },
-  { points: [{ x: -3, z: 20.5 }, { x: 9, z: 33 }, { x: 20, z: 49 }, { x: 28, z: 61 }, { x: 34, z: 74 }], width: 1.25 },
-  { points: [{ x: 0, z: -26 }, { x: -14, z: -27 }, { x: -30, z: -21 }, { x: -42, z: -17 }], width: 1.2 },
+  { points: rampPath, width: 1.5, color: PATH_COLOR },
+  { points: trailPath, width: 1.25, color: PATH_COLOR },
+  { points: [{ x: -3, z: 20.5 }, { x: 9, z: 33 }, { x: 20, z: 49 }, { x: 28, z: 61 }, { x: 34, z: 74 }], width: 1.25, color: PATH_COLOR },
+  { points: [{ x: 0, z: -26 }, { x: -14, z: -27 }, { x: -30, z: -21 }, { x: -42, z: -17 }], width: 1.2, color: PATH_COLOR },
 ];
 
 /** 길가 볼거리. 걸어서 15~20초마다 하나씩 나오도록 직접 놓는다. */

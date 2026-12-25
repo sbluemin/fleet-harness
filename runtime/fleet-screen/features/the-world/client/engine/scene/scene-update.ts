@@ -34,7 +34,7 @@ import { updatePondFish, updatePondWater } from "./scene-pond.js";
 import { updatePropBatches } from "./scene-prop-batches.js";
 import { updateRegionStages } from "./scene-regions.js";
 import { updateRoadRibbon } from "./scene-roads.js";
-import { updateTerrainTint } from "./scene-terrain.js";
+import { updateTerrainTiles, updateTerrainTint } from "./scene-terrain.js";
 import { updateHorizonTint } from "./scene-vegetation.js";
 import { updateBrookWater } from "./scene-water.js";
 import { updateButterfliesAndKoi, updateDuckFamily, updateSkyBirds } from "./scene-wildlife.js";
@@ -83,6 +83,7 @@ export function updateScene(
   if (cameraPos) {
     applySceneLod(ctx, cameraPos.x, cameraPos.z, flightAlt);
   }
+  updateTerrainTiles(ctx, frame);
   updateWeatherStrength(ctx, frame);
   updateRegionStages(ctx, frame);
   updateTerrainTint(ctx, frame);

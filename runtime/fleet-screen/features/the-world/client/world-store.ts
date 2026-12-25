@@ -829,7 +829,7 @@ export interface WorldPhotoSnapshotPreview {
 
 export interface WorldCurrentZoneInfo {
   readonly id: string;
-  readonly kind: "plaza" | "village" | "meadow";
+  readonly kind: "plaza" | "village" | "region" | "meadow";
   readonly label: string;
   readonly subtitle?: string | undefined;
   readonly tone?: IdentityTone | undefined;

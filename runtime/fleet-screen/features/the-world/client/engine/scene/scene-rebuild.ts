@@ -4,6 +4,8 @@ import { type Color, Group, type Object3D } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree, type InstancedBucketBuilder } from "../instanced-buckets.js";
+import { WORLD_MAIN_ROADS, WORLD_ROAD_LINKS } from "../world-layout.js";
+import type { NavRoad } from "../world-road-graph.js";
 import { WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { syncVillageBiomeParticlesInternal, triggerDistrictCelebration } from "./scene-ambient.js";
 import { buildVillage, buildZoneStructures, placeGateWelcomeStones } from "./scene-architecture.js";
@@ -27,6 +29,7 @@ import { placeHeroBoulders, placeInnerHayBales, placeOuterHayBales, placePergola
 import { addRegionStatics } from "./scene-regions.js";
 import {
   buildRoadNetwork,
+  dressRoadsides,
   mountRoadRibbon,
   placeCrossroadSigns,
   placeRoadMilestones,
@@ -76,7 +79,8 @@ export interface WorldRebuildPass {
   tmpCol: Color;
   bucketBuilder: InstancedBucketBuilder;
   placedTrees: { readonly x: number; readonly z: number }[];
-  gladeFlowerAnchors: { readonly x: number; readonly z: number; readonly count: number; readonly minR: number; readonly spread: number }[];
+  /** 들꽃을 둥글게 심는 자리. `hasModel`은 들꽃 모델까지 이미 놓은 자리다. */
+  gladeFlowerAnchors: { readonly x: number; readonly z: number; readonly count: number; readonly minR: number; readonly spread: number; readonly hasModel?: boolean }[];
   placedMicroProps: { readonly x: number; readonly z: number; readonly r: number }[];
   dummy: Object3D;
 }
@@ -156,7 +160,7 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
   ctx.core.currentVillages = villages;
   syncTerrainTerraceCaches(ctx, zones, villages);
 
-  // 1. 광장 ↔ 사령관 마을 정문 자연 S자 시골 오솔길 + 외곽 순환 산책로(전 목교 연동) 생성
+  // 1. 광장 → 큰 길(`world-layout.ts`) → 마을 정문
   ctx.roads.roadSegments = [];
   resetInstanceRanges(ctx);
 }
@@ -215,6 +219,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   placePergolas(ctx, pass);
   placeRoadMilestones(ctx, pass);
   placeHeroBoulders(ctx, pass);
+  dressRoadsides(ctx, pass);
   placeBrookSteppingStones(ctx, pass);
   placeWildflowerClusters(ctx, pass);
   placeFoothillCrags(ctx, pass);
@@ -254,6 +259,17 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   markSightDirty(ctx);
 }
 
+/** 먼 길찾기가 따라갈 큰 길·다리·지역 안 길. */
+function navRoads(ctx: SceneContext): NavRoad[] {
+  const roads: NavRoad[] = [...WORLD_MAIN_ROADS.map((road) => road.points), ...WORLD_ROAD_LINKS];
+  for (const { definition, placement } of ctx.regions.regionField.active) {
+    for (const path of definition.paths ?? []) {
+      roads.push(path.points.map((point) => ({ x: placement.x + point.x, z: placement.z + point.z })));
+    }
+  }
+  return roads;
+}
+
 export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[] = []): boolean {
   const { navGrid } = ctx.core;
   const { prevDistrictVisuals } = ctx.architecture;
@@ -264,7 +280,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
     .map((z) => `${z.id}:${z.kind}:${z.x}:${z.z}:${z.roofTone}`)
     .join("|");
   // outpost 및 completedObjectiveCount(업적 기념비)는 증분 레이어로 분리해
-  // 목표 생성·완료 시 전체 176m 월드 리빌드를 건너뛴다.
+  // 목표 생성·완료 시 전체 월드 리빌드를 건너뛴다.
   // 사령관 추가/삭제, 구역 변경, 티어 변화, 바이옴·랜드마크·루틴 변화는 그대로 정적 시그니처에 남아 즉시 리빌드한다.
   const villageSig = villages
     .map(
@@ -304,7 +320,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
 
     ctx.core.currentSignature = sig;
     rebuildWorld(ctx, staticZones, villages);
-    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS);
+    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS, navRoads(ctx));
 
     for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
       const ct = celebrationTargets[ci]!;

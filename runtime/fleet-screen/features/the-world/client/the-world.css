@@ -12439,13 +12439,53 @@ html[data-window-drag="true"] .the-world-root :is(
   stroke-dasharray: 2.5 3.5;
 }
 
-.the-world-minimap-ring.is-outer-ring {
-  stroke-dasharray: 3.5 3;
+.the-world-minimap-road {
+  fill: none;
+  stroke: color-mix(in oklab, var(--world-ink-amber) 46%, var(--world-minimap-ring));
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 
-.the-world-minimap-ring-tag {
-  fill: oklch(86% 0.01 250 / 56%);
-  font-family: var(--font-code);
+.the-world-minimap-region {
+  --region-ink: var(--world-ink-amber);
+  cursor: pointer;
+}
+
+.the-world-minimap-region[data-region="forest"] {
+  --region-ink: var(--world-ink-moss);
+}
+
+.the-world-minimap-region[data-region="harbor"] {
+  --region-ink: var(--world-ink-cerulean);
+}
+
+.the-world-minimap-region[data-region="canyon"] {
+  --region-ink: var(--world-ink-crimson);
+}
+
+.the-world-minimap-region[data-region="alpine"] {
+  --region-ink: var(--text-primary);
+}
+
+.the-world-minimap-region-area {
+  fill: color-mix(in oklab, var(--region-ink) 18%, transparent);
+  stroke: color-mix(in oklab, var(--region-ink) 44%, transparent);
+  stroke-width: 1;
+}
+
+.the-world-minimap-region:hover .the-world-minimap-region-area,
+.the-world-minimap-region:focus-visible .the-world-minimap-region-area {
+  fill: color-mix(in oklab, var(--region-ink) 30%, transparent);
+}
+
+.the-world-minimap-region:focus {
+  outline: none;
+}
+
+.the-world-minimap-region-label {
+  fill: var(--text-primary);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   pointer-events: none;
@@ -17747,10 +17787,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   stroke: oklch(68% 0.014 245 / 32%);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-minimap-ring-tag {
-  fill: oklch(44% 0.014 248 / 78%);
-}
-
 .the-world-root[data-sky-phase="day"] .the-world-minimap-village-dot {
   stroke: oklch(34% 0.016 250 / 72%);
   stroke-width: 1.35;
@@ -17811,10 +17847,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root[data-sky-phase="sunset"] .the-world-minimap-node-label-text {
   fill: oklch(97% 0.012 78);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-minimap-ring-tag {
-  fill: oklch(92% 0.016 74 / 80%);
 }
 
 .the-world-root .the-world-minimap-label-leader {

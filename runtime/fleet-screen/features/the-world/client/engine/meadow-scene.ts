@@ -99,7 +99,7 @@ export {
 /**
  * 넓게 펼쳐진 초원 마을(Meadow Village) + 심시티 스타일 사령관별 마을(Village) & Theater 구역(District) 3D 씬.
  *
- * - 지형 760×760m, 이동 반경 176m, 산맥 시작 r > 176m (크기 상수는 `world-scale.ts`).
+ * - 지형·이동 반경·산맥 크기는 `world-scale.ts`, 큰 길과 마을 자리는 `world-layout.ts`가 정한다.
  * - 정적 자연물(나무·덤불·울타리·다리·가로등·벤치·접지 AO)과 마을/구역 건축물(Tier 0~5)을
  *   `instanced-buckets.ts`로 배칭해 수십~수백 구역에서도 draw call을 낮게 유지하고 GPU 누수를 0으로 억제한다.
  * - 심시티 구역 호버/선택용 공유 셰이더 하이라이트 링 2개만 상주시켜 `setDistrictHighlight`로 즉시 이동한다.

@@ -1,13 +1,6 @@
 /** 지형 메쉬, 높이·지면 재질 조회, 걷기 판정과 이동 해소. */
 
-import {
-  BufferAttribute,
-  type BufferAttributeEventMap,
-  BufferGeometry,
-  Color,
-  Mesh,
-  MeshStandardMaterial,
-} from "three";
+import { Color, MeshStandardMaterial } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
@@ -20,7 +13,6 @@ import {
   WORLD_RIM_RISE_END_RADIUS,
   WORLD_RIM_SHOULDER_END_RADIUS,
   WORLD_RIM_SHOULDER_PEAK_RADIUS,
-  WORLD_TERRAIN_CORRIDOR_HALF_X,
   WORLD_TERRAIN_SIZE,
 } from "../world-scale.js";
 import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridges.js";
@@ -29,6 +21,7 @@ import { isInBrookChannel, meadowSunPatch, roadRibbonHalfWidth, smoothstep } fro
 import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import type { MeadowFootstepSurface, MeadowSurfaceType } from "./scene-types.js";
+import { createTerrainTiles, type TerrainTiles } from "./scene-terrain-tiles.js";
 import type { SceneFrame } from "./scene-update.js";
 import { type EffectiveVillageTheme, resolveEffectiveVillageTheme } from "./scene-village-theme.js";
 
@@ -42,8 +35,8 @@ interface TerrainTerraceCache {
 }
 
 export interface TerrainState {
-  terrainGeo: BufferGeometry;
-  terrainColorAttr: BufferAttribute<BufferAttributeEventMap>;
+  terrainTiles: TerrainTiles;
+  paintVertex: (x: number, z: number, y: number, out: Color) => void;
   terrainMat: MeshStandardMaterial;
   terrainZoneCache: TerrainTerraceCache[];
   terrainVillageCache: TerrainTerraceCache[];
@@ -55,9 +48,6 @@ export interface TerrainState {
   sampleBaseHeight: (x: number, z: number) => number;
 }
 
-// 1. 초원 지형 메쉬 (760m x 760m 비균일 적응형 격자 — 시냇물 회랑 x∈[-176,176], z∈[-10,30]에서 0.95×0.62m 고해상도, 1 draw call)
-const TERRAIN_SIZE = WORLD_TERRAIN_SIZE;
-
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initTerrainState(ctx: SceneContext): void {
   ctx.terrain.terrainZoneCache = [];
@@ -67,84 +57,29 @@ export function initTerrainState(ctx: SceneContext): void {
   ctx.terrain.brookScratchSurface = { centerZ: 0, halfWidth: 0 };
   ctx.terrain.terrainDayTint = new Color(0xffffff);
   ctx.terrain.terrainNightTint = new Color(0x6d8ab8);
+  ctx.terrain.paintVertex = () => {};
   ctx.terrain.sampleBaseHeight = (x, z) => getTerrainBaseHeight(ctx, x, z);
 }
 
-function buildAdaptiveAxis(minVal: number, zones: readonly (readonly [number, number])[]): number[] {
-  const coords = [minVal];
-  let cur = minVal;
-  for (const [endVal, step] of zones) {
-    const count = Math.max(1, Math.round((endVal - cur) / step));
-    for (let i = 1; i <= count; i += 1) {
-      coords.push(cur + ((endVal - cur) * i) / count);
-    }
-    cur = endVal;
+/** 물길 단면과 지역의 길 선반이 뭉개지지 않는 격자 간격. */
+const MEADOW_STEP = 2;
+const BROOK_STEP = 0.5;
+
+function requiredTerrainStep(ctx: SceneContext, minX: number, minZ: number, maxX: number, maxZ: number): number {
+  let step = MEADOW_STEP;
+  for (const { definition, placement } of ctx.regions.regionField.active) {
+    const dx = Math.max(minX - placement.x, 0, placement.x - maxX);
+    const dz = Math.max(minZ - placement.z, 0, placement.z - maxZ);
+    if (Math.hypot(dx, dz) < placement.radius) step = Math.min(step, definition.ground.meshStep ?? MEADOW_STEP);
   }
-  return coords;
-}
-
-function createAdaptiveTerrainGeometry(): { geometry: BufferGeometry; colorAttr: BufferAttribute } {
-  const half = TERRAIN_SIZE * 0.5;
-  const xs = buildAdaptiveAxis(-half, [
-    [-WORLD_TERRAIN_CORRIDOR_HALF_X, 6.8],
-    [WORLD_TERRAIN_CORRIDOR_HALF_X, 0.95],
-    [half, 6.8],
-  ]);
-  const zs = buildAdaptiveAxis(-half, [
-    [-10, 6.0],
-    [30, 0.62],
-    [half, 5.8],
-  ]);
-  const cols = xs.length;
-  const rows = zs.length;
-  const vertCount = cols * rows;
-  const positions = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
-  const colors = new Float32Array(vertCount * 3);
-
-  for (let iz = 0; iz < rows; iz += 1) {
-    const vz = zs[iz]!;
-    const v = 1 - (vz + half) / TERRAIN_SIZE;
-    const rowBase = iz * cols;
-    for (let ix = 0; ix < cols; ix += 1) {
-      const vx = xs[ix]!;
-      const idx = rowBase + ix;
-      positions[idx * 3] = vx;
-      positions[idx * 3 + 1] = 0;
-      positions[idx * 3 + 2] = vz;
-      uvs[idx * 2] = (vx + half) / TERRAIN_SIZE;
-      uvs[idx * 2 + 1] = v;
-    }
+  const fromX = Math.max(minX, -BROOK_SPAN_HALF_X);
+  const toX = Math.min(maxX, BROOK_SPAN_HALF_X);
+  for (let x = fromX; x <= toX; x += Math.max(1, (toX - fromX) / 8)) {
+    const { centerZ, halfWidth } = brookProfile(x);
+    const bank = halfWidth * 1.48 + 1;
+    if (centerZ + bank > minZ && centerZ - bank < maxZ) return Math.min(step, BROOK_STEP);
   }
-
-  const quadCols = cols - 1;
-  const quadRows = rows - 1;
-  const indices = new Uint32Array(quadCols * quadRows * 6);
-  let ptr = 0;
-  for (let iz = 0; iz < quadRows; iz += 1) {
-    const r0 = iz * cols;
-    const r1 = (iz + 1) * cols;
-    for (let ix = 0; ix < quadCols; ix += 1) {
-      const a = r0 + ix;
-      const b = r0 + ix + 1;
-      const c = r1 + ix;
-      const d = r1 + ix + 1;
-      indices[ptr++] = a;
-      indices[ptr++] = c;
-      indices[ptr++] = b;
-      indices[ptr++] = b;
-      indices[ptr++] = c;
-      indices[ptr++] = d;
-    }
-  }
-
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
-  const colorAttr = new BufferAttribute(colors, 3);
-  geometry.setAttribute("color", colorAttr);
-  geometry.setIndex(new BufferAttribute(indices, 1));
-  return { geometry, colorAttr };
+  return step;
 }
 
 /** 지형 메쉬와 지형 셰이더를 만든다. */
@@ -154,9 +89,6 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     root, textures,
   } = ctx.core;
 
-  const { geometry: terrainGeo, colorAttr: terrainColorAttr } = createAdaptiveTerrainGeometry();
-  ctx.terrain.terrainGeo = terrainGeo;
-  ctx.terrain.terrainColorAttr = terrainColorAttr;
   const terrainMat = (ctx.terrain.terrainMat = new MeshStandardMaterial({
     vertexColors: true,
     map: textures.terrainMap,
@@ -192,11 +124,20 @@ export function setupTerrainMesh(ctx: SceneContext): void {
         TERRAIN_FOG_FRAGMENT,
       );
   };
-  const terrainMesh = new Mesh(terrainGeo, terrainMat);
-  terrainMesh.receiveShadow = true;
-  terrainMesh.matrixAutoUpdate = false;
-  terrainMesh.updateMatrix();
-  root.add(terrainMesh);
+  ctx.terrain.terrainTiles = createTerrainTiles({
+    parent: root,
+    material: terrainMat,
+    size: WORLD_TERRAIN_SIZE,
+    height: ctx.terrain.sampleBaseHeight,
+    paint: (x, z, y, out) => ctx.terrain.paintVertex(x, z, y, out),
+    requiredStep: (minX, minZ, maxX, maxZ) => requiredTerrainStep(ctx, minX, minZ, maxX, maxZ),
+  });
+}
+
+/** 카메라 둘레의 지형을 촘촘하게 유지한다. */
+export function updateTerrainTiles(ctx: SceneContext, frame: SceneFrame): void {
+  const { cameraPos } = frame;
+  if (cameraPos) ctx.terrain.terrainTiles.update(cameraPos.x, cameraPos.y, cameraPos.z);
 }
 
 export function syncTerrainTerraceCaches(
@@ -207,7 +148,8 @@ export function syncTerrainTerraceCaches(
   const nextZones: TerrainTerraceCache[] = [];
   for (let i = 0; i < zones.length; i += 1) {
     const zone = zones[i]!;
-    if (zone.kind === "village") continue;
+    // 캠프는 길과 지형을 만든 뒤에도 생기고 사라진다. 땅 높이를 바꾸면 이미 깔린 길이 묻힌다.
+    if (zone.kind === "village" || zone.kind === "outpost") continue;
     const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
     const outerR = flatR + 5.5;
     nextZones.push({
@@ -251,7 +193,7 @@ export function getTerrainBaseHeight(ctx: SceneContext, x: number, z: number): n
     + Math.cos((x - z * 1.2) * 0.045) * 0.22;
   if (h < 0.24) h = 0.24;
 
-  // 원경 목초지 언덕 & 산맥 실루엣 (r > 176m 부터 부드럽게 솟아오름)
+  // 원경 목초지 언덕 & 산맥 실루엣 (이동 반경 밖에서 부드럽게 솟아오름)
   if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
     const rCenter = Math.sqrt(rCenter2);
     const rimT = smoothstep(WORLD_PLAY_RADIUS, WORLD_RIM_RISE_END_RADIUS, rCenter);
@@ -464,14 +406,12 @@ export function resolveMovement(ctx: SceneContext, curX: number, curZ: number, n
   return { x: rx, z: rz };
 }
 
-/** 지형 정점 높이와 정점 색을 다시 칠한다. */
+/** 마을·길에 맞춰 지형 색을 정하고 지형을 다시 만든다. */
 export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const { terrainColorAttr, terrainGeo } = ctx.terrain;
   const { regionField, regionTintScratch } = ctx.regions;
   const { villages } = pass;
 
   // 2. 지형 정점 높이 & 정점 컬러 페인팅 (지브리 수채화 초원 패치 + 마을 테라스 바닥 승격)
-  const posAttr = terrainGeo.attributes["position"] as BufferAttribute;
   const cGrassRich = new Color(0x4eb956);
   const cGrassSun = new Color(0x76d95f);
   const cGrassGold = (pass.cGrassGold = new Color(0x95da5e));
@@ -492,16 +432,11 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const cHillSlope = new Color(0x528d66);
   const cHillHollow = new Color(0x3b6e5c);
   const cHillMist = new Color(0x5d8b86);
-  const tmpCol = (pass.tmpCol = new Color());
+  pass.tmpCol = new Color();
   const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
   const villageStonePaved: readonly boolean[] = villages.map((v, idx) => v.overallTier >= 3 || villageThemes[idx] === "citadel");
 
-  for (let i = 0; i < posAttr.count; i += 1) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    const vy = getTerrainBaseHeight(ctx, vx, vz);
-    posAttr.setY(i, vy);
-
+  ctx.terrain.paintVertex = (vx, vz, vy, tmpCol) => {
     const patch = meadowSunPatch(vx, vz);
     const sunHill = smoothstep(0.56, 1.05, vy);
     tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.78);
@@ -622,7 +557,7 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
       }
     }
 
-    // 176m 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
+    // 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
     const rDist = Math.hypot(vx, vz);
     if (rDist > WORLD_PLAY_RADIUS - 4) {
       const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, WORLD_RIM_COLOR_END_RADIUS, rDist);
@@ -637,12 +572,8 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
     }
 
     regionField.tint(vx, vz, vy, tmpCol, regionTintScratch);
-
-    terrainColorAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
-  }
-  posAttr.needsUpdate = true;
-  terrainColorAttr.needsUpdate = true;
-  terrainGeo.computeVertexNormals();
+  };
+  ctx.terrain.terrainTiles.rebuild();
 }
 
 export function getSurfaceType(ctx: SceneContext, x: number, z: number): MeadowSurfaceType {
