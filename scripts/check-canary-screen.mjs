@@ -5,7 +5,9 @@
  *
  *   node scripts/check-canary-screen.mjs [--chrome <path>] [--probe]     (build first: pnpm --filter @dotobokuri/fleet-console... build)
  *
- * Fails when: the API does not answer, the page throws, logs console.error or gets a 5xx, the app root stays empty, or a landmark is missing.
+ * Fails on failed API checks, page exceptions, console.error, other non-network log errors, 5xx responses,
+ * an empty app root, too little visible text or missing screen landmarks.
+ * A 503 from GET /api/v1/updates/release-notes only warns if its JSON error is release_notes_unavailable.
  * Landmarks are structural (a rendered app root, interactive controls, the seeded commodore's data in the API), never copy,
  * so translations cannot break it. --probe prints a DOM summary instead of asserting (for choosing landmarks).
  * Needs Node >= 22 (global WebSocket/fetch) and a Chrome/Chromium (CHROME_BIN, --chrome, or a standard path).
@@ -123,15 +125,27 @@ async function main() {
   let seq = 0;
   const pending = new Map();
   const problems = [];
+  const releaseNotesUrl = `${origin}/api/v1/updates/release-notes`;
+  const releaseNotesRequests = new Set();
+  const releaseNotesErrors = [];
   ws.onmessage = (event) => {
     const msg = JSON.parse(String(event.data));
     if (msg.id && pending.has(msg.id)) { const { resolve, reject } = pending.get(msg.id); pending.delete(msg.id); msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result); return; }
     if (msg.method === "Runtime.exceptionThrown") problems.push(`exception: ${msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text}`);
     if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") problems.push(`console.error: ${msg.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ").slice(0, 300)}`);
-    // The unauthenticated headless view gets baseline 401/404 answers (e.g. desktop shell-update, taskforce list); only a server fault (5xx) fails.
+    if (msg.method === "Network.requestWillBeSent") {
+      const { requestId, request } = msg.params;
+      if (request.method === "GET" && request.url.split("?")[0] === releaseNotesUrl) releaseNotesRequests.add(requestId);
+      else releaseNotesRequests.delete(requestId); // Redirects reuse the request ID.
+    }
+    // The unauthenticated headless view gets baseline 401/404 answers (e.g. desktop shell-update, taskforce list).
     if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error") {
-      const text = `${msg.params.entry.text} ${msg.params.entry.url ?? ""}`;
-      if (msg.params.entry.source !== "network" || /status of 5\d\d/.test(text)) problems.push(`log error: ${text}`.slice(0, 300));
+      const { source, text, url, networkRequestId } = msg.params.entry;
+      const message = `${text} ${url ?? ""}`.slice(0, 300);
+      const serverStatus = text.match(/status of (5\d\d)\b/)?.[1];
+      if (source === "network" && serverStatus === "503" && releaseNotesRequests.has(networkRequestId)) {
+        releaseNotesErrors.push({ requestId: networkRequestId, message });
+      } else if (source !== "network" || serverStatus) problems.push(`log error: ${message}`);
     }
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -140,7 +154,7 @@ async function main() {
     pending.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
     ws.send(JSON.stringify({ id, method, params }));
   });
-  await send("Runtime.enable"); await send("Log.enable"); await send("Page.enable");
+  await send("Runtime.enable"); await send("Log.enable"); await send("Network.enable"); await send("Page.enable");
   await send("Page.navigate", { url: `${origin}/console/` });
   const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
 
@@ -154,6 +168,18 @@ async function main() {
   }
   await sleep(1500); // let late errors surface
   summary = JSON.parse(await evaluate(SUMMARY));
+  // Read the original response after the page settles. Missing or invalid bodies still fail the check.
+  for (const { requestId, message } of releaseNotesErrors) {
+    try {
+      const { body, base64Encoded } = await send("Network.getResponseBody", { requestId });
+      const json = base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body;
+      if (JSON.parse(json)?.error === "release_notes_unavailable") {
+        console.warn(`WARN: release_notes_unavailable: ${message}`);
+        continue;
+      }
+    } catch { /* Keep the original 503 diagnostic. */ }
+    problems.push(`log error: ${message}`);
+  }
   if (probe) { console.log(JSON.stringify({ summary, problems }, null, 2)); return; }
 
   if (summary.rootChildren === 0) fail("the app root is empty (the default screen did not render)");

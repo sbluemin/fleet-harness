@@ -2,8 +2,9 @@ name: Canary Screen
 
 # Default-screen check of the BUILT Console: serve it with the credential-free fake agent, seed the basic profile
 # (.claude/skills/console-e2e/scripts/seed), load the default screen in headless Chrome and fail on a thrown error,
-# console.error, a 5xx answer or an empty screen. Runs after every canary merge, so a broken default screen
-# surfaces as a failed CI run immediately, and on pull requests that touch the Console client/host or this check.
+# console.error, other non-network log errors, a 5xx answer or an empty screen. Only a 503 with the JSON error
+# release_notes_unavailable from GET /api/v1/updates/release-notes is a warning. Runs after every canary merge
+# and on pull requests that touch the Console client/host or this check.
 on:
   push:
     branches:
