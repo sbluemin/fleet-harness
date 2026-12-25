@@ -34,8 +34,19 @@ import {
 } from "../../../workspace/shared/mongle-3d-glsl.js";
 import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
+import { ADMIRAL_STATE_AURA_GLSL } from "../../../admiral/client/admiral-3d-glsl.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { WorldAdmiralCape, WorldAdmiralHat, WorldAdmiralTrail } from "../../shared/world-types.js";
+import {
+  admiralWorkSlot,
+  admiralWorkTime,
+  createAdmiralWorkPose,
+  resolveAdmiralWorkKind,
+  sampleAdmiralWorkPose,
+  type AdmiralWorkKind,
+  type AdmiralWorkLevel,
+  type AdmiralWorkPose,
+} from "../../shared/admiral-work-motion.js";
 
 /**
  * `mongle-3d-glsl.ts` (현행 2D 사이드바 아바타와 동일 SSOT) 기반 360° 3D 월드 볼류메트릭 캐릭터 메쉬.
@@ -877,6 +888,10 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 #endif
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
+#ifdef ADMIRAL_CONSOLE_AURA
+uniform float uAuraGain;
+${ADMIRAL_STATE_AURA_GLSL}
+#endif
 
 vec3 plushColorAt(vec3 q, bool isWing) {
   vec3 col = uBaseCol;
@@ -1185,7 +1200,11 @@ void main() {
         // 별빛 비행 · 화이팅 충전 · 회오리 상승 · 유성 급강하 황금 에너지 림/오라 글로우
         float pulseSpd = (uWorldAnim == 17 || uWorldAnim == 21) ? 14.0 : 6.2;
         float auraPulse = 0.88 + 0.14 * sin(tAnim * pulseSpd);
+#ifdef ADMIRAL_CONSOLE_AURA
+        coreCol += admiralStateAura(max(uAdmiralState, 0), 0) * (0.14 * rig.auraBoost + velvet * (0.72 * rig.auraBoost)) * auraPulse * (1.0 - eyeMask);
+#else
         coreCol += vec3(1.0, 0.89, 0.38) * (0.24 * rig.auraBoost + velvet * (0.96 * rig.auraBoost)) * auraPulse;
+#endif
       }
       float ng = clamp(uNightGlow, 0.0, 1.0);
       if (ng > 0.01) {
@@ -1783,6 +1802,15 @@ void main() {
         auraAlpha = max(auraAlpha, spark * sphereEdgeFade);
       }
     }
+#ifdef ADMIRAL_CONSOLE_AURA
+    // 콘솔 아바타의 후광과 같은 색·폭·세기. 잔광이 앞서는 자리에서는 잔광을 그대로 둔다.
+    float consoleEdge = 1.0 - smoothstep(0.0, mix(0.15, 0.26, glow), effHaloD);
+    float consoleAlpha = pow(consoleEdge, 1.85) * clamp(0.18 + rig.auraBoost * 0.62, 0.0, 0.88) * uAuraGain * sphereEdgeFade;
+    if (auraAlpha <= pow(edge, 1.45) * (0.14 + 0.52 * glow) * sphereEdgeFade) {
+      auraAlpha = consoleAlpha;
+      aura = pow(admiralStateAura(uAdmiralState, 0) * 1.25, vec3(1.0 / 2.2));
+    }
+#endif
     if (auraAlpha > outlineAlpha) {
       outlineAlpha = auraAlpha;
       outlineColLin = toLinear(aura);
@@ -1912,6 +1940,8 @@ export interface MongleActorRigParams {
   readonly starlight?: boolean | undefined;
   readonly role: MongleRole;
   readonly scale: number;
+  /** 제독의 후광을 콘솔 아바타와 같은 색과 세기로 그린다. 켜지 않으면 더 월드의 후광 그대로다. */
+  readonly consoleAura?: boolean | undefined;
 }
 
 export interface MongleActorRig {
@@ -1946,6 +1976,10 @@ export interface MongleActorRig {
     readonly viewProj: import("three").Matrix4;
     readonly admiralStarState?: AdmiralStarState | undefined;
     readonly admiralTrail?: WorldAdmiralTrail | undefined;
+    /** `consoleAura`일 때 밝은 바탕이면 콘솔 아바타처럼 후광을 옅게 한다. */
+    readonly lightBackground?: boolean | undefined;
+    /** 제독이 서서 일할 때의 몸짓 세기. `still`이면 숨만 쉰다. 넘기지 않으면 `calm`이다. */
+    readonly admiralWorkMotion?: AdmiralWorkLevel | "still" | undefined;
     readonly worldAnim?: WorldAnimMode | undefined;
     readonly expression?: WorldExpression | undefined;
     readonly animPhase?: number | undefined;
@@ -1977,6 +2011,8 @@ export interface MongleActorRig {
   }): void;
   /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
   isHoverTransitioning(): boolean;
+  /** 제독이 일하는 몸짓을 하는 중인지 반환한다(컴패니언이 그리는 횟수를 정할 때 쓴다). */
+  isWorkMotionActive(): boolean;
   dispose(): void;
 }
 
@@ -2307,6 +2343,26 @@ function fractNum(x: number): number {
 function smoothstepNum(edge0: number, edge1: number, x: number): number {
   const t = clampNum((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+/** 일하는 몸짓을 `gain`만큼 얹는다. 0이면 원래 자세 그대로다. */
+function applyAdmiralWorkPose(rig: ActorAnimRig, pose: AdmiralWorkPose, gain: number): void {
+  rig.offX = mixNum(rig.offX, pose.offX, gain);
+  rig.offY = mixNum(rig.offY, pose.offY, gain);
+  rig.scaleX = mixNum(rig.scaleX, pose.scaleX, gain);
+  rig.scaleY = mixNum(rig.scaleY, pose.scaleY, gain);
+  rig.scaleZ = mixNum(rig.scaleZ, pose.scaleZ, gain);
+  rig.roll = mixNum(rig.roll, pose.roll, gain);
+  rig.yawAdd = mixNum(rig.yawAdd, pose.yawAdd, gain);
+  rig.pitchAdd = mixNum(rig.pitchAdd, pose.pitchAdd, gain);
+  rig.eyeX = mixNum(rig.eyeX, pose.eyeX, gain);
+  rig.eyeY = mixNum(rig.eyeY, pose.eyeY, gain);
+  rig.wingFlapL = mixNum(rig.wingFlapL, pose.wingFlapL, gain);
+  rig.wingFlapR = mixNum(rig.wingFlapR, pose.wingFlapR, gain);
+  rig.fightPose = mixNum(rig.fightPose, pose.fightPose, gain);
+  rig.legStride = mixNum(rig.legStride, pose.legStride, gain);
+  rig.hatBounce += pose.hatBounce * gain;
+  if (gain > 0.5 && rig.exprMode === WORLD_EXPRESSION_CODE.focused) rig.exprMode = pose.exprMode;
 }
 
 interface ActorAnimInputs {
@@ -2972,6 +3028,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   const isStarlight = params.starlight === true;
   const isQuaker = !isStarlight && Boolean(params.quaker);
   const actorKind = isStarlight ? 2 : isQuaker ? 1 : 0;
+  const consoleAura = isStarlight && params.consoleAura === true;
   const phaseVal = params.baseId * 1.73;
   const boundRad = isStarlight ? 1.62 : 1.56;
   const initRgb = isStarlight
@@ -3017,6 +3074,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     depthWrite: true,
     defines: {
       ACTOR_KIND: actorKind,
+      ...(consoleAura ? { ADMIRAL_CONSOLE_AURA: 1 } : {}),
     },
     uniforms: {
       uViewProj: { value: new Matrix4() },
@@ -3057,6 +3115,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uWarmLightDir: { value: new Vector3(0.5, 0.35, 0.7).normalize() },
       uWarmLightStrength: { value: 0 },
       uLoopZero: { value: 0 },
+      ...(consoleAura ? { uAuraGain: { value: 0.66 } } : {}),
       uPropPasses: { value: 0 },
       uPropScaleIn: { value: 1.0 },
       uPropScaleOut: { value: 0.0 },
@@ -3071,7 +3130,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     vertexShader: ACTOR_VERTEX,
     fragmentShader: ACTOR_FRAGMENT,
   });
-  mat.customProgramCacheKey = () => `mongle-actor-${actorKind}`;
+  mat.customProgramCacheKey = () => `mongle-actor-${actorKind}${consoleAura ? "-console-aura" : ""}`;
 
   const shared = getSharedMongleRigResources();
 
@@ -3155,6 +3214,11 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let lastPoseElapsed = -1;
   let hoverAlpha = 0.0;
   let hoverTarget = 0.0;
+  const workPose = createAdmiralWorkPose();
+  let workGain = 0;
+  let workKind: AdmiralWorkKind | null = null;
+  let workSlot: number | null = null;
+  let workLevel: AdmiralWorkLevel = "calm";
 
   return {
     group,
@@ -3363,6 +3427,26 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         applyAdmiralRig(rigCurr, star, opts.worldAnim ?? "idle", animPhase);
       }
 
+      // 서서 일할 때만 몸짓을 한다. 걷거나 조작을 시작하면 곧바로 접는다.
+      const motion = isRigReducedMotion() ? "still" : opts.admiralWorkMotion ?? "calm";
+      const workAnim = star === "working" && opts.worldAnim?.startsWith("work-") ? opts.worldAnim : null;
+      if (workAnim && motion !== "still") {
+        if (workGain === 0) workSlot = null;
+        workLevel = motion;
+        workGain = Math.min(1, workGain + poseDt / 0.36);
+        const slot = admiralWorkSlot(admiralWorkTime(), workLevel);
+        if (slot !== workSlot) {
+          workSlot = slot;
+          workKind = opts.activity === "delegate" ? "delegate"
+            : workAnim === "work-run" ? null : resolveAdmiralWorkKind(workAnim);
+        }
+      } else {
+        workGain = motion === "still" ? 0 : Math.max(0, workGain - poseDt / 0.12);
+      }
+      if (star && workGain > 0) {
+        applyAdmiralWorkPose(rigCurr, sampleAdmiralWorkPose(workPose, workKind, admiralWorkTime(), workLevel), smoothstepNum(0, 1, workGain));
+      }
+
       // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)
       rigCurr.roll += flightRoll;
       if (nextWorldAnimCode === 16) {
@@ -3448,6 +3532,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       mat.uniforms["uPropScaleIn"]!.value = propScaleIn;
       mat.uniforms["uPropScaleOut"]!.value = propScaleOut;
       mat.uniforms["uRigExprMode"]!.value = rigCurr.exprMode;
+      if (consoleAura) mat.uniforms["uAuraGain"]!.value = opts.lightBackground ? 0.46 : 0.66;
       if (opts.rainUmbrella !== undefined) {
         mat.uniforms["uRainUmbrella"]!.value = Math.max(0, Math.min(1, opts.rainUmbrella));
       }
@@ -3497,6 +3582,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     },
     isHoverTransitioning() {
       return Math.abs(hoverTarget - hoverAlpha) >= 0.004;
+    },
+    isWorkMotionActive() {
+      return workGain > 0;
     },
     dispose() {
       mat.dispose();

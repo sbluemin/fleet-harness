@@ -120,6 +120,8 @@ export interface WorldAdmiralLiveState {
   readonly enabled: boolean;
   readonly starState: WorldAdmiralStarState;
   readonly starReason?: string | null | undefined;
+  /** 제독이 직접 하는 일의 종류. 작전만 진행 중이면 null이다. */
+  readonly activity?: MongleActivity | null | undefined;
   readonly hasError: boolean;
   readonly activeTasks: number;
   readonly working: boolean;
@@ -133,6 +135,7 @@ export interface WorldAdmiralLiveState {
 export interface WorldAdmiralRuntimeState {
   readonly enabled: boolean;
   readonly starState: WorldAdmiralStarState;
+  readonly activity?: MongleActivity | null | undefined;
   readonly hasError: boolean;
   readonly openAsksCount: number;
   readonly openAsksByCommodoreId: Readonly<Record<string, number>>;

@@ -1,3 +1,5 @@
+import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
 import {
   WORLD_ADMIRAL_IDLE_TRICKS,
   WORLD_ADMIRAL_IDLE_TRICK_DELAY_MS,
@@ -194,6 +196,7 @@ export function createAdmiralIdleTrickScheduler(): AdmiralIdleTrickScheduler {
 export interface MutablePlayerAdmiralPose {
   liftY: number;
   yaw: number;
+  activity: MongleActivity | null;
   worldAnim: WorldAnimMode;
   expression: WorldExpression;
   animPhase: number;
@@ -234,6 +237,7 @@ export function applyPlayerAdmiralRigPresentation(
   trickRemainingSec: number,
   trail: WorldAdmiralTrail,
   userControlActive: boolean,
+  activity: MongleActivity | null | undefined = null,
 ): void {
   // 4상태 후광(`uAdmiralState`)과 궤적(`uTrail`)은 조작 중에도 중첩 유지한다.
   pose.admiralStarState = starState;
@@ -254,6 +258,7 @@ export function applyPlayerAdmiralRigPresentation(
     {
       admiralStarState: starState,
       state: "idle",
+      activity,
       moving: false,
       focused: pose.isSelected,
       emoteKind: activeTrick,
@@ -264,6 +269,7 @@ export function applyPlayerAdmiralRigPresentation(
   );
 
   pose.worldAnim = pres.worldAnim;
+  if (starState === "working") pose.activity = activity ?? null;
   pose.expression = pres.expression;
   pose.animPhase = pres.animPhase;
   pose.blush = Math.max(pose.blush, pres.blush);
