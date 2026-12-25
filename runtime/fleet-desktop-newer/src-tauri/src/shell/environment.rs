@@ -47,6 +47,12 @@ const DESKTOP_CONTROL_ENV_KEYS: &[&str] = &[
     "FLEET_COMPUTER_USE_PLATFORM_VERSION",
     "FLEET_CONSOLE_DIR",
     "FLEET_CONSOLE_DATA_DIR",
+    // Console agent-session internal keys (prevent leakage when launched inside an existing Console session).
+    "FLEET_CONSOLE_SESSION_ID",
+    "FLEET_CONSOLE_WORKSPACE_SESSION_ID",
+    "FLEET_CONSOLE_AGENT_CALL_SESSION_ID",
+    "FLEET_CONSOLE_WORKSPACE_RUN_ID",
+    "FLEET_CONSOLE_PACKAGE_ROOT",
 ];
 
 #[derive(Debug, Clone)]
@@ -150,13 +156,16 @@ fn is_executable_file(path: &Path) -> bool {
     meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
 }
 
-/// Drops `NODE_OPTIONS`, `ELECTRON_*`, and Desktop control variables before passing to child.
+/// Drops `NODE_OPTIONS`, `ELECTRON_*`, Desktop control variables, and inherited Console
+/// session/hook variables (`FLEET_MOD_*`, `FLEET_COMPACT_*`) before passing to child.
 pub fn sanitize_environment(source: &HashMap<String, String>) -> HashMap<String, String> {
     let mut next = HashMap::with_capacity(source.len());
     for (key, value) in source {
         let upper = key.to_ascii_uppercase();
         if upper == "NODE_OPTIONS"
             || upper.starts_with("ELECTRON_")
+            || upper.starts_with("FLEET_MOD_")
+            || upper.starts_with("FLEET_COMPACT_")
             || DESKTOP_CONTROL_ENV_KEYS.contains(&upper.as_str())
         {
             continue;
@@ -358,6 +367,13 @@ mod tests {
         raw.insert("NODE_OPTIONS".into(), "--inspect".into());
         raw.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
         raw.insert("FLEET_CONSOLE_OWNER_ID".into(), "spoof".into());
+        raw.insert("FLEET_CONSOLE_SESSION_ID".into(), "s1".into());
+        raw.insert("FLEET_CONSOLE_WORKSPACE_SESSION_ID".into(), "ws1".into());
+        raw.insert("FLEET_CONSOLE_AGENT_CALL_SESSION_ID".into(), "ac1".into());
+        raw.insert("FLEET_CONSOLE_WORKSPACE_RUN_ID".into(), "wr1".into());
+        raw.insert("FLEET_CONSOLE_PACKAGE_ROOT".into(), "/old/console".into());
+        raw.insert("FLEET_MOD_TOKEN".into(), "tok".into());
+        raw.insert("FLEET_COMPACT_HOOK_TOKEN".into(), "ctok".into());
         raw.insert("FLEET_DATA_DIR".into(), "/tmp/isolated".into());
         let cleaned = sanitize_environment(&raw);
         assert_eq!(cleaned.get("PATH").map(String::as_str), Some("/usr/bin"));
@@ -365,9 +381,20 @@ mod tests {
             cleaned.get("FLEET_DATA_DIR").map(String::as_str),
             Some("/tmp/isolated")
         );
-        assert!(!cleaned.contains_key("NODE_OPTIONS"));
-        assert!(!cleaned.contains_key("ELECTRON_RUN_AS_NODE"));
-        assert!(!cleaned.contains_key("FLEET_CONSOLE_OWNER_ID"));
+        for dropped in [
+            "NODE_OPTIONS",
+            "ELECTRON_RUN_AS_NODE",
+            "FLEET_CONSOLE_OWNER_ID",
+            "FLEET_CONSOLE_SESSION_ID",
+            "FLEET_CONSOLE_WORKSPACE_SESSION_ID",
+            "FLEET_CONSOLE_AGENT_CALL_SESSION_ID",
+            "FLEET_CONSOLE_WORKSPACE_RUN_ID",
+            "FLEET_CONSOLE_PACKAGE_ROOT",
+            "FLEET_MOD_TOKEN",
+            "FLEET_COMPACT_HOOK_TOKEN",
+        ] {
+            assert!(!cleaned.contains_key(dropped), "expected stripped: {dropped}");
+        }
     }
 
     #[test]

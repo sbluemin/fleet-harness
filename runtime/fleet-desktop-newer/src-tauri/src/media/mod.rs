@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod fonts;
 pub mod frames;
 mod preview;
+pub mod publisher;
 
 use std::sync::Arc;
 
@@ -35,7 +36,12 @@ fn validate_empty_object(args: &Value) -> std::result::Result<(), BridgeError> {
 pub fn build(ctx: &Ctx, deps: Deps) -> Result<()> {
     let font_scale = Arc::new(Mutex::new(1.0_f64));
     let scale_for_bootstrap = font_scale.clone();
-    let previews = preview::PreviewManager::new(ctx.clone(), deps.connections, deps.managed);
+    let previews = preview::PreviewManager::new(
+        ctx.clone(),
+        deps.connections.clone(),
+        deps.managed.clone(),
+    );
+    publisher::build(ctx, deps)?;
 
     ctx.bridge.section(Role::Main, "fonts", move |_| {
         let scale = *scale_for_bootstrap.lock();

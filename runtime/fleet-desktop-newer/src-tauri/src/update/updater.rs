@@ -30,8 +30,7 @@ use crate::core::{
 
 pub const FEED_FILENAME: &str = "latest-newer-mac.yml";
 const PROD_FEED_BASE: &str = "https://github.com/sbluemin/fleet-harness/releases/latest/download";
-const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
-const INITIAL_CHECK_DELAY: Duration = Duration::from_secs(30);
+const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const FEED_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_FEED_BYTES: usize = 512 * 1024;
@@ -344,7 +343,6 @@ impl ShellUpdater {
         if updater.is_enabled() {
             let bg = updater.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(INITIAL_CHECK_DELAY).await;
                 loop {
                     bg.check().await;
                     tokio::time::sleep(PERIODIC_CHECK_INTERVAL).await;

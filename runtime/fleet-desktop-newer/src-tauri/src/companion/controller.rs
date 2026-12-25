@@ -634,7 +634,7 @@ impl CompanionController {
             let builder = ctx_for_build
                 .host
                 .window(OVERLAY_LABEL, Role::CompanionOverlay, ctx_for_build.hub.clone(), &shim)
-                .title("Fleet Companion")
+                .title("Fleet Desktop Companion")
                 .decorations(false)
                 .transparent(true)
                 .shadow(false)
@@ -781,7 +781,7 @@ impl CompanionController {
             let builder = ctx_for_build
                 .host
                 .window(CHAT_LABEL, Role::CompanionChat, ctx_for_build.hub.clone(), &shim)
-                .title("Admiral Chat")
+                .title("Fleet Companion Chat")
                 .decorations(false)
                 .transparent(false)
                 .shadow(true)
