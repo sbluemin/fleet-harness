@@ -2,6 +2,8 @@
 
 import { BufferAttribute, BufferGeometry, Color, type Group, type Material, Mesh, Sphere, Vector3 } from "three";
 
+import { type Bounds, touchesAny } from "./scene-rebuild-diff.js";
+
 /** 구획 하나의 한 변 칸 수. 모든 구획이 같아 색인과 버퍼를 돌려쓴다. */
 const SEGMENTS = 44;
 const SIDE = SEGMENTS + 1;
@@ -31,8 +33,8 @@ export interface TerrainTilesOptions {
 }
 
 export interface TerrainTiles {
-  /** 높이나 색이 바뀐 뒤 카메라 둘레와 먼 바탕을 곧바로 다시 만든다. */
-  rebuild(): void;
+  /** 높이나 색이 바뀐 범위에 걸친 구획을 곧바로 다시 만든다. 아직 아무것도 없으면 카메라 둘레와 먼 바탕을 모두 만든다. */
+  refresh(changed: readonly Bounds[]): void;
   update(cameraX: number, cameraY: number, cameraZ: number): void;
   dispose(): void;
 }
@@ -111,13 +113,10 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
     };
   }
 
-  let roots: TerrainNode[] = [];
-  function resetRoots(): void {
-    roots = [];
-    for (let iz = 0; iz < size / ROOT_SIZE; iz += 1) {
-      for (let ix = 0; ix < size / ROOT_SIZE; ix += 1) {
-        roots.push(createNode(ix * ROOT_SIZE - size / 2, iz * ROOT_SIZE - size / 2, ROOT_SIZE));
-      }
+  const roots: TerrainNode[] = [];
+  for (let iz = 0; iz < size / ROOT_SIZE; iz += 1) {
+    for (let ix = 0; ix < size / ROOT_SIZE; ix += 1) {
+      roots.push(createNode(ix * ROOT_SIZE - size / 2, iz * ROOT_SIZE - size / 2, ROOT_SIZE));
     }
   }
 
@@ -270,13 +269,20 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
     selectedZ = camera.z;
   }
 
-  resetRoots();
-
   return {
-    rebuild() {
-      for (const node of [...live]) release(node);
-      resetRoots();
-      for (const root of roots) build(root);
+    refresh(changed) {
+      if (live.size === 0) {
+        for (const root of roots) build(root);
+      } else {
+        for (const node of [...live]) {
+          // 법선은 한 칸 바깥 높이까지 읽는다.
+          const pad = node.size / SEGMENTS;
+          if (!touchesAny(changed, node.x - pad, node.z - pad, node.x + node.size + pad, node.z + node.size + pad)) continue;
+          // 지금 화면을 이루는 구획은 비우지 않고 그 자리에서 고친다. 나머지는 다시 필요할 때 만든다.
+          if (node.size === ROOT_SIZE || node.lastUsed === selection) build(node);
+          else release(node);
+        }
+      }
       for (;;) {
         selectAll();
         if (waiting.length === 0) break;

@@ -5,6 +5,7 @@ import type { Color } from "three";
 import type { RegionPlacement } from "../regions/region-contract.js";
 import type { SceneContext } from "./scene-context.js";
 import { roadRibbonHalfWidth } from "./scene-math.js";
+import type { RebuildInputCollector } from "./scene-rebuild-diff.js";
 
 export interface PrecomputedRoadSeg {
   readonly seg: RoadSegment;
@@ -36,6 +37,23 @@ export interface RoadSegment {
   readonly tint?: { readonly color: Color; readonly placement: RegionPlacement } | undefined;
 }
 
+/** 길 구간이 거리 조회 결과를 바꿀 수 있는 여유. `rebuildRoadSpatialIndex`가 구간을 등록하는 상자와 같다. */
+function roadReach(seg: RoadSegment): number {
+  return seg.width + Math.abs(seg.curveAmp) + Math.abs(seg.curveAmp2 ?? 0) + 4.5;
+}
+
+/** 길 구간을 재건 입력으로 더한다. `prefix`에는 길 자체 말고도 결과를 바꾸는 값을 넣는다. */
+export function addRoadInput(inputs: RebuildInputCollector, seg: RoadSegment, prefix = ""): void {
+  const pad = roadReach(seg);
+  inputs.add(
+    `r${prefix},${seg.ax},${seg.az},${seg.bx},${seg.bz},${seg.width},${seg.curveAmp},${seg.curvePhase},${seg.curveAmp2 ?? 0},${seg.curvePhase2 ?? 0}`,
+    Math.min(seg.ax, seg.bx) - pad,
+    Math.min(seg.az, seg.bz) - pad,
+    Math.max(seg.ax, seg.bx) + pad,
+    Math.max(seg.az, seg.bz) + pad,
+  );
+}
+
 export function rebuildRoadSpatialIndex(ctx: SceneContext): void {
   const { roadGrid } = ctx.roads;
   const list: PrecomputedRoadSeg[] = new Array(ctx.roads.roadSegments.length);
@@ -49,7 +67,7 @@ export function rebuildRoadSpatialIndex(ctx: SceneContext): void {
     const perpX = -vz * invLen;
     const perpZ = vx * invLen;
     const maxCurve = Math.abs(seg.curveAmp) + Math.abs(seg.curveAmp2 ?? 0);
-    const pad = seg.width + maxCurve + 4.5;
+    const pad = roadReach(seg);
     const minX = Math.min(seg.ax, seg.bx) - pad;
     const maxX = Math.max(seg.ax, seg.bx) + pad;
     const minZ = Math.min(seg.az, seg.bz) - pad;

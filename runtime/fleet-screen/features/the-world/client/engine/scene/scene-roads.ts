@@ -29,8 +29,10 @@ import type { SceneContext } from "./scene-context.js";
 import { freezeStaticObjectTree, hash2, isInBrookChannel, roadRibbonHalfWidth, smoothstep } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addHangingStreetlamp, addWoodenSignpost } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { type Bounds, changedBounds, RebuildInputCollector, type RebuildInputs, touchesAny } from "./scene-rebuild-diff.js";
 import { isMeadowGround } from "./scene-regions.js";
 import {
+  addRoadInput,
   distSqPointToSegment2D,
   minRoadDistance,
   type PrecomputedRoadSeg,
@@ -55,6 +57,11 @@ export interface RoadsState {
   roadQueryScratch: number[];
   minRoadDistScratch: { dist: number; halfWidth: number; };
   roadSegments: RoadSegment[];
+  /** 큰 길과 마을 길의 리본. 재건 묶음 밖에 두고 바뀐 구획만 갈아 끼운다. */
+  ribbonGroup: Group;
+  ribbonTiles: Map<string, RoadRibbonTile>;
+  /** `ribbonTiles`를 마지막으로 만들 때의 조건. */
+  ribbonInputs: RebuildInputs;
 }
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
@@ -64,6 +71,10 @@ export function initRoadsState(ctx: SceneContext): void {
   ctx.roads.roadQueryScratch = [];
   ctx.roads.minRoadDistScratch = { dist: 999, halfWidth: 1.35 };
   ctx.roads.roadSegments = [];
+  ctx.roads.ribbonGroup = new Group();
+  ctx.roads.ribbonGroup.name = "meadow-road-ribbon-group";
+  ctx.roads.ribbonTiles = new Map();
+  ctx.roads.ribbonInputs = new Map();
 }
 
 /** 길 리본 머티리얼을 만든다. */
@@ -110,16 +121,29 @@ export function setupRoadMaterials(ctx: SceneContext): void {
   }));
 }
 
+/** 다리 상판과 아주 짧은 토막은 리본을 깔지 않는다. */
+function isRibbonSegment(seg: RoadSegment): boolean {
+  return !seg.isBridgeDeck && Math.hypot(seg.bx - seg.ax, seg.bz - seg.az) >= 0.4;
+}
+
+/** 길 리본 한 구획. 재건해도 닿는 것이 바뀌지 않으면 그대로 다시 쓴다. */
+interface RoadRibbonTile {
+  readonly group: Group;
+  readonly geometry: BufferGeometry;
+}
+
 /**
  * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 구획별 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
+ * `keep`이 참이라고 한 구획은 만들지 않고, 모든 구획의 이름을 돌려준다.
  * - 5점 횡단면(0..1)과 전체 도로 합집합 정규 거리(`aRoadEdge`)로 교차로 내부 어두운 경계 띠를 없애고,
  *   정적 가로등/모닥불 온기(`aLampWarm`)를 정점에 베이킹해 야간 가로등 아래만 은은한 호박빛이 스미게 한다.
  */
-export function buildRoadRibbonMesh(
+function buildRoadRibbonTiles(
   ctx: SceneContext,
   segments: readonly RoadSegment[],
   villages: readonly WorldVillageSpec[],
-): Group | null {
+  keep: (key: string, bounds: Bounds) => boolean,
+): { readonly keys: ReadonlySet<string>; readonly built: ReadonlyMap<string, RoadRibbonTile> } {
   const { campfireGroundAnchors, lampGroundAnchors } = ctx.architecture;
   const highTierPlazas = villages.filter((v) => isStonePavedVillage(v));
   interface RoadPolylineCache {
@@ -136,9 +160,8 @@ export function buildRoadRibbonMesh(
 
   const caches: RoadPolylineCache[] = [];
   for (const seg of segments) {
-    if (seg.isBridgeDeck) continue;
+    if (!isRibbonSegment(seg)) continue;
     const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
-    if (segLen < 0.4) continue;
     const halfW = roadRibbonHalfWidth(seg.width);
     const samples = Math.max(4, Math.ceil(segLen / 0.90));
     const xs = new Float32Array(samples + 1);
@@ -169,8 +192,6 @@ export function buildRoadRibbonMesh(
       segLen,
     });
   }
-
-  if (caches.length === 0) return null;
 
   const cacheGrid = new SpatialGrid2D(WORLD_SPATIAL_GRID_HALF_EXTENT, 16, 4096);
   const cacheHits: number[] = [];
@@ -227,6 +248,21 @@ export function buildRoadRibbonMesh(
     return Math.min(1.0, warm);
   };
 
+  // 구획은 구간의 시작점으로 나누므로, 구획의 범위는 그 안 구간들의 범위다. 끝을 늘인 만큼 더 잡는다.
+  const chunkBounds = new Map<string, { minX: number; minZ: number; maxX: number; maxZ: number }>();
+  const chunkKeys = caches.map((cache) => {
+    const key = `${Math.floor(cache.xs[0]! / ROAD_CHUNK_SIZE)}:${Math.floor(cache.zs[0]! / ROAD_CHUNK_SIZE)}`;
+    const pad = cache.halfW * 1.28;
+    const bounds = chunkBounds.get(key) ?? { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    bounds.minX = Math.min(bounds.minX, cache.minX - pad);
+    bounds.minZ = Math.min(bounds.minZ, cache.minZ - pad);
+    bounds.maxX = Math.max(bounds.maxX, cache.maxX + pad);
+    bounds.maxZ = Math.max(bounds.maxZ, cache.maxZ + pad);
+    chunkBounds.set(key, bounds);
+    return key;
+  });
+  const kept = new Set([...chunkBounds].filter(([key, bounds]) => keep(key, bounds)).map(([key]) => key));
+
   const chunks = new Map<string, RoadRibbonChunk>();
   const COLS = 5;
 
@@ -235,7 +271,8 @@ export function buildRoadRibbonMesh(
     const seg = cache.seg;
     const segLen = cache.segLen;
     const halfW = cache.halfW;
-    const chunkKey = `${Math.floor(cache.xs[0]! / ROAD_CHUNK_SIZE)}:${Math.floor(cache.zs[0]! / ROAD_CHUNK_SIZE)}`;
+    const chunkKey = chunkKeys[si]!;
+    if (kept.has(chunkKey)) continue;
     let chunk = chunks.get(chunkKey);
     if (!chunk) {
       chunk = { positions: [], roadEdges: [], lampWarms: [], tints: [], indices: [] };
@@ -248,7 +285,7 @@ export function buildRoadRibbonMesh(
     const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / ROAD_RIBBON_STEP));
     // 세그먼트별 미세 고도 오프셋(0..0.0085m)으로 평지 교차점에서도 깊이 선패스 단일 승자 확정
     // (최대 yLift 0.0285m < 캐릭터 AO 블롭 0.032m < 가로등 헤일로 0.068m)
-    const yLift = 0.020 + (si % 48) * 0.00018;
+    const yLift = 0.020 + (si % ROAD_LIFT_STEPS) * 0.00018;
 
     for (let i = 0; i <= steps; i += 1) {
       const uStep = i / steps;
@@ -312,15 +349,29 @@ export function buildRoadRibbonMesh(
     }
   }
 
+  const built = new Map<string, RoadRibbonTile>();
+  for (const [key, chunk] of chunks) built.set(key, createRoadRibbonTile(ctx, chunk));
+  return { keys: new Set(chunkKeys), built };
+}
+
+/** 재건과 따로 놓이는 짧은 길(캠프 진입로)의 리본. */
+export function buildRoadRibbonMesh(
+  ctx: SceneContext,
+  segments: readonly RoadSegment[],
+  villages: readonly WorldVillageSpec[],
+): Group | null {
+  const { built } = buildRoadRibbonTiles(ctx, segments, villages, () => false);
+  if (built.size === 0) return null;
   const group = new Group();
-  group.name = "meadow-road-ribbon-group";
-  for (const chunk of chunks.values()) mountRoadRibbonChunk(ctx, group, chunk);
+  for (const tile of built.values()) group.add(tile.group);
   return group;
 }
 
 /** 보이는 구획의 길만 그리도록 리본을 나누는 한 변(m)과 진행 방향 표본 간격(m). */
 const ROAD_CHUNK_SIZE = 264;
 const ROAD_RIBBON_STEP = 1.4;
+/** 길마다 다른 미세 높이의 가짓수. */
+const ROAD_LIFT_STEPS = 48;
 
 interface RoadRibbonChunk {
   readonly positions: number[];
@@ -330,7 +381,8 @@ interface RoadRibbonChunk {
   readonly indices: number[];
 }
 
-function mountRoadRibbonChunk(ctx: SceneContext, group: Group, chunk: RoadRibbonChunk): void {
+function createRoadRibbonTile(ctx: SceneContext, chunk: RoadRibbonChunk): RoadRibbonTile {
+  const group = new Group();
   const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
   const { positions, roadEdges, lampWarms, tints, indices } = chunk;
   const geo = new BufferGeometry();
@@ -348,6 +400,7 @@ function mountRoadRibbonChunk(ctx: SceneContext, group: Group, chunk: RoadRibbon
   const colorMesh = new Mesh(geo, roadRibbonMat);
   colorMesh.renderOrder = 1;
   group.add(colorMesh);
+  return { group, geometry: geo };
 }
 
 /** 광장·목교·마을 정문을 잇는 길 구간 목록을 만든다. */
@@ -614,14 +667,52 @@ export function placeRoadMilestones(ctx: SceneContext, pass: WorldRebuildPass): 
 
 /** 가로등·모닥불 앵커 수집이 끝난 뒤 길 리본 메쉬를 올린다. */
 export function mountRoadRibbon(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const { villages, worldEpochGroup } = pass;
-
+  const { root } = ctx.core;
+  const { ribbonGroup, ribbonTiles, roadSegments } = ctx.roads;
   // 4a. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (가로등·모닥불 앵커 수집 완료 후 정점 온기 베이킹 + 교차로 깊이 선패스)
-  const roadRibbonMesh = buildRoadRibbonMesh(ctx, ctx.roads.roadSegments, villages);
-  if (roadRibbonMesh) {
-    worldEpochGroup.add(roadRibbonMesh);
-    freezeStaticObjectTree(roadRibbonMesh);
+  const inputs = collectRibbonInputs(ctx, pass.villages);
+  const changed = changedBounds(ctx.roads.ribbonInputs, inputs);
+  const { keys, built } = buildRoadRibbonTiles(ctx, roadSegments, pass.villages, (key, bounds) =>
+    ribbonTiles.has(key) && !touchesAny(changed, bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ));
+  for (const [key, tile] of [...ribbonTiles]) {
+    if (keys.has(key) && !built.has(key)) continue;
+    ribbonGroup.remove(tile.group);
+    tile.geometry.dispose();
+    ribbonTiles.delete(key);
   }
+  for (const [key, tile] of built) {
+    ribbonTiles.set(key, tile);
+    ribbonGroup.add(tile.group);
+    freezeStaticObjectTree(tile.group);
+  }
+  ctx.roads.ribbonInputs = inputs;
+  if (!ribbonGroup.parent) root.add(ribbonGroup);
+}
+
+export function disposeRoadRibbon(ctx: SceneContext): void {
+  for (const tile of ctx.roads.ribbonTiles.values()) tile.geometry.dispose();
+  ctx.roads.ribbonTiles.clear();
+  ctx.roads.ribbonGroup.removeFromParent();
+}
+
+/** 길 리본의 모양, 가장자리, 등불 온기를 정하는 것 가운데 재건 때 바뀔 수 있는 것. */
+function collectRibbonInputs(ctx: SceneContext, villages: readonly WorldVillageSpec[]): RebuildInputs {
+  const { campfireGroundAnchors, lampGroundAnchors } = ctx.architecture;
+  const inputs = new RebuildInputCollector();
+  let order = 0;
+  for (const segment of ctx.roads.roadSegments) {
+    if (!isRibbonSegment(segment)) continue;
+    // 교차로에서 이길 쪽을 정하는 높이 차이는 길의 순번을 따른다.
+    addRoadInput(inputs, segment, `${order % ROAD_LIFT_STEPS}`);
+    order += 1;
+  }
+  for (const v of villages) {
+    inputs.addCircle(`v${v.x},${v.z},${v.radius},${v.gateAngle},${v.overallTier},${isStonePavedVillage(v)}`, v.x, v.z, v.radius + 6);
+  }
+  for (const t of ctx.terrain.terrainZoneCache) inputs.addCircle(`t${t.x},${t.z},${t.outerR},${t.targetH}`, t.x, t.z, t.outerR);
+  for (const a of lampGroundAnchors) inputs.addCircle(`l${a.x},${a.z}`, a.x, a.z, 6);
+  for (const a of campfireGroundAnchors) inputs.addCircle(`c${a.x},${a.z}`, a.x, a.z, 7.6);
+  return inputs.finish();
 }
 
 /** 길 리본 셰이더 유니폼을 갱신한다. */
