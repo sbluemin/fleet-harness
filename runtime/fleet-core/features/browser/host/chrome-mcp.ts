@@ -13,6 +13,7 @@ import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admir
 import { z } from "zod";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
+import { BROWSER_SCREENSHOT_KEEP_LIMIT } from "./screenshot-store.js";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, validateBrowserUploadFiles } from "./service.js";
 import {
   SESSION_BROWSER_OWNER_PREFIX,
@@ -194,7 +195,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "capture",
-    description: "JPEG screenshot of Chrome tab (optional [x,y,w,h] region).",
+    description: `JPEG screenshot of Chrome tab (optional [x,y,w,h] region). File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
     parameters: {
       type: "object",
       properties: {
@@ -644,8 +645,16 @@ function formatChromeValue(
       return { content: [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }], isError: false };
     }
     try {
-      const filePath = deps.screenshots.save(owner, Buffer.from(shot.data, "base64"), "jpg");
-      return { content: [{ type: "text", text: `${geometry}\nSaved locally: ${filePath}` }], isError: false };
+      const bytes = Buffer.from(shot.data, "base64");
+      const saved = deps.screenshots.saveWithMeta
+        ? deps.screenshots.saveWithMeta(owner, bytes, "jpg")
+        : { filePath: deps.screenshots.save(owner, bytes, "jpg"), retainedCount: 0, keepLimit: deps.screenshots.keepLimit ?? BROWSER_SCREENSHOT_KEEP_LIMIT, pruned: [] as readonly string[] };
+      const retentionLine = saved.pruned.length > 0
+        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount}/${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
+        : saved.retainedCount > 0
+          ? `\nRetention: ${saved.retainedCount}/${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
+          : "";
+      return { content: [{ type: "text", text: `${geometry}${retentionLine}\nSaved locally: ${saved.filePath}` }], isError: false };
     } catch {
       return { content: [{ type: "text", text: `${geometry}\nCould not write image file locally.` }], isError: false };
     }

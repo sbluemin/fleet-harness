@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
-import { createBrowserScreenshotStore, resolveBrowserScreenshotNamespaceRoot } from "../features/browser/host/screenshot-store.js";
+import { BROWSER_SCREENSHOT_KEEP_LIMIT, createBrowserScreenshotStore, resolveBrowserScreenshotNamespaceRoot } from "../features/browser/host/screenshot-store.js";
 import { BrowserService } from "../features/browser/host/service.js";
 import { CdpError, type CdpEvent, type CdpListener } from "../features/browser/host/cdp.js";
 import type { DesktopEngine } from "../features/browser/host/desktop-engine.js";
@@ -833,6 +833,168 @@ describe("objectiveRecord browser tool target admission", () => {
       expect(service.networkRequests(OBJECTIVE, { tabId: tabA.id, includeDataUrls: true }).map((r) => r.requestId)).toEqual(["r1", "r2"]);
     } finally {
       await service.dispose();
+    }
+  });
+
+  it("skips scrollIntoView for edge-clipped click and hover targets whose action point is already hit-testable, while scrolling occluded or off-screen ones", async () => {
+    let rect = { left: 1237, top: 75, right: 1281, bottom: 119, width: 44, height: 44 };
+    let occluded = false;
+    let scrollCalls = 0;
+    const makeFakeDom = () => {
+      const fakeBtn: Record<string, unknown> = {
+        tagName: "BUTTON",
+        id: "edge-btn",
+        innerText: "Edge",
+        disabled: false,
+        isConnected: true,
+        classList: [],
+        getBoundingClientRect: () => rect,
+        getClientRects: () => [rect],
+        getAttribute: () => null,
+        closest: () => null,
+        contains: (other: unknown) => other === fakeBtn,
+        scrollIntoView: () => {
+          scrollCalls += 1;
+          rect = { left: 618, top: 378, right: 662, bottom: 422, width: 44, height: 44 };
+          occluded = false;
+        },
+        getRootNode: () => fakeDoc,
+      };
+      const cover = { tagName: "HEADER", id: "sticky", classList: [], innerText: "", disabled: false };
+      const fakeDoc: Record<string, unknown> = {
+        elementFromPoint: (x: number, y: number) => {
+          if (x < 0 || x >= 1280 || y < 0 || y >= 800) return null;
+          if (occluded) return cover;
+          return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom ? fakeBtn : null;
+        },
+        defaultView: null as unknown,
+      };
+      const fakeWin: Record<string, unknown> = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        visualViewport: { offsetLeft: 0, offsetTop: 0, width: 1280, height: 800, scale: 1 },
+        getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      };
+      fakeWin.top = fakeWin;
+      fakeDoc.defaultView = fakeWin;
+      fakeBtn.ownerDocument = fakeDoc;
+      return { fakeBtn, fakeDoc, fakeWin };
+    };
+    const desktop = createStubDesktop({ layout: { width: 1280, height: 800 } });
+    const baseSend = desktop.send.bind(desktop);
+    desktop.send = async <T>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> => {
+      if (method === "Accessibility.getFullAXTree") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
+            { nodeId: "2", role: { value: "button" }, name: { value: "Edge" }, backendDOMNodeId: 201 },
+          ],
+        } as T;
+      }
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-edge" } } as T;
+      if (method === "DOM.getBoxModel") {
+        return { model: { content: [rect.left, rect.top, rect.right, rect.top, rect.right, rect.bottom, rect.left, rect.bottom] } } as T;
+      }
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        const { fakeBtn, fakeDoc, fakeWin } = makeFakeDom();
+        const compiled = new Function("window", "document", `return (${fn}).call(this);`);
+        return { result: { value: compiled.call(fakeBtn, fakeWin, fakeDoc) } } as T;
+      }
+      return baseSend<T>(method, params, sessionId);
+    };
+    const service = createService(desktop);
+    try {
+      const tab = await service.createTab(OBJECTIVE, "https://example.test/edge", "agent", { show: true });
+      const snap = await service.readPage(OBJECTIVE, { tabId: tab.id });
+      const ref = /\[(ref_o\d+_1)\]/.exec(snap.text)![1]!;
+
+      // Slightly clipped on the right (right=1281 > 1280) with visible hit-testable center (1259, 97): no scroll.
+      await service.clickRef(OBJECTIVE, ref, {}, tab.id);
+      await service.hoverRef(OBJECTIVE, ref, {}, tab.id);
+      expect(scrollCalls).toBe(0);
+
+      // Edge-clipped and occluded (e.g. under sticky header): scrolls into view and succeeds.
+      occluded = true;
+      await service.clickRef(OBJECTIVE, ref, {}, tab.id);
+      expect(scrollCalls).toBe(1);
+
+      // Fully off-screen: scrolls into view on hover.
+      rect = { left: 100, top: 1200, right: 144, bottom: 1244, width: 44, height: 44 };
+      await service.hoverRef(OBJECTIVE, ref, {}, tab.id);
+      expect(scrollCalls).toBe(2);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("reports a non-displayed tab's actual native pane size in tabs_context and navigate instead of the 1280x800 default", async () => {
+    const desktop = createStubDesktop({ layout: { width: 829, height: 1188 } });
+    const service = createService(desktop);
+    const { screenshots } = store();
+    try {
+      const specs = createBrowserToolSpecs({ service, screenshots });
+      const navigateTool = specs.find((s) => s.id === "navigate")!;
+      const tabsContextTool = specs.find((s) => s.id === "tabs_context")!;
+      const resizeTool = specs.find((s) => s.id === "resize_window")!;
+      const ctx = { sessionLabel: OBJECTIVE, participantId: "agent-1", spaceId: "commodore:c1", ownerId: "obj-1", signal: new AbortController().signal } as never;
+
+      const navRes = await navigateTool.execute({ url: "https://example.test/" }, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(navRes.isError).toBe(false);
+      expect(JSON.parse(navRes.content[0]!.text).viewport).toEqual({ width: 829, height: 1188, preset: "responsive" });
+
+      const ctxRes = await tabsContextTool.execute({}, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(JSON.parse(ctxRes.content[0]!.text).viewport).toEqual({ width: 829, height: 1188, preset: "responsive" });
+
+      // Explicit space emulation continues to report the emulated size.
+      await resizeTool.execute({ preset: "mobile" }, ctx);
+      const mobileCtx = await tabsContextTool.execute({}, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(JSON.parse(mobileCtx.content[0]!.text).viewport).toEqual({ width: 375, height: 812, preset: "mobile" });
+    } finally {
+      service.endAgentSession(OBJECTIVE);
+      await service.dispose();
+      screenshots.cleanup();
+    }
+  });
+
+  it("retains captures up to the configured limit and notifies when older captures are pruned", async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), "browser-screenshot-limit-"));
+    const defaultStore = createBrowserScreenshotStore({ dataDir });
+    expect(defaultStore.keepLimit).toBe(BROWSER_SCREENSHOT_KEEP_LIMIT);
+    expect(defaultStore.keepLimit).toBeGreaterThanOrEqual(40);
+    defaultStore.cleanup();
+
+    const smallDir = mkdtempSync(path.join(tmpdir(), "browser-screenshot-prune-"));
+    const screenshots = createBrowserScreenshotStore({ dataDir: smallDir, keepPerObjective: 2 });
+    try {
+      const desktop = createStubDesktop({ layout: { width: 800, height: 600 } });
+      const service = createService(desktop);
+      try {
+        const specs = createBrowserToolSpecs({ service, screenshots });
+        const captureTool = specs.find((s) => s.id === "capture")!;
+        expect(captureTool.description).toContain("2 captures per objective");
+        const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+        const created = await specs.find((s) => s.id === "tabs_create")!.execute({}, ctx) as { content: { text: string }[] };
+        const { tabId } = JSON.parse(created.content[0]!.text) as { tabId: string };
+
+        const first = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };
+        const firstPath = /Read the image file to see it: (.+)$/.exec(first.content[0]!.text)![1]!;
+        expect(first.content[0]!.text).toContain("1/2 captures retained");
+        expect(existsSync(firstPath)).toBe(true);
+
+        const second = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };
+        expect(second.content[0]!.text).toContain("2/2 captures retained");
+        expect(existsSync(firstPath)).toBe(true);
+
+        const third = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };
+        expect(third.content[0]!.text).toContain("removed oldest capture(s): shot-0001.jpg");
+        expect(existsSync(firstPath)).toBe(false);
+      } finally {
+        service.endAgentSession(OBJECTIVE);
+        await service.dispose();
+      }
+    } finally {
+      screenshots.cleanup();
     }
   });
 });

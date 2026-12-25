@@ -13,12 +13,23 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync, writeF
 
 const SCREENSHOT_NAMESPACE_PREFIX = "fleet-browser-shots-";
 const SCREENSHOT_FILE_MODE = 0o600;
-/** Objective 마다 남기는 장수 — 에이전트가 직전 화면들을 되짚을 만큼만 두고 그 앞은 버린다. */
-const KEEP_PER_OBJECTIVE = 12;
+/** Objective 마다 남기는 장수 — 여러 화면·전후 비교에 충분한 여유를 두고 넘친 앞 장만 순서대로 비운다. */
+export const BROWSER_SCREENSHOT_KEEP_LIMIT = 40;
+
+export interface BrowserScreenshotSaveResult {
+  readonly filePath: string;
+  readonly retainedCount: number;
+  readonly keepLimit: number;
+  readonly pruned: readonly string[];
+}
 
 export interface BrowserScreenshotStore {
+  /** Objective 당 최대 보관 장수. */
+  readonly keepLimit: number;
   /** 바이트를 파일로 놓고 절대 경로를 돌려준다. */
   save(objectiveId: string, bytes: Buffer, ext: "jpg" | "png"): string;
+  /** 바이트를 파일로 놓고 경로와 보관·삭제 내역을 함께 돌려준다. */
+  saveWithMeta?(objectiveId: string, bytes: Buffer, ext: "jpg" | "png"): BrowserScreenshotSaveResult;
   /** 이 Objective 의 스크린샷을 모두 거둔다. */
   release(objectiveId: string): void;
   /** 서버 종료 — 이 프로세스가 남긴 스크린샷을 거둔다. */
@@ -31,7 +42,10 @@ export function resolveBrowserScreenshotNamespaceRoot(dataDir: string): string {
   return path.join(path.resolve(os.tmpdir()), `${SCREENSHOT_NAMESPACE_PREFIX}${hash}`);
 }
 
-export function createBrowserScreenshotStore(options: { readonly dataDir: string; readonly log?: (message: string) => void }): BrowserScreenshotStore {
+export function createBrowserScreenshotStore(options: { readonly dataDir: string; readonly keepPerObjective?: number; readonly log?: (message: string) => void }): BrowserScreenshotStore {
+  const keepLimit = typeof options.keepPerObjective === "number" && Number.isInteger(options.keepPerObjective) && options.keepPerObjective >= 1
+    ? options.keepPerObjective
+    : BROWSER_SCREENSHOT_KEEP_LIMIT;
   const namespaceRoot = resolveBrowserScreenshotNamespaceRoot(options.dataDir);
   const counters = new Map<string, number>();
   /** 이 프로세스가 만든 Objective 디렉터리. 회수는 여기 있는 것만 건드린다. */
@@ -61,35 +75,48 @@ export function createBrowserScreenshotStore(options: { readonly dataDir: string
   const objectiveRecordDir = (objectiveId: string) =>
     path.join(namespaceRoot, `op-${crypto.createHash("sha256").update(objectiveId).digest("hex").slice(0, 12)}`);
 
-  const prune = (dir: string): void => {
+  const prune = (dir: string): { readonly retainedCount: number; readonly pruned: readonly string[] } => {
     try {
       // 나이는 이름의 사전순이 아니라 일련번호가 정한다 — 자리수를 넘긴 번호(shot-10000)가 사전순으로 앞서면
       // 방금 쓴 장을 지우고 없는 경로를 돌려주게 된다.
       const files = readdirSync(dir)
         .filter((name) => /^shot-\d+\./.test(name))
         .sort((a, b) => Number.parseInt(a.slice(5), 10) - Number.parseInt(b.slice(5), 10));
-      for (const name of files.slice(0, Math.max(0, files.length - KEEP_PER_OBJECTIVE))) {
-        try { rmSync(path.join(dir, name), { force: true }); } catch { /* best-effort */ }
+      const overflow = files.slice(0, Math.max(0, files.length - keepLimit));
+      const pruned: string[] = [];
+      for (const name of overflow) {
+        try {
+          rmSync(path.join(dir, name), { force: true });
+          pruned.push(name);
+        } catch { /* best-effort */ }
       }
+      return { retainedCount: files.length - pruned.length, pruned };
     } catch {
       // 목록을 못 읽어도 저장은 계속된다.
+      return { retainedCount: 1, pruned: [] };
     }
   };
 
+  const saveWithMeta = (objectiveId: string, bytes: Buffer, ext: "jpg" | "png"): BrowserScreenshotSaveResult => {
+    reclaimLeftovers();
+    const dir = objectiveRecordDir(objectiveId);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    owned.add(dir);
+    const serial = (counters.get(objectiveId) ?? 0) + 1;
+    counters.set(objectiveId, serial);
+    const filePath = path.join(dir, `shot-${String(serial).padStart(4, "0")}.${ext}`);
+    writeFileSync(filePath, bytes, { mode: SCREENSHOT_FILE_MODE });
+    try { chmodSync(filePath, SCREENSHOT_FILE_MODE); } catch { /* POSIX 권한이 없는 파일시스템 */ }
+    const { retainedCount, pruned } = prune(dir);
+    return { filePath, retainedCount, keepLimit, pruned };
+  };
+
   return {
+    keepLimit,
     save(objectiveId, bytes, ext) {
-      reclaimLeftovers();
-      const dir = objectiveRecordDir(objectiveId);
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      owned.add(dir);
-      const serial = (counters.get(objectiveId) ?? 0) + 1;
-      counters.set(objectiveId, serial);
-      const filePath = path.join(dir, `shot-${String(serial).padStart(4, "0")}.${ext}`);
-      writeFileSync(filePath, bytes, { mode: SCREENSHOT_FILE_MODE });
-      try { chmodSync(filePath, SCREENSHOT_FILE_MODE); } catch { /* POSIX 권한이 없는 파일시스템 */ }
-      prune(dir);
-      return filePath;
+      return saveWithMeta(objectiveId, bytes, ext).filePath;
     },
+    saveWithMeta,
     release(objectiveId) {
       counters.delete(objectiveId);
       const dir = objectiveRecordDir(objectiveId);

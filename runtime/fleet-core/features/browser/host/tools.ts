@@ -4,7 +4,7 @@ import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATT
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
-import type { BrowserScreenshotStore } from "./screenshot-store.js";
+import { BROWSER_SCREENSHOT_KEEP_LIMIT, type BrowserScreenshotStore } from "./screenshot-store.js";
 
 const css = z.string().trim().min(1).max(200);
 const comparePlan = z.strictObject({
@@ -302,8 +302,17 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     if (deps.screenshotDelivery === "inline") return [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType }];
     try {
       // 사본은 부른 쪽 묶음의 자리에 둔다 — Objective 를 거둘 때 그 Objective 가 찍은 장만 함께 거둔다.
-      const filePath = deps.screenshots.save(caller?.ownerId ?? objectiveId, Buffer.from(shot.data, "base64"), ext);
-      return [{ type: "text", text: `${geometry}\nThe image was written to this machine — the same machine you are running on. Read the image file to see it: ${filePath}` }];
+      const ownerKey = caller?.ownerId ?? objectiveId;
+      const bytes = Buffer.from(shot.data, "base64");
+      const saved = deps.screenshots.saveWithMeta
+        ? deps.screenshots.saveWithMeta(ownerKey, bytes, ext)
+        : { filePath: deps.screenshots.save(ownerKey, bytes, ext), retainedCount: 0, keepLimit: deps.screenshots.keepLimit ?? BROWSER_SCREENSHOT_KEEP_LIMIT, pruned: [] as readonly string[] };
+      const retentionLine = saved.pruned.length > 0
+        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount}/${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
+        : saved.retainedCount > 0
+          ? `\nRetention: ${saved.retainedCount}/${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
+          : "";
+      return [{ type: "text", text: `${geometry}${retentionLine}\nThe image was written to this machine — the same machine you are running on. Read the image file to see it: ${saved.filePath}` }];
     } catch {
       // 앞선 조작은 이미 일어났다 — 실패로 되돌리면 에이전트가 같은 클릭을 되풀이한다. 이 장만 포기하고
       // 그 사실을 알린다. base64 로 되돌아가지는 않는다.
@@ -459,7 +468,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
     return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
-  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry. Region [x,y,width,height] in viewport CSS pixels.`, {
+  const screenshotKeepLimit = deps.screenshots?.keepLimit ?? BROWSER_SCREENSHOT_KEEP_LIMIT;
+  const capture = spec("capture", deps.screenshotDelivery === "inline"
+    ? "Capture an image with scale, offset and geometry. Region [x,y,width,height] in viewport CSS pixels."
+    : `Capture a local image file with scale, offset and geometry (retains the latest ${screenshotKeepLimit} captures per objective; older files are removed as new ones are saved). Region [x,y,width,height] in viewport CSS pixels.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 }, format: { type: "string", enum: ["jpeg", "png"], description: 'Image format ("jpeg" default; "png" for lossless capture).' } }, additionalProperties: false,
   }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller, parseCaptureFormat(args.format)), isError: false }));
 
