@@ -2126,14 +2126,14 @@ export function GlobalPluginsStage(): ReactNode {
     const { custom } = entry;
     const statusMark = custom
       ? custom.enabled ? null : <span className="commodore-plugins-state">{t("commodore.plugins.custom.off")}</span>
-      : view && !source?.enabled
+      : view && !source?.enabled && !isCustomMcp(pluginId)
       ? <span className="commodore-plugins-state is-warn">{t("commodore.plugins.marketplaceOff")}</span>
       : view && !entriesById.has(pluginId)
         ? <span className="commodore-plugins-state">{t("commodore.plugins.notListed")}</span>
         : null;
     const openKey = `my-open:${pluginId}`;
     const viewKey = `my-view:${pluginId}`;
-    const metadata = custom ? [t("commodore.plugins.custom.source"), customMcpTarget(custom)] : [entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
+    const metadata = custom ? [t("commodore.plugins.custom.source"), customMcpTarget(custom)] : [isCustomMcp(pluginId) ? t("commodore.plugins.custom.source") : entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
     const reachOn = pluginReachOn(globalExcluded, pluginId);
     const reachLabel = t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off");
 

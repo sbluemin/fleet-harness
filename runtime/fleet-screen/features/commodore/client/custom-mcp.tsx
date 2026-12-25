@@ -181,7 +181,8 @@ export function CustomMcpForm({ t, titleId, entry, errorWord, onCancel, onSave }
       <p className="commodore-stage-session-note">{t("commodore.plugins.custom.valuesNote")}</p>
       {state.phase === "failed" ? <p className="commodore-plugin-detail-status is-failed" role="alert">{errorWord(state.code)}</p> : null}
       {state.phase === "trust" ? (
-        <div className="commodore-palette-trust" role="group" aria-label={t("commodore.plugins.custom.trustTitle")}>
+        <div className="commodore-palette-trust" role="group" aria-label={t("commodore.plugins.custom.trustTitle")}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setState({ phase: "idle" }); } }}>
           <p><strong>{t("commodore.plugins.custom.trustTitle")}</strong> {t("commodore.plugins.custom.trustBody")}</p>
           <ul><li><code>{command.trim()}</code></li></ul>
           <div className="commodore-palette-trust-actions">
