@@ -53,6 +53,14 @@ const isWorldFilming = (): boolean => {
   return photoMode || cinemaMode;
 };
 
+/** 월드의 하늘 시간대는 문서에만 적힌다. 월드가 화면에 없으면 비어 있다. */
+const readWorldSky = (): string | undefined => document.documentElement.dataset.theWorldSkyPhase;
+const subscribeWorldSky = (listener: () => void): (() => void) => {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-the-world-sky-phase"] });
+  return () => observer.disconnect();
+};
+
 export interface ConsoleAdmiralUi extends CompanionChatSelection {
   readonly hidden: boolean;
 }
@@ -64,7 +72,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
   readonly open: (target: Omit<CompanionChatTarget, "open" | "connectionId" | "notice"> & Pick<CompanionChatRequest, "notice">) => void;
 }) {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const theme = useConsoleState().activeTheme === "light" ? "light" : "dark";
+  const consoleTheme = useConsoleState().activeTheme;
+  // 월드 위에서는 메뉴와 배지도 대화창처럼 콘솔 테마가 아니라 하늘 시간대를 따른다.
+  const worldSky = useSyncExternalStore(subscribeWorldSky, readWorldSky);
+  const theme = (worldSky ? worldSky === "day" : consoleTheme === "light") ? "light" : "dark";
   const storage = useScreenStorage();
   const companion = useScreenSlots().shell.companion ?? null;
   const shared = useOptionalSlotValue(companion?.behavior ?? null, null);
