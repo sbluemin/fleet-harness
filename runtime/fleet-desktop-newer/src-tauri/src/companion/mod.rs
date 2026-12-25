@@ -1,8 +1,16 @@
 //! Owner: 컴패니언·패키징 개발. Overlay and chat windows.
 
 pub mod controller;
+#[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "windows")]
+pub mod windows;
 pub mod types;
+
+#[cfg(target_os = "macos")]
+pub(crate) use self::macos as platform;
+#[cfg(target_os = "windows")]
+pub(crate) use self::windows as platform;
 
 use std::sync::Arc;
 
@@ -54,6 +62,7 @@ impl ports::Companion for CompanionPort {
 }
 
 pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Companion>> {
+    platform::init(&ctx.app);
     let ctrl = CompanionController::new(ctx.clone(), deps.connections, deps.window, deps.state);
 
     register_bridge_actions(ctx, &ctrl);
@@ -83,11 +92,11 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Companion>> {
         }
     });
 
-    // Install macOS screen/space/sleep observers.
+    // Install OS display/space/power observers.
     let c_disp = ctrl.clone();
     let c_space = ctrl.clone();
     let c_power = ctrl.clone();
-    macos::install_macos_observers(
+    platform::install_observers(
         Arc::new(move || c_disp.handle_display_metrics_changed()),
         Arc::new(move || c_space.handle_active_space_changed()),
         Arc::new(move |paused| c_power.set_power_paused(paused)),
@@ -212,7 +221,7 @@ fn register_bridge_actions(ctx: &Ctx, ctrl: &Arc<CompanionController>) {
 
     ctx.bridge.on("companion.openExternal", move |args, _| async move {
         let url = validate_open_external(&args).ok_or(BridgeError::InvalidArgs)?;
-        match tokio::task::spawn_blocking(move || macos::open_external_url(&url)).await {
+        match tokio::task::spawn_blocking(move || platform::open_external_url(&url)).await {
             Ok(Ok(())) => Ok(json!({ "ok": true })),
             Ok(Err(reason)) => Ok(json!({ "ok": false, "reason": reason })),
             Err(_) => Ok(json!({ "ok": false, "reason": "open_failed" })),

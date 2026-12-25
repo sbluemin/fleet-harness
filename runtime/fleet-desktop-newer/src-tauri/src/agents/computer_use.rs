@@ -3,14 +3,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::CStr,
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::{ffi::CStr, os::unix::fs::PermissionsExt};
 
 use base64::Engine;
 use futures_util::StreamExt;
@@ -53,23 +53,68 @@ pub struct HelperConfig {
 
 impl HelperConfig {
     pub fn resolve(desktop_env: &DesktopEnv) -> Self {
-        let contents = desktop_env.helpers.join("Fleet Computer Use.app/Contents");
-        let candidate = contents.join("MacOS/fleet-computer-use");
-        let executable = fs::metadata(&candidate)
-            .ok()
-            .filter(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
-            .map(|_| candidate);
+        #[cfg(target_os = "macos")]
+        let (executable, platform_version) = {
+            let contents = desktop_env.helpers.join("Fleet Computer Use.app/Contents");
+            let candidate = contents.join("MacOS/fleet-computer-use");
+            let executable = fs::metadata(&candidate)
+                .ok()
+                .filter(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
+                .map(|_| candidate);
 
-        let platform_version = executable.as_ref().and_then(|_| {
-            let marker = contents.join("Resources").join(COMPUTER_USE_PLATFORM_VERSION_FILE);
-            let meta = fs::symlink_metadata(&marker).ok()?;
-            let expected = format!("{COMPUTER_USE_PLATFORM_VERSION}\n");
-            if meta.is_file() && meta.len() == expected.len() as u64 && fs::read_to_string(&marker).ok()? == expected {
-                Some(COMPUTER_USE_PLATFORM_VERSION)
+            let platform_version = executable.as_ref().and_then(|_| {
+                let marker = contents.join("Resources").join(COMPUTER_USE_PLATFORM_VERSION_FILE);
+                let meta = fs::symlink_metadata(&marker).ok()?;
+                let expected = format!("{COMPUTER_USE_PLATFORM_VERSION}\n");
+                if meta.is_file() && meta.len() == expected.len() as u64 && fs::read_to_string(&marker).ok()? == expected {
+                    Some(COMPUTER_USE_PLATFORM_VERSION)
+                } else {
+                    None
+                }
+            });
+            (executable, platform_version)
+        };
+
+        #[cfg(target_os = "windows")]
+        let (executable, platform_version) = {
+            let is_arm64_host = std::env::var("PROCESSOR_ARCHITECTURE")
+                .map(|v| v.eq_ignore_ascii_case("ARM64"))
+                .unwrap_or(false)
+                || std::env::var("PROCESSOR_ARCHITEW6432")
+                    .map(|v| v.eq_ignore_ascii_case("ARM64"))
+                    .unwrap_or(false);
+            let candidates: &[&str] = if is_arm64_host {
+                &["fleet-computer-use-arm64", "fleet-computer-use"]
             } else {
-                None
+                &["fleet-computer-use"]
+            };
+            let mut found: Option<(PathBuf, PathBuf)> = None;
+            for dir_name in candidates {
+                let dir = desktop_env.helpers.join(dir_name);
+                let exe = dir.join("fleet-computer-use.exe");
+                if fs::metadata(&exe).ok().is_some_and(|m| m.is_file()) {
+                    found = Some((dir, exe));
+                    break;
+                }
             }
-        });
+            let platform_version = found.as_ref().and_then(|(dir, _)| {
+                let marker = dir.join(COMPUTER_USE_PLATFORM_VERSION_FILE);
+                let meta = fs::symlink_metadata(&marker).ok()?;
+                if !meta.is_file() || meta.len() > 16 {
+                    return None;
+                }
+                let text = fs::read_to_string(&marker).ok()?;
+                if text.trim() == COMPUTER_USE_PLATFORM_VERSION.to_string() {
+                    Some(COMPUTER_USE_PLATFORM_VERSION)
+                } else {
+                    None
+                }
+            });
+            (found.map(|(_, exe)| exe), platform_version)
+        };
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let (executable, platform_version): (Option<PathBuf>, Option<u32>) = (None, None);
 
         let mut env = sanitize_helper_environment();
         if !desktop_env.packaged {
@@ -155,18 +200,51 @@ pub fn is_loopback_console_origin(origin: &str) -> bool {
     parsed.origin().ascii_serialization() == origin
 }
 
-fn host_label() -> Option<String> {
-    let mut buf = [0u8; 256];
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc != 0 {
-        return None;
-    }
-    buf[buf.len() - 1] = 0;
-    let raw = unsafe { CStr::from_ptr(buf.as_ptr().cast()) }.to_string_lossy();
+pub(crate) fn current_platform() -> &'static str {
+    #[cfg(target_os = "macos")]
+    { "darwin" }
+    #[cfg(target_os = "windows")]
+    { "win32" }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    { "linux" }
+}
+
+pub(crate) fn host_label() -> Option<String> {
+    #[cfg(unix)]
+    let raw = {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+        if rc != 0 {
+            return None;
+        }
+        buf[buf.len() - 1] = 0;
+        unsafe { CStr::from_ptr(buf.as_ptr().cast()) }.to_string_lossy().into_owned()
+    };
+
+    #[cfg(target_os = "windows")]
+    let raw = {
+        use windows::core::PWSTR;
+        use windows::Win32::System::SystemInformation::{
+            ComputerNameDnsHostname, GetComputerNameExW,
+        };
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        if unsafe { GetComputerNameExW(ComputerNameDnsHostname, Some(PWSTR(buf.as_mut_ptr())), &mut len) }.is_ok()
+            && len > 0
+        {
+            String::from_utf16_lossy(&buf[..len as usize])
+        } else {
+            std::env::var("COMPUTERNAME").ok()?
+        }
+    };
+
+    #[cfg(not(any(unix, target_os = "windows")))]
+    let raw = return None;
+
     let trimmed_local = if raw.len() >= 6 && raw[raw.len() - 6..].eq_ignore_ascii_case(".local") {
         &raw[..raw.len() - 6]
     } else {
-        raw.as_ref()
+        raw.as_str()
     };
     let clean: String = trimmed_local
         .chars()
@@ -181,14 +259,88 @@ fn host_label() -> Option<String> {
 }
 
 fn os_release() -> String {
-    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    if unsafe { libc::uname(&mut uts) } == 0 {
-        unsafe { CStr::from_ptr(uts.release.as_ptr()) }
-            .to_string_lossy()
-            .chars()
-            .take(200)
-            .collect()
-    } else {
+    #[cfg(unix)]
+    {
+        let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+        if unsafe { libc::uname(&mut uts) } == 0 {
+            unsafe { CStr::from_ptr(uts.release.as_ptr()) }
+                .to_string_lossy()
+                .chars()
+                .take(200)
+                .collect()
+        } else {
+            String::new()
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+            REG_DWORD, REG_SZ, REG_VALUE_TYPE,
+        };
+        unsafe {
+            let subkey = HSTRING::from("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey).is_ok() {
+                let read_dword = |name: &str, default: u32| -> u32 {
+                    let vn = HSTRING::from(name);
+                    let mut val: u32 = 0;
+                    let mut ty = REG_VALUE_TYPE::default();
+                    let mut cb = std::mem::size_of::<u32>() as u32;
+                    if RegQueryValueExW(
+                        hkey,
+                        PCWSTR(vn.as_ptr()),
+                        None,
+                        Some(&mut ty),
+                        Some((&mut val as *mut u32).cast::<u8>()),
+                        Some(&mut cb),
+                    )
+                    .is_ok()
+                        && ty == REG_DWORD
+                    {
+                        val
+                    } else {
+                        default
+                    }
+                };
+                let read_sz = |name: &str| -> String {
+                    let vn = HSTRING::from(name);
+                    let mut buf = [0u16; 128];
+                    let mut ty = REG_VALUE_TYPE::default();
+                    let mut cb = (buf.len() * 2) as u32;
+                    if RegQueryValueExW(
+                        hkey,
+                        PCWSTR(vn.as_ptr()),
+                        None,
+                        Some(&mut ty),
+                        Some(buf.as_mut_ptr().cast::<u8>()),
+                        Some(&mut cb),
+                    )
+                    .is_ok()
+                        && ty == REG_SZ
+                        && cb >= 2
+                    {
+                        let len = (cb as usize / 2).min(buf.len());
+                        let end = buf[..len].iter().position(|&c| c == 0).unwrap_or(len);
+                        String::from_utf16_lossy(&buf[..end])
+                    } else {
+                        String::new()
+                    }
+                };
+                let major = read_dword("CurrentMajorVersionNumber", 10);
+                let minor = read_dword("CurrentMinorVersionNumber", 0);
+                let build = read_sz("CurrentBuildNumber");
+                let _ = RegCloseKey(hkey);
+                if !build.is_empty() {
+                    return format!("{major}.{minor}.{build}");
+                }
+            }
+        }
+        "10.0.0".to_owned()
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
         String::new()
     }
 }
@@ -540,6 +692,8 @@ impl FramePipe {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = cmd.spawn().map_err(|_| "record_capture_failed")?;
         let mut stdin = child.stdin.take().ok_or("record_capture_failed")?;
         let mut stdout = child.stdout.take().ok_or("record_capture_failed")?;
@@ -865,7 +1019,7 @@ impl ActiveChannel {
                 }
                 let mut hello = json!({
                     "relayVersion": RELAY_VERSION,
-                    "platform": "darwin",
+                    "platform": current_platform(),
                     "osRelease": os_release(),
                     "hostLabel": host_label(),
                     "accessPath": self.connection.access_path,
@@ -980,6 +1134,8 @@ impl ActiveChannel {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,

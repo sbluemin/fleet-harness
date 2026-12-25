@@ -12,7 +12,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::CStr,
     sync::Arc,
     time::Duration,
 };
@@ -464,19 +463,8 @@ fn current_platform() -> &'static str {
 }
 
 fn host_label() -> Option<String> {
-    let mut buf = [0u8; 256];
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc != 0 {
-        return None;
-    }
-    buf[buf.len() - 1] = 0;
-    let raw = unsafe { CStr::from_ptr(buf.as_ptr().cast()) }.to_string_lossy();
-    let trimmed_local = if raw.len() >= 6 && raw[raw.len() - 6..].eq_ignore_ascii_case(".local") {
-        &raw[..raw.len() - 6]
-    } else {
-        raw.as_ref()
-    };
-    let clean: String = trimmed_local
+    let raw = super::computer_use::host_label()?;
+    let clean: String = raw
         .trim()
         .chars()
         .filter(|&c| !matches!(c, '/' | '\\') && (c as u32) >= 0x20 && (c as u32) != 0x7f)
@@ -532,7 +520,7 @@ mod tests {
     #[test]
     fn rejects_views_and_commands_fast_without_retriggering_or_looping() {
         let hello = build_hello_relay("0.93.3", "loopback");
-        assert_eq!(hello["hello"]["platform"], "darwin");
+        assert_eq!(hello["hello"]["platform"], current_platform());
         assert_eq!(hello["hello"]["accessPath"], "loopback");
         assert_eq!(hello["hello"]["product"], "FleetDesktop/0.93.3");
 

@@ -7,11 +7,12 @@
 use std::{
     collections::HashMap,
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use futures_util::StreamExt;
 use parking_lot::Mutex;
@@ -20,10 +21,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot},
 };
+#[cfg(unix)]
+use tokio::net::UnixListener;
+#[cfg(target_os = "windows")]
+use tokio::net::windows::named_pipe::ServerOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -112,8 +116,14 @@ fn clamp_status_text(value: Option<&Value>) -> Option<String> {
     Some(s.chars().take(MAX_STATUS_TEXT_LEN).collect())
 }
 
+#[cfg(unix)]
 fn escape_sh(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "windows")]
+fn escape_cmd(value: &str) -> String {
+    format!("\"{}\"", value.replace('%', "%%").replace('"', "\"\""))
 }
 
 fn safe_token_equals(expected: &str, received: &str) -> bool {
@@ -130,18 +140,25 @@ fn safe_token_equals(expected: &str, received: &str) -> bool {
 }
 
 fn compute_ipc_path(install_dir: &Path, channel: &str) -> PathBuf {
-    let preferred = install_dir.join("host.sock");
-    if preferred.to_string_lossy().len() < 100 {
-        return preferred;
-    }
     let mut hasher = Sha256::new();
     hasher.update(format!("{}:{channel}", install_dir.display()).as_bytes());
     let digest = hex::encode(hasher.finalize());
-    let short = std::env::temp_dir().join(format!("fc-{channel}-{}.sock", &digest[..12]));
-    if short.to_string_lossy().len() < 100 {
-        short
-    } else {
-        PathBuf::from(format!("/tmp/fc-{}.sock", Uuid::new_v4()))
+    #[cfg(target_os = "windows")]
+    {
+        return PathBuf::from(format!(r"\\.\pipe\fleet-chrome-{channel}-{}", &digest[..12]));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let preferred = install_dir.join("host.sock");
+        if preferred.to_string_lossy().len() < 100 {
+            return preferred;
+        }
+        let short = std::env::temp_dir().join(format!("fc-{channel}-{}.sock", &digest[..12]));
+        if short.to_string_lossy().len() < 100 {
+            short
+        } else {
+            PathBuf::from(format!("/tmp/fc-{}.sock", Uuid::new_v4()))
+        }
     }
 }
 
@@ -152,21 +169,39 @@ fn resolve_node_path(env: &DesktopEnv) -> PathBuf {
             return p;
         }
     }
-    let managed = env.runtime_root.join("node/bin/node");
-    if managed.is_file() {
-        return managed;
-    }
-    for candidate in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
-        let p = PathBuf::from(candidate);
-        if p.is_file() {
-            return p;
+    #[cfg(target_os = "windows")]
+    {
+        let managed = env.runtime_root.join("node/node.exe");
+        if managed.is_file() {
+            return managed;
         }
+        for candidate in [r"C:\dev\node\node.exe", r"C:\Program Files\nodejs\node.exe"] {
+            let p = PathBuf::from(candidate);
+            if p.is_file() {
+                return p;
+            }
+        }
+        managed
     }
-    managed
+    #[cfg(not(target_os = "windows"))]
+    {
+        let managed = env.runtime_root.join("node/bin/node");
+        if managed.is_file() {
+            return managed;
+        }
+        for candidate in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
+            let p = PathBuf::from(candidate);
+            if p.is_file() {
+                return p;
+            }
+        }
+        managed
+    }
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(dst, fs::Permissions::from_mode(0o700));
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -177,28 +212,143 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
             copy_tree(&src_path, &dst_path)?;
         } else if ty.is_file() {
             fs::copy(&src_path, &dst_path)?;
+            #[cfg(unix)]
             let _ = fs::set_permissions(&dst_path, fs::Permissions::from_mode(0o644));
         }
     }
     Ok(())
 }
 
-/// Checks if an existing Chrome native messaging manifest belongs to another app.
-/// Reads the file read-only without modifying it.
-fn manifest_owned_by_other_app(manifest_path: &Path, our_launcher: &Path) -> bool {
+#[cfg(target_os = "windows")]
+fn windows_nmh_reg_subkey(host_name: &str) -> String {
+    format!(r"Software\Google\Chrome\NativeMessagingHosts\{host_name}")
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_nmh_registry(host_name: &str) -> Option<String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    };
+    unsafe {
+        let subkey = HSTRING::from(windows_nmh_reg_subkey(host_name));
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey).is_err() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut ty = REG_VALUE_TYPE::default();
+        let mut cb = (buf.len() * 2) as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            PCWSTR::null(),
+            None,
+            Some(&mut ty),
+            Some(buf.as_mut_ptr().cast::<u8>()),
+            Some(&mut cb),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if ok && (ty == REG_SZ || ty == REG_EXPAND_SZ) && cb >= 2 {
+            let len = (cb as usize / 2).min(buf.len());
+            let end = buf[..len].iter().position(|&c| c == 0).unwrap_or(len);
+            let s = String::from_utf16_lossy(&buf[..end]).trim().to_owned();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn write_windows_nmh_registry(host_name: &str, manifest_path: &Path) -> Result<(), ()> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    unsafe {
+        let subkey = HSTRING::from(windows_nmh_reg_subkey(host_name));
+        let mut hkey = HKEY::default();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+        .is_err()
+        {
+            return Err(());
+        }
+        let wide: Vec<u16> = manifest_path
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
+        let res = RegSetValueExW(hkey, PCWSTR::null(), Some(0), REG_SZ, Some(bytes));
+        let _ = RegCloseKey(hkey);
+        if res.is_ok() { Ok(()) } else { Err(()) }
+    }
+}
+
+/// Checks if an existing Chrome native messaging registration belongs to another app.
+/// Inspects existing files/registry read-only without modifying them.
+fn manifest_owned_by_other_app(host_name: &str, manifest_path: &Path, our_launcher: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(reg_path) = read_windows_nmh_registry(host_name) {
+            if !reg_path.eq_ignore_ascii_case(&manifest_path.to_string_lossy()) {
+                return true;
+            }
+        }
+    }
+    let _ = host_name;
     if !manifest_path.exists() {
         return false;
     }
     let Ok(raw) = fs::read_to_string(manifest_path) else { return true };
     let Ok(parsed) = serde_json::from_str::<Value>(&raw) else { return true };
     let existing_path = parsed.get("path").and_then(Value::as_str);
-    existing_path != Some(&*our_launcher.to_string_lossy())
+    #[cfg(target_os = "windows")]
+    {
+        !existing_path.is_some_and(|p| p.eq_ignore_ascii_case(&our_launcher.to_string_lossy()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        existing_path != Some(&*our_launcher.to_string_lossy())
+    }
 }
 
-fn manifest_points_to_us(manifest_path: &Path, our_launcher: &Path) -> bool {
+fn manifest_points_to_us(host_name: &str, manifest_path: &Path, our_launcher: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let Some(reg_path) = read_windows_nmh_registry(host_name) else {
+            return false;
+        };
+        if !reg_path.eq_ignore_ascii_case(&manifest_path.to_string_lossy()) {
+            return false;
+        }
+    }
+    let _ = host_name;
     let Ok(raw) = fs::read_to_string(manifest_path) else { return false };
     let Ok(parsed) = serde_json::from_str::<Value>(&raw) else { return false };
-    parsed.get("path").and_then(Value::as_str) == Some(&*our_launcher.to_string_lossy())
+    let existing_path = parsed.get("path").and_then(Value::as_str);
+    #[cfg(target_os = "windows")]
+    {
+        existing_path.is_some_and(|p| p.eq_ignore_ascii_case(&our_launcher.to_string_lossy()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        existing_path == Some(&*our_launcher.to_string_lossy())
+    }
 }
 
 struct ActivePeer {
@@ -258,7 +408,7 @@ pub struct FleetChromeHost {
     launcher_path: PathBuf,
     ipc_config_path: PathBuf,
     ipc_path: PathBuf,
-    darwin_manifest_path: PathBuf,
+    manifest_path: PathBuf,
     token: String,
     log: Logger,
     inner: Mutex<HostInner>,
@@ -274,10 +424,16 @@ impl FleetChromeHost {
         let install_dir = cfg.data_dir.join("fleet-chrome").join(cfg.channel);
         let extension_dir = install_dir.join("extension");
         let relay_dest = install_dir.join("relay.mjs");
+        #[cfg(target_os = "windows")]
+        let launcher_path = install_dir.join("relay-launcher.cmd");
+        #[cfg(not(target_os = "windows"))]
         let launcher_path = install_dir.join("relay-launcher.sh");
         let ipc_config_path = install_dir.join("ipc-config.json");
         let ipc_path = compute_ipc_path(&install_dir, cfg.channel);
-        let darwin_manifest_path = cfg
+        #[cfg(target_os = "windows")]
+        let manifest_path = install_dir.join(format!("{host_name}.json"));
+        #[cfg(not(target_os = "windows"))]
+        let manifest_path = cfg
             .home_dir
             .join("Library/Application Support/Google/Chrome/NativeMessagingHosts")
             .join(format!("{host_name}.json"));
@@ -288,7 +444,7 @@ impl FleetChromeHost {
 
         let installed = extension_dir.join("manifest.json").is_file()
             && relay_dest.is_file()
-            && manifest_points_to_us(&darwin_manifest_path, &launcher_path);
+            && manifest_points_to_us(host_name, &manifest_path, &launcher_path);
 
         let host = Arc::new(Self {
             cfg,
@@ -299,7 +455,7 @@ impl FleetChromeHost {
             launcher_path,
             ipc_config_path,
             ipc_path,
-            darwin_manifest_path,
+            manifest_path,
             token,
             log,
             inner: Mutex::new(HostInner {
@@ -331,7 +487,7 @@ impl FleetChromeHost {
             connected: s.active_peer.is_some(),
             version: s.version.clone(),
             available_version: FLEET_CHROME_AVAILABLE_VERSION.into(),
-            platform: "darwin",
+            platform: if cfg!(target_os = "windows") { "win32" } else { "darwin" },
             error: s.error.clone(),
             active_group: s.active_group.clone(),
         }
@@ -339,6 +495,7 @@ impl FleetChromeHost {
 
     fn write_ipc_config(&self) -> std::io::Result<()> {
         fs::create_dir_all(&self.install_dir)?;
+        #[cfg(unix)]
         let _ = fs::set_permissions(&self.install_dir, fs::Permissions::from_mode(0o700));
         let body = serde_json::to_string_pretty(&json!({
             "ipcPath": self.ipc_path.to_string_lossy(),
@@ -347,6 +504,7 @@ impl FleetChromeHost {
             "extensionId": FLEET_CHROME_EXTENSION_ID,
         }))?;
         fs::write(&self.ipc_config_path, body)?;
+        #[cfg(unix)]
         let _ = fs::set_permissions(&self.ipc_config_path, fs::Permissions::from_mode(0o600));
         Ok(())
     }
@@ -359,63 +517,122 @@ impl FleetChromeHost {
             }
         }
         self.write_ipc_config().map_err(|_| "ipc_listen_failed")?;
-        let _ = fs::remove_file(&self.ipc_path);
-        let listener = UnixListener::bind(&self.ipc_path).map_err(|_| {
-            self.inner.lock().error = Some("ipc_listen_failed".into());
-            self.log.info("fleet-chrome ipc listen failed: ipc_listen_failed");
-            "ipc_listen_failed"
-        })?;
-        let _ = fs::set_permissions(&self.ipc_path, fs::Permissions::from_mode(0o600));
 
-        let cancel = CancellationToken::new();
+        #[cfg(unix)]
         {
-            let mut s = self.inner.lock();
-            s.server_started = true;
-            s.server_cancel = Some(cancel.clone());
+            let _ = fs::remove_file(&self.ipc_path);
+            let listener = UnixListener::bind(&self.ipc_path).map_err(|_| {
+                self.inner.lock().error = Some("ipc_listen_failed".into());
+                self.log.info("fleet-chrome ipc listen failed: ipc_listen_failed");
+                "ipc_listen_failed"
+            })?;
+            let _ = fs::set_permissions(&self.ipc_path, fs::Permissions::from_mode(0o600));
+
+            let cancel = CancellationToken::new();
+            {
+                let mut s = self.inner.lock();
+                s.server_started = true;
+                s.server_cancel = Some(cancel.clone());
+            }
+
+            let host = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    let accepted = tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        res = listener.accept() => res,
+                    };
+                    let Ok((stream, _)) = accepted else { break };
+                    host.accept_peer_stream(stream, &cancel);
+                }
+            });
+            return Ok(());
         }
 
-        let host = self.clone();
-        tokio::spawn(async move {
-            loop {
-                let accepted = tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    res = listener.accept() => res,
-                };
-                let Ok((stream, _)) = accepted else { break };
-                let allowed = {
-                    let mut s = host.inner.lock();
-                    if s.disposed || s.active_connections >= MAX_CONNECTIONS {
-                        false
-                    } else {
-                        s.active_connections += 1;
-                        true
-                    }
-                };
-                if !allowed {
-                    drop(stream);
-                    continue;
-                }
-                let peer_host = host.clone();
-                let peer_cancel = cancel.child_token();
-                tokio::spawn(async move {
-                    peer_host.clone().handle_stream(stream, peer_cancel).await;
-                    let mut s = peer_host.inner.lock();
-                    s.active_connections = s.active_connections.saturating_sub(1);
-                });
-            }
-        });
+        #[cfg(target_os = "windows")]
+        {
+            let pipe_name = self.ipc_path.to_string_lossy().into_owned();
+            let mut server = ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create(&pipe_name)
+                .map_err(|_| {
+                    self.inner.lock().error = Some("ipc_listen_failed".into());
+                    self.log.info("fleet-chrome ipc listen failed: ipc_listen_failed");
+                    "ipc_listen_failed"
+                })?;
 
-        Ok(())
+            let cancel = CancellationToken::new();
+            {
+                let mut s = self.inner.lock();
+                s.server_started = true;
+                s.server_cancel = Some(cancel.clone());
+            }
+
+            let host = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    let connected = tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        res = server.connect() => res,
+                    };
+                    if connected.is_err() {
+                        break;
+                    }
+                    let peer_pipe = server;
+                    match ServerOptions::new().reject_remote_clients(true).create(&pipe_name) {
+                        Ok(next) => {
+                            server = next;
+                            host.accept_peer_stream(peer_pipe, &cancel);
+                        }
+                        Err(_) => {
+                            host.accept_peer_stream(peer_pipe, &cancel);
+                            break;
+                        }
+                    }
+                }
+            });
+            return Ok(());
+        }
     }
 
-    async fn handle_stream(self: Arc<Self>, stream: UnixStream, cancel: CancellationToken) {
+    fn accept_peer_stream<S>(self: &Arc<Self>, stream: S, cancel: &CancellationToken)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let allowed = {
+            let mut s = self.inner.lock();
+            if s.disposed || s.active_connections >= MAX_CONNECTIONS {
+                false
+            } else {
+                s.active_connections += 1;
+                true
+            }
+        };
+        if !allowed {
+            drop(stream);
+            return;
+        }
+        let peer_host = self.clone();
+        let peer_cancel = cancel.child_token();
+        tokio::spawn(async move {
+            peer_host.clone().handle_stream(stream, peer_cancel).await;
+            let mut s = peer_host.inner.lock();
+            s.active_connections = s.active_connections.saturating_sub(1);
+        });
+    }
+
+    async fn handle_stream<S>(self: Arc<Self>, stream: S, cancel: CancellationToken)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let peer_id = {
             let mut s = self.inner.lock();
             let id = s.next_peer_id;
             s.next_peer_id += 1;
             id
         };
-        let (read_half, mut write_half) = stream.into_split();
+        let (read_half, mut write_half) = tokio::io::split(stream);
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
         let write_cancel = cancel.clone();
@@ -611,7 +828,17 @@ impl FleetChromeHost {
         if self.cfg.skip_clipboard {
             return Ok(());
         }
-        let mut child = std::process::Command::new("/usr/bin/pbcopy")
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut c = std::process::Command::new("clip.exe");
+            c.creation_flags(0x0800_0000);
+            c
+        };
+        #[cfg(not(target_os = "windows"))]
+        let mut cmd = std::process::Command::new("/usr/bin/pbcopy");
+
+        let mut child = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -638,7 +865,7 @@ impl FleetChromeHost {
         }
 
         // CRITICAL SAFETY CHECK: never overwrite a native messaging host owned by another app!
-        if manifest_owned_by_other_app(&self.darwin_manifest_path, &self.launcher_path) {
+        if manifest_owned_by_other_app(self.host_name, &self.manifest_path, &self.launcher_path) {
             self.inner.lock().error = Some("host_owned_by_other_app".into());
             self.log.info("fleet-chrome setup skipped: native messaging host owned by another app");
             return FleetChromeResult::err("host_owned_by_other_app");
@@ -670,6 +897,14 @@ impl FleetChromeHost {
             return FleetChromeResult::err("relay_copy_failed");
         }
 
+        #[cfg(target_os = "windows")]
+        let launcher_script = format!(
+            "@echo off\r\nset \"FLEET_CHROME_IPC_CONFIG={}\"\r\n{} {} %*\r\n",
+            self.ipc_config_path.to_string_lossy().replace('%', "%%"),
+            escape_cmd(&self.cfg.node_path.to_string_lossy()),
+            escape_cmd(&self.relay_dest.to_string_lossy()),
+        );
+        #[cfg(not(target_os = "windows"))]
         let launcher_script = format!(
             "#!/bin/sh\nexport FLEET_CHROME_IPC_CONFIG={}\nexec {} {} \"$@\"\n",
             escape_sh(&self.ipc_config_path.to_string_lossy()),
@@ -680,6 +915,7 @@ impl FleetChromeHost {
             self.inner.lock().error = Some("host_registration_failed".into());
             return FleetChromeResult::err("host_registration_failed");
         }
+        #[cfg(unix)]
         let _ = fs::set_permissions(&self.launcher_path, fs::Permissions::from_mode(0o755));
 
         let manifest = serde_json::to_string_pretty(&json!({
@@ -690,15 +926,22 @@ impl FleetChromeHost {
             "allowed_origins": [FLEET_CHROME_ORIGIN],
         }))
         .unwrap_or_default();
-        if let Some(parent) = self.darwin_manifest_path.parent() {
+        if let Some(parent) = self.manifest_path.parent() {
             let _ = fs::create_dir_all(parent);
+            #[cfg(unix)]
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
-        if fs::write(&self.darwin_manifest_path, manifest).is_err() {
+        if fs::write(&self.manifest_path, manifest).is_err() {
             self.inner.lock().error = Some("host_registration_failed".into());
             return FleetChromeResult::err("host_registration_failed");
         }
-        let _ = fs::set_permissions(&self.darwin_manifest_path, fs::Permissions::from_mode(0o600));
+        #[cfg(unix)]
+        let _ = fs::set_permissions(&self.manifest_path, fs::Permissions::from_mode(0o600));
+        #[cfg(target_os = "windows")]
+        if write_windows_nmh_registry(self.host_name, &self.manifest_path).is_err() {
+            self.inner.lock().error = Some("host_registration_failed".into());
+            return FleetChromeResult::err("host_registration_failed");
+        }
 
         let reload_tx = {
             let mut s = self.inner.lock();
@@ -731,7 +974,7 @@ impl FleetChromeHost {
             let ok = self.inner.lock().installed
                 && self.extension_dir.join("manifest.json").is_file()
                 && self.relay_dest.is_file()
-                && manifest_points_to_us(&self.darwin_manifest_path, &self.launcher_path);
+                && manifest_points_to_us(self.host_name, &self.manifest_path, &self.launcher_path);
             if !ok {
                 return FleetChromeResult::err("chrome_not_prepared");
             }
@@ -801,6 +1044,7 @@ impl FleetChromeHost {
         if let Some(c) = server_cancel {
             c.cancel();
         }
+        #[cfg(unix)]
         let _ = fs::remove_file(&self.ipc_path);
     }
 }
@@ -1195,9 +1439,10 @@ fn parse_chrome_request(value: &Value) -> Option<(String, FleetChromeCommand)> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use tokio::net::UnixStream;
 
     #[tokio::test]
     async fn refuses_to_overwrite_existing_foreign_manifest_and_bridges_relay() {

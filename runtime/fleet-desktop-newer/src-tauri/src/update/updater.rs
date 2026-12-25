@@ -23,11 +23,16 @@ use uuid::Uuid;
 use crate::core::{
     bridge::To,
     ctx::Ctx,
-    env::{DesktopEnv, BUNDLE_ID, PRODUCT_NAME},
+    env::DesktopEnv,
     hub::Fact,
     ports,
 };
+#[cfg(not(target_os = "windows"))]
+use crate::core::env::{BUNDLE_ID, PRODUCT_NAME};
 
+#[cfg(target_os = "windows")]
+pub const FEED_FILENAME: &str = "latest-newer.yml";
+#[cfg(not(target_os = "windows"))]
 pub const FEED_FILENAME: &str = "latest-newer-mac.yml";
 const PROD_FEED_BASE: &str = "https://github.com/sbluemin/fleet-harness/releases/latest/download";
 const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -125,8 +130,12 @@ impl FeedSource {
 
     pub fn parse_feed_spec(raw: &str) -> Option<Self> {
         let trimmed = raw.trim().trim_end_matches('/');
-        // Never allow reading the shipped Electron app's feed (`latest-mac.yml`).
-        if trimmed.ends_with("/latest-mac.yml") || trimmed == "latest-mac.yml" {
+        // Never allow reading the shipped Electron app's feed (`latest-mac.yml` or `latest.yml`).
+        if trimmed.ends_with("/latest-mac.yml")
+            || trimmed == "latest-mac.yml"
+            || trimmed.ends_with("/latest.yml")
+            || trimmed == "latest.yml"
+        {
             return None;
         }
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
@@ -180,16 +189,21 @@ pub fn parse_feed_yaml(yaml: &str, feed: &FeedSource, current_version: &str, arc
         return None;
     }
 
-    // Prefer arch-matching zip entry, then any zip entry, then top-level path.
-    let arch_token = if arch == "x86_64" || arch == "x64" { "x64" } else { "arm64" };
+    // On Windows select `.exe` NSIS installer; on macOS select arch-matching `.zip`.
+    let required_ext = if cfg!(target_os = "windows") { ".exe" } else { ".zip" };
+    let arch_token = if cfg!(target_os = "windows") || arch == "x86_64" || arch == "x64" {
+        "x64"
+    } else {
+        "arm64"
+    };
     let chosen = parsed
         .files
         .iter()
-        .find(|f| f.url.ends_with(".zip") && f.url.contains(arch_token))
-        .or_else(|| parsed.files.iter().find(|f| f.url.ends_with(".zip")))
+        .find(|f| f.url.ends_with(required_ext) && f.url.contains(arch_token))
+        .or_else(|| parsed.files.iter().find(|f| f.url.ends_with(required_ext)))
         .cloned()
         .or_else(|| {
-            parsed.path.clone().filter(|p| p.ends_with(".zip")).map(|url| FeedFileYaml {
+            parsed.path.clone().filter(|p| p.ends_with(required_ext)).map(|url| FeedFileYaml {
                 url,
                 sha512: parsed.sha512.clone(),
                 sha256: parsed.sha256.clone(),
@@ -259,6 +273,7 @@ pub fn parse_codesign_dvv(stderr: &str) -> CodesignInfo {
     CodesignInfo { identifier, team_id, adhoc }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn inspect_codesign(app_path: &Path) -> Result<CodesignInfo, String> {
     let verify = Command::new("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict"])
@@ -280,6 +295,7 @@ fn inspect_codesign(app_path: &Path) -> Result<CodesignInfo, String> {
     Ok(parse_codesign_dvv(&stderr))
 }
 
+#[cfg(not(target_os = "windows"))]
 fn current_app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let contents = exe.parent()?.parent()?;
@@ -294,6 +310,7 @@ fn current_app_bundle() -> Option<PathBuf> {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn unregister_launch_services(app_path: &Path) {
     let lsregister = Path::new("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister");
     if lsregister.is_file() {
@@ -561,7 +578,8 @@ impl ShellUpdater {
         let updates_dir = self.ctx.env.user_data.join("updates");
         fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
         let job_id = Uuid::new_v4().to_string();
-        let archive_path = updates_dir.join(format!("staging-{job_id}.zip"));
+        let archive_ext = if cfg!(target_os = "windows") { "exe" } else { "zip" };
+        let archive_path = updates_dir.join(format!("staging-{job_id}.{archive_ext}"));
         let extract_dir = updates_dir.join(format!("extracted-{job_id}"));
 
         let cleanup_on_err = |err: String| -> Result<PathBuf, String> {
@@ -623,46 +641,58 @@ impl ShellUpdater {
             return cleanup_on_err("hash_mismatch".into());
         }
 
-        // 3. Extract zip with ditto and locate Fleet Console Newer.app.
-        fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-        let ditto = Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"])
-            .arg(&archive_path)
-            .arg(&extract_dir)
-            .output()
-            .map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&archive_path);
-        if !ditto.status.success() {
-            return cleanup_on_err("ditto_extract_failed".into());
+        #[cfg(target_os = "windows")]
+        {
+            // Verify Authenticode publisher match if current executable is signed.
+            if let Err(err) = verify_windows_installer_signature(&archive_path) {
+                return cleanup_on_err(err);
+            }
+            return Ok(archive_path);
         }
 
-        let staged_app = extract_dir.join(format!("{PRODUCT_NAME}.app"));
-        if !staged_app.is_dir() {
-            return cleanup_on_err("staged_app_missing".into());
-        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            // 3. Extract zip with ditto and locate Fleet Console Newer.app.
+            fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
+            let ditto = Command::new("/usr/bin/ditto")
+                .args(["-x", "-k"])
+                .arg(&archive_path)
+                .arg(&extract_dir)
+                .output()
+                .map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&archive_path);
+            if !ditto.status.success() {
+                return cleanup_on_err("ditto_extract_failed".into());
+            }
 
-        // 4. Verify codesign integrity, bundle ID, and signing TeamIdentifier.
-        let staged_sig = match inspect_codesign(&staged_app) {
-            Ok(info) => info,
-            Err(err) => return cleanup_on_err(err),
-        };
-        if staged_sig.identifier.as_deref() != Some(BUNDLE_ID) {
-            return cleanup_on_err("bundle_identifier_mismatch".into());
-        }
-        if let Some(current_app) = current_app_bundle() {
-            if let Ok(current_sig) = inspect_codesign(&current_app) {
-                if let Some(expected_team) = current_sig.team_id {
-                    if staged_sig.team_id.as_deref() != Some(expected_team.as_str()) {
-                        return cleanup_on_err("signing_team_mismatch".into());
+            let staged_app = extract_dir.join(format!("{PRODUCT_NAME}.app"));
+            if !staged_app.is_dir() {
+                return cleanup_on_err("staged_app_missing".into());
+            }
+
+            // 4. Verify codesign integrity, bundle ID, and signing TeamIdentifier.
+            let staged_sig = match inspect_codesign(&staged_app) {
+                Ok(info) => info,
+                Err(err) => return cleanup_on_err(err),
+            };
+            if staged_sig.identifier.as_deref() != Some(BUNDLE_ID) {
+                return cleanup_on_err("bundle_identifier_mismatch".into());
+            }
+            if let Some(current_app) = current_app_bundle() {
+                if let Ok(current_sig) = inspect_codesign(&current_app) {
+                    if let Some(expected_team) = current_sig.team_id {
+                        if staged_sig.team_id.as_deref() != Some(expected_team.as_str()) {
+                            return cleanup_on_err("signing_team_mismatch".into());
+                        }
                     }
                 }
             }
+
+            // Keep LaunchServices clean of staged update bundles.
+            unregister_launch_services(&staged_app);
+
+            Ok(staged_app)
         }
-
-        // Keep LaunchServices clean of staged update bundles.
-        unregister_launch_services(&staged_app);
-
-        Ok(staged_app)
     }
 
     pub async fn install(self: &Arc<Self>) {
@@ -685,25 +715,39 @@ impl ShellUpdater {
             return;
         }
 
-        let target_app = current_app_bundle().or_else(|| {
-            if !self.ctx.env.packaged {
-                std::env::var("FLEET_DESKTOP_DEV_UPDATE_TARGET_APP")
-                    .ok()
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute() && p.extension().is_some_and(|e| e == "app"))
-            } else {
-                None
-            }
-        });
-
-        if let Some(target) = target_app {
-            if let Err(err) = spawn_atomic_app_swap(&staged_app, &target, self.ctx.env.packaged) {
-                self.ctx.log.error(format!("shell update swap spawn failed: {err}"));
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(err) = spawn_windows_silent_installer(&staged_app) {
+                self.ctx.log.error(format!("shell update installer spawn failed: {err}"));
                 self.inner.lock().restarting = false;
                 return;
             }
+            self.ctx.app.exit(0);
+            return;
         }
-        self.ctx.app.exit(0);
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let target_app = current_app_bundle().or_else(|| {
+                if !self.ctx.env.packaged {
+                    std::env::var("FLEET_DESKTOP_DEV_UPDATE_TARGET_APP")
+                        .ok()
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_absolute() && p.extension().is_some_and(|e| e == "app"))
+                } else {
+                    None
+                }
+            });
+
+            if let Some(target) = target_app {
+                if let Err(err) = spawn_atomic_app_swap(&staged_app, &target, self.ctx.env.packaged) {
+                    self.ctx.log.error(format!("shell update swap spawn failed: {err}"));
+                    self.inner.lock().restarting = false;
+                    return;
+                }
+            }
+            self.ctx.app.exit(0);
+        }
     }
 
     pub fn command(self: &Arc<Self>, cmd: &str) {
@@ -723,8 +767,60 @@ impl ShellUpdater {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn authenticode_thumbprint(path: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let script = format!(
+        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ $s.SignerCertificate.Thumbprint }}",
+        path.to_string_lossy().replace('\'', "''"),
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let thumb = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if thumb.is_empty() { None } else { Some(thumb) }
+}
+
+#[cfg(target_os = "windows")]
+fn verify_windows_installer_signature(installer_path: &Path) -> Result<(), String> {
+    let Some(current_exe) = std::env::current_exe().ok() else {
+        return Ok(());
+    };
+    let Some(expected_thumb) = authenticode_thumbprint(&current_exe) else {
+        // Current executable is unsigned (dev/local build); SHA-512/SHA-256 verification already succeeded.
+        return Ok(());
+    };
+    match authenticode_thumbprint(installer_path) {
+        Some(actual) if actual.eq_ignore_ascii_case(&expected_thumb) => Ok(()),
+        _ => Err("authenticode_signer_mismatch".into()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_silent_installer(installer_path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(installer_path)
+        .args(["/S", "--force-run"])
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Spawns a detached shell helper that waits for this PID to exit, atomically swaps
 /// `staged_app` into `target_app` (rolling back on failure), and relaunches the app.
+#[cfg(not(target_os = "windows"))]
 fn spawn_atomic_app_swap(staged_app: &Path, target_app: &Path, relaunch_open: bool) -> Result<(), String> {
     let pid = std::process::id();
     let backup = target_app.with_extension("app.updating-old");
