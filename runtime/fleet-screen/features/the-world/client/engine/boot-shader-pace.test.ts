@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createShaderPace, SHADERS_IN_FLIGHT_MAX, SHADERS_PER_FRAME_MIN } from "./boot-shader-pace.js";
+import { createShaderPace, SHADERS_IN_FLIGHT_MAX, SHADERS_PER_FRAME_MIN, takeSubmittable } from "./boot-shader-pace.js";
 
 /** 셰이더 `total`개를 넘기는 동안 프레임마다 넘긴 개수와 쓴 시간을 돌려준다. */
 function run(total: number, options: { costMs: (index: number) => number; intervalMs?: number; compileFrames?: number }) {
@@ -58,5 +58,53 @@ describe("월드 진입 셰이더 속도", () => {
   it("끝나기를 기다리는 셰이더가 상한을 넘지 않는다", () => {
     const frames = run(280, { costMs: () => 0.05, compileFrames: 40 });
     expect(Math.max(...frames.map((frame) => frame.inFlight))).toBeLessThanOrEqual(SHADERS_IN_FLIGHT_MAX);
+  });
+});
+
+describe("재질을 나눠 쓰는 셰이더", () => {
+  interface Item { readonly name: string; readonly materials: readonly number[] }
+  const item = (name: string, ...materials: number[]): Item => ({ name, materials });
+  const take = (waiting: Item[], ...busy: number[]): string | undefined =>
+    takeSubmittable(waiting, ({ materials }) => materials, new Set(busy))?.name;
+
+  it("앞선 것이 끝나지 않은 재질은 남기고 다음 것을 꺼낸다", () => {
+    const waiting = [item("a", 1), item("b", 2), item("c", 1)];
+    expect(take(waiting, 1)).toBe("b");
+    expect(waiting.map(({ name }) => name)).toEqual(["a", "c"]);
+    expect(take(waiting, 1)).toBeUndefined();
+    expect(take(waiting)).toBe("a");
+  });
+
+  it("남긴 것과 재질이 겹치면 앞지르지 않는다", () => {
+    const waiting = [item("둘 다", 1, 2), item("뒤", 2)];
+    expect(take(waiting, 1)).toBeUndefined();
+  });
+
+  it("같은 재질만 이어져도 넘기는 시간을 모두 재서 프레임당 처음 개수를 넘지 않는다", () => {
+    const waiting = Array.from({ length: 16 }, (_, i) => item(`v${i}`, 1));
+    const busy = new Set<number>();
+    const pace = createShaderPace();
+    let now = 0;
+    let measured = 0;
+    for (let frame = 0; waiting.length > 0; frame += 1) {
+      busy.clear();
+      const start = now;
+      let count = 0;
+      pace.beginFrame(now);
+      while (pace.canSubmit(now, busy.size)) {
+        const next = takeSubmittable(waiting, ({ materials }) => materials, busy);
+        if (!next) break;
+        for (const id of next.materials) busy.add(id);
+        now += 17.5;
+        measured += 17.5;
+        count += 1;
+        pace.submitted(17.5);
+      }
+      pace.endFrame();
+      expect(count).toBeLessThanOrEqual(SHADERS_PER_FRAME_MIN);
+      expect(now - start).toBeLessThanOrEqual(35);
+      now += 1;
+    }
+    expect(measured).toBe(280);
   });
 });

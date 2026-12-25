@@ -7,6 +7,7 @@ import {
   Color,
   DoubleSide,
   Euler,
+  FileLoader,
   Group,
   InstancedMesh,
   LoaderUtils,
@@ -1279,7 +1280,8 @@ export function createWorldAssetRegistry(
   // 브라우저의 출처당 연결 6개를 다 쓰면 콘솔의 요청이 밀리므로 그보다 적게 받는다.
   const MAX_CONCURRENT_PREFETCHES = 4;
   const prefetchedFiles = new Map<string, Promise<ArrayBuffer>>();
-  const prefetchAbort = new AbortController();
+  const prefetcher = new FileLoader();
+  prefetcher.setResponseType("arraybuffer");
   let activePrefetches = 0;
   let prefetchScheduled = false;
 
@@ -1300,10 +1302,7 @@ export function createWorldAssetRegistry(
       if (activePrefetches >= MAX_CONCURRENT_PREFETCHES) return;
       if (prefetchedFiles.has(url)) continue;
       activePrefetches += 1;
-      const file = fetch(url, { signal: prefetchAbort.signal }).then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.arrayBuffer();
-      });
+      const file = prefetcher.loadAsync(url).then((data) => data as ArrayBuffer);
       prefetchedFiles.set(url, file);
       const settle = (): void => {
         activePrefetches -= 1;
@@ -2704,7 +2703,7 @@ export function createWorldAssetRegistry(
     },
     dispose() {
       disposed = true;
-      prefetchAbort.abort();
+      prefetcher.abort();
       prefetchedFiles.clear();
       resolveInitialAssetWaiters();
       initialAssetProgressListeners.clear();

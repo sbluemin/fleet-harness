@@ -62,3 +62,21 @@ export function createShaderPace(): ShaderPace {
     },
   };
 }
+
+/**
+ * 지금 넘길 수 있는 첫 항목을 `waiting`에서 꺼낸다. 컴파일이 끝나지 않은 재질을 쓰는 항목은 순서를 지키며 남긴다.
+ * 남긴 항목을 나중에 따로 넘기면 걸린 시간을 재지 못해 예산 밖으로 몰리므로, 다시 이 함수를 거치게 한다.
+ */
+export function takeSubmittable<T>(waiting: T[], materialsOf: (item: T) => readonly number[], busy: ReadonlySet<number>): T | null {
+  // 앞에 남긴 항목과 같은 재질을 쓰는 것이 앞지르지 않게 한다.
+  const held = new Set(busy);
+  for (let i = 0; i < waiting.length; i += 1) {
+    const materials = materialsOf(waiting[i]!);
+    if (materials.some((id) => held.has(id))) {
+      for (const id of materials) held.add(id);
+      continue;
+    }
+    return waiting.splice(i, 1)[0]!;
+  }
+  return null;
+}

@@ -19,9 +19,16 @@ describe("월드 모델 미리 받기", () => {
   beforeEach(() => {
     requests = [];
     vi.stubGlobal("window", { setTimeout, clearTimeout, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} });
-    vi.stubGlobal("fetch", (url: string, init: { signal: AbortSignal }) => new Promise((resolve, reject) => {
-      requests.push({ url: String(url), signal: init.signal, answer: (response) => resolve(response as Response) });
-      init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    // Node의 Request는 상대 주소를 받지 않는다.
+    vi.stubGlobal("Request", class {
+      readonly signal: AbortSignal;
+      constructor(readonly url: string, init: { signal: AbortSignal }) {
+        this.signal = init.signal;
+      }
+    });
+    vi.stubGlobal("fetch", ({ url, signal }: { url: string; signal: AbortSignal }) => new Promise((resolve, reject) => {
+      requests.push({ url, signal, answer: (response) => resolve(response as Response) });
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
     }));
   });
 
@@ -43,7 +50,7 @@ describe("월드 모델 미리 받기", () => {
     // 광장에 서는 모델을 먼저 받는다.
     expect(requests.slice(0, 2).map(({ url }) => url).join()).toMatch(/w(ell|indmill).*w(ell|indmill)/);
 
-    requests[0]!.answer({ ok: true, arrayBuffer });
+    requests[0]!.answer({ status: 200, arrayBuffer });
     await settle();
     expect(arrayBuffer).toHaveBeenCalledOnce();
     expect(requests).toHaveLength(5);

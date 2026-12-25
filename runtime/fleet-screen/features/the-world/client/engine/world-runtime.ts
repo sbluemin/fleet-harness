@@ -93,7 +93,7 @@ import {
   type MutableActorLiftResult,
   type MutableActorPoseSurface,
 } from "./actor-presentation-policy.js";
-import { createShaderPace } from "./boot-shader-pace.js";
+import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
@@ -5253,49 +5253,33 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 넘기는 것 자체가 멈추는 환경은 `createShaderPace`가 걸린 시간을 재서 프레임당 1~2개로 되돌린다.
       prewarmTimeoutId = window.setTimeout(() => finish(false), 10_000);
 
-      let submitIdx = 0;
+      const waiting = [...tier1];
       let inFlight = 0;
       const pace = createShaderPace();
       // 동일 Material 인스턴스를 공유하는 서로 다른 변형(Mesh vs InstancedMesh 등)을 같은 프레임에 연달아
       // compileAsync 하면 Three.js properties.currentProgram이 덮어씌워져 앞선 변형 완료 폴링을 놓친다.
-      // 동일 material.id가 이미 대기 중이면 직렬 대기하도록 체인한다.
-      const matCompileChain = new Map<number, Promise<unknown>>();
+      // 그래서 같은 재질의 앞선 것이 끝날 때까지 뒤의 것은 `waiting`에 남겨 두고, 다음 프레임에 예산 안에서 넘긴다.
+      const busyMaterials = new Set<number>();
+      const materialIds = (obj: Object3D): readonly number[] => {
+        const { material } = obj as Object3D & { readonly material?: { readonly id: number } | readonly { readonly id: number }[] };
+        if (!material) return [];
+        return Array.isArray(material) ? material.filter(Boolean).map(({ id }) => id) : [(material as { readonly id: number }).id];
+      };
 
       const submitSingleObject = (obj: Object3D): Promise<unknown> => {
-        const renderable = obj as Object3D & {
-          readonly material?: { readonly id: number } | readonly { readonly id: number }[];
-        };
-        const mats = renderable.material
-          ? (Array.isArray(renderable.material) ? renderable.material : [renderable.material])
-          : [];
-        const prevPromises: Promise<unknown>[] = [];
-        for (let i = 0; i < mats.length; i += 1) {
-          const prev = mats[i] ? matCompileChain.get(mats[i]!.id) : undefined;
-          if (prev) prevPromises.push(prev);
+        const prevTarget = renderer.getRenderTarget();
+        const isDepth = depthPrewarmSet.has(obj);
+        const prevFog = isDepth ? scene.fog : undefined;
+        if (isDepth) {
+          scene.fog = null;
         }
-        const runCompile = (): Promise<unknown> => {
-          if (disposed || contextLost || gen !== bootGeneration || finished) return Promise.resolve();
-          const prevTarget = renderer.getRenderTarget();
-          const isDepth = depthPrewarmSet.has(obj);
-          const prevFog = isDepth ? scene.fog : undefined;
-          if (isDepth) {
-            scene.fog = null;
-          }
-          renderer.setRenderTarget(isDepth ? depthRT : null);
-          const p = renderer.compileAsync(obj, isDepth ? depthCam : camera, scene).catch(() => {});
-          renderer.setRenderTarget(prevTarget);
-          if (isDepth && prevFog !== undefined) {
-            scene.fog = prevFog;
-          }
-          return p;
-        };
-        const chained = prevPromises.length > 0
-          ? Promise.all(prevPromises).then(runCompile)
-          : runCompile();
-        for (let i = 0; i < mats.length; i += 1) {
-          if (mats[i]) matCompileChain.set(mats[i]!.id, chained);
+        renderer.setRenderTarget(isDepth ? depthRT : null);
+        const compiled = renderer.compileAsync(obj, isDepth ? depthCam : camera, scene).catch(() => {});
+        renderer.setRenderTarget(prevTarget);
+        if (isDepth && prevFog !== undefined) {
+          scene.fog = prevFog;
         }
-        return chained;
+        return compiled;
       };
 
       const submitNextBatch = (): void => {
@@ -5305,12 +5289,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
         let now = performance.now();
         pace.beginFrame(now);
-        while (submitIdx < tier1.length && pace.canSubmit(now, inFlight)) {
-          const obj = tier1[submitIdx]!;
-          submitIdx += 1;
+        while (pace.canSubmit(now, inFlight)) {
+          const obj = takeSubmittable(waiting, materialIds, busyMaterials);
+          if (!obj) break;
+          const ids = materialIds(obj);
+          for (const id of ids) busyMaterials.add(id);
           inFlight += 1;
           tasks.push(submitSingleObject(obj).finally(() => {
             inFlight -= 1;
+            for (const id of ids) busyMaterials.delete(id);
           }));
           const after = performance.now();
           pace.submitted(after - now);
@@ -5318,11 +5305,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
         pace.endFrame();
 
-        if (submitIdx < tier1.length) {
+        if (waiting.length > 0) {
+          const sent = tier1.length - waiting.length;
           config.onBootProgress?.({
             stage: "compiling_shaders",
-            progress: 0.46 + (submitIdx / Math.max(1, tier1.length)) * 0.24,
-            completedCount: submitIdx,
+            progress: 0.46 + (sent / Math.max(1, tier1.length)) * 0.24,
+            completedCount: sent,
             totalCount: tier1.length,
           });
           scheduleNextBootTick(submitNextBatch);
