@@ -635,7 +635,75 @@ function verifySingleReactCopy(): Plugin {
         }
       }
 
+      // Verify emitted CSS cascade order matches Electron (`runtime/fleet-desktop/dist/screen`).
+      // Any chunk reorder that moves a shared/feature stylesheet across these boundaries fails loudly.
+      const readAssetText = (fileName: string): string => {
+        const asset = bundle[fileName];
+        if (!asset || asset.type !== "asset") {
+          this.error(`[verify-css-cascade-order] Missing emitted asset: ${fileName}`);
+        }
+        return typeof asset.source === "string" ? asset.source : new TextDecoder().decode(asset.source);
+      };
+      const collectLinkedCss = (htmlFile: string): string => {
+        const html = readAssetText(htmlFile);
+        const hrefs = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/([^"]+)"/gu)].map((m) => m[1]!);
+        if (hrefs.length === 0) {
+          this.error(`[verify-css-cascade-order] ${htmlFile} has no linked stylesheets.`);
+        }
+        return hrefs.map((href) => readAssetText(href)).join("\n");
+      };
+      const assertOrder = (
+        doc: string,
+        css: string,
+        markers: ReadonlyArray<{ readonly label: string; readonly needle: string; readonly mode?: "first" | "last" }>,
+      ): void => {
+        let prevPos = -1;
+        let prevLabel = "";
+        for (const marker of markers) {
+          const pos = marker.mode === "last" ? css.lastIndexOf(marker.needle) : css.indexOf(marker.needle);
+          if (pos === -1) {
+            this.error(`[verify-css-cascade-order] ${doc}: expected marker "${marker.label}" (${marker.needle}) not found.`);
+          }
+          if (pos <= prevPos) {
+            this.error(
+              `[verify-css-cascade-order] ${doc}: CSS cascade order flipped — "${marker.label}" (offset ${pos}) `
+                + `must follow "${prevLabel}" (offset ${prevPos}) to match Electron.`,
+            );
+          }
+          prevPos = pos;
+          prevLabel = marker.label;
+        }
+      };
+
+      const indexCss = collectLinkedCss("index.html");
+      assertOrder("index.html", indexCss, [
+        { label: "theme.css (::-webkit-scrollbar)", needle: "::-webkit-scrollbar{" },
+        { label: "base.css (webkit scrollbar-gutter)", needle: "html[data-fleet-webview=webkit]" },
+        { label: "components.css (.mongle-avatar base)", needle: ".mongle-avatar{--mongle-size:", mode: "first" },
+        { label: "commodore-plugins-stage.css", needle: ".commodore-plugins-stage-scroll{" },
+        { label: "objectives.css (.objectives-avatar)", needle: ".objectives-avatar{width:20px;height:20px}" },
+        { label: "feature-registry (.cli-runtimes-recheck)", needle: ".cli-runtimes-recheck{" },
+        { label: "ui/mongle-avatar.css (trailing .mongle-avatar)", needle: ".mongle-avatar{--mongle-size:", mode: "last" },
+        { label: "runtime-ui.css (.rtui-dialog)", needle: ".rtui-dialog{" },
+      ]);
+
+      const chatCss = collectLinkedCss("companion-chat.html");
+      assertOrder("companion-chat.html", chatCss, [
+        { label: "theme.css (::-webkit-scrollbar)", needle: "::-webkit-scrollbar{" },
+        { label: "components.css (.mongle-avatar base)", needle: ".mongle-avatar{--mongle-size:", mode: "last" },
+        { label: "objectives.css (.objectives-avatar)", needle: ".objectives-avatar{width:20px;height:20px}" },
+        { label: "conversation.css (.conversation-main)", needle: ".conversation-main{" },
+        { label: "companion-chat.css (.companion-chat-boot)", needle: ".companion-chat-boot{" },
+      ]);
+
+      const overlayCss = collectLinkedCss("companion-overlay.html");
+      assertOrder("companion-overlay.html", overlayCss, [
+        { label: "theme.css (::-webkit-scrollbar)", needle: "::-webkit-scrollbar{" },
+        { label: "companion-overlay.css", needle: ".companion-overlay" },
+      ]);
+
       console.info(`[verify-single-react-copy] ok: react=1 (${[...reactRoots][0]}), react-dom=1 (${[...reactDomRoots][0]})`);
+      console.info("[verify-css-cascade-order] ok: index.html, companion-chat.html, companion-overlay.html");
     },
   };
 }
