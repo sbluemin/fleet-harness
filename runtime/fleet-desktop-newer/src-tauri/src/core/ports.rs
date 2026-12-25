@@ -17,6 +17,8 @@ pub trait ManagedConsoles: Send + Sync {
     /// Fresh proof for one origin. None when this Desktop does not manage it.
     fn prove(&self, origin: String) -> BoxFuture<Option<ManagedConnection>>;
     fn home_origin(&self) -> Option<String>;
+    /// Connection id the screen opens first when another Console than home was chosen at startup (WSL).
+    fn startup_id(&self) -> Option<String> { None }
     /// Look again now (reconcileManagedHome).
     fn resync(&self) -> BoxFuture<()>;
 }
