@@ -789,6 +789,8 @@ ${ROAD_RIBBON_MASK_BODY}
 `;
 
 export const ROAD_RIBBON_FRAGMENT = /* glsl */ `
+uniform vec3 fogColor;
+uniform float fogDensity;
 in vec3 vWorldPos;
 in float vRoadEdge;
 in float vLampWarm;
@@ -856,6 +858,9 @@ ${ROAD_RIBBON_MASK_BODY}
 
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
+  // 땅과 같은 순서(톤매핑 뒤)와 세기로 안개를 섞어 먼 길이 땅 위로 떠 보이지 않는다.
+  float roadDepth = -(viewMatrix * vec4(vWorldPos, 1.0)).z;
+  fragColor.rgb = mix(fragColor.rgb, fogColor, 1.0 - exp(-fogDensity * fogDensity * roadDepth * roadDepth));
 }
 `;
 
