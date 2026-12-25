@@ -6,7 +6,6 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { formatCommodoreStatusLabel } from "../../shared/commodore-status-projection.js";
 import { resolveVillageWorkSource } from "../village-aura-state.js";
 import {
-  WORLD_ROUNDTABLE_POS,
   type WorldActorSpec,
   type WorldDevelopmentTier,
   type WorldQuestApprovalSummary,
@@ -61,6 +60,10 @@ const EXPANDED_METRICS: MapMetrics = {
   drawRadius: EXPANDED_DRAW_RADIUS,
   worldRadius: WORLD_PLAY_RADIUS,
 };
+
+/** 광장과 원탁 표식을 누르는 영역의 반지름. */
+const PLAZA_HIT_RADIUS = { compact: 6.5, expanded: 11 } as const;
+const ROUNDTABLE_HIT_RADIUS = { compact: 5.2, expanded: 9.5 } as const;
 
 type TacticalStatusFilter = "all" | "approval" | "error" | "attention" | "working";
 
@@ -527,9 +530,12 @@ export const WorldMinimap = memo(
     );
 
     const plazaPt = useMemo(() => projectToMap(0, -1.5, metrics), [metrics]);
+    const plazaHitR = PLAZA_HIT_RADIUS[expanded ? "expanded" : "compact"];
+    const roundtableHitR = ROUNDTABLE_HIT_RADIUS[expanded ? "expanded" : "compact"];
+    // 원탁은 광장 안에 있어 제자리에 찍으면 광장 표식을 덮는다. 누르는 영역이 겹치지 않게 바로 서쪽에 둔다.
     const roundtablePt = useMemo(
-      () => projectToMap(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z, metrics),
-      [metrics],
+      () => ({ mx: plazaPt.mx - plazaHitR - roundtableHitR, my: plazaPt.my }),
+      [plazaHitR, plazaPt, roundtableHitR],
     );
     const opFlagPt = useMemo(
       () => (operationFlag ? projectToMap(operationFlag.x, operationFlag.z, metrics) : null),
@@ -1125,7 +1131,7 @@ export const WorldMinimap = memo(
             }}
           >
             <title>{t("theWorld.projection.plazaLabel")}</title>
-            <circle r={expanded ? 11 : 6.5} className="the-world-minimap-hit" />
+            <circle r={plazaHitR} className="the-world-minimap-hit" />
             <circle r={expanded ? 6.2 : 4.2} className="the-world-minimap-plaza-dot" />
           </g>
 
@@ -1161,7 +1167,7 @@ export const WorldMinimap = memo(
             }}
           >
             <title>{t("theWorld.roundtable.label")}</title>
-            <circle r={expanded ? 9.5 : 5.2} className="the-world-minimap-hit" />
+            <circle r={roundtableHitR} className="the-world-minimap-hit" />
             <circle r={expanded ? 4.6 : 3.2} className="the-world-minimap-roundtable-dot" />
           </g>
 
