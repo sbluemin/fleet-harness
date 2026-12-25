@@ -141,8 +141,7 @@ private struct ObjectiveList: Decodable {
         id: id,
         commodoreId: owner.id,
         title: title,
-        roles: roles,
-        executionMode: executionMode
+        roles: roles
       )
     }
 

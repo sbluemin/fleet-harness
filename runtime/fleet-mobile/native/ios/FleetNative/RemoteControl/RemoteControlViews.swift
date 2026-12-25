@@ -18,7 +18,7 @@ extension EnvironmentValues {
 
 extension MobileHomeActiveObjective {
   var remoteControlBoard: RemoteControlNames.Board {
-    .init(id: id, commodoreId: commodoreId, title: title, roles: memberRoles, executionMode: executionMode)
+    .init(id: id, commodoreId: commodoreId, title: title, roles: memberRoles)
   }
 }
 
@@ -133,7 +133,8 @@ private struct ComputerUseOperatorStrip: View {
             .font(.system(size: 15))
             .foregroundStyle(FleetPalette.text)
             .accessibilityHidden(true)
-          Text(strings.usingComputer(displayName))
+          // The stop buttons below carry the names.
+          Text(strings.usingComputer(count: operators.count))
             .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
