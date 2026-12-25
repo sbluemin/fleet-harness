@@ -15,6 +15,7 @@ import {
 } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
 import { stepDynamicLayerAnimations } from "./scene-dynamic-layers.js";
+import { updateFauna } from "./scene-fauna.js";
 import { updateDistrictHighlight } from "./scene-highlight.js";
 import { updateLighthouseBeam } from "./scene-landmarks.js";
 import {
@@ -129,6 +130,7 @@ export function updateScene(
   updatePondFish(ctx, frame);
   updateDuckFamily(ctx, frame);
   updateSkyBirds(ctx, frame);
+  updateFauna(ctx, frame);
   updateBiomeParticles(ctx, frame);
   updateChimneySmoke(ctx, frame);
   updateCelebrationFx(ctx, frame);

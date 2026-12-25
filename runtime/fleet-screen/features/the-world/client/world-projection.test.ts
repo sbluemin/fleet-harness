@@ -360,8 +360,8 @@ describe("village seats across the wide meadow", () => {
     expect(place(rows.map(({ world: _world, ...row }) => row))).toEqual(before);
   });
 
-  it("keeps 18, 30, and 36 commodore villages non-overlapping, clear of plaza, brook, main roads and regions", () => {
-    for (const count of [18, 30, 36] as const) {
+  it("keeps 18, 30, 36, and 96 commodore villages non-overlapping, clear of plaza, brook, main roads and regions", () => {
+    for (const count of [18, 30, 36, 96] as const) {
       const commodores: ConsoleCommodoreSummary[] = Array.from({ length: count }, (_, idx) => {
         // Mix small, medium, and large (up to 9-district, r=12.7m) villages to stress-test clearance.
         const theaterCount = idx % 5 === 0 ? 9 : idx % 3 === 0 ? 5 : 2;

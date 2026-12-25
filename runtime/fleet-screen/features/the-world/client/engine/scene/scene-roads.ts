@@ -597,7 +597,7 @@ export function placeCrossroadSigns(ctx: SceneContext, pass: WorldRebuildPass): 
   ];
   for (const [sx, sz, syaw] of crossroadSigns) {
     const sy = getTerrainBaseHeight(ctx, sx, sz);
-    if (sy < 0.18 || isInBrookChannel(sx, sz, 1.6)) continue;
+    if (sy < 0.18 || isInBrookChannel(sx, sz, 1.6) || !isMeadowGround(ctx, sx, sz)) continue;
     if (zones.some((z) => z.kind !== "plaza" && Math.hypot(sx - z.x, sz - z.z) < z.radius + 2.0)) continue;
     if (villages.some((v) => Math.hypot(sx - v.x, sz - v.z) < v.radius + 2.4)) continue;
     const rd = minRoadDistance(ctx, sx, sz);

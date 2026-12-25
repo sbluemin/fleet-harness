@@ -3,6 +3,7 @@
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
+import { disposeFauna } from "./scene-fauna.js";
 import { disposeFarTreeModels } from "./scene-far-trees.js";
 import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
@@ -69,6 +70,7 @@ export function disposeScene(ctx: SceneContext): void {
   const { lodInstancedMeshes } = ctx.lod;
   ctx.core.disposed = true;
   regionStages.dispose();
+  disposeFauna(ctx);
   clearPropBatches(ctx);
   clearSightEntries(ctx);
   for (const entry of outpostEntries.values()) {
