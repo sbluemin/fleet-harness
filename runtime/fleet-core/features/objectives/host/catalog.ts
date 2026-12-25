@@ -56,7 +56,7 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
     if (!origin) return null;
     try {
       const timeout = AbortSignal.timeout(timeoutMs);
-      const response = await fetch(`${origin}${pathname}`, { method: "GET", headers: { origin, accept: "application/json" }, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      const response = await fetch(`${origin}${pathname}`, { method: "GET", headers: { ...ctx.server.selfHeaders(), origin, accept: "application/json" }, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (!response.ok) return null;
       const body = await response.text();
       return body.length > 0 ? JSON.parse(body) as unknown : null;

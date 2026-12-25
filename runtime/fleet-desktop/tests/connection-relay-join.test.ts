@@ -9,6 +9,7 @@ import {
   DESKTOP_BROWSER_OWNER_HEADER,
   DESKTOP_BROWSER_VIEW_HEADER,
   DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+  LOCAL_KEY_HEADER,
 } from "@fleet-console/protocol/desktop";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
@@ -4289,7 +4290,9 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       });
     });
 
+    const secondaryCredentials: unknown[] = [];
     const secondaryServer = await startHttpTestServer((req, res) => {
+      secondaryCredentials.push([req.headers[LOCAL_KEY_HEADER], req.headers.authorization]);
       void readBody(req).then(() => {
         res.writeHead(200, {
           "Content-Type": "application/json",
@@ -4305,8 +4308,9 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       knownHostsPath: path.join(dir, "known-hosts.json"),
     });
     registry.registerHome({ origin: homeServer.origin, label: "Home" });
+    // 토큰을 요구하는 관리 Console: 중계가 입장 헤더로만 싣고, 관리 권한이 되는 Authorization으로는 싣지 않는다.
     registry.syncManagedTargets([
-      { managedKey: "wsl:secondary", label: "WSL", origin: secondaryServer.origin },
+      { managedKey: "wsl:secondary", label: "WSL", origin: secondaryServer.origin, localKey: "lock-token" },
     ]);
     const secondaryId = registry.findByManagedKey("wsl:secondary")!.id;
 
@@ -4381,6 +4385,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       const remoteFuzz = await sendJson(secondaryId, "/api/v1/settings/global", "PUT", { avatarFuzz: 0.3 });
       expect(remoteFuzz.status).toBe(200);
       expect(remoteFuzz.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+      expect(secondaryCredentials).toEqual([["lock-token", undefined]]);
       const remoteAvatars = await sendJson(secondaryId, "/api/v1/avatars", "PUT", {
         mode: "set",
         key: "theater:commodore:cmd-1",

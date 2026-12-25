@@ -4,7 +4,7 @@ import type tls from "node:tls";
 
 import WebSocket, { type RawData } from "ws";
 
-import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import {
   EVENTS_TICKET_PATH,
   EVENTS_WS_PATH,
@@ -704,6 +704,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     if (isRemote && creds.cookieHeader) {
       ticketHeaders.Cookie = creds.cookieHeader;
     }
+    if (!isRemote && creds.localKey) ticketHeaders[LOCAL_KEY_HEADER] = creds.localKey;
     if (input.kind === "events") {
       ticketHeaders[PRESENCE_NEGOTIATION_HEADER] = formatPresenceNegotiationHeader("desktop");
     }
@@ -812,7 +813,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
         pathWithQuery: `${wsPath}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
         requestProfile: "viewer",
-        ...(resolvedUserAgent ? { extraHeaders: { "User-Agent": resolvedUserAgent } } : {}),
+        extraHeaders: { ...(resolvedUserAgent ? { "User-Agent": resolvedUserAgent } : {}), ...(!isRemote && freshCreds?.localKey ? { [LOCAL_KEY_HEADER]: freshCreds.localKey } : {}) },
         maxIncomingMessageBytes: effectiveMaxIncomingBytes,
         timeoutMs: upgradeTimeoutMs,
         ...(deps.log ? { log: deps.log } : {}),
@@ -1166,6 +1167,7 @@ export async function openRemoteViewerStreamWebSocket(params: {
   if (isRemote && creds.cookieHeader) {
     ticketHeaders.Cookie = creds.cookieHeader;
   }
+  if (!isRemote && creds.localKey) ticketHeaders[LOCAL_KEY_HEADER] = creds.localKey;
 
   let ticketRes;
   let ticketBody: Buffer;
@@ -1232,7 +1234,7 @@ export async function openRemoteViewerStreamWebSocket(params: {
       pathWithQuery: `${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
       cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
       requestProfile: "viewer",
-      ...(resolvedUserAgent ? { extraHeaders: { "User-Agent": resolvedUserAgent } } : {}),
+      extraHeaders: { ...(resolvedUserAgent ? { "User-Agent": resolvedUserAgent } : {}), ...(!isRemote && freshCreds?.localKey ? { [LOCAL_KEY_HEADER]: freshCreds.localKey } : {}) },
       maxIncomingMessageBytes: REMOTE_STREAM_MAX_PACKET_BYTES,
       timeoutMs: params.upgradeTimeoutMs ?? DEFAULT_UPGRADE_TIMEOUT_MS,
       ...(params.log ? { log: params.log } : {}),

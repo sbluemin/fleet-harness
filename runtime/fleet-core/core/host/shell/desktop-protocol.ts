@@ -3,6 +3,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import {
+  DESKTOP_LOCAL_KEY_ENV,
+  DESKTOP_LOCAL_KEY_REQUIRED,
   DESKTOP_OWNER_ID_ENV,
   DESKTOP_OWNER_KIND_ENV,
   DESKTOP_PROTOCOL_VERSION,
@@ -44,8 +46,11 @@ export function readDesktopProtocolEnvironment(env: NodeJS.ProcessEnv = process.
   const ownerId = env[DESKTOP_OWNER_ID_ENV];
   const ownerKind = env[DESKTOP_OWNER_KIND_ENV];
   const protocolVersion = env[DESKTOP_PROTOCOL_VERSION_ENV];
+  const localKey = env[DESKTOP_LOCAL_KEY_ENV];
+  // A Console asked to close its loopback must not come up open because the request was misspelled or incomplete.
+  if (localKey !== undefined && localKey !== DESKTOP_LOCAL_KEY_REQUIRED) throw new Error("desktop_local_key_invalid");
   const values = [resourceRoot, ownerId, ownerKind, protocolVersion];
-  if (values.every((value) => value === undefined)) return null;
+  if (localKey === undefined && values.every((value) => value === undefined)) return null;
   if (values.some((value) => !value)) throw new Error("desktop_protocol_environment_incomplete");
   if (ownerKind !== "desktop") throw new Error("desktop_owner_kind_invalid");
   if (!isSafeOwnerId(ownerId!)) throw new Error("desktop_owner_id_invalid");
@@ -53,7 +58,7 @@ export function readDesktopProtocolEnvironment(env: NodeJS.ProcessEnv = process.
   const resolvedRoot = isDesktopDevelopmentEnvironment(env)
     ? validateDesktopDevelopmentResourceRoot(resourceRoot!)
     : validateDesktopResourceRoot(resourceRoot!, deps.expectedPackageRoot);
-  return { owner: { kind: "desktop", id: ownerId!, protocolVersion: DESKTOP_PROTOCOL_VERSION }, resourceRoot: resolvedRoot };
+  return { owner: { kind: "desktop", id: ownerId!, protocolVersion: DESKTOP_PROTOCOL_VERSION }, resourceRoot: resolvedRoot, localKeyRequired: localKey !== undefined };
 }
 
 export function isDesktopDevelopmentEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
