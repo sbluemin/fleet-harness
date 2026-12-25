@@ -81,7 +81,7 @@ interface VillageMasonry {
 /** 테마가 담·정문·집벽에서 바로 읽히게 하는 석재·회벽 팔레트. 지붕과 깃발의 사령관 색은 건드리지 않는다. */
 export const VILLAGE_MASONRY: Readonly<Record<EffectiveVillageTheme, VillageMasonry>> = {
   meadow: {
-    gate: 0xffeed0, wall: 0xf3d9ae, post: 0xffe9c6, coping: 0xfff3dc, fence: 0xffffff,
+    gate: 0xffeed0, wall: 0xffcb80, post: 0xffe0a8, coping: 0xffefcc, fence: 0xffffff,
     plaster: [0xffffff, 0xffcfae, 0xbfeccb, 0xbcdcff, 0xffeaa0],
   },
   sakura: {
