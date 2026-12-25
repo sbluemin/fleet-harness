@@ -190,7 +190,7 @@ struct ConsoleActionsSheet: View {
           }
         }
         }
-        .listRowBackground(SettingsSurface.group)
+        .listRowBackground(FleetPalette.card)
       }
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)
@@ -339,7 +339,7 @@ struct AddConsoleSheet: View {
           .accessibilityIdentifier("sheetSubmitConnectButton")
         }
         }
-        .listRowBackground(SettingsSurface.group)
+        .listRowBackground(FleetPalette.card)
       }
       .scrollContentBackground(.hidden)
       .background(FleetPalette.canvas)

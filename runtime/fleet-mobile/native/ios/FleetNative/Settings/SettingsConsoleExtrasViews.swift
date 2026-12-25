@@ -277,7 +277,7 @@ struct SettingsUsageDetailView: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var usageLegendSheet: some View {
@@ -1200,7 +1200,7 @@ struct SettingsModelsDetailView: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   @ViewBuilder
@@ -1247,7 +1247,7 @@ struct SettingsModelsDetailView: View {
       }
       .padding(.horizontal, 4)
 
-      if !activePriority.isEmpty {
+      if activePriority.count > 1 {
         let priorityText = activePriority.enumerated()
           .map { "\($0.offset + 1) \(strings.providerDisplayName($0.element))" }
           .joined(separator: " · ")
@@ -1776,7 +1776,7 @@ struct SettingsWhatsNewDetailView: View {
       }
     }
     .padding(.horizontal, 14)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card))
   }
 
   private func productTabs(_ note: SettingsReleaseNote) -> some View {

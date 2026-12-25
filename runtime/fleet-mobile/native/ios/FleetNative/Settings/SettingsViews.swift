@@ -41,15 +41,11 @@ private struct FontScalePreview: ViewModifier {
 // MARK: - Shared parts
 
 enum SettingsSurface {
-  /// A card on the canvas. Light `panel` is white and disappears there, so light uses `raised`.
-  static let group = adaptive(light: FleetPalette.raised, dark: FleetPalette.panel)
-  /// A field or a chosen segment inside such a card.
-  static let inset = adaptive(light: FleetPalette.canvas, dark: FleetPalette.raised)
-
-  private static func adaptive(light: Color, dark: Color) -> Color {
-    let light = UIColor(light), dark = UIColor(dark)
+  /// A field or a chosen segment inside a card, whose light surface is already `raised`.
+  static let inset: Color = {
+    let light = UIColor(FleetPalette.canvas), dark = UIColor(FleetPalette.raised)
     return Color(uiColor: UIColor { ($0.userInterfaceStyle == .dark ? dark : light).resolvedColor(with: $0) })
-  }
+  }()
 }
 
 /// On is the text color. The system switch keeps a white knob, which would vanish on it in dark mode.
@@ -82,7 +78,7 @@ struct SettingsGroup<Content: View>: View {
   var body: some View {
     VStack(spacing: 0) { content }
       .frame(maxWidth: .infinity)
-      .background(SettingsSurface.group)
+      .background(FleetPalette.card)
       .clipShape(RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 }

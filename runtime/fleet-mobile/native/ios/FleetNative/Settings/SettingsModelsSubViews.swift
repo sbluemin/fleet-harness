@@ -78,7 +78,7 @@ struct ModelsUndoBannerView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 }
 
@@ -192,7 +192,7 @@ struct SettingsModelsCatalogSheet: View {
       Spacer(minLength: 0)
     }
     .padding(12)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private var searchField: some View {
@@ -214,7 +214,7 @@ struct SettingsModelsCatalogSheet: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
-    .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func providerFilterChips(providers: [SettingsModelCatalogProvider]) -> some View {
@@ -351,7 +351,7 @@ struct SettingsProviderConnectionsSheet: View {
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+            .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsProvidersNote)
@@ -1303,7 +1303,7 @@ struct SettingsCompactTimingSheet: View {
               Spacer(minLength: 0)
             }
             .padding(12)
-            .background(SettingsSurface.group, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+            .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
 
           Text(strings.modelsCompactHelp)
