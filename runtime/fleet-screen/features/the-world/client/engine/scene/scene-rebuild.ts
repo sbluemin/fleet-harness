@@ -54,11 +54,10 @@ import {
   placeInnerParkFlora,
   placeWildflowerClusters,
   plantForestGroves,
-  plantGrass,
   plantPlazaBushes,
   plantPlazaTrees,
   plantRiversideTrees,
-  plantWildflowers,
+  startReplanting,
 } from "./scene-vegetation.js";
 import {
   buildBrookBridgesAndFlora,
@@ -198,7 +197,7 @@ function mountInstancedWorld(ctx: SceneContext, pass: WorldRebuildPass): void {
 }
 
 /** 지형 정점 좌표/컬러 갱신, InstancedMesh 구조물/마을/구역 배칭, 풀잎·들꽃 인스탄싱 */
-function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[]): void {
+function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[]): WorldRebuildPass {
   const { districtHitGroup, streetlampAnchors } = ctx.architecture;
   const { selectedHighlightMat, selectedHighlightMesh } = ctx.highlight;
   const pass = { zones, villages } as WorldRebuildPass;
@@ -248,8 +247,6 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
 
   // 마을 바이옴별 국지 낙화·단풍·눈송이·민들레 파티클 자동 동기화
   syncVillageBiomeParticlesInternal(ctx, villages);
-  plantGrass(ctx, pass);
-  plantWildflowers(ctx, pass);
   freezeStaticObjectTree(districtHitGroup);
   ctx.spatial.staticCameraOccluders = [...ctx.spatial.cameraOccluders];
   ctx.spatial.staticCameraOccluderObjects = [...ctx.spatial.cameraOccluderObjects];
@@ -257,6 +254,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   ctx.architecture.staticStreetlampAnchors = [...streetlampAnchors];
   ctx.lod.lastLodCamX = Number.NaN;
   markSightDirty(ctx);
+  return pass;
 }
 
 /** 먼 길찾기가 따라갈 큰 길·다리·지역 안 길. */
@@ -291,9 +289,8 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
     )
     .join("|");
   const sig = `${zoneSig}||${villageSig}`;
-  let staticRebuilt = false;
+  let rebuilt: WorldRebuildPass | null = null;
   if (sig !== ctx.core.currentSignature) {
-    staticRebuilt = true;
     // 기존 구역 중 Tier 상승 또는 건축 양식 변경이 발생한 지점에 황금 별빛 축하 파티클 발사
     const celebrationTargets: { x: number; z: number; radius: number }[] = [];
     if (prevDistrictVisuals.size > 0) {
@@ -319,7 +316,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
     }
 
     ctx.core.currentSignature = sig;
-    rebuildWorld(ctx, staticZones, villages);
+    rebuilt = rebuildWorld(ctx, staticZones, villages);
     navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS, navRoads(ctx));
 
     for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
@@ -331,6 +328,8 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
   ctx.core.currentZones = zones;
   ctx.core.currentVillages = villages;
   syncTerrainTerraceCaches(ctx, zones, villages);
+  const staticRebuilt = rebuilt !== null;
+  if (rebuilt) startReplanting(ctx, rebuilt);
   const outpostsChanged = syncOutposts(ctx, outpostZones, villages, staticRebuilt);
   const trophiesChanged = syncVillageTrophies(ctx, villages, staticRebuilt);
   if (staticRebuilt || outpostsChanged || trophiesChanged) {

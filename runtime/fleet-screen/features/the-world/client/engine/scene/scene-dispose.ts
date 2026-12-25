@@ -224,6 +224,7 @@ export function disposeScene(ctx: SceneContext): void {
   roadDepthPrepassMat.dispose();
   roadRibbonMat.dispose();
   matWaterTile.dispose();
+  ctx.vegetation.replanting.cancel();
   disposeFoliageLayer(grassTiles);
   // 이동 반경이 중심 초원보다 클 때만 만든다.
   if (ctx.range.farTreeModels) disposeFarTreeModels(ctx.range.farTreeModels);
