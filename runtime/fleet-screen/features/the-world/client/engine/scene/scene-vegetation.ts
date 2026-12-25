@@ -1625,6 +1625,8 @@ function* replantMeadow(ctx: SceneContext, pass: WorldRebuildPass): Generator<vo
   const isStale = (minX: number, minZ: number, span: number): boolean => touchesAny(changed, minX, minZ, minX + span, minZ + span);
   yield;
   yield* replantFoliage(grassTiles, plantGrass(ctx, pass), CORE_COMPLETE_RADIUS, isStale);
+  // 바뀐 구획의 그리는 수를 이번 프레임에 다시 맞춘다. 들꽃이 끝날 때까지 미루면 옛 개수로 그린다.
+  ctx.lod.lastLodCamX = Number.NaN;
   yield;
   yield* replantFoliage(flowerTiles, plantWildflowers(ctx, pass), CORE_COMPLETE_RADIUS, isStale);
   ctx.vegetation.settledFoliageInputs = inputs;
