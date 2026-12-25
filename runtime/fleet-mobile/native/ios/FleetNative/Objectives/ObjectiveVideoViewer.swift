@@ -51,11 +51,13 @@ final class ObjectiveVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
   let asset: AVURLAsset
   private let reader: ObjectiveVideoReader
   private let queue = DispatchQueue(label: "fleet.objective-video")
+  private let onFailure: @MainActor @Sendable (Error) -> Void
   /// Touched only on `queue`.
   private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-  init(reader: ObjectiveVideoReader) {
+  init(reader: ObjectiveVideoReader, onFailure: @escaping @MainActor @Sendable (Error) -> Void) {
     self.reader = reader
+    self.onFailure = onFailure
     // A scheme AVFoundation cannot open itself, so that it asks this loader for every range.
     asset = AVURLAsset(url: URL(string: "fleet-video://evidence")!)
     super.init()
@@ -86,7 +88,7 @@ final class ObjectiveVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
     let end = wanted.requestsAllDataToEndOfResource ? total : min(total, start + wanted.requestedLength)
     let id = ObjectIdentifier(request)
     let pending = PendingRequest(request: request)
-    tasks[id] = Task { [reader, queue, weak self] in
+    tasks[id] = Task { [reader, queue, onFailure, weak self] in
       var offset = start
       var failure: Error?
       do {
@@ -100,6 +102,7 @@ final class ObjectiveVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         failure = error
       }
       guard !Task.isCancelled else { return }
+      if let failure { await onFailure(failure) }
       queue.async {
         self?.tasks.removeValue(forKey: id)
         guard !pending.request.isCancelled, !pending.request.isFinished else { return }
@@ -127,6 +130,9 @@ struct ObjectiveVideoViewerView: View {
   @State private var loader: ObjectiveVideoLoader?
   @State private var player: AVPlayer?
   @State private var isUnplayable = false
+  /// Why the bytes stopped coming, as opposed to a format the device cannot play.
+  @State private var readFailure: String?
+  @Environment(\.scenePhase) private var scenePhase
   @State private var isExporting = false
   @State private var exportError: String?
   @State private var exported: ShareableFileURL?
@@ -138,7 +144,7 @@ struct ObjectiveVideoViewerView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
-      if let player, !isUnplayable {
+      if let player, !isUnplayable, readFailure == nil {
         VideoPlayer(player: player)
           .accessibilityIdentifier("objectiveVideoPlayer")
       } else {
@@ -153,6 +159,9 @@ struct ObjectiveVideoViewerView: View {
     }
     .background(Color.black.ignoresSafeArea())
     .task(id: transport?.sessionKey) { await play() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .background { player?.pause() }
+    }
     .onDisappear {
       player?.pause()
       loader?.cancel()
@@ -194,7 +203,16 @@ struct ObjectiveVideoViewerView: View {
 
   private var fallback: some View {
     VStack(spacing: 14) {
-      if isUnplayable {
+      if let readFailure {
+        Text(readFailure)
+          .fleetText(.body)
+          .foregroundStyle(.white.opacity(0.9))
+          .multilineTextAlignment(.center)
+        Button(strings.retry) { Task { await play() } }
+          .buttonStyle(.bordered)
+          .tint(.white)
+          .accessibilityIdentifier("objectiveVideoRetry")
+      } else if isUnplayable {
         Image(systemName: "play.slash").font(.system(size: 36)).foregroundStyle(.white.opacity(0.8))
         Text(strings.videoUnplayable)
           .fleetText(.body)
@@ -216,21 +234,34 @@ struct ObjectiveVideoViewerView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  /// Runs on opening, on retry, and again when coming back to the app renews the session. The last case needs
+  /// a new loader but must not start the video over, nor start one that was paused.
   private func play() async {
     guard isPlayableType, video.bytes > 0, let transport, transport.isValid else {
       isUnplayable = true
       return
     }
+    let resumeAt = self.player?.currentTime()
+    let shouldPlay = self.player == nil || readFailure != nil || self.player?.timeControlStatus != .paused
+    self.player?.pause()
     loader?.cancel()
-    let loader = ObjectiveVideoLoader(reader: ObjectiveVideoReader(transport: transport, objectiveId: objectiveId, video: video))
+    let loader = ObjectiveVideoLoader(
+      reader: ObjectiveVideoReader(transport: transport, objectiveId: objectiveId, video: video)
+    ) { error in
+      self.player?.pause()
+      readFailure = describe(error)
+    }
     let item = AVPlayerItem(asset: loader.asset)
     let player = AVPlayer(playerItem: item)
     self.loader = loader
     self.player = player
     isUnplayable = false
-    player.play()
+    readFailure = nil
+    if let resumeAt, resumeAt.isNumeric { player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero) { _ in } }
+    if shouldPlay { player.play() }
     for await status in item.publisher(for: \.status).values where status == .failed {
-      isUnplayable = true
+      // A failed read also fails the item, which says nothing about the format.
+      if readFailure == nil, self.player === player { isUnplayable = true }
       return
     }
   }
@@ -255,12 +286,18 @@ struct ObjectiveVideoViewerView: View {
       exported = ShareableFileURL(url: url)
     } catch is CancellationError {
       return
-    } catch let error as ObjectiveVideoError {
-      exportError = strings.describeFileLoadError(code: error.code, httpStatus: error.status)
-    } catch let error as ConsoleClientError {
-      exportError = strings.describeTransientError(ObjectiveStateTransport.mapClientError(error))
     } catch {
-      exportError = strings.fileViewerShareFailed
+      // A partial copy could be what filled the storage.
+      try? FileManager.default.removeItem(at: url)
+      exportError = error is ObjectiveVideoError || error is ConsoleClientError ? describe(error) : strings.fileViewerShareFailed
+    }
+  }
+
+  private func describe(_ error: Error) -> String {
+    switch error {
+    case let error as ObjectiveVideoError: return strings.describeFileLoadError(code: error.code, httpStatus: error.status)
+    case let error as ConsoleClientError: return strings.describeTransientError(ObjectiveStateTransport.mapClientError(error))
+    default: return strings.describeFileLoadError(code: nil, httpStatus: nil)
     }
   }
 }

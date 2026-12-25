@@ -45,6 +45,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import java.io.IOException
 import java.util.Locale
@@ -83,7 +86,10 @@ internal class ObjectiveVideoReader(
 }
 
 /** The player reads small pieces back and forth, so recent chunks are kept. Called on the player's own thread. */
-internal class ObjectiveVideoSource(private val reader: ObjectiveVideoReader) : MediaDataSource() {
+internal class ObjectiveVideoSource(
+  private val reader: ObjectiveVideoReader,
+  private val onFailure: (Exception) -> Unit,
+) : MediaDataSource() {
   private val job = Job()
   private val chunks = object : LinkedHashMap<Long, ByteArray>(8, 0.75f, true) {
     override fun removeEldestEntry(eldest: Map.Entry<Long, ByteArray>) = size > 6
@@ -100,9 +106,8 @@ internal class ObjectiveVideoSource(private val reader: ObjectiveVideoReader) : 
     val chunk = chunks.getOrPut(index) {
       try {
         runBlocking(job) { reader.read(start, minOf(ObjectiveVideoReader.CHUNK_BYTES.toLong(), getSize() - start).toInt()) }
-      } catch (error: IOException) {
-        throw error
       } catch (error: Exception) {
+        if (job.isActive) onFailure(error)
         throw IOException(error)
       }
     }
@@ -129,8 +134,16 @@ internal fun ObjectiveVideoViewer(
   val scope = rememberCoroutineScope()
   val reader = remember(transport, objectiveId, video) { transport?.let { ObjectiveVideoReader(it, objectiveId, video) } }
   var unplayable by remember(reader) { mutableStateOf(reader == null || video.bytes <= 0) }
+  /** Why the bytes stopped coming, as opposed to a format the device cannot play. */
+  var readFailure by remember(reader) { mutableStateOf<String?>(null) }
   var exporting by remember(video.id) { mutableStateOf(false) }
   var exportError by remember(video.id) { mutableStateOf<String?>(null) }
+
+  fun describe(error: Exception): String = when (error) {
+    is FleetException -> strings.describeError(error)
+    is ObjectiveVideoException -> strings.describeFileLoadError(error.code, error.status)
+    else -> strings.describeFileLoadError(null, null)
+  }
 
   val export: () -> Unit = {
     if (reader == null || transport?.isValid != true) {
@@ -155,9 +168,12 @@ internal fun ObjectiveVideoViewer(
         } catch (e: CancellationException) {
           throw e
         } catch (e: FleetException) {
-          exportError = strings.describeError(e)
+          exportError = describe(e)
         } catch (e: ObjectiveVideoException) {
-          exportError = strings.describeFileLoadError(e.code, e.status)
+          exportError = describe(e)
+        } catch (_: IOException) {
+          // Most likely no room left for the copy.
+          exportError = strings.fileViewerShareFailed
         } finally {
           exporting = false
         }
@@ -177,8 +193,23 @@ internal fun ObjectiveVideoViewer(
       }
       IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, strings.fileViewerCloseAria, tint = Color.White) }
     }
-    if (reader != null && !unplayable) {
-      VideoPlayback(reader, strings, Modifier.weight(1f)) { unplayable = true }
+    val failure = readFailure
+    if (reader != null && failure != null) {
+      Column(
+        Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+      ) {
+        Text(failure, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = { readFailure = null }) { Text(strings.retry) }
+      }
+    } else if (reader != null && !unplayable) {
+      VideoPlayback(
+        reader, strings, Modifier.weight(1f),
+        onReadFailure = { error -> scope.launch { readFailure = describe(error) } },
+        // A failed read also ends in a player error, which says nothing about the format.
+        onUnplayable = { scope.launch { if (readFailure == null) unplayable = true } },
+      )
     } else {
       Column(
         Modifier.weight(1f).fillMaxWidth().padding(24.dp),
@@ -202,7 +233,14 @@ internal fun ObjectiveVideoViewer(
 }
 
 @Composable
-private fun VideoPlayback(reader: ObjectiveVideoReader, strings: ObjectivesStrings, modifier: Modifier, onUnplayable: () -> Unit) {
+private fun VideoPlayback(
+  reader: ObjectiveVideoReader,
+  strings: ObjectivesStrings,
+  modifier: Modifier,
+  onReadFailure: (Exception) -> Unit,
+  onUnplayable: () -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   val player = remember(reader) { MediaPlayer() }
   var ready by remember(reader) { mutableStateOf(false) }
   var playing by remember(reader) { mutableStateOf(false) }
@@ -211,11 +249,15 @@ private fun VideoPlayback(reader: ObjectiveVideoReader, strings: ObjectivesStrin
   var dragged by remember(reader) { mutableStateOf<Float?>(null) }
 
   DisposableEffect(player) {
-    val source = ObjectiveVideoSource(reader)
+    val source = ObjectiveVideoSource(reader, onReadFailure)
+    player.setScreenOnWhilePlaying(true)
     player.setOnPreparedListener {
       ready = true
-      it.start()
-      playing = true
+      // Preparing can finish after the person has left.
+      if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        it.start()
+        playing = true
+      }
     }
     player.setOnVideoSizeChangedListener { _, width, height -> if (width > 0 && height > 0) ratio = width.toFloat() / height }
     player.setOnCompletionListener { playing = false }
@@ -234,6 +276,13 @@ private fun VideoPlayback(reader: ObjectiveVideoReader, strings: ObjectivesStrin
       // First let go of a pending read, or release would wait for the network.
       source.close()
       player.release()
+    }
+  }
+  // Losing the surface only blanks the picture; the sound would go on behind another app or a dark screen.
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    if (playing) {
+      player.pause()
+      playing = false
     }
   }
   LaunchedEffect(player, playing) {

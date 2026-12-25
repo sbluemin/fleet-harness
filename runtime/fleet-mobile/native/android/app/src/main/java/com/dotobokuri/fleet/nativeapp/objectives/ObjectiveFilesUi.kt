@@ -1459,7 +1459,13 @@ internal suspend fun shareExportFile(
     }
     val safeName = ObjectiveFilesContract.sanitizeExportFileName(fileName)
     val file = File(exportDir, safeName)
-    write(file)
+    try {
+      write(file)
+    } catch (e: Throwable) {
+      // A partial video could be what filled the storage.
+      file.delete()
+      throw e
+    }
     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
   }
   val shareIntent = Intent(Intent.ACTION_SEND).apply {
