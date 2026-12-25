@@ -3,6 +3,7 @@ import {
   isWorldVillageBiome,
   isWorldVillageEmblem,
   isWorldVillageLandmark,
+  isWorldVillageSeat,
   sanitizeCommodoreDistrictNotes,
   sanitizeCommodoreDistrictStyles,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -52,6 +53,10 @@ function sanitizeCommodoreWorld(raw: unknown): CommodoreWorldState | undefined {
       out.districtNote = sanitized;
       hasAny = true;
     }
+  }
+  if (isWorldVillageSeat(world.villageSeat)) {
+    out.villageSeat = world.villageSeat;
+    hasAny = true;
   }
 
   return hasAny ? out : undefined;
