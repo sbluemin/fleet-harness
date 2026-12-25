@@ -386,7 +386,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
           mutations.push([path, JSON.parse(String(init.body))]);
           if (path === "quota/antigravity/logout") signedIn = false;
         }
-        if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in", usageConnected: false });
+        if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in" });
         if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", ...(signedIn ? { status: "signed_in", authRevision } : { status: "signed_out" }) });
         return jsonResponse(baseSummary(signedIn
           ? { status: "ok", windows: [{ id: "session", usedPercent: 42 }] }
@@ -602,13 +602,14 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(getQuotaSummarySnapshot().data).toBeNull();
   });
 
-  it("renders unified single-account rows in models layout, enforces Claude usage consent, and clears stale emails on auth transitions", async () => {
+  it("renders unified single-account rows in models layout without a Claude usage switch, and clears stale emails on auth transitions", async () => {
     let claudeAuth: Record<string, unknown> = {
       provider: "claude",
       status: "signed_in",
       email: "claude-user@example.test",
       authRevision: "rev-c1",
       accountId: "111111111111",
+      // An older Console still reports the retired opt-in. It neither draws a switch nor hides what the summary carries.
       usageConnected: false,
     };
     let agyAuth: Record<string, unknown> = {
@@ -642,8 +643,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       ],
     };
     const t = getT("en");
-    const renderBoth = (selectedId = "111111111111") => createElement("div", null,
-      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", selectedId, t }),
+    const renderBoth = () => createElement("div", null,
+      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", t }),
       createElement(CliAuthControls, { provider: "antigravity", api, status: "ok", quota: agyQuota, layout: "models", t }),
     );
     const mounted = mount(renderBoth());
@@ -653,13 +654,14 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     const claudeRow = () => mounted.host.querySelector<HTMLElement>('[data-cli="claude"]')!;
     const agyRow = () => mounted.host.querySelector<HTMLElement>('[data-cli="antigravity"]')!;
 
-    // Claude with consent off: shows email, keeps consent switch, hides usage bars and plan, no multi-account controls.
+    // Claude signed in: shows email, usage bars and plan with nothing to switch on, no multi-account controls.
     expect(claudeRow().querySelector(".quota-account-row")).not.toBeNull();
     expect(claudeRow().textContent).toContain("claude-user@example.test");
-    expect(claudeRow().textContent).not.toContain("18%");
-    expect(claudeRow().textContent).not.toContain("Claude Max");
-    expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(0);
-    expect(mounted.host.querySelector<HTMLInputElement>('input[role="switch"]')?.checked).toBe(false);
+    expect(claudeRow().textContent).toContain("18%");
+    expect(claudeRow().textContent).toContain("45%");
+    expect(claudeRow().textContent).toContain("Claude Max");
+    expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(2);
+    expect(mounted.host.querySelector('input[role="switch"]')).toBeNull();
     expect(claudeRow().querySelector(".quota-account-choice")).toBeNull();
 
     // Antigravity signed in: shows email and only the measured pool window (no empty bar for unmeasured Weekly).
@@ -669,35 +671,13 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(agyRow().textContent).toContain("25%");
     expect(agyRow().querySelectorAll(".quota-account-track")).toHaveLength(1);
 
-    // Enable Claude usage consent and transition Antigravity to email-less signed_in -> Claude shows bars, Antigravity drops stale email.
-    claudeAuth = { ...claudeAuth, usageConnected: true };
+    // Transition Antigravity to email-less signed_in -> Antigravity drops stale email.
     agyAuth = { provider: "antigravity", status: "signed_in", authRevision: "rev-a2" };
     act(() => { window.dispatchEvent(new Event("focus")); });
     await flushMicrotasks();
 
-    expect(claudeRow().textContent).toContain("18%");
-    expect(claudeRow().textContent).toContain("45%");
-    expect(claudeRow().textContent).toContain("Claude Max");
-    expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(2);
     expect(agyRow().textContent).not.toContain("agy-user@example.test");
     expect(agyRow().textContent).toContain("Signed in.");
-
-    // A second account must not inherit the first account's consent, even while auth lags the roster.
-    act(() => { mounted.root.render(renderBoth("222222222222")); });
-    await flushMicrotasks();
-    const consent = () => mounted.host.querySelector<HTMLInputElement>('input[role="switch"]');
-    expect(consent()).toBeNull();
-    expect(claudeRow().textContent).not.toContain("18%");
-    claudeAuth = { ...claudeAuth, accountId: "222222222222", usageConnected: false };
-    act(() => { window.dispatchEvent(new Event("focus")); });
-    await flushMicrotasks();
-    expect(consent()?.checked).toBe(false);
-    expect(api.fetch).not.toHaveBeenCalledWith("quota/connect", expect.anything());
-    act(() => { consent()!.click(); });
-    await flushMicrotasks();
-    expect(api.fetch).toHaveBeenCalledWith("quota/connect", expect.objectContaining({
-      body: JSON.stringify({ provider: "claude", connected: true, id: "222222222222" }),
-    }));
 
     // Transition Antigravity to signed_out (even if a payload erroneously carried an email) -> email is stripped.
     agyAuth = { provider: "antigravity", status: "signed_out", email: "leaked@example.test" };

@@ -252,7 +252,7 @@ function sanitizeDocument(value: unknown): AntigravityCacheDocument {
 
 /**
  * Antigravity 마지막 성공 쿼터 전용 영속 저장소.
- * `quota.json`(연결 동의 설정)과 파일을 분리하고, 디렉터리 락 + 원자적 쓰기로 기록한다.
+ * `quota.json`(더 이상 쓰지 않는 옛 설정)과 파일을 분리하고, 디렉터리 락 + 원자적 쓰기로 기록한다.
  */
 export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: string }): AntigravityQuotaCacheStore {
   const filePath = path.join(deps.dataDir, ANTIGRAVITY_CACHE_FILE_NAME);

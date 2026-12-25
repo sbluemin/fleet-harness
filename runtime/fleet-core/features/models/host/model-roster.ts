@@ -91,8 +91,7 @@ export function canonicalCatalogModelId(model: CatalogModel): string {
 
 /**
  * `statuses` 부재는 로그인 상태를 아직 모르는 것이다 — 카탈로그 전체가 보인다.
- * 맵에 없는 공급자도 같다. `signed_out`·`not_connected`만 빠진다. Claude의
- * `not_connected`는 사용량 수집 동의라 빠지지 않는다.
+ * 맵에 없는 공급자도 같다. `signed_out`·`not_connected`만 빠진다.
  */
 export function buildModelRoster(
   target: ModelRosterTarget,
@@ -182,8 +181,6 @@ export function createModelRosterHost(deps: {
    * 공급자 로그인 상태. 없으면, 또는 읽기에 실패하면 상태를 모르는 것으로 보고 카탈로그 전체를 보인다.
    */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
-  /** Claude 사용량 수집 동의는 로그인이 아니다. 이 경우에만 대상 세션의 CLI 로그인을 확인한다. */
-  readonly readClaudeLogin?: () => Promise<boolean | null>;
   readonly subscribe?: (listener: () => void) => () => void;
   /** 설치된 Claude Code에게 별칭이 가리키는 버전을 묻는다. 없으면 별칭 고정은 받은 값을 돌려준다. */
   readonly ensureClaudeNativeModels?: () => Promise<void>;
@@ -207,10 +204,7 @@ export function createModelRosterHost(deps: {
         const status = deps.readProviderStatuses?.()?.[model.provider];
         if (status === "no_subscription") return { error: "provider_subscription_required" };
         if (status === "expired") return { error: "provider_credentials_expired" };
-        if (model.provider === "claude" && status === "not_connected") {
-          const loggedIn = await deps.readClaudeLogin?.();
-          if (loggedIn === false) return { error: "provider_not_connected" };
-        } else if (status === "signed_out" || status === "not_connected") return { error: "provider_not_connected" };
+        if (status === "signed_out" || status === "not_connected") return { error: "provider_not_connected" };
       } catch { /* 조회 실패는 사용 불가 판정이 아니다. */ }
       return { row: toRosterRow(model, target) };
     },

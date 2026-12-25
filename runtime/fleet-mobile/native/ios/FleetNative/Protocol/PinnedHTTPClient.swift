@@ -113,7 +113,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
   /// Reaching a resting session or provider OAuth flow may take longer before the server answers.
   static func timeoutSeconds(for route: ConsoleRoute) -> TimeInterval {
     switch route {
-    case .quotaAntigravityRefresh, .quotaConnect, .quotaAnthropicBudget,
+    case .quotaAntigravityRefresh, .quotaAnthropicBudget,
          .quotaClaudeStart, .quotaClaudeCancel, .quotaClaudePaste, .quotaClaudeSelect,
          .quotaCodexStart, .quotaCodexCancel, .quotaCodexSelect, .quotaCodexLogout:
       return providerActionTimeoutSeconds

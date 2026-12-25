@@ -25,8 +25,6 @@ import { createCommodoreEntities } from "../features/commodore/host/entities.js"
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import type { ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
 import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/workspace/host/durable-state.js";
-import { createQuotaSettingsStore } from "../features/quota/host/storage.js";
-import { createAgentCliPathStore } from "../features/execution/host/agent/agent-cli-paths.js";
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
 import { CONSOLE_SERVER_ID_FILE, ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
@@ -610,9 +608,6 @@ describe("console agent observability", () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, "keep");
     }
-    const quotaSource = path.join(retiredData, "quota", "settings.json");
-    fs.mkdirSync(path.dirname(quotaSource), { recursive: true });
-    fs.writeFileSync(quotaSource, JSON.stringify({ claudeConnected: true, retiredConnected: true, providerOrder: ["retired-provider"] }));
     fs.writeFileSync(path.join(consoleDir, "settings.json"), JSON.stringify({ version: 1, plugins: {
       quota: { toolbarProviders: ["claude"] }, scuttlebutt: { tori: true, grants: { tori: { consoleUse: true } } }, terminal: { chatReadingWidth: "wide" },
     }, execution: { chatReadingWidth: "wide" }, scuttlebutt: { tori: true, introduced: true } }));
@@ -624,7 +619,6 @@ describe("console agent observability", () => {
       await entered.promise;
       expect(fs.existsSync(retiredData)).toBe(false);
       expect(fs.existsSync(siblingFile)).toBe(false);
-      await expect(createQuotaSettingsStore(consoleDir).read()).resolves.toEqual({ claudeConnected: true });
       const migratedSettings = JSON.parse(fs.readFileSync(path.join(consoleDir, "settings.json"), "utf8"));
       expect(migratedSettings).toMatchObject({ quota: { toolbarProviders: ["claude"] } });
       expect(migratedSettings).not.toHaveProperty("plugins");
@@ -676,42 +670,7 @@ describe("console agent observability", () => {
     }
   });
 
-  it("retains a failed quota carry-over source for retry without adopting retired terminal paths", async () => {
-    // 회수 전에 읽지 못한 값은 기본값 저장으로도 고아가 되면 안 된다.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-retire-retry-"));
-    tempDirs.push(dir);
-    const old = path.join(dir, "plugins");
-    const quota = path.join(old, "quota", "settings.json");
-    const cli = path.join(old, "terminal", "agent-cli-paths.json");
-    fs.mkdirSync(path.dirname(quota), { recursive: true });
-    fs.mkdirSync(path.dirname(cli), { recursive: true });
-    fs.writeFileSync(quota, "{broken");
-    fs.writeFileSync(cli, JSON.stringify({ version: 1, paths: { claude: "/previous/claude" } }));
-    const warn = vi.fn();
-    let ready = retireConsoleData(dir, warn);
-    const store = createQuotaSettingsStore(dir, () => ready);
-    expect(ready).toBe(false);
-    expect(warn).toHaveBeenCalled();
-    expect(fs.readFileSync(quota, "utf8")).toBe("{broken");
-    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: {} });
-    expect(fs.existsSync(cli)).toBe(true);
-    await expect(store.write({ claudeConnected: false })).rejects.toThrow("quota_migration_pending");
-    expect(fs.existsSync(path.join(dir, "quota.json"))).toBe(false);
-    fs.writeFileSync(quota, JSON.stringify({ claudeConnected: true }));
-    // 목적지가 파일이 아니어서 저장할 수 없어도 같은 원본 보존 경계다.
-    fs.mkdirSync(path.join(dir, "quota.json"));
-    expect(retireConsoleData(dir, warn)).toBe(false);
-    fs.rmdirSync(path.join(dir, "quota.json"));
-    fs.writeFileSync(path.join(dir, "quota.json"), JSON.stringify({ claudeConnected: false }));
-    ready = retireConsoleData(dir, warn);
-    expect(ready).toBe(true);
-    await expect(store.read()).resolves.toEqual({ claudeConnected: false });
-    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: {} });
-    expect(fs.existsSync(old)).toBe(false);
-    expect(retireConsoleData(dir, warn)).toBe(true);
-  });
-
-  it("never follows retired-data symlinks during carry-over or reclamation", () => {
+  it("never follows retired-data symlinks during reclamation", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-retire-links-"));
     tempDirs.push(dir);
     const outside = path.join(dir, "outside");
@@ -719,20 +678,16 @@ describe("console agent observability", () => {
     const old = path.join(data, "plugins");
     fs.mkdirSync(outside);
     fs.mkdirSync(data);
-    fs.writeFileSync(path.join(outside, "settings.json"), JSON.stringify({ claudeConnected: true }));
+    fs.writeFileSync(path.join(outside, "settings.json"), "keep");
     fs.symlinkSync(outside, old, "dir");
-    expect(retireConsoleData(data)).toBe(true);
+    retireConsoleData(data);
     expect(fs.lstatSync(old).isSymbolicLink()).toBe(true);
     fs.unlinkSync(old);
     fs.mkdirSync(old);
-    fs.symlinkSync(outside, path.join(old, "quota"), "dir");
-    expect(retireConsoleData(data, () => {})).toBe(false);
-    expect(fs.existsSync(path.join(data, "quota.json"))).toBe(false);
-    fs.unlinkSync(path.join(old, "quota"));
     fs.symlinkSync(outside, path.join(old, "retired"), "dir");
-    expect(retireConsoleData(data)).toBe(true);
+    retireConsoleData(data);
     expect(fs.existsSync(old)).toBe(false);
-    expect(fs.readFileSync(path.join(outside, "settings.json"), "utf8")).toContain("claudeConnected");
+    expect(fs.readFileSync(path.join(outside, "settings.json"), "utf8")).toBe("keep");
   });
 
   it("starts on a fresh dynamic port when the update resume port is already taken", async () => {

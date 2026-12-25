@@ -43,7 +43,6 @@ describe("provider response boundaries", () => {
     const response = jsonResponse({ five_hour: { used_percentage: 99 } });
     Object.defineProperty(response, "url", { value: "https://redirected.example/usage" });
     const service = createQuotaService({
-      isClaudeConnected: async () => true,
       fetchClaude: () => fetchClaudeUsage({
         credentials: claudeCredentials(),
         fetch: (async () => response) as typeof fetch,

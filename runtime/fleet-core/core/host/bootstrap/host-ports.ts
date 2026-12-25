@@ -5,7 +5,6 @@ import type { ExperimentsHost } from "../../../features/settings/shared/experime
 import type { ConsoleControlHost } from "../../../features/execution/shared/control-port.js";
 import type { EventPort, CleanupPort, HttpSecurityPort, HttpPort, ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../../features/workspace/host/path-port.js";
-import type { QuotaSettingsHost } from "../../../features/quota/host/storage.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ObjectiveRecordsHost } from "../../../features/objectives/host/records/ports.js";
 import type { ModelRosterHost } from "../../../features/models/host/model-ports.js";
@@ -17,7 +16,6 @@ export interface ConsoleHostPorts {
   readonly events: EventPort;
   readonly paths: WorkspacePaths;
   readonly server: ServerOriginPort;
-  readonly storage: QuotaSettingsHost;
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly lifecycle: CleanupPort;

@@ -25,7 +25,6 @@ interface HomeDeps {
   readonly resolveAgy: ExecutableResolver;
   readonly resolveCodex?: ExecutableResolver;
   readonly resolveClaude: () => Promise<string | null | undefined>;
-  readonly usageConnected: (id: string) => Promise<boolean>;
   readonly changed: (state: CliAuthState) => void;
   readonly notify: () => void;
   readonly accountsChanged: () => void;
@@ -107,7 +106,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       controller = createCliAuth({
         provider: "claude", resolve: resolveClaude, spawn: deps.spawn, reauth: true,
         env: { ...isolatedAgentEnv(process.env), CLAUDE_CONFIG_DIR: home },
-        usageConnected: () => deps.usageConnected(row.id), notify: deps.notify,
+        notify: deps.notify,
         changed(state) {
           if (currentClaude?.id === row.id) { invalidate("claude"); deps.changed(state); }
         },
@@ -147,19 +146,19 @@ export function createRuntimeHomes(deps: HomeDeps) {
     await save(provider, snapshot, snapshot.rows.map((item) => item.connectionKey === row.connectionKey
       ? { ...item, needsLogin: true, connectionKey: randomUUID() } : item), snapshot.selectedId);
   }
-  const signedOut = { provider: "claude", status: "signed_out", usageConnected: false } as const;
+  const signedOut = { provider: "claude", status: "signed_out" } as const;
   async function checkClaude(row: RuntimeAccount): Promise<CliAuthState> {
     const api = claudeFor(row);
     const state = await api.auth();
     if (!await pinned("claude", row)) return signedOut;
     // A login or logout in progress says nothing about the account yet.
-    if (state.busy) return { provider: "claude", status: "unknown", busy: state.busy, usageConnected: false };
+    if (state.busy) return { provider: "claude", status: "unknown", busy: state.busy };
     if (state.status === "signed_in" && row.identity && row.identity === api.identity()) return state;
     if (state.status === "signed_in" || state.status === "signed_out" || state.status === "other_auth") {
       await retire("claude", row);
       return signedOut;
     }
-    return { ...state, usageConnected: false };
+    return state;
   }
 
   // Codex owns auth.json. Observe only file metadata, never its contents. A cold or replaced
@@ -412,7 +411,6 @@ export function createRuntimeHomes(deps: HomeDeps) {
         // Keep the last reading: only a confirmed sign-out may discard it.
         if (state.status === "signed_out") return { status: "signed_out" as const };
         if (state.status !== "signed_in") return { status: "error" as const };
-        if (!state.usageConnected) return { status: "not_connected" as const };
         const home = accountHome("claude", row);
         return fetchClaudeUsage({ credentials: {
           home, platform: process.platform, readBounded: readBoundedFile,

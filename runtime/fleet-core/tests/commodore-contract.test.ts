@@ -1164,7 +1164,7 @@ it("refuses a known unusable person selection without changing either saved mode
   const h = harness();
   const id = { commodoreId: "t1" };
   let codex: "signed_out" | "expired" | "stale" = "stale";
-  const hooks = { models: createModelRosterHost({ readProviderStatuses: () => ({ codex, claude: "not_connected" }), readClaudeLogin: async () => false }) };
+  const hooks = { models: createModelRosterHost({ readProviderStatuses: () => ({ codex, claude: "not_connected" }) }) };
   const saved = { ...id, model: "codex--gpt-6.2-sol", effort: "medium" };
   expect((await h.route("commodore/coordinates", saved, hooks)).status).toBe(200);
   expect((await h.route("commodore/commander", saved, hooks)).status).toBe(200);

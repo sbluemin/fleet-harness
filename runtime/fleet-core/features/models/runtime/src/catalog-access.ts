@@ -14,5 +14,5 @@ export type ProviderStatusMap = Readonly<Partial<Record<CatalogProvider, Provide
 export function visibleCatalogModels(statuses: ProviderStatusMap | undefined): readonly CatalogModel[] {
   return statuses === undefined
     ? CATALOG_MODELS
-    : CATALOG_MODELS.filter((model) => isProviderCatalogVisible(statuses[model.provider], model.provider));
+    : CATALOG_MODELS.filter((model) => isProviderCatalogVisible(statuses[model.provider]));
 }
