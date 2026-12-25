@@ -539,7 +539,6 @@ private fun CommodoreDetailHost(
                   session, commodore, summary.view, labels.korean, onRequest,
                   editor = description, onSave = saveDescription,
                   coreTone = look.tone ?: spec.preset(look.base).tone,
-                  avatar = { commodoreAvatar(commodore) },
                 )
               }
               CommodoreDetailSection.SESSIONS -> sessionState.SaveableStateProvider(commodore.id) {

@@ -82,7 +82,6 @@ internal class CommodoreMapPalette(
   val hair: Color,
   val stageCore: Color,
   val stageEdge: Color,
-  val grid: Color,
   val fresh: Color,
   val stale: Color,
 ) {
@@ -147,7 +146,7 @@ internal fun commodoreMapPalette(dark: Boolean, tone: String?): CommodoreMapPale
       person = Color(0xFFF1B45E), theater = Color(0xFF69B4F9), lessons = Color(0xFFD295EB), crew = Color(0xFFBDCE76),
       customBranch = Color(0xFF9BA6B0),
       ink = Color(0xFFF5F5F5), inkDim = Color(0xFFF5F5F5), hair = Color(0xFF3D3D3D),
-      stageCore = Color(0xFF10161A), stageEdge = Color(0xFF050709), grid = Color(0xFFAFB9C1).copy(alpha = 0.065f),
+      stageCore = Color(0xFF16181A), stageEdge = Color(0xFF121212),
       fresh = Color(0xFF6FC6D6), stale = Color(0xFFD9B46A),
     )
   } else {
@@ -158,7 +157,7 @@ internal fun commodoreMapPalette(dark: Boolean, tone: String?): CommodoreMapPale
       person = Color(0xFFAF6700), theater = Color(0xFF0065B1), lessons = Color(0xFF84419D), crew = Color(0xFF587C18),
       customBranch = Color(0xFF68727B),
       ink = Color(0xFF1C1C1C), inkDim = Color(0xFF1C1C1C), hair = Color(0xFFD3D3D3),
-      stageCore = Color(0xFFFDFCFA), stageEdge = Color(0xFFE8ECF0), grid = Color(0xFF2A343D).copy(alpha = 0.07f),
+      stageCore = Color(0xFFFCFCFC), stageEdge = Color(0xFFF5F5F5),
       fresh = Color(0xFF0F7487), stale = Color(0xFF8F6512),
     )
   }
@@ -425,23 +424,11 @@ internal fun CommodoreMapCanvas(
       .drawWithCache {
         val glow = Brush.radialGradient(
           0f to palette.stageCore,
-          0.74f to palette.stageEdge,
+          1f to palette.stageEdge,
           center = Offset(size.width * 0.5f, size.height * 0.48f),
           radius = max(size.width, size.height) * 0.62f,
         )
-        val step = 28f * density.density
-        onDrawBehind {
-          drawRect(glow)
-          var gy = (size.height / 2) % step
-          while (gy < size.height) {
-            var gx = (size.width / 2) % step
-            while (gx < size.width) {
-              drawCircle(palette.grid, radius = density.density, center = Offset(gx, gy))
-              gx += step
-            }
-            gy += step
-          }
-        }
+        onDrawBehind { drawRect(glow) }
       }
       .pointerInput(controller) {
         var lastTapAt = 0L
@@ -510,8 +497,8 @@ private fun mix(a: Color, b: Color, t: Float): Color =
 
 private val WHITE = Color(0xFFFFFFFF)
 private val DEEP = Color(0xFF0E121A)
-private const val LABEL_SIZE = 11.5f
-private const val LABEL_STRONG_SIZE = 12.5f
+private const val LABEL_SIZE = 13f
+private const val LABEL_STRONG_SIZE = 14f
 
 private enum class LabelSide { RIGHT, LEFT, TOP, BOTTOM, BOTTOM_RIGHT, TOP_RIGHT, BOTTOM_LEFT, TOP_LEFT }
 
@@ -561,10 +548,11 @@ private fun DrawScope.drawOrbit(
   val focus: Set<String>? = selected?.let { id -> HashSet<String>().apply { add(id); addAll(graph.adjacent[id].orEmpty()) } }
   val search = scene.partial
 
-  // 1) Space guide: commodore-tone aura, branch sector tints, polar rings and compass ticks.
+  // 1) Space guide: commodore-tone aura, branch sector tints and polar rings.
   if (coreP != null) {
     val outerR = max(24f * d, (OrbitGeometry.OBJECTIVE_RADIUS * v.k).toFloat())
-    val fade = if (focus != null) 0.4 else 1.0
+    // The guide only hints at the branches. The dots and lines carry the data.
+    val fade = if (focus != null) 0.2 else 0.45
     val auraR = outerR * 0.86f
     drawCircle(
       Brush.radialGradient(
@@ -601,16 +589,6 @@ private fun DrawScope.drawOrbit(
     for ((r, spec) in rings) {
       drawCircle(palette.hair.a(spec.first * fade), radius = (r * v.k).toFloat(), center = Offset(cx, cy), style = Stroke(1f * d, pathEffect = spec.second))
     }
-    val tick = palette.inkDim.a(0.18 * fade)
-    for (i in 0 until 36) {
-      val a = i / 36.0 * PI * 2
-      val r0 = outerR * (if (i % 3 == 0) 0.945f else 0.968f)
-      val r1 = outerR * 1.01f
-      drawLine(tick, Offset(cx + cos(a).toFloat() * r0, cy + sin(a).toFloat() * r0), Offset(cx + cos(a).toFloat() * r1, cy + sin(a).toFloat() * r1), 0.85f * d)
-    }
-    val cross = palette.inkDim.a(0.07 * fade)
-    drawLine(cross, Offset(cx - outerR * 1.04f, cy), Offset(cx + outerR * 1.04f, cy), 0.85f * d)
-    drawLine(cross, Offset(cx, cy - outerR * 1.04f), Offset(cx, cy + outerR * 1.04f), 0.85f * d)
   }
 
   // 2) Curved synapses: trunk → branch → twig thickness, trunk colour shift, dark glow sheath.

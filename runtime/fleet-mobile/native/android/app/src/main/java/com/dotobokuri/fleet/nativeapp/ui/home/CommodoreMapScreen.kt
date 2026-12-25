@@ -1,5 +1,20 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.style.TextAlign
+import com.dotobokuri.fleet.nativeapp.ui.FleetChoiceRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -57,7 +72,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -70,17 +84,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
@@ -106,7 +116,6 @@ internal fun CommodoreMapScreen(
   editor: DescriptionEditor,
   onSave: () -> Unit,
   coreTone: String? = null,
-  avatar: (@Composable () -> Unit)? = null,
 ) {
   val strings = remember(korean) { CommodoreMapStrings(korean) }
   val memoryStrings = remember(korean) { MemoryStrings(korean) }
@@ -150,7 +159,6 @@ internal fun CommodoreMapScreen(
           ui = ui,
           palette = palette,
           stageHeight = stageHeight,
-          avatar = avatar,
           onRequest = onRequest,
         )
       }
@@ -170,16 +178,13 @@ private fun rememberMapStageHeight(): androidx.compose.ui.unit.Dp {
 private fun MapStageMessage(ui: HomePalette, height: androidx.compose.ui.unit.Dp, text: String, action: String? = null, onAction: () -> Unit = {}) {
   Box(
     Modifier
-      .padding(horizontal = 12.dp)
       .fillMaxWidth()
       .height(height)
-      .clip(RoundedCornerShape(16.dp))
-      .border(1.dp, ui.hairline, RoundedCornerShape(16.dp))
       .testTag("commodore-map-state"),
     contentAlignment = Alignment.Center,
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-      Text(text, style = MaterialTheme.typography.bodyMedium, color = ui.secondaryText)
+      Text(text, style = MaterialTheme.typography.bodyLarge, color = ui.secondaryText, textAlign = TextAlign.Center)
       if (action != null) {
         Spacer(Modifier.height(10.dp))
         MapPillButton(ui, action, onAction, Modifier.testTag("commodore-map-retry"))
@@ -202,11 +207,9 @@ private fun ColumnScope.CommodoreMapLoaded(
   ui: HomePalette,
   palette: CommodoreMapPalette,
   stageHeight: androidx.compose.ui.unit.Dp,
-  avatar: (@Composable () -> Unit)?,
   onRequest: (OwnerConversationRequest) -> Unit,
 ) {
   val descriptionText = profile?.state?.descriptionText.orEmpty()
-  val descriptionRev = profile?.state?.descriptionRev ?: 0
   val descriptionUpdatedAt = profile?.state?.descriptionUpdatedAt
   val name = profile?.state?.alias?.trim()?.takeIf { it.isNotEmpty() } ?: commodore.name
 
@@ -219,6 +222,7 @@ private fun ColumnScope.CommodoreMapLoaded(
   var searchOpen by remember(commodore.id) { mutableStateOf(false) }
   var selectedId by remember(commodore.id) { mutableStateOf<String?>(null) }
   var legendOpen by remember(commodore.id) { mutableStateOf(false) }
+  var filterOpen by remember(commodore.id) { mutableStateOf(false) }
 
   val branchName: (MapBranchKey) -> String = remember(memoryStrings, strings) {
     { key -> key.memory?.let(memoryStrings::branchLabel) ?: strings.descriptionLabel }
@@ -321,15 +325,14 @@ private fun ColumnScope.CommodoreMapLoaded(
     if (id !in visible) closePanel()
   }
 
-  BackHandler(enabled = editor.editing || selectedId != null || searching || searchOpen || legendOpen) {
+  BackHandler(enabled = editor.editing || selectedId != null || searching || searchOpen) {
     when {
       editor.editing -> editor.editing = false
       selectedId != null -> closePanel()
-      searching || searchOpen -> {
+      else -> {
         clearSearch()
         searchOpen = false
       }
-      else -> legendOpen = false
     }
   }
 
@@ -340,11 +343,9 @@ private fun ColumnScope.CommodoreMapLoaded(
   val objectiveModes = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot(mapObjectiveIds)
   Box(
     Modifier
-      .padding(horizontal = 12.dp)
       .fillMaxWidth()
       .height(stageHeight)
-      .clip(RoundedCornerShape(16.dp))
-      .border(1.dp, ui.hairline, RoundedCornerShape(16.dp))
+      .clip(RectangleShape)
       // TalkBack cannot pinch the canvas: zoom and fit are stage actions, and every node's content is
       // reachable through the panel below (summary → description / branch → memory → sources and links).
       .semantics {
@@ -369,12 +370,11 @@ private fun ColumnScope.CommodoreMapLoaded(
       Modifier
         .align(Alignment.TopStart)
         .fillMaxWidth()
-        .padding(12.dp)
+        .padding(horizontal = 4.dp)
         .onSizeChanged { size ->
-          orbit.setInsets(MapInsets(top = size.height / density.density + 16f, right = 24f, bottom = 52f, left = 24f))
+          orbit.setInsets(MapInsets(top = size.height / density.density + 8f, right = 24f, bottom = 48f, left = 24f))
         },
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       MapSearchField(
         ui = ui,
@@ -391,41 +391,18 @@ private fun ColumnScope.CommodoreMapLoaded(
         onClear = ::clearSearch,
         onSubmit = { resolvedActiveSearchId?.let(::selectFromPanel) },
       )
-      Row(
-        Modifier
-          .weight(1f)
-          .horizontalScroll(rememberScrollState())
-          .semantics { contentDescription = strings.chips },
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        statusFilter?.let { filter ->
-          MapChip(ui, pressed = true, border = if (filter == MemoryStatusFilter.STALE) palette.stale else palette.fresh, onClick = { statusFilter = null }) {
-            MapSwatch(if (filter == MemoryStatusFilter.STALE) SwatchShape.STALE else SwatchShape.FRESH, if (filter == MemoryStatusFilter.STALE) palette.stale else palette.fresh)
-            Text(strings.status(filter), style = chipText, color = ui.primaryText)
-            Text("✕", style = chipText.copy(fontWeight = FontWeight.Normal), color = ui.primaryText)
-          }
+      Spacer(Modifier.weight(1f))
+      FleetIconButton(Icons.Outlined.FilterList, strings.filterTitle, { filterOpen = true }, Modifier.testTag("commodore-map-filter"))
+      FleetMenuButton(strings.menu, Modifier.testTag("commodore-map-menu")) { dismiss ->
+        FleetMenuItem(Icons.Outlined.CenterFocusStrong, strings.fit) {
+          dismiss()
+          orbit.fit()
         }
-        for (key in fullGraph.memoryBranches.map(MapBranchKey::of) + MapBranchKey.DESCRIPTION) {
-          val chip = MapChipKey.Branch(key)
-          MapChip(ui, pressed = chip in picks, onClick = { picks = picks.toggle(chip) }, tag = "commodore-map-chip-${key.wireKey}") {
-            MapSwatch(if (key == MapBranchKey.DESCRIPTION) SwatchShape.DIAMOND else SwatchShape.DOT, palette.branch(key))
-            Text(branchName(key), style = chipText, color = if (chip in picks) ui.primaryText else ui.secondaryText)
-            Text("${chipCounts[key] ?: 0}", style = chipText.copy(fontWeight = FontWeight.Normal), color = if (chip in picks) ui.primaryText else ui.secondaryText)
-          }
-        }
-        MapChip(ui, pressed = MapChipKey.Objective in picks, onClick = { picks = picks.toggle(MapChipKey.Objective) }, tag = "commodore-map-chip-objective") {
-          MapSwatch(SwatchShape.RING, palette.objective)
-          Text(strings.goals, style = chipText, color = if (MapChipKey.Objective in picks) ui.primaryText else ui.secondaryText)
-          Text("${stats.objectives}", style = chipText.copy(fontWeight = FontWeight.Normal), color = ui.secondaryText)
-        }
-        MapChip(ui, pressed = MapChipKey.Link in picks, onClick = { picks = picks.toggle(MapChipKey.Link) }, tag = "commodore-map-chip-link") {
-          MapSwatch(SwatchShape.LINE, palette.link)
-          Text(strings.chipLink, style = chipText, color = if (MapChipKey.Link in picks) ui.primaryText else ui.secondaryText)
-          Text("${stats.links}", style = chipText.copy(fontWeight = FontWeight.Normal), color = ui.secondaryText)
+        FleetMenuItem(Icons.AutoMirrored.Outlined.HelpOutline, strings.legendTitle) {
+          dismiss()
+          legendOpen = true
         }
       }
-      MapIconButton(ui, strings.fit, Modifier.testTag("commodore-map-fit"), onClick = orbit::fit) { FitGlyph(ui.secondaryText) }
     }
     val notice = when {
       searching && searchMatches.isEmpty() -> strings.noMatch
@@ -433,34 +410,59 @@ private fun ColumnScope.CommodoreMapLoaded(
       isEmpty -> strings.empty
       else -> null
     }
-    if (notice != null) {
-      Surface(
-        shape = CircleShape,
-        color = ui.floatingSurface.copy(alpha = 0.86f),
-        border = BorderStroke(1.dp, ui.hairline),
-        modifier = Modifier
-          .align(Alignment.BottomStart)
-          .padding(start = 12.dp, bottom = 14.dp, end = 108.dp)
-          .semantics { liveRegion = LiveRegionMode.Polite }
-          .testTag("commodore-map-notice"),
+    val hasFilter = statusFilter != null || picks.isNotEmpty()
+    if (notice != null || hasFilter) {
+      Row(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = FleetSpace.Page),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
       ) {
-        Text(notice, style = MaterialTheme.typography.labelSmall, color = ui.secondaryText, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        if (notice != null) {
+          Text(
+            notice,
+            Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }.testTag("commodore-map-notice"),
+            style = MaterialTheme.typography.bodySmall, color = ui.secondaryText,
+          )
+        }
+        if (hasFilter) {
+          TextButton({ picks = emptySet(); statusFilter = null }, Modifier.testTag("commodore-map-filter-clear")) {
+            Text(strings.filterClear)
+          }
+        }
       }
     }
-    MapLegend(
-      ui = ui,
-      palette = palette,
-      strings = strings,
-      open = legendOpen,
-      onToggle = { legendOpen = !legendOpen },
-      modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-    )
+  }
+
+  if (legendOpen) MapLegendSheet(ui, palette, strings) { legendOpen = false }
+  if (filterOpen) {
+    FleetSheet(strings.filterTitle, { filterOpen = false }) {
+      MapFilterRow(strings.statStale, stats.stale, SwatchShape.STALE, palette.stale, statusFilter == MemoryStatusFilter.STALE) {
+        statusFilter = if (statusFilter == MemoryStatusFilter.STALE) null else MemoryStatusFilter.STALE
+      }
+      MapFilterRow(strings.statFresh, stats.fresh, SwatchShape.FRESH, palette.fresh, statusFilter == MemoryStatusFilter.FRESH) {
+        statusFilter = if (statusFilter == MemoryStatusFilter.FRESH) null else MemoryStatusFilter.FRESH
+      }
+      HorizontalDivider(Modifier.padding(horizontal = FleetSpace.Page, vertical = 8.dp), color = ui.hairline)
+      for (key in fullGraph.memoryBranches.map(MapBranchKey::of) + MapBranchKey.DESCRIPTION) {
+        val chip = MapChipKey.Branch(key)
+        val shape = if (key == MapBranchKey.DESCRIPTION) SwatchShape.DIAMOND else SwatchShape.DOT
+        MapFilterRow(branchName(key), chipCounts[key] ?: 0, shape, palette.branch(key), chip in picks, "commodore-map-chip-${key.wireKey}") {
+          picks = picks.toggle(chip)
+        }
+      }
+      MapFilterRow(strings.goals, stats.objectives, SwatchShape.RING, palette.objective, MapChipKey.Objective in picks, "commodore-map-chip-objective") {
+        picks = picks.toggle(MapChipKey.Objective)
+      }
+      MapFilterRow(strings.chipLink, stats.links, SwatchShape.LINE, palette.link, MapChipKey.Link in picks, "commodore-map-chip-link") {
+        picks = picks.toggle(MapChipKey.Link)
+      }
+    }
   }
 
   if (inlineError != null) {
     Text(
       inlineError,
-      style = MaterialTheme.typography.labelSmall,
+      style = MaterialTheme.typography.bodySmall,
       color = ui.statusError,
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("commodore-map-inline-error"),
     )
@@ -468,23 +470,16 @@ private fun ColumnScope.CommodoreMapLoaded(
 
   val panelScroll = rememberScrollState()
   LaunchedEffect(panelNode?.id, searching, statusFilter, editor.editing) { panelScroll.scrollTo(0) }
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = (if (ui.isDark) ui.floatingSurface else ui.subtleSurface).copy(alpha = 0.78f),
-    border = BorderStroke(1.dp, ui.hairline),
-    modifier = Modifier
-      .weight(1f)
-      .padding(start = 12.dp, end = 12.dp, top = 10.dp)
-      .fillMaxWidth()
-      .testTag("commodore-map-panel"),
-  ) {
-    Column(Modifier.verticalScroll(panelScroll).padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+  Box(Modifier.weight(1f).fillMaxWidth().testTag("commodore-map-panel")) {
+    Column(
+      Modifier.verticalScroll(panelScroll).padding(start = FleetSpace.Page, end = FleetSpace.Page, top = 12.dp, bottom = 18.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
       val ctx = PanelContext(
         strings = strings, memoryStrings = memoryStrings, ui = ui, palette = palette, branchName = branchName,
         entries = entries, now = now, query = query.trim(), statusFilter = statusFilter,
         onStatusFilter = { statusFilter = it }, onSelect = ::selectFromPanel, onClose = ::closePanel,
         crumbTop = if (searching) strings.searchBack(searchMatches.size) else name,
-        objectiveModes = objectiveModes,
       )
       val entry = panelNode?.ref?.let { ref -> entries.firstOrNull { it.ref == ref } }
       val nodeMemoryBranch = panelNode?.branch?.memory
@@ -507,8 +502,7 @@ private fun ColumnScope.CommodoreMapLoaded(
         )
         searching && panelNode == null -> SearchResultsPanel(ctx, graph, searchMatches, resolvedActiveSearchId, descriptionText)
         else -> SummaryPanel(
-          ctx, name = name, profile = profile, stats = stats, descriptionText = descriptionText, descriptionRev = descriptionRev,
-          avatar = avatar,
+          ctx, stats = stats, descriptionText = descriptionText,
           onAddDescription = if (canEdit && descriptionText.isBlank()) ({
             picks = emptySet()
             statusFilter = null
@@ -523,43 +517,31 @@ private fun ColumnScope.CommodoreMapLoaded(
 
 private fun <T> Set<T>.toggle(item: T): Set<T> = if (item in this) this - item else this + item
 
-private val chipText = TextStyle(fontWeight = FontWeight.Bold, fontSize = 11.sp)
-
 // ---------------------------------------------------------------------------------------------------
 // Stage controls
 // ---------------------------------------------------------------------------------------------------
 
 @Composable
-private fun MapChip(
-  ui: HomePalette,
-  pressed: Boolean,
-  onClick: () -> Unit,
-  border: Color? = null,
+private fun MapFilterRow(
+  label: String,
+  count: Int,
+  shape: SwatchShape,
+  color: Color,
+  isPicked: Boolean,
   tag: String? = null,
-  content: @Composable () -> Unit,
+  onClick: () -> Unit,
 ) {
-  Surface(
+  FleetChoiceRow(
+    title = "$label · $count",
+    isSelected = isPicked,
+    role = Role.Checkbox,
     onClick = onClick,
-    shape = CircleShape,
-    color = if (pressed) ui.selectedRowBg else ui.floatingSurface.copy(alpha = 0.82f),
-    border = BorderStroke(1.dp, border ?: if (pressed) ui.secondaryText else ui.hairline),
-    modifier = Modifier
-      .height(26.dp)
-      .semantics {
-        selected = pressed
-        role = Role.Button
-      }
-      .let { if (tag != null) it.testTag(tag) else it },
-  ) {
-    Row(
-      Modifier.padding(start = 7.dp, end = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) { content() }
-  }
+    modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
+    leading = { Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { MapSwatch(shape, color) } },
+  )
 }
 
-internal enum class SwatchShape { DOT, DIAMOND, RING, LINE, FRESH, STALE }
+internal enum class SwatchShape { DOT, DIAMOND, RING, LINE, DASH, FRESH, STALE }
 
 @Composable
 private fun MapSwatch(shape: SwatchShape, color: Color) {
@@ -568,38 +550,16 @@ private fun MapSwatch(shape: SwatchShape, color: Color) {
     SwatchShape.DIAMOND -> Box(Modifier.padding(horizontal = 1.dp).size(7.dp).rotate(45f).background(color, RoundedCornerShape(1.5.dp)))
     SwatchShape.RING -> Box(Modifier.size(9.dp).border(1.5.dp, color, CircleShape))
     SwatchShape.LINE -> Box(Modifier.width(14.dp).height(2.dp).background(color, RoundedCornerShape(1.dp)))
+    SwatchShape.DASH -> Canvas(Modifier.width(14.dp).height(2.dp)) {
+      drawLine(
+        color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())),
+      )
+    }
     SwatchShape.FRESH -> Box(Modifier.size(9.dp).border(1.5.dp, color, CircleShape))
     SwatchShape.STALE -> Canvas(Modifier.size(9.dp)) {
       drawCircle(color, radius = size.minDimension / 2 - 0.7.dp.toPx(), style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.6.dp.toPx()))))
     }
-  }
-}
-
-@Composable
-private fun MapIconButton(ui: HomePalette, label: String, modifier: Modifier = Modifier, onClick: () -> Unit, glyph: @Composable () -> Unit) {
-  Surface(
-    onClick = onClick,
-    shape = CircleShape,
-    color = ui.floatingSurface.copy(alpha = 0.82f),
-    border = BorderStroke(1.dp, ui.hairline),
-    modifier = modifier.size(28.dp).semantics { contentDescription = label },
-  ) {
-    Box(contentAlignment = Alignment.Center) { glyph() }
-  }
-}
-
-/** Fit glyph of the old map: four corner brackets around a dot. */
-@Composable
-private fun FitGlyph(color: Color) {
-  Canvas(Modifier.size(16.dp)) {
-    val u = size.width / 16f
-    val stroke = 1.5f * u
-    fun l(x0: Float, y0: Float, x1: Float, y1: Float) = drawLine(color, Offset(x0 * u, y0 * u), Offset(x1 * u, y1 * u), stroke, StrokeCap.Round)
-    l(2.5f, 5.5f, 2.5f, 2.5f); l(2.5f, 2.5f, 5.5f, 2.5f)
-    l(10.5f, 2.5f, 13.5f, 2.5f); l(13.5f, 2.5f, 13.5f, 5.5f)
-    l(13.5f, 10.5f, 13.5f, 13.5f); l(13.5f, 13.5f, 10.5f, 13.5f)
-    l(5.5f, 13.5f, 2.5f, 13.5f); l(2.5f, 13.5f, 2.5f, 10.5f)
-    drawCircle(color, radius = 1.6f * u, center = Offset(8f * u, 8f * u))
   }
 }
 
@@ -622,9 +582,7 @@ private fun MapSearchField(
   val hadFocus = remember { BooleanArray(1) }
   if (!open) {
     hadFocus[0] = false
-    MapIconButton(ui, strings.search, Modifier.testTag("commodore-map-search-open"), onClick = onOpen) {
-      Icon(Icons.Outlined.Search, contentDescription = null, tint = ui.secondaryText, modifier = Modifier.size(15.dp))
-    }
+    FleetIconButton(Icons.Outlined.Search, strings.search, onOpen, Modifier.testTag("commodore-map-search-open"))
     return
   }
   LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -632,17 +590,17 @@ private fun MapSearchField(
     shape = CircleShape,
     color = ui.floatingSurface.copy(alpha = 0.9f),
     border = BorderStroke(1.dp, ui.hairline),
-    modifier = Modifier.height(28.dp).widthIn(max = 210.dp),
+    modifier = Modifier.heightIn(min = 44.dp).widthIn(max = 260.dp),
   ) {
-    Row(Modifier.padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-      Icon(Icons.Outlined.Search, contentDescription = null, tint = ui.secondaryText, modifier = Modifier.size(14.dp))
-      Box(Modifier.width(92.dp)) {
-        if (query.isEmpty()) Text(strings.search, style = MaterialTheme.typography.labelMedium, color = ui.mutedText, maxLines = 1, overflow = TextOverflow.Clip)
+    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+      Icon(Icons.Outlined.Search, contentDescription = null, tint = ui.secondaryText, modifier = Modifier.size(20.dp))
+      Box(Modifier.width(128.dp)) {
+        if (query.isEmpty()) Text(strings.search, style = MaterialTheme.typography.bodySmall, color = ui.secondaryText, maxLines = 1, overflow = TextOverflow.Clip)
         BasicTextField(
           value = query,
           onValueChange = onQuery,
           singleLine = true,
-          textStyle = MaterialTheme.typography.labelMedium.copy(color = ui.primaryText),
+          textStyle = MaterialTheme.typography.bodySmall.copy(color = ui.primaryText),
           cursorBrush = SolidColor(ui.primaryText),
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
@@ -657,72 +615,39 @@ private fun MapSearchField(
         )
       }
       if (matchCount > 0) {
-        Text(strings.matches(matchCount), style = MaterialTheme.typography.labelSmall, color = ui.mutedText, maxLines = 1, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(strings.matches(matchCount), style = MaterialTheme.typography.bodySmall, color = ui.secondaryText, maxLines = 1, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
       }
       if (query.isNotEmpty()) {
-        Box(
-          Modifier
-            .size(22.dp)
-            .clip(CircleShape)
-            .clickable(onClickLabel = strings.clearSearch, role = Role.Button) {
-              onClear()
-              runCatching { focus.requestFocus() }
-            }
-            .semantics { contentDescription = strings.clearSearch },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(Icons.Outlined.Close, contentDescription = null, tint = ui.secondaryText, modifier = Modifier.size(13.dp))
-        }
+        FleetIconButton(Icons.Outlined.Close, strings.clearSearch, {
+          onClear()
+          runCatching { focus.requestFocus() }
+        }, Modifier.size(40.dp))
       }
     }
   }
 }
 
 @Composable
-private fun MapLegend(ui: HomePalette, palette: CommodoreMapPalette, strings: CommodoreMapStrings, open: Boolean, onToggle: () -> Unit, modifier: Modifier) {
-  Surface(
-    shape = RoundedCornerShape(8.dp),
-    color = ui.floatingSurface.copy(alpha = 0.86f),
-    border = BorderStroke(1.dp, ui.hairline),
-    modifier = modifier.widthIn(max = 250.dp).testTag("commodore-map-legend"),
-  ) {
-    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-      Text(
-        strings.legendTitle,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-        color = ui.secondaryText,
-        modifier = Modifier.clickable(role = Role.Button, onClick = onToggle),
-      )
-      if (open) {
-        Spacer(Modifier.height(8.dp))
-        val rows = listOf(
-          Triple(SwatchShape.DOT, palette.core, strings.legendCore),
-          Triple(SwatchShape.DIAMOND, palette.core, strings.legendDescription),
-          Triple(SwatchShape.DOT, palette.lessons, strings.legendEntry),
-          Triple(SwatchShape.RING, palette.objective, strings.legendObjective),
-          Triple(SwatchShape.LINE, palette.link, strings.legendLink),
-          Triple(SwatchShape.STALE, ui.mutedText, strings.legendShared),
-          Triple(SwatchShape.FRESH, palette.fresh, strings.legendFresh),
-          Triple(SwatchShape.STALE, palette.stale, strings.legendStale),
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          rows.forEachIndexed { index, (shape, color, text) ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
-                if (index == 5) {
-                  // "From the same objective": a dashed line, as the old legend drew it.
-                  Canvas(Modifier.width(14.dp).height(2.dp)) {
-                    drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())))
-                  }
-                } else {
-                  MapSwatch(shape, color)
-                }
-              }
-              Text(text, style = MaterialTheme.typography.labelSmall, color = ui.secondaryText)
-            }
-          }
-        }
-        Spacer(Modifier.height(2.dp))
+private fun MapLegendSheet(ui: HomePalette, palette: CommodoreMapPalette, strings: CommodoreMapStrings, onDismiss: () -> Unit) {
+  val rows = listOf(
+    Triple(SwatchShape.DOT, palette.core, strings.legendCore),
+    Triple(SwatchShape.DIAMOND, palette.core, strings.legendDescription),
+    Triple(SwatchShape.DOT, palette.lessons, strings.legendEntry),
+    Triple(SwatchShape.RING, palette.objective, strings.legendObjective),
+    Triple(SwatchShape.LINE, palette.link, strings.legendLink),
+    Triple(SwatchShape.DASH, ui.secondaryText, strings.legendShared),
+    Triple(SwatchShape.FRESH, palette.fresh, strings.legendFresh),
+    Triple(SwatchShape.STALE, palette.stale, strings.legendStale),
+  )
+  FleetSheet(strings.legendTitle, onDismiss, Modifier.testTag("commodore-map-legend")) {
+    rows.forEach { (shape, color, text) ->
+      Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = FleetSpace.Page, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { MapSwatch(shape, color) }
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = ui.primaryText)
       }
     }
   }
@@ -730,17 +655,17 @@ private fun MapLegend(ui: HomePalette, palette: CommodoreMapPalette, strings: Co
 
 @Composable
 private fun MapPillButton(ui: HomePalette, text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-  Surface(
-    onClick = onClick,
-    shape = CircleShape,
-    color = ui.floatingSurface,
-    border = BorderStroke(1.dp, ui.hairline),
-    modifier = modifier.heightIn(min = 36.dp),
-  ) {
-    Box(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-      Text(text, style = MaterialTheme.typography.labelLarge, color = ui.primaryText)
-    }
-  }
+  Text(
+    text,
+    modifier
+      .clip(CircleShape)
+      .background(ui.subtleSurface)
+      .clickable(role = Role.Button, onClick = onClick)
+      .heightIn(min = 48.dp)
+      .wrapContentHeight()
+      .padding(horizontal = 20.dp),
+    style = MaterialTheme.typography.bodyMedium, color = ui.primaryText,
+  )
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -761,19 +686,15 @@ private class PanelContext(
   val onSelect: (String) -> Unit,
   val onClose: () -> Unit,
   val crumbTop: String,
-  val objectiveModes: Map<String, String?> = emptyMap(),
 ) {
   fun branch(memory: MemoryBranch) = branchName(MapBranchKey.of(memory))
   fun status(entry: MemoryEntry) = CommodoreMapRules.rowStatus(entry, statusFilter, now)
-  fun isSwarmObjective(objectiveId: String?): Boolean =
-    com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(objectiveId?.let { objectiveModes[it] })
 }
 
 private class Crumb(
   val label: String,
   val target: String? = null,
   val home: Boolean = false,
-  val isSwarm: Boolean = false,
 )
 
 @Composable
@@ -781,17 +702,15 @@ private fun PanelNav(ctx: PanelContext, trail: List<Crumb>) {
   Row(verticalAlignment = Alignment.CenterVertically) {
     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
       trail.forEachIndexed { index, crumb ->
-        if (index > 0) Text(" / ", style = MaterialTheme.typography.labelMedium, color = ctx.ui.mutedText)
+        if (index > 0) Text(" / ", style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
         val clickable = crumb.home || crumb.target != null
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-          title = crumb.label,
-          isSwarm = crumb.isSwarm,
-          style = MaterialTheme.typography.labelMedium,
-          color = if (clickable) ctx.ui.secondaryText else ctx.ui.mutedText,
+        Text(
+          text = crumb.label,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (clickable) ctx.ui.secondaryText else ctx.ui.secondaryText,
           maxLines = 1,
-          korean = ctx.strings.korean,
           modifier = if (clickable) {
-            Modifier.clickable(role = Role.Button) { if (crumb.home) ctx.onClose() else ctx.onSelect(crumb.target!!) }
+            Modifier.heightIn(min = 48.dp).wrapContentHeight().clickable(role = Role.Button) { if (crumb.home) ctx.onClose() else ctx.onSelect(crumb.target!!) }
           } else {
             Modifier
           },
@@ -800,26 +719,24 @@ private fun PanelNav(ctx: PanelContext, trail: List<Crumb>) {
     }
     Box(
       Modifier
-        .size(28.dp)
+        .size(48.dp)
         .clip(CircleShape)
         .clickable(onClickLabel = ctx.strings.closePanel, role = Role.Button, onClick = ctx.onClose)
         .semantics { contentDescription = ctx.strings.closePanel }
         .testTag("commodore-map-panel-close"),
       contentAlignment = Alignment.Center,
     ) {
-      Icon(Icons.Outlined.Close, contentDescription = null, tint = ctx.ui.secondaryText, modifier = Modifier.size(15.dp))
+      Icon(Icons.Outlined.Close, contentDescription = null, tint = ctx.ui.secondaryText, modifier = Modifier.size(20.dp))
     }
   }
 }
 
 @Composable
-private fun PanelTitle(ctx: PanelContext, text: AnnotatedString, isSwarm: Boolean = false) {
-  com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-    title = text,
-    isSwarm = isSwarm,
-    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+private fun PanelTitle(ctx: PanelContext, text: AnnotatedString) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.titleMedium,
     color = ctx.ui.primaryText,
-    korean = ctx.strings.korean,
     modifier = Modifier.semantics { heading() },
   )
 }
@@ -827,19 +744,19 @@ private fun PanelTitle(ctx: PanelContext, text: AnnotatedString, isSwarm: Boolea
 @Composable
 private fun PanelSection(ctx: PanelContext, title: String?, content: @Composable () -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    if (title != null) Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = ctx.ui.secondaryText)
+    if (title != null) Text(title, style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
     content()
   }
 }
 
 @Composable
 private fun PanelText(ctx: PanelContext, text: AnnotatedString, muted: Boolean = false) {
-  Text(text, style = MaterialTheme.typography.bodyMedium, color = if (muted) ctx.ui.secondaryText else ctx.ui.primaryText)
+  Text(text, style = MaterialTheme.typography.bodyLarge, color = if (muted) ctx.ui.secondaryText else ctx.ui.primaryText)
 }
 
 @Composable
 private fun PanelNote(ctx: PanelContext, text: String) {
-  Text(text, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
+  Text(text, style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
 }
 
 private fun PanelContext.highlight(text: String): AnnotatedString {
@@ -857,7 +774,7 @@ private fun NodeDot(ctx: PanelContext, branch: MapBranchKey?, shape: SwatchShape
     shape == SwatchShape.DIAMOND -> ctx.palette.core
     shape == SwatchShape.RING -> ctx.palette.objective
     branch != null -> ctx.palette.branch(branch)
-    else -> ctx.ui.mutedText
+    else -> ctx.ui.secondaryText
   }
   Box(Modifier.width(12.dp), contentAlignment = Alignment.Center) { MapSwatch(shape, color) }
 }
@@ -865,14 +782,7 @@ private fun NodeDot(ctx: PanelContext, branch: MapBranchKey?, shape: SwatchShape
 @Composable
 private fun RowBadge(ctx: PanelContext, status: MemoryStatusFilter?) {
   if (status == null) return
-  val color = if (status == MemoryStatusFilter.STALE) ctx.palette.stale else ctx.palette.fresh
-  Text(
-    ctx.strings.status(status),
-    style = MaterialTheme.typography.labelSmall,
-    color = color,
-    maxLines = 1,
-    modifier = Modifier.border(1.dp, color.copy(alpha = 0.6f), CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
-  )
+  Text(ctx.strings.status(status), style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText, maxLines = 1)
 }
 
 @Composable
@@ -886,36 +796,35 @@ private fun EntryRow(
   active: Boolean = false,
   excerpt: AnnotatedString? = null,
   tag: String? = null,
-  isSwarm: Boolean = false,
   onOpen: () -> Unit,
 ) {
   Column(
     Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(8.dp))
+      .clip(FleetShape.Card)
       .background(if (active) ctx.ui.selectedRowBg else Color.Transparent)
       .clickable(role = Role.Button, onClick = onOpen)
       .let { if (tag != null) it.testTag(tag) else it }
-      .padding(horizontal = 6.dp, vertical = 7.dp),
+      .heightIn(min = 48.dp)
+      .padding(vertical = 8.dp),
+    verticalArrangement = Arrangement.Center,
   ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       NodeDot(ctx, branch, shape)
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-        title = title,
-        isSwarm = isSwarm,
-        style = MaterialTheme.typography.bodyMedium,
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
         color = ctx.ui.primaryText,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        korean = ctx.strings.korean,
         modifier = Modifier.weight(1f, fill = false),
       )
       RowBadge(ctx, status)
       Spacer(Modifier.weight(1f, fill = true).widthIn(min = 0.dp))
-      if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText, maxLines = 1)
+      if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText, maxLines = 1)
     }
     if (excerpt != null) {
-      Text(excerpt, style = MaterialTheme.typography.labelSmall, color = ctx.ui.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 20.dp, top = 2.dp))
+      Text(excerpt, style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 20.dp, top = 2.dp))
     }
   }
 }
@@ -933,94 +842,31 @@ private fun MemoryRows(ctx: PanelContext, items: List<MemoryEntry>, sub: (Memory
 }
 
 @Composable
-private fun StatTile(ctx: PanelContext, value: Int, label: String, modifier: Modifier, pressed: Boolean = false, onClick: (() -> Unit)? = null) {
-  Column(
-    modifier
-      .clip(RoundedCornerShape(10.dp))
-      .border(1.dp, if (pressed) ctx.ui.secondaryText else ctx.ui.hairline, RoundedCornerShape(10.dp))
-      .background(if (pressed) ctx.ui.selectedRowBg else Color.Transparent)
-      .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick).semantics { selected = pressed } else it }
-      .padding(horizontal = 8.dp, vertical = 8.dp),
-  ) {
-    Text("$value", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = ctx.ui.primaryText)
-    Text(label, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-  }
-}
-
-@Composable
-private fun StatGrid(ctx: PanelContext, tiles: List<@Composable (Modifier) -> Unit>) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    tiles.chunked(3).forEach { row ->
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        row.forEach { tile -> tile(Modifier.weight(1f)) }
-        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-      }
-    }
-  }
-}
-
-@Composable
 private fun StatusFilterBanner(ctx: PanelContext) {
   val filter = ctx.statusFilter ?: return
   MapPillButton(ctx.ui, "${ctx.strings.status(filter)} · ${ctx.strings.filterClear}", { ctx.onStatusFilter(null) })
 }
 
+/** What the map holds. The page title already names the commodore. */
 @Composable
 private fun SummaryPanel(
   ctx: PanelContext,
-  name: String,
-  profile: ProfileCommodoreView?,
   stats: MapSummaryStats,
   descriptionText: String,
-  descriptionRev: Int,
   onAddDescription: (() -> Unit)?,
-  avatar: (@Composable () -> Unit)?,
 ) {
-  val run = profile?.run
-  val model = profile?.let { it.state.model?.takeIf(String::isNotBlank) ?: it.defaults.model.takeIf(String::isNotBlank) }
-  val meta = listOfNotNull(
-    model,
-    run?.sessionCount?.takeIf { it > 0 }?.let(ctx.strings::session),
-    run?.actions?.takeIf { it > 0 }?.let(ctx.strings::handled),
-  ).joinToString(" · ")
   val filter = ctx.statusFilter
   val filtered = if (filter != null) ctx.entries.filter { CommodoreMapRules.matchesStatus(it, filter, ctx.now) } else ctx.entries
 
-  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("commodore-map-summary")) {
-    if (avatar != null) Box(Modifier.size(52.dp)) { avatar() }
-    Column(Modifier.weight(1f)) {
-      PanelTitle(ctx, AnnotatedString(name))
-      if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
-    }
-  }
   if (onAddDescription != null) {
     MapPillButton(ctx.ui, ctx.strings.addDescription, onAddDescription, Modifier.testTag("commodore-map-add-description"))
   }
   descriptionText.trim().lineSequence().firstOrNull()?.takeIf { it.isNotEmpty() }?.let { line ->
-    // Opens the description node, so its revision and full text are reachable without tapping the canvas.
+    // Opens the description node, so its full text is reachable without tapping the canvas.
     Box(Modifier.clickable(onClickLabel = ctx.strings.descriptionLabel, role = Role.Button) { ctx.onSelect("desc") }.testTag("commodore-map-summary-desc")) {
       PanelText(ctx, AnnotatedString(line))
     }
   }
-  StatGrid(
-    ctx,
-    listOf<@Composable (Modifier) -> Unit>(
-      { m -> StatTile(ctx, stats.memory, ctx.strings.statMemory, m) },
-      { m -> StatTile(ctx, stats.objectives, ctx.strings.statObjectives, m) },
-      { m -> StatTile(ctx, stats.links, ctx.strings.statLinks, m) },
-      { m ->
-        StatTile(ctx, stats.stale, ctx.strings.statStale, m.testTag("commodore-map-stat-stale"), pressed = filter == MemoryStatusFilter.STALE) {
-          ctx.onStatusFilter(if (filter == MemoryStatusFilter.STALE) null else MemoryStatusFilter.STALE)
-        }
-      },
-      { m ->
-        StatTile(ctx, stats.fresh, ctx.strings.statFresh, m.testTag("commodore-map-stat-fresh"), pressed = filter == MemoryStatusFilter.FRESH) {
-          ctx.onStatusFilter(if (filter == MemoryStatusFilter.FRESH) null else MemoryStatusFilter.FRESH)
-        }
-      },
-      { m -> StatTile(ctx, descriptionRev, ctx.strings.statRev, m) },
-    ),
-  )
   if (filter != null) {
     PanelSection(ctx, "${ctx.strings.status(filter)} · ${filtered.size}") {
       if (filtered.isEmpty()) {
@@ -1031,30 +877,33 @@ private fun SummaryPanel(
       MapPillButton(ctx.ui, ctx.strings.filterClear, { ctx.onStatusFilter(null) })
     }
   }
-  PanelSection(ctx, ctx.strings.byBranch) {
+  PanelSection(ctx, ctx.strings.totals(stats.memory, stats.objectives, stats.links)) {
     val branches = MemoryBranch.ordered(ctx.entries, includeEmptyBuiltIns = true)
     val counts = branches.associateWith { branch -> filtered.count { it.branch == branch } }
     val maxCount = maxOf(1, counts.values.maxOrNull() ?: 0)
     for (branch in branches) {
       val count = counts[branch] ?: 0
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        Modifier
+          .fillMaxWidth()
+          .clip(FleetShape.Card)
+          .clickable(role = Role.Button) { ctx.onSelect("mem:${branch.wireValue}") }
+          .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         Text(
           ctx.branch(branch),
-          style = MaterialTheme.typography.labelMedium,
-          color = ctx.ui.secondaryText,
+          style = MaterialTheme.typography.bodyLarge,
+          color = ctx.ui.primaryText,
           maxLines = 1,
-          modifier = Modifier.width(72.dp).clickable(role = Role.Button) { ctx.onSelect("mem:${branch.wireValue}") },
+          modifier = Modifier.widthIn(min = 88.dp),
         )
         Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(ctx.ui.hairline)) {
           Box(Modifier.fillMaxWidth(count.toFloat() / maxCount).height(6.dp).background(ctx.palette.branch(MapBranchKey.of(branch)), CircleShape))
         }
-        Text("$count", style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText, modifier = Modifier.widthIn(min = 20.dp))
+        Text("$count", style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText, modifier = Modifier.widthIn(min = 20.dp))
       }
-    }
-  }
-  PanelSection(ctx, ctx.strings.tour) {
-    listOf(ctx.strings.tourHover, ctx.strings.tourSelect, ctx.strings.tourChips).forEachIndexed { index, line ->
-      Text("${index + 1}. $line", style = MaterialTheme.typography.labelSmall, color = ctx.ui.secondaryText)
     }
   }
 }
@@ -1067,7 +916,7 @@ private fun SearchResultsPanel(
   activeId: String?,
   descriptionText: String,
 ) {
-  Text("${ctx.strings.searchResults} · ${matches.size}", style = MaterialTheme.typography.labelMedium, color = ctx.ui.secondaryText)
+  Text("${ctx.strings.searchResults} · ${matches.size}", style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
   StatusFilterBanner(ctx)
   if (matches.isEmpty()) {
     PanelNote(ctx, ctx.strings.noMatch)
@@ -1106,7 +955,6 @@ private fun SearchResultsPanel(
         ctx, ctx.highlight(node.label), sub, dotBranch, shape,
         status = entry?.let(ctx::status), active = id == activeId, excerpt = excerpt,
         tag = "commodore-map-result-$id",
-        isSwarm = node.kind == MapNodeKind.OBJECTIVE && ctx.isSwarmObjective(node.objectiveId),
       ) { ctx.onSelect(id) }
     }
   }
@@ -1145,10 +993,10 @@ private fun MemoryDetailPanel(ctx: PanelContext, entry: MemoryEntry, onRequestRe
   PanelTitle(ctx, ctx.highlight(entry.title))
   if (entry.description.isNotEmpty()) PanelText(ctx, ctx.highlight(entry.description))
   Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-    Text(ctx.memoryStrings.updatedStamp(entry.updated), style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
-    Text(ctx.memoryStrings.verifiedStamp(entry.verified), style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
-    if (stale) Text("● ${ctx.memoryStrings.staleAccessibility}", style = MaterialTheme.typography.labelSmall, color = ctx.palette.stale)
-    if (fresh) Text("● ${ctx.strings.detailFresh}", style = MaterialTheme.typography.labelSmall, color = ctx.palette.fresh)
+    Text(ctx.memoryStrings.updatedStamp(entry.updated), style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
+    Text(ctx.memoryStrings.verifiedStamp(entry.verified), style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
+    if (stale) Text("${ctx.memoryStrings.staleAccessibility}", style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
+    if (fresh) Text("${ctx.strings.detailFresh}", style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
   }
   MapPillButton(ctx.ui, ctx.memoryStrings.requestReviewButton, { onRequestReview(entry) }, Modifier.testTag("commodore-map-request-review"))
   if (entry.why.isNotEmpty()) PanelSection(ctx, ctx.memoryStrings.whyLabel) { PanelText(ctx, ctx.highlight(entry.why)) }
@@ -1164,7 +1012,6 @@ private fun MemoryDetailPanel(ctx: PanelContext, entry: MemoryEntry, onRequestRe
             null,
             SwatchShape.RING,
             tag = "commodore-map-source-${source.objectiveId}",
-            isSwarm = ctx.isSwarmObjective(source.objectiveId),
           ) {
             ctx.onSelect("obj:${source.objectiveId}")
           }
@@ -1182,7 +1029,7 @@ private fun MemoryDetailPanel(ctx: PanelContext, entry: MemoryEntry, onRequestRe
       }
     }
   }
-  Text(ctx.highlight("commodore/memory/${entry.ref}.md"), style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
+  Text(ctx.highlight("commodore/memory/${entry.ref}.md"), style = MaterialTheme.typography.bodySmall, color = ctx.ui.secondaryText)
 }
 
 @Composable
@@ -1195,14 +1042,6 @@ private fun BranchPanel(ctx: PanelContext, branch: MemoryBranch) {
   ctx.memoryStrings.branchHint(branch)?.let { hint ->
     PanelText(ctx, AnnotatedString(hint), muted = true)
   }
-  StatGrid(
-    ctx,
-    listOf<@Composable (Modifier) -> Unit>(
-      { m -> StatTile(ctx, all.size, ctx.strings.statMemory, m) },
-      { m -> StatTile(ctx, all.map { it.topic }.distinct().size, ctx.strings.statTopics, m) },
-      { m -> StatTile(ctx, all.count { CommodoreMapRules.isStale(it, ctx.now) }, ctx.strings.statStale, m) },
-    ),
-  )
   StatusFilterBanner(ctx)
   if (topics.isEmpty()) {
     PanelNote(ctx, if (ctx.statusFilter != null) ctx.strings.filterEmpty else ctx.memoryStrings.empty)
@@ -1233,10 +1072,9 @@ private fun TopicPanel(ctx: PanelContext, branch: MemoryBranch, topic: String) {
 @Composable
 private fun ObjectivePanel(ctx: PanelContext, node: MapNode, onOpenObjective: (String) -> Unit) {
   val objectiveId = node.objectiveId ?: return
-  val isSwarm = ctx.isSwarmObjective(objectiveId)
   val linked = MemoryProjection.entriesForSource(objectiveId, ctx.entries)
-  PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.goals), Crumb(node.label, isSwarm = isSwarm)))
-  PanelTitle(ctx, AnnotatedString(node.label), isSwarm = isSwarm)
+  PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.goals), Crumb(node.label)))
+  PanelTitle(ctx, AnnotatedString(node.label))
   PanelText(ctx, AnnotatedString(ctx.memoryStrings.sourceLead(linked.size)), muted = true)
   MapPillButton(ctx.ui, ctx.memoryStrings.openObjectiveChat, { onOpenObjective(objectiveId) }, Modifier.testTag("commodore-map-open-objective"))
   MemoryRows(ctx, linked) { ctx.branch(it.branch) }

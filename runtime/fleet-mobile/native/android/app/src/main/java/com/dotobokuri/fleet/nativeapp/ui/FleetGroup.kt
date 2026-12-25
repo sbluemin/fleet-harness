@@ -136,6 +136,7 @@ internal fun FleetChoiceRow(
   icon: ImageVector? = null,
   enabled: Boolean = true,
   role: Role = Role.RadioButton,
+  leading: (@Composable () -> Unit)? = null,
   titleContent: (@Composable () -> Unit)? = null,
 ) {
   val tokens = LocalFleetTokens.current
@@ -150,6 +151,7 @@ internal fun FleetChoiceRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    leading?.invoke()
     if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = tokens.textPrimary.copy(alpha = alpha))
     Column(Modifier.weight(1f)) {
       if (titleContent != null) titleContent()
