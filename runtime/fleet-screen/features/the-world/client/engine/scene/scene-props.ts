@@ -2,6 +2,7 @@
 
 import { Euler, Group, Mesh, type MeshStandardMaterial, Quaternion, Vector3 } from "three";
 
+import { groundTiltInto } from "../ground-tilt.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
 import { hash2, isInBrookChannel } from "./scene-math.js";
@@ -14,10 +15,7 @@ import { getTerrainBaseHeight } from "./scene-terrain.js";
 
 export const houseTint = { plaster: 0xffe9cb, footing: 0xc9dbfa, tower: 0xbccff6 };
 
-const WORLD_UP = new Vector3(0, 1, 0);
-const shadowNormal = new Vector3();
 const shadowTilt = new Quaternion();
-const shadowYaw = new Quaternion();
 const shadowEuler = new Euler();
 
 /** 발밑의 짙은 그늘. 한 물체에 다리가 여럿이고 사이가 트여 있으면 다리마다 하나씩 부른다. */
@@ -33,24 +31,13 @@ export function addContactShadow(
   const { contactShadowMat } = ctx.materials;
   const gy = getTerrainBaseHeight(ctx, x, z);
   if (gy < 0.02) return;
-  // 비탈에서는 땅 기울기에 맞춰 눕힌다. 수평으로 두면 절반이 땅에 묻혀 곧은 선으로 잘린다.
-  const reach = Math.max(radiusX, radiusZ) * 0.7;
-  shadowNormal.set(
-    getTerrainBaseHeight(ctx, x - reach, z) - getTerrainBaseHeight(ctx, x + reach, z),
-    reach * 2,
-    getTerrainBaseHeight(ctx, x, z - reach) - getTerrainBaseHeight(ctx, x, z + reach),
-  ).normalize();
-  // 물가나 단의 모서리처럼 급하게 꺾이는 곳은 기울기가 평면을 대표하지 못한다.
-  const tilted = shadowNormal.y < 0.9999 && shadowNormal.y > 0.94;
-  if (tilted) {
-    shadowTilt.setFromUnitVectors(WORLD_UP, shadowNormal).multiply(shadowYaw.setFromAxisAngle(WORLD_UP, rotY));
-    shadowEuler.setFromQuaternion(shadowTilt);
-  }
+  groundTiltInto(shadowTilt, (sx, sz) => getTerrainBaseHeight(ctx, sx, sz), x, z, Math.max(radiusX, radiusZ) * 0.7, rotY);
+  shadowEuler.setFromQuaternion(shadowTilt);
   b.withRange("detail", () => b.addPlane(
     contactShadowMat,
     [x, gy + 0.038, z],
     [radiusX * 2, 1, radiusZ * 2],
-    tilted ? [shadowEuler.x, shadowEuler.y, shadowEuler.z] : rotY !== 0 ? [0, rotY, 0] : undefined,
+    [shadowEuler.x, shadowEuler.y, shadowEuler.z],
     { renderOrder: 1 },
   ));
 }

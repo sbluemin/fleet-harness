@@ -789,6 +789,8 @@ ${ROAD_RIBBON_MASK_BODY}
 `;
 
 export const ROAD_RIBBON_FRAGMENT = /* glsl */ `
+uniform vec3 fogColor;
+uniform float fogDensity;
 in vec3 vWorldPos;
 in float vRoadEdge;
 in float vLampWarm;
@@ -823,7 +825,7 @@ ${ROAD_RIBBON_MASK_BODY}
   float sunLift = clamp(uSunDir.y * 0.58 + 0.56, 0.62, 1.12);
   vec3 dayCol = base * sunLift;
   vec3 sunsetCol = base * vec3(1.04, 0.72, 0.48);
-  vec3 nightCol = base * vec3(0.056, 0.056, 0.072);
+  vec3 nightCol = base * vec3(0.098, 0.096, 0.112);
   vec3 col = mix(mix(dayCol, sunsetCol, sunset * 0.62), nightCol, smoothstep(0.32, 0.95, uNight));
 
   float lampGate = smoothstep(0.22, 0.72, uNight);
@@ -856,6 +858,9 @@ ${ROAD_RIBBON_MASK_BODY}
 
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
+  // 땅과 같은 순서(톤매핑 뒤)와 세기로 안개를 섞어 먼 길이 땅 위로 떠 보이지 않는다.
+  float roadDepth = -(viewMatrix * vec4(vWorldPos, 1.0)).z;
+  fragColor.rgb = mix(fragColor.rgb, fogColor, 1.0 - exp(-fogDensity * fogDensity * roadDepth * roadDepth));
 }
 `;
 
@@ -917,7 +922,8 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         // 풀밭에서만 노란 볕풀과 푸른 그늘풀이 갈리고, 드문드문 맨흙이 드러난다.
         float tGrass = 0.0;
         #ifdef USE_COLOR
-          tGrass = smoothstep(0.03, 0.14, vColor.g - max(vColor.r, vColor.b));
+          // 초원의 풀빛은 채도가 0.75를 넘는다. 눈이나 모래가 섞인 옅은 초록에는 마른 풀빛과 맨흙을 얹지 않는다.
+          tGrass = smoothstep(0.50, 0.75, (vColor.g - max(vColor.r, vColor.b)) / max(vColor.g, 0.001));
         #endif
         diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.84, 0.99, 1.06), vec3(1.20, 1.04, 0.70), smoothstep(0.24, 0.76, tBroad * 0.65 + tMid * 0.35)), tGrass * 0.85);
         float tFine = terrainNoise(tXZ * 0.41 + 5.9);

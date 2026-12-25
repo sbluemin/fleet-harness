@@ -39,6 +39,7 @@ import {
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
+import { createGroundHaloLayer } from "./ground-halos.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   WORLD_AURORA_BOTTOM_RADIUS,
@@ -1004,6 +1005,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   // 노을·밤 모닥불 & 가로등 지면 호박빛 후광 풀 (맑은 낮 visible=false → Draw Call 0)
   const warmHaloGeo = new PlaneGeometry(1, 1);
   warmHaloGeo.rotateX(-Math.PI / 2);
+  // 땅 메시는 격자라서 계산한 높이보다 조금 솟는 곳이 있다. 깊이를 당겨 그 자리에서 빛이 각지게 잘리지 않게 한다.
   const campfireHaloMat = new MeshBasicMaterial({
     color: 0xffa042,
     map: warmGroundGlowTex,
@@ -1012,20 +1014,11 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
-  const campfireHaloInst = new InstancedMesh(warmHaloGeo, campfireHaloMat, MAX_CAMPFIRE_GROUND_HALOS);
-  const campfireHaloBounds = new Sphere(
-    new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.4, WORLD_CAMPFIRE_BENCH_POS.faceZ),
-    4.5,
-  );
-  campfireHaloInst.boundingSphere = campfireHaloBounds;
-  campfireHaloInst.frustumCulled = true;
-  campfireHaloInst.renderOrder = 2;
-  campfireHaloInst.count = 0;
-  campfireHaloInst.visible = false;
-  group.add(campfireHaloInst);
+  const campfireHalos = createGroundHaloLayer(warmHaloGeo, campfireHaloMat, MAX_CAMPFIRE_GROUND_HALOS);
+  group.add(campfireHalos.mesh);
 
   const lampHaloMat = new MeshBasicMaterial({
     color: 0xffbc58,
@@ -1035,17 +1028,11 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
-  const lampHaloInst = new InstancedMesh(warmHaloGeo, lampHaloMat, MAX_LAMP_GROUND_HALOS);
-  const lampHaloBounds = new Sphere(new Vector3(0, 0.4, 0), 1.0);
-  lampHaloInst.boundingSphere = lampHaloBounds;
-  lampHaloInst.frustumCulled = true;
-  lampHaloInst.renderOrder = 2;
-  lampHaloInst.count = 0;
-  lampHaloInst.visible = false;
-  group.add(lampHaloInst);
+  const lampHalos = createGroundHaloLayer(warmHaloGeo, lampHaloMat, MAX_LAMP_GROUND_HALOS);
+  group.add(lampHalos.mesh);
 
   // 야간 길드 회관·마을 주택 창빛의 바닥 온기 번짐 (동적 PointLight 추가 없이 단일 InstancedMesh, 주간 visible=false → Draw Call 0)
   const windowHaloMat = new MeshBasicMaterial({
@@ -1056,17 +1043,11 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     blending: AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -12,
   });
-  const windowHaloInst = new InstancedMesh(warmHaloGeo, windowHaloMat, MAX_WINDOW_GROUND_HALOS);
-  const windowHaloBounds = new Sphere(new Vector3(0, 0.4, 0), 1.0);
-  windowHaloInst.boundingSphere = windowHaloBounds;
-  windowHaloInst.frustumCulled = true;
-  windowHaloInst.renderOrder = 2;
-  windowHaloInst.count = 0;
-  windowHaloInst.visible = false;
-  group.add(windowHaloInst);
+  const windowHalos = createGroundHaloLayer(warmHaloGeo, windowHaloMat, MAX_WINDOW_GROUND_HALOS);
+  group.add(windowHalos.mesh);
 
   // 날씨 파티클 풀 (단일 InstancedMesh 760기 — 월드 좌표 토로이달 래핑 + 동적 바운딩 스피어 프러스텀 컬링)
   const petalWeatherGeo = createCurvedPetalGeometry();
@@ -1263,91 +1244,21 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let shadowFocusY = 0;
   let allLampAnchors: readonly Vector3[] = [];
   const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
-  let campfireGroundAnchorCount = 0;
-  let lampGroundAnchorCount = 0;
-  let windowGroundAnchorCount = 0;
-  const windowHaloUpAxis = new Vector3(0, 1, 0);
+  let sampleGroundHeight: (x: number, z: number) => number = () => 0.36;
 
   function uploadStaticWarmHalos(
     lampGround: readonly Vector3[],
     campfireGround: readonly Vector3[],
   ): void {
     const campfires = campfireGround.length > 0 ? campfireGround : [defaultCampfireAnchor];
-    campfireGroundAnchorCount = Math.min(campfires.length, MAX_CAMPFIRE_GROUND_HALOS);
-    updateAnchorBoundingSphere(campfires, MAX_CAMPFIRE_GROUND_HALOS, 4.2, campfireHaloBounds);
-    wQuat.identity();
-    for (let i = 0; i < campfireGroundAnchorCount; i += 1) {
-      const ca = campfires[i]!;
-      const diam = i === 0 ? 6.2 : 4.4;
-      wPos.set(ca.x, ca.y + 0.072, ca.z);
-      wScale.set(diam, 1, diam);
-      wMat4.compose(wPos, wQuat, wScale);
-      campfireHaloInst.setMatrixAt(i, wMat4);
-    }
-    campfireHaloInst.count = campfireGroundAnchorCount;
-    if (campfireGroundAnchorCount > 0) {
-      campfireHaloInst.instanceMatrix.needsUpdate = true;
-    }
-
-    lampGroundAnchorCount = Math.min(lampGround.length, MAX_LAMP_GROUND_HALOS);
-    updateAnchorBoundingSphere(lampGround, MAX_LAMP_GROUND_HALOS, 3.6, lampHaloBounds);
-    for (let i = 0; i < lampGroundAnchorCount; i += 1) {
-      const la = lampGround[i]!;
-      wPos.set(la.x, la.y + 0.068, la.z);
-      wScale.set(5.4, 1, 5.4);
-      wMat4.compose(wPos, wQuat, wScale);
-      lampHaloInst.setMatrixAt(i, wMat4);
-    }
-    lampHaloInst.count = lampGroundAnchorCount;
-    if (lampGroundAnchorCount > 0) {
-      lampHaloInst.instanceMatrix.needsUpdate = true;
-    }
+    campfireHalos.setHalos(campfires.map(({ x, y, z }, i) => {
+      const diameter = i === 0 ? 6.2 : 4.4;
+      return { x, y: y + 0.072, z, width: diameter, depth: diameter };
+    }), sampleGroundHeight);
+    lampHalos.setHalos(lampGround.map(({ x, y, z }) => ({ x, y: y + 0.068, z, width: 5.4, depth: 5.4 })), sampleGroundHeight);
   }
   uploadStaticWarmHalos([], []);
 
-  function updateAnchorBoundingSphere(
-    anchors: readonly { readonly x: number; readonly y: number; readonly z: number }[],
-    maxCount: number,
-    padRadius: number,
-    out: Sphere,
-  ): void {
-    const count = Math.min(anchors.length, maxCount);
-    if (count === 0) {
-      out.center.set(0, 0, 0);
-      out.radius = 0.01;
-      return;
-    }
-    let minX = Infinity;
-    let minY = Infinity;
-    let minZ = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    let maxZ = -Infinity;
-    for (let i = 0; i < count; i += 1) {
-      const a = anchors[i]!;
-      if (a.x < minX) minX = a.x;
-      if (a.x > maxX) maxX = a.x;
-      if (a.y < minY) minY = a.y;
-      if (a.y > maxY) maxY = a.y;
-      if (a.z < minZ) minZ = a.z;
-      if (a.z > maxZ) maxZ = a.z;
-    }
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
-    const cz = (minZ + maxZ) * 0.5;
-    out.center.set(cx, cy, cz);
-    let maxDistSq = 0;
-    for (let i = 0; i < count; i += 1) {
-      const a = anchors[i]!;
-      const dx = a.x - cx;
-      const dy = a.y - cy;
-      const dz = a.z - cz;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > maxDistSq) maxDistSq = d2;
-    }
-    out.radius = Math.sqrt(maxDistSq) + padRadius;
-  }
-  let sampleGroundHeight: (x: number, z: number) => number = () => 0.36;
   let lampsDirty = true;
   let lastLampSelectX = Number.NaN;
   let lastLampSelectZ = Number.NaN;
@@ -1474,20 +1385,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     setWarmGlowAnchors(lampGround, campfireGround, windowGround = []) {
       uploadStaticWarmHalos(lampGround, campfireGround);
 
-      windowGroundAnchorCount = Math.min(windowGround.length, MAX_WINDOW_GROUND_HALOS);
-      updateAnchorBoundingSphere(windowGround, MAX_WINDOW_GROUND_HALOS, 3.2, windowHaloBounds);
-      for (let i = 0; i < windowGroundAnchorCount; i += 1) {
-        const wa = windowGround[i]!;
-        wPos.set(wa.x, wa.y + 0.064, wa.z);
-        wQuat.setFromAxisAngle(windowHaloUpAxis, wa.yaw);
-        wScale.set(wa.width, 1, wa.depth);
-        wMat4.compose(wPos, wQuat, wScale);
-        windowHaloInst.setMatrixAt(i, wMat4);
-      }
-      windowHaloInst.count = windowGroundAnchorCount;
-      if (windowGroundAnchorCount > 0) {
-        windowHaloInst.instanceMatrix.needsUpdate = true;
-      }
+      windowHalos.setHalos(windowGround.map((halo) => ({ ...halo, y: halo.y + 0.064 })), sampleGroundHeight);
     },
     setGroundHeightSampler(sampler) {
       sampleGroundHeight = sampler;
@@ -1642,9 +1540,15 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
       // 노을·밤 모닥불 & 가로등 아래 따뜻한 호박빛 지면 후광 (정적 매트릭스 1회 업로드 + 부드러운 opacity 맥동)
       const showWarmHalos = lampStrength > 0.03;
-      const campfireHaloCount = showWarmHalos ? campfireGroundAnchorCount : 0;
-      campfireHaloInst.visible = campfireHaloCount > 0;
-      campfireHaloInst.count = campfireHaloCount;
+      const haloViewer = cameraPos ?? playerPos;
+      if (showWarmHalos && haloViewer) {
+        campfireHalos.follow(haloViewer.x, haloViewer.z);
+        lampHalos.follow(haloViewer.x, haloViewer.z);
+        windowHalos.follow(haloViewer.x, haloViewer.z);
+      }
+      const campfireHaloCount = showWarmHalos ? campfireHalos.count : 0;
+      campfireHalos.mesh.visible = campfireHaloCount > 0;
+      campfireHalos.mesh.count = campfireHaloCount;
       if (campfireHaloCount > 0) {
         campfireHaloMat.opacity = Math.min(
           0.62,
@@ -1652,9 +1556,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         );
       }
 
-      const lampHaloCount = showWarmHalos ? lampGroundAnchorCount : 0;
-      lampHaloInst.visible = lampHaloCount > 0;
-      lampHaloInst.count = lampHaloCount;
+      const lampHaloCount = showWarmHalos ? lampHalos.count : 0;
+      lampHalos.mesh.visible = lampHaloCount > 0;
+      lampHalos.mesh.count = lampHaloCount;
       if (lampHaloCount > 0) {
         lampHaloMat.opacity = Math.min(
           0.52,
@@ -1664,8 +1568,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
       // 야간 길드 회관·마을 주택 창빛 바닥 온기 글로우 (nightFactor 연동 저알파 · 낮 완전 비노출)
       const windowGlowStrength = smoothstep01((night - 0.14) / 0.68);
-      const showWindowHalos = windowGlowStrength > 0.02 && windowGroundAnchorCount > 0;
-      windowHaloInst.visible = showWindowHalos;
+      const showWindowHalos = windowGlowStrength > 0.02 && windowHalos.count > 0;
+      windowHalos.mesh.visible = showWindowHalos;
       if (showWindowHalos) {
         windowHaloMat.opacity = Math.min(0.38, windowGlowStrength * (0.36 + Math.sin(elapsed * 2.4) * 0.012));
       } else {
@@ -1972,9 +1876,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       releaseCanvasTex(snowTex);
       releaseCanvasTex(rainTex);
       releaseCanvasTex(warmGroundGlowTex);
-      campfireHaloInst.dispose();
-      lampHaloInst.dispose();
-      windowHaloInst.dispose();
+      campfireHalos.mesh.dispose();
+      lampHalos.mesh.dispose();
+      windowHalos.mesh.dispose();
       warmHaloGeo.dispose();
       campfireHaloMat.dispose();
       lampHaloMat.dispose();
@@ -1994,9 +1898,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         pl.dispose();
       }
       allLampAnchors = [];
-      campfireGroundAnchorCount = 0;
-      lampGroundAnchorCount = 0;
-      windowGroundAnchorCount = 0;
+      campfireHalos.setHalos([], sampleGroundHeight);
+      lampHalos.setHalos([], sampleGroundHeight);
+      windowHalos.setHalos([], sampleGroundHeight);
       if (scene.fog === fog) {
         scene.fog = null;
       }
