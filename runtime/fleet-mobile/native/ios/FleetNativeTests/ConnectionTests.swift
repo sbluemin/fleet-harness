@@ -714,7 +714,7 @@ final class ConnectionTests: XCTestCase {
     XCTAssertFalse(clearedPreview.contains(deletedText))
     home.searchQuery = "삭제할"
     XCTAssertTrue(home.filteredCommodores(from: vm.commodores).isEmpty)
-    XCTAssertEqual(recentActivityCommodores(vm.commodores).map(\.id), ["b"])
+    XCTAssertEqual(vm.commodores.filter { $0.last != nil }.map(\.id), ["b"])
     home.reconcileCommodores(vm.commodores)
     XCTAssertEqual(home.selectedCommodoreId, "a")
     XCTAssertEqual(home.homeScrollAnchorId, "b")

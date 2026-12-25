@@ -71,11 +71,10 @@ struct TaskForceRoomView: View {
   @Environment(\.fleetFontScale) private var fleetFontScale
 
   @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
-  private let bubbleRadius: CGFloat = 22
 
   private var scaledMessageSize: CGFloat { fleetFontScale.scaledSize(messageSize) }
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
-  private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
+  private var accent: ConversationAccent { ConversationAccent() }
   private var agentInk: Color { FleetPalette.text }
 
   @State private var leaving = false
@@ -204,8 +203,10 @@ struct TaskForceRoomView: View {
   private var roomContent: some View {
     ledgerArea
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .mobileHomeFloatingHeader(veil: ConversationCanvas.color) {
-        headerBar.taskForcePosition { .init(header: $0.maxY) }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        headerBar
+          .background { ConversationCanvas.color.ignoresSafeArea(.container, edges: .top) }
+          .taskForcePosition { .init(header: $0.maxY) }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
         TaskForceComposerView(
@@ -251,81 +252,43 @@ struct TaskForceRoomView: View {
   }
 
   private var headerBar: some View {
-    HStack(alignment: .top, spacing: 10) {
-      MobileHomeFloatingCircleButton(
-        accessibilityLabel: isSplit ? strings.menu : strings.back,
-        accessibilityIdentifier: isSplit ? "taskforceMenuButton" : "taskforceBackButton"
-      ) {
-        if isSplit { onOpenDrawer?() } else { handleBackAction() }
-      } icon: {
-        if isSplit {
-          MobileHomeMenuGlyph()
-        } else {
-          Image(systemName: "chevron.left")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(FleetPalette.text)
-        }
+    FleetTopBar {
+      Button { if isSplit { onOpenDrawer?() } else { handleBackAction() } } label: {
+        FleetBarIcon(symbol: isSplit ? "line.3.horizontal" : "chevron.left")
       }
-
-      Spacer(minLength: 8)
-
+      .buttonStyle(.plain)
+      .accessibilityLabel(isSplit ? strings.menu : strings.back)
+      .accessibilityIdentifier(isSplit ? "taskforceMenuButton" : "taskforceBackButton")
+    } center: {
       Button { detailsSheetTab = .members } label: {
-        VStack(spacing: 4) {
-          TaskForceAvatarStack(
-            members: members, avatarBook: avatarBook, judging: Set(viewModel.judging), size: 44
-          )
-          HStack(spacing: 5) {
-            Text(roomName)
-              .fleetFont(.subheadline, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            if !members.isEmpty {
-              Text("· \(strings.memberCount(members.count))")
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(1)
-            }
-            Image(systemName: "chevron.right")
-              .font(.caption2)
-              .foregroundStyle(FleetPalette.secondary)
-              .accessibilityHidden(true)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 5)
-          .background(MobileHomePalette.elevatedSurface, in: Capsule())
-          .overlay(
-            Capsule()
-              .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-          )
+        HStack(spacing: FleetSpace.s) {
+          TaskForceAvatarStack(members: members, avatarBook: avatarBook, judging: Set(viewModel.judging), size: 28)
+          Text(roomName).fleetText(.body, weight: .medium).foregroundStyle(FleetPalette.text).lineLimit(1)
         }
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
       }
-      .buttonStyle(MobileHomePressScaleStyle())
+      .buttonStyle(.plain)
       .accessibilityLabel(strings.portraitAccessibilityLabel(name: roomName, memberCount: members.count))
       .accessibilityIdentifier("taskforcePortraitButton")
-
-      Spacer(minLength: 8)
-
-      MobileHomeFloatingCircleButton(
-        accessibilityLabel: strings.overview,
-        accessibilityIdentifier: "taskforceInfoButton"
-      ) {
-        detailsSheetTab = .info
-      } icon: {
-        Image(systemName: "info.circle")
-          .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(FleetPalette.text)
-      }
+    } trailing: {
+      Menu {
+        Button { detailsSheetTab = .info } label: { Label(strings.infoTab, systemImage: "info.circle") }
+        Button { detailsSheetTab = .members } label: { Label(strings.members, systemImage: "person.2") }
+        if !isSplit {
+          Button { handleBackAction() } label: { Label(strings.isKorean ? "대화 목록" : "Conversations", systemImage: "list.bullet") }
+        }
+      } label: { FleetBarIcon(symbol: "ellipsis") }
+        .accessibilityLabel(strings.overview)
+        .accessibilityIdentifier("taskforceInfoButton")
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 8)
-    .padding(.bottom, 8)
   }
 
   private var ledgerArea: some View {
     ScrollViewReader { proxy in
       ZStack(alignment: .bottomTrailing) {
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
+          LazyVStack(alignment: .leading, spacing: FleetSpace.xl) {
             if viewModel.hasMore { earlierButton }
             if !viewModel.isLoaded && viewModel.entries.isEmpty && !viewModel.loadError {
               ProgressView(strings.loadingRoom).frame(maxWidth: .infinity).padding(.vertical, 32)
@@ -352,7 +315,7 @@ struct TaskForceRoomView: View {
           }
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
-          .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
+          .padding(.horizontal, horizontalSizeClass == .regular ? 24 : FleetSpace.screen)
           .padding(.top, 12)
           .padding(.bottom, 8)
         }
@@ -402,19 +365,9 @@ struct TaskForceRoomView: View {
         }
 
         if !isNearBottom && !viewModel.entries.isEmpty {
-          Button { scrollToBottom(proxy: proxy, animated: true) } label: {
-            Image(systemName: "chevron.down")
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 11)
-              .padding(.vertical, 10)
-              .background(.regularMaterial, in: Capsule())
-              .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 6, y: 2)
-          }
-          .buttonStyle(.plain)
+          FleetJumpToEnd(label: strings.jumpToBottom) { scrollToBottom(proxy: proxy, animated: true) }
           .padding(.trailing, 16)
           .padding(.bottom, 12)
-          .accessibilityLabel(strings.jumpToBottom)
           .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
         }
       }
@@ -441,8 +394,9 @@ struct TaskForceRoomView: View {
           Text(viewModel.isLoadingOlder ? strings.loadingOlder : strings.earlierUtterances)
             .fleetFont(.footnote, weight: .medium)
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(FleetPalette.panel, in: Capsule())
+        .foregroundStyle(FleetPalette.secondary)
+        .frame(minHeight: FleetSpace.touch)
+        .contentShape(Rectangle())
       }
       .disabled(viewModel.isLoadingOlder)
       .accessibilityIdentifier("taskforceLoadOlderButton")
@@ -455,7 +409,7 @@ struct TaskForceRoomView: View {
     switch row {
     case .entry(let entry):
       entryRow(entry)
-        .background(Color.accentColor.opacity(highlight == entry.seq ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 18))
+        .background(FleetPalette.raised.opacity(highlight == entry.seq ? 1 : 0), in: RoundedRectangle(cornerRadius: 18))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: highlight)
         .taskForcePosition { frame in
           isCountableTaskforceReply(entry) ? .init(replies: [entry.seq: frame]) : .init()
@@ -486,7 +440,7 @@ struct TaskForceRoomView: View {
         Text(strings.boundary).fleetFont(.caption1, weight: .semibold).fixedSize()
         Rectangle().frame(height: 0.5)
       }
-      .foregroundStyle(Color.accentColor)
+      .foregroundStyle(FleetPalette.secondary)
     }
   }
 
@@ -538,14 +492,7 @@ struct TaskForceRoomView: View {
 
   private func systemEntryRow(_ entry: TaskForceEntry) -> some View {
     let text = strings.systemText(code: entry.code, text: entry.text, mentions: entry.mentions, resolveName: resolveName)
-    let isWarn = entry.code == "chain-paused"
-    return Text(text)
-      .fleetFont(.caption1)
-      .foregroundStyle(isWarn ? FleetPalette.warn : Color.secondary)
-      .multilineTextAlignment(.center)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 4)
-      .frame(maxWidth: .infinity, alignment: .center)
+    return FleetConversationNote(text: text, isWarning: entry.code == "chain-paused")
   }
 
   private var shared: ConversationStrings { ConversationStrings(language: strings.isKorean ? .ko : .en) }
@@ -572,10 +519,15 @@ struct TaskForceRoomView: View {
             taskForceEntryImages(entry, foreground: accent.ink)
           }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .fleetPersonBubble()
         .contextMenu {
+          Text(strings.clockTime(ms: entry.at))
+          if viewModel.canSendPermission, viewModel.latestPerson?.seq == entry.seq {
+            let active = viewModel.supersedesSeq != nil
+            Button { viewModel.supersedesSeq = active ? nil : entry.seq } label: {
+              Label(active ? strings.cancelReplacement : strings.replace, systemImage: "arrow.left.arrow.right")
+            }
+          }
           if !split.text.isEmpty {
             quoteAction(split.text, source: shared.youName)
             Button {
@@ -584,14 +536,6 @@ struct TaskForceRoomView: View {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
           }
-        }
-        let clock = strings.clockTime(ms: entry.at)
-        if !clock.isEmpty {
-          Text(clock)
-            .fleetFont(.caption2)
-            .foregroundStyle(FleetPalette.secondary)
-            .monospacedDigit()
-            .padding(.trailing, 4)
         }
       }
       .frame(maxWidth: 680, alignment: .trailing)
@@ -602,18 +546,15 @@ struct TaskForceRoomView: View {
     let speakerId = entry.commodoreId ?? ""
     let admiral = entry.kind == "admiral"
     let speakerName = admiral ? strings.admiral : disambiguatedName(speakerId)
-    return HStack(alignment: .top, spacing: 10) {
-      if admiral {
-        AdmiralStarAvatarView(style: admiralStyle, starState: .idle, size: 30)
-      } else if !speakerId.isEmpty {
-        TaskForceMemberAvatar(commodoreId: speakerId, avatarBook: avatarBook, size: 30)
-      }
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(admiral ? FleetPalette.warn : FleetPalette.text)
-          let clock = strings.clockTime(ms: entry.at)
-          if !clock.isEmpty {
-            Text(clock).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary).monospacedDigit()
+    return VStack(alignment: .leading, spacing: FleetSpace.s) {
+        if startsSpeaker(entry) {
+          HStack(spacing: FleetSpace.s) {
+            if admiral {
+              AdmiralStarAvatarView(style: admiralStyle, starState: .idle, size: 24)
+            } else if !speakerId.isEmpty {
+              TaskForceMemberAvatar(commodoreId: speakerId, avatarBook: avatarBook, size: 24)
+            }
+            Text(speakerName).fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.secondary)
           }
         }
         VStack(alignment: .leading, spacing: 6) {
@@ -654,25 +595,14 @@ struct TaskForceRoomView: View {
             )
           }
           if !entry.images.isEmpty { taskForceEntryImages(entry, foreground: .secondary) }
-          if shouldShowTaskforceRecipients(entry, members: members) {
-            Divider()
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 12) {
-                ForEach(entry.mentions, id: \.self) { id in
-                  HStack(spacing: 4) {
-                    TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 16)
-                    Text(disambiguatedName(id)).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-                  }
-                }
-              }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-          }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .contextMenu {
+          Text(strings.clockTime(ms: entry.at))
+          if shouldShowTaskforceRecipients(entry, members: members) {
+            Text(shared.recipientLine(entry.mentions.map(disambiguatedName).joined(separator: ", ")))
+          }
           if !entry.text.isEmpty {
             quoteAction(entry.text, source: speakerName)
             Button { UIPasteboard.general.string = entry.text } label: {
@@ -680,37 +610,38 @@ struct TaskForceRoomView: View {
             }
           }
         }
-        .frame(maxWidth: 680, alignment: .leading)
         ForEach(Array(entry.actions.enumerated()), id: \.offset) { _, action in
           let actionResolved = resolveObjective?(speakerId, action.objectiveId)
           Button {
             if !speakerId.isEmpty { onOpenObjective?(speakerId, action.objectiveId) }
           } label: {
-            HStack(spacing: 8) {
-              Image(systemName: "flag.fill").font(.caption).foregroundStyle(FleetPalette.text)
+            HStack(spacing: FleetSpace.xs) {
               SwarmTitleView(
                 action.title.isEmpty ? action.objectiveId : action.title,
                 mode: actionResolved?.executionMode,
                 referenceId: action.objectiveId,
-                textStyle: .footnote
+                textStyle: .subheadline
               )
-                .fleetFont(.footnote, weight: .medium).foregroundStyle(FleetPalette.text).lineLimit(2).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer(minLength: 4)
-              Text(strings.openObjective).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
+              .fleetText(.aux).lineLimit(2).multilineTextAlignment(.leading)
+              Image(systemName: "chevron.right").font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-            )
+            .foregroundStyle(FleetPalette.secondary)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+            .accessibilityHint(strings.openObjective)
           }
           .buttonStyle(.plain)
         }
-      }
-      Spacer(minLength: 24)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// Several people talk here, so a name stands where the speaker changes and nowhere else.
+  private func startsSpeaker(_ entry: TaskForceEntry) -> Bool {
+    let shown = viewModel.entries.filter(isShownInTaskforceRoom)
+    guard let index = shown.firstIndex(where: { $0.seq == entry.seq }), index > 0 else { return true }
+    let before = shown[index - 1]
+    return before.kind != entry.kind || before.commodoreId != entry.commodoreId
   }
 
   private func pendingBubble(_ pending: TaskForceRoomViewModel.PendingSend) -> some View {
@@ -724,9 +655,8 @@ struct TaskForceRoomView: View {
           }
           ProgressView().controlSize(.mini).tint(accent.ink)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(accent.bubble.opacity(0.72), in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .fleetPersonBubble()
+        .opacity(0.72)
       }
       .frame(maxWidth: 680, alignment: .trailing)
     }

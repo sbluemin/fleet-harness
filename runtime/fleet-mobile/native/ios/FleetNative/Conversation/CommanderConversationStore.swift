@@ -21,6 +21,8 @@ struct CommanderPendingAsk: Identifiable, Equatable {
 struct CommanderTimelineRow: Identifiable, Equatable {
   let entry: CommanderEntry
   let divider: String?
+  /// Named only where the speaker changes, and only while more than one of them speaks here.
+  var showsSpeaker = false
   var id: String { entry.id }
 }
 
@@ -35,6 +37,8 @@ final class CommanderConversationStore: ObservableObject {
   @Published private(set) var objective: ObjectiveItem
   @Published private(set) var participants: [CommanderParticipant] = []
   @Published private(set) var rows: [CommanderTimelineRow] = []
+  /// The Commodore's words to the commander, kept out of the rows.
+  @Published private(set) var directives: [CommanderEntry] = []
   @Published private(set) var pendingAsks: [CommanderPendingAsk] = []
   @Published private(set) var isLoading = true
   @Published private(set) var isReconnecting = false
@@ -315,20 +319,31 @@ final class CommanderConversationStore: ObservableObject {
 
   private func project() {
     let ordered = participants.compactMap { journals[$0.id] }
-    let entries = CommanderTimeline.merge(ordered, sent: sent).filter { $0.isConversation(commanderId: objective.id) }
+    let merged = CommanderTimeline.merge(ordered, sent: sent)
+    let entries = merged.filter { $0.isConversation(commanderId: objective.id) }
+    let told = merged.filter { entry in
+      if case .message = entry.body { return entry.speaker == .commodore }
+      return false
+    }
+    if told != directives { directives = told }
     let recorded = Set(ordered.flatMap(\.lines).map(\.id))
     sent.removeAll { recorded.contains($0.id) }
 
     let calendar = Calendar.current, now = Date()
     var previous: Double?
+    var lastSpeaker: CommanderSpeaker?
+    func isAnswer(_ entry: CommanderEntry) -> Bool {
+      if case .participant = entry.speaker, case .message = entry.body { return true }
+      return false
+    }
+    let several = entries.contains { isAnswer($0) && $0.speaker != .participant(objective.id) }
     let next = entries.map { entry -> CommanderTimelineRow in
-      guard let at = entry.at else { return CommanderTimelineRow(entry: entry, divider: nil) }
-      let date = Date(timeIntervalSince1970: at / 1000)
-      let shows = previous.map {
-        at - $0 >= 5 * 60 * 1000 || !calendar.isDate(Date(timeIntervalSince1970: $0 / 1000), inSameDayAs: date)
-      } ?? true
-      previous = at
-      return CommanderTimelineRow(entry: entry, divider: shows ? dividers.timeDivider(ms: at, now: now, calendar: calendar) : nil)
+      let shows = several && isAnswer(entry) && entry.speaker != lastSpeaker
+      if isAnswer(entry) || entry.speaker == .human { lastSpeaker = entry.speaker }
+      guard let at = entry.at else { return CommanderTimelineRow(entry: entry, divider: nil, showsSpeaker: shows) }
+      defer { previous = at }
+      return CommanderTimelineRow(entry: entry, divider: dividers.dayDivider(ms: at, after: previous, now: now, calendar: calendar),
+                                  showsSpeaker: shows)
     }
     if next != rows { rows = next }
     let asks = ordered.flatMap { journal in journal.pendingAsks.map { CommanderPendingAsk(participantId: journal.owner, ask: $0) } }

@@ -6,12 +6,10 @@ struct CommanderComposerView: View {
   @ObservedObject var attachments: AttachmentComposerStore
   @ObservedObject var host: ConversationHostContext
   @ObservedObject var editor: ReferenceEditorState
-  let accent: ConversationAccent
   let avatarBook: [String: MongleLook]
   let deckSpace: CGFloat
   let requestCompaction: () -> Void
 
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.fleetFontScale) private var fontScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var pickingImage = false
@@ -49,7 +47,7 @@ struct CommanderComposerView: View {
       capsule
     }
     .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] } }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, FleetSpace.m)
     .padding(.top, 2)
     .padding(.bottom, 6)
     .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments, strings: AttachmentStrings(isKorean: strings.isKorean)))
@@ -60,31 +58,17 @@ struct CommanderComposerView: View {
   }
 
   private var capsule: some View {
-    HStack(alignment: .bottom, spacing: 0) {
-      addMenu
+    FleetComposer(editor: editor, placeholder: placeholder, isEmpty: store.document.text.isEmpty, fontSize: fontSize) {
       ReferenceTextView(
         document: $store.document, state: editor, candidates: chips,
         avatar: { id in AnyView(CommanderChipMark(id: id, chips: chips, objective: store.objective, avatarBook: avatarBook, size: 16)) },
         fontSize: fontSize, identifier: "commanderComposerInput", label: strings.composerLabel, onSend: submit
       )
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .overlay(alignment: .leading) {
-        if store.document.text.isEmpty {
-          Text(placeholder)
-            .font(.system(size: fontSize))
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(1).minimumScaleFactor(0.78)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-      }
-      if showsStop { stopControl } else { sendButton }
+    } leading: {
+      addMenu
+    } trailing: {
+      if showsStop { stopControl } else if store.hasContent || store.isSending { sendButton }
     }
-    .padding(.leading, 4)
-    .padding(.trailing, 2)
-    .padding(.vertical, 2)
-    .background(FleetPalette.capsule.opacity(colorScheme == .dark ? 0.92 : 0.94), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
   }
 
   private var addMenu: some View {
@@ -105,31 +89,17 @@ struct CommanderComposerView: View {
       }
       .disabled(store.compactableCount == 0 || store.isCompacting)
     } label: {
-      Image(systemName: "plus")
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(FleetPalette.text)
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
+      FleetComposerPlus()
     }
     .accessibilityLabel(shared.composerMenuLabel)
     .accessibilityIdentifier("commanderComposerMenu")
-  }
-
-  private func roundButton(_ symbol: String, size: CGFloat, busy: Bool) -> some View {
-    ZStack {
-      Circle().fill(accent.button).frame(width: 34, height: 34)
-      if busy { ProgressView().controlSize(.small).tint(accent.icon) }
-      else { Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(accent.icon) }
-    }
-    .frame(minWidth: 44, minHeight: 44)
-    .contentShape(Rectangle())
   }
 
   @ViewBuilder
   private var stopControl: some View {
     let working = store.working
     if working.count == 1, let only = working.first {
-      Button { store.stop(only.id) } label: { roundButton("stop.fill", size: 13, busy: store.isStopping) }
+      Button { store.stop(only.id) } label: { FleetRoundActionLabel(symbol: "stop.fill", isBusy: store.isStopping) }
         .buttonStyle(.plain)
         .disabled(store.isStopping)
         .accessibilityLabel(strings.stopOne(only.name))
@@ -141,7 +111,7 @@ struct CommanderComposerView: View {
         }
         Divider()
         Button(role: .destructive) { confirmsStopAll = true } label: { Label(strings.stopAll, systemImage: "stop.fill") }
-      } label: { roundButton("stop.fill", size: 13, busy: store.isStopping) }
+      } label: { FleetRoundActionLabel(symbol: "stop.fill", isBusy: store.isStopping) }
         .disabled(store.isStopping)
         .accessibilityLabel(strings.stop)
         .accessibilityIdentifier("commanderStopMenu")
@@ -150,7 +120,7 @@ struct CommanderComposerView: View {
 
   private var sendButton: some View {
     Button(action: submit) {
-      roundButton("arrow.up", size: 15, busy: store.isSending).opacity(store.canSend || store.isSending ? 1 : 0.5)
+      FleetRoundActionLabel(symbol: "arrow.up", isBusy: store.isSending).opacity(store.canSend || store.isSending ? 1 : 0.5)
     }
     .buttonStyle(.plain)
     .disabled(!store.canSend)

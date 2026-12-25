@@ -219,6 +219,7 @@ struct CommodoreSidebarFailureNotice: View {
 private struct CommodoreRowMenu: ViewModifier {
   let rowId: String
   let isCommodore: Bool
+  let lastAt: Double?
   @Environment(\.commodoreSidebar) private var port
   @Environment(\.commodoreRowActions) private var actions
   @Environment(\.commodoreSectionActions) private var sectionActions
@@ -227,6 +228,9 @@ private struct CommodoreRowMenu: ViewModifier {
     content
       .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
       .contextMenu {
+      if let lastAt, lastAt > 0 {
+        Text((FleetAppLanguage.isKorean ? "마지막 대화 " : "Last message ") + MobileHomeFormatting.relativeTimestamp(milliseconds: lastAt))
+      }
       if port.canEdit, let actions {
         let strings = CommodoreSidebarStrings()
         if port.state.supportsSections, let sectionActions {
@@ -266,8 +270,8 @@ private struct CommodoreRowMenu: ViewModifier {
 }
 
 extension View {
-  func commodoreRowMenu(_ rowId: String, isCommodore: Bool = true) -> some View {
-    modifier(CommodoreRowMenu(rowId: rowId, isCommodore: isCommodore))
+  func commodoreRowMenu(_ rowId: String, isCommodore: Bool = true, lastAt: Double? = nil) -> some View {
+    modifier(CommodoreRowMenu(rowId: rowId, isCommodore: isCommodore, lastAt: lastAt))
   }
 }
 

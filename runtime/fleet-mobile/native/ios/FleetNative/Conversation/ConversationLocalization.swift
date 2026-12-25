@@ -42,7 +42,6 @@ struct ConversationStrings: Sendable {
   var sendButtonLabel: String { ko ? "보내기" : "Send" }
   var retryButtonLabel: String { ko ? "다시 시도" : "Try again" }
   var jumpToBottomLabel: String { ko ? "맨 아래로 이동" : "Jump to latest message" }
-  var writingLabel: String { ko ? "작성 중…" : "Writing…" }
   var pendingBadge: String { ko ? "대기 중" : "Waiting" }
   var undeliveredBadge: String { ko ? "전달되지 않음" : "Not delivered" }
   var messageSkipped: String { ko ? "처리되지 않음" : "Not processed" }
@@ -113,6 +112,8 @@ struct ConversationStrings: Sendable {
   var collapseDecision: String { ko ? "접기" : "Collapse" }
   var decisionExpanded: String { ko ? "펼쳐짐" : "Expanded" }
   var decisionCollapsed: String { ko ? "접힘" : "Collapsed" }
+  var answerMoreLabel: String { ko ? "답변 더보기" : "More for this answer" }
+  func recipientLine(_ names: String) -> String { ko ? "받는 이 \(names)" : "To \(names)" }
   var openLabel: String { ko ? "열기" : "Open" }
   var questionTitle: String { ko ? "사람에게 물음" : "Asked you" }
   var answerTitle: String { ko ? "사람이 답함" : "You answered" }
@@ -267,13 +268,13 @@ struct ConversationStrings: Sendable {
     Self.clockFormatter.string(from: Date(timeIntervalSince1970: ms / 1000.0))
   }
 
-  func timeDivider(ms: Double, now: Date, calendar: Calendar = .current) -> String {
+  /// Times stay behind a long press; only a new day is worth a line. Nothing stands above a chat that began today.
+  func dayDivider(ms: Double, after previous: Double?, now: Date, calendar: Calendar = .current) -> String? {
     let date = Date(timeIntervalSince1970: ms / 1000.0)
-    let time = Self.clockFormatter.string(from: date)
-    if calendar.isDate(date, inSameDayAs: now) { return time }
-    if calendar.isDateInYesterday(date) { return ko ? "어제 \(time)" : "Yesterday \(time)" }
-    let datePart = (ko ? Self.koDateFormatter : Self.enDateFormatter).string(from: date)
-    return "\(datePart) \(time)"
+    if let previous, calendar.isDate(Date(timeIntervalSince1970: previous / 1000.0), inSameDayAs: date) { return nil }
+    if calendar.isDate(date, inSameDayAs: now) { return previous == nil ? nil : (ko ? "오늘" : "Today") }
+    if calendar.isDateInYesterday(date) { return ko ? "어제" : "Yesterday" }
+    return (ko ? Self.koDateFormatter : Self.enDateFormatter).string(from: date)
   }
 
   private static let clockFormatter: DateFormatter = {

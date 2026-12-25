@@ -21,17 +21,6 @@ struct AdmiralStrings: Equatable, Sendable {
   // MARK: - Identity & Entry
 
   var admiralName: String { isKorean ? "제독" : "Admiral" }
-  var personalAgentBadge: String { isKorean ? "개인 에이전트" : "Personal agent" }
-
-  func sidebarSubtitle(for state: AdmiralStarState) -> String {
-    switch state {
-    case .idle: return isKorean ? "대기 중" : "Ready"
-    case .working: return isKorean ? "진행 중" : "Working"
-    case .complete: return isKorean ? "보고 완료" : "Report ready"
-    case .attention: return isKorean ? "확인 필요" : "Needs attention"
-    }
-  }
-
   func localizedStep(_ raw: String?) -> String? {
     guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
     switch raw.lowercased() {
@@ -79,7 +68,6 @@ struct AdmiralStrings: Equatable, Sendable {
     let prompt: String
   }
 
-  var welcomeTitle: String { isKorean ? "제독을 만나보세요" : "Meet your Admiral" }
   var welcomeBody: String {
     isKorean
       ? "한곳에서 요청을 받아 알맞은 사령관에게 맡기고,\n진행 상황과 확인 요청을 한눈에 챙겨 드려요."
@@ -161,11 +149,6 @@ struct AdmiralStrings: Equatable, Sendable {
   var composerModeChat: String { isKorean ? "대화" : "Chat" }
   var composerModeFull: String { isKorean ? "전권 위임" : "Full command" }
   var composerModePlan: String { isKorean ? "작전 입안" : "Plan operation" }
-  var composerModeAskHint: String { isKorean ? "맡기기 전에 물어요" : "Asks before delegating" }
-  var composerModeFullHint: String { isKorean ? "묻지 않고 바로 맡겨요" : "Delegates without asking" }
-  var composerModePlanHint: String {
-    isKorean ? "한 줄만 적으면 제독이 첫 계획을 그려 와요" : "One line and Admiral drafts the fleet first"
-  }
   var composerAria: String { isKorean ? "제독에게 메시지 보내기" : "Message Admiral" }
   var send: String { isKorean ? "보내기" : "Send" }
   var stop: String { isKorean ? "중지" : "Stop" }
@@ -210,6 +193,10 @@ struct AdmiralStrings: Equatable, Sendable {
   var deckModelDetail: String { isKorean ? "제독 모델 변경" : "Switch Admiral model" }
   var deckEffortDetail: String { isKorean ? "추론 강도 변경" : "Switch reasoning effort" }
   var deckTaken: String { isKorean ? "추가됨" : "Added" }
+
+  func delegationLabel(alias: String) -> String {
+    isKorean ? "\(alias)에게 맡김" : "Delegated to \(alias)"
+  }
 
   func delegationStatusLabel(_ status: AdmiralDelegationStatus) -> String {
     switch status {

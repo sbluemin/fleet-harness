@@ -142,7 +142,7 @@ struct AdmiralPlanView: View {
   }
 
   var body: some View {
-    let accent = store.style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let isKeyboardOpen = editorState.isFocused
 
     GeometryReader { proxy in
@@ -450,7 +450,7 @@ struct AdmiralPlanView: View {
           HStack(alignment: .top, spacing: 6) {
             Text(strings.planWinLabel)
               .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(FleetPalette.positive)
+              .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: true, vertical: false)
             Text(win)
               .fleetFont(.caption1)
@@ -703,7 +703,7 @@ struct AdmiralPlanView: View {
 
                   Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(FleetPalette.tertiary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .padding(.top, 4)
                 }
                 .padding(12)
@@ -864,7 +864,7 @@ struct AdmiralPlanView: View {
 
             Image(systemName: "chevron.right")
               .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(isRecommended ? accent : FleetPalette.tertiary)
+              .foregroundStyle(isRecommended ? accent : FleetPalette.secondary)
               .padding(.top, 4)
           }
           .padding(12)
@@ -907,7 +907,7 @@ struct AdmiralPlanView: View {
           if draft.document.text.isEmpty {
             Text(strings.composerPlaceholderStage)
               .fleetFont(.body)
-              .foregroundStyle(FleetPalette.tertiary)
+              .foregroundStyle(FleetPalette.secondary)
               .allowsHitTesting(false)
           }
           ReferenceTextView(
@@ -952,7 +952,7 @@ struct AdmiralPlanView: View {
             } else {
               Image(systemName: "arrow.up")
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(canSend ? FleetPalette.inverse : FleetPalette.tertiary)
+                .foregroundStyle(canSend ? FleetPalette.inverse : FleetPalette.secondary)
                 .frame(width: 36, height: 36)
                 .background(canSend ? accent : FleetPalette.raised, in: Circle())
             }

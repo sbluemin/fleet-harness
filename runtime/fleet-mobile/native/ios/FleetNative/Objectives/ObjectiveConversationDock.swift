@@ -209,7 +209,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       }
       ConversationComposerView(
         viewModel: viewModel, host: host, attachments: attachments, editor: editor,
-        accent: ConversationAccent(tone: nil, dark: colorScheme == .dark), showHistory: showHistory, catalog: catalog,
+        accent: ConversationAccent(), showHistory: showHistory, catalog: catalog,
         avatarBook: avatarBook, deckSpace: space, attachmentStrings: AttachmentStrings(isKorean: isKorean), isThread: true
       ) { prompt, accepted in
         if accepted, showHistory { viewModel.confirmRetry(prompt) } else { viewModel.cancelRetry(prompt) }

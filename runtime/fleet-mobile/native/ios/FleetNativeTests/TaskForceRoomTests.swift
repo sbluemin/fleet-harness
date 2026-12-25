@@ -254,7 +254,7 @@ final class TaskForceRoomTests: XCTestCase {
     XCTAssertNil(vm2.room)
   }
 
-  func testHomeMixedAndRecentOrdering() {
+  func testHomeMixedOrdering() {
     let c1 = CommodoreSummary(
       commodoreId: Self.cmA, alias: nil, label: "One", theaters: [], active: true,
       run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil),
@@ -266,10 +266,6 @@ final class TaskForceRoomTests: XCTestCase {
     XCTAssertEqual(
       TaskForceHomeOrdering.mixedList(commodores: [c1], taskForces: [tf1, tf2], order: [Self.roomB, Self.cmA]).map(\.rawId),
       [Self.roomB, Self.cmA, Self.roomA]
-    )
-    XCTAssertEqual(
-      TaskForceHomeOrdering.recentMixed(commodores: [c1], taskForces: [tf1, tf2], limit: 2).map(\.rawId),
-      [Self.roomA, Self.cmA]
     )
   }
 

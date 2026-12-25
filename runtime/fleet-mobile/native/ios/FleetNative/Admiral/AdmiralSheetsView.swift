@@ -20,6 +20,8 @@ struct AdmiralActivitySheetView: View {
   let style: AdmiralStyle
   let avatarBook: [String: MongleLook]
   let openUIPorts: OpenUIPorts
+  /// An operation to open on, when the sheet was asked for from its delegation.
+  var initialTaskId: String? = nil
   let onFocusApprovals: () -> Void
   let onDecideAsk: (_ delegationId: String, _ askId: String) -> Void
   let onOpenCommodore: (String) -> Void
@@ -71,7 +73,7 @@ struct AdmiralActivitySheetView: View {
   }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
 
     let selectedTask = selectedTaskId.flatMap(resolveTask(byId:))
     let isDetailOpen = selectedTask != nil
@@ -134,7 +136,7 @@ struct AdmiralActivitySheetView: View {
             Button(strings.acknowledgeAll) {
               Task { await store.acknowledge() }
             }
-            .foregroundStyle(canAcknowledge ? accent : FleetPalette.tertiary)
+            .foregroundStyle(canAcknowledge ? accent : FleetPalette.secondary)
             .disabled(!canAcknowledge)
             .accessibilityIdentifier("admiralAcknowledgeAllButton")
           }
@@ -142,6 +144,7 @@ struct AdmiralActivitySheetView: View {
       }
     }
     .tint(accent)
+    .onAppear { if let initialTaskId, resolveTask(byId: initialTaskId) != nil { selectedTaskId = initialTaskId } }
   }
 
   private func paneAnimation(entering: Bool) -> Animation? {
@@ -191,7 +194,7 @@ struct AdmiralActivitySheetView: View {
               searchQuery = ""
             } label: {
               Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(FleetPalette.tertiary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             .buttonStyle(.plain)
           }
@@ -208,8 +211,8 @@ struct AdmiralActivitySheetView: View {
           HStack(spacing: 8) {
             filterChip(.all, label: strings.filterAll, count: queried.count, accent: accent)
             filterChip(.attention, label: strings.filterAttention, count: attentionTasks.count, accent: FleetPalette.warn)
-            filterChip(.active, label: strings.filterActive, count: activeTasks.count, accent: FleetPalette.aurora)
-            filterChip(.recent, label: strings.filterRecent, count: recentTasks.count, accent: FleetPalette.positive)
+            filterChip(.active, label: strings.filterActive, count: activeTasks.count, accent: FleetPalette.secondary)
+            filterChip(.recent, label: strings.filterRecent, count: recentTasks.count, accent: FleetPalette.secondary)
           }
         }
       }
@@ -266,7 +269,7 @@ struct AdmiralActivitySheetView: View {
             collapsibleSection(
               key: .active,
               title: strings.sectionActive,
-              tint: FleetPalette.aurora,
+              tint: FleetPalette.secondary,
               tasks: activeTasks,
               accent: accent
             )
@@ -275,7 +278,7 @@ struct AdmiralActivitySheetView: View {
             collapsibleSection(
               key: .recent,
               title: strings.sectionRecent,
-              tint: FleetPalette.positive,
+              tint: FleetPalette.secondary,
               tasks: recentTasks,
               accent: accent
             )
@@ -321,7 +324,7 @@ struct AdmiralActivitySheetView: View {
           } else if historyCount > 0 {
             Text(strings.olderHint(count: historyCount))
               .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.tertiary)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.vertical, 8)
           }
@@ -330,7 +333,7 @@ struct AdmiralActivitySheetView: View {
             VStack(spacing: 10) {
               Image(systemName: "sparkles")
                 .font(.system(size: 28))
-                .foregroundStyle(FleetPalette.tertiary)
+                .foregroundStyle(FleetPalette.secondary)
               Text(isSearching || filter != .all ? strings.activityEmptyFiltered : strings.activityEmpty)
                 .fleetFont(.subheadline)
                 .foregroundStyle(FleetPalette.secondary)
@@ -397,17 +400,16 @@ struct AdmiralActivitySheetView: View {
         MobileHomeHaptics.selection()
       } label: {
         HStack(spacing: 6) {
-          Circle().fill(tint).frame(width: 7, height: 7)
           Text(title)
             .fleetFont(.footnote, weight: .bold)
             .foregroundStyle(FleetPalette.secondary)
           Text("\(tasks.count)")
             .fleetFont(.caption2, weight: .semibold)
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
           Spacer(minLength: 4)
           Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .contentShape(Rectangle())
       }
@@ -427,118 +429,26 @@ struct AdmiralActivitySheetView: View {
     let byId = store.delegationsById
     let isAttention = AdmiralProjections.isTaskAttention(task, delegationsById: byId)
     let delegations = task.delegationIds.compactMap { byId[$0] }
-    let taskforces = store.state?.taskforces ?? []
+    let names = delegations.map(\.displayTargetName).filter { !$0.isEmpty }
+    let failed = delegations.contains { AdmiralProjections.displayState(for: $0) { byId[$0] } == .failed }
 
     return Button {
       isSearchFocused = false
       selectedTaskId = task.id
       MobileHomeHaptics.selection()
     } label: {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .top, spacing: 8) {
-          Text(task.emoji.isEmpty ? "✦" : task.emoji)
-            .font(.system(size: 18))
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-              Text(task.title.isEmpty ? strings.admiralName : task.title)
-                .fleetFont(.subheadline, weight: .bold)
-                .foregroundStyle(FleetPalette.text)
-                .lineLimit(1)
-              if isArchivedOrHistory || task.archivedAt != nil {
-                Text(strings.archivedTag)
-                  .fleetFont(.caption2, weight: .semibold)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 2)
-                  .background(FleetPalette.raised, in: Capsule())
-              }
-            }
-
-            if let hold = task.hold {
-              Text("\(strings.holdTitle) · \(strings.holdReasonText(hold.reason))")
-                .fleetFont(.caption1, weight: .semibold)
-                .foregroundStyle(FleetPalette.warn)
-                .lineLimit(2)
-            } else if !task.description.isEmpty {
-              Text(task.description)
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(2)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-          VStack(alignment: .trailing, spacing: 4) {
-            Text(strings.relativeTime(ms: task.updatedAt))
-              .fleetFont(.caption2)
-              .foregroundStyle(FleetPalette.tertiary)
-            Image(systemName: "chevron.right")
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(FleetPalette.tertiary)
-          }
-        }
-
-        // Compact footer pills: target Mongle avatars + upcoming wave badge
-        HStack(spacing: 6) {
-          ForEach(delegations.prefix(4)) { del in
-            let state = AdmiralProjections.displayState(for: del) { byId[$0] }
-            HStack(spacing: 4) {
-              AdmiralTargetAvatarView(
-                commodoreId: del.isTaskForce ? nil : del.commodoreId,
-                taskforceId: del.taskforceId,
-                taskforces: taskforces,
-                avatarBook: avatarBook,
-                size: 18
-              )
-              Text(del.displayTargetName)
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(FleetPalette.text)
-                .lineLimit(1)
-              Text(strings.delegationDisplayStatusLabel(state))
-                .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(displayStatusColor(state))
-                .lineLimit(1)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(FleetPalette.raised.opacity(0.75), in: Capsule())
-          }
-
-          if !task.upcoming.isEmpty {
-            Text(strings.upcomingBadge(count: task.upcoming.count))
-              .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(accent)
-              .lineLimit(1)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 4)
-              .background(accent.opacity(0.14), in: Capsule())
-          }
-          Spacer(minLength: 0)
-        }
+      FleetRow(
+        title: (task.title.isEmpty ? strings.admiralName : task.title),
+        detail: task.hold.map { "\(strings.holdTitle) · \(strings.holdReasonText($0.reason))" }
+          ?? (names.isEmpty ? strings.relativeTime(ms: task.updatedAt) : names.joined(separator: ", ")),
+        mark: isAttention || task.hold != nil ? .needsReply : failed ? .failed : nil
+      ) {
+        Text(task.emoji.isEmpty ? "✦" : task.emoji).font(.system(size: 20)).frame(width: 28)
       }
-      .padding(14)
-      .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .strokeBorder(
-            isAttention ? FleetPalette.warn.opacity(0.45) : MobileHomePalette.hairline,
-            lineWidth: 1
-          )
-      )
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .contextMenu { Text(strings.relativeTime(ms: task.updatedAt)) }
+    .buttonStyle(FleetRowPressStyle())
     .accessibilityIdentifier("admiralOperationRow_\(task.id)")
-  }
-
-  private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
-    switch state {
-    case .waitingInput: return FleetPalette.warn
-    case .working, .queued: return FleetPalette.aurora
-    case .completed, .recovered: return FleetPalette.positive
-    case .failed: return FleetPalette.coral
-    case .cancelled, .excluded, .superseded: return FleetPalette.secondary
-    }
   }
 }
 
@@ -564,7 +474,7 @@ private struct AdmiralOperationDetailView: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let byId = store.delegationsById
     let delegations = task.delegationIds.compactMap { byId[$0] }
     let upcomingWaves = AdmiralProjections.groupUpcomingWaves(task.upcoming)
@@ -588,7 +498,7 @@ private struct AdmiralOperationDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
               Text(strings.relativeTime(ms: task.updatedAt))
                 .fleetFont(.caption2)
-                .foregroundStyle(FleetPalette.tertiary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             Spacer(minLength: 4)
             if !task.upcoming.isEmpty {
@@ -735,7 +645,7 @@ private struct AdmiralOperationDetailView: View {
           } else if reports.isEmpty {
             Text(strings.operationReportsEmpty)
               .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.tertiary)
+              .foregroundStyle(FleetPalette.secondary)
               .padding(.horizontal, 4)
           } else {
             ForEach(reports) { entry in
@@ -752,7 +662,7 @@ private struct AdmiralOperationDetailView: View {
                     if entry.at > 0 {
                       Text(strings.relativeTime(ms: entry.at))
                         .fleetFont(.caption2)
-                        .foregroundStyle(FleetPalette.tertiary)
+                        .foregroundStyle(FleetPalette.secondary)
                     }
                   }
                   FleetMessageBodyView(
@@ -938,7 +848,7 @@ private struct AdmiralOperationDetailView: View {
             HStack(spacing: 6) {
               Image(systemName: "flag.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(FleetPalette.aurora)
+                .foregroundStyle(FleetPalette.secondary)
               SwarmTitleView(
                 obj.title,
                 mode: obj.executionMode,
@@ -957,7 +867,7 @@ private struct AdmiralOperationDetailView: View {
               }
               Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(FleetPalette.tertiary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             if obj.missionsTotal > 0 {
               GeometryReader { geo in
@@ -965,7 +875,7 @@ private struct AdmiralOperationDetailView: View {
                 ZStack(alignment: .leading) {
                   Capsule().fill(FleetPalette.raised)
                   Capsule()
-                    .fill(obj.status == "done" ? FleetPalette.positive : FleetPalette.aurora)
+                    .fill(obj.status == "done" ? FleetPalette.secondary : FleetPalette.secondary)
                     .frame(width: geo.size.width * ratio)
                 }
               }
@@ -1032,7 +942,7 @@ private struct AdmiralOperationDetailView: View {
         if !ship.why.isEmpty {
           Text(ship.why)
             .fleetFont(.caption2)
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -1049,8 +959,8 @@ private struct AdmiralOperationDetailView: View {
   private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
     switch state {
     case .waitingInput: return FleetPalette.warn
-    case .working, .queued: return FleetPalette.aurora
-    case .completed, .recovered: return FleetPalette.positive
+    case .working, .queued: return FleetPalette.secondary
+    case .completed, .recovered: return FleetPalette.secondary
     case .failed: return FleetPalette.coral
     case .cancelled, .excluded, .superseded: return FleetPalette.secondary
     }
@@ -1075,7 +985,7 @@ struct AdmiralToolsSheetView: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
@@ -1172,7 +1082,7 @@ struct AdmiralToolsSheetView: View {
           Spacer(minLength: 4)
           Text(subtitle)
             .fleetFont(.caption2)
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
         }
       }
       .padding(.horizontal, 4)
@@ -1272,7 +1182,7 @@ struct AdmiralToolsSheetView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.right")
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .contentShape(Rectangle())
       }
@@ -1338,7 +1248,7 @@ struct AdmiralToolsSheetView: View {
             HStack(alignment: .top, spacing: 10) {
               Image(systemName: active ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(active ? accent : FleetPalette.tertiary)
+                .foregroundStyle(active ? accent : FleetPalette.secondary)
                 .padding(.top, 1)
               VStack(alignment: .leading, spacing: 2) {
                 Text(strings.reportLevelName(level))
@@ -1520,7 +1430,7 @@ struct AdmiralToolsSheetView: View {
             .foregroundStyle(FleetPalette.secondary)
           Text(strings.routinesExample)
             .fleetFont(.caption1)
-            .foregroundStyle(FleetPalette.tertiary)
+            .foregroundStyle(FleetPalette.secondary)
         }
       } else {
         VStack(spacing: 10) {
@@ -1539,11 +1449,11 @@ struct AdmiralToolsSheetView: View {
                   if routine.enabled, let nextRunMs {
                     Text("\(strings.routineNextRunLabel): \(RoutinesFormatter.timeWord(nextRunMs, strings: routinesStrings, timeZoneIdentifier: tz))")
                       .fleetFont(.caption2)
-                      .foregroundStyle(FleetPalette.tertiary)
+                      .foregroundStyle(FleetPalette.secondary)
                   } else if !routine.enabled {
                     Text(strings.routinePausedLabel)
                       .fleetFont(.caption2)
-                      .foregroundStyle(FleetPalette.tertiary)
+                      .foregroundStyle(FleetPalette.secondary)
                   }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1577,7 +1487,7 @@ struct AdmiralToolsSheetView: View {
                 } label: {
                   Label(strings.routineRunNow, systemImage: "play.fill")
                     .fleetFont(.caption1, weight: .semibold)
-                    .foregroundStyle(routine.enabled ? accent : FleetPalette.tertiary)
+                    .foregroundStyle(routine.enabled ? accent : FleetPalette.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(

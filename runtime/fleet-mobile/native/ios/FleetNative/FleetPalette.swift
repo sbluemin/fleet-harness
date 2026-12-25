@@ -25,8 +25,6 @@ enum FleetPalette {
   static let raised = pair(0x262626, 0xF0F0F0)
   static let hairline = pair(0x2A2A2A, 0xD1D1D1)
   static let strongHairline = pair(0x404040, 0xB1B1B1)
-  static let glass = pair(0x171717, 0xF5F5F5, darkAlpha: 0.6, lightAlpha: 0.6)
-  static let glassRim = pair(0xECECEC, 0xD1D1D1, darkAlpha: 0.16)
   static let text = pair(0xF5F5F5, 0x1C1C1C)
   static let secondary = pair(0xA7A7A7, 0x656565)
   static let tertiary = pair(0x7A7A7A, 0x6C6C6C)

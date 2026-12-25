@@ -48,7 +48,7 @@ struct AdmiralDecisionDockView: View {
     let asks = store.openAskItems
     let hasApprovals = !approvals.isEmpty
     let hasAsks = !asks.isEmpty
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
 
     if hasApprovals || hasAsks {
       let resolvedMode: AdmiralDecisionFocus = {
@@ -73,7 +73,7 @@ struct AdmiralDecisionDockView: View {
               selected: resolvedMode == .asks,
               title: strings.askChipTitle,
               count: asks.count,
-              accent: FleetPalette.warn,
+              accent: accent,
               identifier: "admiralDecisionModeChip_asks"
             )
             Spacer(minLength: 0)
@@ -243,12 +243,9 @@ struct AdmiralDecisionDockView: View {
               .fixedSize(horizontal: false, vertical: true)
             Text(strings.approvalBadge)
               .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(accent)
+              .foregroundStyle(FleetPalette.warn)
               .lineLimit(1)
               .fixedSize(horizontal: true, vertical: false)
-              .padding(.horizontal, 7)
-              .padding(.vertical, 2)
-              .background(accent.opacity(0.14), in: Capsule())
           }
           if !approval.description.isEmpty {
             Text(approval.description)
@@ -350,8 +347,7 @@ struct AdmiralDecisionDockView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .padding(10)
-              .background(FleetPalette.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .padding(.vertical, FleetSpace.xs)
             }
           }
           .background(
@@ -434,7 +430,7 @@ struct AdmiralDecisionDockView: View {
     .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(accent.opacity(0.42), lineWidth: 1.2)
+        .strokeBorder(FleetPalette.hairline, lineWidth: 1)
     )
     .padding(.horizontal, 12)
     .accessibilityElement(children: .contain)
@@ -592,7 +588,7 @@ struct AdmiralDecisionDockView: View {
     .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(FleetPalette.warn.opacity(0.38), lineWidth: 1)
+        .strokeBorder(FleetPalette.hairline, lineWidth: 1)
     )
     .padding(.horizontal, 12)
     .accessibilityElement(children: .contain)
@@ -684,7 +680,7 @@ private struct AdmiralDecisionDetailSheet: View {
   }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     NavigationStack {
@@ -928,7 +924,7 @@ private struct AdmiralDecisionDetailSheet: View {
                     : (isSelected ? "checkmark.circle.fill" : "circle")
                 )
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(isSelected ? accent : FleetPalette.tertiary)
+                .foregroundStyle(isSelected ? accent : FleetPalette.secondary)
                 .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -1099,7 +1095,7 @@ private struct AdmiralApprovalDetailSheet: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let isBusy = store.busyApprovalIds.contains(approval.id)
     let taskforces = store.state?.taskforces ?? []
 

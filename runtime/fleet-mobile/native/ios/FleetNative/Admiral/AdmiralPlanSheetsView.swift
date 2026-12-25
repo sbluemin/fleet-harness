@@ -34,7 +34,7 @@ struct AdmiralPlanShipDetailSheet: View {
   }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     Group {
@@ -320,7 +320,7 @@ struct AdmiralPlanShipDetailSheet: View {
       }
       .foregroundStyle(
         !enabled
-          ? FleetPalette.tertiary
+          ? FleetPalette.secondary
           : (destructive ? FleetPalette.coral : FleetPalette.text)
       )
       .frame(maxWidth: .infinity)
@@ -382,7 +382,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     Group {
@@ -589,7 +589,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
     case .changed:
       return (strings.planGhostChanged, FleetPalette.warn)
     case .joined:
-      return (strings.planGhostJoined(name: crewName), FleetPalette.positive)
+      return (strings.planGhostJoined(name: crewName), FleetPalette.secondary)
     case .unchanged:
       return (strings.planPreviewUnchangedBadge, FleetPalette.secondary)
     }
@@ -611,7 +611,7 @@ struct AdmiralPlanJournalSheet: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     Group {
@@ -749,7 +749,7 @@ struct AdmiralPlanJournalSheet: View {
                         if move.at > 0 {
                           Text("· \(strings.relativeTime(ms: move.at))")
                             .fleetFont(.caption2)
-                            .foregroundStyle(FleetPalette.tertiary)
+                            .foregroundStyle(FleetPalette.secondary)
                         }
                         Spacer(minLength: 4)
                         Button {
@@ -886,7 +886,7 @@ struct AdmiralPlanLaunchConfirmSheet: View {
   }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     Group {
@@ -1032,7 +1032,7 @@ struct AdmiralPlanLaunchConfirmSheet: View {
                 Text(strings.planLaunchButton)
                   .fleetFont(.subheadline, weight: .bold)
               }
-              .foregroundStyle(canLaunch ? FleetPalette.inverse : FleetPalette.tertiary)
+              .foregroundStyle(canLaunch ? FleetPalette.inverse : FleetPalette.secondary)
               .frame(maxWidth: .infinity)
               .padding(.vertical, 12)
               .background(
@@ -1084,7 +1084,7 @@ struct AdmiralPlanCloseConfirmSheet: View {
   private var strings: AdmiralStrings { AdmiralStrings() }
 
   var body: some View {
-    let accent = style.tone.color(for: colorScheme)
+    let accent = FleetPalette.text
     let taskforces = store.state?.taskforces ?? []
 
     Group {

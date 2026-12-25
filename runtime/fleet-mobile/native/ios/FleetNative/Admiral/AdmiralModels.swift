@@ -1156,12 +1156,16 @@ enum AdmiralProjections {
   ) -> [AdmiralTranscriptEntry] {
     var result: [AdmiralTranscriptEntry] = []
     var chromeNoteTurns = Set<String>()
+    var delegations = Set<String>()
     for entry in entries {
       guard entry.seq > clearedThrough else { continue }
       if let planId = entry.planId, !planId.isEmpty { continue }
       switch entry.kind {
-      case .clear, .thinking, .delegation:
+      case .clear, .thinking:
         continue
+      case .delegation(let id, _, _, _, _, _, _):
+        // One line per delegation: later entries only report its progress.
+        if delegations.insert(id).inserted { result.append(entry) }
       case .text(_, let reportIds):
         if !reportIds.isEmpty { continue }
         result.append(entry)

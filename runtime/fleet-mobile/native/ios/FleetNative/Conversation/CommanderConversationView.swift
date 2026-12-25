@@ -34,11 +34,11 @@ struct CommanderConversationView: View {
   @State private var page = PageFrame()
   @State private var totalHeight: CGFloat = 0
   @State private var confirmsCompaction = false
+  @State private var showsDirectives = false
   @State private var isVisible = false
   @State private var addressed = false
 
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -66,9 +66,6 @@ struct CommanderConversationView: View {
 
   private var strings: CommanderChatStrings { store.strings }
   private var shared: ConversationStrings { ConversationStrings(language: strings.isKorean ? .ko : .en) }
-  private var accent: ConversationAccent {
-    ConversationAccent(tone: avatarBook["objective:" + store.objective.id]?.tone, dark: colorScheme == .dark)
-  }
   private var columnWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
   private var shownAsk: CommanderPendingAsk? { store.pendingAsks.first { $0.id == selectedAskId } ?? store.pendingAsks.first }
   private var openAsk: CommanderPendingAsk? { isAskOpen ? shownAsk : nil }
@@ -97,6 +94,7 @@ struct CommanderConversationView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { header }
     .tint(FleetPalette.text)
+    .sheet(isPresented: $showsDirectives) { CommanderDirectivesSheet(store: store, avatarBook: avatarBook) }
     .modifier(ContextCompactionConfirmation(isPresented: $confirmsCompaction, count: store.compactableCount, strings: strings) {
       store.compact()
     })
@@ -146,7 +144,7 @@ struct CommanderConversationView: View {
           textStyle: .subheadline,
           prefix: "\(strings.commander) · "
         )
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.body, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
           .truncationMode(.tail)
@@ -159,11 +157,20 @@ struct CommanderConversationView: View {
       .accessibilityAddTraits(.isHeader)
       .accessibilityIdentifier("commanderConversationTitle")
     }
-    if let onOpenObjective {
+    if onOpenObjective != nil || !store.directives.isEmpty {
       ToolbarItem(placement: .topBarTrailing) {
-        Button(action: onOpenObjective) { Image(systemName: "scope").foregroundStyle(FleetPalette.text) }
-          .accessibilityLabel(strings.openObjective)
-          .accessibilityIdentifier("commanderOpenObjective")
+        Menu {
+          if let onOpenObjective {
+            Button(action: onOpenObjective) { Label(strings.openObjective, systemImage: "scope") }
+              .accessibilityIdentifier("commanderOpenObjective")
+          }
+          if !store.directives.isEmpty {
+            Button { showsDirectives = true } label: { Label(strings.directives, systemImage: "text.bubble") }
+              .accessibilityIdentifier("commanderDirectives")
+          }
+        } label: { Image(systemName: "ellipsis").foregroundStyle(FleetPalette.text) }
+          .accessibilityLabel(strings.menu)
+          .accessibilityIdentifier("commanderMenu")
       }
     }
   }
@@ -173,9 +180,18 @@ struct CommanderConversationView: View {
   private struct Frame: Equatable { let top: CGFloat; let bottom: CGFloat }
   private final class PageFrame { var value: Frame? }
 
+  private var lastAnswerId: String? {
+    guard store.working.isEmpty else { return nil }
+    return store.rows.last { row in
+      if case .message = row.entry.body, case .participant = row.entry.speaker { return true }
+      return false
+    }?.id
+  }
+
   private func timeline(_ proxy: ScrollViewProxy) -> some View {
-    ScrollView {
-      LazyVStack(spacing: 14) {
+    let lastAnswerId = lastAnswerId
+    return ScrollView {
+      LazyVStack(spacing: FleetSpace.xl) {
         if store.rows.isEmpty {
           empty
         } else {
@@ -183,11 +199,10 @@ struct CommanderConversationView: View {
           ForEach(store.rows) { row in
             VStack(spacing: 8) {
               if let divider = row.divider {
-                Text(divider).fleetFont(.caption1).monospacedDigit().foregroundStyle(FleetPalette.secondary)
-                  .padding(.top, 4).accessibilityAddTraits(.isHeader)
+                FleetConversationNote(text: divider).accessibilityAddTraits(.isHeader)
               }
-              CommanderTimelineRowView(row: row, store: store, accent: accent, avatarBook: avatarBook, shared: shared,
-                                       ports: ports(for: row.entry), names: store.participants.map(\.name),
+              CommanderTimelineRowView(row: row, store: store, avatarBook: avatarBook, shared: shared,
+                                       ports: ports(for: row.entry), names: store.participants.map(\.name), isLastAnswer: row.id == lastAnswerId,
                                        isWaiting: isWaiting(row.entry), openAsk: { open(row.entry) })
                 .equatable()
             }
@@ -199,7 +214,7 @@ struct CommanderConversationView: View {
       }
       .frame(maxWidth: columnWidth)
       .frame(maxWidth: .infinity)
-      .padding(.horizontal, 16)
+      .padding(.horizontal, FleetSpace.screen)
       .padding(.top, 10)
       .onGeometryChange(for: Frame.self) {
         let frame = $0.frame(in: .named(Self.space))
@@ -228,16 +243,10 @@ struct CommanderConversationView: View {
   private func scrollToEnd(_ proxy: ScrollViewProxy) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
 
   private func jump(_ proxy: ScrollViewProxy) -> some View {
-    Button {
+    FleetJumpToEnd(label: shared.jumpToBottomLabel) {
       following = true
       withAnimation(motion) { scrollToEnd(proxy) }
-    } label: {
-      Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(FleetPalette.text)
-        .padding(12).background(.regularMaterial, in: Circle())
-        .frame(minWidth: 44, minHeight: 44)
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel(shared.jumpToBottomLabel)
     .accessibilityIdentifier("commanderJumpToBottom")
   }
 
@@ -254,8 +263,7 @@ struct CommanderConversationView: View {
   }
 
   private func note(_ text: String) -> some View {
-    Text(text).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity).padding(.horizontal, 12)
+    FleetConversationNote(text: text)
   }
 
   private var reconnecting: some View {
@@ -265,7 +273,7 @@ struct CommanderConversationView: View {
     }
     .foregroundStyle(FleetPalette.text)
     .padding(.horizontal, 12).padding(.vertical, 6)
-    .background(.ultraThinMaterial, in: Capsule())
+    .background(FleetPalette.canvas, in: Capsule())
     .padding(.top, 8)
     .accessibilityElement(children: .combine)
   }
@@ -327,7 +335,7 @@ struct CommanderConversationView: View {
         .padding(.horizontal, 16).padding(.bottom, 6)
         .transition(.opacity)
       } else if store.canWrite {
-        CommanderComposerView(store: store, attachments: store.attachments, host: host, editor: editor, accent: accent,
+        CommanderComposerView(store: store, attachments: store.attachments, host: host, editor: editor,
                               avatarBook: avatarBook, deckSpace: viewport) { confirmsCompaction = true }
       } else {
         note(strings.readOnly).padding(.vertical, 12)
@@ -389,21 +397,20 @@ struct CommanderConversationView: View {
 private struct CommanderTimelineRowView: View, Equatable {
   let row: CommanderTimelineRow
   let store: CommanderConversationStore
-  let accent: ConversationAccent
   let avatarBook: [String: MongleLook]
   let shared: ConversationStrings
   let ports: OpenUIPorts
   let names: [String]
+  let isLastAnswer: Bool
   let isWaiting: Bool
   let openAsk: () -> Void
 
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.fleetFontScale) private var fontScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   // A streaming line must not redraw the hundreds above it. Reading a stale port is safe: every port re-checks.
   nonisolated static func == (a: Self, b: Self) -> Bool {
-    a.row == b.row && a.names == b.names && a.isWaiting == b.isWaiting && a.avatarBook == b.avatarBook && a.accent.bubble == b.accent.bubble
+    a.row == b.row && a.names == b.names && a.isWaiting == b.isWaiting && a.avatarBook == b.avatarBook && a.isLastAnswer == b.isLastAnswer
       && (a.ports.send == nil) == (b.ports.send == nil)
   }
 
@@ -412,7 +419,6 @@ private struct CommanderTimelineRowView: View, Equatable {
   private var attachmentStrings: AttachmentStrings { AttachmentStrings(isKorean: strings.isKorean) }
   private var fontSize: CGFloat { fontScale.preferredFont(for: .callout, dynamicTypeSize: dynamicTypeSize).pointSize }
   private var time: String { entry.at.map(shared.clockTime(ms:)) ?? "" }
-  private var radius: CGFloat { colorScheme == .dark ? 22 : 18 }
 
   private var speaker: String {
     switch entry.speaker {
@@ -428,16 +434,11 @@ private struct CommanderTimelineRowView: View, Equatable {
     case .message(let message):
       if entry.speaker == .human { human(message) } else { agent(message) }
     case .ask(let ask): askRecord(ask)
-    case .failure(let code): line(strings.failure(name: speaker, code: code), color: FleetPalette.warn)
+    case .failure(let code): FleetConversationNote(text: strings.failure(name: speaker, code: code), isWarning: true)
     case .command(let name, let state, let trigger):
-      line("\(speaker) · " + strings.command(name: name, state: state, trigger: trigger), color: FleetPalette.warn)
+      FleetConversationNote(text: "\(speaker) · " + strings.command(name: name, state: state, trigger: trigger), isWarning: true)
     case .relay, .notice: EmptyView()
     }
-  }
-
-  private func line(_ text: String, color: Color) -> some View {
-    Text(verbatim: text).fleetFont(.caption1).foregroundStyle(color).multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.vertical, 2)
   }
 
   @ViewBuilder
@@ -453,66 +454,58 @@ private struct CommanderTimelineRowView: View, Equatable {
     let card = ConversationQuestionCard(
       record: ConversationQuestionRecord(reason: nil, objectiveId: nil, objectiveTitle: speaker, questions: questions, answers: answers,
                                          state: isWaiting ? "open" : ask.outcome == "answered" ? "answered" : nil),
-      time: time, strings: shared, onOpenObjective: nil)
+      strings: shared, onOpenObjective: nil)
     if isWaiting { Button(action: openAsk) { card }.buttonStyle(.plain).accessibilityHint(strings.answerInChat) } else { card }
   }
 
   private func agent(_ message: CommanderMessage) -> some View {
-    HStack(alignment: .top, spacing: 8) {
-      CommanderSpeakerMark(speaker: entry.speaker, objective: store.objective, avatarBook: avatarBook, size: 26)
-        .padding(.top, 1).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(spacing: 6) {
-          Text(verbatim: speaker).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text).lineLimit(1)
-          Text(time).fleetFont(.caption2).monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
-        }
-        if !message.text.isEmpty {
-          VStack(alignment: .leading, spacing: 8) {
-            FleetMessageBodyView(raw: message.text, isStreaming: message.isStreaming, openui: true, isKorean: strings.isKorean,
-                                 fontSize: fontSize, foreground: FleetPalette.text, ports: ports)
-            if message.isStreaming {
-              HStack(spacing: 4) {
-                Circle().fill(FleetPalette.aurora.opacity(0.7)).frame(width: 6, height: 6)
-                Text(shared.writingLabel).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-              }
-            }
-          }
-          .padding(.horizontal, 14).padding(.vertical, 11)
-          .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: radius))
-          .contextMenu { copy(message.text) }
+    VStack(alignment: .leading, spacing: FleetSpace.s) {
+      if row.showsSpeaker {
+        HStack(spacing: FleetSpace.s) {
+          CommanderSpeakerMark(speaker: entry.speaker, objective: store.objective, avatarBook: avatarBook, size: 24).accessibilityHidden(true)
+          Text(verbatim: speaker).fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.secondary).lineLimit(1)
         }
       }
-      Spacer(minLength: 12)
+      FleetMessageBodyView(raw: message.text, isStreaming: message.isStreaming, openui: true, isKorean: strings.isKorean,
+                           fontSize: fontSize, foreground: FleetPalette.text, ports: ports)
+      if isLastAnswer, !message.isStreaming {
+        FleetAnswerActions(copyLabel: shared.copyActionLabel, moreLabel: shared.answerMoreLabel,
+                           copy: { UIPasteboard.general.string = message.text }) { quote(message.text) }
+      }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    .contextMenu { copy(message.text) }
     .accessibilityElement(children: .contain)
+    .accessibilityLabel("\(speaker), \(time)")
     .accessibilityIdentifier("commanderMessage")
   }
 
   private func human(_ message: CommanderMessage) -> some View {
     HStack(spacing: 0) {
-      Spacer(minLength: 48)
-      VStack(alignment: .trailing, spacing: 4) {
+      Spacer(minLength: 0)
+      VStack(alignment: .trailing, spacing: FleetSpace.xs) {
         if let recipient = message.recipient, recipient != store.objective.id {
-          Text(strings.sentTo(store.name(of: recipient))).fleetFont(.caption2, weight: .medium).foregroundStyle(FleetPalette.secondary)
+          Text(strings.sentTo(store.name(of: recipient))).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
         VStack(alignment: .leading, spacing: 6) {
           if !message.attachmentIds.isEmpty {
             AttachmentMessageStripView(targets: message.attachmentIds.map { .agent(attachmentId: $0) }, transport: store.session,
                                        strings: attachmentStrings)
           }
-          ConversationQuoteList(quotes: message.quotes, strings: shared, ink: accent.ink)
+          ConversationQuoteList(quotes: message.quotes, strings: shared, ink: FleetPalette.text)
           if !message.text.isEmpty {
             Text(verbatim: message.text).font(.system(size: fontSize)).lineSpacing(fontSize * 0.2).textSelection(.enabled)
           }
         }
-        .foregroundStyle(accent.ink)
-        .padding(.horizontal, 15).padding(.vertical, 11)
-        .background(accent.bubble, in: RoundedRectangle(cornerRadius: radius))
+        .foregroundStyle(FleetPalette.text)
+        .fleetPersonBubble()
         .contextMenu { copy(message.text) }
         if message.isPending {
-          Text(shared.pendingBadge).fleetFont(.caption2, weight: .medium).foregroundStyle(FleetPalette.secondary).padding(.trailing, 4)
+          Text(shared.pendingBadge).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
         }
       }
+      .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in min(560, width * 0.78) }
     }
     .accessibilityElement(children: .combine)
     .accessibilityHint("\(strings.you), \(time)")
@@ -520,13 +513,19 @@ private struct CommanderTimelineRowView: View, Equatable {
   }
 
   @ViewBuilder
+  private func quote(_ text: String) -> some View {
+    Text(time)
+    if store.canWrite {
+      Button { store.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: speaker)) } label: {
+        Label(shared.quoteActionLabel, systemImage: "quote.bubble")
+      }
+    }
+  }
+
+  @ViewBuilder
   private func copy(_ text: String) -> some View {
     if !text.isEmpty {
-      if store.canWrite {
-        Button { store.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: speaker)) } label: {
-          Label(shared.quoteActionLabel, systemImage: "quote.bubble")
-        }
-      }
+      quote(text)
       Button { UIPasteboard.general.string = text } label: { Label(shared.copyActionLabel, systemImage: "doc.on.doc") }
     }
   }

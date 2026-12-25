@@ -200,7 +200,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
       }
       Button(action: onToggle) {
         HStack(spacing: 6) {
-          Text(kind).foregroundStyle(FleetPalette.apex).fixedSize()
+          Text(kind).foregroundStyle(FleetPalette.warn).fixedSize()
           if isOpen {
             Text(strings.collapseDecision).foregroundStyle(FleetPalette.text).lineLimit(1)
           } else {
@@ -226,10 +226,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
       .accessibilityIdentifier("conversationDecisionToggle")
       trailing()
     }
-    .fleetFont(.caption1, weight: .semibold)
-    .padding(.horizontal, 4)
-    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+    .fleetText(.aux, weight: .medium)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("conversationDecisionBar")
   }

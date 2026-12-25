@@ -3,16 +3,29 @@ import XCTest
 @testable import FleetNative
 
 final class HomeNavigationTests: XCTestCase {
-  func testRecentActivityUsesPositiveTimestampsAndStableRosterTies() {
-    let dates: [Double?] = [nil, 0, 500, 500, 900, 101, 102, 103, 104, 105, 106, 107]
-    let roster = dates.enumerated().map { index, at in
-      CommodoreSummary(
-        commodoreId: String(index), alias: nil, label: String(index), theaters: [], active: false,
-        run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil),
-        last: at.map { CommodoreLastMessage(at: $0, text: "", from: "human") }
-      )
+  @MainActor
+  func testOnlyAnswersAfterTheLastVisitAreUnread() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func roster(_ a: Double, _ b: Double?) -> [CommodoreSummary] {
+      [("a", a), ("b", b)].map { id, at in
+        CommodoreSummary(
+          commodoreId: id, alias: nil, label: id, theaters: [], active: false,
+          run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil),
+          last: CommodoreLastMessage(at: 9_000, text: "", from: "human"),
+          lastResponse: at.map { CommodoreLastMessage(at: $0, text: "", from: "commodore") }
+        )
+      }
     }
-    XCTAssertEqual(recentActivityCommodores(roster).map(\.id), ["4", "2", "3", "11", "10", "9", "8", "7"])
+    let reads = CommodoreReads(scope: MobileHomeScopeKey(activeConsoleId: "c", accountKey: "x"), defaults: defaults)
+    XCTAssertEqual(reads.unreadIDs(roster(100, nil)), [])
+    XCTAssertEqual(reads.unreadIDs(roster(200, 50)), ["a", "b"])
+    XCTAssertEqual(reads.unreadIDs(roster(200, 50), viewing: "a"), ["b"])
+    XCTAssertEqual(reads.unreadIDs(roster(0, 50)), ["b"])
+    XCTAssertEqual(reads.unreadIDs(roster(200, 50)), ["b"])
+    let other = CommodoreReads(scope: MobileHomeScopeKey(activeConsoleId: "c", accountKey: "y"), defaults: defaults)
+    XCTAssertEqual(other.unreadIDs(roster(200, 50)), [])
   }
 
   func testSplitUsesSafeAreaInBothAxes() {

@@ -303,11 +303,8 @@ private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View
   let motion: MobileHomeMotionDriver
   let width: CGFloat
   let reduceMotion: Bool
-  let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let onPresentationChange: (Bool) -> Void
   let onConversationHidden: () -> Void
-  let onTab: (MobileHomeTab) -> Void
-  @State private var keyboardCoversTabs = false
   @ViewBuilder let feed: Feed
   @ViewBuilder let more: () -> More
   @ViewBuilder let conversation: (Bool) -> Conversation
@@ -315,7 +312,7 @@ private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View
   var body: some View {
     let presented = store.isConversationPresented
     let mounted = presented || motion.hasConversationProgress
-    VStack(spacing: 0) {
+    Group {
       HomePagePair(
         motion: motion,
         width: width,
@@ -328,33 +325,6 @@ private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      if !keyboardCoversTabs {
-        MobileHomeBottomTabBar(
-          activeTab: store.activeTab,
-          accessibilityFocus: accessibilityFocus,
-          onSelect: onTab,
-          underConversation: presented
-        )
-        .transition(.identity)
-      }
-    }
-    .background {
-      // Compare the same pane with and without keyboard avoidance. Only the
-      // probe ignores the keyboard; the composer keeps its normal safe area.
-      GeometryReader { viewport in
-        GeometryReader { full in
-          // Match the legacy 100-unit cutoff, excluding accessory-only insets.
-          let covered = viewport.size.width > 0 && viewport.size.height > 0
-            && full.size.width == viewport.size.width
-            && full.size.height - viewport.size.height >= 100
-          Color.clear.onChange(of: covered, initial: true) { _, value in
-            keyboardCoversTabs = value
-          }
-        }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-      }
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
     }
     .onChange(of: presented) { _, value in onPresentationChange(value) }
     .onChange(of: mounted) { _, isMounted in
@@ -460,6 +430,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var pendingCreatedCommodoreId: String? = nil
   @State private var pendingCreatedTaskForceId: String? = nil
   @State private var isAdmiralOpen = false
+  @State private var unreadCommodores: Set<String> = []
   @State private var returnToAdmiral = false
 
   init(
@@ -1074,6 +1045,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
     }
     .environment(\.attentionCounts, attentionProjection.counts)
+    .environment(\.unreadCommodores, unreadCommodores)
     .environment(\.computerUsers, computerUsers)
     .environment(\.remoteControlContext, remoteControlContext)
     .background(MobileHomePalette.canvas.ignoresSafeArea())
@@ -1263,6 +1235,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     .onChange(of: isLoading) { _, _ in
       reconcileRosterState()
     }
+    .onChange(of: viewedCommodoreId) { _, _ in syncCommodoreReads() }
     .onChange(of: isRefreshing) { _, _ in
       reconcileRosterState()
     }
@@ -1456,7 +1429,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       motion: motion,
       width: containerWidth,
       reduceMotion: reduceMotion,
-      accessibilityFocus: $accessibilityFocus,
       onPresentationChange: { presented in
         guard isScopeAligned else { return }
         motion.animateConversation(
@@ -1471,14 +1443,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         guard isScopeAligned else { return }
         let occluded = store.isDrawerOpen || motion.drawerVisible || store.isSearchPresented || objectiveRouter.route != nil
         flushPendingFocusIfReady(isBackgroundOccluded: occluded)
-      },
-      onTab: { tab in
-        if tab == .conversation && selected == nil {
-          focusCoordinator.captureReturnTarget(.tab(.conversation))
-        } else {
-          focusCoordinator.cancelPending(clearReturnTarget: true)
-        }
-        store.selectTab(tab, isSplit: false)
       }
     ) {
       MobileHomeFeedView(
@@ -1496,10 +1460,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           openCommodoreWithMotion(commodore)
         },
         onRefresh: onRefresh,
-        canBrowseObjectives: session.isValid && session.accessGrade == .full,
-        activeObjectives: loadedHomeObjectives,
-        onOpenObjectives: { openAllObjectives() },
-        onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
         onOpenAllAttention: { openHomeAttention() },
         taskForces: readyTaskForces,
@@ -1512,7 +1472,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         },
         onRetryTaskForces: { taskForce.retry() },
         onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
-        onOpenSearch: homeSearchAction,
         onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
         admiralEnabled: showAdmiralActive,
         admiralStore: admiralStore,
@@ -1525,7 +1484,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         coordinator: moreCoordinator,
         onOpenMenu: { openDrawerFromTrigger(.menuButton) },
         topBarCenter: {
-          AnyView(moreHeader)
+          AnyView(moreHeader(isSplit: false))
         },
         attentionBadge: { AttentionCountBadge(count: $0) },
         toolSheetContent: { activeTool in
@@ -1563,57 +1522,23 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Two-Pane Split Layout
 
-  private var moreHeader: some View {
-    let isKorean = (morePorts?.display.language ?? MoreStrings.current.language) == .ko
-    let snapshot = moreCoordinator.input
-    let global = moreCoordinator.phoneProjection.canOpenSearch
-    let unified = global || openLocalPalette != nil
-    let rosterLabel = isKorean ? "사령관 검색" : "Search Commodores"
-    return HStack(spacing: 4) {
-      MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
-      Button {
-        guard currentMoreSessionScope.isValidSession,
-              snapshot.interactionEpoch == moreCoordinator.input.interactionEpoch else { return }
-        // Switching between split visits uses the rail's own lifecycle. Dismissing
-        // Archive first would send its Back notification to the new search visit.
-        if global, isSplit, objectiveRouter.route == nil,
-           let card = moreCoordinator.splitProjection.cards.first(where: { $0.key == MoreKeys.search }) {
-          moreCoordinator.selectSplitCard(card, capturedAt: snapshot)
-          return
-        }
-        selectFromRail {
-          if global {
-            moreCoordinator.tapPhoneBottomSearch(capturedAt: snapshot)
-          } else if let openLocalPalette {
-            openLocalPalette.wrappedValue = true
-          } else {
-            openSearchFromTrigger(.moreSearch)
-          }
-        }
-      } label: {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(FleetPalette.text)
-          .frame(width: 44, height: 44)
+  /// More's bar. In the split the rail has no other way out, so it carries the menu as well.
+  private func moreHeader(isSplit: Bool) -> some View {
+    HStack(spacing: FleetSpace.xs) {
+      if isSplit {
+        MobileHomeChromeButton(
+          action: { openDrawerFromTrigger(.menuButton) }, identifier: "mobileHomeSplitMenuButton",
+          name: FleetAppLanguage.isKorean ? "메뉴 열기" : "Open menu",
+          focus: .init(binding: $accessibilityFocus, target: .menuButton)
+        ) { FleetBarIcon(symbol: "line.3.horizontal") }
+          .buttonStyle(.plain)
       }
-      .contextMenu {
-        if unified {
-          Button(rosterLabel) { selectFromRail { openSearchFromTrigger(.moreSearch) } }
-        }
-      }
-      .accessibilityLabel(unified ? (isKorean ? "전체 검색" : "Search") : rosterLabel)
-      .accessibilityHint(unified ? (isKorean ? "길게 눌러 사령관 검색" : "Hold to search Commodores") : "")
-      .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
-      Button { Task { await onRefresh() } } label: {
-        Image(systemName: "arrow.clockwise")
-          .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(FleetPalette.text)
-          .frame(width: 44, height: 44)
-      }
-      .disabled(isRefreshing)
-      .accessibilityLabel(isKorean ? "목록 새로고침" : "Refresh list")
+      Text(MobileHomeTab.more.koreanTitle)
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityFocused($accessibilityFocus, equals: .tab(.more))
     }
-    .buttonStyle(.plain)
   }
 
   private func selectFromRail(_ action: () -> Void) {
@@ -1640,25 +1565,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       MoreSplitView(
         coordinator: moreCoordinator,
         railWidth: listWidth,
-        railHeaderLeading: { AnyView(moreHeader) },
-        railFooter: {
-          AnyView(
-            MobileHomeBottomTabBar(
-              activeTab: effectiveSnapshot.activeTab,
-              accessibilityFocus: $accessibilityFocus,
-              onSelect: { tab in
-                selectFromRail {
-                  if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
-                    focusCoordinator.captureReturnTarget(.tab(.conversation))
-                  } else {
-                    focusCoordinator.cancelPending(clearReturnTarget: true)
-                  }
-                  store.selectTab(tab, isSplit: true)
-                }
-              }
-            )
-          )
-        },
+        railHeaderLeading: { AnyView(moreHeader(isSplit: true)) },
         attentionBadge: { AttentionCountBadge(count: $0) },
         splitContent: { request in
           moreSplitDetailPane(request, attentionProjection: attentionProjection)
@@ -1686,30 +1593,15 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           console: console,
           commodores: commodores,
           selectedCommodoreId: effectiveSnapshot.selectedCommodoreId,
-          activeTab: effectiveSnapshot.activeTab,
           isLoading: isLoading,
           isRefreshing: isRefreshing,
           errorMessage: errorMessage,
           scrollAnchorId: scrollAnchorBinding,
           accessibilityFocus: $accessibilityFocus,
+          openDrawer: { openDrawerFromTrigger(.menuButton) },
           openConsoleManager: { selectFromRail { openConsoleManager() } },
-          openSearch: { selectFromRail { openSearchFromTrigger(.searchButton) } },
           onSelectCommodore: { commodore in
             selectFromRail { openCommodoreWithMotion(commodore) }
-          },
-          onSelectTab: { tab in
-            selectFromRail {
-              if let visit = activeTaskForceVisit {
-                if tab == .conversation { return }
-                taskForce.close(visit)
-              }
-              if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
-                focusCoordinator.captureReturnTarget(.tab(.conversation))
-              } else {
-                focusCoordinator.cancelPending(clearReturnTarget: true)
-              }
-              store.selectTab(tab, isSplit: true)
-            }
           },
           onRefresh: onRefresh,
           taskForces: readyTaskForces,
@@ -1786,17 +1678,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       .environment(\.chatFiles, chatFileContext)
     } else {
       MobileHomeSplitOverviewView(
-        console: console,
-        commodores: commodores,
         session: session,
         objectivesStore: homeObjectivesStore,
         rosterError: errorMessage,
-        isRefreshing: isRefreshing,
-        accessibilityFocus: $accessibilityFocus,
-        openDrawer: { openDrawerFromTrigger(.menuButton) },
-        onSelectCommodore: { commodore in
-          openCommodoreWithMotion(commodore)
-        },
         onRefresh: onRefresh,
         onRetryObjectives: { objectivesRetryNonce &+= 1 },
         onOpenObjectives: { openAllObjectives() },
@@ -1804,13 +1688,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         attentionProjection: attentionStore != nil ? attentionProjection : nil,
         onSelectAttention: openQueuedRow,
         onOpenAllAttention: showHomeList,
-        taskForces: readyTaskForces,
-        taskForceGeneration: taskForce.snapshot.generation,
-        avatarBook: avatarBook,
-        onSelectTaskForce: { id, generation in
-          selectFromRail { _ = openTaskForce(id, from: generation) }
-        },
-        avatar: avatar
+        avatarBook: avatarBook
       )
       .id(session.sessionKey)
     }
@@ -1822,8 +1700,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     let drawerWidth = MobileHomeMotionSpec.drawerWidth(for: max(safeWindowSize.width, 320))
     return DrawerMotionLayer(motion: motion, width: drawerWidth, reduceMotion: reduceMotion,
                              allowPlayback: allowPlayback, close: { store.closeDrawer() }) {
-      MobileHomeGlassDrawerView(
-        presence: session.conversationEvents.presence,
+      MobileHomeDrawerView(
         activeTab: visible ? effectiveSnapshot.activeTab : .home,
         commodores: commodores,
         selectedCommodoreId: visible ? effectiveSnapshot.selectedCommodoreId : nil,
@@ -1859,17 +1736,14 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
             store.openSearch()
           }
         },
-        onOpenConsoleManager: {
+        onOpenSettings: moreCoordinator.drawerProjection.canOpenSettings ? {
           focusCoordinator.cancelPending(clearReturnTarget: true)
-          store.closeDrawer()
-          openConsoleManager()
-        },
+          moreCoordinator.tapDrawerFooterSettings()
+        } : nil,
         onClose: {
           store.closeDrawer()
         },
         isAccessible: interactive,
-        moreCoordinator: moreCoordinator,
-        onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
         selectedTaskForceId: activeTaskForceVisit?.id,
@@ -2147,18 +2021,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func openDrawerFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
     focusCoordinator.captureReturnTarget(trigger)
     store.openDrawer()
-  }
-
-  private var homeSearchAction: (() -> Void)? {
-    guard isScopeAligned, session.isValid, console.status == .connected else { return nil }
-    if session.accessGrade == .monitoring { return openLocalPalette.map { binding in { binding.wrappedValue = true } } }
-    guard effectiveArchiveSearchStore != nil else { return nil }
-    return { _ = liveArchiveSearchAssembler?.presentGlobalSearch(from: .home) }
-  }
-
-  private func openSearchFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
-    focusCoordinator.captureReturnTarget(trigger)
-    store.openSearch()
   }
 
   private func dismissSearch() {
@@ -2560,7 +2422,19 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
   }
 
+  private var viewedCommodoreId: String? {
+    guard scenePhase == .active, isScopeAligned, store.isConversationPresented, !isAdmiralOpen, activeTaskForceVisit == nil else { return nil }
+    return store.selectedCommodoreId
+  }
+
+  private func syncCommodoreReads() {
+    guard isScopeAligned, isRosterVerified else { return }
+    let next = CommodoreReads(scope: scopeKey).unreadIDs(commodores, viewing: viewedCommodoreId)
+    if next != unreadCommodores { unreadCommodores = next }
+  }
+
   private func reconcileRosterState() {
+    syncCommodoreReads()
     store.reconcileCommodores(
       commodores,
       isLoading: isLoading,

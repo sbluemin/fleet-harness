@@ -153,13 +153,6 @@ struct TaskForceStrings: Sendable {
     return raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
   }
 
-  static func homeRowSubtitle(previewText: String?, topic: String, strings: TaskForceStrings) -> String {
-    let preview = plainPreviewText(previewText.map(ConversationQuoteCodec.preview))
-    if !preview.isEmpty { return preview }
-    let cleanTopic = plainPreviewText(topic)
-    return cleanTopic.isEmpty ? strings.noMessagePreview : cleanTopic
-  }
-
   static func disambiguatedLabel(
     for id: String,
     memberIds: [String],

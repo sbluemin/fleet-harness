@@ -612,6 +612,11 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
     }
   }
 
+  var isAnswer: Bool {
+    if case .commodoreMessage(_, _, _, let text, _, false) = self { return !text.isEmpty }
+    return false
+  }
+
   var isHumanBubble: Bool {
     if case .humanMessage = self { return true }
     return false
@@ -627,7 +632,6 @@ struct ConversationTimelineRow: Equatable, Sendable, Identifiable {
 }
 
 enum ConversationProjector {
-  private static let timeGapMs: Double = 5 * 60 * 1000
   private static let referenceMark = "\u{FFFC}"
   static func isValidObjectiveId(_ id: String) -> Bool {
     id.utf8.count == 36 && UUID(uuidString: id) != nil
@@ -859,16 +863,7 @@ enum ConversationProjector {
 
     let calendar = Calendar.current
     return items.enumerated().map { idx, item in
-      let divider: String?
-      if idx == 0 {
-        divider = strings.timeDivider(ms: item.at, now: now, calendar: calendar)
-      } else {
-        let prev = items[idx - 1]
-        let prevDate = Date(timeIntervalSince1970: prev.at / 1000.0)
-        let currDate = Date(timeIntervalSince1970: item.at / 1000.0)
-        let show = !calendar.isDate(prevDate, inSameDayAs: currDate) || (item.at - prev.at) >= timeGapMs
-        divider = show ? strings.timeDivider(ms: item.at, now: now, calendar: calendar) : nil
-      }
+      let divider = strings.dayDivider(ms: item.at, after: idx > 0 ? items[idx - 1].at : nil, now: now, calendar: calendar)
       return ConversationTimelineRow(item: item, timeDivider: divider)
     }
   }

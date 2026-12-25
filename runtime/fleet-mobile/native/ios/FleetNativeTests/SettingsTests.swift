@@ -485,7 +485,7 @@ final class SettingsTests: XCTestCase {
     let room = TaskForceSummary(id: "room", name: "진행 상황을 공유하는 대화방", topic: "최근 대화",
                                 members: [], createdAt: 0, lastSeq: 0, judging: [], preview: nil)
     func intrinsicWidth(_ size: DynamicTypeSize) -> CGFloat {
-      let row = TaskForceHomeRow(room: room, avatarBook: [:], now: Date(timeIntervalSince1970: 1)) { _ in }
+      let row = TaskForceHomeRow(room: room, avatarBook: [:]) { _ in }
         .fixedSize()
         .fleetDisplayEnvironment(SettingsSessionEnvironment(appearanceStorage: storage))
         .dynamicTypeSize(size)
@@ -521,7 +521,7 @@ final class SettingsTests: XCTestCase {
     func composer(_ size: DynamicTypeSize) -> some View {
       ConversationComposerView(
         viewModel: model, host: context, attachments: attachments, editor: state,
-        accent: .init(tone: nil, dark: false), showHistory: true,
+        accent: .init(), showHistory: true,
         catalog: .init(ownerId: "a", roster: [], objectives: [:]), avatarBook: [:],
         onRetryChoice: { _, _ in }
       )

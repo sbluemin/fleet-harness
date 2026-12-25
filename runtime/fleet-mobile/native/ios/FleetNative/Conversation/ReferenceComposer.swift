@@ -260,7 +260,10 @@ struct ReferenceTextView: UIViewRepresentable {
       view.send = { [weak coordinator] in coordinator?.parent.onSend?() }
       view.enteredWindow = { [weak state] in state?.focusIfPossible() }
       let toolbar = UIToolbar()
-      let done = UIBarButtonItem(barButtonSystemItem: .done, target: view, action: #selector(UIResponder.resignFirstResponder))
+      let done = UIBarButtonItem(image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain,
+                                 target: view, action: #selector(UIResponder.resignFirstResponder))
+      done.tintColor = UIColor(FleetPalette.secondary)
+      done.accessibilityLabel = FleetAppLanguage.isKorean ? "키보드 닫기" : "Dismiss keyboard"
       done.accessibilityIdentifier = "referenceDismissKeyboard"
       toolbar.items = [.flexibleSpace(), done]
       toolbar.sizeToFit()
