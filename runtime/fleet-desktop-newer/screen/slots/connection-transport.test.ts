@@ -1134,7 +1134,7 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     expect(closedSocketIds).toContain("sock-late-open");
   });
 
-  it("serializes Blob and FormData bodies to ArrayBuffer with Content-Type preserved for app-origin fetches while leaving cross-origin untouched", async () => {
+  it("serializes Blob and FormData bodies to ArrayBuffer only in WKWebView while passing native bodies through on WebView2", async () => {
     const fake = createMemoryDesktopBridge();
     const seen: Array<{ readonly url: string; readonly contentType: string | null; readonly body: unknown }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1155,9 +1155,15 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       { fetch: fetchMock },
     );
 
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const blob = new Blob([pngBytes], { type: "image/png" });
+    const form = new FormData();
+    form.append("field", "value");
+    form.append("file", blob, "shot.png");
+
     try {
-      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      const blob = new Blob([pngBytes], { type: "image/png" });
+      // 1) In WKWebView (`data-fleet-webview="webkit"`), Blob and FormData serialize to ArrayBuffer.
+      document.documentElement.dataset.fleetWebview = "webkit";
       await handle.transport.request("/api/v1/agent/attachments", {
         method: "POST",
         body: blob,
@@ -1174,9 +1180,6 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       expect(seen[1]?.contentType).toBe("application/octet-stream");
       expect(seen[1]?.body).toBeInstanceOf(ArrayBuffer);
 
-      const form = new FormData();
-      form.append("field", "value");
-      form.append("file", blob, "shot.png");
       await handle.transport.request("/api/v1/agent/attachments", {
         method: "POST",
         body: form,
@@ -1187,7 +1190,22 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       expect(multipartText).toContain('name="field"');
       expect(multipartText).toContain("value");
       expect(multipartText).toContain('filename="shot.png"');
+
+      // 2) Outside WKWebView (Windows WebView2 / Chromium), Blob and FormData pass through untouched.
+      delete document.documentElement.dataset.fleetWebview;
+      await handle.transport.request("/api/v1/agent/attachments", {
+        method: "POST",
+        body: blob,
+      });
+      expect(seen[3]?.body).toBe(blob);
+
+      await handle.transport.request("/api/v1/agent/attachments", {
+        method: "POST",
+        body: form,
+      });
+      expect(seen[4]?.body).toBe(form);
     } finally {
+      delete document.documentElement.dataset.fleetWebview;
       handle.dispose();
     }
 
@@ -1195,10 +1213,10 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     const wrapped = createAppOriginFetch(fetchMock, () => "fleet-desktop://app/index.html");
     const directBlob = new Blob(["hello"], { type: "text/plain" });
     await wrapped("/s/home/api/v1/agent/attachments", { method: "POST", body: directBlob });
-    expect(seen[3]?.body).toBeInstanceOf(ArrayBuffer);
-    expect(seen[3]?.contentType).toBe("text/plain");
+    expect(seen[5]?.body).toBeInstanceOf(ArrayBuffer);
+    expect(seen[5]?.contentType).toBe("text/plain");
 
     await wrapped("https://example.com/upload", { method: "POST", body: directBlob });
-    expect(seen[4]?.body).toBe(directBlob);
+    expect(seen[6]?.body).toBe(directBlob);
   });
 });

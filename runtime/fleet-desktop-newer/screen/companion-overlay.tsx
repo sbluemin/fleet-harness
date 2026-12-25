@@ -36,6 +36,7 @@ import {
 } from "./slots/connection-transport.js";
 import {
   installAppOriginFetch,
+  isWkWebView,
   needsAsyncAppBodyNormalization,
   normalizeAsyncAppBody,
   normalizeSyncAppBody,
@@ -235,7 +236,7 @@ export function createDesktopHomeRelayTransport(
     async request(connectionId, contractPath, init) {
       const url = buildDesktopHomeRelayUrl(connectionId, contractPath);
       const body = init?.body;
-      if (body == null || typeof body === "string" || body instanceof ArrayBuffer) {
+      if (!isWkWebView() || body == null || typeof body === "string" || body instanceof ArrayBuffer) {
         return fetchImpl(url, init);
       }
       const headers = new Headers(init?.headers);
@@ -526,7 +527,9 @@ function bootCompanionOverlay(): void {
   if (typeof document === "undefined") return;
   const rootEl = document.getElementById("app");
   if (!rootEl) return;
-  installAppOriginFetch();
+  if (isWkWebView()) {
+    installAppOriginFetch();
+  }
   const bridge = resolveCompanionOverlayBridge();
   const handle = mountCompanionOverlayDocument(rootEl, bridge);
   window.addEventListener(

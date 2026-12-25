@@ -51,6 +51,7 @@ import {
   type SocketByteTransport,
 } from "./slots/connection-transport.js";
 import {
+  isWkWebView,
   needsAsyncAppBodyNormalization,
   normalizeAsyncAppBody,
   normalizeSyncAppBody,
@@ -544,18 +545,20 @@ export function createCompanionHomeRelayTransport(
     }
     const headers = new Headers(init?.headers);
     let normalizedBody = init?.body;
-    if (needsAsyncAppBodyNormalization(normalizedBody)) {
-      try {
-        normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
-      } catch (err) {
-        if (signal?.aborted) throw signal.reason ?? err;
-        throw createTransportError("unreachable", "Companion home relay request body serialization failed");
+    if (isWkWebView()) {
+      if (needsAsyncAppBodyNormalization(normalizedBody)) {
+        try {
+          normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
+        } catch (err) {
+          if (signal?.aborted) throw signal.reason ?? err;
+          throw createTransportError("unreachable", "Companion home relay request body serialization failed");
+        }
+        if (signal?.aborted) {
+          throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+        }
+      } else if (normalizedBody !== undefined) {
+        normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
       }
-      if (signal?.aborted) {
-        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-      }
-    } else if (normalizedBody !== undefined) {
-      normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
     }
 
     const controller = new AbortController();

@@ -33,6 +33,7 @@ import type {
 } from "../bridge-client.js";
 import type { OpenedSocket, SocketKind, SocketLike, SocketOpenError } from "./contract.js";
 import {
+  isWkWebView,
   needsAsyncAppBodyNormalization,
   normalizeAsyncAppBody,
   normalizeSyncAppBody,
@@ -858,20 +859,22 @@ export function createDesktopConnectionTransport(
     headers.set(RELAY_REQUEST_ID_HEADER, relayId);
 
     let normalizedBody = init?.body;
-    if (needsAsyncAppBodyNormalization(normalizedBody)) {
-      try {
-        normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
-      } catch (err) {
-        if (signal?.aborted) {
-          throw signal.reason ?? err;
+    if (isWkWebView()) {
+      if (needsAsyncAppBodyNormalization(normalizedBody)) {
+        try {
+          normalizedBody = await normalizeAsyncAppBody(normalizedBody!, headers);
+        } catch (err) {
+          if (signal?.aborted) {
+            throw signal.reason ?? err;
+          }
+          throw new DesktopTransportError("unreachable", "unreachable");
         }
-        throw new DesktopTransportError("unreachable", "unreachable");
+        if (signal?.aborted) {
+          throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+        }
+      } else if (normalizedBody !== undefined) {
+        normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
       }
-      if (signal?.aborted) {
-        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-      }
-    } else if (normalizedBody !== undefined) {
-      normalizedBody = normalizeSyncAppBody(normalizedBody, headers);
     }
 
     signal?.addEventListener("abort", cancelAndAbort, { once: true });
