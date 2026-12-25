@@ -15,7 +15,6 @@ import {
 import {
   createMemoryDesktopBridge,
   type BridgeConnectionRecord,
-  type BridgePageBounds,
 } from "../bridge-client.js";
 import indexHtmlSource from "../index.html?raw";
 import themeBootSource from "../public/theme-boot.js?raw";
@@ -25,7 +24,6 @@ import {
   RELAY_REQUEST_ID_HEADER,
 } from "./connections.js";
 import { createDesktopScreenSlots } from "./index.js";
-import { createPageSlot, type MountBrowserChromeFn } from "./pages.js";
 import { createPopupLayerSlot } from "./popups.js";
 import { createShellSlot, DESKTOP_ROUTE_BASE } from "./shell.js";
 import { createFontSlot } from "./fonts.js";
@@ -609,10 +607,9 @@ describe("ShellSlot companion focus", () => {
   });
 });
 
-describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
+describe("PopupLayerSlot, FontSlot, and UpdateSlot", () => {
   it("counts hold() and show() independently with idempotent release", () => {
-    const fake = createMemoryDesktopBridge();
-    const { slot, getCounts, dispose } = createPopupLayerSlot(fake.bridge);
+    const { slot, getCounts, dispose } = createPopupLayerSlot();
     try {
       expect(slot.root.get()).not.toBeNull();
       const releaseHold = slot.hold();
@@ -625,142 +622,8 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
 
       releaseShow();
       expect(getCounts()).toEqual({ holdCount: 0, showCount: 0 });
-      const setStateCalls = fake.calls.filter((c) => c.action === "popups.setState");
-      expect(setStateCalls.map((c) => c.args)).toEqual([
-        { holdCount: 1, showCount: 0 },
-        { holdCount: 1, showCount: 1 },
-        { holdCount: 0, showCount: 1 },
-        { holdCount: 0, showCount: 0 },
-      ]);
     } finally {
       dispose();
-    }
-  });
-
-  it("observes pageArea size and position changes, emits coalesced pages.setBounds, enforces 1-surface-per-host, and relays attachments", () => {
-    const fake = createMemoryDesktopBridge();
-    const resizeCallbacks: Array<() => void> = [];
-    const OriginalResizeObserver = globalThis.ResizeObserver;
-    class FakeResizeObserver {
-      private cb: () => void;
-      constructor(cb: ResizeObserverCallback) {
-        this.cb = () => cb([], this as unknown as ResizeObserver);
-        resizeCallbacks.push(this.cb);
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
-
-    const rafQueue: FrameRequestCallback[] = [];
-    const flushRaf = (): void => {
-      const pending = rafQueue.splice(0, rafQueue.length);
-      for (const cb of pending) cb(16);
-    };
-
-    let currentRect: BridgePageBounds = { x: 10, y: 20, width: 400, height: 300 };
-    const mountChrome: MountBrowserChromeFn = (host, deps) => {
-      const area = host.ownerDocument.createElement("div");
-      area.getBoundingClientRect = () => ({
-        left: currentRect.x,
-        top: currentRect.y,
-        width: currentRect.width,
-        height: currentRect.height,
-        right: currentRect.x + currentRect.width,
-        bottom: currentRect.y + currentRect.height,
-        x: currentRect.x,
-        y: currentRect.y,
-        toJSON: () => ({}),
-      });
-      host.appendChild(area);
-      deps.onPageAreaElement(area);
-      return {
-        unmount: () => {
-          deps.onPageAreaElement(null);
-          area.remove();
-        },
-      };
-    };
-
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-
-    const { slot, dispose } = createPageSlot(fake.bridge, {
-      mountBrowserChrome: mountChrome,
-      requestAnimationFrame: (cb) => {
-        rafQueue.push(cb);
-        return rafQueue.length;
-      },
-      cancelAnimationFrame: () => {},
-    });
-
-    try {
-      const surfaceA = { connectionId: "home", surfaceId: "s1" };
-      const detachA = slot.attach(surfaceA, host);
-
-      const attachCall = fake.calls.find((c) => c.action === "pages.attach");
-      expect(attachCall?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "s1",
-        bounds: { x: 10, y: 20, width: 400, height: 300 },
-      });
-
-      // Trigger size + position shift inside one frame -> coalesced into one setBounds.
-      currentRect = { x: 48, y: 64, width: 520, height: 360 };
-      for (const cb of resizeCallbacks) cb();
-      window.dispatchEvent(new Event("resize"));
-      flushRaf();
-
-      const boundsCalls = fake.calls.filter((c) => c.action === "pages.setBounds");
-      expect(boundsCalls).toHaveLength(1);
-      expect(boundsCalls[0]?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "s1",
-        bounds: { x: 48, y: 64, width: 520, height: 360 },
-      });
-
-      // Attaching surfaceB onto the same host detaches surfaceA first.
-      const surfaceB = { connectionId: "home", surfaceId: "s2" };
-      const detachB = slot.attach(surfaceB, host);
-      expect(fake.calls.some((c) => c.action === "pages.detach" && (c.args as { surfaceId: string }).surfaceId === "s1")).toBe(true);
-
-      // Attachment delivery converts PNG bytes to Blob and sends acceptance back.
-      let receivedBlob: Blob | null = null;
-      slot.onAttachment((att) => {
-        receivedBlob = att.image;
-        return true;
-      });
-      fake.emitAttachment({
-        requestId: "att-1",
-        connectionId: "home",
-        surfaceId: "s2",
-        kind: "screenshot",
-        pngBytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
-      });
-      expect(receivedBlob).toBeInstanceOf(Blob);
-      expect((receivedBlob as unknown as Blob).type).toBe("image/png");
-      expect(fake.attachmentReplies).toEqual([{ requestId: "att-1", accepted: true }]);
-
-      // Host request, presentation, selectSpace, forwarded shortcuts.
-      const hostReqs: string[] = [];
-      slot.onHostRequest((req) => hostReqs.push(`${req.action}:${req.surface.surfaceId}`));
-      fake.emitHostRequest({ connectionId: "home", surfaceId: "s2", action: "hide" });
-      expect(hostReqs).toEqual(["hide:s2"]);
-
-      fake.emitPresentation({ connectionId: "home", surfaceId: "s2", presentation: "detached" });
-      expect(slot.presentation(surfaceB).get()).toBe("detached");
-
-      slot.selectSpace(surfaceB, "space-9");
-      slot.setForwardedShortcuts(["Mod+K"]);
-      expect(fake.forwardedShortcuts).toEqual([["Mod+K"]]);
-
-      detachA(); // already detached -> no-op
-      detachB();
-    } finally {
-      dispose();
-      host.remove();
-      globalThis.ResizeObserver = OriginalResizeObserver;
     }
   });
 
@@ -823,109 +686,8 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     // Composite assembly check.
     const assembled = createDesktopScreenSlots(fake.bridge);
     expect(assembled.slots.connections.home?.id).toBe("home");
+    expect(assembled.slots.pages).toBeNull();
     assembled.dispose();
-  });
-
-  it("mounts real React screen/chrome mountBrowserChrome on pages.attach, observes [data-fc-page-area], and passes the popup slot through", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const fake = createMemoryDesktopBridge();
-    const popups = createPopupLayerSlot(fake.bridge);
-    const resizeCallbacks: Array<() => void> = [];
-    const OriginalResizeObserver = globalThis.ResizeObserver;
-    class FakeResizeObserver {
-      private cb: () => void;
-      constructor(cb: ResizeObserverCallback) {
-        this.cb = () => cb([], this as unknown as ResizeObserver);
-        resizeCallbacks.push(this.cb);
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
-
-    const host = document.createElement("div");
-    host.getBoundingClientRect = () => new DOMRect(20, 30, 800, 600);
-    document.body.appendChild(host);
-    let present!: (element: Element) => void;
-    vi.stubGlobal("PerformanceObserver", class {
-      static supportedEntryTypes = ["element"];
-      constructor(callback: (list: { getEntries(): unknown[] }) => void) {
-        present = (element) => callback({ getEntries: () => [{ identifier: element.getAttribute("elementtiming"), element }] });
-      }
-      observe() {}
-      disconnect() {}
-    });
-    const { slot, dispose } = createPageSlot(fake.bridge, {
-      popups: popups.slot,
-      requestAnimationFrame: (cb) => {
-        cb(16);
-        return 1;
-      },
-      cancelAnimationFrame: () => {},
-    });
-
-    try {
-      let detach: (() => void) | null = null;
-      await act(async () => {
-        detach = slot.attach({ connectionId: "home", surfaceId: "primary" }, host);
-        // React hasn't committed the page area yet; the host also contains the address bar and tabs.
-        expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
-          connectionId: "home", surfaceId: "primary", bounds: null,
-        });
-        await flushMicrotasks();
-      });
-
-      const pageArea = host.querySelector("[data-fc-page-area='true']") as HTMLElement | null;
-      expect(pageArea).not.toBeNull();
-      expect(host.querySelector(".fc-chrome")).not.toBeNull();
-
-      // Update mocked pageArea rect and trigger ResizeObserver -> pages.setBounds fires with real element bounds.
-      pageArea!.getBoundingClientRect = () => ({
-        left: 72,
-        top: 90,
-        width: 640,
-        height: 480,
-        right: 712,
-        bottom: 570,
-        x: 72,
-        y: 90,
-        toJSON: () => ({}),
-      });
-      for (const cb of resizeCallbacks) cb();
-
-      const chromeGlyph = host.querySelector(".fc-close-view")!;
-      present(chromeGlyph.cloneNode(true) as Element); // Not this attachment's painted chrome.
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(0);
-      present(chromeGlyph);
-      const setBoundsCalls = fake.calls.filter((c) => c.action === "pages.setBounds");
-      expect(setBoundsCalls.at(-1)?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "primary",
-        bounds: { x: 72, y: 90, width: 640, height: 480 },
-      });
-
-      // The chrome receives the contract's PopupLayerSlot directly: hold() is counted on the slot itself.
-      const release = popups.slot.hold();
-      expect(popups.getCounts()).toEqual({ holdCount: 1, showCount: 0 });
-      release();
-      expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 0 });
-
-      // Contract v0.46: PageSlot.closeWindow forwards to pages.closeWindow
-      slot.closeWindow({ connectionId: "home", surfaceId: "primary" });
-      expect(fake.calls.some((c) => c.action === "pages.closeWindow")).toBe(true);
-
-      await act(async () => {
-        detach?.();
-      });
-      expect(host.querySelector(".fc-chrome")).toBeNull();
-    } finally {
-      dispose();
-      popups.dispose();
-      host.remove();
-      globalThis.ResizeObserver = OriginalResizeObserver;
-      vi.unstubAllGlobals();
-    }
   });
 });
 
@@ -1072,8 +834,7 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       showCount: refBundle.popups.getShowCount(),
     }));
 
-    const fake = createMemoryDesktopBridge();
-    const desktopPopups = createPopupLayerSlot(fake.bridge);
+    const desktopPopups = createPopupLayerSlot();
     try {
       const desktopTrace = runPopupSequence(desktopPopups.slot, () => ({ ...desktopPopups.getCounts() }));
       expect(desktopTrace).toEqual(refTrace);
@@ -1172,345 +933,19 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     }
   });
 
-  it("tracks BrowserColumn host lifecycle and multi-frame divider drag without frame lag", async () => {
-    const fake = createMemoryDesktopBridge();
-    const assembled = createDesktopScreenSlots(fake.bridge, {
-      pages: {
-        mountBrowserChrome: (host, deps) => {
-          const area = host.ownerDocument.createElement("div");
-          area.getBoundingClientRect = () => {
-            const width = Number.parseInt(host.style.width || "560", 10);
-            const left = 1280 - width;
-            return {
-              left,
-              top: 52,
-              width,
-              height: 748,
-              right: 1280,
-              bottom: 800,
-              x: left,
-              y: 52,
-              toJSON: () => ({}),
-            };
-          };
-          host.appendChild(area);
-          deps.onPageAreaElement(area);
-          return {
-            unmount: () => {
-              deps.onPageAreaElement(null);
-              area.remove();
-            },
-          };
-        },
-        requestAnimationFrame: (cb) => {
-          rafQueue.push(cb);
-          return rafQueue.length;
-        },
-        cancelAnimationFrame: () => {},
-      },
-    });
-    const rafQueue: FrameRequestCallback[] = [];
-    const flushFrame = (): void => {
-      const pending = rafQueue.splice(0, rafQueue.length);
-      for (const cb of pending) cb(16);
-    };
-
-    const surface = { connectionId: "home", surfaceId: "global" };
-    const host = document.createElement("div");
-    host.style.width = "560px";
-    document.body.appendChild(host);
-
-    const detachRef: { current: (() => void) | null } = { current: null };
-    const unsubHostReq = assembled.slots.pages!.onHostRequest((req) => {
-      if (req.action === "show" && !detachRef.current) {
-        detachRef.current = assembled.slots.pages!.attach(req.surface, host);
-      } else if (req.action === "hide" && detachRef.current) {
-        detachRef.current();
-        detachRef.current = null;
-      }
-    });
-
-    try {
-      // 1) Main asks to show surface -> BrowserColumn attaches host.
-      fake.emitHostRequest({ connectionId: "home", surfaceId: "global", action: "show" });
-      expect(detachRef.current).not.toBeNull();
-      expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "global",
-        bounds: { x: 720, y: 52, width: 560, height: 748 },
-      });
-
-      // 2) Divider drags across 3 consecutive animation frames: host.style.width changes each frame,
-      //    and pages.setBounds tracks every frame with zero dropped or delayed frames.
-      const dragWidths = [520, 480, 440];
-      for (const nextWidth of dragWidths) {
-        host.style.width = `${nextWidth}px`;
-        await flushMicrotasks(); // allow MutationObserver on style attribute to queue rAF
-        flushFrame();
-      }
-      const boundsAfterDrag = fake.calls
-        .filter((c) => c.action === "pages.setBounds")
-        .map((c) => (c.args as { bounds: BridgePageBounds }).bounds);
-      expect(boundsAfterDrag).toEqual([
-        { x: 760, y: 52, width: 520, height: 748 },
-        { x: 800, y: 52, width: 480, height: 748 },
-        { x: 840, y: 52, width: 440, height: 748 },
-      ]);
-
-      // 3) Column width persists in device storage under fleet-console.browser.columnWidth.
-      assembled.slots.shell.storage!.set("fleet-console.browser.columnWidth", "440");
-      expect(assembled.slots.shell.storage!.get("fleet-console.browser.columnWidth")).toBe("440");
-
-      // 4) Detaching into a window flips presentation -> "detached"; column collapses and detaches.
-      let sawDetached = false;
-      const offPres = assembled.slots.pages!.presentation(surface).subscribe(() => {
-        if (assembled.slots.pages!.presentation(surface).get() === "detached") {
-          sawDetached = true;
-          detachRef.current?.();
-          detachRef.current = null;
-        }
-      });
-      fake.emitPresentation({ connectionId: "home", surfaceId: "global", presentation: "detached" });
-      offPres();
-      expect(sawDetached).toBe(true);
-      expect(fake.calls.some((c) => c.action === "pages.detach")).toBe(true);
-    } finally {
-      unsubHostReq();
-      detachRef.current?.();
-      host.remove();
-      assembled.dispose();
-    }
-  });
-
-  it("tracks every frame of a 200ms sibling CSS transition (0 DOM mutations, 0 host resizes), emits 0 IPCs at rest, pauses while hidden, and keeps 0px divider-drag gap", async () => {
-    const fake = createMemoryDesktopBridge();
-    const originalRO = globalThis.ResizeObserver;
-    const resizeCallbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        resizeCallbacks.push(() => cb([], this as unknown as ResizeObserver));
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
-
-    // Controlled rAF queue so we can step each ~16.67ms frame deterministically across a 200ms transition.
-    let nextRafId = 1;
-    const rafPending = new Map<number, FrameRequestCallback>();
-    const canceledIds: number[] = [];
-    const customRaf = (cb: FrameRequestCallback): number => {
-      const id = nextRafId++;
-      rafPending.set(id, cb);
-      return id;
-    };
-    const customCancelRaf = (id: number): void => {
-      canceledIds.push(id);
-      rafPending.delete(id);
-    };
-    const stepFrame = (timestampMs: number): void => {
-      const batch = [...rafPending.entries()];
-      rafPending.clear();
-      for (const [, cb] of batch) cb(timestampMs);
-    };
-
-    // Layout model: sibling sidebar collapses from 280px -> 48px over 200ms CSS transition (12 frames).
-    // The browser column host keeps constant size (width=560, height=748), so ONLY `left` (x) shifts!
-    let hostLeft = 720;
-    let hostWidth = 560;
-    const sibling = document.createElement("aside");
-    sibling.className = "sidebar is-expanded";
-    const host = document.createElement("div");
-    document.body.append(sibling, host);
-
-    const makeAreaRect = (): DOMRect => ({
-      left: hostLeft,
-      top: 52,
-      width: hostWidth,
-      height: 748,
-      right: hostLeft + hostWidth,
-      bottom: 800,
-      x: hostLeft,
-      y: 52,
-      toJSON: () => ({}),
-    });
-
-    // Reference baseline: the old observer-only strategy (MutationObserver on document.body + ResizeObserver + resize/scroll).
-    const observerOnlySent: BridgePageBounds[] = [];
-    let observerOnlyLast: BridgePageBounds = { x: hostLeft, y: 52, width: hostWidth, height: 748 };
-    let observerOnlyPending = false;
-    const observerOnlySchedule = (): void => {
-      if (observerOnlyPending) return;
-      observerOnlyPending = true;
-      customRaf(() => {
-        observerOnlyPending = false;
-        const r = makeAreaRect();
-        const next = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
-        if (next.x !== observerOnlyLast.x || next.width !== observerOnlyLast.width) {
-          observerOnlyLast = next;
-          observerOnlySent.push(next);
-        }
-      });
-    };
-    const baselineMo = new MutationObserver(() => observerOnlySchedule());
-    baselineMo.observe(document.body, { attributes: true, attributeFilter: ["style", "class"], subtree: true, childList: true });
-
-    const { slot, dispose } = createPageSlot(fake.bridge, {
-      mountBrowserChrome: (mountHost, deps) => {
-        const area = mountHost.ownerDocument.createElement("div");
-        area.getBoundingClientRect = makeAreaRect;
-        mountHost.appendChild(area);
-        deps.onPageAreaElement(area);
-        return {
-          unmount: () => {
-            deps.onPageAreaElement(null);
-            area.remove();
-          },
-        };
-      },
-      requestAnimationFrame: customRaf,
-      cancelAnimationFrame: customCancelRaf,
-    });
-
-    const surface = { connectionId: "home", surfaceId: "css-transition" };
-    const detach = slot.attach(surface, host);
-
-    try {
-      // Initial attach sent x=720, width=560 and scheduled frame 1.
-      expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "css-transition",
-        bounds: { x: 720, y: 52, width: 560, height: 748 },
-      });
-      expect(rafPending.size).toBe(1);
-
-      // t=0ms: sibling class toggles ONCE to start a 200ms CSS width transition (280px -> 48px, delta = -232px).
-      sibling.className = "sidebar is-collapsed";
-      await flushMicrotasks();
-
-      // Step 12 frames (16.67ms * 12 = 200ms). Zero DOM mutations and zero ResizeObserver callbacks occur during frames 1..12!
-      const expectedFrameXs: number[] = [];
-      for (let frame = 1; frame <= 12; frame += 1) {
-        const t = frame / 12;
-        hostLeft = Math.round(720 - 232 * t);
-        expectedFrameXs.push(hostLeft);
-        stepFrame(frame * (200 / 12));
-      }
-
-      const rafModeBounds = fake.calls
-        .filter((c) => c.action === "pages.setBounds")
-        .map((c) => (c.args as { bounds: BridgePageBounds }).bounds);
-
-      // Side-by-side verdict:
-      // - Observer-only baseline caught at most frame 1 (triggered by the initial class toggle) and missed frames 2..12,
-      //   leaving the native view stranded >200px away from the final x=488!
-      expect(observerOnlySent.length).toBeLessThanOrEqual(1);
-      expect(observerOnlyLast.x).toBeGreaterThan(680);
-
-      // - Per-frame rAF-while-visible emitted ALL 12 frames with exact x coordinates and 0px final error!
-      expect(rafModeBounds.map((b) => b.x)).toEqual(expectedFrameXs);
-      expect(rafModeBounds.at(-1)).toEqual({ x: 488, y: 52, width: 560, height: 748 });
-
-      // At rest: 10 stationary frames emit ZERO additional pages.setBounds IPCs.
-      const countAtRest = fake.calls.filter((c) => c.action === "pages.setBounds").length;
-      for (let i = 1; i <= 10; i += 1) {
-        stepFrame(200 + i * 16.67);
-      }
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countAtRest);
-
-      // Visibility pause: hiding the document cancels the active rAF handle (0 frames scheduled while hidden).
-      Object.defineProperty(document, "hidden", { configurable: true, value: true });
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(rafPending.size).toBe(0);
-      expect(canceledIds.length).toBeGreaterThan(0);
-
-      // Visibility resume: restoring visibility re-measures immediately and restarts the rAF loop.
-      hostLeft = 460;
-      Object.defineProperty(document, "hidden", { configurable: true, value: false });
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(rafPending.size).toBe(1);
-      expect(
-        (fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args as { bounds: BridgePageBounds }).bounds.x,
-      ).toBe(460);
-
-      // Divider drag 0px gap: same-frame ResizeObserver catches width updates immediately (even before next rAF),
-      // and the subsequent rAF deduplicates with zero extra IPC.
-      const countBeforeDrag = fake.calls.filter((c) => c.action === "pages.setBounds").length;
-      hostWidth = 610;
-      hostLeft = 410;
-      for (const cb of resizeCallbacks) cb();
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeDrag + 1);
-      expect(
-        (fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args as { bounds: BridgePageBounds }).bounds,
-      ).toEqual({ x: 410, y: 52, width: 610, height: 748 });
-      stepFrame(400);
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeDrag + 1);
-
-      // Horizontal dock slide alignment: during data-browser-panel-motion="true", ResizeObserver queues
-      // frame N's bounds for the next rAF so the native WebContentsView moves after frame N paints, not ahead of it.
-      const countBeforeSlide = fake.calls.filter((c) => c.action === "pages.setBounds").length;
-      document.documentElement.dataset.browserPanelMotion = "true";
-      hostLeft = 520;
-      for (const cb of resizeCallbacks) cb();
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide);
-      stepFrame(416.67);
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide + 1);
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "css-transition",
-        bounds: { x: 520, y: 52, width: 610, height: 748 },
-        sliding: true,
-      });
-      delete document.documentElement.dataset.browserPanelMotion;
-      stepFrame(433.34);
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide + 2);
-      expect(fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args).toEqual({
-        connectionId: "home",
-        surfaceId: "css-transition",
-        bounds: { x: 520, y: 52, width: 610, height: 748 },
-      });
-
-      // Detach stops the rAF loop immediately.
-      detach();
-      expect(rafPending.size).toBe(0);
-    } finally {
-      delete document.documentElement.dataset.browserPanelMotion;
-      baselineMo.disconnect();
-      Object.defineProperty(document, "hidden", { configurable: true, value: false });
-      detach();
-      dispose();
-      sibling.remove();
-      host.remove();
-      globalThis.ResizeObserver = originalRO;
-    }
-  });
-
   it("matches @fleet-console/ui/popup-layer passive-to-hold keyboard elevation handoff and Contract v0.30 deep-route assets", () => {
-    const fake = createMemoryDesktopBridge();
-    const popups = createPopupLayerSlot(fake.bridge);
+    const popups = createPopupLayerSlot();
     try {
-      // Passive toast raises show() -> Tab enters toast (elevates via hold() while show stays active)
-      // -> Tab steps to a second passive toast (acquires next hold() BEFORE releasing previous so holdCount never dips to 0)
-      // -> exit drops holdCount back to 0 while showCount stays 1 -> toast closes.
       const releaseShow = popups.slot.show();
       const holdToast1 = popups.slot.hold();
       const holdToast2 = popups.slot.hold();
+      expect(popups.getCounts()).toEqual({ holdCount: 2, showCount: 1 });
       holdToast1();
+      expect(popups.getCounts()).toEqual({ holdCount: 1, showCount: 1 });
       holdToast2();
+      expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 1 });
       releaseShow();
-
-      const setStates = fake.calls
-        .filter((c) => c.action === "popups.setState")
-        .map((c) => c.args);
-      expect(setStates).toEqual([
-        { holdCount: 0, showCount: 1 },
-        { holdCount: 1, showCount: 1 },
-        { holdCount: 2, showCount: 1 },
-        { holdCount: 1, showCount: 1 },
-        { holdCount: 0, showCount: 1 },
-        { holdCount: 0, showCount: 0 },
-      ]);
+      expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 0 });
       expect(popups.slot.root.get()?.ownerDocument).toBe(document);
     } finally {
       popups.dispose();
@@ -1520,117 +955,6 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     expect(DESKTOP_ROUTE_BASE).toBe("");
     for (const match of indexHtmlSource.matchAll(/(?:src|href)="([^"]+)"/gu)) {
       expect(match[1]?.startsWith("/"), `Expected root-absolute URL, got ${match[1]}`).toBe(true);
-    }
-  });
-
-  it("retries latest pages.setBounds, popups.setSlots, and popups.setState on the next frame after a rate-limit rejection", async () => {
-    const fake = createMemoryDesktopBridge();
-    let rejectNextSetBounds = true;
-    let rejectNextSetState = true;
-    let rejectNextSetSlots = true;
-    const setBoundsObserved: Array<{ width: number; height: number }> = [];
-    const setStateObserved: Array<{ holdCount: number; showCount: number }> = [];
-    const setSlotsObserved: Array<number> = [];
-
-    const wrappedBridge = {
-      ...fake.bridge,
-      pages: {
-        ...fake.bridge.pages,
-        setBounds: vi.fn(async (input: { readonly bounds: { readonly width: number; readonly height: number } }) => {
-          if (rejectNextSetBounds) {
-            rejectNextSetBounds = false;
-            throw new Error("bridge_rejected:rate_limited");
-          }
-          setBoundsObserved.push({ width: input.bounds.width, height: input.bounds.height });
-          return { ok: true as const };
-        }),
-      },
-      popups: {
-        ...fake.bridge.popups,
-        setSlots: vi.fn(async (input: { readonly slots: readonly { readonly slot: string; readonly rect: { readonly width: number } | null }[] }) => {
-          if (rejectNextSetSlots) {
-            rejectNextSetSlots = false;
-            throw new Error("bridge_rejected:rate_limited");
-          }
-          const toast = input.slots.find((s) => s.slot === "toast");
-          setSlotsObserved.push(toast?.rect?.width ?? 0);
-          return { ok: true as const };
-        }),
-        setState: vi.fn(async (input: { readonly holdCount: number; readonly showCount: number }) => {
-          if (rejectNextSetState) {
-            rejectNextSetState = false;
-            throw new Error("bridge_rejected:rate_limited");
-          }
-          setStateObserved.push({ holdCount: input.holdCount, showCount: input.showCount });
-          return { ok: true as const };
-        }),
-      },
-    };
-
-    // 1) pages.setBounds: rejected update resets lastSentBounds and resends latest bounds on the next frame.
-    let currentWidth = 640;
-    const rafQueue: FrameRequestCallback[] = [];
-    const host = document.createElement("div");
-    const area = document.createElement("div");
-    area.setAttribute("data-fc-page-area", "true");
-    area.getBoundingClientRect = () =>
-      ({ left: 10, top: 20, width: currentWidth, height: 480, right: 10 + currentWidth, bottom: 500, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
-    host.appendChild(area);
-    document.body.appendChild(host);
-    const pageSlot = createPageSlot(wrappedBridge, {
-      requestAnimationFrame: (cb) => {
-        rafQueue.push(cb);
-        return rafQueue.length;
-      },
-      cancelAnimationFrame: () => {},
-      mountBrowserChrome: (_container, ctx) => {
-        ctx.onPageAreaElement(area);
-        return { unmount: () => {} };
-      },
-    });
-    const detach = pageSlot.slot.attach(
-      { connectionId: "home", surfaceId: "default" },
-      host,
-    );
-    try {
-      // Trigger first bounds change -> rejected by rate limit -> next animation frame resends latest width (720).
-      currentWidth = 680;
-      rafQueue.shift()?.(16);
-      await Promise.resolve();
-      currentWidth = 720;
-      rafQueue.shift()?.(32);
-      await Promise.resolve();
-      expect(setBoundsObserved).toEqual([{ width: 720, height: 480 }]);
-    } finally {
-      detach();
-      host.remove();
-      pageSlot.dispose();
-    }
-
-    // 2) popups.setSlots + popups.setState: rejected updates retry with latest values on the next frame.
-    const viewPoolBridge = {
-      ...wrappedBridge,
-      bootstrap: {
-        ...wrappedBridge.bootstrap,
-        popupLayer: { mode: "view-pool" as const, slots: ["primary", "guard", "toast", "rail"] as const },
-      },
-    };
-    const popups = createPopupLayerSlot(viewPoolBridge, {
-      viewPoolOptions: {
-        openWindow: () => null, // falls back to same-document while still reconciling bridge.popups.setSlots
-      },
-    });
-    try {
-      // First setSlotRect call is rejected; updating to 360 before retry ensures latest width (360) is delivered.
-      popups.chromePool?.setSlotRect("toast", { x: 10, y: 10, width: 320, height: 48 }, { zIndex: 200, inputMode: "passive" });
-      popups.chromePool?.setSlotRect("toast", { x: 10, y: 10, width: 360, height: 48 }, { zIndex: 200, inputMode: "passive" });
-      const release = popups.slot.hold();
-      await new Promise((r) => setTimeout(r, 60));
-      expect(setSlotsObserved.at(-1)).toBe(360);
-      expect(setStateObserved).toEqual([{ holdCount: 1, showCount: 0 }]);
-      release();
-    } finally {
-      popups.dispose();
     }
   });
 

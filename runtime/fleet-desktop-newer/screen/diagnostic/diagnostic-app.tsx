@@ -60,11 +60,9 @@ const ALLOWED_BRIDGE_TOP_LEVEL_KEYS = new Set([
   "bootstrap",
   "connections",
   "shell",
-  "popups",
-  "pages",
-  "chrome",
   "updates",
   "companion",
+  "streamSender",
   "on",
 ]);
 

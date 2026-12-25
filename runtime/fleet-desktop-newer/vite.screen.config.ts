@@ -90,7 +90,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(screenDir, "index.html"),
-        popup: path.resolve(screenDir, "popup.html"),
         companionOverlay: path.resolve(screenDir, "companion-overlay.html"),
         companionChat: path.resolve(screenDir, "companion-chat.html"),
       },

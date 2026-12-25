@@ -1,14 +1,12 @@
 /**
- * 샌드박스 preload 브리지 API 조립기.
+ * 샌드박스 브리지 API 조립기 (`shim/api.ts`).
  *
- * `contextBridge.exposeInMainWorld("fleetDesktop", api)`로 노출할 객체만 만든다.
+ * `window.fleetDesktop`로 노출할 객체만 만든다.
  * - 도메인 1단 묶음(`bootstrap`, `shell.*`, `on.*`)으로 고정 동작·구독 함수만 낸다.
- * - `ipcRenderer`, 범용 `invoke(name, ...)`, 범용 `send(name, ...)`, 범용 `on(name, ...)`은
- *   절대 노출하지 않는다.
- * - Node 빌트인·DOM을 가져오지 않아 Electron 없이 단위 테스트로 검증할 수 있다.
+ * - 범용 `invoke(name, ...)`, 범용 `send(name, ...)`, 범용 `on(name, ...)`은 절대 노출하지 않는다.
+ * - Node 빌트인·DOM을 가져오지 않아 단위 테스트로 검증할 수 있다.
  */
 
-import { CHROME_BRIDGE_ACTIONS, CHROME_BRIDGE_TOPICS } from "../bridge/chrome.js";
 import {
   COMPANION_BRIDGE_ACTIONS,
   COMPANION_BRIDGE_EVENTS,
@@ -22,12 +20,9 @@ import {
   BRIDGE_EVENT_CHANNEL,
   DESKTOP_BRIDGE_DOMAINS,
   DESKTOP_BRIDGE_EVENTS,
-  PAGES_BRIDGE_ACTIONS,
-  POPUPS_BRIDGE_ACTIONS,
   type DesktopBootstrapData,
   type DesktopBridgeEventTopic,
   type DesktopPreloadApi,
-  type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
 
 export interface PreloadIpcClient {
@@ -46,14 +41,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function isDetachedWindowBootstrap(value: unknown): value is DetachedWindowBootstrapData {
-  return (
-    typeof value === "object"
-    && value !== null
-    && (value as { readonly document?: unknown }).document === "browser-window"
-  );
-}
-
 function isCompanionOverlayBootstrap(value: unknown): value is CompanionOverlayBootstrapData {
   return (
     typeof value === "object"
@@ -69,15 +56,6 @@ function isCompanionChatBootstrap(value: unknown): value is CompanionChatBootstr
     && (value as { readonly document?: unknown }).document === "companion-chat"
   );
 }
-
-const DETACHED_WINDOW_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
-  { topic: CHROME_BRIDGE_TOPICS.snapshot, method: "chromeSnapshot" },
-  { topic: CHROME_BRIDGE_TOPICS.presenceEvent, method: "chromePresenceEvent" },
-  { topic: "shell.titleBarCutoutsChanged", method: "titleBarCutoutsChanged" },
-  { topic: "detached.themeChanged", method: "themeChanged" },
-  { topic: "detached.localeChanged", method: "localeChanged" },
-  { topic: "detached.fontsScaleChanged", method: "fontsScaleChanged" },
-];
 
 const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
   { topic: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].subscribeMethod },
@@ -146,41 +124,6 @@ function createEventRouter(
 export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi {
   const rawBootstrap = ipc.sendSync(BRIDGE_BOOTSTRAP_CHANNEL);
   const bootstrap = deepFreeze(rawBootstrap);
-
-  // 떼어낸 브라우저 창 문서에는 자기 창·자기 표면의 축소된 표면만 노출한다(연결·저장소·attach/detach 차단).
-  if (isDetachedWindowBootstrap(bootstrap)) {
-    const chromeObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
-    for (const [methodName, spec] of Object.entries(CHROME_BRIDGE_ACTIONS)) {
-      if (!spec.detachedAllowed) continue;
-      const fixedActionName = spec.name;
-      chromeObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
-    }
-
-    const pagesObj: Record<string, (args?: unknown) => Promise<unknown>> = {
-      setBounds: (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, PAGES_BRIDGE_ACTIONS.setBounds.name, args),
-    };
-    const popupsObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
-    for (const [methodName, spec] of Object.entries(POPUPS_BRIDGE_ACTIONS)) {
-      if (!spec.detachedAllowed) continue;
-      const fixedActionName = spec.name;
-      popupsObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
-    }
-    const windowObj = Object.freeze({
-      minimize: () => ipc.invoke(BRIDGE_CALL_CHANNEL, "shell.windowMinimize", {}),
-      toggleMaximize: () => ipc.invoke(BRIDGE_CALL_CHANNEL, "shell.windowToggleMaximize", {}),
-      close: () => ipc.invoke(BRIDGE_CALL_CHANNEL, "shell.windowClose", {}),
-    });
-
-    const detachedApi = {
-      bootstrap,
-      chrome: Object.freeze(chromeObj),
-      pages: Object.freeze(pagesObj),
-      popups: Object.freeze(popupsObj),
-      window: windowObj,
-      on: createEventRouter(ipc, DETACHED_WINDOW_TOPICS),
-    };
-    return Object.freeze(detachedApi) as unknown as DesktopPreloadApi;
-  }
 
   // 컴패니언 오버레이 문서(`companion-overlay.html`)에는 오버레이 허용 companion 동작·구독과
   // 이벤트 소켓 수신 전용(`socketOpen`/`socketAck`/`socketClose`)만 노출한다.
