@@ -403,19 +403,19 @@ impl DownloadManager {
         true
     }
 
-    fn spawn_app_scheme_download(self: &Arc<Self>, url: Url) {
+    fn spawn_app_scheme_download(self: &Arc<Self>, url: Url, suggested_override: Option<String>) {
         let this = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let path = url.path();
             if path == "/s" || path.starts_with("/s/") {
-                this.run_relay_download(&url).await;
+                this.run_relay_download(&url, suggested_override).await;
             } else {
-                this.run_static_download(&url).await;
+                this.run_static_download(&url, suggested_override).await;
             }
         });
     }
 
-    async fn run_relay_download(&self, url: &Url) {
+    async fn run_relay_download(&self, url: &Url, suggested_override: Option<String>) {
         let Some(target) = parse_relay_request_url(url.as_str()) else {
             return;
         };
@@ -427,6 +427,12 @@ impl DownloadManager {
             .content_disposition
             .as_deref()
             .and_then(extract_filename_from_content_disposition)
+            .or_else(|| {
+                suggested_override
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(sanitize_suggested_filename)
+            })
             .or_else(|| {
                 stream
                     .fallback_filename
@@ -482,7 +488,7 @@ impl DownloadManager {
         }
     }
 
-    async fn run_static_download(&self, url: &Url) {
+    async fn run_static_download(&self, url: &Url, suggested_override: Option<String>) {
         let decoded = match percent_encoding::percent_decode_str(url.path()).decode_utf8() {
             Ok(s) => s.into_owned(),
             Err(_) => return,
@@ -516,10 +522,16 @@ impl DownloadManager {
             return;
         }
 
-        let suggested_name = canon_src
-            .file_name()
-            .and_then(|n| n.to_str())
+        let suggested_name = suggested_override
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
             .map(sanitize_suggested_filename)
+            .or_else(|| {
+                canon_src
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(sanitize_suggested_filename)
+            })
             .unwrap_or_else(|| "download".to_owned());
 
         let Some(final_path) = self.resolve_target_path_async(&suggested_name).await else {
@@ -648,8 +660,19 @@ impl DownloadHandler for DownloadHandlerAdapter {
             && url.scheme() == DESKTOP_APP_SCHEME
             && is_allowed_download_url(caller.role, url)
         {
-            self.0.spawn_app_scheme_download(url.clone());
+            self.0.spawn_app_scheme_download(url.clone(), None);
         }
+    }
+
+    fn start(&self, caller: &Caller, url: &tauri::Url, name: Option<String>) {
+        if url.scheme() != DESKTOP_APP_SCHEME || !is_allowed_download_url(caller.role, url) {
+            self.0.log.info("download blocked: disallowed url or role");
+            return;
+        }
+        let clean_name = name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty());
+        self.0.spawn_app_scheme_download(url.clone(), clean_name);
     }
 }
 
