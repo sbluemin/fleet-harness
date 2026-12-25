@@ -25,6 +25,13 @@ import {
 } from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
+import {
+  computeExpandedLabelPlacements,
+  type LabelObstacleBox,
+  measureMinimapLabel,
+  type MinimapLabelNode,
+  placeFaceLabel,
+} from "./world-minimap-labels.js";
 
 /**
  * 동화풍 플릿 레이더 미니맵 + 확장 전술 지도 (`React.memo` + `forwardRef`).
@@ -123,218 +130,6 @@ interface SharedVillageLink {
   readonly pathD: string;
   readonly sharedLabels: readonly string[];
   readonly theaterIds: readonly string[];
-}
-
-interface ExpandedLabelPlacement {
-  readonly villageId: string;
-  readonly lx: number;
-  readonly ly: number;
-  readonly width: number;
-  readonly height: number;
-  readonly needsLeader: boolean;
-}
-
-interface LabelObstacleBox {
-  readonly cx: number;
-  readonly cy: number;
-  readonly halfW: number;
-  readonly halfH: number;
-}
-
-function estimateExpandedLabelWidth(label: string, hasAttention: boolean): number {
-  let glyphWidth = 0;
-  for (let i = 0; i < label.length; i += 1) {
-    const code = label.charCodeAt(i);
-    glyphWidth += code >= 0x1100 ? 9.4 : 5.8;
-  }
-  const pad = hasAttention ? 18 : 14;
-  return Math.max(40, Math.min(116, Math.ceil(glyphWidth) + pad));
-}
-
-function computeExpandedLabelPlacements(
-  nodes: readonly {
-    readonly id: string;
-    readonly label: string;
-    readonly mx: number;
-    readonly my: number;
-    readonly dotR: number;
-    readonly hasAttention: boolean;
-  }[],
-  svgSize: number,
-  fixedObstacles: readonly LabelObstacleBox[] = [],
-): ReadonlyMap<string, ExpandedLabelPlacement> {
-  const center = svgSize * 0.5;
-  const dense = nodes.length > 22;
-  const labelHeight = dense ? 14 : 16;
-  const padX = dense ? 3 : 5;
-  const padY = dense ? 2.5 : 4;
-  const marginX = 5;
-  const marginY = 6;
-
-  const items = nodes.map((n) => {
-    const width = estimateExpandedLabelWidth(n.label, n.hasAttention);
-    const vx = n.mx - center;
-    const vy = n.my - center;
-    const radial = Math.hypot(vx, vy) || 1;
-    const ux = vx / radial;
-    const uy = vy / radial;
-    const placeAbove = uy < -0.22 || n.my > svgSize - 42;
-    const aboveGap = n.hasAttention ? 14 : 5;
-    const lyInit = placeAbove
-      ? n.my - n.dotR - labelHeight * 0.5 - aboveGap
-      : n.my + n.dotR + labelHeight * 0.5 + 5;
-    const lxInit = n.mx + ux * Math.min(18, width * 0.22);
-    const lx = Math.max(width * 0.5 + marginX, Math.min(svgSize - width * 0.5 - marginX, lxInit));
-    const ly = Math.max(labelHeight * 0.5 + marginY, Math.min(svgSize - labelHeight * 0.5 - marginY, lyInit));
-    return {
-      villageId: n.id,
-      mx: n.mx,
-      my: n.my,
-      dotR: n.dotR,
-      lx,
-      ly,
-      width,
-      height: labelHeight,
-    };
-  });
-
-  const clampItem = (item: (typeof items)[number]) => {
-    item.lx = Math.max(item.width * 0.5 + marginX, Math.min(svgSize - item.width * 0.5 - marginX, item.lx));
-    item.ly = Math.max(item.height * 0.5 + marginY, Math.min(svgSize - item.height * 0.5 - marginY, item.ly));
-  };
-
-  // 18~36+ 마을 확장 전술 지도에서 이름표·노드·'!' 배지·링 표식 간 겹침을 0으로 수렴시키는 2D 분리 솔버
-  const passes = dense ? 56 : 44;
-  for (let pass = 0; pass < passes; pass += 1) {
-    let moved = false;
-
-    // 1) 이름표 ↔ 이름표 충돌 분리 (최소 침투 축 우선 + 경계 포화 시 직교 축 보조 분산)
-    for (let i = 0; i < items.length; i += 1) {
-      const a = items[i]!;
-      for (let j = i + 1; j < items.length; j += 1) {
-        const b = items[j]!;
-        const minDx = (a.width + b.width) * 0.5 + padX;
-        const minDy = (a.height + b.height) * 0.5 + padY;
-        const dx = b.lx - a.lx;
-        const dy = b.ly - a.ly;
-        const overlapX = minDx - Math.abs(dx);
-        const overlapY = minDy - Math.abs(dy);
-        if (overlapX > 0 && overlapY > 0) {
-          moved = true;
-          const dirX = dx === 0 ? (b.mx >= a.mx ? 1 : -1) : Math.sign(dx);
-          const dirY = dy === 0 ? (b.my >= a.my ? 1 : -1) : Math.sign(dy);
-          if (overlapY <= overlapX * 0.72) {
-            const pushY = overlapY * 0.55 + 0.4;
-            a.ly -= dirY * pushY;
-            b.ly += dirY * pushY;
-            const nudgeX = Math.min(4.5, overlapX * 0.14);
-            a.lx -= dirX * nudgeX;
-            b.lx += dirX * nudgeX;
-          } else {
-            const pushX = overlapX * 0.55 + 0.4;
-            a.lx -= dirX * pushX;
-            b.lx += dirX * pushX;
-            const nudgeY = Math.min(3.5, overlapY * 0.22);
-            a.ly -= dirY * nudgeY;
-            b.ly += dirY * nudgeY;
-          }
-          clampItem(a);
-          clampItem(b);
-        }
-      }
-    }
-
-    // 2) 이름표 ↔ 모든 마을 노드 점 및 고정 링 표식 회피
-    for (let i = 0; i < items.length; i += 1) {
-      const a = items[i]!;
-      for (let k = 0; k < items.length; k += 1) {
-        const dot = items[k]!;
-        const dotPad = dot.dotR + (k === i ? 2.5 : 4.5);
-        const minDx = a.width * 0.5 + dotPad;
-        const minDy = a.height * 0.5 + dotPad;
-        const dx = a.lx - dot.mx;
-        const dy = a.ly - dot.my;
-        const overlapX = minDx - Math.abs(dx);
-        const overlapY = minDy - Math.abs(dy);
-        if (overlapX > 0 && overlapY > 0) {
-          moved = true;
-          const dirY = dy === 0 ? (a.ly >= center ? 1 : -1) : Math.sign(dy);
-          const dirX = dx === 0 ? (a.lx >= center ? 1 : -1) : Math.sign(dx);
-          if (overlapY <= overlapX) {
-            a.ly += dirY * (overlapY + 0.6);
-          } else {
-            a.lx += dirX * (overlapX + 0.6);
-          }
-          clampItem(a);
-        }
-      }
-      for (let f = 0; f < fixedObstacles.length; f += 1) {
-        const obs = fixedObstacles[f]!;
-        const minDx = a.width * 0.5 + obs.halfW + 4.5;
-        const minDy = a.height * 0.5 + obs.halfH + 4.5;
-        const dx = a.lx - obs.cx;
-        const dy = a.ly - obs.cy;
-        const overlapX = minDx - Math.abs(dx);
-        const overlapY = minDy - Math.abs(dy);
-        if (overlapX > 0 && overlapY > 0) {
-          moved = true;
-          const dirY = dy === 0 ? 1 : Math.sign(dy);
-          const dirX = dx === 0 ? 1 : Math.sign(dx);
-          if (overlapY <= overlapX) {
-            a.ly += dirY * (overlapY + 0.8);
-          } else {
-            a.lx += dirX * (overlapX + 0.8);
-          }
-          clampItem(a);
-        }
-      }
-    }
-
-    if (!moved) break;
-  }
-
-  const out = new Map<string, ExpandedLabelPlacement>();
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i]!;
-    const anchorDist = Math.hypot(item.lx - item.mx, item.ly - item.my);
-    out.set(item.villageId, {
-      villageId: item.villageId,
-      lx: item.lx,
-      ly: item.ly,
-      width: item.width,
-      height: item.height,
-      needsLeader: anchorDist > item.dotR + 18,
-    });
-  }
-  return out;
-}
-
-/** 펼친 전술 지도에서 선택·가리킨 마을 한 곳에 사령관 얼굴 메달을 얹을 때 이름표가 가리지 않도록 최소 간격만 비켜 준다. */
-function offsetLabelForFace(
-  pos: ExpandedLabelPlacement,
-  mx: number,
-  my: number,
-  svgSize: number,
-): { readonly lx: number; readonly ly: number } {
-  const halfW = pos.width * 0.5;
-  const halfH = pos.height * 0.5;
-  const closestX = Math.max(pos.lx - halfW, Math.min(mx, pos.lx + halfW));
-  const closestY = Math.max(pos.ly - halfH, Math.min(my, pos.ly + halfH));
-  const dist = Math.hypot(closestX - mx, closestY - my);
-  const clearance = 21;
-  if (dist >= clearance) return { lx: pos.lx, ly: pos.ly };
-  const dx = pos.lx - mx;
-  const dy = pos.ly - my;
-  const len = Math.hypot(dx, dy);
-  const ux = len > 0.01 ? dx / len : 0;
-  const uy = len > 0.01 ? dy / len : -1;
-  const push = clearance - dist;
-  const marginX = 5;
-  const marginY = 6;
-  return {
-    lx: Math.max(halfW + marginX, Math.min(svgSize - halfW - marginX, pos.lx + ux * push)),
-    ly: Math.max(halfH + marginY, Math.min(svgSize - halfH - marginY, pos.ly + uy * push)),
-  };
 }
 
 export interface WorldMinimapHandle {
@@ -830,20 +625,30 @@ export const WorldMinimap = memo(
       setSharedPickerOpen(false);
     };
 
-    const expandedLabels = useMemo(() => {
-      if (!expanded) return new Map<string, ExpandedLabelPlacement>();
-      const badgeObstacles: LabelObstacleBox[] = [];
+    const labelNodes = useMemo<readonly MinimapLabelNode[]>(
+      () => mappedVillages.map((m) => ({
+        id: m.village.id,
+        label: m.village.label,
+        mx: m.mx,
+        my: m.my,
+        dotR: m.dotR,
+        hasAttention: m.isAttention || m.hasPendingApproval,
+      })),
+      [mappedVillages],
+    );
+    const labelObstacles = useMemo<readonly LabelObstacleBox[]>(() => {
+      const boxes: LabelObstacleBox[] = regions.map((region) => ({
+        cx: region.mx,
+        cy: region.my,
+        halfW: Math.max(38, measureMinimapLabel(t(`theWorld.region.${region.site.id}`)).width * 0.5),
+        halfH: 9,
+      }));
       for (const m of mappedVillages) {
         if (m.hasPendingApproval) {
-          badgeObstacles.push({
-            cx: m.mx + m.dotR + 3.4,
-            cy: m.my - m.dotR - 2.6,
-            halfW: 6.4,
-            halfH: 7.4,
-          });
+          boxes.push({ cx: m.mx + m.dotR + 3.4, cy: m.my - m.dotR - 2.6, halfW: 6.4, halfH: 7.4 });
         }
         if (m.isAttention) {
-          badgeObstacles.push({
+          boxes.push({
             cx: m.mx + (m.hasPendingApproval ? -m.dotR - 3.4 : m.dotR + 3.2),
             cy: m.my - m.dotR - 2.6,
             halfW: 6.4,
@@ -851,25 +656,15 @@ export const WorldMinimap = memo(
           });
         }
       }
-      const obstacles: LabelObstacleBox[] = [
-        ...regions.map((region) => ({ cx: region.mx, cy: region.my, halfW: 38, halfH: 9 })),
-        ...badgeObstacles,
-        { cx: plazaPt.mx, cy: plazaPt.my, halfW: 10, halfH: 10 },
-        { cx: roundtablePt.mx, cy: roundtablePt.my, halfW: 9, halfH: 9 },
-      ];
-      return computeExpandedLabelPlacements(
-        mappedVillages.map((m) => ({
-          id: m.village.id,
-          label: m.village.label,
-          mx: m.mx,
-          my: m.my,
-          dotR: m.dotR,
-          hasAttention: m.isAttention || m.hasPendingApproval,
-        })),
-        metrics.svgSize,
-        obstacles,
-      );
-    }, [expanded, mappedVillages, metrics.svgSize, plazaPt.mx, plazaPt.my, regions, roundtablePt.mx, roundtablePt.my]);
+      boxes.push({ cx: plazaPt.mx, cy: plazaPt.my, halfW: 10, halfH: 10 });
+      boxes.push({ cx: roundtablePt.mx, cy: roundtablePt.my, halfW: 9, halfH: 9 });
+      if (opFlagPt) boxes.push({ cx: opFlagPt.mx, cy: opFlagPt.my, halfW: 9, halfH: 9 });
+      return boxes;
+    }, [mappedVillages, opFlagPt, plazaPt, regions, roundtablePt, t]);
+    const expandedLabels = useMemo(
+      () => computeExpandedLabelPlacements(expanded ? labelNodes : [], metrics.svgSize, labelObstacles),
+      [expanded, labelNodes, labelObstacles, metrics.svgSize],
+    );
 
     const resolvedSelectedVillage = useMemo(() => {
       if (selectedVillageId !== null) {
@@ -900,6 +695,12 @@ export const WorldMinimap = memo(
       ? (actorByCommodoreId.get(featuredVillageEntry.village.commodoreId) ?? null)
       : null;
     const featuredVillageId = featuredVillageEntry && featuredActor ? featuredVillageEntry.village.id : null;
+    const featuredLabelSpot = useMemo(
+      () => (featuredVillageId !== null
+        ? placeFaceLabel(featuredVillageId, labelNodes, expandedLabels, metrics.svgSize, labelObstacles)
+        : null),
+      [expandedLabels, featuredVillageId, labelNodes, labelObstacles, metrics.svgSize],
+    );
     const featuredSource =
       hoveredVillageId !== null && featuredVillageEntry?.village.id === hoveredVillageId ? "hover" : "selected";
 
@@ -1341,52 +1142,35 @@ export const WorldMinimap = memo(
           ) : null}
 
           </g>
-
-          {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지) */}
-          <g
-            ref={playerMarkerRef}
-            className="the-world-minimap-player"
-            pointerEvents="none"
-            transform={`translate(${metrics.center},${metrics.center})`}
-          >
-            <path
-              d={expanded ? "M0 0 L-16 -28 A32 32 0 0 1 16 -28 Z" : "M0 0 L-10 -18 A20 20 0 0 1 10 -18 Z"}
-              className="the-world-minimap-fov"
-            />
-            <polygon
-              points={expanded ? "0,-8.5 5.8,5.4 0,2.8 -5.8,5.4" : "0,-6.5 4.4,4.2 0,2.1 -4.4,4.2"}
-              className="the-world-minimap-arrow"
-            />
-          </g>
         </g>
 
-        {/* 확장 전술 지도: 비겹침 마을 이름표 레이어(원형 클립 밖에서 여유 배치) */}
+        {/* 확장 전술 지도: 비겹침 마을 이름표 레이어(원형 클립 밖에서 여유 배치). 자리가 없어 물러난 이름은 가리키거나 초점을 둘 때 보인다. */}
         {expanded ? (
           <g className="the-world-minimap-labels" pointerEvents="none" mask={pickerVisible ? `url(#${labelMaskId})` : undefined}>
             {mappedVillages.map(({ village: v, mx, my, hasPendingApproval, isAttention }) => {
-              const pos = expandedLabels.get(v.id);
-              if (!pos) return null;
               const isHovered = hoveredVillageId === v.id;
               const isFaceActive = featuredVillageId === v.id;
+              const pos = expandedLabels.get(v.id);
+              const spot = isFaceActive ? featuredLabelSpot : pos?.spot;
+              if (!pos || !spot) return null;
               const isFilteredOut = hasActiveFilter && !matchedVillageIds.has(v.id);
               const isSelectedMatch = hasActiveFilter && matchedVillageIds.has(v.id);
               const halfH = pos.height * 0.5;
-              const resolvedPos = isFaceActive ? offsetLabelForFace(pos, mx, my, metrics.svgSize) : pos;
               return (
                 <g key={`lbl-${v.id}`}>
-                  {pos.needsLeader && !isFilteredOut ? (
+                  {spot.needsLeader && !isFilteredOut ? (
                     <line
                       x1={mx.toFixed(1)}
                       y1={my.toFixed(1)}
-                      x2={resolvedPos.lx.toFixed(1)}
-                      y2={resolvedPos.ly.toFixed(1)}
+                      x2={spot.lx.toFixed(1)}
+                      y2={spot.ly.toFixed(1)}
                       className="the-world-minimap-label-leader"
                     />
                   ) : null}
                   <g
                     className={`the-world-minimap-node-label${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${isFaceActive ? " is-face-active" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                     data-village-label-id={v.id}
-                    transform={`translate(${resolvedPos.lx.toFixed(1)},${resolvedPos.ly.toFixed(1)})`}
+                    transform={`translate(${spot.lx.toFixed(1)},${spot.ly.toFixed(1)})`}
                   >
                     <rect
                       x={(-pos.width * 0.5).toFixed(1)}
@@ -1397,7 +1181,7 @@ export const WorldMinimap = memo(
                       className="the-world-minimap-node-label-bg"
                     />
                     <text y={3.2} textAnchor="middle" className="the-world-minimap-node-label-text">
-                      {v.label}
+                      {pos.text}
                     </text>
                   </g>
                 </g>
@@ -1405,6 +1189,23 @@ export const WorldMinimap = memo(
             })}
           </g>
         ) : null}
+
+        {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지). 이름표에 가리지 않게 맨 위에 그린다. */}
+        <g
+          ref={playerMarkerRef}
+          className="the-world-minimap-player"
+          pointerEvents="none"
+          transform={`translate(${metrics.center},${metrics.center})`}
+        >
+          <path
+            d={expanded ? "M0 0 L-16 -28 A32 32 0 0 1 16 -28 Z" : "M0 0 L-10 -18 A20 20 0 0 1 10 -18 Z"}
+            className="the-world-minimap-fov"
+          />
+          <polygon
+            points={expanded ? "0,-8.5 5.8,5.4 0,2.8 -5.8,5.4" : "0,-6.5 4.4,4.2 0,2.1 -4.4,4.2"}
+            className="the-world-minimap-arrow"
+          />
+        </g>
       </svg>
     );
 
