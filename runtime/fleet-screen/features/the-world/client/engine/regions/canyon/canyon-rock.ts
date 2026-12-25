@@ -1,20 +1,22 @@
-import { BufferAttribute, BufferGeometry, CircleGeometry, Color, MeshStandardMaterial } from "three";
+import { BufferAttribute, BufferGeometry, Color, MeshStandardMaterial } from "three";
 import type { RegionSharedUniforms } from "../region-contract.js";
 import type { CanyonButte, CanyonProp } from "./canyon-layout.js";
-import { ARCH, FALLS_PILLAR, coordRandom } from "./canyon-layout.js";
+import { ARCH, BUTTES, BUTTRESSES, DEBRIS, FALLS_PILLAR, ISLANDS, MOUTH_PILLARS, SMALL_ISLANDS, TALUS_ROCKS, coordRandom } from "./canyon-layout.js";
 import {
-  GORGE_END_X,
-  GORGE_END_Z,
+  GORGE_MOUTH_X,
   GORGE_TIP_S,
   PLATEAU_Y,
   RAMP_END_Z,
+  TIERS,
   TRAIL_OUTER,
   TRAIL_START_S,
   TRAIL_STOP_S,
   WALL_RUN,
   gorgePoint,
+  mesaCollapse,
   mesaRadius,
   rampPoint,
+  tierRadius,
   trailInner,
 } from "./canyon-shape.js";
 
@@ -52,9 +54,10 @@ class RockMesh {
   }
 
   /** 행 우선 격자를 삼각형으로 잇는다. */
-  grid(first: number, rows: number, columns: number, flip = false): void {
+  grid(first: number, rows: number, columns: number, flip = false, skip?: (column: number) => boolean): void {
     for (let r = 0; r < rows - 1; r += 1) {
       for (let c = 0; c < columns - 1; c += 1) {
+        if (skip?.(c)) continue;
         const a = first + r * columns + c;
         const b = a + 1;
         const d = a + columns;
@@ -63,18 +66,6 @@ class RockMesh {
         else this.indices.push(a, b, d, b, e, d);
       }
     }
-  }
-
-  add(geometry: BufferGeometry, shade: number, map: (x: number, y: number, z: number) => readonly [number, number, number]): void {
-    const position = geometry.getAttribute("position");
-    const first = this.positions.length / 3;
-    for (let i = 0; i < position.count; i += 1) {
-      const p = map(position.getX(i), position.getY(i), position.getZ(i));
-      this.vertex(p[0], p[1], p[2], shade);
-    }
-    const index = geometry.getIndex()!;
-    for (let i = 0; i < index.count; i += 1) this.indices.push(first + index.getX(i));
-    geometry.dispose();
   }
 
   build(): BufferGeometry {
@@ -118,13 +109,26 @@ function outerCliffLine(): Point[] {
 
 function gorgeWallLine(): Point[] {
   const line: Point[] = [];
-  for (let s = TRAIL_START_S; s < GORGE_TIP_S; s += 1) line.push(gorgePoint(s, true, MID));
-  for (let s = GORGE_TIP_S; s > -GORGE_TIP_S; s -= 1) line.push(gorgePoint(s, false, MID));
+  for (let s = TRAIL_START_S; s < GORGE_MOUTH_X; s += 1) line.push(gorgePoint(s, true, MID));
+  for (let s = GORGE_MOUTH_X - 1; s > -GORGE_TIP_S; s -= 1) line.push(gorgePoint(s, false, MID));
   for (let s = -GORGE_TIP_S; s < TRAIL_STOP_S - MID; s += 1) line.push(gorgePoint(s, true, MID));
   // 폭포 옆 벽을 돌아 선반길 위쪽 벽으로 이어진다.
   for (let t = MID; t < TRAIL_OUTER + MID; t += 1) line.push(gorgePoint(TRAIL_STOP_S - MID, true, t));
   for (let s = TRAIL_STOP_S; s <= TRAIL_START_S; s += 1) line.push(gorgePoint(s, true, TRAIL_OUTER + MID));
   return line;
+}
+
+function addTiers(mesh: RockMesh, ground: GroundHeight, step: number, rows: number, proud: number): void {
+  for (const tier of TIERS) {
+    const line: Point[] = [];
+    for (let i = 0; i <= 96; i += 1) {
+      const a = (i / 96) * Math.PI * 2;
+      const r = tierRadius(tier, a) + MID;
+      line.push({ x: tier.x + Math.cos(a) * r, z: tier.z + Math.sin(a) * r });
+    }
+    // 절벽에 기댄 쪽에서 절벽 높이까지 솟지 않게 단 높이로 막는다.
+    addCliff(mesh, line, ground, step, rows, proud, false, tier.top + 0.1);
+  }
 }
 
 function trailWallLine(): Point[] {
@@ -156,9 +160,12 @@ function resample(line: readonly Point[], step: number): Point[] {
  * 꺾은선을 따라 바위 면을 세운다. 땅 메쉬는 격자가 거칠어 벽 앞으로 비어져 나오므로 바위를 그만큼 앞에 둔다.
  * `proud`를 줄이면 같은 자리의 근경 바위 뒤에 숨는다.
  */
-function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, step: number, rows: number, proud: number): void {
+function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, step: number, rows: number, proud: number, slumps = false, highest = Infinity): void {
   const points = resample(line, step);
   const count = points.length;
+  // 닫힌 고리는 이음매에서도 법선이 이어지게 한다.
+  const closed = Math.hypot(points[0]!.x - points.at(-1)!.x, points[0]!.z - points.at(-1)!.z) < 0.01;
+  const wrap = (i: number): number => (closed ? (i + (count - 1) * 2) % (count - 1) : Math.max(0, Math.min(count - 1, i)));
   const low = points.map((p) => {
     const dx = ground(p.x + 0.4, p.z) - ground(p.x - 0.4, p.z);
     const dz = ground(p.x, p.z + 0.4) - ground(p.x, p.z - 0.4);
@@ -169,7 +176,7 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     let x = 0;
     let z = 0;
     for (let k = -2; k <= 2; k += 1) {
-      const n = low[Math.max(0, Math.min(count - 1, i + k))]!;
+      const n = low[wrap(i + k)]!;
       x += n.x;
       z += n.z;
     }
@@ -180,9 +187,12 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
   const columns = count;
   const data = points.map((p, i) => {
     const n = normals[i]!;
-    const top = ground(p.x - n.x * 1.9, p.z - n.z * 1.9);
+    const top = Math.min(highest, ground(p.x - n.x * 1.9, p.z - n.z * 1.9));
     const foot = ground(p.x + n.x * 2.6, p.z + n.z * 2.6);
-    return { p, n, top, foot, rise: smoothUnit((top - foot - 0.6) / 1.8) };
+    // 무너진 비탈에는 벽을 세우지 않는다. 다른 바위 단에 묻힌 자리는 높이 차가 없어 스스로 사라진다.
+    const standing = 1 - smoothUnit((mesaCollapse(Math.atan2(p.z, p.x)) - 0.15) / 0.5);
+    const steep = smoothUnit((top - foot - 0.6) / 1.8);
+    return { p, n, top, foot, rise: slumps ? steep * standing : steep };
   });
   for (let r = 0; r < rows + 3; r += 1) {
     for (const { p, n, top, foot, rise } of data) {
@@ -199,11 +209,18 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
         const crumble = 0.35 + 0.65 * smoothUnit(coordRandom(Math.round(p.x / 3.1), Math.round(p.z / 3.1), Math.floor(y / LAYER)) * 1.6 - 0.2);
         const step = ledge(y) * crumble;
         const relief = (step * 0.95 + bulge * 0.3 - crevice * 0.55) * (1 - 0.5 * v) * smoothUnit(v * 7);
-        off = 0.5 + 1.6 * (1 - v) + 1.1 * (1 - v) ** 6 + relief - proud;
-        shade = (0.74 + 0.32 * smoothUnit(v * 1.6)) * (0.88 + step * 0.17) * (1 - crevice * 0.34);
+        // 세로로 쪼개진 바위판: 판마다 나온 정도가 다르고, 판 사이는 어두운 틈이다.
+        const slab = (p.x * n.z - p.z * n.x) * 0.24 + Math.sin(y * 0.21 + p.x * 0.05) * 0.3;
+        const inSlab = slab - Math.floor(slab);
+        const seam = 1 - smoothUnit(Math.min(inSlab, 1 - inSlab) * 7);
+        const block = coordRandom(Math.floor(slab), Math.floor(y / (LAYER * 2.1)), 19);
+        const body = smoothUnit(v * 5) * smoothUnit((1 - v) * 6);
+        off = 0.5 + 1.6 * (1 - v) + 1.1 * (1 - v) ** 6 + relief + (block * 1.8 * (1 - seam) - seam * 0.35) * body - proud;
+        shade = (0.74 + 0.32 * smoothUnit(v * 1.6)) * (0.88 + step * 0.17) * (1 - crevice * 0.34) * (1 - seam * body * 0.55) * (0.94 + block * 0.12);
       } else {
         off = [-0.4, -1.7, -3.1][cap]! - proud * 0.4;
-        y = cap === 2 ? top - 0.7 : top + (cap === 0 ? 0.14 : 0.07);
+        // 원경 바위는 근경 바위 위로 비어져 나오지 않게 낮춘다.
+        y = (cap === 2 ? top - 0.7 : top + (cap === 0 ? 0.14 : 0.07)) - proud * 0.35;
       }
       off *= rise;
       // 벽이 사라지는 끝에서는 땅속으로 잦아든다.
@@ -217,7 +234,7 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     const b = points[i]!;
     cross += (b.x - a.x) * normals[i]!.z - (b.z - a.z) * normals[i]!.x;
   }
-  mesh.grid(first, rows + 3, columns, cross < 0);
+  mesh.grid(first, rows + 3, columns, cross < 0, (c) => data[c]!.rise < 0.02 && data[c + 1]!.rise < 0.02);
 }
 
 /** 변마다 거리가 다른 다각형. 모서리가 각지게 남는다. */
@@ -326,10 +343,12 @@ function addBoulder(mesh: RockMesh, rock: CanyonProp, y: number): void {
   mesh.grid(first, rows + 1, columns + 1, true);
 }
 
-export function buildFarRockGeometry(ground: GroundHeight, buttes: readonly CanyonButte[]): BufferGeometry {
+export function buildFarRockGeometry(ground: GroundHeight): BufferGeometry {
   const mesh = new RockMesh();
-  addCliff(mesh, outerCliffLine(), ground, 6, 6, 0.7);
-  for (const butte of buttes) addButte(mesh, butte, 28, 6);
+  addCliff(mesh, outerCliffLine(), ground, 7.5, 4, 0.9, true);
+  addTiers(mesh, ground, 8.5, 3, 0.9);
+  for (const butte of BUTTES) addButte(mesh, butte, 19, 6);
+  for (const island of ISLANDS) addButte(mesh, island, 12, 3);
   addArch(mesh, 22, 8);
   return mesh.build();
 }
@@ -340,13 +359,16 @@ export function buildNearRockGeometries(
   waterRocks: readonly CanyonProp[],
 ): readonly BufferGeometry[] {
   const outer = new RockMesh();
-  addCliff(outer, outerCliffLine(), ground, 1.1, 18, 0);
+  addCliff(outer, outerCliffLine(), ground, 0.9, 20, 0, true);
+  addTiers(outer, ground, 1, 14, 0);
+  for (const rock of BUTTRESSES) addButte(outer, rock, 12, 4);
+  for (const island of SMALL_ISLANDS) addButte(outer, island, 14, 3);
+  for (const rock of [...DEBRIS, ...TALUS_ROCKS]) addBoulder(outer, rock, ground(rock.x, rock.z));
   const gorge = new RockMesh();
   addCliff(gorge, gorgeWallLine(), ground, 1, 22, 0);
   addCliff(gorge, trailWallLine(), ground, 1, 14, 0);
   addButte(gorge, FALLS_PILLAR, 24, 6);
-  // 강물이 빠져나가는 동쪽 끝의 어두운 굴.
-  gorge.add(new CircleGeometry(4.2, 18, 0, Math.PI), 0.05, (x, y) => [GORGE_END_X + 9.1, y * 1.1 - 0.4, GORGE_END_Z + x]);
+  for (const pillar of MOUTH_PILLARS) addButte(gorge, pillar, 24, 6);
   for (const rock of waterRocks) addBoulder(gorge, rock, 0);
   for (const rock of boulders) addBoulder(gorge, rock, ground(rock.x, rock.z));
   return [outer.build(), gorge.build()];
@@ -382,7 +404,7 @@ vec3 rockLayer(float layer) {
 /** 붉은 층리 바위. 층은 월드 높이로 정해 절벽·바위기둥·돌문이 같은 결로 이어진다. */
 export function createRockMaterial(uniforms: RegionSharedUniforms): MeshStandardMaterial {
   const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92, metalness: 0 });
-  material.customProgramCacheKey = () => "the-world-canyon-rock-v2";
+  material.customProgramCacheKey = () => "the-world-canyon-rock-v3";
   material.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = uniforms.uNight;
     shader.uniforms["uSnow"] = uniforms.uSnow;
@@ -402,7 +424,12 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): MeshStandard
         vec3 p = vRockPos;
         float broad = rockNoise(p * 0.16);
         float fine = rockNoise(p * vec3(0.9, 1.4, 0.9));
-        float y = p.y + sin(p.x * 0.11 + sin(p.z * 0.07) * 1.7) * 0.6 + (broad - 0.5) * 2.4 + (fine - 0.5) * 0.5;
+        // 가까이에서만 보이는 촘촘한 결. 멀면 아른거리지 않게 사라진다.
+        float away = distance(cameraPosition, p);
+        float closeUp = 1.0 - smoothstep(34.0, 95.0, away);
+        float grain = rockNoise(p * vec3(3.1, 5.0, 3.1));
+        float grit = rockNoise(p * vec3(9.0, 13.0, 9.0) + 5.0);
+        float y = p.y + sin(p.x * 0.11 + sin(p.z * 0.07) * 1.7) * 0.6 + (broad - 0.5) * 2.4 + (fine - 0.5) * 0.5 + (grain - 0.5) * 0.22 * closeUp;
         // 두께가 고르지 않은 층: 높이를 비틀어 어떤 층은 두껍고 어떤 층은 얇다.
         float k = y * 0.42 + sin(y * 0.83) * 0.42 + sin(y * 0.31 + 1.7) * 0.7;
         float layer = floor(k);
@@ -410,8 +437,8 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): MeshStandard
         vec3 rock = mix(rockLayer(layer - 1.0), rockLayer(layer), edge);
         // 층이 군데군데 옅어지고 끊긴다.
         rock = mix(rock, ${glsl(0xe8602c)}, smoothstep(0.42, 0.78, rockNoise(vec3(p.x * 0.13, layer * 1.7, p.z * 0.13))) * 0.72);
-        float pale = step(0.74, rockHash(vec3(layer, 9.0, 4.0))) * smoothstep(0.45, 0.62, rockNoise(vec3(p.x * 0.19, layer * 2.3, p.z * 0.19) + 7.0));
-        rock = mix(rock, ${glsl(0xf7ae6a)}, pale * edge * 0.8);
+        float pale = step(0.74, rockHash(vec3(layer, 9.0, 4.0))) * smoothstep(0.50, 0.56, rockNoise(vec3(p.x * 0.19, layer * 2.3, p.z * 0.19) + 7.0) + (fine - 0.5) * 0.16 + (grain - 0.5) * 0.08);
+        rock = mix(rock, ${glsl(0xf7ae6a)}, pale * edge * 0.58);
         float wall = 1.0 - smoothstep(0.5, 0.85, abs(vRockUp));
         // 물이 흘러내린 자국과 세로로 갈라진 틈.
         float streak = rockNoise(vec3(p.x * 0.8, p.y * 0.07, p.z * 0.8));
@@ -420,10 +447,19 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): MeshStandard
         float crack = (1.0 - smoothstep(0.006, 0.030, split)) * smoothstep(0.46, 0.62, rockNoise(p * vec3(0.21, 0.27, 0.21) + 3.0)) * wall;
         rock *= 1.0 - crack * 0.52;
         rock *= 0.88 + 0.24 * fine;
+        // 얇은 퇴적 줄, 잔금, 모래알.
+        float bed = abs(fract(y * 1.9 + sin(p.x * 0.4 + p.z * 0.33) * 0.35) - 0.5);
+        float seam = (1.0 - smoothstep(0.02, 0.10, bed)) * smoothstep(0.35, 0.6, rockNoise(p * vec3(0.7, 2.0, 0.7) + 11.0));
+        float chip = 1.0 - smoothstep(0.012, 0.05, abs(rockNoise(p * vec3(1.6, 0.6, 1.6) + 31.0) - 0.5));
+        chip *= smoothstep(0.5, 0.64, rockNoise(p * vec3(0.6, 0.8, 0.6) + 17.0));
+        rock *= 1.0 - closeUp * wall * (seam * 0.24 + chip * 0.30);
+        rock *= 1.0 + closeUp * ((grain - 0.5) * 0.26 + (grit - 0.5) * 0.26 * (1.0 - smoothstep(12.0, 40.0, away)));
         float up = smoothstep(0.62, 0.9, vRockUp);
         rock = mix(rock, ${glsl(0xe0854a)} * (0.86 + 0.28 * fine), up * 0.72);
-        // 달빛이 그늘진 바위를 새까맣게 묻지 않도록 자줏빛으로 살짝 띄운다.
-        rock = mix(rock, rock * vec3(0.95, 1.05, 1.5) + vec3(0.035, 0.03, 0.085), uNight);
+        // 달빛이 그늘진 벽을 새까맣게 묻지 않도록 자줏빛으로 살짝 띄운다. 윗면은 이어진 땅과 같은 밝기로 둔다.
+        rock = mix(rock, rock * vec3(0.95, 1.05, 1.5) + vec3(0.035, 0.03, 0.085), uNight * (1.0 - up));
+        // 초원 땅에 걸리는 밤 색(terrainNightTint)을 따라간다. 바위가 어두운 바탕이라 조금 덜 건다.
+        rock *= mix(vec3(1.0), ${glsl(0x6d8ab8)}, uNight * up * 0.86);
         if (uSnow > 0.005) {
           float drift = sin(p.x * 0.5 + cos(p.z * 0.43) * 1.5) * 0.5 + 0.5;
           float cover = smoothstep(0.38, 0.78, vRockUp + (drift - 0.5) * 0.22) * uSnow * 0.92;
