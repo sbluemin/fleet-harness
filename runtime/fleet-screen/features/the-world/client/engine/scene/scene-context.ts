@@ -43,6 +43,8 @@ import type { RangeState } from "./scene-instance-range.js";
 import type { PropBatchesState } from "./scene-prop-batches.js";
 import type { RegionsState } from "./scene-regions.js";
 import type { RoadsState } from "./scene-roads.js";
+import type { SightCullingState } from "./scene-sight-culling.js";
+import { markSightDirty } from "./scene-sight-culling.js";
 import type { SignageState } from "./scene-signage.js";
 import type { SpatialState } from "./scene-spatial.js";
 import type { TerrainState } from "./scene-terrain.js";
@@ -113,6 +115,7 @@ export interface SceneContext {
   readonly landmarks: LandmarksState;
   readonly dynamicLayers: DynamicLayersState;
   readonly propBatches: PropBatchesState;
+  readonly sightCulling: SightCullingState;
   readonly live: LiveStatusState;
   readonly highlight: HighlightState;
   readonly ambient: AmbientState;
@@ -148,6 +151,7 @@ export function createSceneContext(
     landmarks: {} as LandmarksState,
     dynamicLayers: {} as DynamicLayersState,
     propBatches: {} as PropBatchesState,
+    sightCulling: {} as SightCullingState,
     live: {} as LiveStatusState,
     highlight: {} as HighlightState,
     ambient: {} as AmbientState,
@@ -208,7 +212,13 @@ export function setupSceneRoot(ctx: SceneContext): void {
 
   ctx.core.textures = createMeadowTexturePack();
   ctx.core.sightFadeUniforms = createSightFadeUniforms();
-  const assetRegistry = (ctx.core.assetRegistry = createWorldAssetRegistry(options));
+  const assetRegistry = (ctx.core.assetRegistry = createWorldAssetRegistry({
+    ...options,
+    onAssetMounted: (object) => {
+      markSightDirty(ctx);
+      options?.onAssetMounted?.(object);
+    },
+  }));
   assetRegistry.prewarmSlots(["trophy-statue", "streetlamp"]);
 }
 

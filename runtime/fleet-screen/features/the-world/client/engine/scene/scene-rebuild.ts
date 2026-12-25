@@ -32,6 +32,7 @@ import {
   placeRoadMilestones,
   placeRoadsideProps,
 } from "./scene-roads.js";
+import { clearSightEntries, markSightDirty } from "./scene-sight-culling.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 import {
   rebuildColliderSpatialIndex,
@@ -95,6 +96,7 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
   } = ctx.customizer;
   const { lodInstancedMeshes } = ctx.lod;
   const { villages, zones } = pass;
+  clearSightEntries(ctx);
   disposeDynamicSignResources(ctx);
   while (dynamicWorldGroup.children.length > 0) {
     const child = dynamicWorldGroup.children[0]!;
@@ -249,6 +251,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   ctx.live.staticAnimatedBanners = [...ctx.live.animatedBanners];
   ctx.architecture.staticStreetlampAnchors = [...streetlampAnchors];
   ctx.lod.lastLodCamX = Number.NaN;
+  markSightDirty(ctx);
 }
 
 export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[] = []): boolean {

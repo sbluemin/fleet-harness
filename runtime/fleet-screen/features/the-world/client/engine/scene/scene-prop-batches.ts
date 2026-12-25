@@ -9,11 +9,8 @@
  */
 
 import {
-  type Camera,
   Color,
-  DirectionalLight,
   DynamicDrawUsage,
-  Frustum,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -22,10 +19,11 @@ import {
   Mesh,
   type Object3D,
   SkinnedMesh,
-  type WebGLRenderer,
+  Sphere,
 } from "three";
 
 import type { SceneContext } from "./scene-context.js";
+import { isLargeEnough, isSizeCullable, type Sight } from "./scene-sight.js";
 
 /** 묶인 뒤에도 스스로 움직이는 부모에 표시한다. 그 아래 부품의 행렬은 매 프레임 다시 읽는다. */
 export const PROP_BATCH_MOVING = "propBatchMoving";
@@ -38,6 +36,9 @@ interface PropBatch {
   readonly matrices: Float32Array;
   readonly colors: Float32Array | null;
   readonly moving: boolean;
+  /** 원본마다 월드 중심, 인스턴스가 흩어진 반지름, 가장 큰 인스턴스의 반지름. 크기로 숨기지 않는 것은 `Infinity`다. */
+  readonly spheres: Float32Array;
+  readonly shown: Uint8Array;
   /** 지금 버퍼에 담긴 원본 번호. 앞쪽 `drawnSources`개가 화면용이고 나머지는 그림자에만 쓴다. */
   readonly filled: Int32Array;
   filledSources: number;
@@ -51,13 +52,11 @@ export interface PropBatchesState {
   propBatches: PropBatch[];
   propBatchesDirty: boolean;
   propBatchGeneration: number;
-  propBatchLight: DirectionalLight | null;
 }
 
 const tmpMatrix = new Matrix4();
 const tmpColor = new Color();
-const viewMatrix = new Matrix4();
-const viewFrustum = new Frustum();
+const tmpSphere = new Sphere();
 let nextFilled = new Int32Array(64);
 const HIDDEN_LAYERS = 0;
 const DRAWN_LAYERS = 1;
@@ -66,15 +65,12 @@ export function initPropBatchesState(ctx: SceneContext): void {
   ctx.propBatches.propBatches = [];
   ctx.propBatches.propBatchesDirty = false;
   ctx.propBatches.propBatchGeneration = 0;
-  ctx.propBatches.propBatchLight = null;
 }
 
 export function setupPropBatches(ctx: SceneContext): void {
   const group = (ctx.propBatches.propBatchGroup = new Group());
   group.name = "meadow-prop-batches";
   ctx.core.root.add(group);
-  // 카메라와 장면의 행렬이 정해진 뒤, 그릴 물체를 고르기 직전이다.
-  ctx.core.scene.onBeforeRender = (renderer, _scene, camera) => cullPropBatches(ctx, renderer, camera);
 }
 
 export function markPropBatchesDirty(ctx: SceneContext): void {
@@ -171,6 +167,7 @@ function buildBatch(sources: readonly Mesh[], moving: boolean): PropBatch {
   mesh.visible = false;
   const batch: PropBatch = {
     mesh, sources, starts, matrices, colors, moving,
+    spheres: partSpheres(sources, starts, matrices), shown: new Uint8Array(sources.length),
     filled: new Int32Array(sources.length), filledSources: 0, drawnSources: 0, drawnCount: 0, shadowCount: 0,
   };
   mesh.onBeforeShadow = () => {
@@ -180,6 +177,23 @@ function buildBatch(sources: readonly Mesh[], moving: boolean): PropBatch {
     mesh.count = batch.drawnCount;
   };
   return batch;
+}
+
+function partSpheres(sources: readonly Mesh[], starts: Int32Array, matrices: Float32Array): Float32Array {
+  const spheres = new Float32Array(sources.length * 5);
+  sources.forEach((source, s) => {
+    const { geometry } = source;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const instanced = source instanceof InstancedMesh;
+    if (instanced && !source.boundingSphere) source.computeBoundingSphere();
+    let largest = isSizeCullable(source.material) ? 0 : Infinity;
+    for (let i = starts[s]!; i < starts[s + 1]!; i += 1) {
+      largest = Math.max(largest, geometry.boundingSphere!.radius * tmpMatrix.fromArray(matrices, i * 16).getMaxScaleOnAxis());
+    }
+    const { center, radius } = tmpSphere.copy(instanced ? source.boundingSphere! : geometry.boundingSphere!).applyMatrix4(source.matrixWorld);
+    spheres.set([center.x, center.y, center.z, instanced ? radius : 0, largest], s * 5);
+  });
+  return spheres;
 }
 
 function rebuildPropBatches(ctx: SceneContext): void {
@@ -222,30 +236,21 @@ function rebuildPropBatches(ctx: SceneContext): void {
   else swapIn();
 }
 
-function findShadowLight(ctx: SceneContext): DirectionalLight | null {
-  if (!ctx.propBatches.propBatchLight) {
-    ctx.core.scene.traverse((node) => {
-      if (node instanceof DirectionalLight && node.castShadow) ctx.propBatches.propBatchLight ??= node;
-    });
-  }
-  return ctx.propBatches.propBatchLight;
-}
-
-function cullPropBatches(ctx: SceneContext, renderer: WebGLRenderer, camera: Camera): void {
+export function cullPropBatches(ctx: SceneContext, sight: Sight): void {
   const { propBatches } = ctx.propBatches;
-  if (propBatches.length === 0) return;
-  viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  viewFrustum.setFromProjectionMatrix(viewMatrix, camera.coordinateSystem, camera.reversedDepth);
-
-  // 그림자 지도를 새로 그리는 프레임에만 그림자 카메라에 드는 부품을 더한다.
-  const { shadowMap } = renderer;
-  const light = shadowMap.enabled && (shadowMap.autoUpdate || shadowMap.needsUpdate) ? findShadowLight(ctx) : null;
-  if (light) light.shadow.updateMatrices(light);
-  const shadowFrustum = light ? light.shadow.getFrustum() : null;
-  for (let b = 0; b < propBatches.length; b += 1) cullBatch(propBatches[b]!, viewFrustum, shadowFrustum);
+  for (let b = 0; b < propBatches.length; b += 1) cullBatch(propBatches[b]!, sight);
 }
 
-function cullBatch(batch: PropBatch, view: Frustum, shadow: Frustum | null): void {
+function isPartLargeEnough(batch: PropBatch, index: number, sight: Sight): boolean {
+  const { shown, spheres } = batch;
+  const at = index * 5;
+  const large = isLargeEnough(sight, spheres[at]!, spheres[at + 1]!, spheres[at + 2]!, spheres[at + 3]!, spheres[at + 4]!, shown[index] === 1);
+  shown[index] = large ? 1 : 0;
+  return large;
+}
+
+function cullBatch(batch: PropBatch, sight: Sight): void {
+  const { shadow, view } = sight;
   const { mesh, sources, filled } = batch;
   if (nextFilled.length < sources.length) nextFilled = new Int32Array(sources.length * 2);
   // 같은 재질을 쓰는 부품은 함께 켜지고 꺼지므로, 첫 원본의 표시 여부를 따른다.
@@ -254,12 +259,14 @@ function cullBatch(batch: PropBatch, view: Frustum, shadow: Frustum | null): voi
     return;
   }
   let drawn = 0;
-  for (let i = 0; i < sources.length; i += 1) if (view.intersectsObject(sources[i]!)) nextFilled[drawn++] = i;
+  for (let i = 0; i < sources.length; i += 1) {
+    if (view.intersectsObject(sources[i]!) && isPartLargeEnough(batch, i, sight)) nextFilled[drawn++] = i;
+  }
   let total = drawn;
   let castAny = false;
   if (shadow && mesh.castShadow) {
     for (let i = 0; i < sources.length; i += 1) {
-      if (!shadow.intersectsObject(sources[i]!)) continue;
+      if (!shadow.intersectsObject(sources[i]!) || !isPartLargeEnough(batch, i, sight)) continue;
       castAny = true;
       let seen = false;
       for (let k = 0; k < drawn && !seen; k += 1) seen = nextFilled[k] === i;
