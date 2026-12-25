@@ -13,6 +13,7 @@ use url::Url;
 
 use crate::core::{
     log::Logger,
+    types::Role,
     webhost::{AppReply, AppRequest, SchemeHandler, APP_ORIGIN},
 };
 
@@ -38,7 +39,7 @@ pub fn desktop_app_csp() -> String {
         format!("script-src {APP_ORIGIN}/assets/ {APP_ORIGIN}/theme-boot.js"),
         format!("style-src {APP_ORIGIN}/assets/ {APP_ORIGIN}/popup.css 'unsafe-inline'"),
         "img-src 'self' data: blob:".to_owned(),
-        format!("font-src {APP_ORIGIN}/assets/ data:"),
+        format!("font-src {APP_ORIGIN}/assets/ {APP_ORIGIN}/__font/ data:"),
         format!("connect-src {connect_src}"),
         "object-src 'none'".to_owned(),
         "frame-src 'none'".to_owned(),
@@ -460,6 +461,94 @@ impl SchemeHandler for AppSchemeHandler {
                 }
                 None => reply_text(reply, 404, "Not Found"),
             }
+            return;
+        }
+
+        // User-installed device font lane:
+        // - `GET fleet-desktop://app/__font/family?name=<family>` -> opaque face descriptors
+        // - `GET|HEAD fleet-desktop://app/__font/<opaque-id>` -> standalone font bytes (only IDs minted by Rust)
+        if norm_pathname == "/__font"
+            || norm_pathname.starts_with("/__font/")
+            || raw_pathname == Some("/__font")
+            || raw_pathname.is_some_and(|p| p.starts_with("/__font/"))
+        {
+            if !matches!(
+                request.caller.role,
+                Role::Main | Role::CompanionChat | Role::CompanionOverlay
+            ) {
+                reply_text(reply, 403, "Forbidden");
+                return;
+            }
+            let method = request.method.to_ascii_uppercase();
+            if method != "GET" && method != "HEAD" {
+                reply_text(reply, 405, "Method Not Allowed");
+                return;
+            }
+            let raw_tail = raw_pathname.and_then(|p| p.strip_prefix("/__font/"));
+            if raw_tail == Some("family") && method == "GET" {
+                let family = parsed
+                    .query_pairs()
+                    .find(|(k, _)| k == "name")
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default();
+                tauri::async_runtime::spawn(async move {
+                    let faces = tokio::task::spawn_blocking(move || {
+                        crate::media::fonts::resolve_family_faces(&family)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    let body = serde_json::json!({ "faces": faces }).to_string();
+                    let bytes = Bytes::from(body);
+                    reply.head(
+                        200,
+                        vec![
+                            ("Content-Type".into(), "application/json; charset=utf-8".into()),
+                            ("Content-Length".into(), bytes.len().to_string()),
+                            ("X-Content-Type-Options".into(), "nosniff".into()),
+                            ("Referrer-Policy".into(), "no-referrer".into()),
+                            ("Cache-Control".into(), "no-store".into()),
+                        ],
+                    );
+                    let _ = reply.chunk(bytes).await;
+                    reply.finish();
+                });
+                return;
+            }
+            let Some(font_id) = raw_tail
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+                .filter(|id| crate::media::fonts::is_valid_opaque_font_id(id))
+                .map(str::to_owned)
+            else {
+                reply_text(reply, 404, "Not Found");
+                return;
+            };
+            let is_head = method == "HEAD";
+            tauri::async_runtime::spawn(async move {
+                let asset = tokio::task::spawn_blocking(move || {
+                    crate::media::fonts::read_font_asset(&font_id)
+                })
+                .await
+                .ok()
+                .flatten();
+                let Some(asset) = asset else {
+                    reply_text(reply, 404, "Not Found");
+                    return;
+                };
+                reply.head(
+                    200,
+                    vec![
+                        ("Content-Type".into(), asset.content_type.into()),
+                        ("Content-Length".into(), asset.bytes.len().to_string()),
+                        ("X-Content-Type-Options".into(), "nosniff".into()),
+                        ("Referrer-Policy".into(), "no-referrer".into()),
+                        ("Cache-Control".into(), "private, max-age=3600, immutable".into()),
+                    ],
+                );
+                if !is_head {
+                    let _ = reply.chunk(asset.bytes).await;
+                }
+                reply.finish();
+            });
             return;
         }
 

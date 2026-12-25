@@ -22,11 +22,13 @@ import { installAppOriginFetch } from "./slots/app-fetch.js";
 import type { ScreenHandle } from "./slots/contract.js";
 import { setDesktopExternalOpener } from "./slots/external-open.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
+import { installUserFonts } from "./slots/user-fonts.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
 import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
 
 function bootDesktopScreen(): void {
   installAppOriginFetch();
+  installUserFonts();
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Desktop screen mount root #app is missing.");
