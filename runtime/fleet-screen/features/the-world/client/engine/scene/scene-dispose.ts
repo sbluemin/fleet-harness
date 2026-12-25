@@ -5,6 +5,7 @@ import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
 import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
+import { clearPropBatches } from "./scene-prop-batches.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 
 export function disposeScene(ctx: SceneContext): void {
@@ -64,6 +65,7 @@ export function disposeScene(ctx: SceneContext): void {
   const { lodInstancedMeshes } = ctx.lod;
   ctx.core.disposed = true;
   regionStages.dispose();
+  clearPropBatches(ctx);
   for (const entry of outpostEntries.values()) {
     disposeOutpostEntry(ctx, entry);
   }
