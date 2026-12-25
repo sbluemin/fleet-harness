@@ -7,20 +7,17 @@
 //!   verified by `(window_id, pid, process_start)` before start and monitored while active.
 //! - Dropping `CaptureSession` stops the `SCStream`, stops the watchdog, and closes the frame channel.
 
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
-    },
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
-use bytes::{Bytes, BytesMut};
-use parking_lot::Mutex;
+use bytes::Bytes;
 use thiserror::Error;
 use tokio::sync::watch;
 
 use crate::core::Result;
+
+#[cfg(windows)]
+#[path = "capture_windows.rs"]
+mod windows;
 
 /// One captured BGRA8888 frame from a designated window (tightly packed: `stride == width * 4`).
 #[derive(Debug, Clone)]
@@ -126,13 +123,18 @@ fn process_start_matches(expected: u64, observed_secs: f64) -> bool {
     }
 }
 
-/// Checks macOS Screen Recording permission without prompting the user.
+/// Checks OS screen recording permission without prompting the user.
+/// macOS checks `CGPreflightScreenCaptureAccess()`; Windows has no TCC screen recording gate.
 pub fn has_screen_recording_permission() -> bool {
     #[cfg(target_os = "macos")]
     {
         objc2_core_graphics::CGPreflightScreenCaptureAccess()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::has_screen_recording_permission()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         false
     }
@@ -140,6 +142,7 @@ pub fn has_screen_recording_permission() -> bool {
 
 /// Verifies that `target.window_id` currently exists and belongs to `target.pid`
 /// (and matches `target.process_start` when provided).
+#[allow(dead_code)]
 pub fn verify_window_identity(target: WindowTarget) -> bool {
     if target.window_id == 0 || target.pid <= 0 {
         return false;
@@ -148,14 +151,18 @@ pub fn verify_window_identity(target: WindowTarget) -> bool {
     {
         macos::verify_window_identity(target)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::verify_window_identity(target)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = target;
         false
     }
 }
 
-/// Opens a ScreenCaptureKit stream for a single designated window without showing a permission prompt.
+/// Opens a designated-window capture stream without showing a permission prompt.
 pub fn open(target: WindowTarget, options: CaptureOptions) -> Result<CaptureSession> {
     if target.window_id == 0 || target.pid <= 0 || options.max_width < 2 || options.max_height < 2 || options.fps == 0 {
         return Err(Box::new(CaptureError::Unavailable));
@@ -167,7 +174,11 @@ pub fn open(target: WindowTarget, options: CaptureOptions) -> Result<CaptureSess
     {
         macos::open(target, options)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::open(target, options)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (target, options);
         Err(Box::new(CaptureError::Unavailable))
@@ -178,7 +189,17 @@ pub fn open(target: WindowTarget, options: CaptureOptions) -> Result<CaptureSess
 mod macos {
     use super::*;
 
-    use std::ffi::c_void;
+    use std::{
+        ffi::c_void,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
+    };
+
+    use bytes::BytesMut;
+    use parking_lot::Mutex;
 
     use block2::RcBlock;
     use dispatch2::{DispatchQueue, DispatchQueueAttr};
