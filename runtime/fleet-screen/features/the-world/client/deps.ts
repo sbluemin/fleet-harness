@@ -109,7 +109,6 @@ export interface TheWorldCoreDeps {
   readonly getActiveObjectiveId: () => string | null;
   readonly getViewedObjectiveId?: (() => string | null) | undefined;
   readonly getActiveTaskforceId?: (() => string | null) | undefined;
-  readonly isAdmiralSelectedInConsole?: (() => boolean) | undefined;
   readonly isReducedMotion: () => boolean;
   readonly isLowerUnfocusedFrameRate: () => boolean;
   readonly getAvatarFuzz: () => number;
@@ -203,7 +202,6 @@ export interface TheWorldBridgeDeps {
   }) => void) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
   readonly syncSelectedTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
-  readonly syncSelectedAdmiralInConsole?: (() => void) | undefined;
   readonly syncSelectedObjectiveInWorld?: ((commodoreId: string, objectiveId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;

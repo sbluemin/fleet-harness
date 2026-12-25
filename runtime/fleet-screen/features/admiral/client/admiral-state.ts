@@ -35,10 +35,8 @@ import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/fea
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
-import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
-import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
+import { isAdmiralDrawerLayout } from "./admiral-panel-layout.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
 import { readAdmiralDraft } from "./admiral-draft.js";
 import {
@@ -204,7 +202,6 @@ interface AdmiralRuntimeDeps {
   readonly api: ClientApiCapability;
   readonly consoleEvents: ClientConsoleEventsCapability;
   readonly models: ClientModelsCapability;
-  readonly conversation?: ClientConversationCapability;
 }
 
 let deps: AdmiralRuntimeDeps | null = null;
@@ -1503,7 +1500,7 @@ export function isAdmiralRailVisible(
 
 export function setAdmiralRailOpen(
   open: boolean,
-  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+  isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
   if (isDrawerViewport) {
     if (snapshot.railDrawerOpen === open) return;
@@ -1520,7 +1517,7 @@ export function closeAdmiralRailDrawer(): void {
 }
 
 export function toggleAdmiralRail(
-  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+  isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
   if (canSettleResponse(snapshot.state)) {
     void acknowledgeAdmiral();
@@ -1530,7 +1527,7 @@ export function toggleAdmiralRail(
 }
 
 export function openAdmiralRailOverview(
-  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+  isDrawerViewport = isAdmiralDrawerLayout(),
   expandTaskId?: string,
 ): void {
   if (canSettleResponse(snapshot.state)) {
@@ -1552,7 +1549,7 @@ export function openAdmiralRailOverview(
 
 export function openAdmiralDelegationInRail(
   delegationId: string,
-  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+  isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
   const state = snapshot.state;
   const owningTask = state?.tasks.find((task) => task.delegationIds.includes(delegationId))
@@ -1581,20 +1578,31 @@ export function focusAdmiralComposer(): void {
   update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
 }
 
-export function openAdmiralConversation(options?: { readonly focusComposer?: boolean }): boolean {
-  const opened = deps?.conversation
-    ? deps.conversation.open(ADMIRAL_SURFACE_ID, {})
-    : openConversationSurface(ADMIRAL_SURFACE_ID, {});
-  if (opened && options?.focusComposer) {
-    update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
-  }
-  return opened;
+/** 제독 대화창에서 바로 보일 것. 비우면 입력창에 바로 말을 걸 수 있게 연다. */
+export interface AdmiralChatRequest {
+  /** `chat`은 입안 무대가 떠 있어도 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
+  readonly openMode?: "chat" | "ask" | "plan";
+  readonly notice?: { readonly kind: "approval" | "ask" | "review"; readonly id: string };
 }
 
-/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
+let openChat: ((request: AdmiralChatRequest) => void) | null = null;
+
+/** 콘솔이 자기 대화창을 여는 법을 맡긴다. 가운데 화면은 바꾸지 않는다. */
+export function bindAdmiralChat(open: (request: AdmiralChatRequest) => void): () => void {
+  openChat = open;
+  return () => { if (openChat === open) openChat = null; };
+}
+
+/** 제독 대화창을 연다. 이미 열려 있으면 요청한 것만 보인다. */
+export function openAdmiralConversation(request: AdmiralChatRequest = {}): boolean {
+  if (!openChat) return false;
+  openChat(request);
+  return true;
+}
+
+/** 콘솔에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
-  void enterAdmiralPlanning();
-  return openAdmiralConversation({ focusComposer: true });
+  return openAdmiralConversation({ openMode: "plan" });
 }
 
 export function getFallbackAdmiralRun() {

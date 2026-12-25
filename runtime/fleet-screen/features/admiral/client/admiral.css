@@ -1,126 +1,15 @@
 /* 제독(Admiral) — 사령관과 채팅·헤더·활동 패널 셸·카드레일 CSS를 공유하고,
-   제독 고유 요소(컴팩트 1줄 사이드바 진입, 위임 행·활동 목록/상세)만 최소한으로 정의한다. */
+   제독 고유 요소(위임 행·활동 목록/상세)만 최소한으로 정의한다. */
 
-/* ── 1. 좌측 사이드바 상단 메뉴 아래 · 사령관 목록 위 1줄 제독 행 ────────── */
+/* 제독 대화가 선 창 높이의 1%. 대화창(`.companion-admiral-stage`)이 자기 높이로 바꿔 준다.
+   안쪽에 다른 컨테이너가 있어도 늘 대화창을 가리키도록 길이로 굳힌다. 폭은 `--console-vw`가 맡는다. */
+@property --admiral-chat-vh { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
-.side-bar-before-commodores {
-  display: flex;
-  flex-direction: column;
-  padding: 6px 10px;
-  flex-shrink: 0;
+:root {
+  --admiral-chat-vh: 1vh;
 }
 
-.side-bar-before-commodores:empty {
-  display: none;
-}
-
-.side-bar-before-commodores.is-compact {
-  align-items: center;
-  padding: 4px var(--space-1) 6px;
-}
-
-.admiral-sidebar-entry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 44px;
-  padding: 0 10px 0 0;
-  border: 0;
-  border-radius: var(--conversation-radius-sidebar-row, 10px);
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-  transition: background 140ms ease;
-}
-
-.admiral-sidebar-entry.is-compact {
-  justify-content: center;
-  gap: 0;
-  height: 40px;
-  padding: 0;
-  position: relative;
-}
-
-.admiral-sidebar-entry:hover {
-  background: var(--wash-hover);
-}
-
-.admiral-sidebar-entry:focus-visible {
-  background: var(--focus-face);
-}
-
-.admiral-sidebar-entry.is-active {
-  background: var(--wash-selected);
-}
-
-.admiral-sidebar-entry-title {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-ui);
-  font-size: var(--t-base);
-  font-weight: var(--weight-medium, 500);
-  line-height: 1.3;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admiral-sidebar-status-dot {
-  width: 8px;
-  height: 8px;
-  margin-right: 2px;
-  border-radius: var(--radius-pill);
-  flex-shrink: 0;
-  background: var(--text-tertiary);
-}
-
-.admiral-sidebar-status-dot.is-working { background: var(--aurora); }
-.admiral-sidebar-status-dot.is-complete { background: var(--positive); }
-.admiral-sidebar-status-dot.is-attention { background: var(--warn); }
-.admiral-sidebar-status-dot.is-attention.is-coral { background: var(--coral); }
-
-.admiral-sidebar-entry.is-compact .admiral-sidebar-status-dot {
-  position: absolute;
-  top: 5px;
-  right: 8px;
-  margin-right: 0;
-}
-
-.admiral-sidebar-attention-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-semibold, 600);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.admiral-sidebar-attention-badge.is-coral {
-  background: var(--coral-glow);
-  color: var(--coral-ink);
-}
-
-.admiral-sidebar-entry.is-compact .admiral-sidebar-attention-badge {
-  /* 자릿수가 늘어도 왕관을 덮지 않도록 숫자 폭을 행 배치에 포함한다. */
-  align-self: flex-start;
-  margin: 2px 0 0 -5px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-}
-
-/* ── 2. 제독 대화 본문 안 위임 행 및 인용 트레이 ──────────────────────────── */
+/* ── 1. 제독 대화 본문 안 위임 행 및 인용 트레이 ──────────────────────────── */
 
 /* Doctrine: 제독의 인용·결정 동작과 선택 상태만 별빛으로 표시한다.
    진행·주의·오류 신호와 입력창의 중립 포커스 테두리는 공용 규칙을 유지한다. */
@@ -251,7 +140,7 @@
   background: var(--conversation-accent);
 }
 
-/* ── 3. 우측 활동 패널 (태스크 정보와 자동 보고) ────────────────────── */
+/* ── 2. 우측 활동 패널 (태스크 정보와 자동 보고) ────────────────────── */
 
 .admiral-task-group {
   display: flex;
@@ -549,7 +438,6 @@
 .admiral-rail-status-dot.is-cancelled { background: var(--text-tertiary); }
 
 @media (forced-colors: active) {
-  .admiral-sidebar-entry:focus-visible,
   .admiral-task-acknowledge:focus-visible,
   .admiral-task-head:focus-visible,
   .admiral-task-commodore-link:focus-visible,
@@ -563,7 +451,7 @@
   }
 }
 
-/* ── 4. 제독 첫 화면 (빈 대화 상태) ───────────────────────────────────────── */
+/* ── 3. 제독 첫 화면 (빈 대화 상태) ───────────────────────────────────────── */
 
 .admiral-welcome {
   display: flex;
@@ -573,7 +461,7 @@
   width: 100%;
   max-width: 460px;
   margin: auto;
-  padding: clamp(20px, 5vh, 48px) var(--space-4) clamp(24px, 6vh, 52px);
+  padding: clamp(20px, calc(5 * var(--admiral-chat-vh)), 48px) var(--space-4) clamp(24px, calc(6 * var(--admiral-chat-vh)), 52px);
   text-align: center;
 }
 
@@ -619,7 +507,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  max-width: min(300px, calc(100vw - 64px));
+  max-width: min(300px, calc(100 * var(--console-vw) - 64px));
   min-height: 46px;
   padding: 11px 18px;
   border: 0;
@@ -795,7 +683,7 @@
   }
 }
 
-@media (max-width: 640px) {
+@container companion-chat (max-width: 640px) {
   .admiral-thought-wrap {
     transform: none;
   }
@@ -1114,7 +1002,7 @@
   .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
 }
 
-/* ── 5. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
+/* ── 4. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
 
 .admiral-composer-with-modes {
   position: relative;
@@ -1333,7 +1221,7 @@
   text-shadow: none;
 }
 
-/* ── 6. 승인 대기 카드 · 거둬들이기 결과 배너 ─────────────── */
+/* ── 5. 승인 대기 카드 · 거둬들이기 결과 배너 ─────────────── */
 
 .admiral-approval-deck {
   display: flex;
@@ -1405,7 +1293,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: min(42vh, 360px);
+  max-height: min(calc(42 * var(--admiral-chat-vh)), 360px);
   overflow-y: auto;
 }
 
@@ -1630,7 +1518,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@container companion-chat (max-width: 760px) {
   .admiral-composer-mode-note {
     display: none;
   }

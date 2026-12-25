@@ -21,6 +21,8 @@ import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   COMPANION_CHAT_MIN_HEIGHT,
   COMPANION_CHAT_MIN_WIDTH,
+} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import {
   createCompanionController,
   createElectronCompanionDisplaySource,
   type CompanionChatWindowLike,

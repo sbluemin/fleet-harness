@@ -135,6 +135,8 @@ export interface Companion3dRuntimeOptions {
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
   readonly onOverlayMarkerChange?: ((marker: CompanionOverlayMarker | null) => void) | undefined;
+  /** 그린 몸의 자리. 보이지 않으면 null이다. 몸만 포인터를 받는 호스트가 단추를 그 위에 둔다. */
+  readonly onActorHitChange?: ((hit: CompanionActorProjection | null) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
   readonly requestAnimationFrameImpl?: ((cb: FrameRequestCallback) => number) | undefined;
@@ -158,6 +160,8 @@ export interface Companion3dRuntimeHandle {
   setInteractionLocked(locked: boolean): void;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
   setBatteryStillActive(active: boolean): void;
+  /** 호스트가 움직임을 줄였다. 운영체제 설정과 어느 한쪽만 켜져도 선다. */
+  setReducedMotion(reduced: boolean): void;
   setBadgeHovering(hovering: boolean): void;
   /** 마지막으로 안 커서 자리. 오버레이 밖이면 null이다. */
   getPointer(): { readonly x: number; readonly y: number } | null;
@@ -165,7 +169,7 @@ export interface Companion3dRuntimeHandle {
   setSelected(selected: boolean): void;
   /** 제독의 자리를 기준으로 채팅을 연다. */
   /** 메뉴는 여는 방식을, 배지와 목록은 소식을 고른다. */
-  openChat(open: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null;
+  openChat(open?: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null;
   /** 소식이 있으면 호버하지 않아도 머리 위 자리를 알린다. */
   setNotices(notices: readonly CompanionNotice[]): void;
   /** 끝난 일을 알리는 동안 호버하지 않아도 머리 위 자리를 알린다. */
@@ -181,6 +185,8 @@ export interface Companion3dRuntimeHandle {
   startWalkNow(): boolean;
   triggerBehavior(action: CompanionAutonomousAction): boolean;
   resetPosition(): boolean;
+  /** 비켜야 할 자리에 서 있으면 물러난다. */
+  leaveKeepOut(): void;
   stopRoamNow(): void;
   getPerfStats(): CompanionRenderPerfStats;
   dispose(): void;
@@ -615,6 +621,7 @@ export function createCompanion3dRuntime(
     programs: 0,
   };
   let projectedHit: CompanionActorProjection | null = null;
+  let emittedHit: CompanionActorProjection | null = null;
   let lastMarkerKey = "";
   let notices: readonly CompanionNotice[] = [];
   let showsFinished = false;
@@ -708,7 +715,17 @@ export function createCompanion3dRuntime(
     topY: pose.hitY - pose.hitRadius * 0.85,
   };
 
+  const emitActorHit = (): void => {
+    const next = isEffectivelyVisible() && simulation.getPose() ? projectedHit : null;
+    if (
+      next?.hitX === emittedHit?.hitX && next?.hitY === emittedHit?.hitY && next?.hitRadius === emittedHit?.hitRadius
+    ) return;
+    emittedHit = next;
+    options.onActorHitChange?.(next);
+  };
+
   const emitOverlayMarker = (): void => {
+    emitActorHit();
     if (!options.onOverlayMarkerChange) return;
     const pose = isEffectivelyVisible() ? simulation.getPose() : null;
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
@@ -1122,14 +1139,15 @@ export function createCompanion3dRuntime(
   };
 
   let reducedMotionQuery: MediaQueryList | null = null;
-  const onReducedMotionChange = (event: MediaQueryListEvent): void => {
-    if (disposed) return;
-    simulation.setReducedMotion(event.matches);
+  let hostReducedMotion = false;
+  const syncReducedMotion = (): void => simulation.setReducedMotion(hostReducedMotion || reducedMotionQuery?.matches === true);
+  const onReducedMotionChange = (): void => {
+    if (!disposed) syncReducedMotion();
   };
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     try {
       reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-      simulation.setReducedMotion(reducedMotionQuery.matches);
+      syncReducedMotion();
       if (typeof reducedMotionQuery.addEventListener === "function") {
         reducedMotionQuery.addEventListener("change", onReducedMotionChange);
       }
@@ -1472,6 +1490,14 @@ export function createCompanion3dRuntime(
       return moved;
     },
 
+    leaveKeepOut() {
+      if (disposed || activeGesture !== null || interactionLocked || !isEffectivelyVisible()) return;
+      if (!simulation.leaveKeepOut()) return;
+      clearRoamTimer();
+      dirty = true;
+      ensureFrameScheduled();
+    },
+
     setBehaviorPreferences(prefs: CompanionBehaviorPreferences) {
       if (disposed) return;
       if (!simulation.setBehaviorPreferences(prefs)) return;
@@ -1484,6 +1510,15 @@ export function createCompanion3dRuntime(
     setBatteryStillActive(active: boolean) {
       if (disposed) return;
       batteryStillActive = Boolean(active);
+    },
+
+    setReducedMotion(reduced: boolean) {
+      if (disposed || hostReducedMotion === reduced) return;
+      hostReducedMotion = reduced;
+      syncReducedMotion();
+      clearRoamTimer();
+      dirty = true;
+      ensureFrameScheduled();
     },
 
     setBadgeHovering(hovering: boolean) {

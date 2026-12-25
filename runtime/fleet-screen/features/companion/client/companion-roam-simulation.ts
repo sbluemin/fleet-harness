@@ -50,8 +50,23 @@ export interface CompanionRoamConfig {
   /** 사람이 마지막으로 놓은 자리. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  /** 지금 가리면 안 되는 자리(작업 영역 좌표). 스스로는 그 위에 서거나 지나지 않는다. 사람이 놓은 자리는 따른다. */
+  readonly keepOut?: (() => readonly CompanionKeepOutRect[]) | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
   readonly random?: (() => number) | undefined;
+}
+
+export interface CompanionKeepOutRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  /** 사람이 그 위에 놓았어도 비켜선다. 놓은 뒤에 나타나 읽어야 하는 말풍선에 쓴다. */
+  readonly firm?: boolean | undefined;
+}
+
+interface KeepOutZone extends CompanionCenterZone {
+  readonly firm: boolean;
 }
 
 interface Point {
@@ -67,6 +82,8 @@ interface AdmiralState {
   targetY: number;
   /** 지금 향하는 곳을 지나 마저 갈 자리들. */
   legs: Point[];
+  /** 사람이 놓은 자리에 서 있다. 스스로 걸으면 거짓이 된다. */
+  placedByPerson: boolean;
   yaw: number;
   targetYaw: number;
   moving: boolean;
@@ -196,17 +213,21 @@ export function computeSafeRoamBounds(
   };
 }
 
-function isInCenter({ center }: SafeRoamBounds, { x, y }: Point): boolean {
-  return x > center.minX && x < center.maxX && y > center.minY && y < center.maxY;
+function isInZone(zone: CompanionCenterZone, { x, y }: Point): boolean {
+  return x > zone.minX && x < zone.maxX && y > zone.minY && y < zone.maxY;
 }
 
-/** 두 점을 잇는 직선이 가운데를 지나는지. 가장자리를 스치는 것은 지나지 않은 것으로 본다. */
-function crossesCenter({ center }: SafeRoamBounds, from: Point, to: Point): boolean {
+function isInCenter({ center }: SafeRoamBounds, point: Point): boolean {
+  return isInZone(center, point);
+}
+
+/** 두 점을 잇는 직선이 구역을 지나는지. 가장자리를 스치는 것은 지나지 않은 것으로 본다. */
+function crossesZone(zone: CompanionCenterZone, from: Point, to: Point): boolean {
   let enter = 0;
   let leave = 1;
   for (const [start, delta, min, max] of [
-    [from.x, to.x - from.x, center.minX + 0.01, center.maxX - 0.01],
-    [from.y, to.y - from.y, center.minY + 0.01, center.maxY - 0.01],
+    [from.x, to.x - from.x, zone.minX + 0.01, zone.maxX - 0.01],
+    [from.y, to.y - from.y, zone.minY + 0.01, zone.maxY - 0.01],
   ] as const) {
     if (delta === 0) {
       if (start <= min || start >= max) return false;
@@ -253,7 +274,7 @@ export function planPathAroundCenter(bounds: SafeRoamBounds, from: Point, to: Po
   for (const route of routes) {
     let at = start;
     const clear = route.every((next) => {
-      const free = !crossesCenter(bounds, at, next);
+      const free = !crossesZone(bounds.center, at, next);
       at = next;
       return free;
     });
@@ -301,6 +322,8 @@ export interface CompanionRoamSimulation {
   /** 놓은 자리에 그대로 머문다. */
   endDrag(): CompanionSavedPosition | null;
   resetPosition(): boolean;
+  /** 비켜야 할 자리(`keepOut`)에 서 있으면 물러난다. 사람이 놓은 자리에서는 `firm`인 것만 비킨다. */
+  leaveKeepOut(): boolean;
   /** 현재 위치에서 즉시 정지한다(측정·숨김용). */
   stopAllMovement(): boolean;
   /** `dtSec`만큼 진행한다. 그릴 변화가 있었으면 `true`. */
@@ -366,9 +389,40 @@ export function createCompanionRoamSimulation(
     y: clamp(y, bounds.minY, bounds.maxY),
   });
 
+  /** 발이 들어가면 몸이 `keepOut`을 가리는 구역. */
+  const keepOutZones = (): readonly KeepOutZone[] => {
+    const size = bounds.actorSizePx;
+    return (config.keepOut?.() ?? []).map((rect) => ({
+      minX: rect.left - size * 0.62,
+      maxX: rect.right + size * 0.62,
+      minY: rect.top - size * 0.2,
+      maxY: rect.bottom + size * 1.4,
+      firm: rect.firm === true,
+    }));
+  };
+
+  /** 처음 서는 자리. 가리면 안 되는 것이 있으면 같은 세로줄에서 가장 가까운 빈자리로 올라간다. */
+  const defaultPosition = (): Point => {
+    const spot = resolveDefaultPosition(bounds);
+    const zones = keepOutZones();
+    for (let y = spot.y; zones.length > 0 && y >= bounds.minY; y -= 4) {
+      const at = { x: spot.x, y };
+      if (!zones.some((zone) => isInZone(zone, at))) return at;
+    }
+    return spot;
+  };
+
+  /** 구역의 네 변 가운데 가장 가까운 빈자리. 빈자리가 없으면 처음 서는 자리다. */
+  const nearestFree = (from: Point, zone: KeepOutZone, zones: readonly KeepOutZone[]): Point =>
+    [{ x: zone.minX, y: from.y }, { x: zone.maxX, y: from.y }, { x: from.x, y: zone.minY }, { x: from.x, y: zone.maxY }]
+      .map((at) => inBounds(at.x, at.y))
+      .filter((at) => !zones.some((other) => isInZone(other, at)))
+      .sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))[0]
+    ?? defaultPosition();
+
   const restPosition = (): { readonly x: number; readonly y: number } => savedPosition
     ? inBounds(savedPosition.xRatio * workArea.width, savedPosition.yRatio * workArea.height)
-    : resolveDefaultPosition(bounds);
+    : defaultPosition();
 
   const syncLift = (a: AdmiralState): void => {
     if (a.dragging) {
@@ -436,6 +490,9 @@ export function createCompanionRoamSimulation(
     const minDist = Math.min(diagonal * 0.25, Math.max(78, bounds.actorSizePx * 2));
     const maxDist = maxDistance ?? Math.max(minDist + 80, Math.min(420, diagonal * 0.52));
     const hasTop = Number.isFinite(center.minY);
+    const zones = keepOutZones();
+    // 이미 그 안에 서 있으면 나오는 길은 막지 않는다.
+    const walls = zones.filter((zone) => !isInZone(zone, a));
 
     let best: readonly Point[] | null = null;
     let bestScore = Number.NEGATIVE_INFINITY;
@@ -448,7 +505,9 @@ export function createCompanionRoamSimulation(
           : side < 0.9 || !hasTop
             ? { x: between([center.maxX, maxX]), y: between([minY, maxY]) }
             : { x: between([minX, maxX]), y: between([minY, center.minY]) };
+      if (zones.some((zone) => isInZone(zone, target))) continue;
       const path = planPathAroundCenter(bounds, a, target);
+      if (walls.some((zone) => path.some((next, index) => crossesZone(zone, path[index - 1] ?? a, next)))) continue;
       const dist = pathLength(a, path);
       if (dist < minDist * 0.5) continue;
       if (dist >= minDist && dist <= maxDist) return path;
@@ -470,6 +529,7 @@ export function createCompanionRoamSimulation(
     a.targetX = path[0]!.x;
     a.targetY = path[0]!.y;
     a.moving = true;
+    a.placedByPerson = false;
     a.hoverFrozen = false;
     a.hoverResumeTimerSec = 0;
     a.walkSpeed = sampleWalkSpeed();
@@ -566,6 +626,7 @@ export function createCompanionRoamSimulation(
       if (!admiral) return true;
       if (savedPosition && !admiral.moving && !admiral.dragging) {
         place(admiral, restPosition());
+        admiral.placedByPerson = true;
         return true;
       }
       // 저장한 자리가 없으면 이전 작업 영역에서의 비율을 유지한다. 걷던 길은 새 화면에 맞지 않으므로 멈추고 다시 고른다.
@@ -594,6 +655,7 @@ export function createCompanionRoamSimulation(
           targetX: at.x,
           targetY: at.y,
           legs: [],
+          placedByPerson: savedPosition !== null,
           yaw: 0,
           targetYaw: 0,
           moving: false,
@@ -771,6 +833,7 @@ export function createCompanionRoamSimulation(
     endDrag() {
       if (!admiral?.dragging) return null;
       admiral.dragging = false;
+      admiral.placedByPerson = true;
       admiral.phaseSec = 0;
       admiral.hopBoost = Math.max(admiral.hopBoost, 0.25);
       settle(admiral);
@@ -789,12 +852,28 @@ export function createCompanionRoamSimulation(
       if (!admiral || admiral.dragging) return false;
       halt(admiral);
       place(admiral, restPosition());
+      admiral.placedByPerson = false;
       admiral.yaw = 0;
       admiral.hoverFrozen = false;
       admiral.hoverResumeTimerSec = 0;
       admiral.settleTimer = settleDur;
       admiral.restTimerSec = sampleRestDelayMs() / 1000;
       sync(admiral);
+      return true;
+    },
+
+    leaveKeepOut() {
+      const a = admiral;
+      if (!a || a.dragging || a.moving || hovered) return false;
+      const zones = keepOutZones().filter((zone) => zone.firm || !a.placedByPerson);
+      const covered = zones.find((zone) => isInZone(zone, a));
+      if (!covered) return false;
+      if (!a.placedByPerson && canAct(a) && walk(a)) return true;
+      const at = a.placedByPerson ? nearestFree(a, covered, zones) : defaultPosition();
+      if (Math.hypot(at.x - a.x, at.y - a.y) < 1) return false;
+      halt(a);
+      place(a, at);
+      sync(a);
       return true;
     },
 

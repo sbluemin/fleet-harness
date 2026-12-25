@@ -125,6 +125,7 @@ import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workspace/client/conversation/stage-view-store.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
 import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { connectTaskforceConversation } from "../features/commodore/client/taskforce/nav.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
@@ -266,10 +267,15 @@ describe("mountScreen thin vertical slice", () => {
     expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
     expect(getRequestedModelsSection()).toEqual({ section: "providers", revision: before + 1 });
 
+    // 제독은 보던 화면을 바꾸지 않고 그 위의 대화창으로 열린다.
+    const openAdmiralChat = vi.fn();
+    const unbindAdmiralChat = bindAdmiralChat(openAdmiralChat);
+    const stageBefore = getConversationSurface();
     act(() => { focus!(null, null, null, { surface: "admiral" }); });
-    expect(getActiveStageViewId()).toBeNull();
-    expect(getConversationSurface()?.surfaceId).toBe("admiral");
-    act(() => { focus!(null, null, null, { surface: "models" }); });
+    unbindAdmiralChat();
+    expect(openAdmiralChat).toHaveBeenCalledOnce();
+    expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
+    expect(getConversationSurface()).toBe(stageBefore);
 
     const taskforceId = "f2878677-5f2f-4c08-859f-06731367fe32";
     const disconnectTaskforce = connectTaskforceConversation({ open: openConversationSurface, close: () => {} } as never);
