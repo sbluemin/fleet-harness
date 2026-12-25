@@ -350,13 +350,14 @@ internal class AdmiralSharedRenderer private constructor(
     timeSec: Float,
     frozen: Boolean,
   ): Boolean {
+    val width = slot.surfaceWidth.coerceAtLeast(1)
+    val height = slot.surfaceHeight.coerceAtLeast(1)
+    // TextureView puts its own view size back when the app returns, without telling its listener.
+    slot.surfaceTexture?.setDefaultBufferSize(width, height)
     if (!EGL14.eglMakeCurrent(eglDisplay, slot.eglSurface, slot.eglSurface, eglContext)) {
       Log.e(TAG, "eglMakeCurrent(window) failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
       return false
     }
-
-    val width = slot.surfaceWidth.coerceAtLeast(1)
-    val height = slot.surfaceHeight.coerceAtLeast(1)
 
     GLES30.glViewport(0, 0, width, height)
     GLES30.glDisable(GLES30.GL_DEPTH_TEST)

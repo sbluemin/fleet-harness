@@ -601,7 +601,7 @@ internal fun CommanderChatScreen(
 
         val placeholder = when (val t = uiState.target) {
           CommanderChatTarget.Commander -> if (objective.members.isEmpty()) (if (korean) "지휘관에게 보내기" else "Message the commander")
-            else if (korean) "지휘관에게 보내기 · @로 구성원 지정" else "Message the commander · @ to pick a member"
+            else if (korean) "지휘관에게 보내기 · @로 구성원 지정" else "Message the commander"
           is CommanderChatTarget.Member -> if (korean) "${t.role}에게 보내기" else "Message ${t.role}"
           CommanderChatTarget.Everyone -> if (korean) "모두에게 보내기" else "Message everyone"
           is CommanderChatTarget.Commodore -> if (korean) "${t.name}에게 보내기 (이 목표 꼬리표)" else "Message ${t.name} (tagged with this objective)"
