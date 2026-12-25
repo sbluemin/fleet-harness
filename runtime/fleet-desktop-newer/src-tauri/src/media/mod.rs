@@ -1,4 +1,5 @@
 //! Owner: 화면·더 월드 개발. Device fonts, clipboard fallback, live window capture, remote stream publisher.
+pub mod capture;
 pub mod clipboard;
 pub mod fonts;
 pub mod frames;
