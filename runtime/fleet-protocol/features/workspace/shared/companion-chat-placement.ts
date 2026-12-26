@@ -269,6 +269,51 @@ export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: Com
   };
 }
 
+/** 갑판의 폭. 사령관이 늘면 이 사이에서 넓어진다. */
+export const ADMIRAL_DECK_WIDTH = { min: 476, max: 640 } as const;
+/** 제독이 서는 칸의 폭. */
+export const ADMIRAL_DECK_BRIDGE = 62;
+/** 머리 위로 쌓이는 말과 옆으로 번지는 눈금까지의 자리. */
+const ADMIRAL_DECK_REACH = { top: 420, side: 44 } as const;
+
+export interface AdmiralDeckSpot {
+  readonly x: number;
+  /** 갑판의 윗변. 제독과 사령관의 발이 닿는 높이다. 안쪽이 자라도 움직이지 않는다. */
+  readonly y: number;
+  readonly width: number;
+  /** 제독이 서는 끝. 제독이 있던 쪽이다. */
+  readonly side: "left" | "right";
+  /** 제독의 발이 닿는 자리. */
+  readonly star: { readonly x: number; readonly y: number };
+}
+
+/** 작전 입안의 갑판이 설 자리. `area` 왼쪽 위에서 잰다. 아래로 펴질 만큼을 남기고 제독 가까이에 둔다. */
+export function computeAdmiralDeckSpot(
+  area: Pick<CompanionPlacementArea, "width" | "height">,
+  anchor: CompanionPlacementAnchor | null,
+  width: number,
+): AdmiralDeckSpot {
+  const margin = COMPANION_CHAT_EDGE_MARGIN;
+  const w = Math.max(1, Math.min(Math.round(width), area.width - margin * 2));
+  const home = anchor ?? { x: area.width - margin - w / 2, y: area.height };
+  const side = home.x > area.width / 2 ? "right" : "left";
+  const reach = ADMIRAL_DECK_BRIDGE / 2 + 4;
+  const x = Math.round(Math.max(margin, Math.min(area.width - margin - w, side === "right" ? home.x + reach - w : home.x - reach)));
+  const below = area.width < 480 ? 470 : 384;
+  const y = Math.round(Math.max(Math.min(170, area.height * 0.3), Math.min(area.height - below, home.y + 18)));
+  return { x, y, width: w, side, star: { x: side === "right" ? x + w - reach : x + reach, y } };
+}
+
+/** 갑판, 머리 위의 말, 제독이 뛰어오르는 길까지 들어가는 자리. `workArea`와 같은 좌표계다. */
+export function computeAdmiralDeckRoom(workArea: CompanionPlacementArea, anchor: CompanionPlacementAnchor | null): CompanionBounds {
+  const spot = computeAdmiralDeckSpot(workArea, anchor, ADMIRAL_DECK_WIDTH.max);
+  const body = (anchor?.actorSize ?? 45) + 12;
+  const left = Math.max(0, Math.min(spot.x - ADMIRAL_DECK_REACH.side, (anchor?.x ?? spot.x) - body));
+  const right = Math.min(workArea.width, Math.max(spot.x + spot.width + ADMIRAL_DECK_REACH.side, (anchor?.x ?? spot.x) + body));
+  const top = Math.max(0, spot.y - ADMIRAL_DECK_REACH.top);
+  return { x: workArea.x + left, y: workArea.y + top, width: right - left, height: workArea.height - top };
+}
+
 /** 대화 창을 입안 무대 크기로 펼친 자리. 제독 쪽 변을 고정하고 화면 안쪽으로 넓힌다. 이미 더 큰 창은 줄이지 않는다. */
 export function computeCompanionPlanningBounds(
   workArea: CompanionPlacementArea,

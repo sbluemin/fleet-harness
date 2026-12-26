@@ -9,7 +9,6 @@ export interface AdmiralTalkContractStep {
   readonly shows: AdmiralTalk["form"];
   /** 제독 곁에 남는 말. 없으면 아무것도 남지 않는다. */
   readonly words?: "sent" | "reply" | "passed";
-  readonly planning?: true;
   readonly ways?: true;
 }
 
@@ -104,16 +103,39 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
-    name: "작전 입안은 채팅으로 넓어지고, 실수로 닫히지 않는다",
+    name: "작전 입안은 그 자리에서 진행하고, 접었다 다시 잇는다",
     steps: [
       { does: { type: "press" }, shows: "quick" },
-      { does: { type: "planning", on: true }, shows: "chat", planning: true },
-      { does: { type: "press" }, shows: "chat", planning: true },
-      { does: { type: "summon" }, shows: "chat", planning: true },
-      { does: { type: "outside" }, shows: "chat", planning: true },
-      { does: { type: "pick", notice: ask }, shows: "chat" },
-      { does: { type: "outside" }, shows: "chat" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "sent" }, shows: "deck" },
+      { does: { type: "outside" }, shows: "away" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "press" }, shows: "away" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "summon" }, shows: "away" },
+      { does: { type: "planning", on: true }, shows: "deck" },
       { does: { type: "close" }, shows: "away" },
+    ],
+  },
+  {
+    name: "입안 중에도 채팅과 소식은 저마다의 자리에서 본다",
+    steps: [
+      { does: { type: "toggle-chat" }, shows: "chat" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "toggle-chat" }, shows: "chat" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "pick", notice: ask }, shows: "quick" },
+      { does: { type: "close" }, shows: "away" },
+    ],
+  },
+  {
+    name: "작전 입안을 고르면 퀵 입력에서 첫 줄을 받고, 개시하면 제독이 곁에서 알린다",
+    steps: [
+      { does: { type: "chat", mode: "plan" }, shows: "quick" },
+      { does: { type: "planning", on: true }, shows: "deck" },
+      { does: { type: "launched" }, shows: "away", words: "reply" },
+      { does: { type: "seen" }, shows: "away", words: "reply" },
+      { does: { type: "passed" }, shows: "away" },
     ],
   },
   {
@@ -144,7 +166,6 @@ export function admiralTalkContractView(talk: AdmiralTalk): Omit<AdmiralTalkCont
   return {
     shows: talk.form,
     ...(talk.words ? { words: talk.words.phase } : {}),
-    ...(talk.planning ? { planning: true } : {}),
     ...(talk.ways ? { ways: true } : {}),
   };
 }
