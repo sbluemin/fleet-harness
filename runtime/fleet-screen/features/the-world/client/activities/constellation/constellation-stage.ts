@@ -42,6 +42,7 @@ export interface ConstellationStageFrame {
 export interface ConstellationStageHandle {
   readonly group: Group;
   syncNotes(notes: Readonly<Record<string, string>>, season?: ConstellationSeason): void;
+  setTelescopeOverlayOpen(open: boolean): void;
   update(frame: ConstellationStageFrame): void;
   dispose(): void;
 }
@@ -129,8 +130,15 @@ export function createConstellationStage(deps: ConstellationStageDeps): Constell
   }
 
   let hasSkyGeometry = false;
+  let telescopeOverlayOpen = false;
   let lastSeason: ConstellationSeason = deps.getSeason();
   let lastNotesRef: Readonly<Record<string, string>> = {};
+
+  function syncSkyVisibility(): void {
+    const show = hasSkyGeometry && !telescopeOverlayOpen;
+    skyLines.visible = show;
+    skyStars.visible = show;
+  }
 
   function rebuildSkyGeometry(notes: Readonly<Record<string, string>>, season: ConstellationSeason): void {
     lastNotesRef = notes;
@@ -169,14 +177,18 @@ export function createConstellationStage(deps: ConstellationStageDeps): Constell
     lineGeo.setDrawRange(0, lineVertexCount);
     starGeo.setDrawRange(0, starVertexCount);
     hasSkyGeometry = lineVertexCount > 0;
-    skyLines.visible = hasSkyGeometry;
-    skyStars.visible = hasSkyGeometry;
+    syncSkyVisibility();
   }
 
   return {
     group,
     syncNotes(notes, season) {
       rebuildSkyGeometry(notes, season ?? lastSeason);
+    },
+    setTelescopeOverlayOpen(open) {
+      if (telescopeOverlayOpen === open) return;
+      telescopeOverlayOpen = open;
+      syncSkyVisibility();
     },
     update(frame) {
       const cachedNotes = getCachedConstellationNotes();

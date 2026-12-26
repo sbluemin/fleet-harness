@@ -27,9 +27,9 @@ import {
 } from "./rainbow-logic.js";
 
 const ARCH_SEGMENTS = 52;
-const ARCH_HEIGHT_M = 25;
-const ARCH_WIDTH_M = 4.6;
-const MOTE_COUNT = 24;
+const ARCH_HEIGHT_M = 34;
+const ARCH_WIDTH_M = 6.2;
+const MOTE_COUNT = 20;
 
 const PRISM_COLORS = [
   0xff8fa3,
@@ -204,6 +204,8 @@ export interface RainbowStageFrame {
   readonly playerX: number;
   readonly playerZ: number;
   readonly playerYaw?: number | undefined;
+  readonly cameraX?: number | undefined;
+  readonly cameraZ?: number | undefined;
 }
 
 export interface RainbowEndStageHandle {
@@ -239,7 +241,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   group.add(archMesh);
 
   // 2. 무지개 끝자락 프리즘 바닥 링 (1 draw call)
-  const haloGeo = new PlaneGeometry(5.6, 5.6);
+  const haloGeo = new PlaneGeometry(7.2, 7.2);
   haloGeo.rotateX(-Math.PI / 2);
   const haloMat = new ShaderMaterial({
     uniforms: {
@@ -256,8 +258,8 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   haloMesh.renderOrder = 4;
   group.add(haloMesh);
 
-  // 2b. 멀리서도 무지개 끝자락 위치를 한눈에 볼 수 있는 은은한 빛기둥 (1 draw call)
-  const pillarGeo = new CylinderGeometry(0.45, 1.45, 6.8, 16, 1, true);
+  // 2b. 60~90m 거리에서도 무지개 끝자락 착지점을 뚜렷하게 알아볼 수 있는 은은한 빛기둥 (1 draw call)
+  const pillarGeo = new CylinderGeometry(0.65, 2.2, 16, 16, 1, true);
   const pillarMat = new MeshBasicMaterial({
     color: 0xfff4d6,
     transparent: true,
@@ -270,12 +272,12 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   pillarMesh.renderOrder = 3;
   group.add(pillarMesh);
 
-  // 3. 떠오르는 무지개 프리즘 입자 24개 (1 draw call)
-  const moteGeo = new OctahedronGeometry(0.11, 0);
+  // 3. 떠오르는 무지개 프리즘 입자 (가까이 가도 시야를 가리지 않는 작고 부드러운 반짝임, 1 draw call)
+  const moteGeo = new OctahedronGeometry(0.055, 0);
   const moteMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.48,
     depthWrite: false,
     blending: AdditiveBlending,
   });
@@ -325,7 +327,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
     archMesh.scale.set(span, ARCH_HEIGHT_M, ARCH_WIDTH_M);
 
     haloMesh.position.set(session.endX, endY + 0.08, session.endZ);
-    pillarMesh.position.set(session.endX, endY + 3.4, session.endZ);
+    pillarMesh.position.set(session.endX, endY + 8.0, session.endZ);
     placedKey = session.key;
   }
 
@@ -358,6 +360,8 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
           playerX: frame.playerX,
           playerZ: frame.playerZ,
           playerYaw: frame.playerYaw,
+          cameraX: frame.cameraX,
+          cameraZ: frame.cameraZ,
           nowMs,
         },
         {
@@ -417,19 +421,19 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
       haloMat.uniforms["uTime"]!.value = frame.elapsed;
       haloMat.uniforms["uReachedBoost"]!.value = reachedBoost;
 
-      pillarMat.opacity = alpha * (0.11 + reachedBoost * 0.16) * (0.88 + 0.12 * Math.sin(frame.elapsed * 2.4));
-      moteMat.opacity = alpha * (0.78 + reachedBoost * 0.22);
+      pillarMat.opacity = alpha * (0.14 + reachedBoost * 0.14) * (0.88 + 0.12 * Math.sin(frame.elapsed * 2.4));
+      moteMat.opacity = alpha * (0.46 + reachedBoost * 0.22);
 
-      // 프리즘 입자 24개가 무지개 끝자락 주위를 나선형으로 떠오른다.
-      const burstSpread = 1 + reachedBoost * 1.45;
+      // 프리즘 입자가 무지개 끝자락 둘레를 부드럽게 감싸며 떠오른다.
+      const burstSpread = 1 + reachedBoost * 1.25;
       for (let i = 0; i < MOTE_COUNT; i += 1) {
-        const phase = ((frame.elapsed * (0.28 + (i % 5) * 0.04) + i / MOTE_COUNT) % 1 + 1) % 1;
-        const radius = (0.55 + (i % 7) * 0.32) * burstSpread;
-        const ang = frame.elapsed * (0.6 + (i % 3) * 0.22) + i * 1.37;
+        const phase = ((frame.elapsed * (0.24 + (i % 5) * 0.035) + i / MOTE_COUNT) % 1 + 1) % 1;
+        const radius = (1.15 + (i % 7) * 0.38) * burstSpread;
+        const ang = frame.elapsed * (0.52 + (i % 3) * 0.18) + i * 1.37;
         const mx = session.endX + Math.cos(ang) * radius;
         const mz = session.endZ + Math.sin(ang) * radius;
-        const my = cachedEndY + 0.35 + phase * (3.6 + reachedBoost * 2.2);
-        const s = Math.sin(phase * Math.PI) * (0.75 + (i % 4) * 0.22) * (1 + reachedBoost * 0.5);
+        const my = cachedEndY + 0.35 + phase * (3.2 + reachedBoost * 1.6);
+        const s = Math.sin(phase * Math.PI) * (0.55 + (i % 4) * 0.14) * (1 + reachedBoost * 0.28);
 
         dummyPos.set(mx, my, mz);
         dummyQuat.setFromAxisAngle(upAxis, ang * 1.5);
