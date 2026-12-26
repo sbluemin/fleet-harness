@@ -13,6 +13,7 @@ import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 
 export interface ObjectiveBodyConfig {
   readonly active: boolean;
+  readonly mobileObjective?: ObjectiveRenderContext["mobileObjective"];
   readonly keyboardFocusRequestId?: number;
   readonly geometry: ObjectiveGeometry;
   readonly objectiveRecord: ObjectiveRecord;
@@ -198,7 +199,8 @@ function sameBodyConfig(previous: ObjectiveBodyConfig | undefined, next: Objecti
     && previous.companionsOpen === next.companionsOpen
     && previous.hiddenCompanionPanelIds === next.hiddenCompanionPanelIds
     && previous.onSetCompanionPanelVisible === next.onSetCompanionPanelVisible
-    && previous.bodyLive === next.bodyLive;
+    && previous.bodyLive === next.bodyLive
+    && previous.mobileObjective === next.mobileObjective;
 }
 
 const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities, slot, parked, parkingWidth, parkingHeight }: {
@@ -248,6 +250,7 @@ const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord,
     geometry: current.geometry,
     active: current.active,
     ...(current.keyboardFocusRequestId === undefined ? {} : { keyboardFocusRequestId: current.keyboardFocusRequestId }),
+    ...(current.mobileObjective === undefined ? {} : { mobileObjective: current.mobileObjective }),
     zoom: current.zoom,
     theme: current.theme,
     language: current.language,
