@@ -1,0 +1,304 @@
+/*
+ * 광장 눈사람 꾸미기 오버레이 스타일 (`.the-world-snowman-` 격리).
+ * `theme.css` 및 `.the-world-root` 시맨틱 토큰 사다리만 소비한다.
+ */
+
+.the-world-snowman-panel {
+  position: fixed;
+  top: 76px;
+  right: 20px;
+  width: min(352px, calc(100vw - 32px));
+  max-height: calc(100vh - 140px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--world-read-glass-strong, var(--dialog-face));
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  box-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
+  backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  color: var(--world-hud-ink, var(--text-secondary));
+  z-index: 44;
+  pointer-events: auto;
+}
+
+.the-world-snowman-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.the-world-snowman-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.the-world-snowman-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.the-world-snowman-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  line-height: 1.25;
+}
+
+.the-world-snowman-meta {
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-snowman-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink, var(--text-secondary));
+  cursor: pointer;
+}
+
+.the-world-snowman-close:hover {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-snowman-close:focus-visible {
+  background: var(--focus-face);
+  outline: none;
+}
+
+.the-world-snowman-subtitle {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-snowman-melting-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--warn-glow);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+}
+
+.the-world-snowman-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  overflow-y: auto;
+}
+
+.the-world-snowman-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-snowman-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.the-world-snowman-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-snowman-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.the-world-snowman-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-snowman-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-chip, var(--control-rest));
+  color: var(--world-hud-ink, var(--text-secondary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.the-world-snowman-chip:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-snowman-chip:focus-visible {
+  background: var(--focus-face);
+  outline: none;
+}
+
+.the-world-snowman-chip.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--world-read-border, var(--hairline-strong));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-snowman-chip:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.the-world-snowman-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.the-world-snowman-shells {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-snowman-link-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+  cursor: pointer;
+}
+
+.the-world-snowman-link-btn:hover {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-snowman-slot-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.the-world-snowman-slot-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-glass-sub, var(--control-rest));
+  color: var(--world-hud-ink, var(--text-secondary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.the-world-snowman-slot-tab:hover {
+  background: var(--wash-hover);
+}
+
+.the-world-snowman-slot-tab.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--world-read-border, var(--hairline-strong));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-snowman-slot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--positive);
+}
+
+.the-world-snowman-empty {
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--world-read-glass-sub, var(--control-rest));
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-snowman-shell-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-snowman-shell-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-card, var(--control-rest));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+  text-align: left;
+}
+
+.the-world-snowman-shell-item:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-snowman-shell-item.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--world-read-border, var(--hairline-strong));
+}
+
+.the-world-snowman-shell-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.the-world-snowman-shell-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-snowman-shell-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
