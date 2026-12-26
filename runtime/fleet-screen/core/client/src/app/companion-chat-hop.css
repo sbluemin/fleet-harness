@@ -26,9 +26,7 @@
 .companion-chat-shell[data-hop-opening]:not([data-avatar-hop-target="back"]) .admiral-welcome-avatar-float,
 .companion-chat-shell[data-avatar-hop-target="header"] [data-testid="admiral-header-avatar"],
 .companion-chat-shell[data-avatar-hop-target="welcome"] .admiral-welcome-avatar-float,
-.companion-chat-shell[data-avatar-hop-target="back"] .companion-partner-side.is-back .admiral-avatar,
-.companion-chat-shell[data-avatar-hop-target="swap-top"] .companion-partner-avatar .companion-partner-face,
-.companion-chat-shell[data-avatar-hop-target="swap-top"] .companion-partner-side.is-back {
+.companion-chat-shell[data-avatar-hop-target="back"] .companion-partner-side.is-back .admiral-avatar {
   opacity: 0;
   transition: none;
 }
@@ -44,8 +42,8 @@
   pointer-events: none;
 }
 
-/* 여는 비행 중에는 아바타를 제외한 카드만 빠르게 드러난다. */
-.companion-chat-shell.companion-chat-card[data-hop-opening] {
+/* 여는 비행 중에는 아바타를 제외한 카드만 빠르게 드러난다. 퀵 입력에서 넓어질 때는 이미 보이므로 숨기지 않는다. */
+.companion-chat-shell.companion-chat-card[data-hop-opening]:not([data-widened]) {
   animation: companion-chat-hop-open 200ms var(--ease-soft);
 }
 

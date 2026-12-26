@@ -1062,6 +1062,7 @@ function CompanionChatApp({
           data-moves={(moves && !closingChat) || undefined}
           data-widened={widened}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
+          data-pointer-move={onMove ? "true" : undefined}
           inert={closingChat || undefined}
           role="region"
           aria-label={strings.chatRegionLabel}

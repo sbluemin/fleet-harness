@@ -7,11 +7,12 @@ import {
   COMPANION_BRIDGE_ACTIONS,
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
+  type CompanionAnchor,
   type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
 } from "../bridge/index.js";
-import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
@@ -1070,6 +1071,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(controller.getState().chatAvatarHeld).toBe(false);
       const lastShape = () => vi.mocked(chat.win.setShape!).mock.calls.at(-1)?.[0];
       expect(lastShape()).toEqual([{ x: 0, y: 0, width: 1440, height: 900 }]);
+      // While the opening hop keeps the full work-area shape on Windows, clicks outside the card pass through.
+      cursor = { x: 10, y: 10 };
+      vi.advanceTimersByTime(32);
+      expect(chat.ignoreCalls.at(-1)).toBe(true);
 
       // Stale seq is ignored; drawn hides the overlay Admiral; landed clips Windows shape back to card.
       controller.chatHop({ phase: "drawn", seq: openSeq + 99 });
@@ -1078,6 +1083,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(controller.getState().chatAvatarHeld).toBe(true);
       controller.chatHop({ phase: "landed", seq: openSeq });
       expect(lastShape()?.[0]?.width).toBeLessThan(1440);
+      expect(chat.ignoreCalls.at(-1)).toBe(false);
 
       // Dragging the chat card onto the second display moves both windows and keeps the anchor inside it.
       controller.moveChat({ x: 100, y: 100, phase: "start" });
@@ -1106,11 +1112,15 @@ describe("companion controller: default off, overlay visibility, click-through, 
       vi.advanceTimersByTime(100);
       expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 1);
 
-      // Closing before drawn skips the close flight and hides immediately.
+      // Closing before drawn skips the close flight and hides immediately; timeout while hidden restores the overlay Admiral.
       controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
       expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.talk({ event: { type: "close" } });
       expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 2);
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      chat.win.hide();
+      vi.advanceTimersByTime(2_100);
+      expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.dispose();
     } finally {
       vi.useRealTimers();

@@ -818,8 +818,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
-      // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
-      if (chatPassthrough === chatOpen) {
+      // 열기 비행 동안 창 모양은 작업 영역 전체라, 카드 밖 클릭은 아래 앱으로 넘긴다.
+      const cursor = chatOpen && chatHopPhase === "open" ? deps.displays.getCursorScreenPoint?.() : undefined;
+      if (chatOpen && chatHopPhase === "open" && cursor) {
+        const passes = resizeStart === null && moveStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow));
+        if (passes !== chatPassthrough) {
+          chatPassthrough = passes;
+          chatWindow.setIgnoreMouseEvents(passes, { forward: true });
+        }
+      } else if (chatPassthrough === chatOpen) {
+        // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
         chatPassthrough = !chatOpen;
         chatWindow.setIgnoreMouseEvents(chatPassthrough);
       }
@@ -867,7 +875,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const startChatHits = (): void => {
     applyChatHits();
-    if (platform !== "darwin" || chatPassthroughTimer !== null) return;
+    const needsPoll = platform === "darwin" || (platform === "win32" && chatOpen && chatHopPhase === "open");
+    if (!needsPoll || chatPassthroughTimer !== null) return;
     chatPassthroughTimer = setInterval(applyChatHits, CHAT_PASSTHROUGH_POLL_MS);
   };
 
@@ -949,6 +958,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopDrawn = false;
     chatAvatarHeld = false;
     moveStart = null;
+    if (platform === "win32") stopChatHits();
   };
 
   const chatHopTarget = (): CompanionChatHopTarget => ({
@@ -975,13 +985,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopTimer = setTimeout(() => {
       chatHopTimer = null;
       if (chatHopPhase !== "open") return;
+      const visible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       chatHopPhase = "idle";
-      chatHopDrawn = true;
-      chatAvatarHeld = talk.form === "chat" && overlayVisible && !snoozed;
+      chatHopDrawn = visible;
+      chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;
+      if (platform === "win32") stopChatHits();
       applyChatHits();
       emitChatTargetChanged();
       emitStateChanged();
     }, CHAT_HOP_LIMIT_MS);
+    if (platform === "win32" && chatOpen) startChatHits();
   };
 
   const deckTarget = (): CompanionDeckTarget => ({
@@ -2520,6 +2533,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           chatHopPhase = "idle";
           chatHopDrawn = true;
           chatAvatarHeld = talk.form === "chat" && overlayVisible && !snoozed;
+          if (platform === "win32") stopChatHits();
           applyChatHits();
           emitChatTargetChanged();
           emitStateChanged();

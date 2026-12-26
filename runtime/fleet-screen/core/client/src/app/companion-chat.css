@@ -515,15 +515,15 @@
 }
 
 /* 퀵 입력에서 넓어질 때 머리와 대화는 카드가 자란 뒤에 나온다. 먼저 나오면 아직 작은 카드에서 입력창과 겹친다. */
-.companion-chat-card[data-widened] :is(.companion-chat-handle, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
+.companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
 /* 대화의 여백이 아직 작은 카드에서 입력창을 아래로 밀어내지 않게 한다. 넘치는 것은 위로 간다. */
 .companion-chat-card[data-widened] .group-chat { justify-content: flex-end; }
 @keyframes companion-chat-unfold {
   0%, 45% { opacity: 0; }
 }
-:root[data-reduce-motion="on"] .companion-chat-card[data-widened] :is(.companion-chat-handle, .group-chat-log) { animation: none; }
+:root[data-reduce-motion="on"] .companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .companion-chat-card[data-widened] :is(.companion-chat-handle, .group-chat-log) { animation: none; }
+  .companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: none; }
 }
 
 /* 높이를 재기 전의 모습은 보이지 않는다. */

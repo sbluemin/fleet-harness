@@ -9,10 +9,8 @@ import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import "./companion-chat-hop.css";
 
-/** 사령관·단체방에서 채팅을 닫을 때 제독이 돌아가는 방식. */
-export type ChatAvatarHopCloseMode = "back-star" | "swap-top";
 export type ChatAvatarHopPhase = "idle" | "open" | "close";
-export type ChatAvatarHopTargetKind = "header" | "welcome" | "back" | "swap-top";
+export type ChatAvatarHopTargetKind = "header" | "welcome" | "back";
 
 export interface ChatAvatarHopRequest {
   readonly phase: ChatAvatarHopPhase;
@@ -22,7 +20,6 @@ export interface ChatAvatarHopRequest {
   readonly anchor: CompanionPlacementAnchor | null;
   /** 갑판 등 다른 자리에서 바로 이어 뛸 때의 출발 자리. */
   readonly from?: AvatarHopSpot | null | undefined;
-  readonly closeMode?: ChatAvatarHopCloseMode | undefined;
   readonly reducedMotion?: boolean | undefined;
 }
 
@@ -104,18 +101,11 @@ function findOpenTarget(shell: HTMLElement | null, layer: HTMLElement): Resolved
   return null;
 }
 
-/** 채팅 닫기 이동의 출발 후보. 사령관·단체방 상태는 `closeMode`에 따라 왼쪽 작은 제독 또는 상단 자리다. */
-function findCloseSource(shell: HTMLElement | null, layer: HTMLElement, closeMode: ChatAvatarHopCloseMode): ResolvedSpot | null {
+/** 채팅 닫기 이동의 출발 후보. 사령관·단체방 상태는 왼쪽 작은 제독에서 출발한다. */
+function findCloseSource(shell: HTMLElement | null, layer: HTMLElement): ResolvedSpot | null {
   if (!shell) return null;
   const backStar = shell.querySelector(".companion-partner-side.is-back .admiral-avatar");
   if (backStar) {
-    if (closeMode === "swap-top") {
-      const topAvatar = shell.querySelector(".companion-partner-avatar");
-      if (topAvatar) {
-        const spot = spotOfElement(topAvatar, layer);
-        if (spot) return { kind: "swap-top", element: topAvatar, spot };
-      }
-    }
     const spot = spotOfElement(backStar, layer);
     if (spot) return { kind: "back", element: backStar, spot };
   }
@@ -268,7 +258,7 @@ export function CompanionChatHop({
   useLayoutEffect(() => {
     const layer = layerRef.current;
     const actor = actorRef.current;
-    const { phase, seq, anchor, from, closeMode = "back-star", reducedMotion } = request;
+    const { phase, seq, anchor, from, reducedMotion } = request;
     if (phase === "idle") {
       if (lastPhaseRef.current !== "idle") {
         lastPhaseRef.current = "idle";
@@ -417,7 +407,7 @@ export function CompanionChatHop({
       return;
     }
 
-    const start = findCloseSource(shellRef.current, layer, closeMode);
+    const start = findCloseSource(shellRef.current, layer);
     if (!start) {
       hop.cancel();
       hideHop();
