@@ -31,7 +31,7 @@ import "./companion-chat.css";
 
 import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard } from "../../../../features/commodore/client/board.js";
-import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
+import { installTaskforces, refreshTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { connectWorldStoreEvents } from "../../../../features/the-world/client/world-store.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
@@ -1197,6 +1197,7 @@ export function mountCompanionChat(
       syncQuotaClient(store);
       hydrateObjectiveRecordsForStore(store);
       void refreshCommodoreList(store).catch(() => undefined);
+      void refreshTaskforces(store).catch(() => undefined);
       void ensureDisplaySettingsLoaded().catch(() => undefined);
       void loadGlobalSettings(undefined, store).catch(() => undefined);
     };
