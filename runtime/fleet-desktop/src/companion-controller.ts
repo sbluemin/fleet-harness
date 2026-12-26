@@ -42,6 +42,7 @@ import {
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
   type CompanionPickedImages,
+  type CompanionPointerInput,
   type CompanionQuickSizeInput,
   type CompanionResizeChatInput,
   type CompanionSavedPosition,
@@ -64,7 +65,7 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
  *
  * - 기본 꺼짐(`enabled === false`)일 때는 오버레이 창과 대화 창을 전혀 만들지 않는다.
  * - 오버레이 창(`companion-overlay.html`)은 투명·테두리 없음·비포커스(`focusable: false`)이며
- *   기본 상태에서 `setIgnoreMouseEvents(true, { forward: true })`로 빈 영역 클릭을 아래 앱으로 통과시킨다.
+ *   Windows는 보이는 영역을 미리 정하고 macOS는 커서 위치에 따라 빈 곳을 아래 앱으로 통과시킨다.
  * - 대화 창(`companion-chat.html`)은 별도 포커스 가능 창(`focusable: true`)으로 제독을 누를 때만
  *   앵커 근처(`workArea` 클램프)에 표시·포커스되고, 닫으면 `blur()` + `hide()`로 아래 앱 입력을 되돌린다.
  * - 명시적 종료와 업데이트 재시작(`prepareForQuit`)에서는 close guard 없이 모든 컴패니언 창을 즉시 파기한다.
@@ -121,6 +122,7 @@ export interface CompanionOverlayWindowLike {
   getBounds?(): CompanionBounds;
   getContentBounds?(): CompanionBounds;
   setBounds(bounds: CompanionBounds): void;
+  setShape?(rects: CompanionBounds[]): void;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
   setVisibleOnAllWorkspaces?(
@@ -253,7 +255,7 @@ export interface CompanionController {
   /** 제독 채팅을 작전 입안을 고른 채 연다. */
   openPlanning(): { readonly ok: true };
   enter(): { readonly ok: true };
-  setPointerPassthrough(passthrough: boolean): { readonly ok: true };
+  setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true };
   /** 제독이나 채팅에서 일어난 일을 콘솔과 같은 규칙에 넘기고, 정해진 모습에 창을 맞춘다. */
   talk(input: CompanionTalkInput): { readonly ok: true };
   /** 퀵 입력에 담긴 것의 높이와, 카드 밖으로 편 목록이 넘친 만큼. */
@@ -462,6 +464,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let detachOverlayBridge: (() => void) | null = null;
   let overlayLoaded = false;
   let overlayPassthrough = true;
+  let overlayHasShape = false;
   let overlayVisible = false;
   let hiddenByFullScreen = false;
   let fullScreenPollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1034,6 +1037,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     if (!force && overlayPassthrough === passthrough) return;
     overlayPassthrough = passthrough;
+    if (platform === "win32" && overlayWindow.setShape) {
+      // 터치는 마우스 이동보다 먼저 도착한다. 커서가 떠나거나 퀵을 닫아도 이미 그린 자리는 계속 받는다.
+      if (force) overlayWindow.setIgnoreMouseEvents(!overlayHasShape);
+      return;
+    }
     if (passthrough) {
       overlayWindow.setIgnoreMouseEvents(true, { forward: true });
     } else {
@@ -1215,6 +1223,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const created = deps.createOverlayWindow(workArea);
     const createdContents = created.webContents;
     overlayWindow = created;
+    overlayHasShape = false;
     overlayContents = createdContents;
     overlayLoaded = false;
     overlayPassthrough = true;
@@ -2169,10 +2178,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setPointerPassthrough(passthrough: boolean): { readonly ok: true } {
+    setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true } {
       if (!sessionActive || quitting || disposed) {
         applyOverlayPassthrough(true, true);
         return { ok: true };
+      }
+      if (platform === "win32" && shape && overlayWindow?.setShape && !overlayWindow.isDestroyed()) {
+        // 포인터를 붙들고 끄는 동안은 창 경계가 한 프레임 늦어 몸이 잘리지 않게 한다.
+        // setShape([])는 창 전체다. 그릴 것이 없을 때는 모양을 풀지 않고 입력만 끈다.
+        const hasShape = shape.length > 0;
+        if (hasShape) overlayWindow.setShape(shape === "drag" ? [] : shape);
+        if (hasShape !== overlayHasShape) {
+          overlayHasShape = hasShape;
+          overlayWindow.setIgnoreMouseEvents(!hasShape);
+        }
       }
       const becomingInteractive = passthrough !== true && overlayPassthrough === true;
       if (becomingInteractive && platform === "darwin" && !chatOpen) {

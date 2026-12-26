@@ -354,9 +354,27 @@ function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | n
   return { snoozed: raw.snoozed };
 }
 
-function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough: boolean } | null {
+export interface CompanionPointerInput {
+  readonly passthrough: boolean;
+  /** Windows에서 그려진 제독과 그 곁에 펼친 것들. 창 안의 DIP 좌표다. */
+  readonly shape?: CompanionBounds[] | "drag";
+}
+
+function validateSetPointerPassthroughArgs(raw: unknown): CompanionPointerInput | null {
   if (!isPlainRecord(raw) || typeof raw.passthrough !== "boolean") return null;
-  return { passthrough: raw.passthrough };
+  if (raw.shape === undefined) return { passthrough: raw.passthrough };
+  if (raw.shape === "drag") return { passthrough: false, shape: "drag" };
+  if (!Array.isArray(raw.shape) || raw.shape.length > 32) return null;
+  const shape: CompanionBounds[] = [];
+  for (const rect of raw.shape) {
+    if (!isPlainRecord(rect)) return null;
+    const { x, y, width, height } = rect;
+    if (!isSpan(x, MAX_ANCHOR_COORD) || !isSpan(y, MAX_ANCHOR_COORD) ||
+        !isSpan(width, MAX_ANCHOR_COORD, 1) || !isSpan(height, MAX_ANCHOR_COORD, 1) ||
+        ![x, y, width, height].every(Number.isInteger)) return null;
+    shape.push({ x, y, width, height });
+  }
+  return { passthrough: raw.passthrough, shape };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {
@@ -598,7 +616,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
   }),
   setPointerPassthrough: defineCompanionAction<
     "companion.setPointerPassthrough",
-    { readonly passthrough: boolean },
+    CompanionPointerInput,
     { readonly ok: true }
   >({
     name: "companion.setPointerPassthrough",
@@ -634,7 +652,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
   /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
   pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({
     name: "companion.pointerPressed",
-    budget: { capacity: 30, refillPerSecond: 10 },
+    budget: { capacity: 40, refillPerSecond: 30 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateEmptyObject,

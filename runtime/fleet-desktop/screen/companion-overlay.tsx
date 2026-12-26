@@ -2,7 +2,8 @@ import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
 import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
-import { showsAdmiral } from "../bridge/companion.js";
+import { watchOverlayShape } from "./companion-overlay-shape.js";
+import { showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
 
 import {
   isCompanionAppearanceInvalidationKind,
@@ -102,7 +103,7 @@ export type CompanionPointerChangedPayload =
 export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
-    readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
+    readonly setPointerPassthrough: (args: CompanionPointerInput) => Promise<unknown>;
     readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" | "flow" }) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
@@ -319,6 +320,10 @@ export function mountCompanionOverlayDocument(
 
   let workArea = normalizeWorkArea(bootstrap.workArea);
   const { openMainWindow, setSnoozed, setPreferences, selectDisplay } = bridge.companion;
+  let passes = true;
+  const shape = bootstrap.platform === "win32"
+    ? watchOverlayShape(rootEl, () => workArea, (rects) => bridge.companion.setPointerPassthrough({ passthrough: passes, shape: rects }))
+    : null;
   const mount = mountCompanionOverlay(
     rootEl,
     {
@@ -341,12 +346,14 @@ export function mountCompanionOverlayDocument(
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
       roamConfig: options.roamConfig,
+      onActorHitChange: shape?.onActorHitChange,
       onRuntimeReady: (runtime) => {
         runtimeRef = runtime;
         options.onRuntimeReady?.(runtime);
       },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
+          passes = passthrough;
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
         },
         onTalk(event, { connectionId, anchor }) {
@@ -522,6 +529,7 @@ export function mountCompanionOverlayDocument(
         try { off(); } catch { /* ignore */ }
       }
       cleanups.length = 0;
+      shape?.dispose();
       mount.unmount();
     },
   };
