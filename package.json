@@ -47,7 +47,11 @@
         "arm64"
       ]
     },
+    "patchedDependencies": {
+      "expo-modules-jsi@57.0.4": "patches/expo-modules-jsi@57.0.4.patch"
+    },
     "overrides": {
+      "expo-modules-jsi": "57.0.4",
       "jsdom>canvas": "-"
     }
   },

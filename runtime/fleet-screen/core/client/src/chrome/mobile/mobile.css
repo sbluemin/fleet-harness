@@ -38,6 +38,10 @@
 }
 .mobile-console[data-menu="true"] .mobile-shade { opacity: 1; pointer-events: auto; }
 .mobile-brand { font-weight: var(--weight-bold); font-size: var(--t-xl); letter-spacing: -.04em; padding: 18px 12px 22px; }
+.mobile-host { display: flex; align-items: center; gap: 8px; width: 100%; background: transparent; border: 0; color: inherit; }
+.mobile-host span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-host svg { width: 18px; height: 18px; flex: none; }
+.mobile-pair { padding: 0 4px 12px; }
 .mobile-section {
   display: flex;
   align-items: center;

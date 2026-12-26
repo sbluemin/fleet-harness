@@ -4,7 +4,8 @@ import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { AddServerForm, StoppedCardServerSwitcher } from "../../app/connection-status-card.js";
+import { useOptionalActiveServerStore, useScreenSlots, useServerRegistry, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { cardDraftKey, getQuickDraft } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
@@ -123,6 +124,10 @@ export default function MobileConsole() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const selectedGoal = page.kind === "objective" ? goals.find(g => g.id === page.id) : null;
   const server = useOptionalActiveServerStore();
+  const registry = useServerRegistry();
+  const qr = useScreenSlots().connections.manage?.scanAccessLink;
+  const serverLabel = useOptionalSlotValue(server?.connection.label ?? null, "");
+  const [pairing, setPairing] = useState(false);
   const chat = selectedGoal ? getQuickDraft(cardDraftKey(selectedGoal.commodoreId, selectedGoal.id), server).drawer : null;
 
   // Keep the existing objective chat draft and scroll state. Only its visibility is a history step.
@@ -199,7 +204,17 @@ export default function MobileConsole() {
         if (event.key === "Escape" && menu) { event.stopPropagation(); goBack(); }
       }}>
       <nav className="mobile-list" ref={drawer} inert={!split && !menu} aria-label={t("mobile.navigation")}>
-        <div className="mobile-brand">Fleet</div>
+        {qr && server ? <>
+          <button type="button" className="mobile-brand mobile-host" aria-expanded={pairing}
+            onClick={() => setPairing(!pairing)}>
+            <span>{serverLabel || "Fleet"}</span><ChevronGlyph direction={pairing ? "up" : "down"} />
+          </button>
+          {pairing && <div className="mobile-pair">
+            <StoppedCardServerSwitcher currentId={server.id} />
+            <AddServerForm submitLabel={t("screen.empty.addSubmit")} placeholder={t("screen.empty.addPlaceholder")}
+              onAdded={id => { setPairing(false); registry.select(id); }} />
+          </div>}
+        </> : <div className="mobile-brand">Fleet</div>}
         <button className="mobile-row" aria-current={page.kind === "admiral"} onClick={() => show(home)}>
           <AdmiralAvatar size={34} state={star} decorative />{admiral}
         </button>

@@ -603,6 +603,29 @@
   font-size: var(--t-sm);
 }
 
+/* The app can start without a home server, including with the keyboard open. */
+.screen-status-shell[data-pairing] {
+  overflow: auto;
+  align-items: safe center;
+  padding: var(--space-4);
+}
+.screen-status-shell[data-pairing] .screen-status-card {
+  border: 0;
+  background: transparent;
+  max-width: 360px;
+  padding: var(--space-2);
+}
+.screen-status-shell[data-pairing] h1 { margin: var(--space-2) 0 0; font-size: var(--t-xl); }
+.screen-status-shell[data-pairing] p { line-height: 1.6; word-break: keep-all; text-wrap: balance; }
+.screen-server-add-form[data-pairing] :is(.screen-server-btn, .screen-server-add-input) {
+  min-height: 46px;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: var(--t-lg);
+  border-radius: var(--radius-md);
+}
+.screen-server-add-form[data-pairing] .screen-server-add-input { margin-top: var(--space-2); }
+
 .screen-server-add-form {
   display: flex;
   flex-direction: column;

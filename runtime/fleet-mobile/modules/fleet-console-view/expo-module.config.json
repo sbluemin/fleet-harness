@@ -1,0 +1,10 @@
+{
+  "platforms": ["android", "apple"],
+  "android": {
+    "modules": ["com.dotobokuri.fleet.mobile.FleetMobileModule"]
+  },
+  "apple": {
+    "modules": ["FleetMobileModule"],
+    "appDelegateSubscribers": ["FleetLinkAppDelegateSubscriber"]
+  }
+}

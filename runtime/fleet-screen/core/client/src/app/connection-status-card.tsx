@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ConsoleManagementSurface } from "../chrome/components/console-management-surface.js";
 import { useConsoleActions } from "../runtime/console-profile.js";
 import type { ServerAddResult } from "../../../../slots/index.js";
@@ -40,6 +40,7 @@ export function AddServerForm({
   const slots = useScreenSlots();
   const t = useT();
   const manage = slots.connections.manage;
+  const picker = useRef<HTMLInputElement>(null);
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<ServerAddFailure | "generic" | null>(null);
@@ -53,12 +54,13 @@ export function AddServerForm({
 
   if (!manage) return null;
 
-  const submit = async (raw: string): Promise<void> => {
-    const trimmed = raw.trim();
-    if (!trimmed || busy) return;
+  const submit = async (raw: string | File | undefined): Promise<void> => {
+    if (busy) return;
     setBusy(true);
     setErrorState(null);
     try {
+      const trimmed = typeof raw === "string" ? raw.trim() : (await manage.scanAccessLink?.(raw))?.trim();
+      if (!trimmed) return;
       const result = await manage.add(trimmed);
       const outcome = describeServerAddResult(result, t);
       if (outcome.kind === "added") {
@@ -77,10 +79,9 @@ export function AddServerForm({
       } else {
         setErrorState(result as ServerAddFailure);
       }
-    } catch (err) {
-      // 예외 원문은 사람에게 절대 보이지 않고 일반 문장과 콘솔 기록으로만 다룬다.
-      console.error("[fleet-screen] ServerManagement.add failed", err);
-      setErrorState("generic");
+    } catch {
+      console.error("[fleet-screen] Console pairing failed");
+      setErrorState(raw instanceof File ? { ok: false, reason: "pairing_target_invalid" } : "generic");
     } finally {
       setBusy(false);
     }
@@ -89,12 +90,28 @@ export function AddServerForm({
   return (
     <form
       className="screen-server-add-form"
+      data-pairing={!!manage.scanAccessLink || undefined}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(link);
       }}
     >
+      {manage.scanAccessLink && <>
+        <button type="button" className="screen-server-btn is-primary" disabled={busy} onClick={() => void submit(undefined)}>
+          {t("screen.empty.scan")}
+        </button>
+        <input hidden ref={picker} type="file" accept="image/*" onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void submit(file);
+        }} />
+        <button type="button" className="screen-server-btn" disabled={busy} onClick={() => picker.current?.click()}>
+          {t("screen.empty.image")}
+        </button>
+      </>}
       <input
+        autoComplete="off"
+        spellCheck={false}
         type="text"
         className="screen-server-add-input"
         value={link}
@@ -103,7 +120,7 @@ export function AddServerForm({
         disabled={busy}
       />
       <div className="screen-server-add-actions">
-        <button type="submit" className="screen-server-btn is-primary" disabled={busy || link.trim().length === 0}>
+        <button type="submit" className="screen-server-btn is-primary" hidden={!!manage.scanAccessLink && !link.trim()} disabled={busy || link.trim().length === 0}>
           {submitLabel}
         </button>
       </div>
@@ -300,6 +317,10 @@ export function StoppedConnectionCard({
         <StoppedCardServerSwitcher currentId={store.id} />
       )}
 
+      {!scoped && slots.connections.manage?.scanAccessLink && status !== "unauthorized" && (
+        <AddServerForm submitLabel={t("screen.empty.addSubmit")} placeholder={t("screen.empty.addPlaceholder")}
+          onAdded={id => serverRegistry.select(id)} onAddNotice={handleAddNotice} />
+      )}
       {managing && <ConsoleManagementSurface key={store.id} store={store} onClose={() => setManaging(false)} />}
     </div>
   );

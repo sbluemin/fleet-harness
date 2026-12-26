@@ -127,9 +127,9 @@ Switching accounts or providers starts a new CLI conversation, as does restartin
 
 Console listens on localhost by default. It stores sessions, memory, and settings under `~/.fleet` on the host computer.
 
-To pair Fleet Desktop on another computer, turn on Remote access in Settings. Browsers can only open a local Console.
+To pair Fleet Desktop or the Fleet app on iOS or Android, turn on Remote access in Settings. Browsers can only open a local Console.
 
-Paste the single-use `fleet://join?code=...` link into Fleet Desktop within 15 minutes. The app checks the TLS certificate fingerprint before sending the pairing request.
+On your phone, choose **Scan QR code** in Fleet and scan the code shown on your computer. You can also choose a QR image or paste the single-use `fleet://join?code=...` link into Fleet on mobile or Desktop within 15 minutes. The app checks the TLS certificate fingerprint before sending the pairing request.
 
 ## CLI reference
 

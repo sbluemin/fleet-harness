@@ -34,6 +34,10 @@ const SKIPPED_DIRS = new Set([
   ".vite",
   "release",
   ".stage",
+  "android",
+  "ios",
+  ".expo",
+  ".gradle",
   ".build",
   "test-results",
 ]);
@@ -71,6 +75,16 @@ export const DESKTOP_BRIDGE_PREFIXES = [
   "runtime/fleet-desktop/bridge/",
 ];
 
+/**
+ * R4 folder split for runtime/fleet-mobile/.
+ * Matched prefixes are the bundled web entry side (R4 entry point); everything else in
+ * runtime/fleet-mobile/ is the React Native app shell / native tooling side.
+ */
+export const MOBILE_WEB_PREFIXES = [
+  "runtime/fleet-mobile/web/",
+  "runtime/fleet-mobile/src/web/",
+];
+
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
 export function isProtocolNodeOnly(relPath) {
@@ -85,6 +99,10 @@ export function classifySourceZone(relPath) {
     if (DESKTOP_BRIDGE_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return { topPackage: top, zone: "desktop-bridge" };
     const isRenderer = DESKTOP_RENDERER_PREFIXES.some((prefix) => relPath.startsWith(prefix));
     return { topPackage: top, zone: isRenderer ? "desktop-renderer" : "desktop-main" };
+  }
+  if (top === "fleet-mobile") {
+    const isWeb = MOBILE_WEB_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+    return { topPackage: top, zone: isWeb ? "mobile-web" : "mobile-shell" };
   }
   return { topPackage: top, zone: top };
 }
@@ -294,7 +312,7 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
     };
   }
 
-  // R2: fleet-core never imports fleet-screen, fleet-web, fleet-desktop, or fleet-console.
+  // R2: fleet-core never imports fleet-screen, fleet-web, fleet-desktop, fleet-mobile, or fleet-console.
   if (fromTop === "fleet-core") {
     if (target.topPackage !== "fleet-core" && target.topPackage !== "fleet-protocol" && target.topPackage !== "fleet-openui") {
       return {
@@ -307,7 +325,7 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
     return null;
   }
 
-  // R3: fleet-screen never imports fleet-core, fleet-web, fleet-desktop, or fleet-console.
+  // R3: fleet-screen never imports fleet-core, fleet-web, fleet-desktop, fleet-mobile, or fleet-console.
   // R1: fleet-screen never imports a Node-only part of fleet-protocol.
   if (fromTop === "fleet-screen") {
     if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
@@ -329,9 +347,9 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
     return null;
   }
 
-  // R4: entry points (all of fleet-web, Desktop renderer) import workspace code
+  // R4: entry points (all of fleet-web, Desktop renderer, Mobile web) import workspace code
   // only from fleet-screen, fleet-protocol (non-Node-only), and their own package.
-  if (zone === "fleet-web" || zone === "desktop-renderer") {
+  if (zone === "fleet-web" || zone === "desktop-renderer" || zone === "mobile-web") {
     if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
       return {
         rule: "R1",
@@ -346,6 +364,27 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
         from: fromRel,
         to: target.target,
         reason: `entry point (${zone}) must not import ${target.topPackage} (${target.target})`,
+      };
+    }
+    return null;
+  }
+
+  // Mobile React Native shell (non-web side of fleet-mobile): only fleet-protocol (non-Node-only) and fleet-mobile.
+  if (zone === "mobile-shell") {
+    if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
+      return {
+        rule: "R1",
+        from: fromRel,
+        to: target.target,
+        reason: `fleet-mobile shell must not import Node-only protocol file ${target.target}`,
+      };
+    }
+    if (target.topPackage !== "fleet-mobile" && target.topPackage !== "fleet-protocol") {
+      return {
+        rule: "R4",
+        from: fromRel,
+        to: target.target,
+        reason: `fleet-mobile shell must not import ${target.topPackage} (${target.target})`,
       };
     }
     return null;
