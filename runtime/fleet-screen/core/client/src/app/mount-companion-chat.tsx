@@ -167,6 +167,8 @@ type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
 
 export interface CompanionChatOptions {
   readonly initialTarget: CompanionChatTarget;
+  /** CSS 한 픽셀이 창에서 차지하는 길이(DIP). */
+  readonly getZoomFactor?: () => number;
   readonly initialTheme?: CompanionChatTheme;
   readonly initialLocale?: string;
   /** 이 창에서 일어난 일. 창을 가진 쪽이 공용 규칙을 돌려 `setTarget`으로 돌려준다. */
@@ -191,7 +193,7 @@ export interface CompanionChatHandle extends ScreenHandle {
 /** 별도 창 문서가 대상과 함께 들고 있는 것. */
 interface CompanionWindowState {
   readonly card: CompanionBounds;
-  readonly ways: AdmiralWaysPlacement | null;
+  readonly waysPlacement: AdmiralWaysPlacement | null;
   readonly measured: boolean;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
@@ -463,10 +465,18 @@ function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) 
 const BESIDE = ".companion-admiral-ways[data-open]";
 const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-root > *, ${BESIDE}`;
 
+const actualSize = (): number => 1;
+
+function subscribeWindowSize(notify: () => void): () => void {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+}
+
 function useQuickOverflow(
   shellRef: RefObject<HTMLElement | null>,
   active: boolean,
   height: number,
+  zoom: number,
   placed: boolean,
   onSize: ((size: CompanionQuickSize) => void) | undefined,
 ): void {
@@ -492,7 +502,14 @@ function useQuickOverflow(
         right = Math.max(right, box.right - card.right);
         left = Math.max(left, card.left - box.left);
       }
-      const size = { height, top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left), drawn };
+      const size = {
+        height,
+        top: Math.ceil(top * zoom),
+        right: Math.ceil(right * zoom),
+        bottom: Math.ceil(bottom * zoom),
+        left: Math.ceil(left * zoom),
+        drawn,
+      };
       const key = JSON.stringify(size);
       if (key === told) return;
       told = key;
@@ -514,10 +531,11 @@ function useQuickOverflow(
       cancelAnimationFrame(frame);
       cancelAnimationFrame(drawing);
     };
-  }, [active, height, onSize, placed, shellRef]);
+  }, [active, height, zoom, onSize, placed, shellRef]);
 }
 
 function CompanionChatApp({
+  getZoomFactor = actualSize,
   uiStore,
   sseHub,
   openExternal,
@@ -527,6 +545,7 @@ function CompanionChatApp({
   onOpenMainWindow,
   onSelectServer,
 }: {
+  readonly getZoomFactor: CompanionChatOptions["getZoomFactor"];
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
   readonly openExternal: (url: string) => void;
@@ -559,9 +578,13 @@ function CompanionChatApp({
   const quick = ui.form === "quick";
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
-  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, ui.measured && ui.card.height === quickHeight, onQuickSize);
+  // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
+  // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
+  const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
+  const heightDip = Math.ceil(quickHeight * zoom);
+  useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
-  const moves = useCardMoves(placed);
+  const moves = useCardMoves(placed, zoom);
   const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
@@ -678,7 +701,12 @@ function CompanionChatApp({
         <div
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
-          style={{ left: ui.card.x, top: ui.card.y, width: ui.card.width, height: ui.card.height }}
+          style={{
+            left: ui.card.x / zoom,
+            top: ui.card.y / zoom,
+            width: ui.card.width / zoom,
+            height: ui.card.height / zoom,
+          }}
           data-placed={placed || undefined}
           data-moves={moves}
           data-widened={widened}
@@ -717,9 +745,9 @@ function CompanionChatApp({
           <div className="console-area-popup-root" ref={bindPopupRootRef} />
           {ui.form === "chat" ? <CompanionChatEdges onResize={handleResize} /> : null}
         </div>
-        {quick && placed && ui.ways && activeServer ? (
+        {quick && placed && ui.waysPlacement && activeServer ? (
           <CompanionKeyboardWays
-            placement={ui.ways}
+            placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
             locale={locale}
             onTalk={uiStore.send}
             onOpenFlow={() => onOpenMainWindow({ connectionId: activeServer.id, screen: { surface: "flow" } })}
@@ -870,7 +898,7 @@ export function mountCompanionChat(
     locale: initialLocale,
     connection: "connecting",
     card: options.initialTarget.card,
-    ways: options.initialTarget.ways ?? null,
+    waysPlacement: options.initialTarget.ways ?? null,
     measured: options.initialTarget.measured === true,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
@@ -1223,7 +1251,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, ways: next.ways ?? null, measured: next.measured === true });
+    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true });
     uiStore.follow(next);
   };
 
@@ -1234,6 +1262,7 @@ export function mountCompanionChat(
         <GroupClusterProvider value={objectivesClusterSource}>
           <ScreenPopupLayerProvider screenRoot={root} target="console-area">
             <CompanionChatApp
+              getZoomFactor={options.getZoomFactor}
               uiStore={uiStore}
               sseHub={sseHub}
               openExternal={(url) => slots.shell.openExternal(url)}

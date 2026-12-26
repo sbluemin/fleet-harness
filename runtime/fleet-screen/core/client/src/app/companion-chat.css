@@ -513,6 +513,8 @@
 }
 
 .companion-chat-edge {
+  /* 대화와 입안 무대의 머리 위에서도 창 이동보다 크기 조절이 먼저다. */
+  -webkit-app-region: no-drag;
   position: absolute;
   z-index: 61;
   touch-action: none;
