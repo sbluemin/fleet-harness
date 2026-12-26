@@ -2466,6 +2466,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     async openMainWindow(input?: CompanionOpenMainWindowInput) {
+      const hasTarget = input?.connectionId !== undefined
+        || input?.commodoreId !== undefined
+        || input?.objectiveId !== undefined
+        || input?.surface !== undefined
+        || input?.askId !== undefined;
+      if (!hasTarget) {
+        // 대상이나 화면을 지정하지 않았으면 마지막에 보던 서버와 화면 그대로 메인 창만 앞으로 꺼낸다.
+        previousFrontAppPid = null;
+        void Promise.resolve(deps.showMainWindow()).catch((error: unknown) => {
+          deps.log?.(`companion openMainWindow failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+        return { ok: true };
+      }
       const targetConnectionId = input?.connectionId !== undefined
         ? resolveAllowedConnectionId(input.connectionId)
         : (chatConnectionId ?? serverConnectionId());

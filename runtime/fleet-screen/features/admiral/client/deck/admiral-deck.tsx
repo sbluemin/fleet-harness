@@ -10,6 +10,8 @@ import type { AdmiralPlan, AdmiralPlanEdit, AdmiralPlanLine, AdmiralPlanShip } f
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   ADMIRAL_DECK_BRIDGE, ADMIRAL_DECK_SHORT,
+  ADMIRAL_WAYS_SIZE,
+  admiralWaysWidth,
   computeAdmiralDeckSpot,
   type CompanionBounds,
   type CompanionPlacementAnchor,
@@ -85,6 +87,7 @@ export interface AdmiralDeckProps {
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 접는 움직임이 끝났다. 화면 위의 제독이 이어 선다. */
   readonly onGone: () => void;
+  readonly onOpenFlow?: (() => void) | undefined;
   readonly onOpenConsole?: (() => void) | undefined;
   /**
    * 제독을 끌어 갑판째 옮겼다. 호스트는 `anchor`를 그 자리로 바꾼다. `dragging`이면 아직 끄는 중에 `area`를 벗어났다는 뜻이고,
@@ -148,7 +151,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenConsole, onMove, onScreen }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -710,17 +713,23 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         {admiralThinks ? <Dots /> : null}
       </button>
       <div className="admiral-deck-ways" data-admiral-deck-hit={waysOpen ? "" : undefined}>
-        <AdmiralWaysBox
-          open={waysOpen}
-          placement={{ side: "below", x: Math.max(0, Math.min(spot.width - 156, spot.star.x - spot.x - 78)), y: 0 }}
-          area={{ width: spot.width, height: 34 }}
-          chatOpen={false}
-          t={companionT}
-          boxRef={waysBox}
-          onChat={chooseWay(() => onTalk({ type: "toggle-chat" }))}
-          onConsole={onOpenConsole ? chooseWay(() => { onTalk({ type: "console" }); onOpenConsole(); }) : undefined}
-          onLeave={() => { ways.current?.close(true); starRef.current?.focus({ preventScroll: true }); }}
-        />
+        {(() => {
+          const waysWidth = admiralWaysWidth(1 + (onOpenFlow ? 1 : 0) + (onOpenConsole ? 1 : 0));
+          return (
+            <AdmiralWaysBox
+              open={waysOpen}
+              placement={{ side: "below", x: Math.max(0, Math.min(spot.width - waysWidth, spot.star.x - spot.x - waysWidth / 2)), y: 0 }}
+              area={{ width: spot.width, height: ADMIRAL_WAYS_SIZE.height }}
+              chatOpen={false}
+              t={companionT}
+              boxRef={waysBox}
+              onChat={chooseWay(() => onTalk({ type: "toggle-chat" }))}
+              onFlow={onOpenFlow ? chooseWay(() => { onTalk({ type: "console" }); onOpenFlow(); }) : undefined}
+              onConsole={onOpenConsole ? chooseWay(() => { onTalk({ type: "console" }); onOpenConsole(); }) : undefined}
+              onLeave={() => { ways.current?.close(true); starRef.current?.focus({ preventScroll: true }); }}
+            />
+          );
+        })()}
       </div>
 
       <div ref={bodyRef} className="admiral-deck-body" inert={sailing || !open}>

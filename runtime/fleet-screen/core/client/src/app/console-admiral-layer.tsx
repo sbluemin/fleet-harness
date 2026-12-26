@@ -403,7 +403,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             setPlaced(null);
             requestAnimationFrame(() => runtimeRef.current?.leaveKeepOut());
           }}
-          onOpenConsole={openFleetFlow}
+          onOpenFlow={openFleetFlow}
           onMove={(next, dragging) => {
             if (dragging) return;
             setAnchor(next);
