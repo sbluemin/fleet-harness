@@ -3,6 +3,7 @@ import { createWorldActivityRegistry } from "./activity-registry.js";
 import { alpineSledActivity } from "./alpine-sled/index.js";
 import { bathSaltsActivity } from "./bath-salts/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
+import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
 import { mushroomCodexActivity } from "./mushroom-codex/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
@@ -10,6 +11,7 @@ import { shellSnackShareActivity } from "./shell-snack-share/index.js";
 import { soundBottlesActivity } from "./sound-bottles/index.js";
 import { steleStoryActivity } from "./stele-story/index.js";
 import { stoneTowerActivity } from "./stone-tower/index.js";
+import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 import { wetlandBoatActivity } from "./wetland-boat/index.js";
 
 /**
@@ -30,6 +32,8 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   mushroomCodexActivity,
   bathSaltsActivity,
   soundBottlesActivity,
+  sunflowerHideSeekActivity,
+  landmarkThoughtsActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);
