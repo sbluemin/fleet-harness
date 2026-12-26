@@ -1835,7 +1835,7 @@
   }
 }
 
-.command-board-card .command-board-review-pill.is-stopped { color: var(--text-secondary); }
+.command-board-card .command-board-review-pill.is-decision.is-stopped { color: var(--text-secondary); }
 .command-board-holds-stack:has(.is-stopped) { border-left-color: var(--surface-rule-soft); }
 
 .command-board-holds-stack {
