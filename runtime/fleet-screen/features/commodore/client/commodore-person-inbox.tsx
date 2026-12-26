@@ -11,11 +11,13 @@ import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
  * (`GroupConversation`의 `decision`)과 사령관 입력창(`CommodoreComposer`의 `decisionDock`).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
+import { readAllObjectives } from "../../objectives/client/objectives-state.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
@@ -70,6 +72,12 @@ export interface CommodoreDecisionAskRequest {
   readonly nonce: number;
 }
 
+// 모바일 목표 화면으로 이동하면 대화가 내려간다. 돌아올 때 같은 결정만 한 번 복원한다.
+const decisionReturn = createServerBucket<{ target: { scope: string; id: string } | null }>({
+  key: "commodore:decision-return",
+  create: () => ({ target: null }),
+});
+
 const EMPTY_IDS: readonly string[] = [];
 
 export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, compactOpen = true, requestedAsk = null, onEnded }: {
@@ -87,15 +95,22 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const { view } = useCommodore(theaterId);
   const board = useObjectiveTheater(theaterId);
   const asks = openAsks(theaterId);
-  const serverId = useOptionalActiveServerStore()?.id ?? getActiveServer()?.id ?? "";
+  const navigation = useContext(CommodoreLinkNavigation);
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const serverId = server?.id ?? "";
   const scopeKey = `${serverId}\0${theaterId}`;
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(theaterId), () => finishedObjectives(theaterId));
   useEffect(() => { if (theaterId && !finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
+  const mobile = navigation !== null;
+  const back = decisionReturn.useActive();
+  const returningId = navigation && !requestedAsk && back.target?.scope === scopeKey ? back.target.id : null;
+  useEffect(() => { if (mobile) back.target = null; }, [back, scopeKey, mobile]);
+  const [missing, setMissing] = useState<string | null>(null);
   const [answeredState, setAnsweredState] = useState<{ readonly scope: string; readonly ids: readonly string[] }>({ scope: scopeKey, ids: EMPTY_IDS });
   const answered = answeredState.scope === scopeKey ? answeredState.ids : EMPTY_IDS;
   // 기본은 한 줄 바(접힘)다. 제목을 누를 때(또는 명시적 질문 요청 nonce당 1회)만 펼쳐지고, 새 결정이 도착해도 저절로 펼쳐지지 않는다.
-  const [focus, setFocus] = useState<{ readonly scope: string; readonly id: string | null; readonly index: number }>({ scope: scopeKey, id: null, index: 0 });
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ readonly scope: string; readonly id: string | null; readonly index: number }>({ scope: scopeKey, id: returningId, index: 0 });
+  const [openKey, setOpenKey] = useState<string | null>(returningId ? `${scopeKey}\0${returningId}` : null);
   // 현재 요청 키 하나만 기억한다: applied는 1회 펼침 적용, manual은 수동 탐색·선택으로 요청 제어를 넘긴 상태.
   const [appliedRequest, setAppliedRequest] = useState<string | null>(null);
   const [manualRequest, setManualRequest] = useState<string | null>(null);
@@ -207,7 +222,13 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
 
   const openObjective = (item: InboxItem) => {
     if (!item.objectiveId) return;
-    openObjectiveFromCluster(item.theaterId, item.objectiveId);
+    if (!navigation) return openObjectiveFromCluster(item.theaterId, item.objectiveId);
+    if (!readAllObjectives(server).some(goal => goal.id === item.objectiveId)) {
+      setMissing(currentKey);
+      return;
+    }
+    back.target = { scope: scopeKey, id: item.id };
+    navigation.openObjective(item.objectiveId);
   };
   const go = (step: number) => {
     if (items.length === 0) return;
@@ -224,6 +245,9 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const toggleDetail = () => {
     setFocus({ scope: scopeKey, id: current.id, index });
     setOpenKey(open ? null : currentKey);
+    if (navigation && !open && currentKey) {
+      setCardFocusRequest(prev => ({ key: currentKey, nonce: (prev?.nonce ?? 0) + 1 }));
+    }
     if (requestKey !== null) {
       setAppliedRequest(requestKey);
       if (current.id !== requestedItemId) setManualRequest(requestKey);
@@ -263,8 +287,8 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
           : <span className="commodore-decision-title-text">{!compact && !open && !singleAskText && <SwarmGlyph mode={current.executionMode} />}{compact ? collapseLabel : title}</span>}
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
-      {!open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
-      {!blockedTarget ? <ExtendAction key={`extend:${current.id}`} item={current} theaterId={theaterId} language={language} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
+      {!navigation && !open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
+      {(!navigation || open) && !blockedTarget ? <ExtendAction key={`extend:${current.id}`} item={current} theaterId={theaterId} language={language} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
     </div>
   );
 
@@ -274,6 +298,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
         {showCard ? (
           <DecisionCard
             key={currentKey}
+            missing={missing === currentKey}
             item={current}
             theaterId={theaterId}
             contextTheaterId={contextTheaterId}
@@ -378,12 +403,13 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
   );
 }
 
-/** 제목을 눌러 펼친 내용 — 목표 연결 결정의 머리(아바타·목표 제목·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%까지 자라고 그 안에서 스크롤한다. */
-function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce = null, onEnded, onAnswered, openObjective }: {
+/** 제목을 눌러 펼친 내용 — 목표 연결 결정의 머리(아바타·목표 제목·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%(모바일 52%)까지 자라고 그 안에서 스크롤한다. */
+function DecisionCard({ missing, item, theaterId, contextTheaterId, language, focusNonce = null, onEnded, onAnswered, openObjective }: {
   readonly item: InboxItem;
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly language: "en" | "ko";
+  readonly missing: boolean;
   readonly focusNonce?: number | null | undefined;
   readonly onEnded: ((error: unknown) => void) | undefined;
   readonly onAnswered: (id: string) => void;
@@ -391,6 +417,7 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce 
 }) {
   const t = getT(language);
   const ref = useRef<HTMLDivElement | null>(null);
+  const mobile = useContext(CommodoreLinkNavigation) !== null;
   const appliedFocusNonceRef = useRef<number | null>(null);
   const [fadeBottom, setFadeBottom] = useState(false);
   const syncFade = useCallback(() => {
@@ -404,7 +431,7 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce 
     if (!card) return;
     const host = card.closest<HTMLElement>(HOST_SELECTOR);
     const measure = () => {
-      if (host) card.style.setProperty("--decision-cap", `${Math.round(host.clientHeight * CARD_CAP_RATIO)}px`);
+      if (host) card.style.setProperty("--decision-cap", `${Math.round(host.clientHeight * (mobile ? 0.52 : CARD_CAP_RATIO))}px`);
       syncFade();
     };
     measure();
@@ -413,23 +440,30 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce 
     if (host) observer.observe(host);
     observer.observe(card);
     return () => observer.disconnect();
-  }, [item.id, syncFade]);
+  }, [item.id, syncFade, mobile]);
   useEffect(() => {
-    if (focusNonce === null || appliedFocusNonceRef.current === focusNonce) return;
-    appliedFocusNonceRef.current = focusNonce;
+    if (focusNonce === null || (!mobile && appliedFocusNonceRef.current === focusNonce)) return;
     const rafId = window.requestAnimationFrame(() => {
       const card = ref.current;
       if (!card || !card.isConnected) return;
+      appliedFocusNonceRef.current = focusNonce;
+      if (mobile) {
+        const target = card.querySelector<HTMLElement>(".group-card-choice-pick, .group-card-own") ?? card;
+        target.focus({ preventScroll: true });
+        const overflow = target.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom;
+        if (overflow > 0) card.scrollTop += overflow;
+        return;
+      }
       card.scrollIntoView?.({ block: "nearest" });
       card.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [focusNonce]);
+  }, [focusNonce, mobile]);
   return (
     <div
       ref={ref}
       className="commodore-decision-card"
-      tabIndex={item.kind === "ask" ? -1 : undefined}
+      tabIndex={mobile || item.kind === "ask" ? -1 : undefined}
       data-commodore-ask-id={item.ask?.id}
       data-fade-bottom={fadeBottom ? "" : undefined}
       onScroll={syncFade}
@@ -441,6 +475,7 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce 
           <button type="button" className="group-chat-link commodore-person-inbox-open" onClick={openObjective}>{t("commodore.inbox.open")}</button>
         </div>
       ) : null}
+      {missing && <div role="status">{t("commodore.board.ask.missing")}</div>}
       <InboxBody item={item} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={onAnswered} openObjective={openObjective} />
     </div>
   );

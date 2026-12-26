@@ -1,3 +1,4 @@
+import { MobileAskContext } from "./mobile-ask-context.js";
 import { createDecisionDraft } from "../../../../shared/conversation/decision-draft.js";
 import type { ConversationDecision, ConversationSpeaker, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -46,6 +47,8 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   const draft = decision.draft ?? localDraft;
   const snapshot = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { picks, texts } = snapshot;
+  const mobile = React.useContext(MobileAskContext);
+  const [notes, setNotes] = React.useState<Record<string, boolean>>({});
   // An empty array or string means the person cleared their answer.
   const untouched = (state: typeof snapshot, id: string) => state.picks[id] === undefined && state.texts[id] === undefined;
   const canFill = decision.questions.some(({ id, evidence }) => evidence && untouched(snapshot, id));
@@ -80,7 +83,11 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
     const now = current.picks[questionId] ?? [];
     const on = now.includes(optionId);
     const selected = multi ? (on ? now.filter((id) => id !== optionId) : [...now, optionId]) : (on ? [] : [optionId]);
-    return { ...current, picks: { ...current.picks, [questionId]: selected } };
+    // 단일 선택을 바꿀 때 이전 직접 답이나 설명을 새 선택에 붙이지 않는다.
+    return {
+      picks: { ...current.picks, [questionId]: selected },
+      texts: mobile && !multi ? { ...current.texts, [questionId]: "" } : current.texts,
+    };
   });
 
   const submit = async () => {
@@ -107,13 +114,22 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   const hasEvidence = decision.questions.some((q) => q.evidence);
   const hasFoot = !inlineSend || failed || giveBackFailed || Boolean(decision.route) || hasEvidence || Boolean(giveBack);
   const sendLabel = sending ? t("group.decision.sending") : t(many ? "group.decision.sendAll" : "group.decision.send");
+  const summary = mobile && ready && !sending ? decision.questions.map((q) => {
+    const ids = picks[q.id] ?? [];
+    const choice = q.multiSelect && ids.length ? mobile.selected(ids.length) : q.options.find(o => ids.includes(o.id))?.label;
+    return [choice, texts[q.id]?.trim()].filter(Boolean).join(" — ");
+  }).join(" · ") : "";
   const sendButton = (
     <button type="button" className="group-card-send" disabled={!submitPath || !ready || busy} onClick={() => { void submit(); }}>
-      {sendLabel}
+      {summary && <span className="group-card-answer-preview">{summary}</span>}{sendLabel}
     </button>
   );
   const idBase = React.useId();
   const questions = decision.questions.map((question, at) => {
+    const count = picks[question.id]?.length ?? 0;
+    // 복원한 초안에 두 값이 모두 있으면 글은 추가 설명이다.
+    const note = mobile && count > 0 && (question.multiSelect || notes[question.id] || texts[question.id]);
+    const label = note ? mobile.note : t("group.decision.own");
     const ownInput = (
       <input
         className="group-card-own"
@@ -121,11 +137,14 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
         value={texts[question.id] ?? ""}
         maxLength={decision.answerMaxLength}
         disabled={busy}
-        placeholder={t("group.decision.own")}
-        aria-label={t("group.decision.own")}
+        placeholder={label}
+        aria-label={label}
         onChange={(event) => {
           const value = event.target.value;
-          draft.update((current) => ({ ...current, texts: { ...current.texts, [question.id]: value } }));
+          draft.update((current) => ({
+            picks: mobile && !question.multiSelect && !note ? { ...current.picks, [question.id]: [] } : current.picks,
+            texts: { ...current.texts, [question.id]: value },
+          }));
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
@@ -157,6 +176,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
             if (busy) return;
             const control = (event.target as Element).closest(ROW_CONTROLS);
             if (control && control !== event.currentTarget && event.currentTarget.contains(control) && !control.classList.contains("group-card-choice-pick")) return;
+            if (mobile && !question.multiSelect) setNotes(prev => ({ ...prev, [question.id]: false }));
             toggle(question.id, option.id, question.multiSelect);
           };
           return (
@@ -175,6 +195,16 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
             </div>
           );
         })}
+        {mobile && question.multiSelect && <span aria-live="polite">{mobile.selected(count)}</span>}
+        {mobile && !question.multiSelect && count > 0 && (
+          <button type="button" className="group-chat-link" disabled={busy} onClick={() => {
+            if (note) draft.update(current => ({
+              picks: { ...current.picks, [question.id]: [] },
+              texts: { ...current.texts, [question.id]: "" },
+            }));
+            setNotes(prev => ({ ...prev, [question.id]: !note }));
+          }}>{note ? t("group.decision.own") : mobile.addNote}</button>
+        )}
         {inlineSend && isLast ? (
           <div className="group-card-own-row">
             {ownInput}
