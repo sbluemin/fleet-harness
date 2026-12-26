@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { NOFOLLOW_FLAG } from "@fleet-console/infra";
+import { isContainedPath, isPlainObject, lstatOrNull } from "./migration-files.js";
 import { MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { inside } from "./contained-path.js";
 import { COMMODORE_ID } from "./entities.js";
@@ -609,29 +610,6 @@ function inspectHasExecutableRuns(dir: string, manifest: Record<string, unknown>
   }
 
   return false;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function lstatOrNull(target: string): fs.Stats | null {
-  try { return fs.lstatSync(target); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-function isContainedPath(root: string, target: string): boolean {
-  try {
-    const realRoot = fs.realpathSync.native(root);
-    const realTarget = fs.realpathSync.native(target);
-    const relative = path.relative(realRoot, realTarget);
-    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
-  } catch {
-    return false;
-  }
 }
 
 function ensureExistingContainedDirectory(root: string, dir: string): void {

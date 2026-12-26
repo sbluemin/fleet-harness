@@ -2240,6 +2240,19 @@ function samePath(a: readonly string[] | null, b: readonly string[] | null): boo
   return a.every((item, idx) => item === b[idx]);
 }
 
+function isTomlBlockEnabled(block: TomlBlock): boolean {
+  let enabled = true;
+  for (let i = 1; i < block.lines.length; i++) {
+    const entry = block.lines[i]!;
+    if (entry.insideMultiline) continue;
+    const assign = parseTomlAssignment(entry.text);
+    if (assign && assign.keyPath.length === 1 && assign.keyPath[0] === "enabled") {
+      enabled = stripTomlComment(assign.rhs) !== "false";
+    }
+  }
+  return enabled;
+}
+
 function listCodexConfigPlugins(text: string): { readonly id: string; readonly enabled: boolean }[] {
   const { blocks } = parseTomlDocumentStrict(text);
   const status = new Map<string, boolean>();
@@ -2247,16 +2260,7 @@ function listCodexConfigPlugins(text: string): { readonly id: string; readonly e
     if (block.isArrayTable) continue;
     if (block.headerPath?.length === 2 && block.headerPath[0] === "plugins") {
       const id = block.headerPath[1]!;
-      let enabled = true;
-      for (let i = 1; i < block.lines.length; i++) {
-        const entry = block.lines[i]!;
-        if (entry.insideMultiline) continue;
-        const assign = parseTomlAssignment(entry.text);
-        if (assign && assign.keyPath.length === 1 && assign.keyPath[0] === "enabled") {
-          enabled = stripTomlComment(assign.rhs) !== "false";
-        }
-      }
-      status.set(id, enabled);
+      status.set(id, isTomlBlockEnabled(block));
       continue;
     }
     const prefix = block.headerPath ?? [];
@@ -2289,16 +2293,7 @@ function listCodexConfigMcpServers(text: string): { readonly name: string; reado
     if (block.isArrayTable) continue;
     if (block.headerPath?.length === 2 && block.headerPath[0] === "mcp_servers") {
       const name = block.headerPath[1]!;
-      let enabled = true;
-      for (let i = 1; i < block.lines.length; i++) {
-        const entry = block.lines[i]!;
-        if (entry.insideMultiline) continue;
-        const assign = parseTomlAssignment(entry.text);
-        if (assign && assign.keyPath.length === 1 && assign.keyPath[0] === "enabled") {
-          enabled = stripTomlComment(assign.rhs) !== "false";
-        }
-      }
-      status.set(name, enabled);
+      status.set(name, isTomlBlockEnabled(block));
     }
   }
   return [...status.entries()].map(([name, enabled]) => ({ name, enabled }));
