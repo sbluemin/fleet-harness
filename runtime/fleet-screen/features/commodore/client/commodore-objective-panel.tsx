@@ -700,8 +700,11 @@ export function ObjectivePanelShell({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (document.querySelector(ESCAPE_BLOCKING_OVERLAY_SELECTOR)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      // 패널 위에 뜬 제독 대화창에서 누른 Esc는 그 창의 몫이다. 컴패니언에서는 패널이 대화창 안에 선다.
+      const chat = target?.closest(".companion-chat-shell");
+      if (chat && !chat.contains(splitRef.current ?? drawerColumnRef.current)) return;
       if (!isDrawerViewport) {
-        const target = event.target instanceof Element ? event.target : null;
         if (
           target !== null
           && !splitRef.current?.contains(target)
