@@ -1397,7 +1397,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const closeChatInternal = (
     emit = true,
     restoreFocus = true,
-    next = stepAdmiralTalk(talk.planning ? { ...talk, planning: false } : talk, { type: restoreFocus ? "close" : "outside" }),
+    // 창을 거두는 경로다. 포커스를 넘긴 뒤에는 콘솔로 돌아갈 때처럼 못 본 답을 남긴다.
+    next = stepAdmiralTalk({ ...talk, ways: false }, { type: restoreFocus ? "close" : "console" }),
   ): void => {
     chatShowGeneration += 1;
     clearPendingSelection();

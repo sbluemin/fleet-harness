@@ -116,12 +116,11 @@ function ServerChip({ store, active, language, onSelect }: {
   );
 }
 
-/** 연결된 서버가 둘 이상일 때만 제독 이름 아래에 선다. */
-export function CompanionServerSwitch({ active, language, onSelect, onShown }: {
+/** 연결된 서버가 둘 이상일 때만 창 손잡이에 표시한다. */
+export function CompanionServerSwitch({ active, language, onSelect }: {
   readonly active: ServerStore;
   readonly language: AdmiralLanguage;
   readonly onSelect: (connectionId: string) => void;
-  readonly onShown: (shown: boolean) => void;
 }) {
   const stores = useServerStores();
   const [connected, setConnected] = useState<readonly ServerStore[]>([]);
@@ -137,12 +136,7 @@ export function CompanionServerSwitch({ active, language, onSelect, onShown }: {
     sync();
     return () => { for (const off of offs) off(); };
   }, [active, stores]);
-  const shown = connected.length > 1;
-  useEffect(() => {
-    onShown(shown);
-    return () => onShown(false);
-  }, [onShown, shown]);
-  if (!shown) return null;
+  if (connected.length < 2) return null;
   return (
     <div className="companion-server-switch" role="group" aria-label={language === "ko" ? "서버 전환" : "Switch server"}>
       {connected.map((store) => (
