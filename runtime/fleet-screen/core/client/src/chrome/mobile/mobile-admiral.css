@@ -16,6 +16,36 @@
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
+  transition: opacity 200ms;
+}
+
+.mobile-admiral-screen[data-planning] > .mobile-admiral-chat {
+  opacity: 0.22;
+}
+
+.mobile-admiral-screen .admiral-deck-body {
+  display: flex;
+  max-height: var(--admiral-deck-room, none);
+  flex-direction: column;
+}
+.mobile-admiral-screen .admiral-deck-body > * { flex: none; }
+.mobile-admiral-screen .admiral-deck-body > :is(.admiral-deck-ask, .admiral-deck-pane) {
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
+}
+.mobile-admiral-screen .admiral-deck[data-short] :is(.admiral-deck-roll, footer) { display: none; }
+
+@media (max-width: 360px) {
+  .mobile-admiral-screen .admiral-deck .admiral-deck-sail {
+    min-width: 0;
+    padding: 0 10px;
+    font-size: var(--t-base);
+  }
+  .mobile-admiral-screen .admiral-deck .admiral-deck-helm {
+    gap: 2px;
+    padding-inline: 6px 10px;
+  }
 }
 
 .mobile-admiral-chat > .admiral-conv {

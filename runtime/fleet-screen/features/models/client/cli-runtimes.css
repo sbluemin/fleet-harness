@@ -117,6 +117,9 @@
   .cli-runtime-command-label { grid-column: 1 / -1; }
   .cli-runtimes-recheck, .cli-runtime-toggle { min-height: 36px; }
 }
+:root[data-view-mode="mobile"] .cli-runtime-main { grid-template-columns: auto minmax(0, 1fr); }
+:root[data-view-mode="mobile"] .cli-runtime-state { grid-column: 2; align-items: flex-start; text-align: left; }
+:root[data-view-mode="mobile"] .cli-runtime-actions { grid-column: 2; justify-content: flex-start; }
 @container models (max-width: 420px) {
   .cli-runtime-fold-inner, .cli-runtime-recover { padding-left: 0; }
 }
