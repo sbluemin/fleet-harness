@@ -21,6 +21,7 @@ import { useAllObjectives } from "../../../../../features/objectives/client/obje
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CommandBoardCardSheet } from "../../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import { MobileRegister } from "./mobile-register.js";
 import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
 
@@ -47,9 +48,11 @@ function CommodoreChat({ id, openObjective, openCommodore }: {
 }) {
   const language = useConsoleLocale();
   const openUIOpen = useCommodoreOpenUIPort(id, openObjective, openCommodore);
+  const owner = useCommodoreList().find(entry => entry.commodoreId === id);
   return (
     <CommodoreChatPane commodoreId={id} language={language} openUIOpen={openUIOpen}
       onOpenReportObjective={openObjective}
+      beforeComposer={owner && <MobileRegister key={id} owner={owner} openObjective={openObjective} />}
       openBoardAction={{
         label: getCommodoreT(language)("commodore.trail.open"),
         open: entry => { if (entry.objectiveId) openObjective(entry.objectiveId); },

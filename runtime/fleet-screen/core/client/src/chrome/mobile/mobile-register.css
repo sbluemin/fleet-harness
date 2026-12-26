@@ -1,0 +1,53 @@
+.mobile-register-open, .mobile-register button {
+  border: none;
+  border-radius: 10px;
+  padding: 0 12px;
+  min-height: 40px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+}
+.mobile-register-open { align-self: flex-start; color: var(--text-secondary); }
+.mobile-register-open:is(:hover, :focus-visible), .mobile-register button:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+}
+.mobile-register {
+  box-sizing: border-box;
+  width: min(408px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--canvas-side);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.mobile-register::backdrop { background: rgb(0 0 0 / 42%); }
+.mobile-register form { display: flex; flex-direction: column; gap: 14px; }
+.mobile-register h2 { margin: 0; font-size: var(--t-xl); }
+.mobile-register p, .mobile-register span { margin: 0; color: var(--text-secondary); font-size: var(--t-md); }
+.mobile-register label { font-size: var(--t-md); }
+.mobile-register span { float: right; }
+.mobile-register :is(input:not([type="radio"]), textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px solid var(--surface-rim);
+  border-radius: 10px;
+  background: var(--canvas-abyss);
+  color: inherit;
+  font-size: var(--t-lg);
+}
+.mobile-register :is(input:not([type="radio"]), textarea):focus { border-color: var(--text-secondary); }
+.mobile-register [role="alert"], .mobile-register label:has([aria-invalid="true"]) span { color: var(--coral); }
+.mobile-register form > div { display: flex; justify-content: flex-end; gap: 6px; }
+.mobile-register button[type="submit"] { background: var(--brass); color: var(--canvas-abyss); }
+.mobile-register button:disabled { opacity: .45; }
+.mobile-register fieldset { min-width: 0; border: 0; padding: 0; margin: 0; font-size: var(--t-md); }
+.mobile-register fieldset label { display: flex; gap: 10px; align-items: center; min-height: 40px; }
+.mobile-register input[type="radio"] { flex: none; accent-color: var(--brass); }
