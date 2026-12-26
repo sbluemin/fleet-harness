@@ -1,7 +1,7 @@
 import type { AgentChatJournalEvent } from "./chat-events.js";
 
 /** Search only person-facing lines. Never include thought, tool input/output or session metadata. */
-export function searchHistory(entries: readonly AgentChatJournalEvent[], needle: string, mask: (text: string) => string) {
+export function searchHistory(objectiveId: string, entries: readonly AgentChatJournalEvent[], needle: string, mask: (text: string) => string) {
   const lines: { seq: number; at: number | undefined; text: string; person: boolean }[] = [];
   let continuing = false;
   for (const { seq, at, event } of entries) {
@@ -11,8 +11,16 @@ export function searchHistory(entries: readonly AgentChatJournalEvent[], needle:
       continue;
     }
     continuing = event.kind === "text";
-    const text = event.kind === "dispatch" || event.kind === "turn-inject" || event.kind === "text" ? event.text : undefined;
-    if (text) lines.push({ seq, at, text, person: event.kind === "dispatch" || event.kind === "turn-inject" });
+    if (event.kind === "text") {
+      if (event.text) lines.push({ seq, at, text: event.text, person: false });
+      continue;
+    }
+    if (event.kind !== "dispatch" && event.kind !== "turn-inject") continue;
+    // Match reduceConversationJournal: the sender already represents cross-session roster messages.
+    const origin = event.by;
+    if (origin?.kind === "objectiveRecord" && origin.roster && origin.objectiveId !== objectiveId) continue;
+    const person = !origin || (origin.kind === "plugin" && !!origin.humanInput && origin.humanInput.author !== "commodore");
+    if (event.text) lines.push({ seq, at, text: event.text, person });
   }
   // A miss should not pay for re-masking every line of a long display journal.
   const context = (index: number) => lines[index] ? mask(lines[index]!.text) : undefined;

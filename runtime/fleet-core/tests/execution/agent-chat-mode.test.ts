@@ -409,6 +409,65 @@ describe("agent chat mode routes", () => {
     expect(harness.responses.at(-1)).toEqual({ status: 400, body: { error: "invalid_channel" } });
   });
 
+  it("limits history search to authorized, visible chat lines and preserves their speakers", async () => {
+    const harness = await createHarness();
+    const id = await harness.createSession();
+    const other = await harness.createSession();
+    const ids = [id, other];
+    const search = (query: string) => harness.searchHistory(ids, query);
+
+    vi.spyOn(harness.security, "isTerminalAuthorized").mockReturnValueOnce(false);
+    expect(await search("shared")).toMatchObject({ status: 401 });
+    for (const query of ["", "x".repeat(201)]) expect(await search(query)).toMatchObject({ status: 400 });
+    expect(await harness.searchHistory(Array.from({ length: 13 }, (_, i) => String(i)), "shared")).toMatchObject({ status: 400 });
+
+    // 과거 전사록에서 읽은 본문은 검색되지만 같은 답의 생각과 도구 입출력은 노출되지 않는다.
+    harness.attachProviderSession(other);
+    await fs.writeFile(path.join(harness.fleetDataDir, "projects", "-tmp-workspace", "sid-live.jsonl"), [
+      { type: "assistant", message: { content: [
+        { type: "thinking", thinking: "hidden thought" },
+        { type: "tool_use", id: "call", name: "SendMessage", input: { to: "peer", message: "hidden input" } },
+      ] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call", content: "hidden output" }] } },
+      { type: "assistant", message: { content: [{ type: "text", text: "shared answer" }] } },
+    ].map(row => JSON.stringify(row)).join("\n"));
+
+    const history = harness.history(id);
+    const plugin = { kind: "plugin", pluginId: "objectives" } as const;
+    const peer = { kind: "objectiveRecord", objectiveId: other, title: "Peer" } as const;
+    history.append({ kind: "dispatch", text: "hidden cleared" }, 1);
+    history.boundary({ reason: "clear", at: 2, model: "model" });
+    history.append({ kind: "dispatch", text: "shared question" }, 3);
+    history.append({ kind: "turn-inject", text: "via person", by: { ...plugin, humanInput: { id: "a" } } }, 4);
+    history.append({ kind: "dispatch", text: "via commodore", by: { ...plugin, humanInput: { id: "b", author: "commodore" } } }, 5);
+    history.append({ kind: "turn-inject", text: "via plugin", by: plugin }, 6);
+    history.append({ kind: "dispatch", text: "via peer", by: peer }, 7);
+    history.append({ kind: "dispatch", text: "hidden roster", by: { ...peer, roster: true } }, 8);
+    history.append({ kind: "dispatch", text: "local roster", by: { ...peer, objectiveId: id, roster: true } }, 9);
+    history.append({ kind: "text", text: "saved API_KEY=private-search-value" }, 10);
+
+    const shared = await search("shared");
+    expect(shared).toMatchObject({ status: 200, body: { hits: [
+      { id, text: "shared question", person: true },
+      { id: other, text: "shared answer", person: false },
+    ] } });
+    expect(JSON.stringify(shared)).not.toContain("hidden");
+    expect(await search("via ")).toMatchObject({ body: { hits: [
+      { text: "via peer", person: false }, { text: "via plugin", person: false },
+      { text: "via commodore", person: false }, { text: "via person", person: true },
+    ] } });
+    const roster = await search("roster");
+    expect(roster).toMatchObject({ body: { hits: [{ text: "local roster", person: false }] } });
+    expect(JSON.stringify(roster)).not.toContain("private-search-value");
+    for (const query of ["hidden", "private-search-value"]) {
+      expect(await search(query)).toEqual({ status: 200, body: { hits: [] } });
+    }
+
+    harness.transitioning.add(id);
+    harness.deleteRecord(other);
+    expect(await search("shared")).toEqual({ status: 200, body: { hits: [] } });
+  });
+
   it("restores a legacy chat live, reads its saved conversation without a child and starts a new CLI session on send", async () => {
     const windowStart = Date.now();
     // 이전 durable 채팅도 조회만으로 SDK를 열지 않으며, 첫 메시지는 지난 CLI 대화를 잇지 않는 새 세션으로 간다.
@@ -768,7 +827,7 @@ ts: { createdAt, updatedAt: createdAt }};
       },
       security: {
         validateHost: () => true,
-        isTerminalAuthorized: () => true,
+        isTerminalAuthorized: (): boolean => true,
         isLockAuthorized: () => true,
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1:1",
@@ -821,6 +880,20 @@ ts: { createdAt, updatedAt: createdAt }};
   return {
     consoleControl,
     transitioning,
+    security: ctx.host.security,
+    deleteRecord: ctx.host.objectiveRecords.delete,
+    history: (id: string) => chatHistory.open(id, { cwd: path.join(fleetDataDir, "theater") }),
+    searchHistory: async (ids: string[], query: string) => {
+      if (!route) throw new Error("Agent route was not registered");
+      const pathname = "/api/v1/agent/history-search";
+      const index = responses.length;
+      await route({
+        req: { method: "POST", url: pathname, __body: { ids, query } } as unknown as TestRequest,
+        res: {} as http.ServerResponse,
+        pathname,
+      });
+      return responses[index];
+    },
     restart: async () => {
       // durable Objective 기록만 남기고 실행 어댑터를 새로 만든다. 제어 서비스는 연결을 유지한다.
       for (const cleanup of lifecycleCleanups.splice(1).reverse()) await cleanup();

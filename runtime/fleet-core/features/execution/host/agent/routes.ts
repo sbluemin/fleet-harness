@@ -623,7 +623,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         const page = await history?.page(undefined, CHAT_HISTORY_ENTRY_LIMIT, { group: true, tail: true }).catch(() => null);
         if (!page || !ctx.host.objectiveRecords.get(id) || ctx.host.objectiveRecords.isTransitioning?.(id)) continue;
         const cwd = readPayloadString(node, "cwd") ?? undefined;
-        for (const hit of searchHistory(page.entries, needle, (raw) => maskChatText(raw, { cwd }, raw.length + 1024).text)) {
+        for (const hit of searchHistory(id, page.entries, needle, (raw) => maskChatText(raw, { cwd }, raw.length + 1024).text)) {
           hits.push({ ...hit, id });
           if (hits.length >= 12) break;
         }
