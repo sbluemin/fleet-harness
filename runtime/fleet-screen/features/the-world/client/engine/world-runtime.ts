@@ -1843,13 +1843,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           break;
         }
       }
+      const actorGy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       return {
         id: m.spec.id,
         name: m.spec.name,
         role: m.spec.role,
         state: m.spec.state,
         x: Math.round(m.x * 100) / 100,
+        y: Math.round((actorGy + m.flightAlt) * 100) / 100,
         z: Math.round(m.z * 100) / 100,
+        flightAlt: Math.round(m.flightAlt * 100) / 100,
         tx: Math.round(m.tx * 100) / 100,
         tz: Math.round(m.tz * 100) / 100,
         worldAnim: m.worldAnim,

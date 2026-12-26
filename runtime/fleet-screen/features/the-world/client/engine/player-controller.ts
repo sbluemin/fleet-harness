@@ -816,6 +816,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let flightCruiseWorldY = FLIGHT_TARGET_ALT;
   let flightBaseWorldY = FLIGHT_TARGET_ALT;
   let flightVertVel = 0;
+  let prevAltInput = 0;
   let takeoffTargetWorldY = FLIGHT_TARGET_ALT;
   let skyBoostBurstTimer = 0;
   let mediaReducedMotion = false;
@@ -2732,6 +2733,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         flightCruiseWorldY = takeoffTargetWorldY;
         flightBaseWorldY = takeoffTargetWorldY;
         flightVertVel = 0;
+        prevAltInput = 0;
         player.diving = false;
         player.flying = true;
         player.boosting = false;
@@ -3114,6 +3116,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           flightCruiseWorldY = targetWorldY;
           flightBaseWorldY = targetWorldY;
           flightVertVel = 0;
+          prevAltInput = 0;
           player.y = targetWorldY;
           player.flightAlt = Math.max(0, player.y - gyNow);
           player.playerJumpY = player.flightAlt;
@@ -3169,6 +3172,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             flightCruiseWorldY = takeoffTargetWorldY;
             flightBaseWorldY = takeoffTargetWorldY;
             flightVertVel = 0;
+            prevAltInput = 0;
             player.y = takeoffTargetWorldY;
             player.flightAlt = Math.max(0, player.y - gyNow);
             player.playerJumpY = player.flightAlt;
@@ -3290,6 +3294,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             opts.onFlightSpin?.();
           }
 
+          const isThrusting = ix !== 0 || iz !== 0 || ringBurstFactor > 0;
           const gyUnder = Math.max(-0.05, opts.getGroundHeight(player.x, player.z));
           const localGroundY = Math.max(
             gyUnder,
@@ -3305,7 +3310,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           const altInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
           let pitchAltActive = false;
           if (altInput !== 0) {
-            if (altInput > 0 && flightBaseWorldY > flightCruiseWorldY) {
+            if (prevAltInput === 0 && Math.abs(flightBaseWorldY - flightCruiseWorldY) > 0.25) {
+              flightCruiseWorldY = flightBaseWorldY;
+            } else if (altInput > 0 && flightBaseWorldY > flightCruiseWorldY) {
               flightCruiseWorldY = flightBaseWorldY;
             } else if (altInput < 0 && flightBaseWorldY < flightCruiseWorldY) {
               flightCruiseWorldY = flightBaseWorldY;
@@ -3327,14 +3334,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               flightCruiseWorldY = Math.max(hardFloorY, Math.min(maxWorldY, flightCruiseWorldY));
             }
           }
+          prevAltInput = altInput;
           flightCruiseWorldY = Math.max(
             -0.05 + FLIGHT_MIN_GROUND_CLEARANCE,
             Math.min(maxWorldY, flightCruiseWorldY),
           );
 
           // 전방 지형 예측: 비행 중 앞의 산·언덕이 순항 고도를 막을 때만 미리 부드럽게 상승해 넘고, 지나면 원래 순항 고도로 천천히 복귀한다.
-          // 제자리 호버 중에는 먼 봉우리를 보고 혼자 떠오르지 않도록 이동 속도에 비례해 예측 거리를 연다.
+          // 키를 놓아 감속·정지 중에는 실제 정지 거리 안의 지형만 보아 먼 봉우리 때문에 솟구치지 않게 한다.
           const moveWeight = Math.min(1, speedMag / 6.0);
+          const maxLookaheadDist = isThrusting ? Number.POSITIVE_INFINITY : (speedMag / 5.6 + 2.5);
           let terrainEnvelopeY = hardFloorY;
           let maxReqClimbVel = 0;
           if (moveWeight > 0.01) {
@@ -3344,10 +3353,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             const sideZ = dirX;
             const effSpeed = Math.max(8.0, speedMag);
             for (let i = 0; i < FLIGHT_LOOKAHEAD_TIMES.length; i += 1) {
-              const probeDist = Math.max(
+              const rawProbeDist = Math.max(
                 FLIGHT_LOOKAHEAD_MIN_DIST[i]! * moveWeight,
                 speedMag * FLIGHT_LOOKAHEAD_TIMES[i]!,
               );
+              const probeDist = Math.min(rawProbeDist, maxLookaheadDist);
               const sx = player.x + dirX * probeDist;
               const sz = player.z + dirZ * probeDist;
               let gSample = Math.max(-0.05, opts.getGroundHeight(sx, sz));
@@ -3366,23 +3376,44 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 const reqVel = (neededY - flightBaseWorldY) / tta;
                 if (reqVel > maxReqClimbVel) maxReqClimbVel = reqVel;
               }
+              if (rawProbeDist >= maxLookaheadDist) break;
             }
           }
 
-          const desiredBaseY = Math.min(maxWorldY, Math.max(flightCruiseWorldY, terrainEnvelopeY));
-          const yError = desiredBaseY - flightBaseWorldY;
+          const cappedCruiseY = Math.min(maxWorldY, flightCruiseWorldY);
+          const cappedTerrainY = Math.min(maxWorldY, terrainEnvelopeY);
+          const terrainDrivingClimb = cappedTerrainY > flightBaseWorldY && cappedTerrainY > cappedCruiseY;
+          let terrainClimbVel = 0;
+          if (cappedTerrainY > flightBaseWorldY) {
+            const maxAutoClimb = Math.max(18.0, speedMag * 0.85);
+            const smoothTerrainClimb = Math.min((cappedTerrainY - flightBaseWorldY) * 1.8, maxAutoClimb);
+            terrainClimbVel = Math.max(smoothTerrainClimb, maxReqClimbVel);
+          }
+
           let targetVertVel: number;
           if (altInput !== 0) {
-            targetVertVel = yError * 7.8;
-          } else if (yError > 0) {
+            // Q/E 입력 반응은 기민하게 유지하되, 앞 지형 회피 상승은 자동 상승과 같은 완만한 속도로 제한한다.
+            const manualMaxRate = player.sprinting ? 22.0 : 16.0;
+            const manualVel = Math.max(-manualMaxRate, Math.min(manualMaxRate, (cappedCruiseY - flightBaseWorldY) * 7.8));
+            targetVertVel = terrainDrivingClimb ? Math.max(manualVel, terrainClimbVel) : manualVel;
+          } else if (terrainDrivingClimb) {
+            targetVertVel = terrainClimbVel;
+          } else if (cappedCruiseY > flightBaseWorldY) {
             const maxAutoClimb = Math.max(18.0, speedMag * 0.85);
-            const smoothClimb = Math.min(yError * 1.8, maxAutoClimb);
-            targetVertVel = Math.max(smoothClimb, maxReqClimbVel);
+            targetVertVel = Math.min((cappedCruiseY - flightBaseWorldY) * 1.8, maxAutoClimb);
           } else {
-            const maxDescent = pitchAltActive ? Math.max(14.0, speedMag * 0.65) : 11.5;
-            targetVertVel = Math.max(-maxDescent, yError * 1.25);
+            // 멈춰 서 있을 때는 그 높이에 떠 있고, 다시 전진하며 앞이 트였을 때만 원래 순항 고도로 부드럽게 돌아온다.
+            const returnWeight = pitchAltActive ? 1 : (isThrusting ? Math.min(1, speedMag / 10.0) : 0);
+            const maxDescent = (pitchAltActive ? Math.max(14.0, speedMag * 0.65) : 11.5) * returnWeight;
+            const desiredBaseY = Math.max(cappedCruiseY, cappedTerrainY);
+            targetVertVel = returnWeight > 0 ? Math.max(-maxDescent, (desiredBaseY - flightBaseWorldY) * 1.25 * returnWeight) : 0;
           }
-          const velRate = altInput !== 0 ? 10.0 : (targetVertVel > flightVertVel ? 5.5 : 4.2);
+          const velRate =
+            altInput !== 0 && !terrainDrivingClimb
+              ? 10.0
+              : !isThrusting && altInput === 0 && !terrainDrivingClimb
+                ? 10.0
+                : (targetVertVel > flightVertVel ? 5.5 : 4.2);
           flightVertVel += (targetVertVel - flightVertVel) * (1 - Math.exp(-opts.dt * velRate));
           flightBaseWorldY += flightVertVel * opts.dt;
           if (flightBaseWorldY < hardFloorY) {
