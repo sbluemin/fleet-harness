@@ -7,6 +7,8 @@ import type { MemoryEntry } from "./memory.js";
  * 모델을 부르지 않는다. 한글은 띄어쓰기와 조사가 제각각이라 낱말 대신 두 글자씩 겹쳐 견준다.
  */
 const MAX_MEMORIES = 3;
+/** 가장 가까운 기억의 이만큼은 겹쳐야 함께 싣는다. */
+const CLOSE_ENOUGH = 0.4;
 const MAX_TALK_LINES = 8;
 const TALK_CHARS = 240;
 
@@ -31,9 +33,11 @@ export function relevantMemories(entries: readonly MemoryEntry[], about: string)
     return [pair, seen ? Math.log(1 + rows.length / seen) : 0];
   }));
   const score = (from: ReadonlySet<string>) => [...asked].reduce((sum, pair) => sum + (from.has(pair) ? weight.get(pair)! : 0), 0);
-  return rows.map(({ entry, head, body }) => ({ entry, score: score(head) * 2 + score(body) }))
-    .filter((row) => row.score > 0)
-    .sort((a, b) => b.score - a.score || b.entry.updated - a.entry.updated)
+  const ranked = rows.map(({ entry, head, body }) => ({ entry, score: score(head) * 2 + score(body) }))
+    .sort((a, b) => b.score - a.score || b.entry.updated - a.entry.updated);
+  // 글자 몇 개만 우연히 겹친 기억은 싣지 않는다.
+  const enough = Math.max(ranked[0]?.score ?? 0, Number.EPSILON) * CLOSE_ENOUGH;
+  return ranked.filter((row) => row.score >= enough)
     .slice(0, MAX_MEMORIES)
     .map(({ entry }) => entry);
 }
