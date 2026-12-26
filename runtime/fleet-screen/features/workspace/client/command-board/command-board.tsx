@@ -1171,7 +1171,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "commodore" ? "command-board:swim" : null, swimScrollRef, scrollReady, scrollSignature, scrollFilters);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, filteredTriageTotal);
 
-  // 네 열이 한꺼번에 서지 못하면 보던 열로 돌아온다. 처음에는 진행 중인 일부터 보인다.
+  // 네 열이 한꺼번에 서지 못하면 보던 열로 돌아온다. 처음에는 진행 중인 일부터, 없으면 목표가 있는 열부터 보인다.
   const [shownColumn, setShownColumn] = useState<CommandBoardColumnId | null>(null);
   const boardReady = store.viewMode === "unified" && scrollReady;
   useLayoutEffect(() => {
@@ -1191,7 +1191,10 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
       setShownColumn(id);
       rememberCommandBoardColumn(id, activeServer);
     };
-    const start = columns.find((column) => column.dataset.commandBoardCol === (readCommandBoardColumn(activeServer) ?? "active"));
+    const seen = readCommandBoardColumn(activeServer);
+    const filled = (id: CommandBoardColumnId): boolean => columns.some((column) => column.dataset.commandBoardCol === id && column.querySelector("[data-command-board-card]") !== null);
+    const first = seen ?? (["active", "fresh", "review", "done"] as const).find(filled);
+    const start = columns.find((column) => column.dataset.commandBoardCol === first);
     if (start) canvas.scrollLeft += start.getBoundingClientRect().left - canvas.getBoundingClientRect().left - Number.parseFloat(getComputedStyle(canvas).paddingLeft || "0");
     read();
     canvas.addEventListener("scroll", read, { passive: true });
