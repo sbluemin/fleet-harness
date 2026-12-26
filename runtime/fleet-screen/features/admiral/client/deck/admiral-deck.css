@@ -149,7 +149,12 @@
   margin-top: -56px;
   border-radius: 10px;
   touch-action: none;
+  /* 갑판 위로 나온 줄은 몸이 있는 곳만 누른다. 사람 사이의 빈 곳은 뒤에 있는 화면의 것이다. */
+  pointer-events: none;
 }
+
+.admiral-deck-face > b,
+.admiral-deck-face .admiral-deck-hop { pointer-events: auto; }
 
 .admiral-deck-pit {
   display: flex;
@@ -210,7 +215,7 @@
 .admiral-deck-column[data-moved] > :is(.admiral-deck-goal, .admiral-deck-face) { color: var(--admiral-deck-accent); }
 .admiral-deck-column[data-drag] { z-index: 4; }
 .admiral-deck-column[data-drag] .admiral-deck-face { cursor: grabbing; }
-.admiral-deck-column[data-drag] .admiral-deck-goal { opacity: 0.4; }
+.admiral-deck-column[data-drag] :is(.admiral-deck-goal, .admiral-deck-face > b) { opacity: 0; }
 .admiral-deck-column[data-drag] .admiral-deck-pit { clip-path: none; }
 .admiral-deck-column.is-gone { position: absolute; top: 1px; pointer-events: none; }
 .admiral-deck-column.is-gone .admiral-deck-pit { margin-top: -56px; }

@@ -146,7 +146,7 @@ function nextTarget(from: CompanionChatTarget, event: AdmiralTalkEvent, connecti
   const next = stepAdmiralTalk(talk, event);
   return { talk: next, connectionId, card: from.card, ...(next.form === "deck" ? { deck: DECK_PLACE } : {}) };
 }
-const DECK_PLACE = { area: { width: 1200, height: 800 }, anchor: null };
+const DECK_PLACE = { area: { x: 0, y: 0, width: 1200, height: 800 }, anchor: null };
 
 function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "chat" }): CompanionChatTarget {
   return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);

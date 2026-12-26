@@ -169,8 +169,8 @@ export interface CompanionChatTarget {
 }
 
 export interface CompanionDeckTarget {
-  /** 작업 영역의 크기. */
-  readonly area: { readonly width: number; readonly height: number };
+  /** 작업 영역의 화면 좌표와 크기. */
+  readonly area: CompanionBounds;
   readonly anchor: CompanionAnchor | null;
   /** 제독을 끌어 갑판째 여기로 옮겼다. 바탕화면의 제독도 여기로 옮겨 선다. */
   readonly placed?: true;
@@ -187,6 +187,8 @@ export interface CompanionDeckInput {
   readonly anchor?: CompanionAnchor;
   /** 아직 끌고 있다. `anchor`가 다른 모니터로 넘어갔을 때만 창이 따라간다. */
   readonly dragging?: true;
+  /** 갑판에 선 제독이 그려졌다. 처음 그리는 데 몇 초가 걸릴 수 있어, 그때까지 바탕화면의 제독이 남는다. */
+  readonly drawn?: true;
   /** 접는 움직임이 끝났다. 창을 거둔다. */
   readonly gone?: true;
 }
@@ -427,8 +429,8 @@ function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
   if (!isPlainRecord(raw) || typeof raw.moving !== "boolean") return null;
   const rects = readShape(raw.rects, MAX_DECK_RECTS);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
-  if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true) || (raw.dragging !== undefined && raw.dragging !== true)) return null;
-  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true) || (raw.dragging !== undefined && raw.dragging !== true) || (raw.drawn !== undefined && raw.drawn !== true)) return null;
+  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.drawn ? { drawn: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {

@@ -168,7 +168,7 @@ export interface CompanionChatTarget {
 
 /** 창은 작업 영역을 모두 덮는다. */
 export interface CompanionDeckPlace {
-  readonly area: { readonly width: number; readonly height: number };
+  readonly area: CompanionBounds;
   readonly anchor: CompanionPlacementAnchor | null;
   readonly from?: CompanionBounds;
 }
@@ -179,6 +179,8 @@ export interface CompanionDeckShape {
   readonly moving: boolean;
   readonly anchor?: CompanionPlacementAnchor;
   readonly dragging?: true;
+  /** 갑판에 선 제독이 그려졌다. */
+  readonly drawn?: true;
   readonly gone?: true;
 }
 
@@ -574,6 +576,11 @@ function useModelsInMainWindow(connectionId: string, onOpenMainWindow: OpenMainW
   }, [onOpenMainWindow, connectionId]);
 }
 
+/** 갑판과 제독, 자리를 옮기는 사령관처럼 그림자 폭보다 멀리 가는 움직임인가. */
+const travels = (animation: Animation): boolean => "animationName" in animation
+  ? animation.animationName === "admiral-deck-leave"
+  : !("transitionProperty" in animation) || /^(?:left|top|width|height)$/u.test(String(animation.transitionProperty));
+
 /** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
 function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenMainWindow }: {
   readonly store: ServerStore;
@@ -612,16 +619,19 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
     let quiet = 0;
     const measure = (): void => {
       frame = 0;
-      // 숨쉬는 움직임은 끝나지 않는다. 자리를 옮기는 움직임만 센다.
-      const moving = root.getAnimations({ subtree: true }).some((animation) => animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime));
-      const shape = { rects: rects(), moving };
+      // 숨쉬는 움직임은 끝나지 않는다. 끝나는 것만 다 멈출 때까지 다시 잰다.
+      const settling = root.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+      // 말하며 까딱이는 것까지 세면 말이 오갈 때마다 화면 전체가 클릭을 막는다. 멀리 가는 움직임만 센다.
+      const moving = settling.some(travels);
+      const drawn = root.querySelector(".admiral-deck-star [data-star-frames], .admiral-deck-star [data-star-renderer=\"fallback\"]") !== null;
+      const shape = { rects: rects(), moving, ...(drawn ? { drawn: true as const } : {}) };
       const key = JSON.stringify(shape);
       if (key !== told) {
         told = key;
         onDeck(shape);
       }
       window.clearTimeout(quiet);
-      if (moving) quiet = window.setTimeout(later, 60);
+      if (settling.length > 0 || !drawn) quiet = window.setTimeout(later, 60);
     };
     const later = (): void => { frame ||= requestAnimationFrame(measure); };
     const changes = new MutationObserver(later);
@@ -648,6 +658,8 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
     anchor: place.anchor && scaled(place.anchor, zoom),
     from: place.from && scaled(place.from, zoom),
   }), [place, zoom]);
+  const { x: screenX, y: screenY } = place.area;
+  const onScreen = useMemo(() => ({ x: screenX, y: screenY, scale: zoom }), [screenX, screenY, zoom]);
   return (
     <div ref={rootRef} className="companion-deck">
       <AdmiralDeck
@@ -658,6 +670,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
         onTalk={onTalk}
         onGone={onGone}
         onOpenConsole={() => onOpenMainWindow({ connectionId: store.id, screen: { surface: "flow" } })}
+        onScreen={onScreen}
         onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...scaled(anchor, 1 / zoom), x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
     </div>
@@ -721,7 +734,8 @@ function CompanionChatApp({
   const heightDip = Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
-  const moves = useCardMoves(placed, zoom);
+  // 갑판일 때는 껍데기가 창 전체다. 그 자리로, 또는 그 자리에서 미끄러지면 갑판과 카드가 화면 밖에서 날아온다.
+  const moves = useCardMoves(placed && deckPlace === null, zoom);
   const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {

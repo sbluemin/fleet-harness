@@ -929,6 +929,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.enter();
       controller.talk({ event: { type: "planning", on: true }, connectionId: "home", anchor: near });
       const chat = chats[0]!;
+      // The desktop Admiral stays until the one on the deck is drawn. The first drawing can take seconds.
+      const drawn = () => controller.setDeck({ rects: [], moving: true, drawn: true });
+      expect(state()).toEqual([true, false]);
+      drawn();
       expect(state()).toEqual([true, true]);
       expect(chat.getBounds()).toEqual(screenOf(areas[0]!));
       expect(targets.at(-1)).toMatchObject({ talk: { form: "deck" }, deck: { anchor: near, area: { width: 1920, height: 1015 } } });
@@ -956,6 +960,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
       // A screen that never answers still gives the Admiral back.
       controller.talk({ event: { type: "planning", on: true }, connectionId: "home", anchor: near });
+      drawn();
       controller.talk({ event: { type: "close" } });
       expect(state()).toEqual([false, true]);
       vi.advanceTimersByTime(1_000);
@@ -963,6 +968,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
       // Carried past the edge, the window follows to the other monitor while the hand still holds it.
       controller.talk({ event: { type: "planning", on: true }, connectionId: "home", anchor: near });
+      drawn();
       cursor = { x: 1915, y: 400 };
       const sent = targets.length;
       controller.setDeck({ rects: [], moving: true, dragging: true, anchor: { ...near, x: 1915, y: 375 } });
@@ -971,13 +977,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.setDeck({ rects: [], moving: true, dragging: true, anchor: { ...near, x: 2020, y: 275 } });
       expect(chat.getBounds()).toEqual(screenOf(areas[1]!));
       expect(overlays[0]!.getBounds()).toEqual(screenOf(areas[1]!));
-      expect(targets.at(-1)!.deck).toEqual({ area: { width: 1280, height: 720 }, anchor: { ...near, x: 100, y: 300 } });
+      expect(targets.at(-1)!.deck).toEqual({ area: { x: 1920, y: 0, width: 1280, height: 720 }, anchor: { ...near, x: 100, y: 300 } });
 
       // The drop also moves the Admiral, and where it settled is where the deck folds back to.
       controller.setDeck({ rects: [], moving: true, anchor: { ...near, x: 600, y: 320 } });
       expect(targets.at(-1)!.deck).toMatchObject({ placed: true, anchor: { x: 600, y: 320 } });
       controller.savePosition({ xRatio: 0.45, yRatio: 0.5, anchor: { x: 598, y: 318, actorSize: 32 } });
-      expect(targets.at(-1)!.deck).toEqual({ area: { width: 1280, height: 720 }, anchor: { x: 598, y: 318, actorSize: 32 } });
+      expect(targets.at(-1)!.deck).toEqual({ area: { x: 1920, y: 0, width: 1280, height: 720 }, anchor: { x: 598, y: 318, actorSize: 32 } });
       expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.45, yRatio: 0.5 } });
       expect(state()).toEqual([true, true]);
 
@@ -2467,6 +2473,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.chatReady();
     await new Promise((r) => setTimeout(r, 60));
     winController.talk({ event: { type: "planning", on: true } });
+    winController.setDeck({ rects: [], moving: true, drawn: true });
     expect(isAdmiralOnDeck(winController.getState())).toBe(true);
     winChat!.emit("blur");
     expect(isAdmiralOnDeck(winController.getState())).toBe(true);

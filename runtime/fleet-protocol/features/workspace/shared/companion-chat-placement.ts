@@ -13,10 +13,6 @@ export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
-/** 입안 무대의 창 크기. 넓은 크기가 다 들어가지 않는 화면에서는 작은 크기를 쓰고, 그마저 모자라는 쪽만 줄인다. */
-const COMPANION_PLANNING_SIZE = { width: 960, height: 720 };
-const COMPANION_PLANNING_COMPACT_SIZE = { width: 880, height: 660 };
-
 /** 대화창이 벗어나지 않을 영역. 데스크톱은 화면의 작업 영역, 콘솔은 콘솔 영역이다. */
 export interface CompanionPlacementArea {
   readonly x: number;
@@ -300,29 +296,4 @@ export function computeAdmiralDeckSpot(
   const below = area.width < 480 ? 470 : 384;
   const y = Math.round(Math.max(Math.min(170, area.height * 0.3), Math.min(area.height - below, home.y + 18)));
   return { x, y, width: w, side, star: { x: side === "right" ? x + w - reach : x + reach, y } };
-}
-
-/** 대화 창을 입안 무대 크기로 펼친 자리. 제독 쪽 변을 고정하고 화면 안쪽으로 넓힌다. 이미 더 큰 창은 줄이지 않는다. */
-export function computeCompanionPlanningBounds(
-  workArea: CompanionPlacementArea,
-  chat: CompanionBounds,
-  anchor: CompanionPlacementAnchor | null,
-): CompanionBounds {
-  const margin = COMPANION_CHAT_EDGE_MARGIN * 2;
-  const roomy = workArea.width - margin >= COMPANION_PLANNING_SIZE.width
-    && workArea.height - margin >= COMPANION_PLANNING_SIZE.height;
-  const target = roomy ? COMPANION_PLANNING_SIZE : COMPANION_PLANNING_COMPACT_SIZE;
-  const width = Math.max(chat.width, target.width);
-  const height = Math.max(chat.height, target.height);
-  // 제독의 자리를 모르면 가까운 화면 끝을 고정한다.
-  const centerX = chat.x + chat.width / 2;
-  const keepLeft = anchor
-    ? workArea.x + anchor.x <= centerX
-    : centerX <= workArea.x + workArea.width / 2;
-  return fitCompanionBounds(workArea, {
-    x: keepLeft ? chat.x : chat.x + chat.width - width,
-    y: chat.y + (chat.height - height) / 2,
-    width,
-    height,
-  });
 }

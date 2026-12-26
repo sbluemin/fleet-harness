@@ -515,7 +515,8 @@
 }
 
 /* 높이를 재기 전의 모습은 보이지 않는다. */
-.companion-chat-card:not([data-placed]) { opacity: 0; }
+/* 접히는 갑판은 스스로 내려간다. */
+.companion-chat-card:not([data-placed], [data-form="deck"]) { opacity: 0; }
 
 :root[data-reduce-motion="on"] .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 
@@ -781,3 +782,5 @@
 .companion-chat-shell[data-form="deck"]::after { display: none; }
 .companion-chat-shell[data-form="deck"] > :is(.console-area-popup-root, [role="dialog"]) > * { pointer-events: auto; }
 .companion-deck { position: absolute; inset: 0; pointer-events: none; }
+/* Windows는 창 모양 밖의 그림을 자른다. 그림자가 그 안(28px)에서 끝나야 네모난 가장자리가 보이지 않는다. */
+.companion-deck .admiral-deck { --admiral-deck-shadow: 0 8px 20px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 7%); }

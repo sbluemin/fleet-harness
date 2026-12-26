@@ -276,7 +276,7 @@ function normalizeDeck(raw: unknown): CompanionDeckTarget | null {
   if (size.width <= 0 || size.height <= 0) return null;
   const at = typeof anchor === "object" && anchor !== null ? anchor as Record<string, unknown> : null;
   return {
-    area: { width: size.width, height: size.height },
+    area: size,
     anchor: at && typeof at.x === "number" && typeof at.y === "number"
       ? { x: at.x, y: at.y, ...(typeof at.actorSize === "number" ? { actorSize: at.actorSize } : {}) }
       : null,

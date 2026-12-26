@@ -84,7 +84,7 @@ function desktopHost() {
     talk: () => controller.getChatBootstrapData().talk,
     isShown: chat.isVisible,
     /** 접히는 갑판은 다 내려간 뒤에 창을 돌려준다. 접히는 중이 아니면 아무 일도 없다. */
-    deckGone: () => { if (controller.getState().chatPlanning && !controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },
+    deckGone: () => { if (!controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },
     consoleShown: () => controller.setMainWindowVisible(true),
     dispose: () => controller.dispose(),
   };

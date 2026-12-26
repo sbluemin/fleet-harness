@@ -11,7 +11,8 @@
   border: 0;
   border-radius: 18px;
   background: color-mix(in oklab, var(--admiral-deck-face) 95%, transparent);
-  box-shadow: var(--admiral-deck-shadow);
+  /* 바탕화면의 창 모양(12px) 안에서 끝나는 그림자다. */
+  box-shadow: 0 3px 9px rgb(0 0 0 / 34%);
   color: var(--admiral-deck-strong);
   font: var(--weight-regular) var(--t-base) / 1.45 var(--font-ui);
   text-align: left;

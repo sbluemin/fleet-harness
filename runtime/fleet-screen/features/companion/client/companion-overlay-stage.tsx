@@ -208,6 +208,10 @@ export function computeOverlayMarkerLayout(
   };
 }
 
+/** 자리와 크기를 같은 비율로 바꾼다. */
+const scaled = <T extends object>(box: T, by: number): T =>
+  Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value * by : value])) as T;
+
 /** 이보다 깊이 들어가야 다른 모니터로 넘긴다. 경계에서 떨리는 손에 창이 오가지 않는다. */
 const DISPLAY_CROSS_PX = 8;
 /** 배율이 다른 모니터는 좌표를 반올림하며 몇 픽셀 벌어질 수 있다. */
@@ -438,6 +442,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const waysBoxRef = useRef<HTMLDivElement | null>(null);
   /** 방금까지 퀵 입력이 있던 자리. 말은 여기서 줄어들며 나온다. */
   const cameFrom = useRef<CompanionBounds | null>(null);
+  /** 화면을 확대하면 CSS 한 픽셀이 작업 영역의 한 픽셀보다 크다. 글이 든 것은 CSS 픽셀로 자리를 잡는다. */
+  const toCss = Math.max(1, surfaceRef.current?.clientWidth || workArea.width) / workArea.width;
+  const toCssRef = useRef(toCss);
+  toCssRef.current = toCss;
+  const [noteWordsBounds] = useState(() => (bounds: CompanionBounds | null): void => setWordsBounds(bounds && scaled(bounds, 1 / toCssRef.current)));
   useLayoutEffect(() => {
     if (talk.form === "quick") cameFrom.current = quickBounds;
     else if (talk.form === "chat") cameFrom.current = null;
@@ -1180,6 +1189,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   useEffect(() => {
     runtimeRef.current?.setVisible(visible);
+    // 내려가 있는 동안 지도 같은 것이 그 자리에 떴으면 말이 붙기 전에 비켜선다. 늦으면 말이 두 자리에 차례로 나타난다.
+    if (visible) runtimeRef.current?.leaveKeepOut();
+    else setAnchor(null);
   }, [visible]);
   useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
 
@@ -1384,14 +1396,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             words={talk.words}
             said={speech.said}
             reply={speech.reply}
-            anchor={anchor}
-            workArea={workArea}
+            anchor={scaled(anchor, toCss)}
+            workArea={scaled(workArea, toCss)}
             t={t}
             onPress={(type) => { runtimeRef.current?.setBadgeHovering(false); tell({ type }); }}
             onSeen={wordsSeen}
             onPassed={wordsPassed}
-            onBounds={setWordsBounds}
-            from={cameFrom.current}
+            onBounds={noteWordsBounds}
+            from={cameFrom.current && scaled(cameFrom.current, toCss)}
             held={folding}
             onShown={wordsShown}
           />
@@ -1402,8 +1414,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           <AdmiralBerth
             plan={berth}
             tone={theme}
-            anchor={anchor}
-            workArea={workArea}
+            anchor={scaled(anchor, toCss)}
+            workArea={scaled(workArea, toCss)}
             raised={talk.words !== null}
             t={t}
             onOpen={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "planning", on: true }); }}

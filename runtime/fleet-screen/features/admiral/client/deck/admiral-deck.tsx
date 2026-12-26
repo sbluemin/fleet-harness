@@ -46,6 +46,8 @@ const HOP_MS = { min: 340, max: 620 } as const;
 /** 말하는 사람을 바라보는 시간. */
 const LISTEN_MS = 2_600;
 const SLOW_MS = 25_000;
+/** 위에서 이만큼은 창 제목과 월드의 메뉴 줄이 쓴다. */
+const TALK_TOP = 60;
 /** 끄는 커서가 이만큼 벗어나면 다른 화면으로 넘긴다. */
 const CROSS_PX = 8;
 const CROSS_AGAIN_MS = 250;
@@ -88,6 +90,8 @@ export interface AdmiralDeckProps {
    * 이어 갈 화면이 있을 때만 `area`와 `anchor`를 그 화면의 것으로 바꾼다.
    */
   readonly onMove?: ((anchor: CompanionPlacementAnchor, dragging: boolean) => void) | undefined;
+  /** 창째 다른 화면으로 옮겨 가는 곳에서만 준다. `area`의 화면 좌표와, 화면 좌표를 이 안의 px로 바꾸는 배율이다. */
+  readonly onScreen?: { readonly x: number; readonly y: number; readonly scale: number } | undefined;
 }
 
 function useCalm(): boolean {
@@ -143,7 +147,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenConsole, onMove }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenConsole, onMove, onScreen }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -213,6 +217,17 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     sizes.observe(body);
     return () => sizes.disconnect();
   }, []);
+  // 카드는 늦게 자라므로, 그동안 안쪽 글이 카드 밖으로 비치지 않게 자라는 만큼만 보인다.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const hull = hullRef.current;
+    if (!body || !hull || calm || !settled || typeof body.animate !== "function") return undefined;
+    const hidden = height - Number.parseFloat(getComputedStyle(hull).height);
+    if (!(hidden > 2)) return undefined;
+    const easing = getComputedStyle(hull).getPropertyValue("--ease-spring").trim() || EASE;
+    const growing = body.animate([{ clipPath: `inset(-600px -200px ${hidden}px)` }, { clipPath: "inset(-600px -200px 0px)" }], { duration: 300, easing });
+    return () => growing.cancel();
+  }, [calm, height, settled]);
 
   // ── 제독 ── 화면 위의 제독이 있던 자리에서 뛰어오르고, 접으면 돌아간다.
   const [dragged, setDragged] = useState<{ readonly dx: number; readonly dy: number } | null>(null);
@@ -220,8 +235,9 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     const star = starRef.current;
     const home = anchor;
     if (!star || !home || calm || typeof star.animate !== "function") return;
-    const dx = home.x - spot.star.x;
-    const dy = home.y + (home.actorSize ?? 45) * 0.42 - spot.star.y;
+    // 퀵 입력에서 넓어질 때는 갑판이 아직 카드 자리에 있다. 그만큼 덜 내려와야 제독이 서 있던 곳에서 뛴다.
+    const dx = home.x - spot.star.x - (!back && from ? from.x - spot.x : 0);
+    const dy = home.y + (home.actorSize ?? 45) * 0.42 - spot.star.y - (!back && from ? from.y - spot.y : 0);
     const far = Math.hypot(dx, dy);
     if (far < 4) return;
     const up = Math.min(70, 26 + far * 0.12);
@@ -231,7 +247,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       return { transform: `translate(${dx * at}px, ${dy * at - Math.sin(Math.PI * k) * up}px)` };
     });
     star.animate(steps, { duration: back ? FOLD_MS : Math.min(HOP_MS.max, HOP_MS.min + far * 0.5), easing: "ease-in-out", fill: back ? "forwards" : "none" });
-  }, [anchor, calm, spot.star.x, spot.star.y]);
+  }, [anchor, calm, from, spot.star.x, spot.star.y, spot.x, spot.y]);
   const hopRef = useRef(hop);
   hopRef.current = hop;
   useLayoutEffect(() => { hopRef.current(false); }, []);
@@ -272,6 +288,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     return () => window.clearTimeout(timer);
   }, [lastLine?.id, talkerKey]);
   const busy = admiralThinks || thinking.size > 0;
+  const [waysOpen, setWaysOpen] = useState(false);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     setSlow(false);
@@ -337,7 +354,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     window.setTimeout(() => setGone((current) => current.filter((item) => !left.includes(item))), 420);
   });
   // 맨 위의 말은 창 제목이나 월드의 메뉴 줄에 닿기 전에 흐려진다.
-  const maxTalk = Math.max(80, Math.min(330, spot.y - 100));
+  const talkLift = waysOpen ? 68 : thinking.size ? 50 : 33;
+  const maxTalk = Math.max(80, Math.min(330, spot.y - talkLift - TALK_TOP));
   useLayoutEffect(() => { if (talkRef.current) talkRef.current.scrollTop = talkRef.current.scrollHeight; }, [lines.length, streaming, maxTalk, centers]);
 
   // ── 하는 일 ──
@@ -381,11 +399,15 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   };
 
   // Esc는 열린 것부터 하나씩. 안쪽 목록과 메뉴가 먼저 듣는다. 마지막에 접는다.
+  const composedAt = useRef(-Infinity);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (rootRef.current?.querySelector(".fc-unified-deck, .fc-composer-menu")) return;
+    // macOS는 조합을 끝낸 Esc를 한 번 더 보낸다. 그 Esc로 접지 않는다.
+    const composed = event.timeStamp - composedAt.current < 80;
+    if (!composed && rootRef.current?.querySelector(".fc-unified-deck, .fc-composer-menu")) return;
     event.preventDefault();
     event.stopPropagation();
+    if (composed) return;
     if (pane) {
       setPane(null);
       focusAdmiralComposer();
@@ -446,6 +468,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       if (!ship) return;
       if ("hold" in held.to) edit({ op: "hold", shipId: ship.id });
       else if (held.to.wave !== ship.wave) edit({ op: "wave", shipId: ship.id, wave: held.to.wave });
+      else focusAdmiralComposer();
     },
     onPointerCancel() {
       grip.current = null;
@@ -455,7 +478,6 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const press = (run: () => void) => (): void => { if (!suppressClick.current) run(); };
 
   // ── 제독에게서 펴지는 두 갈래 ── 콘솔과 바탕화면의 제독과 같은 규칙이다.
-  const [waysOpen, setWaysOpen] = useState(false);
   const waysBox = useRef<HTMLDivElement | null>(null);
   const ways = useRef<AdmiralWaysTracker | null>(null);
   useEffect(() => {
@@ -488,14 +510,19 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     run();
   };
 
-  const starDrag = useRef<{ x: number; y: number; moving: boolean; askedAt: number; by: { readonly dx: number; readonly dy: number } } | null>(null);
-  // 끄는 중에 다른 화면으로 넘어왔다. 새 화면에서 커서가 있는 곳이 `anchor`다.
+  const starDrag = useRef<{ x: number; y: number; moving: boolean; askedAt: number; by: { readonly dx: number; readonly dy: number }; seen: Pick<PointerEvent, "clientX" | "clientY" | "screenX" | "screenY" | "pointerType"> } | null>(null);
+  // 창이 옮겨 가도 Windows는 끄는 동안의 창 안 좌표를 옛 자리로 준다. 화면 좌표로 잰다. 터치의 화면 좌표는 창 안 좌표라 쓰지 않는다.
+  const readCursor = ({ clientX, clientY, screenX, screenY, pointerType }: NonNullable<typeof starDrag.current>["seen"]): { readonly x: number; readonly y: number } => onScreen && pointerType !== "touch"
+    ? { x: (screenX - onScreen.x) / onScreen.scale, y: (screenY - onScreen.y) / onScreen.scale }
+    : { x: clientX, y: clientY };
+  // 끄는 중에 다른 화면으로 넘어왔다. 그사이에도 커서는 움직였으니 마지막 자리를 새 화면에서 다시 읽는다.
   useLayoutEffect(() => {
     const start = starDrag.current;
     if (!start?.moving || !anchor) return;
     start.x = spot.star.x;
     start.y = spot.star.y;
-    start.by = { dx: anchor.x - spot.star.x, dy: anchor.y - spot.star.y };
+    const cursor = readCursor(start.seen);
+    start.by = { dx: cursor.x - spot.star.x, dy: cursor.y - spot.star.y };
     setDragged(start.by);
   }, [anchor?.x, anchor?.y]); // eslint-disable-line react-hooks/exhaustive-deps
   const onStarDown = (event: PointerEvent<HTMLButtonElement>): void => {
@@ -503,13 +530,15 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     ways.current?.press({ x: event.clientX, y: event.clientY }, event.pointerType === "touch", () => { starDrag.current = null; suppressClick.current = true; });
     if (!onMove) return;
     holdPointer(event);
-    starDrag.current = { x: event.clientX, y: event.clientY, moving: false, askedAt: 0, by: { dx: 0, dy: 0 } };
+    starDrag.current = { ...readCursor(event), moving: false, askedAt: 0, by: { dx: 0, dy: 0 }, seen: event };
   };
   const onStarMove = (event: PointerEvent<HTMLButtonElement>): void => {
     const start = starDrag.current;
     if (!start) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
+    start.seen = event;
+    const { x, y } = readCursor(event);
+    const dx = x - start.x;
+    const dy = y - start.y;
     if (!start.moving && Math.hypot(dx, dy) < 6) return;
     if (!start.moving) {
       start.moving = true;
@@ -517,8 +546,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     }
     start.by = { dx, dy };
     setDragged(start.by);
-    const { clientX: x, clientY: y } = event;
-    if (Math.max(-x, x - area.width, -y, y - area.height) < CROSS_PX || event.timeStamp - start.askedAt < CROSS_AGAIN_MS) return;
+    // 터치는 창이 옮겨 가면 자리를 놓친다. 놓을 때 한 번만 옮긴다.
+    if (event.pointerType === "touch" || Math.max(-x, x - area.width, -y, y - area.height) < CROSS_PX || event.timeStamp - start.askedAt < CROSS_AGAIN_MS) return;
     start.askedAt = event.timeStamp;
     onMove?.({ ...(anchor ?? {}), x, y }, true);
   };
@@ -530,6 +559,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     window.setTimeout(() => { suppressClick.current = false; }, 0);
     setDragged(null);
     onMove?.({ ...(anchor ?? {}), x: spot.star.x + start.by.dx, y: spot.star.y + start.by.dy - 18 }, false);
+    focusAdmiralComposer();
   };
 
   // ── 그리기 ──
@@ -605,6 +635,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       } as CSSProperties}
       data-dragging={dragged ? "" : undefined}
       onKeyDown={onKeyDown}
+      onCompositionEnd={(event) => { composedAt.current = event.timeStamp; }}
     >
       {/* 말은 자르지 않고 모두 보인다. 사람이 새로 말하면 앞의 이야기는 일지로 간다. */}
       <div
@@ -612,7 +643,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         className="admiral-deck-talk"
         aria-live="polite"
         aria-label={t("talkAria")}
-        style={{ maxHeight: maxTalk, bottom: `calc(100% + ${waysOpen ? 68 : thinking.size ? 50 : 33}px)` }}
+        style={{ maxHeight: maxTalk, bottom: `calc(100% + ${talkLift}px)` }}
       >
         {sailing ? null : lines.map((line, index) => (
           <div
@@ -719,14 +750,13 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
                         <button
                           type="button"
                           className="admiral-deck-face"
-                          data-admiral-deck-hit=""
                           data-testid={`admiral-deck-crew-${column.crewId}`}
                           tabIndex={small ? -1 : 0}
                           aria-label={t(column.again ? "crewAgainAria" : "crewAria", words)}
                           {...(small ? {} : gripProps(column))}
                           onClick={press(() => { if (small) setSpread(wave); else if (column.ships[0]) show({ kind: "ship", shipId: column.ships[0].id }); })}
                         >
-                          <span className="admiral-deck-pit"><span className="admiral-deck-hop"><CrewFace crew={member} size={small ? 32 : FACE_PX} thinking={thinks} /></span></span>
+                          <span className="admiral-deck-pit"><span className="admiral-deck-hop" data-admiral-deck-hit=""><CrewFace crew={member} size={small ? 32 : FACE_PX} thinking={thinks} /></span></span>
                           {thinks ? <Dots /> : null}
                           {small || tight ? null : <b>{member.name}</b>}
                         </button>
@@ -748,8 +778,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
               <div className="admiral-deck-stand">
                 {held.map((ship) => (
                   <div key={ship.id} className="admiral-deck-column" data-deck-column={`held-${ship.id}`} data-deck-crew={aboard.has(crewIdOf(ship)) ? "" : crewIdOf(ship)}>
-                    <button type="button" className="admiral-deck-face" data-admiral-deck-hit="" aria-label={t("heldAria", { name: crewName(crewIdOf(ship)), goal: ship.goal })} onClick={() => show({ kind: "ship", shipId: ship.id })}>
-                      <span className="admiral-deck-pit"><span className="admiral-deck-hop"><CrewFace crew={crew.of(crewIdOf(ship))} size={34} resting /></span></span>
+                    <button type="button" className="admiral-deck-face" aria-label={t("heldAria", { name: crewName(crewIdOf(ship)), goal: ship.goal })} onClick={() => show({ kind: "ship", shipId: ship.id })}>
+                      <span className="admiral-deck-pit"><span className="admiral-deck-hop" data-admiral-deck-hit=""><CrewFace crew={crew.of(crewIdOf(ship))} size={34} resting /></span></span>
                       <b>{crewName(crewIdOf(ship))}</b>
                     </button>
                   </div>
