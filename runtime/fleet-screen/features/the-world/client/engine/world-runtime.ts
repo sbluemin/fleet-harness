@@ -1656,6 +1656,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerBarrelRollTimer: 0,
     playerHeroLandTimer: 0,
     playerSittingAtCampfire: false,
+    getGroundHeight: meadow.getGroundHeight,
     onCompanionDutyReturn: handleCompanionDutyReturn,
   };
   const handleBobberSplash = (sx: number, sy: number, sz: number): void => {
@@ -1842,13 +1843,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           break;
         }
       }
+      const actorGy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       return {
         id: m.spec.id,
         name: m.spec.name,
         role: m.spec.role,
         state: m.spec.state,
         x: Math.round(m.x * 100) / 100,
+        y: Math.round((actorGy + m.flightAlt) * 100) / 100,
         z: Math.round(m.z * 100) / 100,
+        flightAlt: Math.round(m.flightAlt * 100) / 100,
         tx: Math.round(m.tx * 100) / 100,
         tz: Math.round(m.tz * 100) / 100,
         worldAnim: m.worldAnim,
@@ -4465,7 +4469,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     // 플레이어 클릭 피킹용 바디 중심 투영 및 머리 위 라벨 투영
     const inOverview = playerCtrl.isOverviewMode();
     if (isOpen && playerRig.group.visible && !customizerOpen && !pondViewOpen && !cinemaMode) {
-      tempPos.set(p.x, p.y + pHop + p.flightAlt + 0.72, p.z);
+      tempPos.set(p.x, p.y + pHop + 0.72, p.z);
       if (
         projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projPlayerBody)
         && projPlayerBody.w < MAX_PLAYER_LABEL_DIST
@@ -6579,7 +6583,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       const playerPoint = {
         x: playerCtrl.player.x,
-        y: playerCtrl.player.y + playerCtrl.player.flightAlt + 1.25,
+        y: playerCtrl.player.y + 1.25,
         z: playerCtrl.player.z,
       };
       const targetPoint = {
@@ -6636,7 +6640,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 리사이즈·카메라 스냅 직후 첫 프레임 전 호출을 위한 실시간 투영 폴백
       tempPos.set(
         playerCtrl.player.x,
-        playerCtrl.player.y + playerCtrl.player.flightAlt + 0.72,
+        playerCtrl.player.y + 0.72,
         playerCtrl.player.z,
       );
       if (!projectPointInto(tempPos, viewProj, rect.width, rect.height, projPlayerBody)) {

@@ -112,6 +112,7 @@ export interface CompanionFlightContext {
   readonly playerBarrelRollTimer: number;
   readonly playerHeroLandTimer: number;
   readonly playerSittingAtCampfire: boolean;
+  readonly getGroundHeight?: ((x: number, z: number) => number) | undefined;
   readonly onCompanionDutyReturn?: ((actor: WorldActorSpec) => void) | undefined;
 }
 
@@ -687,11 +688,14 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const pendingTimers = new Set<number>();
   let currentWeather: WorldWeatherMode = "clear";
   let companionActorIds: string[] = [];
+  let lastCompanionGroundHeight: ((x: number, z: number) => number) | null = null;
   const companionStates = new Map<string, {
     barrelDelay: number;
     barrelTimer: number;
     prevHeroLand: boolean;
     sparkleAccum: number;
+    worldY: number;
+    worldYInit: boolean;
   }>();
   let welcomeBriefing: {
     actorId: string;
@@ -712,6 +716,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         barrelTimer: 0,
         prevHeroLand: false,
         sparkleAccum: 0,
+        worldY: 0,
+        worldYInit: false,
       };
       companionStates.set(actorId, cs);
     }
@@ -2019,6 +2025,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         barrelTimer: 0,
         prevHeroLand: false,
         sparkleAccum: 0,
+        worldY: 0,
+        worldYInit: false,
       });
       const next = motions.get(nextId);
       if (next) {
@@ -2146,7 +2154,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       m.hopBoost = Math.max(m.hopBoost, 1.15);
       m.expression = "happy";
       m.blush = 0.82;
-      spawnBurst(m.x, m.flightAlt + 0.55, m.z, 0xfde047, 12);
+      const burstGy = lastCompanionGroundHeight ? Math.max(-0.05, lastCompanionGroundHeight(m.x, m.z)) : 0;
+      spawnBurst(m.x, burstGy + m.flightAlt + 0.55, m.z, 0xfde047, 12);
       boosted += 1;
     }
     return boosted;
@@ -3689,6 +3698,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             const pBarrelRollTimer = companionCtx?.playerBarrelRollTimer ?? 0;
             const pHeroLandTimer = companionCtx?.playerHeroLandTimer ?? 0;
             const pCampfire = companionCtx?.playerSittingAtCampfire ?? false;
+            const getGroundHeight = companionCtx?.getGroundHeight;
+            if (getGroundHeight) lastCompanionGroundHeight = getGroundHeight;
 
             const anim = getOrCreateAnimState(m.spec.id);
             advanceActorReactionTimers(anim, dt);
@@ -3715,6 +3726,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               m.flightAlt = 0;
               m.flightRoll = 0;
               m.flightPitch = 0;
+              cs.worldYInit = false;
               m.yaw = cYaw;
               m.moving = false;
               m.moveSpeed = 0;
@@ -3739,7 +3751,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               m.z += (slotZ - m.z) * k;
               m.tx = m.x;
               m.tz = m.z;
-              m.flightAlt += (Math.max(0, pFlightAlt - 0.25 * rank) - m.flightAlt) * Math.min(1, dt * 10);
+              const mGy = getGroundHeight ? Math.max(-0.05, getGroundHeight(m.x, m.z)) : 0;
+              if (!cs.worldYInit) {
+                cs.worldY = mGy + m.flightAlt;
+                cs.worldYInit = true;
+              }
+              const targetWorldY = getGroundHeight
+                ? Math.max(mGy, playerPos.y - 0.25 * rank)
+                : Math.max(0, pFlightAlt - 0.25 * rank);
+              cs.worldY += (targetWorldY - cs.worldY) * Math.min(1, dt * 10);
+              if (cs.worldY < mGy) cs.worldY = mGy;
+              m.flightAlt = Math.max(0, cs.worldY - mGy);
               m.flightRoll = 0;
               m.flightPitch = 0;
               m.yaw = cYaw;
@@ -3755,7 +3777,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               const ascendSparkleInterval = 0.055 + Math.min(0.05, (rank - 1) * 0.015);
               if (cs.sparkleAccum >= ascendSparkleInterval) {
                 cs.sparkleAccum = 0;
-                spawnTrailSparkle(m.x, m.flightAlt + 0.3, m.z, 0xfde047, 0.62, false);
+                spawnTrailSparkle(m.x, cs.worldY + 0.3, m.z, 0xfde047, 0.62, false);
               }
               continue;
             }
@@ -3770,13 +3792,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               const leadSec = pBoosting ? 0.055 : 0.03;
               const wingX = playerPos.x + pVx * leadSec + rightX * lat + backX * back;
               const wingZ = playerPos.z + pVz * leadSec + rightZ * lat + backZ * back;
-              const wingAlt = Math.max(0.6, pFlightAlt - 0.28 * rank + Math.sin(elapsed * 2.7 + slotIndex * 0.9) * 0.28);
               const k = Math.min(1, dt * (pBoosting ? 16.5 : 8.5));
               m.x += (wingX - m.x) * k;
               m.z += (wingZ - m.z) * k;
               m.tx = wingX;
               m.tz = wingZ;
-              m.flightAlt += (wingAlt - m.flightAlt) * Math.min(1, dt * (pBoosting ? 10.5 : 6.8));
+              const mGy = getGroundHeight ? Math.max(-0.05, getGroundHeight(m.x, m.z)) : 0;
+              if (!cs.worldYInit) {
+                cs.worldY = mGy + m.flightAlt;
+                cs.worldYInit = true;
+              }
+              const minWingWorldY = mGy + (getGroundHeight ? 1.8 : 0.6);
+              const wingWorldY = getGroundHeight
+                ? Math.max(minWingWorldY, playerPos.y - 0.28 * rank + Math.sin(elapsed * 2.7 + slotIndex * 0.9) * 0.28)
+                : Math.max(0.6, pFlightAlt - 0.28 * rank + Math.sin(elapsed * 2.7 + slotIndex * 0.9) * 0.28);
+              cs.worldY += (wingWorldY - cs.worldY) * Math.min(1, dt * (pBoosting ? 10.5 : 6.8));
+              if (cs.worldY < minWingWorldY) cs.worldY = minWingWorldY;
+              m.flightAlt = Math.max(0, cs.worldY - mGy);
 
               // 플레이어 배럴롤 감지 → V자 편대를 따라 앞줄→뒷줄 순차 파도처럼 360° 배럴롤!
               if (pBarrelRollTimer > 0.42 && cs.barrelDelay <= 0 && cs.barrelTimer <= 0) {
@@ -3822,7 +3854,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
                   : 0x7dd3fc;
                 spawnTrailSparkle(
                   m.x + backX * 0.45,
-                  m.flightAlt + 0.45,
+                  cs.worldY + 0.45,
                   m.z + backZ * 0.45,
                   trailColor,
                   pBoosting ? 0.68 : 0.55,
@@ -3844,7 +3876,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               m.z += (diveZ - m.z) * k;
               m.tx = diveX;
               m.tz = diveZ;
-              m.flightAlt += (Math.max(0, pFlightAlt) - m.flightAlt) * Math.min(1, dt * 11.5);
+              const mGy = getGroundHeight ? Math.max(-0.05, getGroundHeight(m.x, m.z)) : 0;
+              if (!cs.worldYInit) {
+                cs.worldY = mGy + m.flightAlt;
+                cs.worldYInit = true;
+              }
+              const targetDiveY = getGroundHeight ? Math.max(mGy, playerPos.y) : Math.max(0, pFlightAlt);
+              cs.worldY += (targetDiveY - cs.worldY) * Math.min(1, dt * 11.5);
+              if (cs.worldY < mGy) cs.worldY = mGy;
+              m.flightAlt = Math.max(0, cs.worldY - mGy);
               m.yaw = cYaw;
               m.moving = true;
               m.moveSpeed = Math.max(16, pMoveSpeed);
@@ -3862,6 +3902,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
             // 5) 유성 착지 직후 편대 동반 히어로 착지 → 기쁜 박수/환호!
             if (pHeroLandTimer > 0) {
+              cs.worldYInit = false;
               m.flightAlt *= Math.max(0, 1 - dt * 16);
               if (m.flightAlt < 0.04) m.flightAlt = 0;
               m.flightRoll = 0;
@@ -3891,6 +3932,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             }
 
             // 지상 복귀 정리
+            cs.worldYInit = false;
             m.flightAlt *= Math.max(0, 1 - dt * 12);
             if (m.flightAlt < 0.02) m.flightAlt = 0;
             m.flightRoll *= Math.max(0, 1 - dt * 12);
