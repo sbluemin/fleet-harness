@@ -700,10 +700,10 @@ interface CommodoreComposerProps {
   /** 메인 데스크톱 사령관·태스크포스 대화에서 전송 버튼 왼쪽에 꽂는 보조 동작(기록 지우기는 사령관만). */
   readonly trailingActions?: ReactNode;
   /**
-   * 캡슐 안 맨 위(인용·첨부 줄 앞)에 꽂는 선택 트레이 — 태스크포스의 상태·새 답변 이동·활성 대체 표시가 쓴다.
+   * 캡슐 안 맨 위(인용·첨부 줄 앞)에 꽂는 선택 트레이 — 태스크포스의 수신자·새 답변 이동·활성 대체 표시가 쓴다.
    * 트레이는 스스로 `fc-composer-top-tray` 뿌리를 그리고, 보일 것이 없으면 아무것도 그리지 않아 캡슐이 원래 모양 그대로 남는다.
    */
-  readonly topSlot?: ReactNode;
+  readonly topSlot?: (references: readonly CommodoreOutgoingReference[]) => { readonly tray: ReactNode; readonly sendTitle: string };
 }
 
 export function CommodoreComposer(props: CommodoreComposerProps) {
@@ -916,9 +916,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       if (mounted.current) inputRef.current?.focus({ preventScroll: true });
     });
   };
+  const preview = topSlot?.(references.map(outgoingReference));
   const capsule = (
     <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
-      {topSlot}
+      {preview?.tray}
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray
         store={draft.attachments}
@@ -970,7 +971,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         className={armed ? undefined : "is-idle"}
         aria-busy={sending || undefined}
         aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
-        title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+        title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : preview?.sendTitle ?? t("commodore.composer.send")}
         disabled={cliBlocked || !armed}
         onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
         onKeyUp={clearKey.up}
