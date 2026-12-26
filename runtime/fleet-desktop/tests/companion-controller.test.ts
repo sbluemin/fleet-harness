@@ -2701,11 +2701,26 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
-    resolveCapture!(4242);
+    const lastHopSeq = () => (
+      emitted.filter((e) => e.topic === "companion.chatTargetChanged").at(-1)?.payload as { hop?: { seq: number } } | undefined
+    )?.hop?.seq;
+    const pendingSeq = lastHopSeq()!;
+    let drawnResolved = false;
+    const drawnPromise = Promise.resolve(macController.chatHop({ phase: "drawn", seq: pendingSeq })).then(() => {
+      drawnResolved = true;
+    });
     await new Promise((r) => setTimeout(r, 15));
+    expect(drawnResolved).toBe(false);
+    expect(macController.getState().chatAvatarHeld).toBe(false);
+    resolveCapture!(4242);
+    await drawnPromise;
     expect(order).toEqual(["captureStart", "focus"]);
+    expect(macController.getState().chatAvatarHeld).toBe(true);
+    macController.chatHop({ phase: "landed", seq: pendingSeq });
 
     macController.talk({ event: { type: "close" } });
+    macController.chatHop({ phase: "gone", seq: lastHopSeq()! });
+    await new Promise((r) => setTimeout(r, 90));
     expect(restoredPids).toEqual([4242]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset

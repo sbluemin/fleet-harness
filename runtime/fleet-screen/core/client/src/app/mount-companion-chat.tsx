@@ -38,6 +38,7 @@ import { registerAdmiralContextRail } from "../../../../features/admiral/client/
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { prewarmAdmiral3D } from "../../../../features/admiral/client/admiral-3d-renderer.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { bindFlowWindow, closeCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
@@ -1807,6 +1808,14 @@ export function mountCompanionChat(
     ...descriptor,
     id: `${quotaClient.id}:${descriptor.id}`,
   }));
+
+  // 숨긴 채 미리 만들어 둔 채팅 창에서 3D 셰이더·GPU 파이프라인을 1회 예열해 첫 열기 대기 시간을 줄인다.
+  if (typeof window !== "undefined") {
+    const prewarmTimer = window.setTimeout(() => {
+      if (!unmounted) prewarmAdmiral3D();
+    }, 0);
+    cleanups.push(() => window.clearTimeout(prewarmTimer));
+  }
 
   const reactRoot: Root = createRoot(root);
   reactRoot.render(

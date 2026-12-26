@@ -142,6 +142,8 @@ const PAINT_WAIT_MS = 180;
 const SEAT_PAINT_WAIT_MS = 5_000;
 /** 숨어 있던 캔버스는 드러낸 뒤에도 몇 장 늦게 화면에 오른다. 그동안 비행 아바타가 같은 자리에 겹쳐 서 있는다. */
 const LANDED_HOLD_MS = 150;
+/** 대형 창 합성이 한 장 멈칫해도 비행 궤적이 건너뛰지 않도록 프레임당 최대 진행 시각을 제한한다. */
+const CHAT_HOP_MAX_STEP_MS = 34;
 const MAX_ACTOR_CANVAS_PX = 112;
 
 function setShellHopState(
@@ -604,7 +606,7 @@ export function CompanionChatHop({
         // 아직 떠나지 않았다. 떠날 때 새 자리를 읽는다.
         if (handingOver) return;
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-        hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
+        hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
       };
 
       const launchOpenNow = (): void => {
@@ -623,11 +625,18 @@ export function CompanionChatHop({
         }
         if (reversing && hop.isActive()) {
           notifyDrawnOnce();
-          hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
+          hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
           return;
         }
         const fly = (): void => {
-          hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
+          hop.start({
+            to: readTarget,
+            kind: "hop",
+            rest: "hold",
+            reducedMotion: false,
+            maxStepMs: CHAT_HOP_MAX_STEP_MS,
+            onDone: handleOpenDone,
+          });
         };
         if (!reversing) hop.start({ from: from ?? homeSpot, to: () => null, rest: "hold", reducedMotion: false });
         if (drawnSentForSeqRef.current === seq) {
@@ -637,7 +646,7 @@ export function CompanionChatHop({
         // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
         // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
         afterFrames(DRAWN_DELAY_FRAMES, () => {
-          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
           dropStand();
           handOver(fly);
         });
@@ -648,13 +657,17 @@ export function CompanionChatHop({
         if (document.hidden) return;
         visibilityOffRef.current?.();
         visibilityOffRef.current = null;
+        if (waitTimerRef.current) {
+          window.clearTimeout(waitTimerRef.current);
+          waitTimerRef.current = 0;
+        }
         if (reversing && hop.isActive()) {
           launchOpenNow();
           return;
         }
         setWaitingPaint(true);
         whenPainted(
-          // 3D의 첫 장이나 창의 속이 아무리 늦어도 떠나기 전의 제독이 서 있다. 한도를 두지 않고 기다린다.
+          // 앉을 자리도 있어야 뜬다. 창의 속이나 3D 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로 한도를 두지 않는다.
           () => (readTarget() ? actorRef.current : null),
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
@@ -722,14 +735,14 @@ export function CompanionChatHop({
     if (inFlight) {
       setWaitingPaint(false);
       setShellHopState(shellRef.current, { target: null, opening: false, closing: true });
-      hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, onDone: handleCloseDone });
+      hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
       return;
     }
 
     if (reversing && hop.isActive()) {
       setWaitingPaint(false);
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: false, closing: true });
-      hop.reverse({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, onDone: handleCloseDone });
+      hop.reverse({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
       return;
     }
 
@@ -749,7 +762,7 @@ export function CompanionChatHop({
       afterFrames(DRAWN_DELAY_FRAMES, () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
         setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
-        hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, onDone: handleCloseDone });
+        hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
       });
     };
     if (reversing && isAvatarPainted(actorRef.current)) {
