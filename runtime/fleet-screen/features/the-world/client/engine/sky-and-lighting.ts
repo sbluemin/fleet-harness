@@ -38,6 +38,20 @@ import {
   type WorldTimeMode,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
+import {
+  SKY_HOR_DAY,
+  SKY_HOR_NIGHT,
+  SKY_HOR_RAIN,
+  SKY_HOR_SAKURA,
+  SKY_HOR_SNOW,
+  SKY_HOR_SUNSET,
+  SKY_TOP_DAY,
+  SKY_TOP_NIGHT,
+  SKY_TOP_RAIN,
+  SKY_TOP_SNOW,
+  SKY_TOP_SUNSET,
+  resolveWorldSkyBlend,
+} from "../world-sky-palette.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { createGroundHaloLayer } from "./ground-halos.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -539,6 +553,8 @@ export interface SkyAndLightingRig {
   setRegionalAir(air: RegionalAir | null): void;
   /** 날씨 파티클 모드(`clear` / `sakura` / `rain` / `snow`) 전환. `clear` 시 draw call 0. */
   setWeather(mode: WorldWeatherMode): void;
+  /** 첫 진입·휴식 복귀 시 시간대와 날씨 보간을 목표값으로 즉시 맞춘다(월드 내 수동 전환에는 쓰지 않는다). */
+  snap(timeMode: WorldTimeMode, elapsed: number): void;
   /** 길드 회관 너머 하늘에 반투명 7색 파스텔 무지개 아치를 띄운다 (1 draw call). */
   triggerRainbow(durationSec?: number): void;
   update(
@@ -573,10 +589,7 @@ function smoothstep01(t: number): number {
 }
 
 function resolveTargetBlend(mode: WorldTimeMode, elapsed: number): number {
-  if (mode === "day") return 0.0;
-  if (mode === "sunset") return 0.5;
-  if (mode === "night") return 1.0;
-  if (mode === "cycle") return 0.5 - 0.5 * Math.cos(elapsed * 0.24);
+  if (mode !== "realtime") return resolveWorldSkyBlend(mode, elapsed);
   // realtime: 실제 로컬 시계(new Date) 기준으로 새벽·아침·낮·지브리 노을·별밤을 부드럽게 보간
   const nowMs = performance.now();
   if (nowMs - cachedWallHourAt > 10_000) {
@@ -1314,26 +1327,26 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let rainMix = 0.0;
   let snowMix = 0.0;
   let sakuraMix = 0.0;
-  const cDayTop = new Color(0x2b91fa);
-  const cSunsetTop = new Color(0x47307a);
-  const cNightTop = new Color(0x0a1532);
+  const cDayTop = new Color(SKY_TOP_DAY);
+  const cSunsetTop = new Color(SKY_TOP_SUNSET);
+  const cNightTop = new Color(SKY_TOP_NIGHT);
 
   // 붉은 성분이 높으면 ACES 톤매핑에서 지평선과 안개가 베이지 회색으로 빠진다.
-  const cDayHor = new Color(0xa4dbff);
-  const cSunsetHor = new Color(0xfd9460);
-  const cNightHor = new Color(0x1a2d4f);
+  const cDayHor = new Color(SKY_HOR_DAY);
+  const cSunsetHor = new Color(SKY_HOR_SUNSET);
+  const cNightHor = new Color(SKY_HOR_NIGHT);
 
-  const cRainTop = new Color(0x52739c);
-  const cRainHor = new Color(0x9fb8d1);
+  const cRainTop = new Color(SKY_TOP_RAIN);
+  const cRainHor = new Color(SKY_HOR_RAIN);
   const cRainSun = new Color(0xcbdcf0);
-  const cSnowTop = new Color(0x76a4d6);
-  const cSnowHor = new Color(0xdceeff);
+  const cSnowTop = new Color(SKY_TOP_SNOW);
+  const cSnowHor = new Color(SKY_HOR_SNOW);
   const cSnowSun = new Color(0xeef6ff);
   const cSnowDayGndAmb = new Color(0x9bb6c9);
   const cSnowNightGndAmb = new Color(0x284062);
   const cSnowNightSkyAmb = new Color(0x48669b);
   const snowBounce = new Color();
-  const cSakuraHor = new Color(0xffe9f3);
+  const cSakuraHor = new Color(SKY_HOR_SAKURA);
   const cSakuraSun = new Color(0xfff1f0);
 
   const cDaySun = new Color(0xfff7e4);
@@ -1404,6 +1417,22 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         rainbowAge = 0;
         rainbowDuration = 18;
       }
+    },
+    snap(timeMode, elapsed) {
+      if (timeMode === "realtime") {
+        // 휴식 중 실제 시계가 바뀐 경우에도 캐시를 갱신해 즉시 반영한다.
+        cachedWallHourAt = -Infinity;
+      }
+      blend = resolveTargetBlend(timeMode, elapsed);
+      rainMix = currentWeather === "rain" ? 1 : 0;
+      snowMix = currentWeather === "snow" ? 1 : 0;
+      sakuraMix = currentWeather === "sakura" ? 1 : 0;
+      const snappedNight = blend <= 0.5
+        ? blend * 2 * 0.38
+        : 0.38 + (blend - 0.5) * 2 * 0.62;
+      auroraStrength = auroraEnabled && snappedNight > 0.35
+        ? smoothstep01((snappedNight - 0.35) / 0.38)
+        : 0;
     },
     triggerRainbow(durationSec = 16) {
       rainbowAge = 0;

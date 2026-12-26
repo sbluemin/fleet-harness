@@ -1,5 +1,5 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties } from "react";
 
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { WorldForegroundContext } from "../shared/world-types.js";
@@ -8,8 +8,9 @@ import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
 import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
 export { TheWorldGlyph };
-import { startWormholeCanvas, type WormholeCanvasDynamicState, type WormholeCanvasMode } from "./wormhole-canvas.js";
+import { resolveEntrySkyPalette } from "./world-sky-palette.js";
 import {
+  cancelColdWorldEntry,
   closeActorInteraction,
   closeStandup,
   enterTheWorld,
@@ -26,6 +27,7 @@ import {
   requestSidebarOpenTaskforce,
   resolveWorldForegroundContext,
   setWorldAdmiralHandoffHidden,
+  setWorldDocumentSkyClaim,
   subscribeWorldStore,
   suspendTheWorld,
   unloadTheWorld,
@@ -34,7 +36,6 @@ import {
   useWorldStore,
   type WorldAdmiralScreenSpot,
   type WorldAdmiralSpotReading,
-  type WorldEntryStage,
   type WorldStoreSnapshot,
 } from "./world-store.js";
 
@@ -49,40 +50,56 @@ function WarnGlyph() {
   );
 }
 
-const ENTRY_RING_RADIUS = 46;
-const ENTRY_RING_CIRCUMFERENCE = 2 * Math.PI * ENTRY_RING_RADIUS;
+const ENTRY_QUIET_MS = 400;
+const ENTRY_NOTE_FADE_IN_MS = 220;
+const ENTRY_LONG_AT_MS = 6_000;
+const ENTRY_GLINT_IDLE_MS = 1_000;
+const ENTRY_GLINT_PERIOD_MS = 2_200;
+const ENTRY_GLINT_SWEEP_MS = 1_500;
+const ENTRY_SMOOTH_TAU_MS = 170;
+const ENTRY_DRIFT_PX_PER_MS = 0.006;
 
-const ENTRY_STAGE_ORDER: readonly Exclude<WorldEntryStage, "idle" | "revealing" | "ready">[] = [
-  "loading_module",
-  "building_scene",
-  "compiling_shaders",
-  "loading_buildings",
+interface EntryCloudSpec {
+  readonly leftPct: number;
+  readonly topPct: number;
+  readonly widthPx: number;
+  readonly opacity: number;
+}
+
+const ENTRY_CLOUDS: readonly EntryCloudSpec[] = [
+  { leftPct: 42, topPct: 20, widthPx: 340, opacity: 0.8 },
+  { leftPct: 86, topPct: 36, widthPx: 260, opacity: 0.6 },
+  { leftPct: 60, topPct: 76, widthPx: 420, opacity: 0.5 },
 ];
 
-function resolveEntryStageLabel(
-  stage: WorldEntryStage,
-  completedCount: number,
-  totalCount: number,
-  t: ReturnType<typeof getPortalT>,
-): string {
-  switch (stage) {
-    case "loading_module":
-      return t("stage.stepModule");
-    case "building_scene":
-      return totalCount > 0
-        ? `${t("stage.stepScene")} (${Math.min(completedCount, totalCount)}/${totalCount})`
-        : t("stage.stepScene");
-    case "compiling_shaders":
-      return t("stage.stepShaders");
-    case "loading_buildings":
-      return totalCount > 0
-        ? `${t("stage.stepBuildings")} (${Math.min(completedCount, totalCount)}/${totalCount})`
-        : t("stage.stepBuildings");
-    case "revealing":
-      return t("stage.stepOpening");
-    default:
-      return t("stage.loadingSub");
-  }
+interface EntryStarSpec {
+  readonly leftPct: string;
+  readonly topPct: string;
+  readonly sizePx: string;
+  readonly opacity: string;
+  readonly wideOnly: boolean;
+}
+
+const ENTRY_STARS: readonly EntryStarSpec[] = (() => {
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  return Array.from({ length: 54 }, (_, idx) => {
+    const size = 1 + rnd() * 1.4;
+    return {
+      leftPct: `${(rnd() * 100).toFixed(1)}%`,
+      topPct: `${(rnd() * 92).toFixed(1)}%`,
+      sizePx: `${size.toFixed(1)}px`,
+      opacity: (0.25 + rnd() * 0.55).toFixed(2),
+      wideOnly: idx >= 26,
+    };
+  });
+})();
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
 function WorldEntryVeilInner({
@@ -93,125 +110,246 @@ function WorldEntryVeilInner({
   readonly store: WorldStoreSnapshot;
 }) {
   const t = getPortalT(deps.commodore.language());
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const reducedMotion = deps.isReducedMotion();
   const isResumeEdge = store.resumeDive;
   const isRevealing = store.entryStage === "revealing";
-  const veilMode: WormholeCanvasMode = isResumeEdge
-    ? "resume-dive"
-    : isRevealing
-      ? "reveal"
-      : "loading";
+  const isCanceling = store.entryCanceling;
 
-  const dynamicStateRef = useRef<WormholeCanvasDynamicState>({
-    mode: veilMode,
-    progress: store.entryProgress,
+  const palette = useMemo(
+    () => resolveEntrySkyPalette(store.timeMode, store.weatherMode),
+    [store.timeMode, store.weatherMode],
+  );
+
+  // 진입 시작(`diving`) 순간부터 월드 시간에 맞춰 사이드바·제독 메뉴 색을 한 번만 전환하고,
+  // 취소·오류·15초 안전장치·사령관 전환으로 내려가면 즉시 속성을 비운다.
+  useLayoutEffect(() => {
+    if (isCanceling) {
+      setWorldDocumentSkyClaim("entry", null);
+      return undefined;
+    }
+    setWorldDocumentSkyClaim("entry", {
+      skyPhase: palette.phase,
+      highContrast: store.displayContrast === "high",
+    });
+    return () => {
+      setWorldDocumentSkyClaim("entry", null);
+    };
+  }, [isCanceling, palette.phase, store.displayContrast]);
+
+  const driftRef = useRef<HTMLDivElement | null>(null);
+  const noteRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLSpanElement | null>(null);
+  const glintRef = useRef<HTMLSpanElement | null>(null);
+
+  const [isLongWait, setIsLongWait] = useState(false);
+
+  const startMsRef = useRef<number>(
+    typeof performance !== "undefined" ? performance.now() : Date.now(),
+  );
+  const progressEventsRef = useRef<Array<{ readonly at: number; readonly p: number }>>([
+    { at: 0, p: Math.max(0, Math.min(1, store.entryProgress)) },
+  ]);
+  const lastReportedProgressRef = useRef<number>(Math.max(0, Math.min(1, store.entryProgress)));
+  const lastProgressChangeAtRef = useRef<number>(0);
+
+  const stateRef = useRef({
+    isResumeEdge,
+    isRevealing,
+    isCanceling,
+    reducedMotion,
   });
-  dynamicStateRef.current = {
-    mode: veilMode,
-    progress: store.entryProgress,
-  };
+  stateRef.current = { isResumeEdge, isRevealing, isCanceling, reducedMotion };
+
+  // 실제 진행 값이 올라갈 때만 기록한다(진행 값을 꾸미지 않는다).
+  const clampedProgress = Math.max(0, Math.min(1, store.entryProgress));
+  if (clampedProgress > lastReportedProgressRef.current + 0.001) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const relMs = Math.max(0, now - startMsRef.current);
+    progressEventsRef.current.push({ at: relMs, p: clampedProgress });
+    lastReportedProgressRef.current = clampedProgress;
+    lastProgressChangeAtRef.current = relMs;
+  }
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    return startWormholeCanvas(canvas, {
-      mode: isResumeEdge ? "resume-dive" : "loading",
-      reducedMotion,
-      getState: () => dynamicStateRef.current,
-    });
-  }, [isResumeEdge, reducedMotion]);
+    if (isResumeEdge) return undefined;
+    let disposed = false;
+    let rafId = 0;
+    let markedLong = false;
 
-  const progressRatio = Math.max(0, Math.min(1, store.entryProgress));
-  const progressPct = Math.round(progressRatio * 100);
-  const dashOffset = ENTRY_RING_CIRCUMFERENCE * (1 - progressRatio);
-  const activeStageIndex = ENTRY_STAGE_ORDER.indexOf(
-    store.entryStage as (typeof ENTRY_STAGE_ORDER)[number],
-  );
-  const stepLabel = resolveEntryStageLabel(
-    store.entryStage,
-    store.entryCompletedCount,
-    store.entryTotalCount,
-    t,
-  );
+    const tick = (nowMs: number) => {
+      if (disposed) return;
+      const elapsed = Math.max(0, nowMs - startMsRef.current);
+      const { isRevealing: rev, isCanceling: canc, reducedMotion: red } = stateRef.current;
+
+      if (!markedLong && !rev && !canc && elapsed >= ENTRY_LONG_AT_MS) {
+        markedLong = true;
+        setIsLongWait(true);
+      }
+
+      const driftEl = driftRef.current;
+      if (driftEl) {
+        driftEl.style.transform = red
+          ? "none"
+          : `translate3d(${(-elapsed * ENTRY_DRIFT_PX_PER_MS).toFixed(2)}px, 0, 0)`;
+      }
+
+      const noteEl = noteRef.current;
+      if (noteEl && !rev && !canc) {
+        const quietAlpha = clamp01((elapsed - ENTRY_QUIET_MS) / ENTRY_NOTE_FADE_IN_MS);
+        noteEl.style.opacity = quietAlpha.toFixed(3);
+        noteEl.style.visibility = quietAlpha <= 0.001 ? "hidden" : "visible";
+        noteEl.style.pointerEvents = quietAlpha > 0.05 ? "auto" : "none";
+      }
+
+      // 실제 진행 기록에 대한 지수 스무딩(보고된 값을 넘기지 않는다).
+      const events = progressEventsRef.current;
+      let smooth = 0;
+      let prev = 0;
+      for (let i = 0; i < events.length; i += 1) {
+        const ev = events[i]!;
+        if (ev.at > elapsed) break;
+        smooth += (ev.p - prev) * (1 - Math.exp(-(elapsed - ev.at) / ENTRY_SMOOTH_TAU_MS));
+        prev = ev.p;
+      }
+      const fillEl = fillRef.current;
+      if (fillEl) {
+        fillEl.style.transform = `scaleX(${clamp01(smooth).toFixed(4)})`;
+      }
+
+      const glintEl = glintRef.current;
+      if (glintEl) {
+        const idle = !rev && !canc ? Math.max(0, elapsed - lastProgressChangeAtRef.current) : 0;
+        const k = ((idle - ENTRY_GLINT_IDLE_MS) % ENTRY_GLINT_PERIOD_MS) / ENTRY_GLINT_SWEEP_MS;
+        const glintOn = !red && !rev && !canc && idle > ENTRY_GLINT_IDLE_MS && k >= 0 && k <= 1;
+        glintEl.style.opacity = glintOn ? (Math.sin(Math.PI * k) * 0.9).toFixed(3) : "0";
+        if (glintOn) {
+          glintEl.style.left = `${(k * clamp01(smooth) * 100).toFixed(2)}%`;
+        }
+      }
+
+      if (!disposed && typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const now0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    tick(now0);
+
+    return () => {
+      disposed = true;
+      if (rafId !== 0 && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isResumeEdge]);
+
+  const progressPct = Math.round(clampedProgress * 100);
+  const veilMode = isCanceling
+    ? "canceling"
+    : isResumeEdge
+      ? "resume"
+      : isRevealing
+        ? "reveal"
+        : "loading";
+  const showSkyBackdrop = !(isResumeEdge && reducedMotion);
+  const skyStyle: CSSProperties = {
+    backgroundImage: palette.gradient,
+    "--entry-cloud-bg": palette.cloudGradient,
+  } as CSSProperties;
+  const noteLayerStyle: CSSProperties = {
+    "--entry-ink": palette.ink,
+    "--entry-track": palette.track,
+    "--entry-fill": palette.fill,
+    "--entry-glint": palette.glint,
+    "--entry-hover": palette.hover,
+  } as CSSProperties;
 
   return (
-    <div
-      className={`the-world-wormhole-splash${isRevealing ? " is-revealing" : ""}${isResumeEdge ? " is-resume-edge" : ""}`}
-      data-motion-scope="independent"
-      data-entry-stage={store.entryStage}
-      data-entry-mode={veilMode}
-      data-entry-progress={progressPct}
-      role={isResumeEdge || isRevealing ? undefined : "status"}
-      aria-live={isResumeEdge || isRevealing ? undefined : "polite"}
-      aria-hidden={isResumeEdge || isRevealing ? "true" : undefined}
-    >
-      <canvas ref={canvasRef} className="the-world-wormhole-canvas" aria-hidden="true" />
-      {!isResumeEdge ? (
-        <>
-          <div className="the-world-wormhole-stage" aria-hidden="true">
-            <div className="the-world-wormhole-core">
-              <span className="the-world-wormhole-core-halo" />
-              <svg
-                className="the-world-wormhole-progress-ring"
-                viewBox="0 0 116 116"
-                width="116"
-                height="116"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="the-world-entry-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="var(--mongle-cerulean)" />
-                    <stop offset="65%" stopColor="var(--mongle-teal)" />
-                    <stop offset="100%" stopColor="var(--mongle-amber)" />
-                  </linearGradient>
-                </defs>
-                <circle
-                  className="the-world-wormhole-progress-track"
-                  cx="58"
-                  cy="58"
-                  r={ENTRY_RING_RADIUS}
-                />
-                <circle
-                  className="the-world-wormhole-progress-arc"
-                  cx="58"
-                  cy="58"
-                  r={ENTRY_RING_RADIUS}
-                  stroke="url(#the-world-entry-ring-grad)"
-                  strokeDasharray={ENTRY_RING_CIRCUMFERENCE}
-                  strokeDashoffset={dashOffset}
-                />
-              </svg>
-              <span className="the-world-wormhole-core-sigil">
-                <TheWorldGlyph size={26} />
-              </span>
-              <span className="the-world-wormhole-core-pct">{progressPct}%</span>
+    <>
+      {showSkyBackdrop ? (
+        <div
+          className={`the-world-entry-sky${isResumeEdge ? " is-resume" : ""}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
+          style={skyStyle}
+          data-motion-scope="independent"
+          data-entry-stage={store.entryStage}
+          data-entry-mode={veilMode}
+          data-entry-progress={progressPct}
+          data-sky-phase={palette.phase}
+          aria-hidden="true"
+        >
+          {!isResumeEdge ? (
+            <div
+              ref={driftRef}
+              className="the-world-entry-drift"
+              style={palette.showStars ? { opacity: palette.starOpacity } : undefined}
+            >
+              {palette.showStars
+                ? ENTRY_STARS.map((star, idx) => (
+                  <span
+                    key={idx}
+                    className={`the-world-entry-star${star.wideOnly ? " is-wide-only" : ""}`}
+                    style={{
+                      left: star.leftPct,
+                      top: star.topPct,
+                      width: star.sizePx,
+                      height: star.sizePx,
+                      opacity: star.opacity,
+                    }}
+                  />
+                ))
+                : ENTRY_CLOUDS.map((cloud, idx) => (
+                  <span
+                    key={idx}
+                    className="the-world-entry-cloud"
+                    style={{
+                      left: `${cloud.leftPct}%`,
+                      top: `${cloud.topPct}%`,
+                      width: `${cloud.widthPx}px`,
+                      height: `${Math.round(cloud.widthPx * 0.26)}px`,
+                      opacity: Number((cloud.opacity * palette.cloudOpacityScale).toFixed(2)),
+                    }}
+                  />
+                ))}
             </div>
-          </div>
-          <div className="the-world-wormhole-caption">
-            <h2 className="the-world-wormhole-title">{t("stage.loadingTitle")}</h2>
-            <p className="the-world-wormhole-sub" data-entry-step-label="">{stepLabel}</p>
-            <div className="the-world-wormhole-steps" aria-hidden="true">
-              {ENTRY_STAGE_ORDER.map((stepKey, idx) => {
-                const stateClass = isRevealing || (activeStageIndex >= 0 && idx < activeStageIndex)
-                  ? " is-done"
-                  : idx === activeStageIndex
-                    ? " is-active"
-                    : "";
-                return <span key={stepKey} className={`the-world-wormhole-step-dot${stateClass}`} />;
-              })}
+          ) : null}
+        </div>
+      ) : null}
+
+      {!isResumeEdge ? (
+        <div
+          className={`the-world-entry-note-layer is-ink-${palette.inkTone}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
+          style={noteLayerStyle}
+          data-motion-scope="independent"
+          data-entry-stage={store.entryStage}
+          data-entry-mode={veilMode}
+          data-entry-progress={progressPct}
+          role={isRevealing || isCanceling ? undefined : "status"}
+          aria-live={isRevealing || isCanceling ? undefined : "polite"}
+          aria-hidden={isRevealing || isCanceling ? "true" : undefined}
+        >
+          <div
+            ref={noteRef}
+            className="the-world-entry-note"
+            style={{ opacity: 0, visibility: "hidden", pointerEvents: "none" }}
+          >
+            <p className="the-world-entry-text">
+              {isLongWait ? t("stage.loadingLong") : t("stage.loadingTitle")}
+            </p>
+            <div className="the-world-entry-line" aria-hidden="true">
+              <span ref={fillRef} className="the-world-entry-line-fill" />
+              <span ref={glintRef} className="the-world-entry-line-glint" />
             </div>
             <button
               type="button"
-              className="the-world-wormhole-cancel"
-              onClick={() => exitTheWorld({ reducedMotion: true })}
+              className="the-world-entry-cancel"
+              onClick={() => cancelColdWorldEntry({ reducedMotion })}
             >
               <span>{t("stage.returnConsole")}</span>
             </button>
           </div>
-        </>
+        </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -222,7 +360,7 @@ function WorldEntryVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
     && store.entryStage !== "ready"
     && store.entryStage !== "idle";
   if (!isEntryActive) return null;
-  return <WorldEntryVeilInner deps={deps} store={store} />;
+  return <WorldEntryVeilInner key={store.entryGeneration} deps={deps} store={store} />;
 }
 
 function WorldErrorVeil({
@@ -397,6 +535,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     const serverKey = useWorldServerKey();
     const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
     const worldLoaded = useWorldLoaded();
+    const entryGeneration = useWorldStore().entryGeneration;
     const [retryKey, setRetryKey] = useState(0);
     useEffect(() => {
       if (!enabled && worldLoaded) {
@@ -406,19 +545,19 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     useEffect(() => {
       if (!enabled || !worldLoaded) return;
       const snap = getWorldStoreSnapshot();
-      if (snap.lifecycle === "diving" && !snap.resumeDive) {
+      if (snap.lifecycle === "diving" && !snap.resumeDive && !snap.entryCanceling) {
         reportWorldEntryProgress(
           stageLoaded
             ? { stage: "building_scene", progress: 0.20 }
             : { stage: "loading_module", progress: 0.08 },
         );
       }
-    }, [enabled, worldLoaded, retryKey]);
+    }, [enabled, worldLoaded, retryKey, entryGeneration]);
     if (!enabled || !worldLoaded) return null;
     const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary
-        key={`${serverKey}:${retryKey}`}
+        key={`${serverKey}:${retryKey}:${entryGeneration}`}
         fallback={(
           <WorldErrorVeil
             deps={deps}
@@ -431,21 +570,24 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
           />
         )}
       >
+        <WorldEntryVeil deps={deps} />
         <Suspense fallback={null}>
           <StageComponent />
         </Suspense>
-        <WorldEntryVeil deps={deps} />
       </FeatureErrorBoundary>
     );
   }
 
   function isActive(): boolean {
-    return deps.isEnabled() && isWorldForegroundLifecycle(getWorldStoreSnapshot().lifecycle);
+    const snap = getWorldStoreSnapshot();
+    return deps.isEnabled() && !snap.entryCanceling && isWorldForegroundLifecycle(snap.lifecycle);
   }
 
   function getContext(): WorldForegroundContext {
     if (!deps.isEnabled()) return "console";
-    return resolveWorldForegroundContext(getWorldStoreSnapshot().lifecycle);
+    const snap = getWorldStoreSnapshot();
+    if (snap.entryCanceling) return "console";
+    return resolveWorldForegroundContext(snap.lifecycle);
   }
 
   function isLoaded(): boolean {
@@ -527,8 +669,9 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
 
   function toggleShortcut(): boolean {
     if (!deps.isEnabled()) return false;
-    const current = getWorldStoreSnapshot().lifecycle;
-    if (current === "closed" || current === "suspended") {
+    const snap = getWorldStoreSnapshot();
+    const current = snap.lifecycle;
+    if (current === "closed" || current === "suspended" || (current === "diving" && snap.entryCanceling)) {
       deps.closeCommandBoard?.();
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
       return true;
