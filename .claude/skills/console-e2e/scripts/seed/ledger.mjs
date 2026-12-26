@@ -1,8 +1,9 @@
 // Ledger profile: one commodore's commenced objectives with several synthetic turns on every commander.
 // New objectives have no members. The commodore transcript is not extended.
 // The running Console records fake turns in its own journals. Never write into a running host’s journal.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { commanderLaunch, logRows } from "./commander.mjs";
 import { addSeedObjectives } from "./commodore.mjs";
 import { until } from "./lib.mjs";
 
@@ -19,21 +20,9 @@ function turnsFor(label) {
   });
 }
 
-function logRows(fakeDir) {
-  try {
-    return readFileSync(path.join(fakeDir, "log.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-  } catch {
-    return [];
-  }
-}
-
-function commanderLaunch(fakeDir, objectiveId) {
-  return logRows(fakeDir).reverse().find((row) => row.event === "launch" && row.callerSessionId === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander")) ?? null;
-}
-
 async function seedTurns(api, fakeDir, id, label) {
   for (const { user, assistant } of turnsFor(label)) {
-    const child = await until(() => logRows(fakeDir).reverse().find((row) => row.event === "launch" && row.callerSessionId === id), 30_000, `fake launch ${label}`);
+    const child = await commanderLaunch(fakeDir, id);
     if (!/^[0-9a-f-]{36}$/i.test(child.sessionId)) throw new Error(`missing fake session ID for ${label}`);
     const file = `reply-${child.sessionId}.md`;
     const offset = logRows(fakeDir).length;
@@ -62,7 +51,6 @@ export async function seedLedger({ api, make, commodoreId, theater, fakeDir, tur
   }
 
   for (const entry of objectives) {
-    await until(() => commanderLaunch(fakeDir, entry.objectiveId), 90_000, `commander launch ${entry.title}`);
     await seedTurns(api, fakeDir, entry.sessionId, `Commander ${entry.title}`);
   }
   return objectives;

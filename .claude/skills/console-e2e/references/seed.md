@@ -1,6 +1,6 @@
 # Seed the scene you need
 
-Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). For profiles that drive the fake, [sign it in](setup.md#fake-account-for-live-turns) before seeding. Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
+Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). For `objectives`, `activity`, `details`, `inbox`, `taskforce` and `ledger`, [sign it in](setup.md#fake-account-for-live-turns) before seeding. Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
 
 ```bash
 node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS" --fake-claude-dir "$R/fake-claude"
@@ -9,14 +9,14 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | If the screen needs… | [Profile](../scripts/seed/fixtures.mjs) |
 |---|---|
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
-| Boards vs real activity | `objectives` creates two boards. `activity` commences the first; `details` adds criteria, results and files. |
-| Your turn · Criteria approval (내 차례 · 기준 승인) or unread work | [`inbox`](../scripts/seed/inbox.mjs) includes proposed criteria, a question, review and follow-up. On **Inbox criteria**, select **Your turn** in Flow or **Go to action** in Objective details to see **Approve**. |
+| Boards vs real activity | `objectives` creates two boards. `activity` commences the first. [`details`](../scripts/seed/details.mjs) starts one Voyage with shared files, a log and image sealed on the first criterion and a second criterion still open. |
+| Your turn (내 차례) | Run [`inbox`](../scripts/seed/inbox.mjs), open `/console/objectives` and select **Your turn** in the sidebar. Look for the question **Include internal refactors in the note?** and **Inbox review** with **Complete after review** (검토 후 완료). |
 | A taskforce | `taskforce` makes two Commodores without Theaters. |
 | Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. It creates **no Objective records**. For a running Objective to rename, use `activity`. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
-Proposing criteria alone leaves the decision with the Commodore. **Your turn** also requires an open handoff to the person (`hand_to_person` with target `criteria`).
+New Swarms skip planning. For the review to appear in **Your turn**, the Commander submits `swarm_report` and the Commodore calls `objective_review` with `hand_to_person` targeting `review`. The question comes from a separate `ask` on **Inbox question**.
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. For a different roster or custom goals see [custom taskforces](#custom-taskforces) or [offline boards](#customize-an-offline-seed). The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
 
@@ -75,7 +75,7 @@ node "$S/isolated-env.mjs" --run-dir "$R" --bin pnpm --set TSX_TSCONFIG_PATH="$S
 
 Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 
-Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings). For real completion writes use [details](../scripts/seed/details.mjs).
+Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings).
 
 ## Warm up a live fake turn
 

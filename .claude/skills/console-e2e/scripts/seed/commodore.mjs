@@ -92,7 +92,7 @@ export async function prepareSeedCommodore({ api, consoleDir, fakeDir, commodore
   };
 }
 
-export async function addSeedObjectives(turn, make, commodoreId, theaterId, titles) {
+export async function addSeedObjectives(turn, make, commodoreId, theaterId, titles, criteria) {
   // Match the execution-only toolTitle in runtime/fleet-core/features/objectives/host/console-tools.ts.
   // Validate the whole title batch before dispatch; the tool still receives the original titles.
   const maxTitleCodePoints = 20;
@@ -105,7 +105,7 @@ export async function addSeedObjectives(turn, make, commodoreId, theaterId, titl
     return trimmed;
   });
   const results = await turn.call(titles.map((title) => ({
-    server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId },
+    server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId, criteria },
   })), `Create ${titles.join(", ")}`);
   const owned = await make.objectives(commodoreId);
   return results.map((result, i) => {

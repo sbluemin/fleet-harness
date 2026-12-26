@@ -1,97 +1,34 @@
-// Person inbox: one criteria proposal, one review, one open follow-up, one commodore question.
-// Commander tools follow details.mjs. Hands and the question use the scoped Commodore turn.
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+// Two Your turn items: a Swarm report for review and a separate Commodore question.
+import { commanderTool } from "./commander.mjs";
 import { addSeedObjectives } from "./commodore.mjs";
-import { until } from "./lib.mjs";
 
 export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir, turn }) {
-  const titles = { criteria: "Inbox criteria", review: "Inbox review", followup: "Inbox follow-up" };
-  const [{ id: criteriaId }, { id: reviewId }, { id: followId }] = await addSeedObjectives(turn, make, commodoreId, theaterId, Object.values(titles));
-
-  await withCommander(api, make, fakeDir, "plan", criteriaId, (tool) => {
-    tool("objective_read");
-    tool("plan_propose", { criteria: [{ text: "Queue delay stays under one hour" }] });
-  });
-
-  await api("POST", "/api/v1/objectives/criterion/add", { objectiveId: reviewId, criterion: { text: "Contrast is at least 4.5:1" } });
-  await make.mission(reviewId, { text: "Measure contrast" });
-  await withCommander(api, make, fakeDir, "commence", reviewId, (tool) => {
-    const missionId = tool("objective_read").objective.graph.missions[0].missionId;
-    tool("mission_complete", { missionId, summary: ["Measured the fixture contrast."] });
-    tool("criterion_mark", { n: 1, met: true, evidence: "Fixture contrast." });
-    tool("hand_off", {});
-  });
-
-  await api("POST", "/api/v1/objectives/criterion/add", { objectiveId: followId, criterion: { text: "Upload failure is recorded" } });
-  await make.mission(followId, { text: "Inspect upload" });
-  await withCommander(api, make, fakeDir, "commence", followId, (tool) => {
-    const missionId = tool("objective_read").objective.graph.missions[0].missionId;
-    tool("followup", { add: {
-      title: "Resume upload",
-      summary: "A dropped upload starts over",
-      userImpact: "Mobile uploads wait from the start",
-      fromMission: missionId,
-      brief: "Resume chunked uploads",
-      evidence: [{ kind: "command", text: "pnpm test upload" }],
-    } });
-    tool("mission_complete", { missionId, summary: ["Recorded one follow-up."] });
-    tool("criterion_mark", { n: 1, met: true, evidence: "Fixture upload note." });
-    tool("hand_off", {});
-  });
+  const [review, question] = await addSeedObjectives(turn, make, commodoreId, theaterId, ["Inbox review", "Inbox question"]);
+  const started = await make.commence(review.id);
+  if (started?.failed?.length) throw new Error(`commence refused: ${started.failed.map((item) => item.error).join(", ")}`);
+  const tool = await commanderTool(fakeDir, review.id);
+  tool("swarm_report", { summary: ["Measured the fixture contrast at 4.5:1."] });
 
   await turn.call([
-    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: criteriaId, target: "criteria", reason: "The threshold is the person's call." } },
-    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: reviewId, target: "review", reason: "Review the contrast result." } },
-    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: followId, target: "followup", reason: "Pick the follow-up." } },
+    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: review.id, target: "review", reason: "Review the contrast result." } },
     { server: "fleet-commodore", tool: "ask", args: {
-      action: "send", objectiveId: criteriaId, reason: "The note scope blocks the next mission.",
+      action: "send", objectiveId: question.id, reason: "The release note needs a scope decision.",
       questions: [{ header: "Scope", text: "Include internal refactors in the note?", options: [{ label: "Include", description: "List every change" }, { label: "Omit", description: "User-facing only" }] }],
     } },
   ], "Hand inbox items");
 
-  const list = await make.objectives(commodoreId);
-  const row = (objectiveId) => list.find((item) => item.id === objectiveId);
-  const held = (objective, target) => (objective?.personHolds ?? []).some((hold) => hold.target === target && !hold.settled);
-  const criteria = row(criteriaId);
-  const review = row(reviewId);
-  const follow = row(followId);
-  if (!held(criteria, "criteria") || !criteria?.criteriaProposals?.length) throw new Error("inbox: criteria hold is not standing");
-  if (!held(review, "review") || !review?.awaitingReview || review?.done) throw new Error("inbox: review hold is not standing");
-  if (!held(follow, "followup") || !(follow?.awaitingReview || follow?.done) || !follow?.followups?.some((item) => item.state === "open")) throw new Error("inbox: follow-up hold is not standing");
+  const row = (await make.objectives(commodoreId)).find((item) => item.id === review.id);
+  if (!row?.awaitingReview || row.done || !row.personHolds?.some((hold) => hold.target === "review" && !hold.settled)) {
+    throw new Error("inbox: review hold is not standing");
+  }
   const view = await api("POST", "/api/v1/commodore/state", { commodoreId });
   const openAsks = (view?.state?.asks ?? []).filter((ask) => !ask.settled);
-  if (openAsks.length !== 1) throw new Error(`inbox: expected 1 open ask, got ${openAsks.length}`);
+  if (openAsks.length !== 1 || openAsks[0].objectiveId !== question.id) throw new Error("inbox: expected one open ask on Inbox question");
   return {
     objectives: [
-      { objectiveId: criteriaId, title: titles.criteria, kind: "criteria" },
-      { objectiveId: reviewId, title: titles.review, kind: "review" },
-      { objectiveId: followId, title: titles.followup, kind: "followup" },
+      { objectiveId: review.id, title: review.title, kind: "review" },
+      { objectiveId: question.id, title: question.title, kind: "question" },
     ],
     askOpen: openAsks.length,
   };
-}
-
-async function withCommander(api, make, fakeDir, route, objectiveId, fn) {
-  const started = route === "plan"
-    ? await api("POST", "/api/v1/objectives/plan/request", { objectiveId, context: "Inbox criteria" })
-    : await make.commence(objectiveId);
-  if (started?.failed?.length) throw new Error(`${route} refused: ${started.failed.map((item) => item.error).join(", ")}`);
-  const launch = await until(() => {
-    try {
-      return readFileSync(path.join(fakeDir, "log.jsonl"), "utf8").trim().split("\n").map(JSON.parse).reverse()
-        .find((row) => row.event === "launch" && row.callerSessionId === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander"));
-    } catch { return null; }
-  }, 60_000, `commander ${objectiveId}`);
-  const tool = (name, args = {}) => {
-    const output = execFileSync(process.execPath, [fileURLToPath(new URL("../fake-claude-mcp.mjs", import.meta.url)),
-      "--dir", fakeDir, "--pid", String(launch.pid), "--server", "fleet-commander", "--tool", name, "--args", JSON.stringify(args)], { encoding: "utf8" });
-    const result = JSON.parse(output);
-    const body = result.structuredContent ?? JSON.parse(result.content?.[0]?.text ?? "{}");
-    if (result.isError || body.error) throw new Error(`inbox: ${name} refused: ${body.error ?? "tool error"}`);
-    return body;
-  };
-  await fn(tool);
 }

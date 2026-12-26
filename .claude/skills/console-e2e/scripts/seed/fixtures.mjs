@@ -1,5 +1,5 @@
 // Declarative seed profiles. Counts are overridable with --commodores / --theaters / --objectives.
-// Objectives are created without a Commander model; it is chosen at plan or commence. No agent model is required for empty/basic/multi; `objectives`, `activity` and `inbox` need the owned fake agent (see ../../references/seed.md).
+// Objectives are created without a Commander model; it is chosen at commencement. See ../../references/seed.md for fake-backed profiles.
 const objectives = {
   commodores: 1, theaters: 1, objectives: 2,
   missions: [{ text: "Fixture mission one" }, { text: "Fixture mission two" }],
@@ -17,9 +17,15 @@ export const PROFILES = {
   objectives,
   // Same board as `objectives`, then a live no-provider commander, the commodore's synthetic reply, and one sidebar section.
   activity: { ...objectives, activity: true },
-  // One in-progress objective with briefing, criteria, completion records, sealed results and shared files.
-  details: { ...objectives, objectives: 1, activity: true, details: true },
-  // Person inbox: one criteria proposal, one review, one open follow-up, one ask. No section, no transcript.
+  // Voyage with one sealed criterion, one open criterion and shared files.
+  details: {
+    commodores: 1, theaters: 1, objectives: 1, activity: true, details: true,
+    criteria: [
+      { text: "Attach fixture evidence", evidence: { type: "text", what: "Synthetic log with a sample image" } },
+      { text: "Review the shared notes", evidence: { type: "text", what: "Review summary" } },
+    ],
+  },
+  // Person inbox: one Swarm review and one open Commodore question.
   inbox: { commodores: 1, theaters: 1, objectives: 0, inbox: true },
   admiral: { commodores: 1, theaters: 0, objectives: 0, offline: true },
   // Restored reply links in both conversations; two unlaunched boards, no agent turn.
