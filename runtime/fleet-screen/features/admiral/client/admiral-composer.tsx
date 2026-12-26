@@ -1,9 +1,10 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
-import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
+import { captureConversationDraft, restoreConversationDraft } from "../../commodore/client/conversation-draft.js";
 import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
 import {
   CommodoreReferenceInput,
@@ -128,6 +129,21 @@ export function useAdmiralComposer(language: AdmiralLanguage): AdmiralComposerCo
   return useMemo(() => ({ inputRef, attachInput }), [attachInput]);
 }
 
+function admiralEditor(draft: ReturnType<typeof readAdmiralDraft>) {
+  return {
+    read: () => captureConversationDraft({ ...draft.read(), composing: draft.composing }),
+    ready: draft.compositionSettled,
+    attachments: draft.attachments,
+    hasReport: () => !!draft.read().report,
+    write(value: DeliveryDraft) {
+      const next = restoreConversationDraft(value);
+      draft.set(next);
+      draft.setReport(next.report ?? null);
+      setAdmiralComposing(next.composing ?? "chat");
+    },
+  };
+}
+
 /** 입력창 위에 서는 안내. 보내지 못한 까닭과 첨부하지 못한 까닭을 보인다. */
 export function AdmiralComposerNotices({ language }: { readonly language: AdmiralLanguage }) {
   const t = getAdmiralT(language);
@@ -138,7 +154,7 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
   const notice = composerAttachmentNoticeText(useComposerAttachmentSnapshot(draft.attachments).notice, compT);
   return (
     <>
-      <DeliveryNotice delivery={delivery} language={language} hasDraft={!!value.text.trim()} />
+      <DeliveryNotice delivery={delivery} editor={admiralEditor(draft)} language={language} hasDraft={!!value.text || !!value.report} />
       {error ? (
         <p className="objectives-commodore-failure" role="alert">
           {error === "attachment_budget_exceeded"
@@ -347,8 +363,14 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     let acceptedId: string | undefined;
     onSend();
     // 보낸 원문은 접수 확인 쪽이 맡고, 이 칸은 다음 글만 받는다.
-    draft.set(EMPTY_REFERENCE_VALUE);
-    if (report) draft.setReport(null);
+    const editor = admiralEditor(draft);
+    const original = captureConversationDraft({ ...value, report, composing: plan ? "plan" : "chat" });
+    const parked = delivery?.begin(original);
+    if (parked) editor.write(parked);
+    else {
+      draft.set(EMPTY_REFERENCE_VALUE);
+      if (report) draft.setReport(null);
+    }
     // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
     inputRef.current?.focus({ preventScroll: true });
     const epoch = readAdmiralSnapshot().connectionEpoch;
@@ -361,12 +383,17 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       } : {}),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
       ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
-    }).catch(error => {
+    }).catch(async error => {
+      if (error instanceof DeliveryRejected) {
+        await delivery?.recoverChips(editor, sent.items.map(item => item.key));
+        return "rejected" as const;
+      }
       if (error instanceof DeliveryReturned) return false;
       if (error instanceof DeliveryDismissed) return null;
       throw error;
     });
     flight?.finish(acceptedId);
+    if (ok === "rejected") return;
     if (ok !== false) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       if (ok === null) return;
@@ -377,7 +404,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       if (!draft.read().text && !draft.read().report) {
         draft.set(value);
         if (report) draft.setReport(report);
-      } else delivery?.keepRejected(value.text);
+      } else delivery?.keepRejected(original);
     }
   }, [beginSend, delivery, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
