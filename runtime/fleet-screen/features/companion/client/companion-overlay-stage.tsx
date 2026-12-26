@@ -1315,6 +1315,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
+      data-companion-chat={talk.form === "chat" || undefined}
       data-companion-theme={theme}
       data-companion-reduced={still || undefined}
     >

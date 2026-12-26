@@ -1053,6 +1053,12 @@
   font-size: var(--t-lg);
 }
 
+.admiral-conversation-shell .objectives-commodore-foot:has(.admiral-report-reference) .objectives-commodore-failure {
+  background: var(--canvas-abyss);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+}
+
 .admiral-report-quoted {
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
