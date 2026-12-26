@@ -19,14 +19,44 @@ export type AgentSpawnedProcess = ChildProcess & {
 
 export type AgentProcessSpawner = (request: ClaudeProcessSpawnRequest) => AgentSpawnedProcess;
 
+const HIDDEN_MCP_AUTH_ENV = "FLEET_MCP_AUTHORIZATION_";
+
+/**
+ * Moves the Authorization values Fleet issued for its own loopback MCP servers out of the command line, which every
+ * account on the machine can read, into the child's environment, which only this account can. Claude Code fills
+ * `${NAME}` in MCP headers itself. Servers elsewhere are left alone: Claude Code keys their stored sign-in by the
+ * exact header text.
+ */
+export function withHiddenMcpCredentials(request: ClaudeProcessSpawnRequest): ClaudeProcessSpawnRequest {
+  const at = request.args.indexOf("--mcp-config");
+  const raw = request.args[at + 1];
+  if (at < 0 || raw === undefined) return request;
+  let config: { mcpServers?: Record<string, { url?: unknown; headers?: Record<string, unknown> }> };
+  try { config = JSON.parse(raw) as typeof config; } catch { return request; }
+  const env: Record<string, string> = {};
+  for (const server of Object.values(config.mcpServers ?? {})) {
+    if (typeof server.url !== "string" || !URL.canParse(server.url) || new URL(server.url).hostname !== "127.0.0.1") continue;
+    for (const [name, value] of Object.entries(server.headers ?? {})) {
+      if (name.toLowerCase() !== "authorization" || typeof value !== "string") continue;
+      const key = `${HIDDEN_MCP_AUTH_ENV}${Object.keys(env).length}`;
+      env[key] = value;
+      server.headers![name] = `\${${key}}`;
+    }
+  }
+  if (Object.keys(env).length === 0) return request;
+  const args = [...request.args];
+  args[at + 1] = JSON.stringify(config);
+  return { ...request, args, env: { ...request.env, ...env } };
+}
+
 /**
  * The spawn port every Console SDK user gets (agent chat, the routing judge). Each agent CLI starts as
  * the leader of a registered process group, so the Console's deadline and its watcher can end it with everything it
  * started. Because the SDK no longer reads the CLI's stderr itself, the tail of a CLI that fails goes to the failure log.
  */
-export function createAgentProcessSpawner(registry: OwnedProcessRegistry, recordFailure: (kind: string, error: unknown) => void): AgentProcessSpawner {
+export function createAgentProcessSpawner(registry: OwnedProcessRegistry, recordFailure: (kind: string, error: unknown) => void, options: { readonly hideMcpCredentials?: boolean } = {}): AgentProcessSpawner {
   return (request) => {
-    const child = registry.spawn(request);
+    const child = registry.spawn(options.hideMcpCredentials ? withHiddenMcpCredentials(request) : request);
     const pgid = child.pid;
     const registered = pgid === undefined
       ? undefined

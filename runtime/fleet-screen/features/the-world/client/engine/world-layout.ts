@@ -91,8 +91,10 @@ const EAST_CROSS: WorldPoint = { x: 172, z: -26 };
 const WEST_CROSS: WorldPoint = { x: -172, z: -26 };
 const SOUTH_FORK: WorldPoint = { x: 0, z: 50 };
 
-/** 사분면 고리길 — 순환로에서 나가 지역 사이 들판을 돌아 다시 순환로로 돌아온다. */
-function quadrantLoop(id: string, base: number, from: WorldPoint, to: WorldPoint): WorldMainRoad {
+/** 사분면 고리길 — 순환로에서 나가 지역 사이 들판과 모서리 명소 입구를 돌아 다시 순환로로 돌아온다. */
+function quadrantLoop(id: string, base: number, from: WorldPoint, to: WorldPoint, regionId: WorldRegionId): WorldMainRoad {
+  const region = REGION_PLACEMENTS[regionId];
+  const entrance: WorldPoint = { x: region.x + region.gate.x, z: region.z + region.gate.z };
   return {
     id,
     width: LOOP_WIDTH,
@@ -100,9 +102,9 @@ function quadrantLoop(id: string, base: number, from: WorldPoint, to: WorldPoint
       from,
       polar(232, base - 14),
       polar(312, base - 19),
-      polar(392, base - 13),
-      polar(432, base),
-      polar(384, base + 12),
+      polar(346, base - 14),
+      entrance,
+      polar(340, base + 14),
       polar(304, base + 18),
       polar(236, base + 13),
       to,
@@ -146,10 +148,10 @@ export const WORLD_MAIN_ROADS: readonly WorldMainRoad[] = [
   { id: "ring-bridge-west", width: RING_WIDTH, points: sampleRoad([WEST_CROSS, bridgeEnd("west-far", -1)]) },
   { id: "ring-south-east", width: RING_WIDTH, points: sampleRoad([bridgeEnd("east-far", 1), polar(174, 22), SE_A, SE_B, polar(172, 74), SOUTH_CROSS]) },
   { id: "ring-south-west", width: RING_WIDTH, points: sampleRoad([bridgeEnd("west-far", 1), polar(174, 158), SW_B, SW_A, polar(172, 106), SOUTH_CROSS]) },
-  quadrantLoop("loop-north-east", -45, NE_B, NE_A),
-  quadrantLoop("loop-north-west", -135, NW_B, NW_A),
-  quadrantLoop("loop-south-east", 45, SE_A, SE_B),
-  quadrantLoop("loop-south-west", 135, SW_A, SW_B),
+  quadrantLoop("loop-north-east", -45, NE_B, NE_A, "maple"),
+  quadrantLoop("loop-north-west", -135, NW_B, NW_A, "springs"),
+  quadrantLoop("loop-south-east", 45, SE_A, SE_B, "sunflower"),
+  quadrantLoop("loop-south-west", 135, SW_A, SW_B, "wetland"),
 ];
 
 /** 길찾기만 쓰는 이음 — 광장 둘레와 다리 상판. 광장 바닥과 다리는 장면이 따로 그린다. */
@@ -205,15 +207,15 @@ const VILLAGE_SEATS: readonly (readonly [x: number, z: number])[] = [
   [-96, 72], [-28, -72], [28, 72], [108, -56], [-116, -44], [100, 32], [44, -116], [-32, 120],
   [-28, -208], [160, 132], [212, -12], [-196, 32], [28, 212], [-132, -156], [-256, 156], [304, -136],
   [156, 256], [-136, -304], [136, -172], [-136, 172], [192, -100], [-208, -60], [84, 124], [-64, 184],
-  [-356, -212], [356, 212], [212, -356], [-212, 356], [296, -276], [-276, -296], [-296, 276], [276, 296],
-  [-264, -152], [264, 156], [156, -272], [-156, 272], [-344, 192], [192, 344], [-204, -344], [344, -204],
-  [-104, -232], [188, 60], [48, -192], [-204, 104], [-56, -140], [100, 200], [40, -32], [-284, 348],
-  [284, -348], [348, 284], [-348, -284], [-32, 40], [236, -152], [332, 148], [-332, -148], [-100, 240],
+  [-180, -316], [192, -56], [-24, 200], [100, 76], [-16, -132], [316, -180], [-316, 180], [180, 316],
+  [-264, -152], [264, 156], [156, -272], [-156, 272], [-60, -48], [84, -180], [-184, 76], [108, 256],
+  [-104, -232], [188, 60], [48, -192], [-204, 104], [-56, -140], [100, 200], [40, -32], [-208, -8],
+  [184, -248], [-148, 212], [192, 232], [-32, 40], [236, -152], [332, 148], [-332, -148], [-100, 240],
   [100, -236], [-200, -144], [236, 100], [-152, 332], [24, 148], [152, -332], [-104, -104], [-312, 144],
-  [144, 312], [-308, -244], [244, -308], [-244, 308], [308, 244], [-348, 252], [-192, -288], [288, -192],
-  [252, 348], [100, -112], [-260, -348], [-292, 196], [348, -260], [196, 292], [-244, -100], [-144, 48],
-  [-152, -208], [-84, 124], [304, 192], [328, -316], [-300, -188], [-328, 316], [316, 328], [260, -108],
-  [-316, -328], [152, 204], [-172, 140], [196, -304], [212, 148], [-156, -256], [-256, 108], [148, -220],
+  [144, 312], [-84, -180], [232, -192], [-184, 248], [132, 156], [-172, -88], [20, -212], [-232, 192],
+  [48, 44], [100, -112], [-248, -184], [188, -148], [-208, 152], [228, 196], [-244, -100], [-144, 48],
+  [-152, -208], [-84, 124], [-192, -232], [140, -136], [-288, 120], [60, 188], [-208, -96], [260, -108],
+  [20, -68], [152, 204], [-172, 140], [-100, 28], [212, 148], [-156, -256], [-256, 108], [148, -220],
 ];
 
 export const VILLAGE_SEAT_COUNT = VILLAGE_SEATS.length;

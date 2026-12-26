@@ -1,15 +1,5 @@
-import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/models/shared/quota";
+import { maxObservationAgeMs } from "@fleet-console/protocol/features/models/shared/quota";
 import type { CatalogProviderQuota, ModelQuotaWindow } from "./quota-snapshot.js";
-
-import { QUOTA_CACHE_TTL_MS } from "../quota/service.js";
-
-// 공유 캐시와 비동기 갱신 여유 1분. 오래된 성공값은 나이를 표시한 채 보존한다.
-const MAX_OBSERVATION_AGE_MS = QUOTA_CACHE_TTL_MS + 60_000;
-const ANTIGRAVITY_MAX_OBSERVATION_AGE_MS = ANTIGRAVITY_POLL_INTERVAL_MS + 60_000;
-
-export function maxObservationAgeMs(provider?: string): number {
-  return provider === "antigravity" ? ANTIGRAVITY_MAX_OBSERVATION_AGE_MS : MAX_OBSERVATION_AGE_MS;
-}
 
 export interface RoutingQuota {
   readonly observation: "fresh" | "partial" | "stale" | "unknown";

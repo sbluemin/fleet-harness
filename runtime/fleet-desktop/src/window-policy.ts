@@ -136,6 +136,15 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
 }
 
 /**
+ * 화면을 비우는 스타일. 요소를 `visibility`나 `display`로 숨기면 입력 초점과 스크롤을 잃으므로 전체는 투명하게만 한다.
+ * 캔버스는 투명해도 합성 층에 남아 그림을 잡고 있어 따로 숨긴다. 초점을 받는 캔버스는 없다.
+ */
+const BLANK_SCREEN = `globalThis.blankSheet ??= new CSSStyleSheet();
+blankSheet.replaceSync(":root{opacity:0!important}canvas{visibility:hidden!important}");
+document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter(sheet => sheet !== blankSheet), blankSheet];`;
+const UNBLANK_SCREEN = 'globalThis.blankSheet?.replaceSync("");';
+
+/**
  * BaseWindow + 명시적 Console WebContentsView.
  * BrowserWindow 의 webContents 는 다른 View 로 adopt 할 수 없으므로 Console 은 처음부터 View 로 만든다.
  */
@@ -156,12 +165,14 @@ export function createSecureShellWindow(
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
+  // 창을 닫는 중이면 webContents가 이미 없을 수 있다. 그 자리에서 던지지 않고 거절로 돌려준다.
+  const run = async (code: string): Promise<unknown> => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{ code }]);
+  const painted = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
   return createDesktopShellWindow(base, consoleView, stack, options.hideRelease && {
     ...options.hideRelease,
     view: consoleView,
-    painted: () => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{
-      code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
-    }]),
+    setBlank: (blank) => run(blank ? `${BLANK_SCREEN} ${painted}` : UNBLANK_SCREEN),
+    painted: () => run(painted),
   });
 }
 

@@ -134,7 +134,7 @@ ts: { createdAt, updatedAt: createdAt }};
         subscribe: () => () => {},
         registerSseChannel: () => () => {},
       },
-      server: { origin: () => "http://127.0.0.1:4400" },
+      server: { origin: () => "http://127.0.0.1:4400", selfHeaders: () => ({}) },
       paths: {
         fleetDataDir,
         consoleDataDir: fleetDataDir,

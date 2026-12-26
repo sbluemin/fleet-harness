@@ -583,7 +583,16 @@ describe("the-world engine resource cleanup", () => {
   it("W10: reuses zone/perfStats references, preserves aura state priority, and skips culled district ground queries", () => {
     stubCanvasDocument();
     // 1. resolvePlayerCurrentZone 불변 참조 재사용(0-GC)
-    const regionLabels = { forest: "숲", harbor: "항구", canyon: "협곡", alpine: "고산" };
+    const regionLabels = {
+      forest: "숲",
+      harbor: "항구",
+      canyon: "협곡",
+      alpine: "고산",
+      maple: "단풍 천문대",
+      sunflower: "해바라기 농장",
+      wetland: "반딧불 습지",
+      springs: "온천 버섯숲",
+    };
     const z1 = resolvePlayerCurrentZone(0, 0, [], "광장", "초원", regionLabels);
     const z2 = resolvePlayerCurrentZone(0.5, 0.5, [], "광장", "초원", regionLabels);
     expect(z2).toBe(z1);

@@ -5,7 +5,7 @@ import { createWindowVisibility, HIDE_RELEASE_MS } from "../src/window-hide-rele
 const ORIGINAL = { x: 100, y: 50, width: 3200, height: 1303 };
 
 function fakeBase() {
-  const state = { bounds: { ...ORIGINAL }, visible: true, viewVisible: true, opacity: 1, ignoresMouse: false, minimum: [900, 560] };
+  const state = { bounds: { ...ORIGINAL }, visible: true, viewVisible: true, blank: false, opacity: 1, ignoresMouse: false, minimum: [900, 560] };
   const smallest: number[] = [];
   const base = {
     on: vi.fn(),
@@ -27,7 +27,8 @@ function fakeBase() {
     hide: () => { state.visible = false; },
   };
   const view = { setVisible: (visible: boolean) => { state.viewVisible = visible; } };
-  return { base, view, state, smallest };
+  const setBlank = async (blank: boolean) => { state.blank = blank; };
+  return { base, view, state, smallest, setBlank };
 }
 
 describe("hidden window buffer release", () => {
@@ -35,21 +36,25 @@ describe("hidden window buffer release", () => {
   afterEach(() => { vi.useRealTimers(); });
 
   it("reports the original window while it shrinks, then hides at the original size", async () => {
-    const { base, view, state, smallest } = fakeBase();
-    const shell = createWindowVisibility(base as never, { view, displayBounds: (bounds) => bounds, painted: async () => undefined });
+    const { base, view, state, smallest, setBlank } = fakeBase();
+    const shell = createWindowVisibility(base as never, { view, displayBounds: (bounds) => bounds, setBlank, painted: async () => undefined });
     const seen: boolean[] = [];
     shell.onVisibilityChange((visible) => seen.push(visible));
 
     shell.hide();
     expect(seen).toEqual([false]);
     expect(shell.isVisible()).toBe(false);
+    // 뷰를 가리면 더 그리지 않으므로 빈 화면이 그려진 뒤에 가린다.
+    expect(state).toMatchObject({ blank: true, viewVisible: true, opacity: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.viewVisible).toBe(false);
     expect(state.bounds.width).toBeLessThan(900);
     expect(shell.getBounds()).toEqual(ORIGINAL);
     expect(shell.getNormalBounds()).toEqual(ORIGINAL);
 
     await vi.advanceTimersByTimeAsync(HIDE_RELEASE_MS);
     expect(Math.min(...smallest)).toBeLessThan(900);
-    expect(state).toEqual({ bounds: ORIGINAL, visible: false, viewVisible: false, opacity: 1, ignoresMouse: false, minimum: [900, 560] });
+    expect(state).toEqual({ bounds: ORIGINAL, visible: false, viewVisible: false, blank: false, opacity: 1, ignoresMouse: false, minimum: [900, 560] });
 
     shell.show();
     await vi.advanceTimersByTimeAsync(HIDE_RELEASE_MS);
@@ -59,7 +64,9 @@ describe("hidden window buffer release", () => {
 
   it("returns to a usable window when it is shown before the hide finishes", async () => {
     const { base, view, state } = fakeBase();
-    const shell = createWindowVisibility(base as never, { view, displayBounds: (bounds) => bounds, painted: () => new Promise(() => undefined) });
+    // 렌더러가 끝내 답하지 않아도 창은 숨고 돌아온다.
+    const silent = () => new Promise(() => undefined);
+    const shell = createWindowVisibility(base as never, { view, displayBounds: (bounds) => bounds, setBlank: silent, painted: silent });
     const seen: boolean[] = [];
     shell.onVisibilityChange((visible) => seen.push(visible));
 
@@ -70,6 +77,6 @@ describe("hidden window buffer release", () => {
 
     expect(seen).toEqual([false, true]);
     expect(shell.isVisible()).toBe(true);
-    expect(state).toEqual({ bounds: ORIGINAL, visible: true, viewVisible: true, opacity: 1, ignoresMouse: false, minimum: [900, 560] });
+    expect(state).toEqual({ bounds: ORIGINAL, visible: true, viewVisible: true, blank: false, opacity: 1, ignoresMouse: false, minimum: [900, 560] });
   });
 });

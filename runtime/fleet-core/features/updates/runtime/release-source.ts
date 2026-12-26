@@ -10,6 +10,7 @@ import {
   isAllowedConsoleReleaseDownloadUrl,
   parseConsoleReleaseManifest,
   readConsoleReleaseTagOverride,
+  releaseAssetsOf,
   type ConsoleReleaseManifest,
 } from "@fleet-console/protocol/release";
 
@@ -33,6 +34,8 @@ export type ConsoleTarballDownload =
   | { readonly ok: false; readonly reason: ConsoleTarballDownloadFailure };
 
 export interface FetchConsoleReleaseOptions {
+  /** The installed package. Its own manifest is read, so an update never swaps one package for the other. */
+  readonly packageName?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetch?: ConsoleReleaseFetch;
   readonly timeoutMs?: number;
@@ -51,7 +54,7 @@ export interface DownloadConsoleTarballOptions {
 const MANIFEST_TIMEOUT_MS = 10_000;
 const TARBALL_TIMEOUT_MS = 5 * 60_000;
 const STAGING_DIR_PREFIX = ".staging-";
-const TARBALL_FILE_PATTERN = /^fleet-console-.+\.tgz$/;
+const TARBALL_FILE_PATTERN = /^(fleet-(?:console|core)-).+\.tgz$/;
 
 class ReleaseRequestError extends Error {
   constructor(readonly status: number | null) {
@@ -64,12 +67,13 @@ export async function fetchConsoleRelease(options: FetchConsoleReleaseOptions = 
   const override = readConsoleReleaseTagOverride(options.env ?? process.env);
   if (override.kind === "invalid") return { ok: false, reason: "invalid_override" };
   const tag = override.kind === "tag" ? override.tag : undefined;
+  const assets = releaseAssetsOf(options.packageName);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? MANIFEST_TIMEOUT_MS);
   timer.unref?.();
   let text: string | null;
   try {
-    const response = await fetchReleaseAsset(consoleReleaseManifestUrl(tag), options.fetch ?? defaultFetch, controller.signal);
+    const response = await fetchReleaseAsset(consoleReleaseManifestUrl(tag, assets), options.fetch ?? defaultFetch, controller.signal);
     text = await readTextWithByteLimit(response, MAX_CONSOLE_RELEASE_MANIFEST_BYTES, controller);
   } catch (error) {
     return { ok: false, reason: error instanceof ReleaseRequestError && error.status === 404 ? "not_found" : "unreachable" };
@@ -83,7 +87,7 @@ export async function fetchConsoleRelease(options: FetchConsoleReleaseOptions = 
   } catch {
     return { ok: false, reason: "invalid_manifest" };
   }
-  const parsed = parseConsoleReleaseManifest(json, tag === undefined ? {} : { tag });
+  const parsed = parseConsoleReleaseManifest(json, { assets, ...(tag === undefined ? {} : { tag }) });
   return parsed.ok ? { ok: true, manifest: parsed.manifest } : { ok: false, reason: "invalid_manifest" };
 }
 
@@ -115,7 +119,7 @@ export async function downloadVerifiedConsoleTarball(manifest: ConsoleReleaseMan
   }
 }
 
-/** After a successful install, only the installed tarball stays; earlier ones and stale staging go. */
+/** After a successful install, only the installed tarball of that package stays; its earlier ones and stale staging go. */
 export function retainOnlyConsoleReleaseTarball(releasesDir: string, installedTarballPath: string): void {
   let entries: string[];
   try {
@@ -123,10 +127,11 @@ export function retainOnlyConsoleReleaseTarball(releasesDir: string, installedTa
   } catch {
     return;
   }
+  const installedPrefix = TARBALL_FILE_PATTERN.exec(path.basename(installedTarballPath))?.[1];
   for (const entry of entries) {
     const entryPath = path.join(releasesDir, entry);
     if (entryPath === installedTarballPath) continue;
-    if (!TARBALL_FILE_PATTERN.test(entry) && !entry.startsWith(STAGING_DIR_PREFIX)) continue;
+    if (TARBALL_FILE_PATTERN.exec(entry)?.[1] !== installedPrefix && !entry.startsWith(STAGING_DIR_PREFIX)) continue;
     try {
       fs.rmSync(entryPath, { recursive: true, force: true });
     } catch {

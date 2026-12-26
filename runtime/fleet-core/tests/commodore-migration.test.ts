@@ -1093,6 +1093,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     expect(await call("commodore/plugins/global/list", {})).toEqual({
       plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
       objectiveExcluded: [],
+      admiralExcluded: [],
     });
     await call("commodore/plugins/auth/status", { commodoreId: alphaId }, 400);
     await call("commodore/plugins/key", { commodoreId: alphaId, pluginId: "remote-only@m", name: "REMOTE_KEY", value: "x" }, 400);
@@ -1107,6 +1108,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     expect(await call("commodore/plugins/global/set", { pluginId: "remote-only@m", installed: true, forObjectives: false })).toEqual({
       plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
       objectiveExcluded: ["remote-only@m"],
+      admiralExcluded: [],
     });
     expect(feature.pluginDirs(alphaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir]);
     expect(feature.pluginDirs(betaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir]);
@@ -1176,6 +1178,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     expect(await call("commodore/plugins/global/list", {})).toEqual({
       plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
       objectiveExcluded: ["remote-only@m"],
+      admiralExcluded: [],
     });
 
     // 심볼릭 링크 탈출 fail-closed: global.json 및 global-migration.json 링크가 외부 파일을 건드리지 않고 원본을 보존한다.
@@ -1279,7 +1282,7 @@ it("caps global plugin migration at MAX_GLOBAL_PLUGINS (64), preserves overflow 
 
     // 사용자가 p0@m 토글을 OFF로 바꾸고 2슬롯(p61@m·p62@m)을 비운 뒤 재기동한다.
     const trimmed = [...existing63.slice(0, MAX_GLOBAL_PLUGINS - 3), "extra1@m"];
-    writeJson(globalFile, { version: 1, plugins: trimmed, objectiveExcluded: ["p0@m"] });
+    writeJson(globalFile, { version: 1, plugins: trimmed, objectiveExcluded: ["p0@m"], admiralExcluded: ["p1@m"] });
 
     // 2차 기동: 마커가 이미 있으므로 p0@m OFF 토글은 보존되고, extra2@m·dup@m1은 기본 ON으로 승격되며 dup@m2는 동명 무시 정리된다.
     const second = migrateCommodorePlugins(data);
@@ -1288,6 +1291,7 @@ it("caps global plugin migration at MAX_GLOBAL_PLUGINS (64), preserves overflow 
       version: 1,
       plugins: [...trimmed, "extra2@m", "dup@m1"],
       objectiveExcluded: ["p0@m"],
+      admiralExcluded: ["p1@m"],
     });
     expect(readJson(alphaStateFile)).not.toHaveProperty("plugins");
     expect(readJson(alphaStateFile)).not.toHaveProperty("objectiveExcluded");

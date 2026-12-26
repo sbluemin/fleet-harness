@@ -34,7 +34,7 @@ export function canonicalModelCandidateId(model: CatalogModel): string {
  * 쿼터 미상은 `ok`가 아닌 `"unknown"`으로 끝에 둔다.
  */
 export function buildModelCandidates(
-  exposure: Pick<ModelAssignmentExposure, "delegationModels" | "effortExposure" | "quota">,
+  exposure: ModelAssignmentExposure,
   now = Date.now(),
 ): ModelCandidatesResponse {
   const candidates: ModelCandidate[] = evaluateModelCandidateModels(exposure, now).map(
@@ -80,7 +80,6 @@ export function buildRoutingLoadout(
   exposure: ModelAssignmentExposure, candidates: ReturnType<typeof routingCandidates>, now: number,
 ) {
   const quotaPools: Record<string, RoutingQuota> = {};
-  const preference = [...new Set(exposure.providerPriority ?? [])];
   const models = candidates
     .map(({ model, constraints, efforts }) => {
       const providerQuota = exposure.quota?.[model.provider];
@@ -92,13 +91,11 @@ export function buildRoutingLoadout(
         ? `${model.provider}:${observed}`
         : buildCatalogModelQuota(model).quotaPool;
       quotaPools[pool] ??= normalizeRoutingQuota(providerQuota, constraints.quotaScopes, now, model.provider);
-      const rank = preference.indexOf(model.provider);
       // 카탈로그 창을 그대로 싣는다 — Claude 가족 항목은 모두 1M이다.
       const contextWindow = catalogModelContextWindow(model);
       return {
         modelId: canonicalModelCandidateId(model), provider: model.provider, quotaPool: pool, efforts,
         ...loadoutMetrics(efforts, catalogModelIntelligence(model.id)),
-        ...(rank < 0 ? {} : { preferenceRank: rank + 1 }),
         ...(contextWindow === null ? {} : { contextWindow }),
       };
     });

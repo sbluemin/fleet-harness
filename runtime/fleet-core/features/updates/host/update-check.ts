@@ -62,7 +62,7 @@ const NO_UPDATE_STATUS: ConsoleUpdateStatus = { updateAvailable: false };
 export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {}): ConsoleUpdateCheckService {
   const readRelease = deps.readRelease ?? readFleetConsoleRelease;
   const env = deps.env ?? process.env;
-  const fetchRelease = deps.fetchRelease ?? (() => fetchConsoleRelease({ env }));
+  const fetchRelease = deps.fetchRelease ?? (() => fetchConsoleRelease({ env, packageName: readRelease().packageName }));
   const isGreater = deps.isGreater ?? isVersionGreater;
   const now = deps.now ?? Date.now;
   const ttlMs = deps.ttlMs ?? UPDATE_CHECK_TTL_MS;

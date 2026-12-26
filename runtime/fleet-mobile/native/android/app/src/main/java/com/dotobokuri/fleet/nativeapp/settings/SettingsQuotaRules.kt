@@ -37,14 +37,21 @@ internal object SettingsQuotaRules {
   private val CLAUDE_NATIVE_FAMILIES = setOf("fable", "opus", "sonnet", "haiku")
 
   /** Mirrors Console `commodore-routing-pool.tsx` (`modelQuotaStatus`): model-level resting check. */
-  fun isModelResting(provider: SettingsQuotaProvider?, quotaScopes: List<String>?): Boolean {
+  fun isModelResting(provider: SettingsQuotaProvider?, quotaScopes: List<String>?, useFirst: Boolean = false): Boolean {
     if (provider == null || (provider.status != "ok" && provider.status != "stale")) return false
+    val now = System.currentTimeMillis()
+    if (useFirst) {
+      val maxAge = (if (provider.id == "antigravity") 16L else 6L) * 60_000
+      val at = provider.fetchedAt ?: return false
+      if (provider.status != "ok" || now - at !in 0L..maxAge) return false
+    }
     return provider.windows.any { window ->
       if (window.isAggregate) return@any false
       val used = window.usedPercent
       if (used == null || !used.isFinite()) return@any false
       if (window.scope != null && quotaScopes?.contains(window.scope) != true) return@any false
-      severityOf(window) == QuotaSeverity.CRITICAL
+      if (useFirst) used == 100.0 && (window.resetsAt == null || window.resetsAt > now)
+      else severityOf(window) == QuotaSeverity.CRITICAL
     }
   }
 

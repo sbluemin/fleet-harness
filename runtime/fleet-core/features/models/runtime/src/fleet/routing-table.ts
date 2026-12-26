@@ -50,7 +50,6 @@ export function buildModelRoutingTable(
   exposed: readonly CatalogModel[],
   options?: {
     readonly effortExposure?: EffortExposure;
-    readonly providerPriority?: readonly CatalogProvider[];
   },
 ): ModelRoutingTable {
   if (exposed.length === 0) return EMPTY_CATALOG_ROUTING_TABLE;

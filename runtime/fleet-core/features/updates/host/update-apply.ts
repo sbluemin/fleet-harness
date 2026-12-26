@@ -18,7 +18,7 @@ import {
   describeConsoleUpdateFailure, isConsoleUpdateWorkerMessage,
   type ConsoleUpdateApplyFailureProgress, type ConsoleUpdateFailureStage, type ConsoleUpdateFailureReason,
 } from "@fleet-console/protocol/lifecycle";
-import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
+import { FLEET_PACKAGE_NAMES, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 
 import { CONSOLE_UPDATE_PROGRESS_FILE, CONSOLE_UPDATE_OUTCOME_TTL_MS, writeConsoleUpdateProgress } from "./update-progress.js";
 import { prepareUpdateWorker, type PreparedUpdateWorker, type UpdateWorkerChild } from "./update-worker-handoff.js";
@@ -132,7 +132,6 @@ export type ConsoleUpdateWorkerSpawner = (
   options: { readonly detached: true; readonly env: NodeJS.ProcessEnv; readonly stdio: ["ignore", "ignore", "ignore", "ipc"]; readonly windowsHide: true },
 ) => ConsoleUpdateWorkerProcess;
 
-const PACKAGE_NAMES = ["@dotobokuri/fleet-console"] as const;
 /** The worker could not prove the pid it would signal is still the Console that started it, so it sent no signal. */
 export const CONSOLE_UPDATE_OLD_CONSOLE_UNVERIFIED = "old_console_unverified";
 /** The reasons the worker records, by the step that failed (`reason` on the progress record; the contract names them). */
@@ -262,7 +261,7 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
       logFile,
       failureLogFile: deps.failureLogName ? path.join(request.dataDir, deps.failureLogName) : null,
       packageManager,
-      packageNames: PACKAGE_NAMES,
+      packageNames: FLEET_PACKAGE_NAMES,
       progressFile,
       releasesDir,
       resumePort: readEndpointPort(request.currentEndpoint),
@@ -938,7 +937,7 @@ function readEndpointPort(endpoint: string): number | null {
 async function preflightPackageManager(packageRoot: string, env: NodeJS.ProcessEnv): Promise<ConsoleUpdatePackageManagerSpec> {
   const updater = createGlobalPackageUpdater({
     env,
-    packageNames: PACKAGE_NAMES,
+    packageNames: FLEET_PACKAGE_NAMES,
     resolveCurrentPackageRoot: () => packageRoot,
   });
   const detection = await updater.detectPackageManager();

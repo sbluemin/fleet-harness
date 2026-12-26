@@ -34,7 +34,7 @@ import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommod
 import { createCommodorePluginAuth } from "../features/commodore/host/plugin-auth.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
-import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { admiralSessionPlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
@@ -1763,16 +1763,30 @@ describe("commodore theater state", () => {
     expect(objectiveSessionPlugins(["a@m", "b@n"], ["a@m"])).toEqual(["b@n"]);
     const globalFile = path.join(root, "global.json");
     const before = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[] };
-    expect(plugins.setGlobalObjective("tool@team", false)).toMatchObject({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], changed: true });
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: false })).toEqual({ changed: true, admiralChanged: false });
     const after = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[]; objectiveExcluded: string[] };
     expect(after.plugins).toEqual(before.plugins);
     expect(after.objectiveExcluded).toEqual(["tool@team"]);
-    expect(plugins.setGlobalObjective("tool@team", false).changed).toBe(false);
-    expect(plugins.setGlobalObjective("tool@team", true).changed).toBe(true);
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: false }).changed).toBe(false);
+    expect(plugins.setGlobalReach("tool@team", { forObjectives: true }).changed).toBe(true);
     expect(JSON.parse(fs.readFileSync(globalFile, "utf8"))).toEqual({ version: 1, plugins: ["tool@team"] });
     expect(plugins.listGlobalExcluded()).toEqual([]);
-    // 전역 목록 조회 라우트는 `{ plugins, objectiveExcluded }`만 반환한다.
-    expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [] });
+    // 전역 목록 조회 라우트는 설치 목록과 뺀 목록만 반환한다. 저장값이 없으면 제독도 모두 싣는다.
+    expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [], admiralExcluded: [] });
+
+    // 제독만 끄면 목표 쪽 설정은 그대로고, 제독이 바뀌었다고 따로 알린다. 제거하면 두 목록에서 함께 빠진다.
+    plugins.setGlobalReach("tool@team", { forObjectives: false });
+    const reached: boolean[] = [];
+    const admiralHooks = { plugins, globalPluginReachChanged: (admiral: boolean) => { reached.push(admiral); } };
+    const admiralOff = await h.route("commodore/plugins/global/set", { pluginId: "tool@team", installed: true, forAdmiral: false }, admiralHooks);
+    expect(admiralOff.value).toEqual({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], admiralExcluded: ["tool@team"] });
+    await h.route("commodore/plugins/global/set", { pluginId: "tool@team", installed: true, forObjectives: true }, admiralHooks);
+    expect(reached).toEqual([true, false]);
+    expect(admiralSessionPlugins(plugins.listGlobal(), plugins.listAdmiralExcluded())).toEqual([]);
+    expect(plugins.listGlobalExcluded()).toEqual([]);
+    plugins.setGlobal("tool@team", false);
+    plugins.setGlobal("tool@team", true);
+    expect(plugins.listAdmiralExcluded()).toEqual([]);
   });
   it("loads an MCP server the person added as a plugin, behind the trust gate and without returning its secrets", async () => {
     const h = harness();
@@ -1819,7 +1833,7 @@ describe("commodore theater state", () => {
     expect(plugins.resolve([remote])[0]!.env).toEqual({});
 
     // 끄면 모든 세션에서 빠지고, 다시 켜면 설정과 지휘관·구성원 제외가 그대로다.
-    plugins.setGlobalObjective(local, false);
+    plugins.setGlobalReach(local, { forObjectives: false });
     expect((await h.route("commodore/plugins/custom/enable", { pluginId: local, enabled: false }, hooks)).status).toBe(200);
     expect(plugins.listGlobal()).toEqual([remote]);
     expect(plugins.resolve([local])).toEqual([]);
@@ -2717,9 +2731,11 @@ describe("commodore session", () => {
     const outside = path.join(h.objectivesDir, "..", "..", "..", "outside.txt");
     h.store.setDescription("t1", "Fix remote first.");
     const stub = agentStub();
+    const sourceTitles = new Map([["saved", "Original title"]]);
     let nextFeedback: string | null = null;
     const session = createCommodoreSession({
       commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: { ...stub.agent, browserTools: true }, store: h.store,
+      objective: (id) => sourceTitles.has(id) ? { id, title: sourceTitles.get(id)! } : null,
       onOpenUIFeedback: (note) => { nextFeedback = note; },
       theaters: () => [{ theaterId: "th1", label: "fleet-harness", root: theaterRoot }, { theaterId: "th2", label: "gone", root: null }],
       coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [
@@ -2828,14 +2844,24 @@ describe("commodore session", () => {
     const errandTool = createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store, turnMeta: () => ({ admiralDelegationId: "d1" }) }).find((tool) => tool.name === "errand")!;
     await errandTool.execute({ action: "save", title: "Merge it", next: "Wait" }, { cwd: h.objectivesDir });
     const origin = h.store.read("t1")!.errands![0]!;
-    expect(origin.admiralDelegationId).toBe("d1");
+    const { admiralDelegationId, ...withoutOrigin } = origin;
+    expect(admiralDelegationId).toBe("d1");
     expect((await call("errand", { action: "list" })).structuredContent).toEqual({ errands: [{ id: origin.id, title: "Merge it", next: "Wait" }] });
-    expect(errandNote([origin])).not.toContain("d1");
+    expect(errandNote([origin])).toBe(errandNote([withoutOrigin]));
     h.store.errandDone("t1", origin.id);
 
-    // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
-    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
-    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." })).structuredContent).toMatchObject({ ref: "quality/Console E2E/offline-keeps-sse" });
+    // 새 출처는 보드에서 확인하고, 사라진 목표는 같은 항목에 저장된 근거만 유지한다.
+    const save = { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." };
+    const ref = "quality/Console E2E/offline-keeps-sse";
+    expect((await call("memory", { ...save, sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective", objectiveId: "elsewhere" });
+    expect((await call("memory", { ...save, sourceObjectiveIds: ["saved"] })).structuredContent).toMatchObject({ ref });
+    sourceTitles.clear();
+    const { sources } = (await call("memory", { action: "view", ref })).structuredContent;
+    const sourceObjectiveIds = (sources as { objectiveId: string }[]).map((source) => source.objectiveId);
+    const update = { action: "update", ref, sourceObjectiveIds };
+    expect((await call("memory", { ...update, sourceObjectiveIds: [...sourceObjectiveIds, "new"] })).structuredContent).toMatchObject({ error: "unknown_objective", objectiveId: "new" });
+    expect((await call("memory", update)).isError).toBe(false);
+    expect((await call("memory", { action: "view", ref })).structuredContent.sources).toEqual([{ objectiveId: "saved", title: "Original title" }]);
     expect((await call("memory", { action: "list" })).structuredContent).toMatchObject({ entries: [{ ref: "quality/Console E2E/offline-keeps-sse" }] });
 
     // 턴 오류는 결말로 돌아오고 기록에 남는다; 폐기는 세션을 닫는다.

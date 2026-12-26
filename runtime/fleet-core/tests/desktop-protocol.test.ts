@@ -58,7 +58,10 @@ describe("desktop protocol", () => {
 
     const desktop = readDesktopProtocolEnvironment(env, { expectedPackageRoot: root });
 
-    expect(desktop).toEqual({ owner: { kind: "desktop", id: "desktop-owner-1", protocolVersion: 1 }, resourceRoot: fs.realpathSync(root) });
+    expect(desktop).toEqual({ owner: { kind: "desktop", id: "desktop-owner-1", protocolVersion: 1 }, resourceRoot: fs.realpathSync(root), localKeyRequired: false });
+    // 루프백을 닫으라는 요청이 틀리거나 소유자 없이 오면, 열린 채로 뜨지 않고 기동을 멈춘다.
+    expect(() => readDesktopProtocolEnvironment({ ...env, FLEET_CONSOLE_LOCAL_KEY: "yes" }, { expectedPackageRoot: root })).toThrow("desktop_local_key_invalid");
+    expect(() => readDesktopProtocolEnvironment({ FLEET_CONSOLE_LOCAL_KEY: "required" })).toThrow("desktop_protocol_environment_incomplete");
     expect(isCompatibleDesktopOwner(desktop?.owner, "1.2.3", { id: "desktop-owner-1", version: "1.2.3" })).toBe(true);
     expect(isCompatibleDesktopOwner(desktop?.owner, "1.2.4", { id: "desktop-owner-1", version: "1.2.3" })).toBe(false);
   });

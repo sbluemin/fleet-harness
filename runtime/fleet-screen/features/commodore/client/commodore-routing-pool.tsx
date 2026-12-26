@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, PopupPortal } from "@fleet-console/ui/popup-layer";
 
-import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
+import { isQuotaWindowExhausted, type ProviderDto, type QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS as OPT_IN, modelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
@@ -112,6 +112,7 @@ function windowResetTimestamp(window: QuotaWindow): number | undefined {
 
 function modelQuotaStatus(
   providerVisible: boolean,
+  firstUse: ModelProviderId | undefined,
   providerQuota: ProviderDto | undefined,
   quotaScopes: readonly string[] | undefined,
   locale: ConsoleLocale,
@@ -122,7 +123,10 @@ function modelQuotaStatus(
   // 사용률을 모르는 창(`usedPercent` 없음)은 여유를 셀 수 없어 뺀다.
   const windows = bindingWindows(providerQuota, quotaScopes).filter(isMeasuredWindow);
   if (windows.length === 0) return { kind: "ok", headroom: 50 };
-  const critical = windows.filter((window) => meterSeverity(window) === "critical");
+  const now = Date.now();
+  const critical = windows.filter(window => firstUse && providerQuota
+    ? isQuotaWindowExhausted(firstUse, providerQuota, window, now)
+    : meterSeverity(window) === "critical");
   const minRemaining = Math.min(...windows.map((window) => Math.max(0, 100 - window.usedPercent)));
   if (critical.length > 0) {
     const resets = critical.map(windowResetTimestamp).filter((value): value is number => value !== undefined).sort((a, b) => a - b);
@@ -235,7 +239,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const ultrafastSupported = found?.model.ultrafast === true || rosterRow?.ultrafastSupported === true;
       const status = modelQuotaStatus(
         providerVisible(provider),
-        // 한도를 읽지 않는 공급자(Antigravity)는 사용량 요약에 칸이 없다 — 창이 없는 공급자와 같게 읽힌다.
+        selection.providerPriority?.includes(provider) ? provider : undefined,
         (quotaSnapshot.data?.providers as Readonly<Partial<Record<string, ProviderDto>>> | undefined)?.[provider],
         rosterRow?.quotaScopes,
         locale,
@@ -247,7 +251,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       result.push({ entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead });
     }
     return [...result].sort((left, right) => compareModelProviders(left.provider, right.provider));
-  }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
+  }, [enabled, catalogByModelId, launchRoster, providerVisible, selection.providerPriority, quotaSnapshot.data, locale, thresholds]);
 
   const poolProviders = useMemo(() => {
     const grouped = new Map<ModelProviderId, PoolEntryView[]>();

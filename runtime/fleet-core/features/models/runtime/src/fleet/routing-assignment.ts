@@ -81,15 +81,14 @@ export class ModelRoutingDistribution {
   }
 }
 
-/**
- * 위임 후보. 켠 모델 가운데 로그인 술어를 통과하고 `critical`이 아닌 모델을 여유 순(`unknown`은 끝 무순위)으로 돌려준다.
- * 후보가 비어도 숨긴 공급자나 `critical` 모델로 폴백하지 않는다.
- */
+/** 하위 위임은 쿼터 여유가 같을 때만 누적 배정이 적은 공급자를 앞세운다. */
 export function delegationCandidateModels(
-  exposure: Pick<ModelAssignmentExposure, "delegationModels" | "quota">,
+  exposure: ModelAssignmentExposure,
   now = Date.now(),
 ): readonly CatalogModel[] {
-  return evaluateModelCandidateModels(exposure, now).map((entry) => entry.model);
+  const load = (model: CatalogModel) => exposure.providerLoad?.get(model.provider) ?? 0;
+  const delegationModels = [...exposure.delegationModels].sort((a, b) => load(a) - load(b));
+  return evaluateModelCandidateModels({ ...exposure, delegationModels }, now).map(entry => entry.model);
 }
 
 export function requestedDelegationModel(request: ModelAssignmentRequest, exposure: ModelAssignmentExposure, now = Date.now()): string | undefined {
@@ -97,7 +96,9 @@ export function requestedDelegationModel(request: ModelAssignmentRequest, exposu
   const requested = findCatalogModel(request.requestedModel);
   // Claude family aliases are tier hints, not explicit non-Claude coordinates.
   if (!requested || requested.provider === "claude") return undefined;
-  return delegationCandidateModels(exposure, now).find((model) => model.id === requested.id)?.id;
+  // 지정한 모델만 검사해 다른 공급자의 먼저 쓰기가 이 선택을 가로막지 않게 한다.
+  const delegationModels = exposure.delegationModels.filter(model => model.id === requested.id);
+  return delegationCandidateModels({ ...exposure, delegationModels }, now)[0]?.id;
 }
 
 function asString(value: unknown): string | undefined {

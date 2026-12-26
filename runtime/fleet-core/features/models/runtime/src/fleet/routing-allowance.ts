@@ -1,30 +1,25 @@
-/**
- * routing-allowance — 코드 규칙 후보 선별·정렬과 배정이 허용량을 읽는 자리.
- *
- * `critical` 공급자는 후보에서 제외하고, 측정된 후보(`ok`, `elevated`)는 여유 순으로 정렬하며,
- * 쿼터 미상(`unknown`)은 측정된 후보 뒤에 원래 순서대로(미상끼리 무순위) 둔다.
- */
-
+import { isQuotaWindowExhausted, maxObservationAgeMs } from "@fleet-console/protocol/features/models/shared/quota";
 import { isProviderCatalogVisible } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import { buildCatalogModelConstraints, type CatalogModel, type CatalogModelConstraints, type ModelQuotaScope } from "../models.js";
 import { deriveQuotaWindowRisk, type QuotaWindowPressure } from "../quota/pressure.js";
 import type { CatalogProviderQuota, ModelQuotaSnapshot } from "./quota-snapshot.js";
-import { bindingQuotaWindows, maxObservationAgeMs } from "./routing-quota.js";
+import type { ModelAssignmentExposure } from "./routing-assignment.js";
+import { bindingQuotaWindows } from "./routing-quota.js";
 
 /** 압박이 센 순서. 한 모델을 여러 창이 묶으면 가장 restrictive한 평결이 이긴다. */
 const SEVERITY: Readonly<Record<QuotaWindowPressure, number>> = { ok: 0, elevated: 1, critical: 2 };
 
-/** 후보 응답과 코드 규칙 정렬이 노출하는 압박 상태(`critical`은 제외). */
-export type ModelCandidatePressure = "ok" | "elevated" | "unknown";
+export type ModelCandidatePressure = QuotaWindowPressure | "unknown";
 
 const CANDIDATE_PRESSURE_ORDER: Readonly<Record<ModelCandidatePressure, number>> = {
   ok: 0,
   elevated: 1,
   unknown: 2,
+  critical: 3,
 };
 
 export interface CatalogModelAllowance {
-  readonly pressure: QuotaWindowPressure | "unknown";
+  readonly pressure: ModelCandidatePressure;
   readonly remainingPercent?: number;
   readonly sustainableHeadroom?: number;
   /** 병목 제한이 처음으로 회복되는 리셋까지 남은 초. 원시 창 없이 남은 시간만 싣는다. */
@@ -34,7 +29,7 @@ export interface CatalogModelAllowance {
 export interface EvaluatedModelCandidateModel {
   readonly model: CatalogModel;
   readonly constraints: CatalogModelConstraints;
-  readonly allowance: CatalogModelAllowance & { readonly pressure: ModelCandidatePressure };
+  readonly allowance: CatalogModelAllowance;
 }
 
 function round(value: number): number {
@@ -167,8 +162,8 @@ export function compareModelAllowance(
   left: CatalogModelAllowance,
   right: CatalogModelAllowance,
 ): number {
-  const leftRank = left.pressure === "critical" ? 3 : CANDIDATE_PRESSURE_ORDER[left.pressure];
-  const rightRank = right.pressure === "critical" ? 3 : CANDIDATE_PRESSURE_ORDER[right.pressure];
+  const leftRank = CANDIDATE_PRESSURE_ORDER[left.pressure];
+  const rightRank = CANDIDATE_PRESSURE_ORDER[right.pressure];
   if (leftRank !== rightRank) return leftRank - rightRank;
   if (left.pressure === "unknown" || right.pressure === "unknown") return 0;
   if (left.sustainableHeadroom !== undefined && right.sustainableHeadroom !== undefined) {
@@ -182,31 +177,34 @@ export function compareModelAllowance(
   return 0;
 }
 
-/**
- * 노출된 모델에서 숨긴 공급자와 `critical` 모델을 제외하고,
- * `ok`·`elevated`는 여유 순, `unknown`은 그 뒤 원래 순서(무순위)로 돌려준다.
- * 후보가 비어도 숨긴 공급자나 `critical` 공급자로 폴백하지 않는다.
- */
+type CandidateExposure = Pick<ModelAssignmentExposure, "delegationModels" | "quota" | "providerPriority">;
+
+/** 먼저 쓰기를 켜면 소진이 확인된 모델은 최후의 least-used 배정에서도 제외한다. */
+export function availableRoutingModels(exposure: CandidateExposure, now: number): readonly CatalogModel[] {
+  const available = exposure.delegationModels.filter(model => {
+    const quota = exposure.quota?.[model.provider];
+    if (!isProviderCatalogVisible(quota?.status)) return false;
+    if (!exposure.providerPriority?.length || !quota) return true;
+    return !bindingQuotaWindows(quota, buildCatalogModelConstraints(model).quotaScopes)
+      .some(window => isQuotaWindowExhausted(model.provider, quota, window, now));
+  });
+  const first = exposure.providerPriority?.find(provider => available.some(model => model.provider === provider));
+  return first === undefined ? available : available.filter(model => model.provider === first);
+}
+
+/** 먼저 쓰기가 적용되는 공급자만 소진 전까지 critical 후보를 유지한다. */
 export function evaluateModelCandidateModels(
-  exposure: {
-    readonly delegationModels: readonly CatalogModel[];
-    readonly quota?: ModelQuotaSnapshot;
-  },
+  exposure: CandidateExposure,
   now = Date.now(),
 ): readonly EvaluatedModelCandidateModel[] {
-  return exposure.delegationModels
-    .filter((model) => isProviderCatalogVisible(exposure.quota?.[model.provider]?.status))
-    .map((model, index) => {
+  return availableRoutingModels(exposure, now)
+    .map(model => {
       const constraints = buildCatalogModelConstraints(model);
       const allowance = evaluateModelAllowance(exposure.quota?.[model.provider], constraints, now);
-      return { model, constraints, allowance, index };
+      return { model, constraints, allowance };
     })
-    .filter(
-      (entry): entry is typeof entry & { readonly allowance: CatalogModelAllowance & { readonly pressure: ModelCandidatePressure } } =>
-        entry.allowance.pressure !== "critical",
-    )
-    .sort((left, right) => compareModelAllowance(left.allowance, right.allowance) || (left.index - right.index))
-    .map(({ model, constraints, allowance }) => ({ model, constraints, allowance }));
+    .filter(entry => entry.allowance.pressure !== "critical" || exposure.providerPriority?.includes(entry.model.provider))
+    .sort((left, right) => compareModelAllowance(left.allowance, right.allowance));
 }
 
 export function modelPressure(

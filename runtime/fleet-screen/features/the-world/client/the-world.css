@@ -12470,6 +12470,22 @@ html[data-window-drag="true"] .the-world-root :is(
   --region-ink: var(--text-primary);
 }
 
+.the-world-minimap-region[data-region="maple"] {
+  --region-ink: color-mix(in oklab, var(--world-ink-crimson) 48%, var(--world-ink-amber));
+}
+
+.the-world-minimap-region[data-region="sunflower"] {
+  --region-ink: var(--world-ink-amber);
+}
+
+.the-world-minimap-region[data-region="wetland"] {
+  --region-ink: var(--world-ink-teal);
+}
+
+.the-world-minimap-region[data-region="springs"] {
+  --region-ink: var(--world-ink-plum);
+}
+
 .the-world-minimap-region-area {
   fill: color-mix(in oklab, var(--region-ink) 18%, transparent);
   stroke: color-mix(in oklab, var(--region-ink) 44%, transparent);

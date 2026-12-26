@@ -8,6 +8,45 @@ export const CONSOLE_RELEASE_SCHEMA_VERSION = 1;
 export const CONSOLE_RELEASE_MANIFEST_ASSET = "fleet-console-release.json";
 export const CONSOLE_RELEASE_TARBALL_ALIAS = "fleet-console.tgz";
 export const CONSOLE_RELEASE_CHECKSUMS_ASSET = "fleet-console-SHA256SUMS.txt";
+/** The Console server without its browser screen, for a computer only Fleet apps connect to. */
+export const FLEET_CORE_PACKAGE_NAME = "@dotobokuri/fleet-core";
+export type FleetPackageName = typeof CONSOLE_PACKAGE_NAME | typeof FLEET_CORE_PACKAGE_NAME;
+
+export const FLEET_PACKAGE_NAMES = [CONSOLE_PACKAGE_NAME, FLEET_CORE_PACKAGE_NAME] as const;
+
+/** What one package publishes on a release. Both packages of a release share its version and tag. */
+export interface FleetReleaseAssets {
+  readonly package: FleetPackageName;
+  readonly manifest: string;
+  readonly tarballAlias: string;
+  readonly checksums: string;
+  readonly tarballPrefix: string;
+}
+
+export const CONSOLE_RELEASE_ASSETS: FleetReleaseAssets = {
+  package: CONSOLE_PACKAGE_NAME,
+  manifest: CONSOLE_RELEASE_MANIFEST_ASSET,
+  tarballAlias: CONSOLE_RELEASE_TARBALL_ALIAS,
+  checksums: CONSOLE_RELEASE_CHECKSUMS_ASSET,
+  tarballPrefix: "fleet-console-",
+};
+export const FLEET_CORE_RELEASE_ASSETS: FleetReleaseAssets = {
+  package: FLEET_CORE_PACKAGE_NAME,
+  manifest: "fleet-core-release.json",
+  tarballAlias: "fleet-core.tgz",
+  checksums: "fleet-core-SHA256SUMS.txt",
+  tarballPrefix: "fleet-core-",
+};
+
+/** Whether a package.json name is one Fleet publishes. The same code runs in both packages. */
+export function isFleetPackageName(name: unknown): name is FleetPackageName {
+  return (FLEET_PACKAGE_NAMES as readonly unknown[]).includes(name);
+}
+
+/** The assets an installed package updates from. Anything unpublished (a workspace build) follows the Console package. */
+export function releaseAssetsOf(name: unknown): FleetReleaseAssets {
+  return name === FLEET_CORE_PACKAGE_NAME ? FLEET_CORE_RELEASE_ASSETS : CONSOLE_RELEASE_ASSETS;
+}
 /** Names an explicit release to follow instead of the repository's latest stable one. */
 export const CONSOLE_RELEASE_TAG_OVERRIDE_ENV = "FLEET_CONSOLE_RELEASE_TAG";
 export const CONSOLE_RELEASE_EXPERIMENT_TAG_PREFIX = "console-exp-";
@@ -25,7 +64,7 @@ export interface ConsoleReleaseTarball {
 
 export interface ConsoleReleaseManifest {
   readonly schema: typeof CONSOLE_RELEASE_SCHEMA_VERSION;
-  readonly package: typeof CONSOLE_PACKAGE_NAME;
+  readonly package: FleetPackageName;
   readonly version: string;
   readonly tag: string;
   readonly tarball: ConsoleReleaseTarball;
@@ -96,8 +135,8 @@ export function readConsoleReleaseTagOverride(env: Readonly<Record<string, strin
   return isConsoleReleaseTag(tag) ? { kind: "tag", tag } : { kind: "invalid" };
 }
 
-export function consoleTarballName(version: string): string {
-  return `fleet-console-${version}.tgz`;
+export function consoleTarballName(version: string, assets: FleetReleaseAssets = CONSOLE_RELEASE_ASSETS): string {
+  return `${assets.tarballPrefix}${version}.tgz`;
 }
 
 export function consoleReleaseAssetUrl(tag: string, name: string): string {
@@ -111,8 +150,8 @@ export function consoleReleaseLatestAssetUrl(name: string): string {
   return `https://github.com/${owner}/${repo}/releases/latest/download/${encodeURIComponent(name)}`;
 }
 
-export function consoleReleaseManifestUrl(tag?: string): string {
-  return tag === undefined ? consoleReleaseLatestAssetUrl(CONSOLE_RELEASE_MANIFEST_ASSET) : consoleReleaseAssetUrl(tag, CONSOLE_RELEASE_MANIFEST_ASSET);
+export function consoleReleaseManifestUrl(tag?: string, assets: FleetReleaseAssets = CONSOLE_RELEASE_ASSETS): string {
+  return tag === undefined ? consoleReleaseLatestAssetUrl(assets.manifest) : consoleReleaseAssetUrl(tag, assets.manifest);
 }
 
 /** The tarball URL is always derived from the verified manifest, never read from it. */
@@ -133,11 +172,13 @@ export function isAllowedConsoleReleaseDownloadUrl(url: string): boolean {
 /**
  * Validates an untrusted manifest. Without `tag` the manifest must describe a stable `v<version>`
  * release; with `tag` it must describe exactly that release, whose version the tag itself fixes.
+ * It must name the package of `assets` (the Console package unless given), so one never installs as the other.
  */
-export function parseConsoleReleaseManifest(value: unknown, options: { readonly tag?: string } = {}): ConsoleReleaseManifestParseResult {
+export function parseConsoleReleaseManifest(value: unknown, options: { readonly tag?: string; readonly assets?: FleetReleaseAssets } = {}): ConsoleReleaseManifestParseResult {
+  const assets = options.assets ?? CONSOLE_RELEASE_ASSETS;
   if (!isRecord(value)) return reject("not_object");
   if (value.schema !== CONSOLE_RELEASE_SCHEMA_VERSION) return reject("schema_unsupported");
-  if (value.package !== CONSOLE_PACKAGE_NAME) return reject("package_mismatch");
+  if (value.package !== assets.package) return reject("package_mismatch");
   const { version, tag } = value;
   if (typeof version !== "string") return reject("version_invalid");
   if (options.tag === undefined) {
@@ -148,7 +189,7 @@ export function parseConsoleReleaseManifest(value: unknown, options: { readonly 
     if (expectedVersion === null || tag !== options.tag) return reject("tag_mismatch");
     if (version !== expectedVersion) return reject("version_invalid");
   }
-  const tarball = parseTarball(value.tarball, version);
+  const tarball = parseTarball(value.tarball, version, assets);
   if (tarball === null) return reject("tarball_invalid");
   const engines = parseEngines(value.engines);
   if (engines === false) return reject("engines_invalid");
@@ -156,7 +197,7 @@ export function parseConsoleReleaseManifest(value: unknown, options: { readonly 
     ok: true,
     manifest: {
       schema: CONSOLE_RELEASE_SCHEMA_VERSION,
-      package: CONSOLE_PACKAGE_NAME,
+      package: assets.package,
       version,
       tag: tag as string,
       tarball,
@@ -165,10 +206,10 @@ export function parseConsoleReleaseManifest(value: unknown, options: { readonly 
   };
 }
 
-function parseTarball(value: unknown, version: string): ConsoleReleaseTarball | null {
+function parseTarball(value: unknown, version: string, assets: FleetReleaseAssets): ConsoleReleaseTarball | null {
   if (!isRecord(value)) return null;
   const { name, size, sha256 } = value;
-  if (name !== consoleTarballName(version)) return null;
+  if (name !== consoleTarballName(version, assets)) return null;
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > MAX_CONSOLE_RELEASE_TARBALL_BYTES) return null;
   if (typeof sha256 !== "string" || !SHA256_HEX.test(sha256)) return null;
   return { name, size, sha256 };

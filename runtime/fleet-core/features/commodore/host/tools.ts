@@ -108,15 +108,6 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     }) } : {}),
   });
 
-  /** 출처 목표 — 이 Theater 보드의 목표만 받고, 제목은 저장 시점의 것을 남긴다. */
-  const memorySources = (objectiveIds: readonly string[] | undefined): MemorySource[] | undefined => {
-    if (objectiveIds === undefined) return undefined;
-    return [...new Set(objectiveIds)].map((objectiveId) => {
-      const objective = options.objective?.(objectiveId) ?? null;
-      if (!objective) throw new Error("unknown_objective");
-      return { objectiveId: objective.id, title: objective.title };
-    });
-  };
   const memoryView = (entry: MemoryEntry) => ({
     ref: entry.ref, title: entry.title, description: entry.description,
     updated: stamp(entry.updated), verified: stamp(entry.verified),
@@ -126,8 +117,8 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   const memoryFields = {
     title: z.string().trim().min(1).max(MAX_MEMORY_TITLE),
     description: z.string().trim().min(1).max(MAX_MEMORY_DESCRIPTION),
-    why: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("Why it matters."),
-    how: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("How to apply it. No ## headings."),
+    why: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe(`≤${MAX_MEMORY_BODY} chars`),
+    how: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe(`≤${MAX_MEMORY_BODY} chars. No ## headings`),
     sourceObjectiveIds: z.array(ids).max(MAX_MEMORY_SOURCES).describe("This Theater's objectives."),
     links: z.array(memoryRefSchema).max(MAX_MEMORY_LINKS).describe("Related entries by ref."),
   };
@@ -171,15 +162,30 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
             created: stamp(entry.created),
           });
         }
+        let sources: MemorySource[] | undefined;
+        if ((call.action === "save" || call.action === "update") && call.sourceObjectiveIds) {
+          sources = [];
+          let stored: readonly MemorySource[] | undefined;
+          for (const objectiveId of new Set(call.sourceObjectiveIds)) {
+            const objective = options.objective?.(objectiveId);
+            if (objective) {
+              sources.push({ objectiveId: objective.id, title: objective.title });
+              continue;
+            }
+            // 보드에서 사라진 목표는 이 항목에 이미 저장된 출처만 그대로 유지한다.
+            if (call.action === "update") stored ??= options.store.memory.read(options.commodoreId, call.ref).sources;
+            const source = stored?.find((item) => item.objectiveId === objectiveId);
+            if (!source) return refuse("unknown_objective", { objectiveId });
+            sources.push(source);
+          }
+        }
         if (call.action === "save") {
-          const { branch, topic, slug, title, description, why, how, sourceObjectiveIds, links } = call;
-          const sources = memorySources(sourceObjectiveIds);
+          const { branch, topic, slug, title, description, why, how, links } = call;
           const entry = options.store.memory.save(options.commodoreId, { branch, topic, slug, title, description, why, how, ...(sources ? { sources } : {}), ...(links ? { links } : {}) });
           return text(memoryView(entry));
         }
         if (call.action === "update") {
-          const { action: _dispatched, ref, sourceObjectiveIds, ...fields } = call;
-          const sources = memorySources(sourceObjectiveIds);
+          const { action: _dispatched, ref, sourceObjectiveIds: _ids, ...fields } = call;
           const { entry, change } = options.store.memory.update(options.commodoreId, ref, { ...fields, ...(sources ? { sources } : {}) });
           return text({ ...memoryView(entry), change });
         }

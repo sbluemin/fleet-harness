@@ -46,6 +46,7 @@ import type { SceneContext } from "./scene-context.js";
 import { PASTEL_BLOSSOM_PALETTE } from "./scene-flowerbeds.js";
 import { ownMat } from "./scene-materials.js";
 import { hash2, isInBrookChannel, meadowSunPatch } from "./scene-math.js";
+import { meadowFlowerColor } from "./scene-meadow-hills.js";
 import { addContactShadow, addFenceRun } from "./scene-props.js";
 import { PlacedField } from "./scene-placed-field.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
@@ -1528,7 +1529,7 @@ function plantFlowerAt(ctx: SceneContext, x: number, y: number, z: number, sc: n
   foliageDummy.rotation.set(lean * 0.52, hash2(x, z) * Math.PI * 2, lean * 0.36);
   foliageDummy.scale.set(sc, sc * (1.05 + lean * 0.4), sc);
   foliageDummy.updateMatrix();
-  foliageColor.setHex(FLOWER_COLORS[colorIndex % FLOWER_COLORS.length]!);
+  foliageColor.setHex(meadowFlowerColor(x, z, FLOWER_COLORS[colorIndex % FLOWER_COLORS.length]!));
   return pushFoliage(ctx.vegetation.flowerTiles, x, y, z, foliageDummy.matrix, foliageColor);
 }
 

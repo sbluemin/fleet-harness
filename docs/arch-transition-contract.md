@@ -730,6 +730,7 @@ A compatible older Console without `console-update-v1` still takes the legacy ap
 | Surface | Owner |
 |---|---|
 | Published name `@dotobokuri/fleet-console`; release assets `fleet-console.tgz`, `fleet-console-release.json` | core (packaging), integration (release scripts in CI) |
+| Published name `@dotobokuri/fleet-core`, the same server without `dist/client`; release assets `fleet-core.tgz`, `fleet-core-release.json` on the same release and version | core (packaging), integration (release scripts in CI) |
 | Bins `fleet`, `fleet-console`; `dist/cli.mjs serve` | core |
 | Exports `./desktop-protocol`, `./access-protocol`, `./cli`, with the exact export sets `verify-desktop-protocol-compatibility.mjs` pins | core |
 | `/console/` address serving a working document | core serves, screen-web builds |
@@ -795,7 +796,7 @@ After the final commit is announced, each lane runs its real-app measurement on 
 
 | Rule on `canary` today | Becomes |
 |---|---|
-| Console serves its own web build and is the sole published host of the web product | The web build belongs to `fleet-web`; Desktop bundles the shared screen. Mobile uses native projects outside the pnpm workspace. `@dotobokuri/fleet-console` stays the only published package and packs core and web. |
+| Console serves its own web build and is the sole published host of the web product | The web build belongs to `fleet-web`; Desktop bundles the shared screen. Mobile uses native projects outside the pnpm workspace. `@dotobokuri/fleet-console` stays the only published package with the web product and packs core and web. |
 | Dependencies flow Console composition → features → foundation inside one package | The six import rules of section 3 across packages; the feature and foundation layering still holds inside each package. |
 | Desktop is a shell over the Console public protocol and hands its window to `/console/` | Desktop loads its own bundled screen from the app origin; it still reaches core only through the protocol. |
 | Desktop adds no HTTP server | Unchanged, with one stated exception: the app-scheme relay, limited to connection ids the runtime issued and contract paths. |

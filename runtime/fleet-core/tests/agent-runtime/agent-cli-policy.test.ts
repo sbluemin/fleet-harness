@@ -13,6 +13,8 @@ import {
   sanitizeLaunchPrompt,
 } from "@fleet-console/agent-runtime/fleet";
 
+import { withHiddenMcpCredentials } from "../../core/host/bootstrap/agent-process.js";
+
 describe("agent CLI registry and message sanitization", () => {
   it("exposes claude as the sole Agent CLI and normalizes exact retired aliases", () => {
     expect(getAgentCliIds()).toEqual(["claude"]);
@@ -77,4 +79,18 @@ describe("prepareClaudeSession SDK projection", () => {
     expect(overrides).toEqual({ "claude-api": "off" });
     expect(buildDisabledSkillOverrides([])).toBeUndefined();
   });
+});
+
+it("keeps Fleet's own MCP credentials off the command line other accounts can read", () => {
+  const config = JSON.stringify({ mcpServers: {
+    fleet: { type: "http", url: "http://127.0.0.1:4400/mcp/id", headers: { Authorization: "Bearer session-secret" } },
+    remote: { type: "http", url: "https://mcp.example.test/", headers: { Authorization: "Bearer person-owned" } },
+  } });
+  const hidden = withHiddenMcpCredentials({ command: "claude", args: ["--mcp-config", config, "--strict-mcp-config"], env: { HOME: "/home/dev" } });
+  expect(hidden.args.join(" ")).not.toContain("session-secret");
+  const { mcpServers } = JSON.parse(hidden.args[1]!) as { mcpServers: Record<string, { headers: { Authorization: string } }> };
+  const name = /^\$\{(\w+)\}$/u.exec(mcpServers.fleet!.headers.Authorization)?.[1];
+  expect(hidden.env).toEqual({ HOME: "/home/dev", [name!]: "Bearer session-secret" });
+  // Claude Code keys a person's stored sign-in by the exact header text, so servers elsewhere stay as declared.
+  expect(mcpServers.remote!.headers.Authorization).toBe("Bearer person-owned");
 });

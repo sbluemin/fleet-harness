@@ -1,6 +1,6 @@
 import { buildRoutingLoadout, routingCandidates, canonicalModelCandidateId } from "./model-loadout.js";
-import { evaluateModelAllowance } from "./routing-allowance.js";
-import { visibleDelegationModels, type ModelAssignmentExposure } from "./routing-assignment.js";
+import { availableRoutingModels, evaluateModelAllowance } from "./routing-allowance.js";
+import type { ModelAssignmentExposure } from "./routing-assignment.js";
 import { exposedEffortLadder } from "./exposure.js";
 import { buildCatalogModelConstraints, catalogModelQualifiesForRole } from "../models.js";
 import { routingBatchInstructions, routingDifficulty, routingSeatEffort, withinRoutingCeiling, type RoutingChoice } from "./routing-decision.js";
@@ -48,9 +48,9 @@ export async function decideModelRoutingBatch(
   const abort = () => { if (options.signal?.aborted) throw options.signal.reason ?? new Error("Aborted"); };
   abort();
   const current = options.refreshExposure?.() ?? exposure;
-  if (!visibleDelegationModels(current).length) throw new NoEnabledCatalogModelsError("no_enabled_models");
   const now = Date.now();
   const candidates = routingPool(current, options.target, now);
+  if (!candidates.length && !availableRoutingModels(current, now).length) throw new NoEnabledCatalogModelsError("no_enabled_models");
   const sole = candidates.length === 1 && candidates[0]!.efforts.length <= 1;
   let choices: Readonly<Record<string, RoutingChoice>> = {};
   let reason = candidates.length ? "sole candidate" : "all enabled models are critical";
@@ -75,16 +75,17 @@ export async function decideModelRoutingBatch(
   }
   abort();
   const latest = options.refreshExposure?.() ?? current;
-  const visible = visibleDelegationModels(latest);
+  const checkedAt = Date.now();
+  const visible = availableRoutingModels(latest, checkedAt);
   if (!visible.length) throw new NoEnabledCatalogModelsError("no_enabled_models");
-  const allowed = routingPool(latest, options.target, Date.now());
+  const allowed = routingPool(latest, options.target, checkedAt);
   const decisions = items.map((item, index): ModelRoutingBatchDecision => {
     const choice = choices[`t${index}`];
     const selected = sole ? candidates[0]?.model : candidates.find((_, n) => choice?.seat === `c${n}`)?.model;
     const routed = allowed.find(entry => entry.model.id === selected?.id);
     const rule = allowed[0];
     const leastUsed = () => visible.reduce((best, model) => {
-      const remaining = (candidate: typeof model) => evaluateModelAllowance(latest.quota?.[candidate.provider], buildCatalogModelConstraints(candidate)).remainingPercent ?? -1;
+      const remaining = (candidate: typeof model) => evaluateModelAllowance(latest.quota?.[candidate.provider], buildCatalogModelConstraints(candidate), checkedAt).remainingPercent ?? -1;
       return remaining(model) > remaining(best) ? model : best;
     });
     const candidate = routed ?? rule;

@@ -5,6 +5,8 @@
  * 수백 MB를 잡아 둔다. 그려 둔 칸을 넘기기만 하면 다시 칠하지 않으므로 같은 움직임에 그 몫이 없다.
  */
 
+import { onHiddenRest } from "./hidden-rest.js";
+
 const STRIP_MAX_BYTES = 32 * 1024 * 1024;
 /** 초당 120장 화면에서 여러 사령관과 구성원이 함께 일해도 들어가는 크기. 넘으면 그 표시만 원래 움직임으로 둔다. */
 const STRIPS_BUDGET_BYTES = 192 * 1024 * 1024;
@@ -241,6 +243,8 @@ export function followLoopStrip(source: LoopStripSource): () => void {
     if (!strip || records.some((record) => record.attributeName === "data-theme")) refresh();
   });
   themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-state-motion"] });
+  // 다시 보이면 `data-state-motion`이 바뀌어 위에서 새로 만든다.
+  const stopResting = onHiddenRest(drop);
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
   calm.addEventListener("change", refresh);
   // 글꼴이 늦게 오면 글자만 바뀌고 상자 크기는 그대로일 수 있다.
@@ -260,6 +264,7 @@ export function followLoopStrip(source: LoopStripSource): () => void {
     resized.disconnect();
     edited.disconnect();
     themed.disconnect();
+    stopResting();
     calm.removeEventListener("change", refresh);
     document.fonts?.removeEventListener("loadingdone", refresh);
     scale?.removeEventListener("change", rescaled);

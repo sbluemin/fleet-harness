@@ -4,7 +4,7 @@ import net from "node:net";
 import type { Duplex } from "node:stream";
 import tls from "node:tls";
 
-import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import {
   COMPANION_APPEARANCE_INVALIDATED_HEADER,
   type CompanionAppearanceInvalidationKind,
@@ -1120,6 +1120,10 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       }
       if (isRemote && creds.cookieHeader) {
         outgoingHeaders.Cookie = creds.cookieHeader;
+      }
+      // 입장만 증명한다. 락 토큰을 `Authorization`으로 실으면 문서 요청이 관리 Desktop의 권한을 얻는다.
+      if (!isRemote && creds.localKey) {
+        outgoingHeaders[LOCAL_KEY_HEADER] = creds.localKey;
       }
 
       const method = request.method.toUpperCase();

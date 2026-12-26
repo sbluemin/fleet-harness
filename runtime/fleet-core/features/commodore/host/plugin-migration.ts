@@ -53,6 +53,7 @@ interface GlobalRecord {
   readonly existed: boolean;
   readonly plugins: readonly string[];
   readonly objectiveExcluded: readonly string[];
+  readonly admiralExcluded: readonly string[];
 }
 
 interface InstallRecord {
@@ -129,7 +130,7 @@ export function migrateCommodorePlugins(dataDir: string): CommodorePluginMigrati
     const markerFile = path.join(pluginsRoot, GLOBAL_MIGRATION_MARKER_FILE);
     const existingGlobal = pluginsRootStat
       ? readExistingGlobalRecord(pluginsRoot, globalFile)
-      : { existed: false, plugins: [], objectiveExcluded: [] };
+      : { existed: false, plugins: [], objectiveExcluded: [], admiralExcluded: [] };
     const initialMigrationDone = pluginsRootStat
       ? readGlobalMigrationMarker(pluginsRoot, markerFile)
       : false;
@@ -237,10 +238,11 @@ export function migrateCommodorePlugins(dataDir: string): CommodorePluginMigrati
     if (needsGlobalWrite) {
       const nextPlugins = [...existingGlobal.plugins, ...promoted];
       const nextExcluded = runInitialReset ? [] : [...existingGlobal.objectiveExcluded];
-      const nextBody: { version: 1; plugins: readonly string[]; objectiveExcluded?: readonly string[] } = {
+      const nextBody: { version: 1; plugins: readonly string[]; objectiveExcluded?: readonly string[]; admiralExcluded?: readonly string[] } = {
         version: 1,
         plugins: nextPlugins,
         ...(nextExcluded.length > 0 ? { objectiveExcluded: nextExcluded } : {}),
+        ...(existingGlobal.admiralExcluded.length > 0 ? { admiralExcluded: existingGlobal.admiralExcluded } : {}),
       };
       fs.mkdirSync(pluginsRoot, { recursive: true, mode: 0o700 });
       ensureExistingContainedDirectory(root, pluginsRoot);
@@ -322,7 +324,7 @@ function readGlobalMigrationMarker(pluginsRoot: string, markerFile: string): boo
 }
 
 function readExistingGlobalRecord(pluginsRoot: string, globalFile: string): GlobalRecord {
-  if (!lstatOrNull(globalFile)) return { existed: false, plugins: [], objectiveExcluded: [] };
+  if (!lstatOrNull(globalFile)) return { existed: false, plugins: [], objectiveExcluded: [], admiralExcluded: [] };
   const raw = JSON.parse(readRegularContainedFile(pluginsRoot, globalFile)) as unknown;
   if (!isPlainObject(raw) || raw.version !== 1 || !Array.isArray(raw.plugins)) {
     throw new Error("plugin_migration_invalid_global_record");
@@ -339,20 +341,14 @@ function readExistingGlobalRecord(pluginsRoot: string, globalFile: string): Glob
   }
   if (plugins.length > MAX_GLOBAL_PLUGINS) throw new Error("plugin_migration_invalid_global_record");
 
-  const objectiveExcluded: string[] = [];
-  if (raw.objectiveExcluded !== undefined) {
-    if (!Array.isArray(raw.objectiveExcluded)) throw new Error("plugin_migration_invalid_global_record");
-    const seenExcluded = new Set<string>();
-    for (const item of raw.objectiveExcluded) {
-      if (typeof item !== "string" || !pluginIdSchema.safeParse(item).success) {
-        throw new Error("plugin_migration_invalid_global_record");
-      }
-      if (seenExcluded.has(item)) continue;
-      seenExcluded.add(item);
-      objectiveExcluded.push(item);
+  const excluded = (value: unknown): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !pluginIdSchema.safeParse(item).success)) {
+      throw new Error("plugin_migration_invalid_global_record");
     }
-  }
-  return { existed: true, plugins, objectiveExcluded };
+    return [...new Set(value as string[])];
+  };
+  return { existed: true, plugins, objectiveExcluded: excluded(raw.objectiveExcluded), admiralExcluded: excluded(raw.admiralExcluded) };
 }
 
 function readCommodorePluginSource(entitiesRoot: string, commodoreId: string): CommodorePluginSource | null {

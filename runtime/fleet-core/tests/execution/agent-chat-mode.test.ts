@@ -548,7 +548,7 @@ describe("agent chat mode routes", () => {
         disposeChat: (id: string, options?: { readonly ifIdle?: boolean }) => harness.consoleControl.disposeChat(id, options),
         markNextOpenFresh: (id: string) => harness.consoleControl.markNextOpenFresh?.(id),
       },
-      server: { origin: () => "http://127.0.0.1:9" },
+      server: { origin: () => "http://127.0.0.1:9", selfHeaders: () => ({}) },
       paths: { workspaceHash: () => record.theaterId, resolveObjectivePath: () => path.join(harness.fleetDataDir, "theater") },
     } as unknown as ObjectivesFeatureDeps, store);
 
@@ -749,7 +749,7 @@ ts: { createdAt, updatedAt: createdAt }};
         read: () => experimentSettings,
         subscribe: () => () => {},
       },
-      server: { origin: () => "http://127.0.0.1:4400" },
+      server: { origin: () => "http://127.0.0.1:4400", selfHeaders: () => ({}) },
       paths: {
         fleetDataDir,
         consoleDataDir: fleetDataDir,

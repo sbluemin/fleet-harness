@@ -17,6 +17,7 @@ import { normalizeModelPoolSettings, parseModelPoolUpdate, resolveModelPoolSelec
 import { buildModelCandidates, buildModelLoadout } from "../../src/fleet/model-loadout.js";
 import { decideModelRoutingBatch, type ModelRoutingBatchOptions } from "../../src/fleet/routing-batch.js";
 import { decideModelRoutingAssignment } from "../../src/fleet/routing-decision.js";
+import { parseCodexUsage } from "../../src/quota/codex.js";
 import { createModelSettingsStore } from "../../src/settings/store.js";
 import { applyClaudeNativeModels, catalogModelIntelligence, findCatalogModel } from "../../src/models.js";
 
@@ -346,6 +347,45 @@ describe("models settings store", () => {
     const limited = { ...exposure, effortExposure: { [astra]: ["low", "max"] as const } };
     await decideModelRoutingBatch(items, limited, { target: "commander", choose });
     expect(requests[2]?.state.model_pool).toEqual(buildModelLoadout(limited));
+  });
+
+  it("keeps automatic assignments on the first usable subscription through judgment and fallback", async () => {
+    const first = "codex--gpt-6-luna";
+    const second = "antigravity--gemini-4-neon";
+    const pool = resolveModelPoolSelection({
+      version: 1, models: [{ id: second }, { id: first }], providerPriority: ["codex", "antigravity"],
+    });
+    const fetchedAt = Date.now();
+    const exposure = (usedPercent: number) => ({
+      ...pool,
+      quota: { codex: { status: "ok", fetchedAt, ...parseCodexUsage({
+        rateLimits: { primary: { usedPercent, resetsAt: fetchedAt + 3 * 3_600_000, windowDurationMins: 300 } },
+      }) } },
+    });
+    const items = [{ key: "a", prompt: "Investigate a race" }, { key: "b", prompt: "Fix a typo" }];
+    let offered: Readonly<Record<string, string>> | undefined;
+    const decisions = await decideModelRoutingBatch(items, exposure(70), {
+      target: "commander",
+      choose: async input => {
+        offered = input.criteria;
+        return { t0: { seat: "c0" }, t1: { seat: "c99" } };
+      },
+    });
+    expect(offered).toEqual({ c0: first });
+    expect(decisions).toMatchObject([{ model: first, via: "route" }, { model: first, via: "rule" }]);
+    expect(decideModelRoutingAssignment({ surface: "agent" }, exposure(99.9)).model).toBe(first);
+    expect(decideModelRoutingAssignment({ surface: "stage" }, exposure(100)).model).toBe(second);
+
+    // 배정 확정 전에 1순위가 리셋되면 직전 판단에서 고른 2순위를 쓰지 않는다.
+    let latest = exposure(100);
+    const refreshed = await decideModelRoutingBatch(items, latest, {
+      target: "member", refreshExposure: () => latest,
+      choose: async () => {
+        latest = exposure(0);
+        return { t0: { seat: "c0" } };
+      },
+    });
+    expect(refreshed).toMatchObject([{ model: first, via: "rule" }, { model: first, via: "rule" }]);
   });
 
   it("migrates high once and keeps a later opt-out through writes, restart, and delegation", () => {
