@@ -1,9 +1,7 @@
-import { isFleetPackageName } from "@fleet-console/protocol/release";
+import { resolveConsolePackageRequire } from "../console-require.js";
 import crypto from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
 import { createRequire } from "node:module";
-import path from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -80,36 +78,6 @@ export interface RemoteStreamTransport {
 }
 
 const TICKET_BODY_MAX_BYTES = 4 * 1024;
-
-function resolveConsolePackageRequire(currentFile: string, fallback: ReturnType<typeof createRequire>) {
-  const explicitRoot = process.env.FLEET_CONSOLE_PACKAGE_ROOT;
-  if (explicitRoot) {
-    const explicitPackageJson = path.join(explicitRoot, "package.json");
-    if (isFleetConsolePackage(explicitPackageJson)) return createRequire(explicitPackageJson);
-  }
-  let dir = path.dirname(currentFile);
-  while (true) {
-    const packageJson = path.join(dir, "package.json");
-    if (isFleetConsolePackage(packageJson)) return createRequire(packageJson);
-    const nested = path.join(dir, "runtime", "fleet-console", "package.json");
-    if (isFleetConsolePackage(nested)) return createRequire(nested);
-    const sibling = path.join(dir, "..", "..", "fleet-console", "package.json");
-    if (isFleetConsolePackage(sibling)) return createRequire(sibling);
-    const parent = path.dirname(dir);
-    if (parent === dir) return fallback;
-    dir = parent;
-  }
-}
-
-function isFleetConsolePackage(packageJson: string): boolean {
-  if (!existsSync(packageJson)) return false;
-  try {
-    const manifest = JSON.parse(readFileSync(packageJson, "utf8")) as { readonly name?: unknown };
-    return isFleetPackageName(manifest.name);
-  } catch {
-    return false;
-  }
-}
 
 const anchoredRequire = resolveConsolePackageRequire(
   fileURLToPath(import.meta.url),
