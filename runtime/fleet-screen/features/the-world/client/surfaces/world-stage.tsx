@@ -3961,7 +3961,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       const rt = runtimeRef.current;
       const curPos = playerWorldPosRef.current;
       const storageNow: WorldActivityStorage = {
-        ...createActivityStorageReader(snapNow.activityItems, snapNow.activityRecords, snapNow.activityNotes),
+        get items() {
+          return getWorldStoreSnapshot().activityItems;
+        },
+        get records() {
+          return getWorldStoreSnapshot().activityRecords;
+        },
+        get notes() {
+          return getWorldStoreSnapshot().activityNotes;
+        },
+        getItemCount(id) {
+          const items = getWorldStoreSnapshot().activityItems;
+          return Object.hasOwn(items, id) ? (items[id] ?? 0) : 0;
+        },
+        getRecord(id) {
+          const records = getWorldStoreSnapshot().activityRecords;
+          return Object.hasOwn(records, id) ? (records[id] ?? 0) : 0;
+        },
+        getNote(id) {
+          const notes = getWorldStoreSnapshot().activityNotes;
+          return Object.hasOwn(notes, id) ? (notes[id] ?? null) : null;
+        },
         mutate: (mutation) => mutateWorldActivityState(mutation),
       };
       const restingMonggles = rt?.getRestingMonggles() ?? [];
