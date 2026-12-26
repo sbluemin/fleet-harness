@@ -31,6 +31,7 @@ import {
   Quaternion,
   Raycaster,
   Scene,
+  ShaderChunk,
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
@@ -787,10 +788,24 @@ declare global {
   }
 }
 
+/**
+ * three의 bump 법선은 표면 기울기 행렬식이 0인 픽셀에서 0/0이 된다. 야간 블룸이 그 NaN 한 점을
+ * 화면 전체로 번지게 해 3D 장면이 비므로, 그런 픽셀은 bump를 입히지 않은 법선을 쓴다.
+ */
+function installBumpNormalGuard(): void {
+  ShaderChunk.bumpmap_pars_fragment = ShaderChunk.bumpmap_pars_fragment.replace(
+    "return normalize( abs( fDet ) * surf_norm - vGrad );",
+    `vec3 bumped = abs( fDet ) * surf_norm - vGrad;
+		float bumpedLengthSq = dot( bumped, bumped );
+		return bumpedLengthSq > 0.0 ? bumped * inversesqrt( bumpedLengthSq ) : surf_norm;`,
+  );
+}
+
 export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHandle {
   // 주간에는 직접 렌더링(하드웨어 AA)으로 EffectComposer/HalfFloat 오프스크린 패스를 완전 우회하고,
   // 야간·연출(useBloom) 시에만 2x MSAA EffectComposer + 반해상도 블룸을 사용해 GPU 필레이트·VRAM을 크게 절감한다.
   const createConfiguredRenderer = (shadowsEnabled: boolean): WebGLRenderer => {
+    installBumpNormalGuard();
     const nextRenderer = new WebGLRenderer({
       canvas: config.canvas,
       antialias: true,
