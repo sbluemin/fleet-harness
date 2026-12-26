@@ -189,6 +189,8 @@ export interface RainbowStageDeps {
   readonly spawnBurst?: (x: number, y: number, z: number, colorHex: number, count?: number) => void;
   readonly triggerPlayerEmote?: (emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit") => void;
   readonly playSfx?: (kind: "select" | "chime" | "sparkle" | "pop" | "splash" | "echo" | "cheer") => void;
+  readonly setSkyRainbowSuppressed?: (suppressed: boolean) => void;
+  readonly onRainbowAppeared?: () => void;
 }
 
 export interface RainbowStageFrame {
@@ -198,6 +200,7 @@ export interface RainbowStageFrame {
   readonly previousWeather: WorldWeatherMode | null;
   readonly weatherChangedAt: number;
   readonly rainbowActive: boolean;
+  readonly currentRegionId: string | null;
   readonly playerX: number;
   readonly playerZ: number;
   readonly playerYaw?: number | undefined;
@@ -299,6 +302,13 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   let placedKey: string | null = null;
   let cachedEndY = 0;
   let reachedBoost = 0;
+  let skyRainbowSuppressed = false;
+
+  function syncSkyRainbowSuppression(suppressed: boolean): void {
+    if (skyRainbowSuppressed === suppressed) return;
+    skyRainbowSuppressed = suppressed;
+    deps.setSkyRainbowSuppressed?.(suppressed);
+  }
 
   function placeSessionMeshes(session: RainbowSession): void {
     const startY = deps.getGroundHeight(session.arcStartX, session.arcStartZ);
@@ -338,12 +348,13 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
     triggerCelebration,
     update(frame) {
       const nowMs = Date.now();
-      const { session } = syncRainbowSession(
+      const { session, justAppeared } = syncRainbowSession(
         {
           weatherMode: frame.weather,
           previousWeatherMode: frame.previousWeather,
           weatherChangedAt: frame.weatherChangedAt,
           rainbowActive: frame.rainbowActive,
+          currentRegionId: frame.currentRegionId,
           playerX: frame.playerX,
           playerZ: frame.playerZ,
           playerYaw: frame.playerYaw,
@@ -354,20 +365,27 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
           getWaterLevel: deps.getWaterLevel,
         },
       );
+      if (justAppeared) {
+        deps.onRainbowAppeared?.();
+      }
 
       if (!session) {
         group.visible = false;
         placedKey = null;
         reachedBoost = 0;
+        syncSkyRainbowSuppression(false);
         return;
       }
 
       const alpha = computeRainbowVisibilityAlpha(session, nowMs);
       if (alpha <= 0.008) {
         group.visible = false;
+        syncSkyRainbowSuppression(false);
         return;
       }
 
+      // 초원 착지점이 확보된 첫 프레임부터 원경 하늘 무지개를 즉시 억제해 이중 표시를 막는다.
+      syncSkyRainbowSuppression(true);
       group.visible = true;
       if (placedKey !== session.key) {
         placeSessionMeshes(session);
@@ -408,6 +426,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
       motes.instanceMatrix.needsUpdate = true;
     },
     dispose() {
+      syncSkyRainbowSuppression(false);
       archGeo.dispose();
       archMat.dispose();
       haloGeo.dispose();

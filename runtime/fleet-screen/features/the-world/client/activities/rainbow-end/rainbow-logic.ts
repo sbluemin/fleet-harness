@@ -78,8 +78,9 @@ function seededFraction(seed: number): number {
 }
 
 /**
- * 플레이어 근처 초원(약 24~38m)에서 걸어갈 수 있고 물 위가 아닌 무지개 끝 좌표를 고른다.
- * 3D 스테이지와 동적 상호작용 자리가 같은 좌표를 쓰도록 결정적 시드로 계산한다.
+ * 플레이어 근처 초원(약 20~30m)에서 걸어갈 수 있고 물 위가 아닌 무지개 끝 좌표를 고른다.
+ * 명소 내부(`currentRegionId !== null`)이거나 주변에 걸어갈 수 있는 초원 착지점이 없으면 `null`을 돌려주어
+ * 기존 원경 무지개가 그대로 보이게 둔다.
  */
 export function resolveRainbowTouchdown(
   playerX: number,
@@ -87,7 +88,7 @@ export function resolveRainbowTouchdown(
   seed: number,
   checks?: RainbowPlacementChecks,
   preferredYaw?: number,
-): { readonly endX: number; readonly endZ: number; readonly arcStartX: number; readonly arcStartZ: number } {
+): { readonly endX: number; readonly endZ: number; readonly arcStartX: number; readonly arcStartZ: number } | null {
   const maxR = WORLD_PLAY_RADIUS - 36;
   // 플레이어가 바라보는 방향(playerYaw: +sin(yaw), +cos(yaw) 전방) 앞쪽 초원을 우선 탐색해
   // 비가 갠 즉시 시야 안에서 무지개가 펼쳐지도록 유도한다.
@@ -121,34 +122,38 @@ export function resolveRainbowTouchdown(
   }
 
   if (endX === null || endZ === null) {
-    const startIdx = Math.floor(seededFraction(seed + 17) * FALLBACK_MEADOW_GLADES.length);
-    for (let i = 0; i < FALLBACK_MEADOW_GLADES.length; i += 1) {
-      const [fx, fz] = FALLBACK_MEADOW_GLADES[(startIdx + i) % FALLBACK_MEADOW_GLADES.length]!;
-      if (!checks || (checks.getWaterLevel(fx, fz) === null && checks.isWalkable(fx, fz, 1.2))) {
-        endX = fx;
-        endZ = fz;
-        break;
+    // 광장 근처에 있을 때만 근접 열린 초원 후보지를 추가로 탐색한다.
+    if (Math.hypot(playerX, playerZ) <= 55) {
+      const startIdx = Math.floor(seededFraction(seed + 17) * FALLBACK_MEADOW_GLADES.length);
+      for (let i = 0; i < FALLBACK_MEADOW_GLADES.length; i += 1) {
+        const [fx, fz] = FALLBACK_MEADOW_GLADES[(startIdx + i) % FALLBACK_MEADOW_GLADES.length]!;
+        if (!checks || (checks.getWaterLevel(fx, fz) === null && checks.isWalkable(fx, fz, 1.2))) {
+          endX = fx;
+          endZ = fz;
+          break;
+        }
       }
     }
   }
 
-  const finalEndX = endX ?? FALLBACK_MEADOW_GLADES[0]![0];
-  const finalEndZ = endZ ?? FALLBACK_MEADOW_GLADES[0]![1];
+  if (endX === null || endZ === null) {
+    return null;
+  }
 
   // 무지개 아치의 반대쪽 발은 끝점에서 바깥 초원 방향(약 62m)에 세워
   // 플레이어 시야에 넓은 무지개 호가 초원으로 내려앉는 구도를 만든다.
-  const dx = finalEndX - playerX;
-  const dz = finalEndZ - playerZ;
+  const dx = endX - playerX;
+  const dz = endZ - playerZ;
   const len = Math.hypot(dx, dz);
   const toEndAngle = len > 0.5 ? Math.atan2(dz, dx) : forwardAngle;
   const spanAngle = toEndAngle + (seededFraction(seed + 41) > 0.5 ? 1.15 : -1.15);
   const arcSpan = 62;
-  const arcStartX = finalEndX + Math.cos(spanAngle) * arcSpan;
-  const arcStartZ = finalEndZ + Math.sin(spanAngle) * arcSpan;
+  const arcStartX = endX + Math.cos(spanAngle) * arcSpan;
+  const arcStartZ = endZ + Math.sin(spanAngle) * arcSpan;
 
   return {
-    endX: finalEndX,
-    endZ: finalEndZ,
+    endX,
+    endZ,
     arcStartX,
     arcStartZ,
   };
@@ -162,6 +167,7 @@ export interface RainbowWeatherSnapshot {
   readonly previousWeatherMode: WorldWeatherMode | null;
   readonly weatherChangedAt: number;
   readonly rainbowActive: boolean;
+  readonly currentRegionId: string | null;
   readonly playerX: number;
   readonly playerZ: number;
   readonly playerYaw?: number | undefined;
@@ -171,10 +177,8 @@ export interface RainbowWeatherSnapshot {
 export function isPostRainTrigger(
   weatherMode: WorldWeatherMode,
   previousWeatherMode: WorldWeatherMode | null,
-  rainbowActive: boolean,
 ): boolean {
-  if (weatherMode !== "clear") return false;
-  return rainbowActive || previousWeatherMode === "rain";
+  return weatherMode === "clear" && previousWeatherMode === "rain";
 }
 
 /**
@@ -210,7 +214,6 @@ export function syncRainbowSession(
   const shouldHaveRainbow = isPostRainTrigger(
     snap.weatherMode,
     snap.previousWeatherMode,
-    snap.rainbowActive,
   );
   if (!shouldHaveRainbow) {
     return { session: activeSession, justAppeared: false };
@@ -235,6 +238,12 @@ export function syncRainbowSession(
     return { session: null, justAppeared: false };
   }
 
+  // 명소 내부(단풍 천문대·고산·항구 등)에서는 초원 무지개를 띄우지 않고 기존 원경 무지개를 그대로 둔다.
+  if (snap.currentRegionId !== null) {
+    lastNotifiedKey = triggerKey;
+    return { session: null, justAppeared: false };
+  }
+
   const seed = Math.max(1, snap.weatherChangedAt || Math.floor(nowMs / 1000));
   const coords = resolveRainbowTouchdown(
     snap.playerX,
@@ -243,6 +252,11 @@ export function syncRainbowSession(
     checks,
     snap.playerYaw,
   );
+  if (!coords) {
+    lastNotifiedKey = triggerKey;
+    return { session: null, justAppeared: false };
+  }
+
   activeSession = {
     key: triggerKey,
     ...coords,
