@@ -455,6 +455,9 @@ export function CompanionChatHop({
       if (!reversing) {
         const startSpot = from ?? homeSpot;
         placeActorBase({ x: startSpot.x, y: startSpot.y, size: MAX_ACTOR_CANVAS_PX });
+        // 앞 비행이 남긴 이동값을 새 출발 자리로 되돌린다. 그사이 창이 줄었으면 화면 밖에 놓여 첫 장이 끝내 그려지지 않는다.
+        hop.start({ from: startSpot, to: () => null, rest: "hold", reducedMotion: false });
+        hop.cancel();
       }
 
       const handleOpenDone = (result: AvatarHopResult): void => {
