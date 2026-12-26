@@ -863,12 +863,12 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     const { participant } = caller;
     const shared = sharedGroup.holds(participant);
     const group = commandGroup(caller, shared);
-    return async (command, signal) => {
+    return async (command, signal, render) => {
       if (command.action !== "cancel" && (sharedGroup.lost(participant) || sharedGroup.holds(participant) !== shared)) {
         throw new Error("record_chrome_access_required");
       }
       const result = await deps.chrome.run({
-        ...group, participant, action: "record", input: { command, tabId },
+        ...group, participant, action: "record", input: { command, tabId, render },
       }, signal);
       if (result.error) throw new Error(result.error);
       if (!isDesktopRecordReply(result.value)) throw new Error("record_invalid_result");

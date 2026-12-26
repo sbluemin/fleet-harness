@@ -157,6 +157,8 @@ function registerChromeListeners() {
         const state = tabStates.get(source.tabId);
         if (state) {
           state.attached = false;
+          clearTimeout(state.render?.timer);
+          state.render = state.focus = undefined;
           stopPreview(source.tabId);
         }
       }
@@ -174,6 +176,7 @@ function registerChromeListeners() {
 export function releaseTabState(tabId) {
   stopPreview(tabId);
   const state = tabStates.get(tabId);
+  clearTimeout(state?.render?.timer);
   tabStates.delete(tabId);
   if (state?.attached && chrome?.debugger?.detach) {
     try {
@@ -1299,21 +1302,71 @@ function isDocumentHidden(tabId) {
   return runScript(tabId, () => document.hidden).catch(() => false);
 }
 
-// Only an explicit capture can ask a background document to paint. This
-// sends visibility/focus events to the page, so previews must never use it.
-// Page actions (including keyboard emulation) share the per-tab queue.
+// Keyboard input, rendered captures and opt-in recordings can overlap.
+// Share the pending enable command and disable only after the last user.
+function holdFocus(tabId) {
+  const state = getTabState(tabId);
+  const focus = state.focus ??= {
+    users: 0,
+    ready: cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }),
+  };
+  focus.users++;
+  return {
+    ready: focus.ready,
+    async release() {
+      if (--focus.users || tabStates.get(tabId) !== state || state.focus !== focus) return;
+      state.focus = undefined;
+      try {
+        await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false });
+      } catch (error) {
+        // Detaching also clears emulation if Chrome refused the reset.
+        if (tabStates.get(tabId) === state && !state.focus) releaseTabState(tabId);
+        throw error;
+      }
+    },
+  };
+}
+
+export async function endRecordingRender(tabId, id) {
+  const state = tabStates.get(tabId);
+  const render = state?.render;
+  if (!render || render.id !== id) return;
+  clearTimeout(render.timer);
+  state.render = undefined;
+  await render.focus.release();
+}
+
+// Refresh a short deadline on each authorized frame. A disconnected
+// recorder cannot keep a background page focused indefinitely.
+async function renderForRecording(tabId, id, hidden) {
+  const state = getTabState(tabId);
+  if (state.render && state.render.id !== id) throw new Error("record_busy");
+  if (!state.render && !hidden) return;
+  const first = !state.render;
+  const render = state.render ??= { id, focus: holdFocus(tabId) };
+  clearTimeout(render.timer);
+  render.timer = setTimeout(() => {
+    void endRecordingRender(tabId, id).catch(() => {});
+  }, 3000);
+  if (first) {
+    await render.focus.ready;
+    await runScript(tabId, waitForCapturePaint);
+  }
+}
+
 async function captureRendered(tabId, params) {
   let timer;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error("chrome_timeout")), 3000);
   });
+  const focus = holdFocus(tabId);
   try {
-    await Promise.race([cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }), deadline]);
+    await Promise.race([focus.ready, deadline]);
     await Promise.race([runScript(tabId, waitForCapturePaint), deadline]);
     return await Promise.race([cdpSend(tabId, "Page.captureScreenshot", params), deadline]);
   } finally {
     clearTimeout(timer);
-    await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false });
+    await focus.release();
   }
 }
 
@@ -1378,6 +1431,7 @@ async function capturePage(tabId, input) {
       };
     }
     background = await isDocumentHidden(tabId);
+    if (input.renderId) await renderForRecording(tabId, input.renderId, background);
     const render = background && input.render === true;
     const shot = render
       ? await captureRendered(tabId, params)
@@ -1647,9 +1701,10 @@ async function handleComputer(tabId, input, hooks) {
     // Keep the user's active tab unchanged and limit focus emulation to keyboard input.
     const parts = action === "type" ? text.split(/\r\n|\r|\n/) : null;
     const needsFocus = !parts || parts.length > 1;
-    if (needsFocus) await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+    const focus = needsFocus ? holdFocus(tabId) : null;
     try {
-      if (needsFocus) {
+      if (focus) {
+        await focus.ready;
         // The focus command can finish before Chrome has made the renderer ready for input.
         // Wait for a paint in the isolated world, bounded for pages that throttle frames.
         await runScript(tabId, () => new Promise((resolve) => {
@@ -1670,7 +1725,7 @@ async function handleComputer(tabId, input, hooks) {
       }
       return { ok: true, action, length: text.length };
     } finally {
-      if (needsFocus) await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+      await focus?.release().catch(() => {});
     }
   }
 

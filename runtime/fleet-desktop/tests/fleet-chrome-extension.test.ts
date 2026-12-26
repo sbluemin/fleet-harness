@@ -169,6 +169,20 @@ it("limits focus emulation to requested background renders and releases it even 
   w.tab.hidden = true;
   expect(await w.call("capture")).toMatchObject({ background: true });
   vi.useFakeTimers();
+  await w.call("record_frame");
+  expect(focusChanges()).toEqual([]);
+  const { controlId } = await w.call("record_frame", { renderId: "one" });
+  await w.call("computer", { action: "key", text: "Escape" });
+  await w.call("capture", { render: true });
+  await w.call("record_end", { renderId: "stale" });
+  expect(focusChanges()).toEqual([true]);
+  await w.call("record_end", { renderId: "one" });
+  expect(focusChanges()).toEqual([true, false]);
+  await w.call("record_frame", { controlId, renderId: "lost" });
+  await vi.runAllTimersAsync();
+  expect(focusChanges()).toEqual([true, false, true, false]);
+  w.sendCommand.mockClear();
+
   const shot = deferred<{ data: string }>();
   w.screenshot.mockReturnValueOnce(shot.promise);
   const stalled = expect(w.call("capture", { render: true })).rejects.toThrow("chrome_timeout");
