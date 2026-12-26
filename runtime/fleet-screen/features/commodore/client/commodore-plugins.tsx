@@ -12,6 +12,8 @@ import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
+import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
@@ -503,6 +505,28 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
 }
 
 const titleOf = (entry: PluginCatalogEntry | undefined, fallback: string): string => entry?.displayName ?? fallback;
+
+function GlobalPluginMark() {
+  return <svg className="commodore-global-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 2.2 14 5.3 8 8.4 2 5.3Z" /><path d="M2.4 8.2 8 11.1l5.6-2.9M2.4 11 8 13.9l5.6-2.9" /></svg>;
+}
+
+/** 휴대폰 설정의 전역 플러그인 행 — 누르면 전역 플러그인 시트를 연다. */
+export function MobileGlobalPluginsRow() {
+  const t = getT(useConsoleLocale());
+  return <button type="button" className="mobile-group-row" onClick={() => {
+    pushMobileSheet({
+      kind: "custom",
+      render: (dismiss) => (
+        <MobileSheet title={t("commodore.plugins.global.title")} full onClose={dismiss}>
+          <GlobalPluginsStage />
+        </MobileSheet>
+      ),
+    });
+  }}>
+    <span className="mobile-group-row-icon" aria-hidden="true"><GlobalPluginMark /></span>
+    <span className="mobile-group-row-copy">{t("commodore.plugins.global.title")}</span>
+  </button>;
+}
 
 export const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
 

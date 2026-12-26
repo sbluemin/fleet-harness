@@ -9,6 +9,7 @@ import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
 import { SideBarClusterRow } from "../sidebar/side-bar-cluster-row.js";
 import { commodoreSectionLabel, useCommodoreList } from "../../../commodore/client/commodore-list.js";
+import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
@@ -107,4 +108,13 @@ export function useCommanderOwner(commodoreId: string) {
     name: owner ? commodoreSectionLabel(owner, t("sidebar.commodore.fallback")) : t("sidebar.commodore.fallback"),
     state,
   };
+}
+
+export function CommanderListOwner({ commodoreId, selected, onSelect }: { readonly commodoreId: string; readonly selected: boolean; readonly onSelect: () => void }) {
+  const owner = useCommanderOwner(commodoreId);
+  const t = useT();
+  return <button type="button" className="commander-list-owner" aria-current={selected ? "true" : undefined} onClick={onSelect}>
+    <CommodoreAvatar commodoreId={commodoreId} state={owner.state} size={30} label="" decorative />
+    <span><strong>{owner.name}</strong><small>{t("sidebar.commodore.fallback")}</small></span>
+  </button>;
 }

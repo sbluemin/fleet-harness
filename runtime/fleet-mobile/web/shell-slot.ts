@@ -1,13 +1,20 @@
 import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type {
+  BackNavigation,
+  DevicePreferences,
   FontSlot,
   PopupLayerSlot,
   ShellSlot,
+  SystemBars,
 } from "@fleet-console/screen/slots";
 import {
+  type BottomSurfaceToken,
+  type ColorMode,
   type MobileBridgeWindow,
   type NativeAppearanceOutMessage,
   type SafeAreaInsets,
+  type TextSize,
+  type TopSurfaceToken,
   normalizeAppearanceSnapshot,
   normalizeStorageSnapshot,
   postAppearanceMessage,
@@ -18,6 +25,10 @@ import { createSlotValue, readonlySlotValue } from "./slot-value.js";
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const LOCALE_TAG_RE = /^[A-Za-z0-9-]{1,35}$/;
+const VALID_COLOR_MODES = new Set<ColorMode>(["system", "dark", "light"]);
+const VALID_TEXT_SIZES = new Set<TextSize>(["small", "default", "large"]);
+const VALID_TOP_SURFACES = new Set<TopSurfaceToken>(["bg", "bg-deep", "scrim"]);
+const VALID_BOTTOM_SURFACES = new Set<BottomSurfaceToken>(["bg", "bg-deep", "surface", "scrim"]);
 const DEFAULT_SCRIM_COLOR = "#00000080";
 
 interface ResolvedColors {
@@ -92,7 +103,11 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
   });
 
   const initialAppearance = normalizeAppearanceSnapshot(win?.__fleetMobileAppearance);
+  const foldWindow = createSlotValue(initialAppearance.foldWindow);
   const insets = createSlotValue<SafeAreaInsets>(initialAppearance.insets);
+  const colorMode = createSlotValue<ColorMode>(initialAppearance.colorMode);
+  const textSize = createSlotValue<TextSize>(initialAppearance.fontScale);
+  const systemScheme = createSlotValue<"dark" | "light">(initialAppearance.systemScheme);
   const fontScale = createSlotValue<number>(initialAppearance.systemFontScale);
 
   const storage = createMobileDeviceStorage({
@@ -181,6 +196,32 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     send({ v: 1, type: "colors", scheme, background, foreground, bg, bgDeep, surface, scrim });
   };
 
+  const systemBars: SystemBars = {
+    setSurfaces(surfaces) {
+      if (!VALID_TOP_SURFACES.has(surfaces.top) || !VALID_BOTTOM_SURFACES.has(surfaces.bottom)) return;
+      send({ v: 1, type: "chrome", top: surfaces.top, bottom: surfaces.bottom });
+    },
+    setEdgeToEdge(enabled) {
+      send({ v: 1, type: "edge", on: Boolean(enabled) });
+    },
+  };
+
+  const preferences: DevicePreferences = {
+    colorMode: readonlySlotValue(colorMode),
+    setColorMode(mode) {
+      if (!VALID_COLOR_MODES.has(mode)) return;
+      colorMode.set(mode);
+      send({ v: 1, type: "set", colorMode: mode, fontScale: textSize.get() });
+    },
+    textSize: readonlySlotValue(textSize),
+    setTextSize(size) {
+      if (!VALID_TEXT_SIZES.has(size)) return;
+      textSize.set(size);
+      send({ v: 1, type: "set", colorMode: colorMode.get(), fontScale: size });
+    },
+    systemScheme: readonlySlotValue(systemScheme),
+  };
+
   const openExternal = (url: string): void => {
     if (typeof url !== "string") return;
     let parsed: URL;
@@ -193,24 +234,51 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     send({ v: 1, type: "open", url: parsed.href });
   };
 
-  // React Router stores the depth of same-document navigation in the history entry.
+  // Hardware/gesture back navigation (LIFO) wired to `window.__fleetMobileBack()`.
+  const backHandlers: Array<() => boolean> = [];
+  const back: BackNavigation = {
+    register(handler) {
+      backHandlers.push(handler);
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        const idx = backHandlers.lastIndexOf(handler);
+        if (idx >= 0) backHandlers.splice(idx, 1);
+      };
+    },
+  };
+
   const invokeBack = (): boolean => {
-    const history = win?.history;
-    if (!history || !(history.state?.idx > 0)) return false;
-    history.back();
-    return true;
+    for (let i = backHandlers.length - 1; i >= 0; i -= 1) {
+      const handler = backHandlers[i];
+      if (!handler) continue;
+      try {
+        if (handler() === true) return true;
+      } catch {
+        // Ignore a throwing handler so lower handlers or native back still run.
+      }
+    }
+    return false;
   };
   if (win) {
     win.__fleetMobileBack = invokeBack;
   }
 
-  // Subscribe to native appearance updates (`insets`, `fonts.scale`).
+  // Subscribe to native appearance updates (`insets`, `preferences`, `fonts.scale`).
   const onAppearanceEvent = (event: Event): void => {
     const raw = readEventDetail(event) ?? win?.__fleetMobileAppearance;
     const next = normalizeAppearanceSnapshot(raw);
     if (!sameInsets(insets.get(), next.insets)) {
       insets.set(next.insets);
     }
+    const previous = foldWindow.get();
+    if (previous?.width !== next.foldWindow?.width || previous?.height !== next.foldWindow?.height) {
+      foldWindow.set(next.foldWindow);
+    }
+    colorMode.set(next.colorMode);
+    textSize.set(next.fontScale);
+    systemScheme.set(next.systemScheme);
     fontScale.set(next.systemFontScale);
   };
   win?.addEventListener("fleet-mobile-appearance", onAppearanceEvent);
@@ -266,15 +334,20 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     appVersion: initialAppearance.appVersion,
     screenSource: "bundled",
     mobile: true,
+    layout: "compact",
     routeBase: "/console",
     signalReady,
     setLocale,
     insets: readonlySlotValue(insets),
+    foldWindow: readonlySlotValue(foldWindow),
     setAppearance,
+    systemBars,
+    preferences,
     storage,
     openLocalPath: null,
     openExternal,
     window: null,
+    back,
     managed: null,
   };
 
@@ -292,6 +365,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
       if (win && win.__fleetMobileBack === invokeBack) {
         delete win.__fleetMobileBack;
       }
+      backHandlers.length = 0;
       if (createdPopupElement) {
         createdPopupElement.remove();
         createdPopupElement = null;

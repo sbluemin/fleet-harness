@@ -1,4 +1,4 @@
-/* 고스트 목록은 사이드바의 지휘관 행 스타일을 공유한다. */
+/* 고스트 목록과 폰 시트는 사이드바의 지휘관 행 스타일을 공유한다. */
 .commander-tab {
   display: flex;
   flex-direction: column;
@@ -14,7 +14,7 @@
   padding: 2px 4px;
 }
 
-/* 사이드바만 상·하단을 조인다. 채팅 레일의 .commander-tab 여백(10px 10px 16px)은 그대로다.
+/* 사이드바만 상·하단을 조인다. 채팅 레일·폰 시트의 .commander-tab 여백(10px 10px 16px)은 그대로다.
    높이 상한과 안쪽 스크롤은 없다 — 줄은 사이드바 목록(objective-records-side-bar-chips)이 스크롤한다. */
 .side-bar-commander-list {
   display: flex;

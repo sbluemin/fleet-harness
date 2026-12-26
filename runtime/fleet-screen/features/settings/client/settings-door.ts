@@ -1,6 +1,8 @@
 import { createContext, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { getConsoleRouteBase, navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
+import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { setMobileDestination, setMobileSettingsReturn } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 
 /**
  * 설정의 문 — 어디서 부르든 설정 표면 하나가 선다.
@@ -90,6 +92,12 @@ export function setSettingsModalSection(section: string): void {
  * 모달은 /objectives 에만 서므로 다른 화면에서 부르는 데스크톱 쪽은 먼저 그 화면으로 간다.
  */
 export function openSettingsSurface(section?: string, options?: SettingsSurfaceOptions): void {
+  if (getViewModeSnapshot().effective === "mobile") {
+    setMobileSettingsReturn(`${window.location.pathname}${window.location.search}`);
+    const search = section ? `?section=${encodeURIComponent(section)}` : "";
+    navigateConsoleRoute(`/settings`, search);
+    return;
+  }
   if (options === undefined) {
     openSettingsModal(section ?? null);
     return;
@@ -114,6 +122,11 @@ export interface SettingsSurfaceOptions {
 
 /** 보관함의 모든 입구는 같은 설정 탭을 연다. */
 export function openConsoleArchive(): void {
+  if (getViewModeSnapshot().effective === "mobile") {
+    setMobileDestination({ kind: "archive" });
+    navigateConsoleRoute("/objectives");
+    return;
+  }
   if (!window.location.pathname.startsWith(`${getConsoleRouteBase()}/objectives`)) navigateConsoleRoute("/objectives");
   openSettingsModal("archive");
 }

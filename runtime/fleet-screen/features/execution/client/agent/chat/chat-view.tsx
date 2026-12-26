@@ -10,6 +10,7 @@ import { HistoryBand, useHistoryReveal } from "../../components/history-band.js"
 import { BrowserActivityLines } from "../../../../browser/client/browser-activity.js";
 
 import { getT } from "../i18n/index.js";
+import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { StreamedMarkdown } from "../streamed-markdown.js";
@@ -139,6 +140,39 @@ export function AgentChatView({
   const workSheetRef = React.useRef<HTMLElement>(null);
   /** 이 패널의 뿌리 — 어떤 키가 이 패널 안에서 났는지 가리는 좌표다. */
   const panelRef = React.useRef<HTMLElement>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const mobileSurface = useViewMode().effective === "mobile";
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const panel = panelRef.current;
+    if (!mobileSurface || !body || !panel) return;
+    let frame: number | null = null;
+    let written: string | null = null;
+    const write = () => {
+      frame = null;
+      const parentBottom = body.parentElement?.getBoundingClientRect().bottom ?? 0;
+      const height = parentBottom - body.getBoundingClientRect().bottom;
+      const value = `${Math.max(0, Math.ceil(height))}px`;
+      if (value === written) return;
+      written = value;
+      panel.style.setProperty("--m-dock-h", value);
+    };
+    write();
+    if (typeof ResizeObserver === "undefined") {
+      return () => { panel.style.removeProperty("--m-dock-h"); };
+    }
+    const observer = new ResizeObserver(() => {
+      if (frame === null) frame = requestAnimationFrame(write);
+    });
+    observer.observe(body);
+    if (body.parentElement) observer.observe(body.parentElement);
+    if (body.nextElementSibling instanceof HTMLElement) observer.observe(body.nextElementSibling);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      observer.disconnect();
+      panel.style.removeProperty("--m-dock-h");
+    };
+  }, [mobileSurface]);
   const logRef = React.useRef<HTMLDivElement>(null);
   // 로그의 실제 스크롤바 거터를 재서 컴포저 여백에 얹는다 — 클래식 스크롤바(양쪽 예약)와
   // 겹침 스크롤바(0)를 환경마다 다르게 맞춘다. both-edges가 대칭이라 한쪽 몫은 차이의 절반이다.
@@ -658,6 +692,7 @@ export function AgentChatView({
     <section
       ref={panelRef}
       className={`agent-chat${conversationStyle ? " is-conversation" : ""}`}
+      {...(mobileSurface ? { "data-mobile-surface": "" } : {})}
       /* CLI 행은 코드 축이다. 터미널을 따로 고른 경우에도 채팅은 코드 축을 유지한다. */
       /* 구성원 모드에서만 초점을 받을 수 있다 — tabIndex=-1이라 패널 안을 누르면 브라우저가
          초점을 준다. Tab 순서에는 들지 않는다. 일반 모드에는 속성을 두지 않는다. */
@@ -676,7 +711,7 @@ export function AgentChatView({
             in-flow로 서면서, pane에 앵커하던 부유물이 컴포저 위에 얹히지 않도록 부유물의
             containing block을 로그 영역으로 좁힌다 — 컴포저 높이가 얼마가 되든 부유물은
             언제나 그 위에 선다. */}
-        <div className="agent-chat-body">
+        <div ref={bodyRef} className="agent-chat-body">
         <div
           className={`agent-chat-log${awaitingFirstTurn ? " is-inviting" : ""}${workOpen ? " is-shaded" : ""}`}
           ref={logRef}

@@ -317,6 +317,7 @@ export interface CommandBoardCardSheetProps {
   readonly item?: CommandBoardCardItem;
   readonly closing?: boolean;
   readonly language: "en" | "ko";
+  readonly phone?: boolean;
   readonly autoFocusClose?: boolean;
   readonly conversationRequest?: ConversationOpenRequest;
   readonly decisionTarget?: PersonHoldTarget;

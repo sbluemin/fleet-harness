@@ -1,5 +1,6 @@
 export const screenEn = {
   "screen.servers.navLabel": "Consoles",
+  "screen.servers.scanQr": "QR",
   "screen.servers.reconnect": "Reconnect",
   "screen.servers.current": "Current",
   "screen.servers.readOnly": "Read-only",
@@ -137,6 +138,7 @@ export const screenEn = {
 
 export const screenKo: Record<keyof typeof screenEn, string> = {
   "screen.servers.navLabel": "콘솔 목록",
+  "screen.servers.scanQr": "QR",
   "screen.servers.reconnect": "다시 연결",
   "screen.servers.current": "현재",
   "screen.servers.readOnly": "읽기 전용",

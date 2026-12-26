@@ -3287,3 +3287,839 @@
   color: var(--text-primary);
   pointer-events: none;
 }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+
+/* ── 모바일 Objective 화면의 채팅(impl-spec S-26·S-27·S-29) ─────────────────────────────
+   셸이 상단 막대를 그리는 모바일 화면에서만 선다 — 본문 루트의 [data-mobile-surface]는 셸이 실어 준
+   창구(ctx.mobileObjective)의 존재로만 붙으므로, 데스크톱 대화 화면·확대 표면은 이 구역과 무관하다.
+   색은 모바일 팔레트 토큰(--m-*)만 쓴다. 원장의 데스크톱 문법(턴 노드·경과 시계·답 이름표)은 거두고,
+   메신저 문법(사람 말풍선 오른쪽, AI 응답은 말풍선 없이 읽기 세리프)으로 그린다. */
+[data-mobile-surface] .agent-chat {
+  --agent-chat-gutter: 0px;
+  background: var(--m-bg);
+}
+
+/* 로그는 위로 상단 막대 뒤, 아래로 입력 독 뒤까지 흐른다(셸의 --m-chrome-top, chat-view가 잰 --m-dock-h). 독 몫만큼 상자를 아래로 늘리고
+   같은 몫을 안쪽 여백으로 되돌려, 스크롤 범위와 독 위에 보이는 줄은 그대로이고 끝의 첫·마지막 줄은 막대·독에 가리지 않는다. */
+[data-mobile-surface] .agent-chat-log {
+  margin-bottom: calc(-1 * var(--m-dock-h, var(--group-chat-dock-h, 0px)));
+  padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(16px + var(--m-dock-h, var(--group-chat-dock-h, 0px)));
+  scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, var(--group-chat-dock-h, 0px));
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+[data-mobile-surface] .agent-chat-log::-webkit-scrollbar { display: none; }
+
+[data-mobile-surface] .agent-chat-log > * + *,
+[data-mobile-surface] .agent-chat-history > * + *,
+[data-mobile-surface] .agent-chat-history:not([hidden]) + * { margin-top: 12px; }
+
+[data-mobile-surface] .agent-chat-time-break {
+  margin: 12px 0 4px;
+  text-align: center;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+  color: var(--m-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 사람 말풍선 — 오른쪽, 최대 82%, 면 하나. 라이트에서만 헤어라인을 두른다(흰 면이 종이 위에서 녹지 않게). */
+[data-mobile-surface] .agent-chat-dispatch-meta { display: none; }
+
+[data-mobile-surface] .agent-chat-dispatch-bubble {
+  max-width: 82%;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: var(--m-surface);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 23px;
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-dispatch-bubble { border-color: var(--m-hairline); }
+
+[data-mobile-surface] .agent-chat-dispatch-md,
+[data-mobile-surface] .agent-chat-dispatch-text {
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+}
+
+/* 진행 중 턴의 경과 시계와 답 이름표는 데스크톱 원장의 문법이다 — 폰에서는 진행 줄과 끝 안내가 그 말을 진다. */
+[data-mobile-surface] .agent-chat-turn-head,
+[data-mobile-surface] .agent-chat-answer-kicker,
+[data-mobile-surface] .agent-chat-completion-node,
+[data-mobile-surface] .agent-chat-completion-rule,
+[data-mobile-surface] .agent-chat-completion-answer,
+[data-mobile-surface] .agent-chat-completion-handoff { display: none; }
+
+[data-mobile-surface] .agent-chat-answer,
+[data-mobile-surface] .agent-chat-answer.has-seam,
+[data-mobile-surface] .agent-chat-stream { margin-top: 12px; }
+
+/* AI 응답 — 말풍선 없이 읽기 세리프 17/26, 문단 아래 10, 굵게 600. */
+[data-mobile-surface] .agent-chat .markdown-body {
+  font-family: var(--m-reading);
+  font-size: var(--m-fs-body);
+  line-height: 26px;
+  color: var(--m-text);
+}
+
+[data-mobile-surface] .agent-chat .markdown-body > * + * { margin-top: 0; }
+
+[data-mobile-surface] .agent-chat .markdown-body p { margin: 0 0 10px; }
+
+[data-mobile-surface] .agent-chat .markdown-body > :last-child { margin-bottom: 0; }
+[data-mobile-surface] .agent-chat .markdown-body > .openui-block:not(:first-child) { margin-top: var(--space-3); }
+[data-mobile-surface] .agent-chat .markdown-body > .openui-block:not(:last-child) { margin-bottom: var(--space-3); }
+
+/* 폰 응답의 복사는 동작 줄이 진다 — 코드 블록 머리 줄은 두지 않는다. */
+[data-mobile-surface] .agent-chat .markdown-body pre { margin: 0 0 10px; }
+
+[data-mobile-surface] .agent-chat .markdown-body .code-block-toolbar { display: none; }
+
+[data-mobile-surface] .agent-chat .markdown-body pre code {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-mobile-surface] .agent-chat .markdown-body pre code::-webkit-scrollbar { display: none; }
+
+/* 도구 실행 줄 — 끝난 턴의 작업 접힘이 왼쪽 알약 하나로 선다(높이 32, 모서리 16, 칩 면). */
+[data-mobile-surface] .agent-chat-fold { margin-top: 0; }
+
+[data-mobile-surface] .agent-chat-fold > summary,
+[data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 0 14px;
+  gap: 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold > summary,
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
+
+[data-mobile-surface] .agent-chat-fold > summary::before {
+  content: "";
+  flex: none;
+  width: 11px;
+  height: 6px;
+  margin-top: -3px;
+  border-left: 1.7px solid currentColor;
+  border-bottom: 1.7px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+[data-mobile-surface] .agent-chat-fold-chev { display: none; }
+
+[data-mobile-surface] .agent-chat-fold-body { margin-top: 8px; }
+
+/* 진행 줄 — 도는 글리프 + 진행 문구. 라이브 도구·생각 상태는 왼쪽 둥근 알약으로 세워 본문과 구분한다. */
+[data-mobile-surface] .agent-chat-tally {
+  gap: 10px;
+  padding: 0;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-meta);
+  color: var(--m-text-muted);
+}
+
+[data-mobile-surface] .agent-chat-tally.is-live {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  color: var(--m-text);
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-tally.is-live {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
+
+[data-mobile-surface] .agent-chat-follow {
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border-color: var(--m-hairline-strong);
+  background: var(--m-surface);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  letter-spacing: 0;
+}
+
+/* 응답 동작 줄 — 응답 아래 위 2, 아이콘 18, 간격 22. 누를 자리는 아이콘보다 넓게 잡고 바깥 여백으로 되돌린다. */
+.agent-chat-answer-actions {
+  display: flex;
+  gap: 22px;
+  margin-top: 2px;
+  color: var(--m-text-muted);
+}
+
+.agent-chat-answer-action {
+  display: grid;
+  place-items: center;
+  margin: -7px;
+  padding: 7px;
+  border-radius: var(--radius-pill);
+  color: inherit;
+}
+
+/* 끝 안내(D22) — 대화 맨 아래 한 줄, 13 faint. */
+.agent-chat-end-note {
+  margin: 0;
+  color: var(--m-text-faint);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+}
+
+/* 빈 상태(D23) — 현행 초대를 모바일 문법으로: 고딕 제목, 보조 문구 muted. */
+[data-mobile-surface] .agent-chat-hero-sigil { color: var(--m-text-faint); }
+
+[data-mobile-surface] .agent-chat-hero-title {
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-heading);
+  font-weight: var(--weight-bold);
+}
+
+[data-mobile-surface] .agent-chat-hero-body {
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-secondary);
+}
+
+/* 빈 상태 배치(FIN-1) — 데스크톱은 초대와 컴포저를 한 덩어리로 가운데에 띄우지만, 폰에서는 입력 독이 처음부터
+   화면 맨 아래에 붙고(첫 메시지 뒤와 같은 자리) 초대 문구만 위쪽 가운데(높이의 40% 안팎)에 선다.
+   받침(settle)은 서지 않고, 로그가 남는 높이를 위 1 : 아래 1.5로 나눠 초대를 세운다. */
+[data-mobile-surface] .agent-chat-settle,
+[data-mobile-surface] .agent-chat-settle.is-inviting {
+  flex-grow: 0;
+  transition: none;
+}
+
+[data-mobile-surface] .agent-chat-log.is-inviting::before,
+[data-mobile-surface] .agent-chat-log.is-inviting::after {
+  content: "";
+  flex: 1 1 0;
+}
+
+[data-mobile-surface] .agent-chat-log.is-inviting::after { flex-grow: 1.5; }
+
+[data-mobile-surface] .agent-chat-log.is-inviting > * + * { margin-top: 0; }
+
+[data-mobile-surface] .agent-chat-log.is-inviting .agent-chat-hero { margin-block: 0; }
+
+/* 구성원·참여자 원장의 바닥 줄도 입력 독과 같이 대화 위에 떠 있다 — 데스크톱 패널의 헤어라인 대신 아래(바탕색)에서 위(투명)로 옅어지는
+   페이드가 경계를 대신하고, 로그가 그 뒤로 흐른다(독 높이는 chat-view·원장이 잰 --m-dock-h). */
+[data-mobile-surface] .agent-chat-member-foot {
+  position: relative;
+  z-index: 1;
+  border-top: 0;
+  padding-bottom: var(--m-safe-bottom, 0px);
+  background: transparent;
+}
+[data-mobile-surface] .agent-chat-member-foot::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--m-fade-up, var(--m-bg));
+}
+
+/* 입력 독(S-27) — 패딩 8/16/12, 둥근 입력창 하나. 아래 줄: [+] [모델·강도] · · · [멈춤] [보내기].
+   독은 대화 위에 떠 있다 — 면 대신 아래(바탕색)에서 위(투명)로 옅어지는 페이드 하나가 경계를 대신하고, 입력창은 자기 면으로 읽힌다. */
+[data-mobile-surface] .agent-chat-composer {
+  position: relative;
+  z-index: 1;
+  padding: 8px 16px calc(12px + var(--m-safe-bottom, 0px));
+  background: transparent;
+}
+[data-mobile-surface] .agent-chat-composer::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--m-fade-up, var(--m-bg));
+}
+
+[data-mobile-surface] .agent-chat-composer-meta {
+  max-width: none;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--m-bg) 88%, transparent);
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+}
+
+[data-mobile-surface] .agent-chat-composer-frame {
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 8px 8px;
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 24px;
+  background: var(--m-surface);
+  box-shadow: none;
+}
+
+[data-mobile-surface] .agent-chat-composer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+[data-mobile-surface] .agent-chat-composer-row { padding: 0; }
+
+[data-mobile-surface] .agent-chat-composer-input,
+[data-mobile-surface] .agent-chat-composer-highlight {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 22px;
+}
+
+[data-mobile-surface] .agent-chat-composer-input::placeholder { color: var(--m-text-muted); }
+
+.agent-chat-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-chat-composer-tools .agent-chat-composer-gap { flex: 1; }
+
+[data-mobile-surface] .agent-chat-composer-tools .fc-composer-plus,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-stop,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--m-chip);
+  color: var(--m-text);
+  opacity: 1;
+}
+
+[data-mobile-surface] .agent-chat-composer-tools .fc-composer-plus svg,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-stop svg,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-send svg {
+  width: 20px;
+  height: 20px;
+}
+
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-send {
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+}
+
+/* FD-19 — 빈 입력에서도 반전 활성 모양 그대로(누르면 입력칸 초점). 보내는 중(disabled)만 물러난다. */
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-send:disabled { opacity: 0.45; }
+
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-composer-stop:disabled { opacity: 0.55; }
+
+/* 모델·강도 알약 — 높이 40, 모서리 20, 칩 면, 강도는 보조 강조 글자. */
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord {
+  height: 40px;
+  padding: 0 14px;
+  gap: 6px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--m-chip);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-meta);
+}
+
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord-glyph,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord-mark,
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord-sep { display: none; }
+
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord-model { color: var(--m-text); }
+
+[data-mobile-surface] .agent-chat-composer-tools .agent-chat-coord-effort {
+  color: var(--m-text-nav);
+  text-decoration: none;
+}
+
+[data-mobile-surface] .agent-chat-composer-tools button:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+/* 질문 카드(S-29) — 허용 요청 카드와 같은 틀을 기록 안에 둔다. */
+[data-mobile-surface] .agent-chat-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 24px;
+  background: var(--m-surface);
+  font-family: var(--m-sans);
+}
+
+[data-mobile-surface] .agent-chat-ask-head { gap: 10px; }
+
+[data-mobile-surface] .agent-chat-ask-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-mobile-surface] .agent-chat-ask-text {
+  margin: 0;
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary);
+  line-height: 21px;
+}
+
+[data-mobile-surface] .agent-chat-ask-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+[data-mobile-surface] .agent-chat-ask-option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 12px;
+  align-content: center;
+  align-items: center;
+  justify-items: start;
+  min-height: 48px;
+  padding: 4px 4px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary);
+  text-align: left;
+}
+
+[data-mobile-surface] .agent-chat-ask-option[aria-pressed="true"] {
+  background: none;
+  border-color: transparent;
+  color: var(--m-text);
+}
+
+[data-mobile-surface] .agent-chat-ask-option-label {
+  grid-column: 2;
+  color: var(--m-text);
+  font-weight: var(--weight-regular);
+  font-size: var(--m-fs-secondary);
+  text-align: left;
+}
+
+[data-mobile-surface] .agent-chat-ask-option .agent-chat-ask-radio {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+[data-mobile-surface] .agent-chat-ask-option-desc {
+  grid-column: 2;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  text-align: left;
+}
+
+[data-mobile-surface] .agent-chat-ask-caption {
+  margin: 0;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-bold);
+}
+
+[data-mobile-surface] .agent-chat-ask-multi {
+  margin: 0;
+  color: var(--m-text-faint);
+  font-size: var(--m-fs-caption);
+}
+
+[data-mobile-surface] .agent-chat-ask-own {
+  min-height: 88px;
+  margin-top: 4px;
+  resize: none;
+  line-height: 22px;
+}
+
+.agent-chat-ask-radio {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--m-text-muted);
+  border-radius: var(--radius-pill);
+}
+
+.agent-chat-ask-radio.is-multi { border-radius: 6px; }
+
+[aria-pressed="true"] > .agent-chat-ask-radio { border-color: var(--m-text); }
+
+[aria-pressed="true"] > .agent-chat-ask-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  background: var(--m-text);
+}
+
+[data-mobile-surface] .agent-chat-ask-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+[data-mobile-surface] .agent-chat-ask-hint { display: none; }
+
+[data-mobile-surface] .agent-chat-ask-mini {
+  height: 40px;
+  margin-right: auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--m-chip);
+  color: var(--m-text);
+  font-size: var(--m-fs-meta);
+}
+
+[data-mobile-surface] .agent-chat-ask-send {
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+  font-size: var(--m-fs-meta);
+  font-weight: var(--weight-bold);
+}
+
+[data-mobile-surface] .agent-chat-ask-send:disabled { opacity: 0.4; }
+
+[data-mobile-surface] .agent-chat-ask-send.is-quiet {
+  background: var(--m-chip);
+  color: var(--m-text);
+  font-weight: var(--weight-medium);
+}
+
+[data-mobile-surface] .agent-chat-ask-input {
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 14px;
+  background: var(--m-bg);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-ask-input { background: var(--m-surface); }
+
+[data-mobile-surface] .agent-chat-ask-badge .agent-chat-ask-dot {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--m-awaiting);
+  background: radial-gradient(circle, var(--m-awaiting) 0 2px, transparent 2.5px);
+  animation: none;
+}
+
+/* 점의 모양은 그대로 두고 바깥 링만 합성으로 맥동한다. */
+[data-mobile-surface] .agent-chat-ask-badge .agent-chat-ask-dot::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--m-awaiting-glow);
+  pointer-events: none;
+  animation: agent-mobile-await 1.8s ease-in-out infinite;
+}
+
+/* 답한 뒤 — 끝 안내 문법(13 faint)의 한 줄. */
+.agent-chat-ask-settled-line {
+  margin: 0;
+  color: var(--m-text-faint);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+}
+
+@keyframes agent-mobile-await {
+  50% { opacity: 0; }
+}
+
+/* 플러그인 기록(SDK `ctx.chat.Transcript`) — 같은 턴 렌더러를 담는 쪽의 스크롤 안 흐름에 세운다. 패널 본문이 아니므로
+   절대 배치·면 칠을 거두고, 컬럼 폭은 담는 쪽이 정한다. 턴마다 감싼 줄은 시각 좌표(reveal)의 자리다. */
+.agent-chat.agent-chat-transcript {
+  position: relative;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  background: transparent;
+}
+
+/* 플러그인 기록의 구분선(세션 바뀜·실패) — 턴 사이를 가르는 낱말이라 코드 축이 아니라 UI 서체로 선다. Objective 채팅의
+   「이전 대화」 띠(.agent-chat .fc-history-band)와 같은 덮음이다. */
+.agent-chat-sys.agent-chat-transcript-note {
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+}
+
+/* 참여자의 원장(SDK `ctx.chat.Ledger`) — 그룹 원장 틀 안에 Objective 채팅 면을 그대로 세운다. 면은 절대 배치(.agent-chat)라
+   그 좌표계가 될 상자가 틀의 본문 자리를 채운다. */
+.agent-ledger-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 로그 맨 위의 「이전 기록」 — 대화 화면의 그 단추와 같은 낱말 링크다. 컬럼 가운데에 선다. */
+.agent-chat-log > .agent-ledger-older {
+  display: block;
+  width: auto;
+}
+
+.agent-chat-transcript-turn {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+}
+
+.agent-chat-transcript-turn > * + * {
+  margin-top: var(--space-4);
+}
+
+/* 다른 표면에서 가리킨 턴 — 위치를 말하는 brass 가 잠깐 둘레에 섰다 물러난다. */
+.agent-chat-transcript-turn.is-revealed {
+  animation: agent-chat-transcript-reveal 1.4s ease-out;
+}
+
+@keyframes agent-chat-transcript-reveal {
+  0% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--brass) 22%, transparent); background: color-mix(in oklch, var(--brass) 7%, transparent); }
+  100% { box-shadow: 0 0 0 6px transparent; background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-chat-transcript-turn.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--brass) 40%, transparent); }
+}
+
+.agent-chat-undelivered {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--warn) 40%, transparent);
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+}
+
+/* ── 대화 중심 화면의 1:1 대화 ──────────────────────────────────────────────
+   구성원 없는 지휘관과 일반 채팅을 그룹 대화와 같은 문법으로 그린다: 사람 말은 오른쪽 말풍선(기존 디스패치 말풍선),
+   답은 왼쪽 말풍선, 입력은 캡슐. 1:1 이라 답 말풍선 위 이름은 두지 않는다(누구의 말인지 헷갈릴 상대가 없다).
+   도구 단계·생각·변경은 지금처럼 답 위의 접힌 줄로 남는다 — 모양만 바뀌고 기능은 이 본문이 그대로 진다.
+   토글이 꺼진 캔버스·구성원 원장에는 이 클래스가 붙지 않는다. 모바일에도 붙고, 모양은 아래 「모바일 대화 문법」 구역이 모바일 팔레트로 고친다. */
+.agent-chat.is-conversation .agent-chat-answer,
+.agent-chat.is-conversation .agent-chat-stream {
+  width: fit-content;
+  max-width: min(680px, 88%);
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: 14px 14px 14px 5px;
+  background: var(--surface-panel-raised);
+}
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream):has(.openui) {
+  min-width: min(520px, 88%);
+}
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) .openui {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-width: 0;
+}
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) :is(.openui-block, .openui) {
+  --openui-surface: var(--surface-panel-raised);
+}
+.agent-chat :is(.openui-frame, .openui-table-frame, .openui-compare) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-y: clip;
+}
+.agent-chat.is-conversation .agent-chat-answer .agent-chat-answer-kicker { display: none; }
+.agent-chat.is-conversation .agent-chat-answer-body > :first-child,
+.agent-chat.is-conversation .agent-chat-stream > :first-child { margin-top: 0; }
+.agent-chat.is-conversation .agent-chat-answer-body > :last-child,
+.agent-chat.is-conversation .agent-chat-stream > :last-child { margin-bottom: 0; }
+.agent-chat.is-conversation .agent-chat-composer-frame {
+  border-color: var(--hairline-strong);
+  border-radius: 24px;
+  background: var(--surface-panel-raised);
+}
+
+/* ── 모바일 대화 문법 ─────────────────────────────────────────────────────────────
+   모바일 Objective 화면의 채팅도 데스크톱 대화 화면(그룹 대화)과 같은 말풍선 문법에 선다: 사람 말은 오른쪽 회색 말풍선, 답과 흐르는
+   글은 왼쪽 면 말풍선, 그 옆 아래에 발화자 아바타, 목표 대화의 뿌리면 첫 말풍선 위에 이름. 스레드는 처음부터 다 펴진다(접힘 띠 없음).
+   읽기 세리프는 말풍선 없이 읽던 문법(S-26)의 몫이라, 말풍선 안의 답은 사람 말풍선과 같은 고딕으로 맞춘다 — 데스크톱도 두 말풍선이
+   한 가족이다. 코드는 그대로 모노. 상단 막대·⋮·입력 독·도구 접힘 알약·안전 영역은 위 [data-mobile-surface] 구역이 그대로 진다.
+   색은 모바일 팔레트(--m-*)만 쓴다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { background: var(--m-chip); }
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { border-color: transparent; }
+
+[data-mobile-surface] .agent-chat-speaker-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
+  /* 사람 말풍선(82%)과 맞선 폭 — 답이 칼럼을 끝에서 끝까지 채우면 왼쪽 말풍선으로 읽히지 않는다(데스크톱 묶음 92%·말풍선 82%와 같은 셈). */
+  max-width: 88%;
+}
+
+[data-mobile-surface] .agent-chat-speaker-mark {
+  display: flex;
+  padding-bottom: 2px;
+}
+
+[data-mobile-surface] .agent-chat-speaker-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+[data-mobile-surface] .agent-chat-speaker-name {
+  padding-left: 4px;
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-bold);
+}
+
+[data-mobile-surface] .agent-chat-turn-body > .agent-chat-speaker-row { margin-top: 12px; }
+
+[data-mobile-surface] .agent-chat-turn-body > .agent-chat-speaker-row:first-child { margin-top: 0; }
+
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 0;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: var(--m-surface);
+  box-sizing: border-box;
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) { border-color: var(--m-hairline); }
+
+/* 본문·제목이 함께 고딕을 따르도록 이 상자 안에서만 본문 서체 변수를 다시 잡는다(루트의 모바일 대입은 그대로). */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body {
+  --font-content: var(--m-sans);
+  --font-content-size: var(--m-fs-list);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 24px;
+}
+
+/* 말풍선 안 코드 블록은 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body pre { background: var(--m-bg); }
+
+/* 동작 줄은 말풍선 밖, 말풍선 왼쪽 끝에 맞춘다(아바타 22 + 간격 8). */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-turn-body > .agent-chat-answer-actions { margin: 8px 0 0 34px; }
+
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-composer-frame {
+  border-color: var(--m-hairline-strong);
+  background: var(--m-surface);
+}
+
+/* 문면 속 참조 토큰은 호스트 `.fc-mention-chip`이다(components.css). 여기에는 말풍선 자리를 두지 않는다. */
+
+/* 폰 1:1 대화도 그룹 대화의 폰 말풍선(group-chat.css 「폰 배치의 말풍선」)과 한 가족이다 — 답은 좌측 짙은 면, 사람 말은 우측 정체성 면,
+   답 말풍선은 열에서 표식 칸과 오른쪽 여유 28을 뺀 폭까지. 코드 블록은 위 규칙대로 바탕 면이다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble {
+  max-width: min(82%, calc(100% - 48px));
+  padding: 11px 16px;
+  border-color: transparent;
+  border-radius: 22px;
+  background: var(--conversation-bubble-fill, var(--m-inverse));
+  color: var(--conversation-human-ink, var(--m-on-inverse));
+  line-height: 1.48;
+}
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { border-color: transparent; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md *, .agent-chat-dispatch-text) { color: inherit; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row { max-width: none; padding-right: 28px; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row:has(.openui) { padding-right: 12px; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-name { color: var(--m-text-muted); font-weight: var(--weight-regular); }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  --agent-chat-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  padding: 12px 16px;
+  border-radius: 22px;
+  background: var(--agent-chat-bubble-face);
+}
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  --agent-chat-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+  border-color: transparent;
+  background: var(--agent-chat-bubble-face);
+}
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream):has(.openui) {
+  width: 100%;
+  min-width: 0;
+}
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box :is(.openui-block, .openui) {
+  --openui-surface: var(--agent-chat-bubble-face);
+}
+/* 말풍선 안 표·코드는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. OpenUI 표는 자체 틀을 따른다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body :is(table:not(.openui-table), :not(pre) > code) { background: var(--m-bg); }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-end-note { padding-top: 4px; text-align: center; }
+
+@media (orientation: landscape) and (max-height: 520px) {
+  [data-mobile-surface] .agent-chat-log {
+    padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(12px + var(--m-dock-h, var(--group-chat-dock-h, 0px)));
+  }
+}

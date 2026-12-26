@@ -2006,3 +2006,18 @@
   background-color: var(--control-rest-hover);
   color: var(--text-primary);
 }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+.command-board-mobile-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+}
+.command-board-mobile-sheet .command-board-sheet-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface-panel);
+}

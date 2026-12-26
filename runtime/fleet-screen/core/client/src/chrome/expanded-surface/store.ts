@@ -11,7 +11,7 @@ import type { ServerStore } from "../../runtime/server-store.js";
  *
  * 데스크톱 대화 화면에서는 이 목록이 아니라 **대화별 도구 작업대**가 표면을 세운다: 대화 칸이 서 있는 동안
  * `bindExpandedSurfaceHost`로 작업대를 묶으면 열기·닫기·조회가 모두 그 대화의 도구 칸으로 간다(공개 `surfaces` 능력의
- * 모양은 그대로다). 묶인 호스트가 없을 때(대화 화면이 내려간 동안)만 아래 목록이 쓰인다 — 그 사이 열린 표면은
+ * 모양은 그대로다). 묶인 호스트가 없을 때(폰 배치·대화 화면이 내려간 동안)만 아래 목록이 쓰인다 — 그 사이 열린 표면은
  * 호스트가 다시 묶일 때 `takeUnhostedExpandedSurfaces`로 넘겨받는다.
  *
  * 활성 `ServerStore`가 묶여 있으면 `serverStore.sessionStorage`(`c:<id>:...`)에 서버별로 분리 저장한다.

@@ -1,0 +1,85 @@
+/* ── 모바일 제독 화면 & 홈/레일 행 (0.31.0 풀블리드 대화 문법) ── */
+.mobile-admiral-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--m-bg);
+}
+
+.mobile-admiral-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobile-admiral-chat > .admiral-conv {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobile-admiral-chat .admiral-conv-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobile-admiral-row .mobile-conv-row-av {
+  display: grid;
+  place-items: center;
+}
+
+.mobile-admiral-plan-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brass);
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-with-modes {
+  padding: 0;
+  border-radius: var(--radius-xl);
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-modebar {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-height: 0;
+  padding: 8px 12px 6px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-modes {
+  justify-content: flex-start;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-mode-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: var(--m-fs-meta);
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-mode-btn::after {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-input-row {
+  position: relative;
+  min-height: 48px;
+  padding: 6px 8px 6px 52px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .fc-composer-input {
+  min-height: 24px;
+  line-height: 1.4;
+  font-size: var(--m-fs-list);
+}

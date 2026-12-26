@@ -9,10 +9,20 @@ import type { ConsoleLanguagePreference } from "../integration/types.js";
 import { LOCALE_STORAGE_KEY, type ScreenStorage } from "../runtime/screen-storage.js";
 import { getScreenStorage } from "../runtime/screen-runtime.js";
 import { CORE_MESSAGES, type CoreMessageKey } from "./messages/index.js";
+import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 const translators: Record<ConsoleLocale, Translate<CoreMessageKey>> = {
   en: createTranslator(CORE_MESSAGES, "en"),
   ko: createTranslator(CORE_MESSAGES, "ko"),
+};
+
+const mobileMessages = {
+  en: { ...CORE_MESSAGES.en, ...MOBILE_MESSAGES.en },
+  ko: { ...CORE_MESSAGES.ko, ...MOBILE_MESSAGES.ko },
+};
+const mobileTranslators: Record<ConsoleLocale, Translate<CoreMessageKey>> = {
+  en: createTranslator(mobileMessages, "en"),
+  ko: createTranslator(mobileMessages, "ko"),
 };
 
 function parseStoredLocale(raw: string | null): ConsoleLocale | null {
@@ -63,13 +73,13 @@ export function useConsoleLocale(): ConsoleLocale {
   return resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
 }
 
-export function useT(): Translate<CoreMessageKey> {
+export function useT(mobile = false): Translate<CoreMessageKey> {
   const locale = useConsoleLocale();
-  return useMemo(() => getT(locale), [locale]);
+  return useMemo(() => getT(locale, mobile), [locale, mobile]);
 }
 
-export function getT(locale: ConsoleLocale): Translate<CoreMessageKey> {
-  return translators[locale];
+export function getT(locale: ConsoleLocale, mobile = false): Translate<CoreMessageKey> {
+  return (mobile ? mobileTranslators : translators)[locale];
 }
 
 export type { CoreMessageKey };

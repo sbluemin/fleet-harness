@@ -8,7 +8,7 @@ import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail, HandedInboxQuick } from "./handed-inbox.js";
-import { extendObjective, findAnyObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, noteAlive, openObjectiveFromCluster, readBoard, revealObjective, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveSummaries } from "./objectives-state.js";
+import { extendObjective, findAnyObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, noteAlive, openObjectiveFromCluster, openObjectiveOnPhone, readBoard, revealObjective, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveSummaries } from "./objectives-state.js";
 
 /** 지휘관이 돌고 있는 목표 — 개시했고, 끝나지 않았고, 사람의 검토·인계를 기다리지 않는다. */
 export function isRunningObjective(objective: Objective): boolean {
@@ -59,6 +59,7 @@ export {
   openAsks,
   openCommodoreConversation,
   openCommodoreLog,
+  openCommodoreMobile,
   readCommodore,
   subscribeCommodore,
   subscribeCommodoreConversationActive,
@@ -120,6 +121,7 @@ export const commodoreBoard: CommodoreBoardClient = {
   },
   openObjective: goToObjective,
   openObjectiveFromCluster,
+  openObjectiveOnPhone,
   revealObjective,
   renderObjectiveAvatar: (commodoreId, objectiveId, size) => <ObjectiveMark commodoreId={commodoreId} objectiveId={objectiveId} size={size} />,
   renderHandedFollowup: (objectiveId, { language, open, onEnded }) => <HandedFollowupCard objectiveId={objectiveId} language={language} open={open} onEnded={onEnded} />,

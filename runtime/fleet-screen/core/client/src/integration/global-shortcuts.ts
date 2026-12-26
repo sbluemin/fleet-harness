@@ -6,7 +6,7 @@ export type PanelShortcutOutcome = "suppress" | "reveal" | "apply";
 
 // 사이드바와 Activity Rail은 데스크톱 /objectives에만 마운트된다. 표면이 없는 곳에서 토글을 그대로
 // 적용하면 아무 변화 없이 영속 상태만 바뀌고, 나중에 그 표면으로 돌아갔을 때 누른 적 없는 접힘이
-// 나타난다(2026-08 실측). 두 표면이 닿지 않으면 발화를 막고(suppress),
+// 나타난다(2026-08 실측). 모바일 셸에는 두 표면이 아예 없으므로 발화를 막고(suppress),
 // 라우트만 다르면 그 표면으로 돌아가 펼친다(reveal).
 export function resolvePanelShortcutOutcome(surfaces: {
   readonly panelSurfacesReachable: boolean;
@@ -22,7 +22,7 @@ export interface ConsoleGlobalShortcutDependencies {
   /** 열려 있으면 그 모드, 닫혀 있으면 null. */
   readonly getObjectiveSearchMode: () => "objectiveRecords" | "commands" | null;
   readonly openTaskforce?: () => boolean;
-  /** 지휘판(Command Board)을 여닫는다. */
+  /** 지휘판(Command Board)을 여닫는다. 모바일에서는 false. */
   readonly toggleCommandBoard?: () => boolean;
   readonly toggleRailSurface: (entryId: string) => boolean;
   readonly canUndoLastClose?: () => boolean;

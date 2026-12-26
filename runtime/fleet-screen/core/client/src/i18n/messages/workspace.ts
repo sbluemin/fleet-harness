@@ -383,6 +383,8 @@ export const workspaceEn = {
   "commandBoard.toast.openChat": "Open Commodore chat →",
   "commandBoard.error.emptyPrompt": "Enter an instruction to send.",
   "commandBoard.error.sendFailed": "Could not send instruction ({code}).",
+  "commandBoard.mobileAllObjectives": "Flow",
+  "commandBoard.mobileOpenBoard": "View in Flow",
 } as const;
 
 export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
@@ -765,4 +767,6 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "commandBoard.toast.openChat": "사령관 대화 보기 →",
   "commandBoard.error.emptyPrompt": "보낼 지시 내용을 입력해 주세요.",
   "commandBoard.error.sendFailed": "지시를 보내지 못했어요 ({code}).",
+  "commandBoard.mobileAllObjectives": "플로우",
+  "commandBoard.mobileOpenBoard": "플로우에서 보기",
 };

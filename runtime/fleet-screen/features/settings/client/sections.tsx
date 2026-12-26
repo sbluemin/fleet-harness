@@ -6,11 +6,12 @@ import "@fleet-console/font-picker/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { MenuCheckGlyph, FeatureErrorBoundary, SegmentedThumb } from "@fleet-console/ui/react";
-import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/types.js";
-import { SettingsGroup, SettingsItem, SettingsSlider, SettingsToggle } from "./preferences-context.js";
+import type { SettingsSectionDescriptor, SettingsSectionGroup, SettingsSectionMobile } from "../shared/types.js";
+import { SettingsGroup, SettingsInputRow, SettingsItem, SettingsSegments, SettingsSlider, SettingsToggle } from "./preferences-context.js";
 import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { setAvatarFuzzPreview } from "../../workspace/client/components/mongle-3d-renderer.js";
+import { useMobileSettingsHost } from "./mobile-host.js";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 export { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
@@ -41,6 +42,7 @@ import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.
 import { ComputerUseRow } from "./computer-use-row.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField, type GlobalSettingsStoreState } from "./global-settings-store.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ShortcutsCard } from "./shortcuts-section.js";
 import { pluginSettingsSectionId } from "./settings-entry.js";
 import { useSettingsRevealKey } from "./settings-search-index.js";
@@ -119,6 +121,7 @@ export interface PluginSettingsNavItem {
   readonly sectionTitle: string;
   readonly entries: readonly string[];
   readonly render?: () => ReactNode;
+  readonly mobile?: SettingsSectionMobile;
 }
 
 export const SETTINGS_GROUP_ORDER: readonly SettingsSectionGroup[] = ["setup", "work", "machine", "experiments"];
@@ -135,10 +138,10 @@ type T = Translate<CoreMessageKey>;
 // 테마는 다크와 라이트 둘뿐이다. 카드의 3톤 스와치는 그 테마의 ground/brass/aurora 시그니처를 미리 보여 준다
 // (콘텐츠 색이라 역할색 규칙과 무관). 데스크톱 대화 중심 화면의 다크는 「대화 다크」 한 벌(theme.css)이라
 // 그 화면에서는 다크 스와치도 그 값을 보여 주고, 아래 줄에 화면 이름을 단다.
-function buildThemeOptions(t: T): readonly ThemeOption[] {
-  const polarity = t("settings.theme.conversationLayout");
+function buildThemeOptions(t: T, desktop: boolean): readonly ThemeOption[] {
+  const polarity = desktop ? t("settings.theme.conversationLayout") : undefined;
   return [
-    { id: "dark", label: t("settings.theme.group.dark"), polarity, swatch: ["oklch(12.9% 0 0)", "oklch(26.9% 0 0)", "oklch(77% 0.085 64)"] },
+    { id: "dark", label: t("settings.theme.group.dark"), polarity, swatch: desktop ? ["oklch(12.9% 0 0)", "oklch(26.9% 0 0)", "oklch(77% 0.085 64)"] : ["oklch(16.5% 0.016 245)", "oklch(80% 0.085 78)", "oklch(77% 0.085 200)"] },
     { id: "light", label: t("settings.theme.group.light"), polarity, swatch: ["oklch(99.1% 0 0)", "oklch(56% 0.125 82)", "oklch(50% 0.1 210)"] },
   ];
 }
@@ -414,9 +417,11 @@ export function collectPluginSettingsSections(
   plugins: readonly { readonly id: string | null; readonly settingsSections?: readonly SettingsSectionDescriptor[] }[],
   locale: ConsoleLocale,
   t: T,
+  layout: "desktop" | "mobile" = "desktop",
 ): readonly PluginSettingsNavItem[] {
   return plugins.flatMap((plugin) =>
-    (plugin.settingsSections ?? []).map((section) => ({
+    // 폰에서만 서는 섹션(`mobile.only`)은 데스크톱 목록·검색에 올리지 않는다.
+    (plugin.settingsSections ?? []).filter((section) => layout === "mobile" || section.mobile?.only !== true).map((section) => ({
       id: pluginSettingsSectionId(plugin.id, section.id),
       // 플러그인 설정은 대부분 작업 도구의 동작이다. 다른 자리가 필요하면 섹션이 직접 말한다.
       group: section.group ?? "work" as const,
@@ -425,6 +430,7 @@ export function collectPluginSettingsSections(
       sectionTitle: resolveLocalizedText(section.title, locale),
       entries: (section.keywords ?? []).map((keyword) => resolveLocalizedText(keyword, locale)),
       render: section.render,
+      ...(section.mobile === undefined ? {} : { mobile: section.mobile }),
     })),
   );
 }
@@ -454,8 +460,9 @@ export function ThemeCard({
   readonly saving: ReadonlySet<GlobalSettingsField>;
 }) {
   const t = useT();
+  const desktop = useViewMode().effective === "desktop";
   const activeTheme = state?.theme ?? "dark";
-  const themes = buildThemeOptions(t);
+  const themes = buildThemeOptions(t, desktop);
   const selectTheme = (theme: ThemeId) => selectConsoleTheme(theme, activeTheme);
   return (
     <section className="global-settings-card appearance-card" aria-label={t("settings.theme.aria")}>
@@ -880,11 +887,64 @@ export function ConsolePortCard({
 }) {
   const t = useT();
   const consoleState = useConsoleState();
+  // 폰은 같은 상태·같은 저장을 SDK 설정 키트(모드 팝업 행 · 고정 포트 입력 행 · 접속 주소 정보 행)로 읽는다.
+  if (useMobileSettingsHost()) return <MobileConsolePort state={state} saving={saving} consoleState={consoleState} />;
   return (
     <section className="global-settings-card" aria-label={t("settings.port.title")}>
       <h3 className="global-settings-card-title">{t("settings.port.title")}</h3>
       <ConsolePortSettings state={state} saving={saving} consoleState={consoleState} />
     </section>
+  );
+}
+
+function MobileConsolePort({ state, saving, consoleState }: {
+  readonly state: GlobalSettingsState;
+  readonly saving: boolean;
+  readonly consoleState: ReturnType<typeof useConsoleState>;
+}) {
+  const t = useT();
+  const effectivePort = consoleState.effectivePort;
+  const fallbackActive = consoleState.portMode === "static" && !consoleState.portHonored;
+  const host = `127.0.0.1:${effectivePort || "..."}`;
+  return (
+    <SettingsGroup ariaLabel={t("settings.port.title")} title={t("settings.port.title")} note={t("settings.port.help")}>
+      <SettingsItem label={t("settings.port.label")}>
+        <SettingsSegments
+          value={state.consolePortMode}
+          options={buildPortModes(t).map((mode) => ({ value: mode.id, label: mode.label }))}
+          disabled={saving}
+          onChange={(next) => void setGlobalSettingsField("consolePortMode", next)}
+        />
+      </SettingsItem>
+      {state.consolePortMode === "static" ? (
+        <SettingsInputRow
+          label={t("settings.port.staticPort")}
+          valueText={state.consoleStaticPort?.toString() ?? "—"}
+          hint={t("settings.port.hint")}
+          disabled={saving}
+          input={{
+            value: state.consoleStaticPort?.toString() ?? "",
+            placeholder: "8080",
+            inputMode: "numeric",
+            // 데스크톱 입력칸과 같은 판정 — 범위 밖 값은 저장하지 않고 시트에 남긴다.
+            onSave: async (raw) => {
+              const port = Number(raw);
+              if (!isValidConsoleStaticPort(port)) throw new Error(t("settings.port.hint"));
+              await setGlobalSettingsField("consoleStaticPort", port);
+            },
+          }}
+        />
+      ) : null}
+      <SettingsInputRow
+        readOnly
+        label={t("settings.port.currentlyReachable")}
+        valueText={`${host}${fallbackActive ? t("settings.port.dynamicSuffix") : ""}`}
+        hint={fallbackActive && consoleState.requestedPort
+          ? renderMessage(t("settings.port.fallback"), { port: <strong>{consoleState.requestedPort}</strong>, mode: <strong>{t("settings.port.dynamic")}</strong>, host: <strong>{host}</strong> })
+          : undefined}
+        input={{ value: host, onSave: () => undefined }}
+      />
+    </SettingsGroup>
   );
 }
 

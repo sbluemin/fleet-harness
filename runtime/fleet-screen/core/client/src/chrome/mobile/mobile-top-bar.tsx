@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+
+import { useT } from "../../i18n/index.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { pushBackLayer } from "./mobile-back.js";
+import { MobileIcon } from "./mobile-icons.js";
+import { MobileMenu } from "./mobile-menu.js";
+import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
+import { getLiveMobileBar, useMobileBar, type MobileBarState } from "./mobile-store.js";
+import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import { ConversationPill } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
+
+const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "back" };
+
+/**
+ * 상단 막대 — 최소 높이 56(큰 글자 배율에서는 자란다), 면 없이 화면 배경 그대로. 내용은 화면이 올린다(`claimMobileBar`): 왼쪽 ≡ 또는 ‹,
+ * 가운데(또는 Objective의 왼쪽) 제목, 오른쪽 문맥 동작과 ⋮.
+ */
+export function MobileTopBar() {
+  const t = useT();
+  const claimed = useMobileBar();
+  const bar = claimed ?? DEFAULT_BAR;
+  const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [activeServerKey]);
+  // 열린 ⋮ 메뉴는 뒤로가 가장 먼저 닫는 겹침이다.
+  useEffect(() => (menuOpen ? pushBackLayer(() => setMenuOpen(false)) : undefined), [menuOpen]);
+  if (bar.hidden) return null;
+
+  const back = () => {
+    const live = getLiveMobileBar();
+    if (live?.onBack) live.onBack();
+    else window.history.back();
+  };
+  const actionsCount = (bar.actions?.length ?? 0) + (bar.menu ? 1 : 0);
+  const titleKey = `${bar.variant}:${bar.title}`;
+  const title = bar.variant === "portrait" && bar.portrait ? (
+    <div key={titleKey} className="mobile-portrait-slot mobile-top-bar-swap">
+      <button
+        type="button"
+        className="mobile-portrait-trigger"
+        aria-label={bar.portrait.label}
+        onClick={() => getLiveMobileBar()?.portrait?.onPress()}
+      >
+        <span className="mobile-portrait-av">{bar.portrait.avatar}</span>
+        <span className={`mobile-portrait-name${bar.portrait.toneKey ? " is-avatar-tone" : ""}`} style={portraitAccent}>
+          {bar.portrait.section ? (
+            <span className="group-chat-section-tag mobile-portrait-section-tag" title={bar.portrait.section}>
+              {bar.portrait.section}
+            </span>
+          ) : null}
+          <span className="mobile-portrait-name-text">{bar.title}</span>
+          {bar.portrait.unread ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
+        </span>
+      </button>
+    </div>
+  ) : bar.variant === "conversation" && bar.pill ? (
+    <ConversationPill key={titleKey} mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
+  ) : (
+    <h1 key={titleKey} className="mobile-top-bar-title mobile-top-bar-swap">
+      <span className="mobile-top-bar-name">{bar.title}</span>
+      {bar.subtitle ? <small>{bar.subtitle}</small> : null}
+    </h1>
+  );
+
+  return (
+    <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : bar.variant === "portrait" ? ` is-portrait${bar.portrait?.compactLandscape ? " is-compact-landscape" : ""}` : ""}${bar.round ? " is-round" : ""}`}>
+      <button type="button" className="mobile-bar-button" onClick={bar.leading === "menu" ? openMobileDrawer : back} aria-label={t(bar.leading === "menu" ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
+        <MobileIcon name={bar.leading === "menu" ? "menu" : "back"} />
+      </button>
+      {title}
+      {(bar.variant === "centered" || bar.variant === "portrait") && actionsCount === 0 ? <span className="mobile-bar-spacer" aria-hidden="true" /> : null}
+      {bar.actions?.map((action) => (
+        <button type="button" key={action.id} className="mobile-bar-button" aria-label={action.label} aria-pressed={action.pressed} onClick={() => getLiveMobileBar()?.actions?.find((item) => item.id === action.id)?.run()}>
+          {action.icon}
+        </button>
+      ))}
+      {bar.menu ? (
+        <button type="button" className="mobile-bar-button" aria-label={bar.menu.label} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+          <MobileIcon name="kebab" />
+        </button>
+      ) : null}
+      {bar.menu && menuOpen ? (
+        <MobileMenu
+          label={bar.menu.label}
+          caption={bar.menu.caption}
+          // 항목 동작도 가장 최근 렌더의 클로저를 쓴다.
+          items={bar.menu.items.map((item) => ({ ...item, run: () => getLiveMobileBar()?.menu?.items.find((live) => live.id === item.id)?.run() }))}
+          onClose={() => setMenuOpen(false)}
+        />
+      ) : null}
+    </header>
+  );
+}

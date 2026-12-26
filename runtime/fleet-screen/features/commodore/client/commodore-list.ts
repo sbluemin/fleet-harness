@@ -14,11 +14,12 @@ import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarL
 /**
  * 사령관 목록 — `fetchCommodores()` 와 commodore SSE 의 state/run 이 다시 읽게 한다.
  * 섹션 루프의 원천은 Theater 목록이 아니라 이 목록이다.
- * 서버별 상태(`commodore:list`)는 `ServerStore.retain`에 분리 보관한다.
+ * 서버별 상태(`commodore:list`)는 `ServerStore.retain`과 `server.storage`(`c:<id>:fleet.mobile.commodore`)에 분리 보관한다.
  */
 
 export const COMMODORE_LIST_RETAIN_KEY = "commodore:list";
 const COMMODORE_CHANNEL = "commodore";
+const MOBILE_COMMODORE_KEY = "fleet.mobile.commodore";
 
 interface CommodoreListBucket {
   commodores: readonly ConsoleCommodoreSummary[];
@@ -29,6 +30,7 @@ interface CommodoreListBucket {
   sidebarLayout: CommodoreSidebarLayout;
   sidebarOrder: readonly string[];
   zoneCommodoreId: string | null;
+  mobileCommodoreId: string | null;
   refreshFlight: Promise<void> | null;
   refreshAgain: boolean;
   inflightSwitchEpoch: number;
@@ -40,7 +42,20 @@ interface CommodoreListBucket {
   disposed: boolean;
 }
 
-function createCommodoreListBucket(): CommodoreListBucket {
+function readSavedMobileCommodore(server: ServerStore | null): string | null {
+  if (!server) return null;
+  try { return server.storage.get(MOBILE_COMMODORE_KEY); } catch { return null; }
+}
+
+function saveMobileCommodore(bucket: CommodoreListBucket, server: ServerStore | null, commodoreId: string | null): void {
+  bucket.mobileCommodoreId = commodoreId;
+  if (!server) return;
+  try {
+    server.storage.set(MOBILE_COMMODORE_KEY, commodoreId);
+  } catch { /* 저장소를 쓸 수 없어도 이번 화면의 선택은 유지한다. */ }
+}
+
+function createCommodoreListBucket(server: ServerStore | null): CommodoreListBucket {
   return {
     commodores: [],
     loaded: false,
@@ -49,6 +64,7 @@ function createCommodoreListBucket(): CommodoreListBucket {
     sidebarLayout: EMPTY_SIDEBAR_LAYOUT,
     sidebarOrder: [],
     zoneCommodoreId: null,
+    mobileCommodoreId: readSavedMobileCommodore(server),
     refreshFlight: null,
     refreshAgain: false,
     inflightSwitchEpoch: -1,
@@ -69,6 +85,7 @@ function disposeCommodoreListBucket(bucket: CommodoreListBucket): void {
   bucket.sidebarLayout = EMPTY_SIDEBAR_LAYOUT;
   bucket.sidebarOrder = [];
   bucket.zoneCommodoreId = null;
+  bucket.mobileCommodoreId = null;
   bucket.refreshFlight = null;
   bucket.refreshAgain = false;
   bucket.inflightSwitchEpoch = -1;
@@ -128,6 +145,12 @@ export function notifyCommodoreListActiveServerChanged(): void {
   for (const listener of [...activeListeners]) listener();
 }
 
+function forgetMissingMobileCommodore(bucket: CommodoreListBucket, server: ServerStore | null): void {
+  if (bucket.mobileCommodoreId !== null && !bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId)) {
+    saveMobileCommodore(bucket, server, null);
+  }
+}
+
 function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
   ensureActiveServerWatcher();
   activeListeners.add(listener);
@@ -152,6 +175,9 @@ const selectCommodores = (bucket: CommodoreListBucket): readonly ConsoleCommodor
 const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.loaded;
 const selectFailed = (bucket: CommodoreListBucket): boolean => bucket.loaded && bucket.failed;
 const selectZoneCommodore = (bucket: CommodoreListBucket): string | null => bucket.zoneCommodoreId;
+const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => (
+  bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId) ? bucket.mobileCommodoreId : null
+);
 
 export function useCommodoreSidebarLayout(): CommodoreSidebarLayout {
   return useCommodoreListSelector(selectSidebarLayout);
@@ -209,10 +235,27 @@ export function useZoneCommodore(): string | null {
   return useCommodoreListSelector(selectZoneCommodore);
 }
 
+export function selectMobileCommodore(commodoreId: string | null): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.mobileCommodoreId === commodoreId) return;
+  saveMobileCommodore(bucket, server, commodoreId);
+  emitBucket(bucket, server);
+}
+
+export function readMobileCommodoreId(): string | null {
+  // 목록 확인 전의 저장값을 목적지 주소로 옮기지 않는다. 삭제된 사령관이 주소로 되살아날 수 있다.
+  return selectMobileCommodoreId(resolveBucket().bucket);
+}
+
+export function useMobileCommodoreSelection(): string | null {
+  return useCommodoreListSelector(selectMobileCommodoreId);
+}
+
 export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], targetServer?: ServerStore | null): void {
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return;
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
+  forgetMissingMobileCommodore(bucket, server);
   bucket.loaded = true;
   bucket.failed = false;
   emitBucket(bucket, server);
@@ -271,6 +314,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
         bucket.lastRefreshSucceeded = true;
         bucket.failed = false;
         bucket.completedSwitchEpoch = attemptSwitchEpoch;
+        forgetMissingMobileCommodore(bucket, server);
       } catch (error) {
         if (isConnectionSwitchedError(error) || bucket.disposed) {
           switchedAway = true;
@@ -339,6 +383,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
       bucket.lastRuns.delete(event.commodoreId);
       bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== event.commodoreId);
       if (bucket.zoneCommodoreId === event.commodoreId) bucket.zoneCommodoreId = null;
+      if (bucket.mobileCommodoreId === event.commodoreId) saveMobileCommodore(bucket, server, null);
       emitBucket(bucket, server);
       void refreshCommodoreList(server);
     }

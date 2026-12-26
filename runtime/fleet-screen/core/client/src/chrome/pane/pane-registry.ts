@@ -198,7 +198,7 @@ export function isSearchOnlyEntry({ entry, panes }: RailEntryBinding): boolean {
 
 export function useDesktopRailEntries(side: "right" = "right"): readonly RailEntryBinding[] {
   const bindings = useRailEntries(side);
-  return useMemo(() => bindings.filter((binding) => !isSearchOnlyEntry(binding)), [bindings]);
+  return useMemo(() => bindings.filter((binding) => binding.entry.mobile?.desktop !== false && !isSearchOnlyEntry(binding)), [bindings]);
 }
 
 /**

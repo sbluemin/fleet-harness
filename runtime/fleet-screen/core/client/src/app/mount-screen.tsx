@@ -4,6 +4,7 @@ import { BrowserRouter, useNavigate } from "react-router-dom";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 
 import "../styles/theme.css";
+import "../styles/mobile-press.css";
 import "../styles/layout.css";
 import "../styles/components.css";
 import "../../../../features/settings/client/settings-pane.css";
@@ -31,6 +32,10 @@ import { ComposerTopEntriesProvider } from "../../../../features/execution/clien
 import { closeTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
 
 import { notifyExpandedSurfacesActiveServerChanged } from "../chrome/expanded-surface/store.js";
+import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
+import { closeMobileSheets, notifyMobileStoreActiveServerChanged, resetMobileStoreSession } from "../chrome/mobile/mobile-store.js";
+import { clearMobileSubScreens } from "../chrome/mobile/mobile-subscreen-store.js";
+import { clearMobileToast } from "../chrome/mobile/mobile-toast.js";
 import { notifyPaneStoreActiveServerChanged } from "../chrome/pane/pane-store.js";
 import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
 import { hydrateRailStoreFromStorage, notifyRailStoreActiveServerChanged, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
@@ -42,6 +47,7 @@ import { announceDesktopReady } from "../integration/desktop-ready.js";
 import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js";
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
+import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { openFleetFlow } from "../integration/fleet-flow.js";
 import { openAdmiralConversation } from "../../../../features/admiral/client/admiral-state.js";
@@ -70,6 +76,8 @@ import {
   setState,
 } from "../integration/store.js";
 import { useConsoleState } from "../hooks/use-store.js";
+import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
+import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
 import { markServerAttentionRead } from "../runtime/server-attention.js";
@@ -106,6 +114,7 @@ import {
   useOptionalSlotValue,
   useScreenSlots,
   useScreenStorage,
+  useScreenViewMode,
   useServerRegistry,
   useSlotValue,
 } from "../runtime/screen-context.js";
@@ -258,6 +267,8 @@ function ScreenAppearanceBridge() {
   const registry = useServerRegistry();
   const activeServer = useActiveServerStore();
   const consoleState = useConsoleState();
+  const viewMode = useScreenViewMode();
+  const mobileAppearance = useMobileAppearance();
   const locale = useConsoleLocale();
   const homeStore = slots.connections.home ? registry.get(slots.connections.home.id) : null;
   const displaySettingsOwner = homeStore ?? activeServer;
@@ -307,23 +318,26 @@ function ScreenAppearanceBridge() {
   }, [displaySettingsOwner?.id, globalSettings.state?.language, storage]);
 
   useEffect(() => {
-    const scheme: "dark" | "light" = consoleState.activeTheme;
-    // theme.css의 실제 캔버스 바탕(--canvas-abyss)·심층(--ink-abyss)·패널·스크림 토큰을 읽어 sRGB 16진수로 넘긴다(계약 6.2).
-    // 필수 토큰(background·foreground)이 비어 있거나 해석되지 않으면 setAppearance를 부르지 않고 런타임의 마지막 유효 색을 유지한다.
-    const bg = readTokenColorHex("--canvas-abyss");
-    const foreground = readTokenColorHex("--text-primary");
+    const isMobile = viewMode.effective === "mobile";
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.viewMode = viewMode.effective;
+    }
+    const scheme: "dark" | "light" = isMobile
+      ? mobileAppearance.scheme
+      : consoleState.activeTheme;
+    const bg = readTokenColorHex(isMobile ? "--m-bg" : "--canvas-abyss");
+    const foreground = readTokenColorHex(isMobile ? "--m-text" : "--text-primary") ?? readTokenColorHex("--text-primary");
     if (bg === null || foreground === null) return;
-    const bgDeep = readTokenColorHex("--ink-abyss") ?? bg;
-    const surface = readTokenColorHex("--surface-panel") ?? bg;
-    const scrim = readTokenColorHex("--dialog-scrim");
-    // surfaces는 선택 필드이며 4색 모두 유효한 sRGB 16진수일 때만 싣는다(scrim 미정의 시 생략).
+    const bgDeep = readTokenColorHex(isMobile ? "--m-bg-deep" : "--ink-abyss") ?? bg;
+    const surface = readTokenColorHex(isMobile ? "--m-surface" : "--surface-panel") ?? bg;
+    const scrim = readTokenColorHex(isMobile ? "--m-scrim" : "--dialog-scrim");
     slots.shell.setAppearance({
       scheme,
       background: bg,
       foreground,
       ...(scrim !== null ? { surfaces: { bg, bgDeep, surface, scrim } } : {}),
     });
-  }, [consoleState.activeTheme, slots]);
+  }, [consoleState.activeTheme, mobileAppearance.scheme, slots, viewMode.effective]);
 
   return null;
 }
@@ -415,6 +429,10 @@ function dismissAllForStopOverlay(): void {
   closeFleetAtAGlance();
   closeFeatureCardsReplay();
   setState({ onboardingOpen: false });
+  closeMobileSheets();
+  closeMobileChoice();
+  clearMobileSubScreens();
+  clearMobileToast();
   closeSettingsModal();
   closeApprovalList();
   closeCommanderRowMenu();
@@ -436,6 +454,7 @@ function ActiveServerAppHost({
 }) {
   const slots = useScreenSlots();
   const serverRegistry = useServerRegistry();
+  const viewMode = useScreenViewMode();
   const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
@@ -443,7 +462,7 @@ function ActiveServerAppHost({
   const homeStore = slots.connections.home ? serverRegistry.get(slots.connections.home.id) : null;
   const homeStatus = useOptionalSlotValue(homeStore?.connection.status ?? null, null);
   const homeBootState = useServerBootState(homeStore);
-  const isNonHomeWithHomeShell = homeStore !== null && store.id !== homeStore.id;
+  const isNonHomeWithHomeShell = homeStore !== null && store.id !== homeStore.id && viewMode.effective !== "mobile";
   const activeOnline = status === "open" || status === "reconnecting";
   const isIncompatible = status === "incompatible";
   // 오프라인 재연결(`reconnecting`) 상태는 upstream 설정 응답 없이도 이미 저장된 테마·언어로
@@ -627,6 +646,7 @@ function MountedScreenRoot({
   readonly onDismissMonitoringNotice: () => void;
 }) {
   const slots = useScreenSlots();
+  const storage = useScreenStorage();
   const registry = useServerRegistry();
   const activeStore = useActiveServerStore();
   const t = useT();
@@ -684,6 +704,10 @@ function MountedScreenRoot({
     const outcome = describeServerAddResult(externalAddNotice.result, t);
     return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
   }, [externalAddNotice, t]);
+
+  useEffect(() => {
+    return bindMobileAppearanceSlots(slots, activeStore?.connection ?? null, storage);
+  }, [activeStore, slots, storage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -771,6 +795,7 @@ function MountedScreenShell({
   screenRoot,
   slots,
   storage,
+  layoutPolicy,
   registry,
   serverAccess,
   monitoringNoticeStore,
@@ -778,6 +803,7 @@ function MountedScreenShell({
   readonly screenRoot: HTMLElement;
   readonly slots: ScreenSlots;
   readonly storage: ReturnType<typeof createScreenStorage>;
+  readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
   readonly registry: ReturnType<typeof createServerStoreRegistry>;
   readonly serverAccess: ActiveServerAccess;
   readonly monitoringNoticeStore: MonitoringNoticeStore;
@@ -795,8 +821,8 @@ function MountedScreenShell({
   }, [monitoringNoticeNonce, monitoringNoticeStore]);
 
   const runtimeValue = useMemo(
-    () => ({ slots, storage, servers: registry, serverAccess }),
-    [slots, storage, registry, serverAccess],
+    () => ({ slots, storage, servers: registry, serverAccess, layout: layoutPolicy }),
+    [slots, storage, layoutPolicy, registry, serverAccess],
   );
 
   return (
@@ -837,7 +863,11 @@ export function mountScreenForTest(root: HTMLElement, slots: ScreenSlots): Scree
 
 function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMount {
   const storage = createScreenStorage({ backend: slots.shell.storage });
-  void preloadObjectiveRecordsDesktop();
+  const resolvedLayout = slots.shell.layout ?? (slots.shell.mobile ? "compact" : "wide");
+  const layoutPolicy = createLayoutPolicyStore(resolvedLayout);
+  if (layoutPolicy.get().effective !== "mobile") {
+    void preloadObjectiveRecordsDesktop();
+  }
   const monitoringNoticeStore = createMonitoringNoticeStore();
   const serverRegistry = createServerStoreRegistry({
     connections: slots.connections,
@@ -853,6 +883,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
+  cleanups.push(bindViewModeLayoutPolicy(resolvedLayout));
   cleanups.push(bindDesktopShellUpdateSlot());
   notifyDesktopShellSlotsChanged();
 
@@ -864,6 +895,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   slots.shell.setLocale(initialLocale);
 
   setActiveTheme(readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
+  installMobileAppearance();
   cleanups.push(installModalOpenMarker());
   cleanups.push(syncShellInsetsToDocument(slots.shell.insets));
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
@@ -949,6 +981,9 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
     activeServerController.suspendForSwitch();
     if (hadPrevious) {
+      closeMobileChoice();
+      clearMobileSubScreens();
+      clearMobileToast();
       dismissPopupsForStopOverlay();
       resetBuiltinUnmigratedFeatureStores();
       resetUnmigratedStoresForConnectionSwitch();
@@ -964,6 +999,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     notifyRailStoreActiveServerChanged();
     notifyPaneStoreActiveServerChanged();
     notifyExpandedSurfacesActiveServerChanged();
+    notifyMobileStoreActiveServerChanged();
     notifyConversationSurfaceActiveServerChanged();
     if (next) markServerAttentionRead(next);
     // 모든 스토어 초기화와 버킷 전환이 끝난 뒤 정식 활성 서버 구독자와 단일 재연결 신호를 깨운다.
@@ -995,6 +1031,8 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     }));
   }
 
+  cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
+
   const reactRoot: Root = createRoot(root);
   reactRoot.render(
     <StrictMode>
@@ -1002,6 +1040,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
         screenRoot={root}
         slots={slots}
         storage={storage}
+        layoutPolicy={layoutPolicy}
         registry={serverRegistry}
         serverAccess={activeServerController}
         monitoringNoticeStore={monitoringNoticeStore}
@@ -1020,11 +1059,13 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       reactRoot.unmount();
       resetPaneWidthCache();
       resetRailStoreHydration();
+      resetMobileStoreSession();
       resetServerRouteSession();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }
       }
       serverRegistry.disposeAll();
+      layoutPolicy.dispose();
       storage.dispose();
       notifyDesktopShellSlotsChanged();
     },

@@ -1,4 +1,4 @@
-import type { CommodoreClientDeps, CommodoreTasksList } from "./deps.js";
+import type { CommodoreClientDeps, CommodoreMobileActions, CommodoreMobileSessions, CommodoreTasksList } from "./deps.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { createAskDraft, type AskDraft } from "./ask-draft.js";
@@ -39,6 +39,7 @@ export const COMMODORE_CHANNEL = "commodore";
 export const COMMODORE_STATE_RETAIN_KEY = "commodore:state";
 
 export type CommodoreTab = "conversation" | "routines" | "info" | "settings";
+export type CommodoreMobileTab = "sessions" | "log" | "routines" | "info" | "settings";
 /** 옛 「지시」·「기억」 칸 주소는 둘을 합친 「정보」 칸으로 연다 — 저장된 링크와 다른 표면의 요청이 그대로 닿는다. */
 export function commodoreTabOf(page: string | undefined): CommodoreTab | null {
   if (page === "directive" || page === "memory" || page === "info") return "info";
@@ -155,6 +156,9 @@ interface CommodoreStateBucket {
   language: "en" | "ko" | null;
   /** 사람이 글리프에 머무는 사령관 — 그동안 사이드바의 사령관 표식이 함께 밝아진다. */
   peekCommodore: string | null;
+  mobileTab: CommodoreMobileTab;
+  mobilePanelSequence: number;
+  mobilePanelRequest: string | null;
   reconnectGeneration: number;
   reconnectedSwitchEpoch: number;
   lastRegisteredIds: string;
@@ -179,6 +183,9 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
     experimentsKnown: false,
     language: null,
     peekCommodore: null,
+    mobileTab: "sessions",
+    mobilePanelSequence: 0,
+    mobilePanelRequest: null,
     reconnectGeneration: 0,
     reconnectedSwitchEpoch: -1,
     lastRegisteredIds: "",
@@ -199,6 +206,7 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
   bucket.peekCommodore = null;
+  bucket.mobilePanelRequest = null;
   bucket.reconnectGeneration += 1;
   bucket.reconnectedSwitchEpoch = -1;
   bucket.lastRegisteredIds = "";
@@ -212,6 +220,7 @@ function disposeCommodoreStateBucket(bucket: CommodoreStateBucket): void {
   bucket.enabledSnapshot = false;
   bucket.experimentsKnown = false;
   bucket.language = null;
+  bucket.mobileTab = "sessions";
   bucket.listeners.clear();
 }
 
@@ -836,6 +845,16 @@ export function commodoreTasksList(): CommodoreTasksList | null {
   return installed?.tasksList ?? null;
 }
 
+/** 폰 「지휘관 세션」 탭의 본문과 확인 필요 수(호스트 `mobileSessions`). */
+export function commodoreMobileSessions(): CommodoreMobileSessions | null {
+  return installed?.mobileSessions ?? null;
+}
+
+/** 폰 사령관 세부의 호스트 동작(호스트 `mobileActions`). */
+export function commodoreMobileActions(): CommodoreMobileActions | null {
+  return installed?.mobileActions ?? null;
+}
+
 const EMPTY_VIEW_SNAPSHOT: TheaterCommodore = EMPTY;
 
 export function readCommodore(commodoreId: string | null, server?: ServerStore | null): TheaterCommodore {
@@ -1039,11 +1058,20 @@ export function readCommodoreExperiment(): { readonly known: boolean; readonly e
 
 const selectEnabledSnapshot = (bucket: CommodoreStateBucket): boolean => bucket.enabledSnapshot;
 const selectExperimentsKnown = (bucket: CommodoreStateBucket): boolean => bucket.experimentsKnown;
+const selectMobileTab = (bucket: CommodoreStateBucket): CommodoreMobileTab => bucket.mobileTab;
 
 /** 실험 기능 「자율 운영」 — 꺼져 있으면 머리 글리프·메뉴가 서지 않고, Theater Inbox 의 사령관 섹션은 안내 한 줄만 남는다. */
 export function useCommodoreEnabled(): boolean {
   return useCommodoreSelector(selectEnabledSnapshot);
 }
+
+export const commodoreDestinationShown = {
+  subscribe: (listener: () => void) => subscribeCommodore(listener),
+  get: (_commodoreId: string | null): boolean => {
+    const { bucket } = resolveBucket();
+    return !bucket.experimentsKnown || bucket.enabledSnapshot;
+  },
+};
 
 /** 지도(캔버스) 영역의 가로 인셋 — 서랍이 지도를 넘지 않게 폭을 정한다. 모르는 호스트면 창 전체가 지도다. */
 export function commodoreMapInsets(): { readonly left: number; readonly right: number } {
@@ -1078,8 +1106,43 @@ export function useCommodoreName(commodoreId: string, t: ReturnType<typeof getT>
   return useCommodoreSelector(select);
 }
 
+/* ── 폰 사령관 화면 ──────────────────────────────────────────────────── */
+
+export const COMMODORE_ENTRY_ID = "commodore";
+
 /** Theater Inbox 의 사령관 섹션 id(플러그인 로컬) — 정준 id 의 접두는 호스트가 붙인다. 섹션과 사이드바 줄이 같이 쓴다. */
 export const COMMODORE_INBOX_SECTION_ID = "commodore";
+
+export function setCommodoreMobileTab(tab: CommodoreMobileTab): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.mobileTab === tab) return;
+  bucket.mobileTab = tab;
+  emitBucket(bucket, server);
+}
+
+export function useCommodoreMobileTab(): CommodoreMobileTab {
+  return useCommodoreSelector(selectMobileTab);
+}
+
+export function useCommodoreMobilePanelRequest(request: string | undefined, onOpen: () => void): void {
+  useEffect(() => {
+    const { bucket } = resolveBucket();
+    if (!request || request !== bucket.mobilePanelRequest) return;
+    bucket.mobilePanelRequest = null;
+    onOpen();
+  }, [request, onOpen]);
+}
+
+export function openCommodoreMobile(tab: CommodoreMobileTab, commodoreId: string | null, panel = false): void {
+  setCommodoreMobileTab(tab);
+  const { bucket } = resolveBucket();
+  bucket.mobilePanelRequest = panel ? String(++bucket.mobilePanelSequence) : null;
+  const target: Record<string, string> = commodoreId ? { commodoreId } : {};
+  installed?.rail.open(COMMODORE_ENTRY_ID, {
+    ...target,
+    ...(bucket.mobilePanelRequest ? { commodorePanel: bucket.mobilePanelRequest } : {}),
+  });
+}
 
 /* ── 사람의 행위 ─────────────────────────────────────────────────────── */
 

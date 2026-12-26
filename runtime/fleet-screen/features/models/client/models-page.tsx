@@ -3,6 +3,7 @@ import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS, type ModelGuideRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type ModelCatalogModel, type ModelCatalogProvider, type ModelProviderId } from "../../settings/client/execution-settings.js";
 import { Select } from "../../settings/client/select.js";
@@ -93,6 +94,25 @@ export function ModelsSidebarEntry() {
       {tip ? <span className="models-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
     </PopupPortal>
   </>;
+}
+
+/**
+ * 폰 설정 목록의 「모델」 행 — 「플러그인」 행과 같은 모양. 누르면 설정 › 모델(모델 화면)로 간다.
+ * 목록이 그 행을 여는 방식을 `onOpen`으로 주면 그것을 따른다 — 프로필 시트 안의 목록은 시트를 닫고 돌아올 자리를 남긴다.
+ */
+export function MobileModelsRow({ onOpen }: { readonly onOpen?: () => void } = {}) {
+  const t = getModelsT(useConsoleLocale());
+  const count = usePoolCount();
+  return (
+    <button type="button" className="mobile-group-row" onClick={() => { if (onOpen) onOpen(); else openModelsPage(); }}>
+      <span className="mobile-group-row-icon" aria-hidden="true"><ModelsGlyph /></span>
+      <span className="mobile-group-row-copy">{t("models.mobileRow")}</span>
+      <span className="mobile-settings-row-trailing">
+        {count !== null ? <span className="mobile-group-row-value">{count > 0 ? t("models.mobilePoolCount", { n: count }) : t("models.mobilePoolEmpty")}</span> : null}
+        <MobileIcon name="right" size={16} className="mobile-settings-chevron" />
+      </span>
+    </button>
+  );
 }
 
 /* ── 탭 머리 ───────────────────────────────────────────────────────────── */
@@ -731,6 +751,42 @@ function AddGroup({ ct, pool, group, rows, enabled, onRemove, draggingModelId, o
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/* ── 폰 모델 화면(설정 › 모델) ─────────────────────────────────────────── */
+
+/** 폰의 모델 화면 — 라우팅 풀 · 공급자 연결 · CLI 런타임을 탭으로 둔다. */
+export function MobileModelsScreen() {
+  const locale = useConsoleLocale();
+  const t = getModelsT(locale);
+  const ct = getCommodoreT(locale);
+  const [tab, setTab] = useModelsTab();
+  const launchRoster = useCommodoreRoster("launch");
+  const pool = useRoutingPoolData(launchRoster, ct);
+  const connected = pool.providers.filter((provider) => pool.providerVisible(provider.id)).length;
+  const visibleRoles: readonly ModelGuideRole[] =
+    typeof pool.thresholds?.admiral === "number" ? ADMIRAL_ROLES : DEFAULT_ROLES;
+  const idBase = useId();
+  return (
+    <div className="models-mobile" data-host-surface="mobile-screen">
+      <dl className="models-mobile-stats" aria-label={t("models.scope")}>
+        <div><dt>{t("models.stat.pool")}</dt><dd>{pool.entries.length}</dd></div>
+        <div><dt>{t("models.stat.usable")}</dt><dd>{pool.usableCount}</dd></div>
+        <div><dt>{t("models.stat.providers")}</dt><dd>{connected}</dd></div>
+      </dl>
+      <p className="models-mobile-scope">{t("models.scope")}</p>
+      <div className="models-mobile-bar">
+        <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} />
+      </div>
+      <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
+        {tab === "pool"
+          ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={pool.entries} query="" provider="all" roles={visibleRoles} />
+          : tab === "providers"
+            ? <ModelProviderList title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
+            : <CliRuntimesPanel query="" />}
+      </div>
     </div>
   );
 }

@@ -11459,3 +11459,23 @@ kbd { font-variant-numeric: tabular-nums; }
     transform: none;
   }
 }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+/* 767px는 모바일 셸이 시작하는 폭이다 — 두 경계가 어긋나면 그 사이 띠에서 도움말이
+   65px 리본으로 눌린다(mobile-settings-drilldown 계약). */
+
+/* ── 캡션 동작 선반 ────────────────────────────────────────────────────────
+   플러그인이 채우고 호스트가 자리를 정하는 마크 버튼들. 창 컨트롤과 같은 24px 격자를 쓰되
+   메뉴 버튼 왼쪽에 서서, 이 Objective에 **대한** 동작(패널을 다루는 창 컨트롤)과 이 Objective
+   **안의** 동작을 한 줄에서 구분한다. 규칙을 창 컨트롤과 한 선택자에 적는 이유는 밴드 하나에
+   두 벌의 문법이 서지 않게 하기 위해서다. */
+.mobile-session-caption-actions{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  /* auto 마진은 쓰지 않는다 — 뒤 칸이 이미 오른쪽 끝으로 모아 두고, 여기에 auto가 서면
+     남는 폭이 갈려 창 컨트롤과의 사이가 벌어진다. */
+}
+

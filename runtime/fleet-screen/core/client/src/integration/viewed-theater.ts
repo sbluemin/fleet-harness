@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from "react";
 
 import { getState, subscribe } from "./store.js";
-import { readCommodoreList, readZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
+import { getMobileDestination, getMobileListTheater, subscribeMobileState } from "../chrome/mobile/mobile-store.js";
+import { readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
+import { readCommodoreList, readMobileCommodoreId, readZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -33,6 +36,18 @@ function visibleTheaterOf(record: { readonly commodoreId?: unknown; readonly the
 /** Mount 상태가 아니라 지금 화면에 선 대화의 소속이다. 빈 칸에는 임의의 Theater를 붙이지 않는다. */
 export function getViewedTheaterId(): string | null {
   const state = getState();
+  if (getViewModeSnapshot().effective === "mobile") {
+    const objectiveId = readMobileObjectiveId();
+    const objectiveRecord = state.objectiveRecords.find((candidate) => candidate.id === objectiveId);
+    if (objectiveRecord) return visibleTheaterOf(objectiveRecord);
+    const destination = getMobileDestination();
+    const addressed = destination.kind === "plugin" ? destination.params : undefined;
+    const requested = (typeof addressed?.theaterId === "string" ? { commodoreId: typeof addressed.commodoreId === "string" ? addressed.commodoreId : null, theaterId: addressed.theaterId } : null)
+      ?? getMobileListTheater();
+    const commodoreId = requested?.commodoreId ?? getViewedCommodoreId();
+    if (commodoreId) return theaterOfCommodore(commodoreId, requested?.theaterId ?? null);
+    return null;
+  }
   const surface = getConversationSurface();
   if (surface !== null) {
     const theaterId = typeof surface.params.theaterId === "string" ? surface.params.theaterId : null;
@@ -56,11 +71,21 @@ const commodoreUuid = (id: unknown): string | null => (typeof id === "string" &&
  * 지금 화면이 명시한 사령관 UUID — 사령관 하나에 걸린 표면(사령관 Inbox·목표·배지·도구)이 읽는 문맥이다.
  * Theater 에서 주인을 거꾸로 찾지 않고, Theater 공유 목록이나 사령관 목록에서 임의로 고르지도 않는다: 같은 폴더를 여러 사령관이
  * 함께 쓸 수 있으므로 Theater 는 사령관을 정하지 않는다.
- * 가운데 표면의 사령관, Theater Inbox 를 연 동안의 작전 구역 사령관, 대화 대상 또는 활성 Objective 의 사령관 순이다.
- * 모두 비면 null 이고, 부르는 쪽은 「사령관 없음」으로 다룬다 — 첫 사령관 같은 대체가 꼭 필요한 소비자만 스스로 명시한다.
+ * 폰은 화면의 Objective, 목적지 주소, 칩에서 고른 사령관 순이다. 데스크톱은 가운데 표면의 사령관, Theater Inbox 를 연
+ * 동안의 작전 구역 사령관, 대화 대상 또는 활성 Objective 의 사령관 순이다. 모두 비면 null 이고, 부르는 쪽은 「사령관 없음」으로 다룬다 —
+ * 첫 사령관 같은 대체가 꼭 필요한 소비자만 스스로 명시한다.
  */
 export function getViewedCommodoreId(): string | null {
   const state = getState();
+  if (getViewModeSnapshot().effective === "mobile") {
+    const objectiveId = readMobileObjectiveId();
+    const objective = state.objectiveRecords.find((row) => row.id === objectiveId);
+    if (objective) return commodoreUuid(objective.commodoreId);
+    const destination = getMobileDestination();
+    const addressed = commodoreUuid(destination.kind === "plugin" ? destination.params?.commodoreId : undefined);
+    if (addressed) return addressed;
+    return commodoreUuid(readMobileCommodoreId());
+  }
   const surface = getConversationSurface();
   if (surface !== null) return commodoreUuid(surface.params.commodoreId);
   if (readTheaterInboxState() !== null) return commodoreUuid(readZoneCommodore());
@@ -73,7 +98,7 @@ export function useViewedCommodoreId(): string | null {
 }
 
 export function subscribeViewedTheater(listener: () => void): () => void {
-  const offs = [subscribe(listener), subscribeConversationSubject(listener), subscribeConversationSurface(listener), subscribeTheaterInbox(listener), subscribeCommodoreList(listener)];
+  const offs = [subscribe(listener), subscribeConversationSubject(listener), subscribeConversationSurface(listener), subscribeTheaterInbox(listener), subscribeMobileState(listener), subscribeViewMode(listener), subscribeCommodoreList(listener)];
   return () => { for (const off of offs) off(); };
 }
 

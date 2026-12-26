@@ -157,7 +157,7 @@ let activeServerWatcherInstalled = false;
 /**
  * 기기 표시 설정(`DEVICE_DISPLAY_SETTINGS_FIELDS`)의 단일 소유 서버를 반환한다(계약 6.1).
  * `slots.connections.home`이 있고 레지스트리에서 찾을 수 있으면 항상 그 `homeStore`를 반환하며,
- * `home === null`(home 슬롯 없는 환경·단독 시험)일 때만 `getActiveServer()`로 폴백한다.
+ * `home === null`(Mobile 또는 home 슬롯 없는 단독 시험)일 때만 `getActiveServer()`로 폴백한다.
  */
 export function getDisplaySettingsOwnerServer(): ServerStore | null {
   const homeId = getScreenSlots()?.connections.home?.id ?? null;

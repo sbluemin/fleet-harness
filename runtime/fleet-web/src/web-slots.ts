@@ -399,6 +399,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
 
   const { slots, permissionWatcher, popupLayer } = createBrowserSlots(connections, doc, win, options, (common) => ({
     mobile: options.mobile ?? false,
+    layout: options.mobile ? "compact" : "wide",
     appVersion: null,
     screenSource: "served",
     ...common,

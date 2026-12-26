@@ -118,6 +118,7 @@ interface ObjectivesStateBucket {
   /** 읽는 사이 다시 낡은 Theater — 그 읽기가 끝나면 한 번 더 읽는다(읽는 중의 응답은 바뀌기 전 목록일 수 있다). */
   readonly finishedDirty: Set<string>;
   readonly finishedStartedReconnectGen: Map<string, number>;
+  mobileFinishedRoster: string;
   finishedRevision: number;
   readonly objectiveRequests: Map<string, Promise<Objective>>;
   readonly views: Map<string, ObjectiveViewState>;
@@ -184,6 +185,7 @@ function createBucket(): ObjectivesStateBucket {
     finishedFailed: new Set(),
     finishedDirty: new Set(),
     finishedStartedReconnectGen: new Map(),
+    mobileFinishedRoster: "",
     finishedRevision: 0,
     objectiveRequests: new Map(),
     views: new Map(),
@@ -232,6 +234,7 @@ function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.finishedFailed.clear();
   bucket.finishedDirty.clear();
   bucket.finishedStartedReconnectGen.clear();
+  bucket.mobileFinishedRoster = "";
   bucket.finishedRevision += 1;
   bucket.objectiveRequests.clear();
   bucket.views.clear();
@@ -1534,7 +1537,40 @@ export function focusObjective(objectiveId: string): void {
 export function openObjectiveFromCluster(theaterId?: string, objectiveId?: string): void {
   if (!objectiveId) return;
   const objective = findAnyObjective(objectiveId);
+  if (installed && !installed.conversation?.isActive()) {
+    openObjectiveOnPhone(objectiveId, theaterId ?? objective?.theaterId);
+    return;
+  }
   showObjectiveConversation(objectiveId, theaterId ?? objective?.theaterId ?? "");
+}
+
+/** 지금 화면이 가리키는 사령관의 살아 있는 명단이 바뀌었으면 폰 「보관한 완료 N」을 다시 읽는다. */
+export function followMobileFinishedObjectives(targetStore?: ServerStore | null): void {
+  const store = resolveStore(targetStore);
+  const commodoreId = viewedCommodoreId();
+  if (!commodoreId) return;
+  const bucket = getBucket(store);
+  const state = bucket.boards.get(commodoreId);
+  if (!state?.loaded) return;
+  const roster = `${commodoreId}|${state.objectives.map((objective) => objective.id).join(",")}`;
+  if (roster === bucket.mobileFinishedRoster) return;
+  bucket.mobileFinishedRoster = roster;
+  loadFinishedObjectives(commodoreId, store);
+}
+
+/**
+ * 폰의 목표 착지 — 모바일 전용 입구(「확인 필요」 행·사령관 질문 카드·사령관 「목표」 탭)만 부른다. 지휘관 Objective 이 있으면 그 대화의
+ * 정보 화면 「목표」 탭(호스트가 `mobile.conversationPane` 으로 `rail.open(id, { objectiveId })` 를 받는다), 없으면 목표 화면(칩 없는 목적지)이
+ * 그 목표를 연다. reveal 은 두 착지가 같이 집는다 — 탭이 서지 못해 호스트가 목표 화면으로 돌려도 같은 목표가 선다.
+ */
+export function openObjectiveOnPhone(objectiveId: string, theaterId?: string): void {
+  const host = installed;
+  if (!host) return;
+  const objective = findAnyObjective(objectiveId);
+  // 이미 아는 목표는 사령관/홈 문맥을 덮어쓰지 않고 바로 목표 화면을 연다.
+  if (theaterId && objective === null) host.consoleState.viewTheater?.(theaterId);
+  revealObjective({ objectiveId });
+  host.rail.open("objectives", { objectiveId });
 }
 
 function showObjectiveConversation(objectiveId: string, theaterId: string): boolean {

@@ -17,6 +17,7 @@ import { useConversationPresence } from "./conversation-presence.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
+import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
@@ -1256,16 +1257,14 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   // 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
   // 설정 칩·쿼터 링이 다시 그려지지 않는다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
-  // 결정을 입력 셸(입력창이 캡슐과 한 몸으로 세운다) 안에 둔다 — 이 칸은 그리지 않고 진행 줄 자리만 내준다.
-  const decisionInShell = decision !== null && decisionInComposer;
-  const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking;
-  // 쿼터 링은 컨텍스트 레일 맨 아래에 선다 — 입력창 위 줄에는 세우지 않는다.
-  const topEntriesHere = false;
-  // 사령관 작업 칩은 읽는 동안에도, 입력 셸에 결정이 들어와도 같은 독 자리를 지킨다.
-  const keepWorkingChip = inlineWorking && inlineWorkingRow === "persistent"
+  const dockLayout = useViewMode().effective;
+  const desktopDock = dockLayout !== "mobile";
+  const decisionInShell = decision !== null && decisionInComposer && desktopDock;
+  const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking && desktopDock;
+  const topEntriesHere = composerTopEntries && !desktopDock;
+  const keepWorkingChip = desktopDock && inlineWorking && inlineWorkingRow === "persistent"
     && workingCapsule === "commodore" && snapshot.working.length > 0 && !decisionInTop;
-  // 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다.
-  const topRowHere = composerLead !== null || snapshot.working.length > 0;
+  const topRowHere = !desktopDock || composerLead !== null || snapshot.working.length > 0;
 
   const renderItemAt = (index: number): React.ReactNode => {
     const item = items[index]!;

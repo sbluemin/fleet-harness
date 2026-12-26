@@ -11,6 +11,8 @@ import type { ClientPreferencesCapability } from "../../../../../features/settin
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import type { HostPaneContext } from "./pane-registry.js";
+import { useHostSideBarVisible } from "../../integration/view-mode-store.js";
+import { useMobileBarCapabilityValue } from "../mobile/mobile-bar-context.js";
 
 /**
  * 페인 컨텍스트와 본문 — 마운트가 어디든 같은 것을 그린다.
@@ -119,7 +121,9 @@ export function usePaneContext({
     isOpen: (paneId) => isOpen?.(paneId) ?? (paneId === descriptor.id && visibleRef.current),
   }), [descriptor.id, handleOpen, isOpen, onClose, onCloseOther, onReplaceParams]);
 
-  const sideBarVisible = true;
+  const sideBarVisible = useHostSideBarVisible();
+  // 모바일 목적지 화면 안에서만 공급자가 있다 — 있으면 호스트가 상단 막대를 그려 준다는 뜻이다.
+  const mobileBar = useMobileBarCapabilityValue();
   const ctx = useMemo<HostPaneContext>(() => ({
     paneId: descriptor.id,
     instanceId,
@@ -144,11 +148,12 @@ export function usePaneContext({
     language,
     theme,
     sideBarVisible,
+    ...(mobileBar === null ? {} : { mobileBar }),
     legacySurfaces,
     legacyLaunchObjective,
     ...(openLink === undefined ? {} : { openLink }),
     ...(conversation === undefined ? {} : { conversation }),
-  }), [opening, api, commodoreId, conversation, descriptor.id, descriptor.role, focused, instanceId, language, legacyLaunchObjective, legacySurfaces, lifecycle, mount, openLink, panes, params, preferences, requestExtraWidth, sideBarVisible, theaterId, theme, visible, width]);
+  }), [opening, api, commodoreId, conversation, descriptor.id, descriptor.role, focused, instanceId, language, legacyLaunchObjective, legacySurfaces, lifecycle, mobileBar, mount, openLink, panes, params, preferences, requestExtraWidth, sideBarVisible, theaterId, theme, visible, width]);
 
   return ctx;
 }

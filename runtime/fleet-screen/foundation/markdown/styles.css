@@ -1496,6 +1496,24 @@ code.hljs {
 .openui-check-label { font-size: calc(var(--font-content-size) * 0.928571); color: var(--text-primary); overflow-wrap: anywhere; line-height: 1.4; }
 .openui-check-note { font-size: var(--t-xs); color: var(--openui-muted); overflow-wrap: anywhere; line-height: 1.35; }
 
+/* 모바일 터치 목표 크기(44px) 및 iOS 입력 확대 방지(16px 하한) */
+:root[data-view-mode="mobile"] .openui-button,
+[data-mobile-surface] .openui-button,
+:root[data-view-mode="mobile"] .openui-tab,
+[data-mobile-surface] .openui-tab,
+:root[data-view-mode="mobile"] .openui-collapsible-trigger,
+[data-mobile-surface] .openui-collapsible-trigger,
+:root[data-view-mode="mobile"] .openui-check-row,
+[data-mobile-surface] .openui-check-row { min-height: 44px; }
+:root[data-view-mode="mobile"] .openui-entity,
+[data-mobile-surface] .openui-entity { min-height: 52px; }
+:root[data-view-mode="mobile"] .openui-input,
+:root[data-view-mode="mobile"] .openui-select,
+[data-mobile-surface] .openui-input,
+[data-mobile-surface] .openui-select { height: 44px; font-size: max(16px, var(--font-content-size)); }
+:root[data-view-mode="mobile"] .openui-copy-inline,
+[data-mobile-surface] .openui-copy-inline { min-height: 32px; padding: 0 9px; }
+
 @container openui (max-width: 26em) {
   .openui-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); }
   .openui-step { grid-template-columns: 1.35em minmax(0, 1fr); row-gap: 0.15em; }
@@ -1528,11 +1546,18 @@ code.hljs {
   .openui-fact-value { flex-wrap: wrap; }
 }
 
+/* 폰 다크의 문제 잉크만 밝힌다. 톤 자체와 선은 그대로 두고 붉은 hue와 AA 대비를 보존한다. */
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"] .openui .is-bad {
+  --tone-ink: color-mix(in oklab, var(--coral-ink) 70%, var(--text-primary));
+}
+
 .openui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .markdown-body .openui table.openui-table { display: table; width: 100%; max-width: none; margin: 0; border-radius: 0; background: none; }
 .markdown-body .openui .openui-table th { background: none; }
-/* 채팅의 일반 표는 세로 줄·바탕 면을 쓴다. OpenUI에서는 헤더 아래 1px 헤어라인과 데이터 행 가로 구분선만 남긴다. */
-:is(.agent-chat, .group-chat) .markdown-body .openui table.openui-table { border: 0; background: none; }
+/* 채팅의 일반 표는 세로 줄·폰 바탕 면을 쓴다. OpenUI에서는 헤더 아래 1px 헤어라인과 데이터 행 가로 구분선만 남긴다. */
+:is(.agent-chat, .group-chat) .markdown-body .openui table.openui-table,
+:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body .openui table.openui-table,
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body .openui table.openui-table { border: 0; background: none; }
 .markdown-body .openui .openui-table :is(th, td), .markdown-body .openui .openui-table :is(th, td) + :is(th, td) { border-left: 0; border-bottom: 0; }
 .markdown-body .openui .openui-table thead th,
 .markdown-body .openui .openui-table thead th + th { border-bottom: 1px solid var(--hairline); }

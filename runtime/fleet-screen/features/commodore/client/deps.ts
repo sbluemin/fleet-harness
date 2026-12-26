@@ -29,6 +29,10 @@ export interface CommodoreClientDeps {
    * 없으면 목표 섹션이 서지 않고 작업 탭은 루틴만 둔다.
    */
   readonly tasksList?: CommodoreTasksList;
+  /** 폰 「지휘관 세션」 탭 본문과 확인 필요 수. 없으면 탭이 서지 않는다. */
+  readonly mobileSessions?: CommodoreMobileSessions;
+  /** 폰 사령관 세부의 이름·모양 편집 및 삭제 시트. */
+  readonly mobileActions?: CommodoreMobileActions;
   /** 콘솔 태스크포스 헤더에서 더 월드 원탁으로 이어가기 위한 선택 포트. */
   readonly worldRoundtable?: {
     readonly isEnabled: () => boolean;
@@ -56,4 +60,14 @@ export interface CommodoreTasksListProps {
 }
 export interface CommodoreTasksList {
   readonly List: ComponentType<CommodoreTasksListProps>;
+}
+
+export interface CommodoreMobileSessions {
+  readonly List: ComponentType<{ readonly commodoreId: string; readonly leave: (run: () => void) => void }>;
+  readonly useAttentionCount?: (commodoreId: string) => number;
+}
+
+export interface CommodoreMobileActions {
+  readonly editLook: (target: { readonly commodoreId: string; readonly label: string; readonly alias: string }) => void;
+  readonly delete: (commodoreId: string) => void;
 }
