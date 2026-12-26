@@ -247,4 +247,95 @@ describe("Single-Admiral handoff with The World", () => {
     expect(host.hopPhase()).toBe("console");
     expect(given.stage?.visible).toBe(false);
   });
+
+  it("holds the floating Admiral until the hop avatar paints and settles two frames, and cleans up on cancel or open", async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    let nextRafId = 1;
+    const rafMap = new Map<number, FrameRequestCallback>();
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafMap.set(id, cb);
+      rafQueue.push(cb);
+      return id;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      rafMap.delete(id);
+    }) as typeof window.cancelAnimationFrame;
+    cleanups.push(() => {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    });
+    const flushOneRaf = async (now = 16) => {
+      const pending = [...rafMap.entries()];
+      rafMap.clear();
+      rafQueue.length = 0;
+      await act(async () => {
+        for (const [, cb] of pending) cb(now);
+      });
+    };
+
+    const worldStore = await import("../features/the-world/client/world-store.js");
+    worldStore.unloadTheWorld();
+    const host = await worldHost({ spot: null });
+    const hopEl = () => host.element.querySelector<HTMLElement>('[data-testid="console-admiral-hop"]')!;
+
+    // 1. Entering while hop avatar has not painted keeps floating Console Admiral visible.
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    expect(host.hopPhase()).toBe("to-world");
+    expect(hopEl().dataset.waitingPaint).toBe("true");
+    expect(given.stage?.visible).toBe(true);
+    expect(host.world.isWorldHidden()).toBe(true);
+
+    // 2. Canceling while still waiting for paint immediately returns to console without jumping.
+    await act(async () => { host.world.setContext("console"); });
+    await host.render();
+    expect(host.hopPhase()).toBe("console");
+    expect(hopEl().dataset.waitingPaint).toBeUndefined();
+    expect(given.stage?.visible).toBe(true);
+
+    // 3. Re-entering: once hop avatar paints, wait 1 settle frame + 2 DRAWN_DELAY_FRAMES before hiding Console Admiral.
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    const avatarHost = hopEl().querySelector<HTMLElement>("[data-admiral-avatar]")!;
+    const canvas = hopEl().querySelector<HTMLCanvasElement>("canvas")!;
+    canvas.width = 130;
+    canvas.height = 130;
+    avatarHost.dataset.starFrames = "1";
+
+    await flushOneRaf(32); // poll detects paint -> schedules 1 settle frame
+    expect(hopEl().dataset.waitingPaint).toBe("true");
+    expect(given.stage?.visible).toBe(true);
+
+    await flushOneRaf(48); // settle frame done -> reveals hopEl, starts 2 DRAWN_DELAY_FRAMES
+    expect(hopEl().dataset.waitingPaint).toBeUndefined();
+    expect(given.stage?.visible).toBe(true);
+
+    await flushOneRaf(64); // DRAWN_DELAY_FRAMES frame 1 -> still holding floating Admiral
+    expect(given.stage?.visible).toBe(true);
+
+    await flushOneRaf(80); // DRAWN_DELAY_FRAMES frame 2 -> hides floating Admiral and starts hop
+    await host.render();
+    expect(given.stage?.visible).toBe(false);
+    expect(host.hopPhase()).toBe("to-world");
+
+    // 4. Reset to console, re-enter unpainted, and let world open -> settles cleanly to "world" with single Admiral.
+    await act(async () => { host.world.setContext("console"); });
+    await host.render();
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    expect(given.stage?.visible).toBe(true);
+
+    await act(async () => {
+      worldStore.enterTheWorld({ reducedMotion: true });
+      worldStore.cancelWorldEntryVeil();
+    });
+    await host.render();
+    expect(host.hopPhase()).toBe("world");
+    expect(given.stage?.visible).toBe(false);
+    expect(host.world.isWorldHidden()).toBe(false);
+    worldStore.unloadTheWorld();
+  });
 });
