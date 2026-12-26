@@ -24,6 +24,7 @@ import type { WorldAssetRegistry } from "../client/engine/world-asset-registry.j
 import { resolveActiveInteractTarget, useWorldShortcuts } from "../client/surfaces/use-world-shortcuts.js";
 import {
   beginWorldEntryReveal,
+  connectWorldStoreEvents,
   enterTheWorld,
   getWorldStoreSnapshot,
   mutateWorldActivityState,
@@ -608,6 +609,158 @@ describe("world activity framework contracts", () => {
     expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});
+  });
+
+  it("reconciles clear failure via GET and handles cross-console SSE clears while idle or mid-pickup", async () => {
+    const kv = new Map<string, string>();
+    const retained = new Map<string, unknown>();
+    const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
+    let serverItems: Record<string, number> = { "shell:a": 1 };
+    let serverUpdatedAt = 1000;
+    let failNextClear = true;
+    let releasePickup: (() => void) | null = null;
+    let pickupReturnsUpdatedAt = 3000;
+    let pickupReturnsItems: Record<string, number> = { "shell:b": 1 };
+
+    const makeStateResponse = (
+      updatedAt: number,
+      items: Record<string, number>,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      state: {
+        version: 1,
+        weatherMode: "clear",
+        auroraEnabled: true,
+        unlockedStamps: [],
+        caughtFishCounts: {},
+        releasedFishIds: [],
+        operationFlag: null,
+        pinnedDestinations: [],
+        mailboxReadKeys: [],
+        focusDailySessions: null,
+        activityItems: items,
+        activityRecords: {},
+        activityNotes: {},
+        updatedAt,
+      },
+      persisted: true,
+      persistedFields: ["weatherMode", "activityItems", "activityRecords", "activityNotes"],
+      updatedAt,
+      ...extra,
+    });
+
+    const emitWorldSse = (updatedAt: number, items: Record<string, number>) => {
+      const listeners = channelListeners.get("the-world");
+      if (!listeners) return;
+      const payload = { op: "state", ...makeStateResponse(updatedAt, items) };
+      for (const fn of listeners) fn(payload);
+    };
+
+    const fakeServer = {
+      key: "test-server-sse-clear",
+      connection: { kind: "home" },
+      storage: {
+        get: (k: string) => kv.get(k) ?? null,
+        set: (k: string, v: string | null) => {
+          if (v === null) kv.delete(k);
+          else kv.set(k, v);
+        },
+      },
+      sessionStorage: { get: () => null, set: () => {} },
+      isOpen: () => true,
+      isReadOnly: () => false,
+      request: async (_pathname: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET") {
+          return new Response(JSON.stringify(makeStateResponse(serverUpdatedAt, serverItems)), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (body.clearActivityState === true && failNextClear) {
+          failNextClear = false;
+          return new Response(JSON.stringify({ error: "temporary_error" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (body.activityMutation) {
+          await new Promise<void>((resolve) => {
+            releasePickup = resolve;
+          });
+          return new Response(
+            JSON.stringify(
+              makeStateResponse(pickupReturnsUpdatedAt, pickupReturnsItems, {
+                activityMutationResult: { applied: true },
+              }),
+            ),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify(makeStateResponse(serverUpdatedAt, serverItems)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      retain<T>(key: string, create: () => T): T {
+        if (!retained.has(key)) retained.set(key, create());
+        return retained.get(key) as T;
+      },
+      getRetained<T>(key: string): T | undefined {
+        return retained.get(key) as T | undefined;
+      },
+    } as unknown as ServerStore;
+
+    const detach = connectWorldStoreEvents(
+      {
+        subscribe(channel: string, listener: (payload: unknown) => void) {
+          let set = channelListeners.get(channel);
+          if (!set) {
+            set = new Set();
+            channelListeners.set(channel, set);
+          }
+          set.add(listener);
+          return () => set?.delete(listener);
+        },
+      },
+      fakeServer,
+    );
+
+    // 1. Initial load sees shell:a. Clear fails (503) -> reconcile GET restores shell:a so it never silently resurrects later.
+    getWorldStoreSnapshot(fakeServer);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:a": 1 });
+
+    resetWorldProgressData(fakeServer);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:a": 1 });
+
+    // 2. Another console clears activity state via SSE (updatedAt 2000) -> cleared here immediately.
+    serverItems = {};
+    serverUpdatedAt = 2000;
+    emitWorldSse(2000, {});
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
+
+    // 3. Mid-pickup SSE clear with NEWER updatedAt (3500 > pickup's 3000) defers until pickup resolves, then clears.
+    pickupReturnsUpdatedAt = 3000;
+    pickupReturnsItems = { "shell:b": 1 };
+    const p1 = mutateWorldActivityState({ itemDeltas: [{ id: "shell:b", delta: 1 }] }, fakeServer);
+    emitWorldSse(3500, {});
+    (releasePickup as (() => void) | null)?.();
+    await p1;
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
+
+    // 4. Mid-pickup SSE clear with OLDER updatedAt (3600 < pickup's 4000) defers and is skipped when pickup resolves.
+    pickupReturnsUpdatedAt = 4000;
+    pickupReturnsItems = { "shell:c": 1 };
+    const p2 = mutateWorldActivityState({ itemDeltas: [{ id: "shell:c", delta: 1 }] }, fakeServer);
+    emitWorldSse(3600, {});
+    (releasePickup as (() => void) | null)?.();
+    await p2;
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:c": 1 });
+
+    detach();
   });
 
   it("updates open overlay immediately when storage changes after mutate without closing the overlay", async () => {

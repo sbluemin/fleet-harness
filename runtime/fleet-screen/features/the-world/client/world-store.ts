@@ -2783,19 +2783,22 @@ export function useWorldWeatherMode(targetServer?: ServerStore | null): WorldWea
  * 독립 마운트(예: 데스크톱 컴패니언 대화 창)의 전용 SSE 허브에서
  * `the-world`·`commodore` 실시간 변경과 재연결 갱신을 월드 스토어에 연결한다.
  */
-export function connectWorldStoreEvents(events: ClientConsoleEventsCapability): () => void {
+export function connectWorldStoreEvents(
+  events: ClientConsoleEventsCapability,
+  explicitServer?: ServerStore | null,
+): () => void {
   const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (!server || bucket.disposed) return;
     handleTheWorldSseEvent(server, bucket, payload);
   });
   const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (!server || bucket.disposed) return;
     handleCommodoreSseEvent(server, bucket, payload);
   });
   const offReconnect = events.onReconnect?.(() => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (server && !bucket.disposed && server.isOpen()) {
       void loadWorldServerState(server, bucket, { force: true });
     }
@@ -5571,7 +5574,12 @@ async function clearWorldActivityStateOnServer(
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ clearActivityState: true }),
     });
-    if (!res.ok || bucket.disposed) return;
+    if (!res.ok || bucket.disposed) {
+      if (!bucket.disposed && bucket.activityClearGen === clearGen) {
+        void loadWorldServerState(server, bucket, { force: true });
+      }
+      return;
+    }
     const data = await res.json() as TheWorldStateResponse;
     if (bucket.disposed || !data?.state) return;
     bucket.worldStateServerAvailable = true;
@@ -5583,7 +5591,10 @@ async function clearWorldActivityStateOnServer(
       expectedActivityClearGen: clearGen,
     });
   } catch {
-    // 구 호스트(400) 또는 일시 오류 시 재전송하지 않는다.
+    // 구 호스트(400) 또는 일시 오류 시 재전송하지 않고 서버 상태를 한 번 다시 읽어 맞춘다.
+    if (!bucket.disposed && bucket.activityClearGen === clearGen) {
+      void loadWorldServerState(server, bucket, { force: true });
+    }
   } finally {
     for (const field of activityFields) {
       bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
