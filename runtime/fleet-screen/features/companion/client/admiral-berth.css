@@ -1,0 +1,31 @@
+/* 접어 둔 작전 입안. 갑판과 같은 면이라 다시 펴면 이어진 것으로 보인다. */
+.companion-admiral-berth {
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  max-width: 300px;
+  margin: 0;
+  padding: 8px 15px 9px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--admiral-stage-deck-bg) 95%, transparent);
+  box-shadow: var(--admiral-stage-deck-shadow);
+  color: var(--admiral-stage-strong);
+  font: var(--weight-regular) var(--t-base) / 1.45 var(--font-ui);
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  animation: companion-berth-in 300ms var(--ease-spring);
+}
+
+.companion-admiral-berth b { display: block; color: var(--admiral-stage-accent); font: var(--weight-bold) var(--t-base) / 1.4 "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif; }
+.companion-admiral-berth span { display: block; font-weight: var(--weight-bold); }
+.companion-admiral-berth:hover { background: var(--admiral-stage-deck-bg); }
+.companion-admiral-berth:focus-visible { outline: none; box-shadow: var(--admiral-stage-focus); }
+@keyframes companion-berth-in { from { opacity: 0; transform: translateY(8px) scale(0.95); } }
+.companion-overlay-stage[data-companion-reduced] .companion-admiral-berth { animation: none; }
+@media (prefers-reduced-motion: reduce) { .companion-admiral-berth { animation: none; } }
+@media (forced-colors: active) { .companion-admiral-berth { border: 1px solid CanvasText; } }

@@ -904,18 +904,16 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   useEffect(() => canOpenInlineStage ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage]);
 
   const handlePlanPick = useCallback(() => {
-    if (nav?.openPlanning) {
-      nav.openPlanning();
-      return;
-    }
-    void enterAdmiralPlanning();
+    void enterAdmiralPlanning().then((entered) => { if (entered && serverPlan) nav?.openPlanning?.(); });
     if (!serverPlan) inputRef.current?.focus({ preventScroll: true });
   }, [inputRef, nav, serverPlan]);
 
   const handlePlanSend = useCallback(() => {
     setRingPulseSend((n) => n + 1);
     setPreviewShips(null);
-  }, []);
+    // 첫 줄은 이 자리에서 쓰고, 보내는 순간 제독이 선 자리에서 잇는다.
+    nav?.openPlanning?.();
+  }, [nav]);
 
   const handleStageType = useCallback(() => { setRingPulseKey((n) => n + 1); }, []);
 
@@ -1196,10 +1194,10 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       type="button"
       className="admiral-plan-resume"
       data-testid="admiral-plan-resume-btn"
-      onClick={() => nav?.openPlanning ? nav.openPlanning() : void enterAdmiralPlanning()}
+      onClick={handlePlanPick}
     >
       {serverPlan.name ? <strong>〈{serverPlan.name}〉</strong> : null}
-      <span>{t(nav?.openPlanning ? "admiral.plan.resumeInConsole" : "admiral.plan.resume")}</span>
+      <span>{t("admiral.plan.resume")}</span>
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>
   ) : null;
@@ -1246,7 +1244,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           </>
         )}
         onPlanPick={handlePlanPick}
-        onPlanSend={canOpenInlineStage ? handlePlanSend : undefined}
+        onPlanSend={handlePlanSend}
         ringHost={composerOnly ? stageHost : null}
       />
     </footer>

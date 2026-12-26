@@ -134,9 +134,9 @@ export interface CompanionStateSnapshot {
   readonly chatOpen: boolean;
   /** 채팅이 열려 있으면 어느 서버의 제독과 이야기하는지. */
   readonly chatConnectionId: string | null;
-  /** 열린 채팅 창이 입안 무대를 보이고 있다. 출항 연출이 끝날 때까지 참이다. */
+  /** 갑판에 제독이 함께 선다. 갑판이 걷힐 때까지 바탕화면의 제독은 내린다. */
   readonly chatPlanning: boolean;
-  /** 채팅 창이 앞에 있다. 입안 창은 다른 앱을 누르면 닫히지 않고 뒤로 가므로 `chatOpen`과 다를 수 있다. */
+  /** 채팅 창이 그려져 앞에 있다. 퀵 입력은 카드가 제자리에 그려진 뒤에야 참이다. */
   readonly chatInFront: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
@@ -157,6 +157,29 @@ export interface CompanionChatTarget {
   readonly measured?: true;
   /** 접었지만 제독 곁의 말이 아직 그려지지 않았다. 카드는 남고 말은 카드 크기로 기다린다. */
   readonly folding?: true;
+  /** 작전 입안의 갑판이 설 자리. */
+  readonly deck?: CompanionDeckTarget;
+}
+
+export interface CompanionDeckTarget {
+  /** 작업 영역의 크기. */
+  readonly area: { readonly width: number; readonly height: number };
+  /** 창 왼쪽 위에서 잰 작업 영역의 시작. */
+  readonly offset: { readonly x: number; readonly y: number };
+  readonly anchor: CompanionAnchor | null;
+  /** 퀵 입력에서 넓어졌으면 그 카드의 자리. 작업 영역 왼쪽 위에서 잰다. */
+  readonly from?: CompanionBounds;
+}
+
+/** 갑판에서 누를 수 있는 자리와, 제독을 끌어 옮긴 자리. */
+export interface CompanionDeckInput {
+  /** 창 왼쪽 위에서 잰다. */
+  readonly rects: readonly CompanionBounds[];
+  /** 움직이는 중이라 창을 모양대로 자르지 않는다. */
+  readonly moving: boolean;
+  readonly anchor?: CompanionAnchor;
+  /** 접는 움직임이 끝났다. 창을 거둔다. */
+  readonly gone?: true;
 }
 
 /** 퀵 입력의 높이와, 카드 밖으로 편 것이 네 쪽으로 넘친 만큼. */
@@ -360,13 +383,10 @@ export interface CompanionPointerInput {
   readonly shape?: CompanionBounds[] | "drag";
 }
 
-function validateSetPointerPassthroughArgs(raw: unknown): CompanionPointerInput | null {
-  if (!isPlainRecord(raw) || typeof raw.passthrough !== "boolean") return null;
-  if (raw.shape === undefined) return { passthrough: raw.passthrough };
-  if (raw.shape === "drag") return { passthrough: false, shape: "drag" };
-  if (!Array.isArray(raw.shape) || raw.shape.length > 32) return null;
+function readShape(raw: unknown, limit: number): CompanionBounds[] | null {
+  if (!Array.isArray(raw) || raw.length > limit) return null;
   const shape: CompanionBounds[] = [];
-  for (const rect of raw.shape) {
+  for (const rect of raw) {
     if (!isPlainRecord(rect)) return null;
     const { x, y, width, height } = rect;
     if (!isSpan(x, MAX_ANCHOR_COORD) || !isSpan(y, MAX_ANCHOR_COORD) ||
@@ -374,7 +394,26 @@ function validateSetPointerPassthroughArgs(raw: unknown): CompanionPointerInput 
         ![x, y, width, height].every(Number.isInteger)) return null;
     shape.push({ x, y, width, height });
   }
-  return { passthrough: raw.passthrough, shape };
+  return shape;
+}
+
+function validateSetPointerPassthroughArgs(raw: unknown): CompanionPointerInput | null {
+  if (!isPlainRecord(raw) || typeof raw.passthrough !== "boolean") return null;
+  if (raw.shape === undefined) return { passthrough: raw.passthrough };
+  if (raw.shape === "drag") return { passthrough: false, shape: "drag" };
+  const shape = readShape(raw.shape, 32);
+  return shape && { passthrough: raw.passthrough, shape };
+}
+
+/** 말풍선, 사령관, 펼친 메뉴까지 센다. */
+const MAX_DECK_RECTS = 96;
+
+function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
+  if (!isPlainRecord(raw) || typeof raw.moving !== "boolean") return null;
+  const rects = readShape(raw.rects, MAX_DECK_RECTS);
+  const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
+  if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true)) return null;
+  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {
@@ -640,6 +679,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validateQuickSizeArgs,
+  }),
+  /** 갑판의 모양이 바뀌었다. 나머지 투명한 자리는 뒤 앱의 것이다. */
+  setDeck: defineCompanionAction<"companion.setDeck", CompanionDeckInput, { readonly ok: true }>({
+    name: "companion.setDeck",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateDeckArgs,
   }),
   /** 채팅의 변이나 모서리를 끌고 있다. */
   resizeChat: defineCompanionAction<"companion.resizeChat", CompanionResizeChatInput, { readonly ok: true }>({

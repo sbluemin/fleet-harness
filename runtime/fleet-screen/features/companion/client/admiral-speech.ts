@@ -1,10 +1,11 @@
 import type { AdmiralEvent } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
-/** 제독 곁에 띄울 말. 사람이 건넨 말, 그 말에 온 답, 답 없이 끝남이다. */
+/** 제독 곁에 띄울 말. 사람이 건넨 말, 그 말에 온 답, 답 없이 끝남, 작전을 개시했다는 알림이다. */
 export type AdmiralSpeech =
   | { readonly kind: "said"; readonly text: string }
   | { readonly kind: "replied"; readonly text: string }
-  | { readonly kind: "silent" };
+  | { readonly kind: "silent" }
+  | { readonly kind: "launched"; readonly text: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -44,6 +45,7 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       text = "";
       return { kind: "said", text: entry.text };
     }
+    if (entry.kind === "text" && entry.launched === true && typeof entry.text === "string") return { kind: "launched", text: entry.text };
     if (entry.kind === "clear") {
       const wasWaiting = waiting;
       waiting = false;

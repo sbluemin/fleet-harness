@@ -284,6 +284,7 @@ type NonMainActionName =
   | "companion.openExternal"
   | "companion.talk"
   | "companion.setQuickSize"
+  | "companion.setDeck"
   | "companion.pickImages"
   | "companion.pointerPressed"
   | "companion.wordsShown"

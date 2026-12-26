@@ -71,6 +71,8 @@ interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
   readonly placeholder: string;
   /** 보내는 말이 작전 입안의 말이다. */
   readonly plan: boolean;
+  /** 입안 중에 이 사령관에게 직접 말한다. */
+  readonly planTo?: string | undefined;
   readonly onType: () => void;
   readonly onSend: () => void;
 }
@@ -310,7 +312,7 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
 }
 
 /** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
-export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, onType, onSend }: AdmiralComposerRowProps) {
+export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, planTo, onType, onSend }: AdmiralComposerRowProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -345,7 +347,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const ok = await sendAdmiralMessage(text, language, {
       references: value.references.map(outgoingReference),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
-      ...(plan ? { plan: true } : {}),
+      ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
@@ -355,7 +357,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       await draft.compositionSettled();
       draft.set(prependUnsent(value, draft.read()));
     }
-  }, [draft, inputRef, language, onSend, onSent, plan, sending]);
+  }, [draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {

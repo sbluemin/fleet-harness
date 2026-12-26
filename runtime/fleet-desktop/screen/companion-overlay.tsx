@@ -264,7 +264,7 @@ function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): st
   return shortcut?.status === "registered" ? shortcut.accelerator : null;
 }
 
-/** 다른 앱 뒤에 있는 채팅은 화면에 없는 것과 같다. 그동안 제독은 평소처럼 걷고 목록을 연다. */
+/** 아직 그려지지 않은 채팅은 화면에 없는 것과 같다. */
 function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
   return state.chatOpen && state.chatInFront === false;
 }
@@ -290,8 +290,8 @@ export function mountCompanionOverlayDocument(
 
   let talk = readAdmiralTalk(bootstrap.talk);
   let quickBounds: CompanionBounds | null = null;
-  /** 다른 앱 뒤로 간 입안 창은 제독에게 접힌 것과 같다. */
-  const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away", planning: false } : talk;
+  /** 아직 그려지지 않은 퀵 입력은 제독에게 접힌 것과 같다. */
+  const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away" } : talk;
 
   /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 자리를 붙여 넘긴다. */
   const summonAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {

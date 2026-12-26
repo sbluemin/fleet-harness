@@ -6,6 +6,7 @@ import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/p
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
+import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import type { CompanionAdmiralSource } from "../../../../features/companion/client/companion-admiral-source.js";
 import type { Companion3dRuntimeHandle } from "../../../../features/companion/client/companion-3d-runtime.js";
 import { CompanionOverlayStage, type CompanionMenuToggle } from "../../../../features/companion/client/companion-overlay-stage.js";
@@ -16,7 +17,6 @@ import { getWorldStoreSnapshot, subscribeWorldStore } from "../../../../features
 import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useConsoleLocale } from "../i18n/index.js";
-import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import { useOptionalSlotValue, useScreenSlots, useScreenStorage } from "../runtime/screen-context.js";
@@ -111,8 +111,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionAdmiralSource | null>(null);
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
-  /** 입안 무대 안에도 제독이 서므로, 그동안 화면 위의 제독은 내린다. 바탕화면과 같다. */
-  const { planning } = ui;
+  /** 갑판에는 제독도 함께 선다. 갑판이 걷힐 때까지 화면 위의 제독은 내린다. 바탕화면과 같다. */
+  const planning = ui.form === "deck";
+  const [decked, setDecked] = useState(false);
+  if (planning && !decked) setDecked(true);
+  /** 갑판은 퀵 입력 카드에서 넓어진다. */
+  const deckFrom = useRef<CompanionBounds | null>(null);
+  const noteQuickBounds = useCallback((bounds: CompanionBounds | null) => {
+    if (bounds) deckFrom.current = bounds;
+    setQuickBounds(bounds);
+  }, []);
   /** 퀵 입력이 선 자리. 완료 두 줄이 비켜 선다. */
   const [quickBounds, setQuickBounds] = useState<CompanionBounds | null>(null);
   /** 대화창을 열기 전에 쓰던 자리. 닫으면 초점을 돌려준다. */
@@ -141,6 +149,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   if (shown !== opened) {
     setOpened(shown);
     if (shown) {
+      deckFrom.current = null;
       setAnchor(findAnchor());
       const active = document.activeElement;
       returnFocusRef.current = active instanceof HTMLElement && active !== document.body && !layerRef.current?.contains(active) ? active : null;
@@ -183,11 +192,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [send, shown]);
 
   const callbacks = useMemo<CompanionOverlayHostCallbacks>(() => ({
-    onTalk(event) {
-      // 월드에는 입안 무대를 펼 자리가 없다.
-      if (event.type === "chat" && event.mode === "plan" && theWorld?.getContext() === "world") openAdmiralPlanningInConsole();
-      else send(event);
-    },
+    onTalk: send,
     onOpenFlow: () => openFleetFlow(),
     onResumeWriting: focusAdmiralComposer,
     onPositionChange: (position) => rememberConsoleAdmiral(storage, { position }),
@@ -207,7 +212,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       close();
       store.update({ hidden: true });
     },
-  }), [close, companion, send, storage, store, theWorld]);
+  }), [close, companion, send, storage, store]);
 
   const roamConfig = useMemo(() => ({
     keepOut: (): readonly CompanionKeepOutRect[] => {
@@ -248,16 +253,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     const onKeyDown = (event: KeyboardEvent): void => {
       const focused = document.activeElement;
       if (focused !== null && focused !== document.body && !layerRef.current?.contains(focused)) return;
-      if (!admiralChatShouldClose(event, layerRef.current, getConsoleAreaPopupRoot(), store.get().planning)) return;
+      if (!admiralChatShouldClose(event, layerRef.current, getConsoleAreaPopupRoot())) return;
       event.preventDefault();
       close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, inWorld, shown, store]);
+  }, [close, inWorld, shown]);
 
   if (width <= 0 || height <= 0) return null;
-  const still = ui.hidden || filming || planning ? null : (
+  const still = ui.hidden || filming || decked ? null : (
     <StillAdmiral
       area={workArea}
       initialPosition={memory.position}
@@ -274,12 +279,26 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       // 월드는 창 전체의 Enter와 스페이스를 듣는다. 제독을 누르는 키는 넘기지 않는다.
       onKeyDown={(event) => { if (inWorld && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); }}
     >
-      {shown ? (
+      {decked && !filming ? (
+        <AdmiralDeck
+          key={server.id}
+          language={language}
+          open={planning}
+          area={workArea}
+          anchor={anchor}
+          from={deckFrom.current}
+          onTalk={send}
+          onGone={() => setDecked(false)}
+          onOpenConsole={openFleetFlow}
+          onMove={setAnchor}
+        />
+      ) : null}
+      {shown && !planning ? (
         <ConsoleAdmiralPopover
           server={server}
           talk={ui}
           onTalk={send}
-          onQuickBounds={setQuickBounds}
+          onQuickBounds={noteQuickBounds}
           language={language}
           theWorld={inWorld ? theWorld : null}
           area={workArea}
@@ -299,7 +318,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             serverConnectionId={server.id}
             connections={connections}
             workArea={workArea}
-            visible={!ui.hidden && !filming && !planning}
+            visible={!ui.hidden && !filming && !decked}
             theme={theme}
             locale={language}
             talk={ui}

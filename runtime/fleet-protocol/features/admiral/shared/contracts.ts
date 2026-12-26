@@ -657,7 +657,7 @@ export interface AdmiralUndelivered {
 
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -666,7 +666,7 @@ export type AdmiralTranscriptEntry =
 
 export type AdmiralTranscriptInput =
   | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }

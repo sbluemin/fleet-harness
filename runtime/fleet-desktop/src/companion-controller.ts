@@ -16,8 +16,7 @@ import {
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
-  computeCompanionPlanningBounds,
-  fitCompanionBounds,
+  computeAdmiralDeckRoom,
   resizeCompanionBounds,
   type AdmiralWaysPlacement,
   type CompanionBounds,
@@ -43,6 +42,8 @@ import {
   type CompanionOverlayPointerState,
   type CompanionPickedImages,
   type CompanionPointerInput,
+  type CompanionDeckInput,
+  type CompanionDeckTarget,
   type CompanionQuickSizeInput,
   type CompanionResizeChatInput,
   type CompanionSavedPosition,
@@ -72,7 +73,10 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
  */
 
 /** Space를 옮기면 알림과 포커스 잃음의 순서가 정해져 있지 않다. 이 안에 이어지면 한 번의 이동으로 본다. */
-const SPACE_SWITCH_BLUR_MS = 500;
+/** 갑판의 그림자와 눈금이 번지는 폭. */
+const DECK_RIM = 28;
+/** 갑판이 내려가고 제독이 제자리로 돌아가기까지. 안쪽이 먼저 알리면 바로 거둔다. */
+const DECK_FOLD_LIMIT_MS = 700;
 const MACOS_OVERLAY_POINTER_POLL_MS = 50;
 const MACOS_OVERLAY_POINTER_IDLE_1_MS = 200;
 const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
@@ -260,6 +264,7 @@ export interface CompanionController {
   talk(input: CompanionTalkInput): { readonly ok: true };
   /** 퀵 입력에 담긴 것의 높이와, 카드 밖으로 편 목록이 넘친 만큼. */
   setQuickSize(size: CompanionQuickSizeInput): { readonly ok: true };
+  setDeck(input: CompanionDeckInput): { readonly ok: true };
   /** 채팅의 변이나 모서리를 끌고 있다. 손을 떼면 크기를 기억한다. */
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
@@ -504,9 +509,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
   let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
-  /** 입안 창이 다른 앱 뒤로 갔다. 일반 대화는 포커스를 잃으면 닫히므로 입안 중에만 참이 된다. */
-  let chatBehind = false;
-  let conversationBounds: CompanionBounds | null = null;
+  /** 갑판이 퀵 입력에서 넓어졌으면 그 카드의 자리. */
+  let deckFrom: CompanionBounds | null = null;
+  /** 갑판에서 누를 수 있는 자리. 창 왼쪽 위에서 잰다. */
+  let deckRects: readonly CompanionBounds[] = [];
+  let deckMoving = true;
+  /** 접힌 갑판이 아직 내려가는 중이다. 안쪽이 끝났다고 알리지 못해도 거둔다. */
+  let deckFoldTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * 퀵 입력이 보이기까지. 카드가 제자리에 그려지기를 기다리다(`waiting`) 창을 보이고(`unveiled`), 화면에 오른 뒤에야 제독 곁의 말을
    * 거둔다(`shown`). 둘 다 없는 순간을 만들지 않는다.
@@ -525,7 +534,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   let unsubscribeDisplays: (() => void) | null = null;
   let unsubscribeActiveSpace: (() => void) | null = null;
-  let spaceChangedAt = Number.NEGATIVE_INFINITY;
   let quitting = false;
   let disposed = false;
 
@@ -667,7 +675,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (gen !== fullScreenMonitorGeneration || !shouldMonitorWindowsFullScreen()) return;
         // 사람이 앞에 띄운 채팅과 함께 있으면 전체 화면에서도 제독을 숨기지 않는다.
         if (isFullScreen !== true) showOverlayAfterFullScreen();
-        else if (!chatOpen || chatBehind) hideOverlayForFullScreen();
+        else if (!chatOpen) hideOverlayForFullScreen();
       })
       .catch(() => undefined)
       .finally(() => {
@@ -723,18 +731,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   /**
-   * 대화 창은 전체 화면 앱을 포함해 어디서나 맨 앞에 뜬다. 입안 창은 보통 창처럼 연 Space에 남는다.
+   * 대화 창은 전체 화면 앱을 포함해 어디서나 맨 앞에 뜬다.
    * 프로세스 종류를 바꾸면 Dock 아이콘이 사라져 콘솔로 돌아갈 길이 끊기므로 그대로 둔다.
    */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    if (chatPlanning || nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
+    if (nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
     else chatWindow.setAlwaysOnTop(true, "floating");
     if (platform !== "darwin") return;
-    chatWindow.setVisibleOnAllWorkspaces?.(!chatPlanning, {
-      visibleOnFullScreen: !chatPlanning,
-      skipTransformProcessType: true,
-    });
+    chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   };
 
   /** 화면에서 잰 카드의 자리. */
@@ -761,6 +766,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     applyChatHits();
   };
 
+  /** 갑판과 머리 위의 말, 제독이 뛰어오르는 길까지 들어가는 방을 잡는다. 안쪽이 바뀌어도 창은 그대로다. */
+  const placeDeck = (): void => {
+    if (!chatWindow || chatWindow.isDestroyed()) return;
+    const room = computeAdmiralDeckRoom(workArea, chatAnchor);
+    chatWindow.setBounds(room);
+    roomSize = { width: room.width, height: room.height };
+    cardInRoom = { x: 0, y: 0, width: room.width, height: room.height };
+    applyChatHits();
+  };
+
+  const pointInRects = (x: number, y: number, rects: readonly CompanionBounds[]): boolean => rects.some((rect) => isPointInBounds(x, y, rect));
+
   /** 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
@@ -770,7 +787,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatPassthrough = !chatOpen;
         chatWindow.setIgnoreMouseEvents(chatPassthrough);
       }
-      if (!chatOpen) return;
+      if (!chatOpen && deckFoldTimer === null) return;
+      const { width: roomWidth, height: roomHeight } = roomSize;
+      if (deckFoldTimer !== null || talk.form === "deck") {
+        // 창 모양 밖은 그림도 잘린다. 움직이는 동안에는 자르지 않고, 멈춘 뒤에는 그림자와 눈금까지 남긴다.
+        const shown = deckMoving || deckFoldTimer !== null || deckRects.length === 0
+          ? [{ x: 0, y: 0, width: roomWidth, height: roomHeight }]
+          : deckRects.map((rect) => {
+            const x = Math.max(0, rect.x - DECK_RIM);
+            const y = Math.max(0, rect.y - DECK_RIM);
+            return { x, y, width: Math.max(1, Math.min(roomWidth, rect.x + rect.width + DECK_RIM) - x), height: Math.max(1, Math.min(roomHeight, rect.y + rect.height + DECK_RIM) - y) };
+          });
+        chatWindow.setShape?.(shown);
+        return;
+      }
       const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
       const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
@@ -786,7 +816,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const cursor = deps.displays.getCursorScreenPoint?.();
     if (platform !== "darwin" || !cursor) return;
     // 크기를 바꾸는 손은 카드보다 앞서 간다. 끝날 때까지 창이 붙든다.
-    const passes = !chatOpen || resizeStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow));
+    const passes = !chatOpen || (talk.form === "deck"
+      ? !pointInRects(cursor.x - cardBounds().x, cursor.y - cardBounds().y, deckRects)
+      : resizeStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow)));
     if (passes === chatPassthrough) return;
     chatPassthrough = passes;
     chatWindow.setIgnoreMouseEvents(passes, { forward: true });
@@ -847,7 +879,27 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const setTalk = (next: AdmiralTalk): void => {
     talk = next;
     chatOpen = next.form !== "away";
-    chatPlanning = next.planning;
+    // 갑판에는 제독도 함께 선다. 다 내려간 뒤에 바탕화면의 제독이 이어 선다.
+    if (next.form === "deck") chatPlanning = true;
+  };
+
+  const endDeckFold = (): void => {
+    if (deckFoldTimer !== null) clearTimeout(deckFoldTimer);
+    deckFoldTimer = null;
+    deckFrom = null;
+    deckRects = [];
+    deckMoving = true;
+    chatPlanning = talk.form === "deck";
+  };
+
+  const deckTarget = (): CompanionDeckTarget => {
+    const room = cardBounds();
+    return {
+      area: { width: workArea.width, height: workArea.height },
+      offset: { x: workArea.x - room.x, y: workArea.y - room.y },
+      anchor: chatAnchor,
+      ...(deckFrom ? { from: deckFrom } : {}),
+    };
   };
 
   const currentChatTarget = (): CompanionChatTarget => ({
@@ -858,6 +910,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(foldTimer !== null ? { folding: true as const } : {}),
     ...(talk.form === "quick" ? { quickBounds: quickBoundsInWorkArea() } : {}),
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
+    ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
   });
 
   const emitStateChanged = (): void => {
@@ -990,10 +1043,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const overlayBounds = overlayWindow.getContentBounds?.() ?? overlayWindow.getBounds?.() ?? workArea;
     const coveredByChat =
       chatOpen
-      && !chatBehind
       && chatWindow !== null
       && !chatWindow.isDestroyed()
       && chatWindow.isVisible()
+      && talk.form !== "deck"
       && isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow));
 
     const next: CompanionOverlayPointerState =
@@ -1064,8 +1117,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           height: workArea.height,
         });
       }
-      if (chatOpen && !chatPlanning) {
-        placeCard(chatBounds(), true);
+      if (chatOpen) {
+        if (talk.form === "deck") placeDeck();
+        else placeCard(chatBounds(), true);
         emitChatTargetChanged();
       }
       emitDisplayChanged();
@@ -1076,12 +1130,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     } else if (displaysListChanged) {
       emitDisplayChanged();
     }
-    // 입안 창은 제독과 다른 모니터에 있을 수 있어, 제독의 작업 영역이 그대로여도 다시 맞춘다.
-    if (chatPlanning && chatWindow && !chatWindow.isDestroyed()) {
-      const current = cardBounds();
-      placeCard(fitCompanionBounds(workAreaAround(current), current), true);
-      emitChatTargetChanged();
-    }
     if (platform === "darwin" && (changed || displaysListChanged)) syncFullScreenMonitor();
     if (displaysListChanged) {
       emitStateChanged();
@@ -1090,20 +1138,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  /**
-   * macOS 패널은 모든 Space를 따라다녀, 뒤로 보낸 입안 창이 옮겨 간 Space의 앱을 가린다. 그때만 감춘다.
-   * 닫은 것이 아니므로 상태와 크기, 자리는 그대로 두고 제독이나 단축키가 지금 Space에 다시 띄운다.
-   */
-  const tuckPlanningAway = (): void => {
-    if (chatPlanning && chatWindow && !chatWindow.isDestroyed()) chatWindow.hide();
-  };
-
   const ensureDisplaySubscription = (): void => {
     if (unsubscribeDisplays) return;
     unsubscribeDisplays = deps.displays.subscribe(handleDisplayMetricsChanged);
     unsubscribeActiveSpace = deps.subscribeActiveSpace?.(() => {
-      spaceChangedAt = now();
-      if (chatBehind) tuckPlanningAway();
       syncFullScreenMonitor();
     }) ?? null;
   };
@@ -1113,7 +1151,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     unsubscribeDisplays = null;
     unsubscribeActiveSpace?.();
     unsubscribeActiveSpace = null;
-    spaceChangedAt = Number.NEGATIVE_INFINITY;
   };
 
   /**
@@ -1193,8 +1230,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setTalk(next);
     chatConnectionId = null;
     chatAnchor = null;
-    chatBehind = false;
-    conversationBounds = null;
     resizeStart = null;
   };
 
@@ -1326,7 +1361,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  const isChatInFront = (): boolean => chatOpen && !chatBehind && (talk.form !== "quick" || quickStage === "shown");
+  const isChatInFront = (): boolean => chatOpen && (talk.form !== "quick" || quickStage === "shown");
 
   const showQuick = (): void => {
     quickShownTimer = null;
@@ -1393,6 +1428,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setTimeout(() => { if (!chatOpen && foldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
   };
 
+  /** 갑판이 다 내려갔다. 바탕화면의 제독을 다시 세우고 창을 거둔다. */
+  const finishDeckFold = (): void => {
+    if (deckFoldTimer === null) return;
+    endDeckFold();
+    emitStateChanged();
+    // 제독이 그려지기 전에 창을 거두면 한 번 깜빡인다.
+    setTimeout(() => { if (!chatOpen && deckFoldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
+  };
+
   /** 창을 접는다. 답을 기다리는 말처럼 접힌 뒤에도 남는 것은 `next`에 있다. */
   const closeChatInternal = (
     emit = true,
@@ -1404,12 +1448,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearPendingSelection();
     stopFold();
     const wasOpen = chatOpen;
-    const wasPlanning = chatPlanning;
-    // 다른 앱 뒤에 있던 창을 닫을 때는 사람이 쓰던 앱의 포커스를 건드리지 않는다.
-    if (chatBehind) restoreFocus = false;
+    const lowersDeck = emit && wasOpen && talk.form === "deck" && overlayVisible;
     resetChatSelection(next);
     if (chatWindow && !chatWindow.isDestroyed()) {
-      const folds = emit && wasOpen && next.words !== null && overlayVisible;
+      const folds = !lowersDeck && emit && wasOpen && next.words !== null && overlayVisible;
       const releases = !deps.showChatInactive && restoreFocus && wasOpen;
       // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리고 창을
       // 숨기는 것으로 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 쓰지 않는다. 바로 넘기지 못했으면 말이 그려진 뒤로 미룬다.
@@ -1420,8 +1462,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         stopChatHits();
         applyChatHits();
         foldTimer = setTimeout(finishFold, WORDS_HANDOFF_MS);
-      } else hideChatWindow();
-      if (wasPlanning) applyChatLayer();
+      } else if (lowersDeck) {
+        // 갑판이 내려가는 동안 창을 남긴다. 누르는 것은 이미 뒤 앱의 것이다.
+        stopChatHits();
+        deckFoldTimer = setTimeout(finishDeckFold, DECK_FOLD_LIMIT_MS);
+        applyChatHits();
+      } else {
+        endDeckFold();
+        hideChatWindow();
+      }
     }
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
     // 함께 숨겨지므로(showInactive로도 복구되지 않음) app.hide()를 쓰지 않고 chatWindow.blur()+hide() 후
@@ -1468,12 +1517,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     else present();
   };
 
-  /** 다른 앱 뒤로 간 입안 창을 크기와 자리 그대로 앞으로 가져온다. */
-  const bringPlanningToFront = (): void => {
-    clearOverlayHover();
-    presentChat(chatBehind ? captureFrontmostBeforeActivate() : null);
-  };
-
   const createChat = (bounds: CompanionBounds): void => {
     const created = deps.createChatWindow(roomAround(bounds));
     const createdContents = created.webContents;
@@ -1507,24 +1550,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     created.on("blur", () => {
       if (created !== chatWindow || !chatOpen || quitting || disposed || created.isDestroyed()) return;
       if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
-      if (chatPlanning) {
-        if (chatBehind) return;
-        chatBehind = true;
-        if (now() - spaceChangedAt < SPACE_SWITCH_BLUR_MS) tuckPlanningAway();
-        previousFrontAppPid = null;
-        emitStateChanged();
-        return;
-      }
       // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
       runTalk({ type: "outside" });
     });
-    created.on("focus", () => {
-      if (created !== chatWindow || !chatBehind) return;
-      chatBehind = false;
-      clearOverlayHover();
-      emitStateChanged();
-    });
-
     // 명시적 종료·업데이트 재시작(`quitting || disposed`)이 아니면 창 닫기를 숨김으로 전환해 재선택 지연을 없앤다.
     created.on("close", (rawEvent: unknown) => {
       if (quitting || disposed || !enabled) return;
@@ -1609,7 +1637,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
     if (!deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
-    placeCard(bounds, !chatWindow.isVisible());
+    if (talk.form === "deck") placeDeck();
+    else placeCard(bounds, !chatWindow.isVisible());
 
     // 채팅창이 열리거나 이동할 때 오버레이 호버 이름표 잔상을 즉시 정리한다.
     clearOverlayHover();
@@ -1725,21 +1754,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const hasOpenChat = (): boolean =>
-    chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && (chatPlanning || chatWindow.isVisible());
-
-  const enterPlanning = (): void => {
-    if (!chatWindow || chatWindow.isDestroyed()) return;
-    const current = conversationBounds ?? cardBounds();
-    conversationBounds = current;
-    applyChatLayer();
-    placeCard(computeCompanionPlanningBounds(workAreaAround(current), current, chatAnchor));
-  };
-
-  const leavePlanning = (): void => {
-    applyChatLayer();
-    if (conversationBounds) placeCard(fitCompanionBounds(workAreaAround(conversationBounds), conversationBounds));
-    conversationBounds = null;
-  };
+    chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
 
   /** 규칙을 돌리고, 바뀐 만큼만 창을 맞춘다. 무엇이 열리고 닫힐지는 여기서 정하지 않는다. */
   const runTalk = (
@@ -1757,8 +1772,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const movesServer = chatConnectionId !== null && connectionId !== chatConnectionId;
     const next = (movesServer ? stepAdmiralTalkElsewhere : stepAdmiralTalk)(before, event);
     if (next === before && !movesServer) {
-      // 입안하던 창을 다시 불렀다. 다른 앱 뒤에 있으면 앞으로 가져온다.
-      if (before.planning && (event.type === "press" || event.type === "summon" || event.type === "chat")) bringPlanningToFront();
       return { ok: true };
     }
     if (next.form === "away") {
@@ -1783,51 +1796,34 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitChatTargetChanged();
       return { ok: true };
     }
-    // 입안 창이 다른 앱 뒤에 있는 동안 무대가 걷혔으면, 쓰던 앱 위로 대화가 올라오지 않게 닫는다.
-    if (before.planning && !next.planning && event.type === "planning" && chatBehind) {
-      closeChatInternal(true, false);
-      return { ok: true };
-    }
     // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
-    const captureWait = (!wasOpen || chatBehind) && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
+    const captureWait = !wasOpen && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
+    if (next.form === "deck" && before.form !== "deck") deckFrom = wasOpen && before.form === "quick" ? quickBoundsInWorkArea() : null;
+    // 다시 펴는 갑판은 내려가던 것을 이어받는다.
+    if (deckFoldTimer !== null) endDeckFold();
     setTalk(next);
+    if (next.form !== "deck") chatPlanning = false;
     chatMayHoldDraft = true;
     chatConnectionId = connectionId;
-    if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce && before.planning === next.planning) {
+    if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
       emitChatTargetChanged();
-      return { ok: true };
-    }
-    if (next.planning && wasOpen) {
-      // 퀵에서 바로 무대가 떴으면 돌아올 대화의 자리부터 정한다.
-      if (before.form === "quick") conversationBounds = chatBounds();
-      enterPlanning();
-      emitChatTargetChanged();
-      emitStateChanged();
-      return { ok: true };
-    }
-    if (before.planning && event.type === "planning") {
-      leavePlanning();
-      emitChatTargetChanged();
-      emitStateChanged();
       return { ok: true };
     }
     // 이미 초점을 가진 창이다. 다시 띄우지 않아야 짓던 글자가 끊기지 않는다.
-    if (wasOpen && before.form === "quick" && next.form === "chat" && !movesServer) {
-      placeCard(chatBounds());
+    if (wasOpen && before.form !== next.form && next.form !== "quick" && !movesServer) {
+      if (next.form === "deck") placeDeck();
+      else {
+        if (before.form === "deck") endDeckFold();
+        placeCard(chatBounds(), before.form === "deck");
+      }
       emitChatTargetChanged();
       emitStateChanged();
       return { ok: true };
     }
     // 채팅 안에서 서버나 고른 것만 바꿨다. 사람이 옮기거나 키운 창을 제독 옆으로 되돌리지 않는다.
     const keepBounds = wasOpen && !anchor && before.form === "chat" && chatWindow
-      ? conversationBounds ? fitCompanionBounds(workAreaAround(conversationBounds), conversationBounds) : cardBounds()
+      ? cardBounds()
       : null;
-    if (before.planning) {
-      // 알림이나 다른 서버를 골랐다. 입안은 서버에 남기고 원래 크기의 대화로 돌아간다.
-      chatBehind = false;
-      conversationBounds = null;
-      applyChatLayer();
-    }
     // 퀵 입력이 열린 채 채팅으로 넓어져도 연 순간의 제독 곁에 선다.
     if (anchor && !(wasOpen && before.form === "quick")) chatAnchor = { ...anchor };
     // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
@@ -2248,14 +2244,31 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (phase === "end") {
         const changed = next.width !== resizeStart.width || next.height !== resizeStart.height;
         resizeStart = null;
-        // 입안 중에 바꾼 크기는 그 입안에만 쓴다.
-        if (changed && !chatPlanning) {
+        if (changed) {
           preferredSize = { width: next.width, height: next.height };
           savePrefs();
         }
         applyChatHits();
       }
       emitChatTargetChanged();
+      return { ok: true };
+    },
+
+    setDeck({ rects, moving, anchor, gone }: CompanionDeckInput): { readonly ok: true } {
+      if (gone) {
+        finishDeckFold();
+        return { ok: true };
+      }
+      if (talk.form !== "deck") return { ok: true };
+      deckRects = rects;
+      deckMoving = moving;
+      if (anchor) {
+        // 제독을 끌어 갑판째 옮겼다. 접으면 제독은 처음 섰던 자리로 돌아간다.
+        chatAnchor = { ...anchor };
+        deckFrom = null;
+        placeDeck();
+        emitChatTargetChanged();
+      } else applyChatHits();
       return { ok: true };
     },
 
@@ -2465,7 +2478,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return await work();
       } finally {
         nativeDialogGuardDepth = Math.max(0, nativeDialogGuardDepth - 1);
-        if (nativeDialogGuardDepth === 0 && !quitting && !disposed && !chatPlanning && chatWindow && !chatWindow.isDestroyed()) {
+        if (nativeDialogGuardDepth === 0 && !quitting && !disposed && chatWindow && !chatWindow.isDestroyed()) {
           try {
             chatWindow.setAlwaysOnTop(true, "floating");
           } catch {

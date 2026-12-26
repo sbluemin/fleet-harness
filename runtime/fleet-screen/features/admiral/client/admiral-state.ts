@@ -1129,6 +1129,8 @@ export async function sendAdmiralMessage(
     readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
     readonly plan?: boolean;
+    /** 입안 중에 이 사령관에게 직접 말한다. 첨부와 참조는 제독만 받으므로, 있으면 제독에게 보낸다. */
+    readonly planTo?: string;
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
@@ -1140,6 +1142,8 @@ export async function sendAdmiralMessage(
   clearAutoSettle();
   const isPlanMessage = options?.plan === true;
   const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
+  const planId = snapshot.state?.planning?.id;
+  const planTo = planId && !options?.attachmentIds?.length && !wireReferences?.length ? options?.planTo : undefined;
   draft.setSending(true);
   update({
     sending: true,
@@ -1153,6 +1157,12 @@ export async function sendAdmiralMessage(
       : {}),
   });
   try {
+    if (planTo) {
+      await postAdmiralJson(ADMIRAL_API_PATHS.planSay, { planId, commodoreId: planTo, text: trimmed, ...(language ? { language } : {}) });
+      // 제독이 아니라 사령관이 답한다.
+      if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
+      return true;
+    }
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
@@ -1580,8 +1590,8 @@ export function focusAdmiralComposer(): void {
 
 /** 제독 대화창에서 바로 보일 것. 비우면 입력창에 바로 말을 걸 수 있게 연다. */
 export interface AdmiralChatRequest {
-  /** `chat`은 입안 무대가 떠 있어도 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
-  readonly openMode?: "chat" | "ask" | "plan";
+  /** `plan`은 작전 입안을 고른 채 퀵 입력을 연다. `deck`은 하던 입안이나 방금 시작한 입안을 잇는다. */
+  readonly openMode?: "chat" | "ask" | "plan" | "deck";
   readonly notice?: { readonly kind: "approval" | "ask" | "review"; readonly id: string };
 }
 
@@ -1600,9 +1610,9 @@ export function openAdmiralConversation(request: AdmiralChatRequest = {}): boole
   return true;
 }
 
-/** 콘솔에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
+/** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. 콘솔과 더 월드가 함께 쓴다. 숨긴 제독은 다시 보인다. */
 export function openAdmiralPlanning(): boolean {
-  return openAdmiralConversation({ openMode: "plan" });
+  return openAdmiralConversation({ openMode: "deck" });
 }
 
 export function getFallbackAdmiralRun() {

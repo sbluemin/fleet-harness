@@ -758,3 +758,19 @@
   opacity: 0;
   pointer-events: none;
 }
+
+/* 작전 입안에서는 창 전체가 갑판의 자리다. 면은 갑판이 그리고, 투명한 자리는 누를 것이 아니다. */
+.companion-chat-shell.companion-chat-card[data-form="deck"] {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+  transition: none;
+  animation: none;
+}
+
+.companion-chat-shell[data-form="deck"]::after { display: none; }
+.companion-chat-shell[data-form="deck"] > :is(.console-area-popup-root, [role="dialog"]) > * { pointer-events: auto; }
+.companion-deck { position: absolute; inset: 0; pointer-events: none; }

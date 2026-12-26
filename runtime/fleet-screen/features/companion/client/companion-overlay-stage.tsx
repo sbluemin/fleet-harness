@@ -40,6 +40,7 @@ import {
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
+import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
@@ -372,8 +373,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   /** 말과 팝오버가 기대는 제독의 자리. 작은 깡충거림은 따라가지 않는다. */
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
-  const showsWords = visible && !chatOpen && talk.words !== null;
   const [speech, setSpeech] = useState({ said: "", reply: "" });
+  // 1.374 이하의 서버는 개시를 알리는 말을 남기지 않는다. 빈 말은 띄우지 않는다.
+  const showsWords = visible && !chatOpen && talk.words !== null && (talk.words.phase !== "reply" || speech.reply !== "");
+  useEffect(() => { if (talk.form === "deck") setSpeech({ said: "", reply: "" }); }, [talk.form]);
+  const [berth, setBerth] = useState<AdmiralBerthPlan | null>(null);
   const [wordsBounds, setWordsBounds] = useState<CompanionBounds | null>(null);
   const tell = (event: AdmiralTalkEvent): void => {
     // 말은 작은 움직임을 따라가지 않는 자리에 서 있다. 카드가 그 말을 덮으려면 같은 자리에서 펴야 한다.
@@ -743,10 +747,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           tellRef.current({ type: "silent" });
           return;
         }
+        // 갑판이 걷히면 이 말이 제독 곁에 선다. 언제 걷히는지는 갑판이 알린다.
+        if (next.kind === "launched") {
+          setSpeech({ said: "", reply: next.text });
+          return;
+        }
         const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
         setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
         if (next.kind === "replied") tellRef.current({ type: "replied" });
       },
+      onPlanChanged: (plan, working) => setBerth(readAdmiralBerth(plan, working)),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -1206,6 +1216,18 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             from={cameFrom.current}
             held={folding}
             onShown={wordsShown}
+          />
+        </div>
+      )}
+      {berth && visible && !folding && anchor && talk.form === "away" && talk.words?.phase !== "sent" && talk.words?.phase !== "reply" && (
+        <div {...noticeHover}>
+          <AdmiralBerth
+            plan={berth}
+            anchor={anchor}
+            workArea={workArea}
+            raised={talk.words !== null}
+            t={t}
+            onOpen={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "planning", on: true }); }}
           />
         </div>
       )}

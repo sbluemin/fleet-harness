@@ -11,7 +11,6 @@ import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { openAdmiralPlanningInConsole } from "./admiral-planning.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
@@ -28,6 +27,7 @@ import {
   loadAdmiralState,
   loadAdmiralTranscript,
   openAdmiralConversation,
+  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
@@ -2541,7 +2541,7 @@ function WorldAdmiralConversationHost({
       openCommodore: onOpenCommodore,
       openObjective: onOpenObjective,
       ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-      openPlanning: openAdmiralPlanningInConsole,
+      openPlanning: openAdmiralPlanning,
       activityPanel: {
         open: activityOpen,
         toggle: handleToggleActivity,

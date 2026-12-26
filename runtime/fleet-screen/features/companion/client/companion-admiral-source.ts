@@ -3,6 +3,7 @@ import {
   ADMIRAL_CHANNEL,
   delegationHeadline,
   sanitizeAdmiralStyle,
+  type AdmiralPlan,
   type AdmiralStateView,
   type AdmiralStyle,
   type AdmiralStyleResponse,
@@ -75,6 +76,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
   /** 화면에 선 제독과 사람이 주고받은 말. */
   readonly onSpeech?: ((speech: AdmiralSpeech) => void) | undefined;
+  /** 화면에 선 제독이 하던 입안이 바뀌었다. 없으면 `null`이다. */
+  readonly onPlanChanged?: ((plan: AdmiralPlan | null, working: boolean) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
@@ -102,6 +105,9 @@ interface ConnectionBucket {
   admiralChanges: WorldAdmiralChanges | undefined;
   readonly notices: CompanionNoticeCollector;
   readonly readSpeech: ReturnType<typeof createAdmiralSpeechReader>;
+  plan: AdmiralPlan | null;
+  /** 제독이 말하거나 일하는 중이다. */
+  working: boolean;
   settingsFetchSeq: number;
   eventsSocket: SocketLike | null;
   eventsOpenSeq: number;
@@ -242,11 +248,25 @@ export function createCompanionAdmiralSource(
     options.onAvatarFuzzChanged?.(avatarFuzz);
   };
 
+  const notePlan = (bucket: ConnectionBucket, plan: AdmiralPlan | null, working: boolean): void => {
+    if (bucket.plan === plan && bucket.working === working) return;
+    bucket.plan = plan;
+    bucket.working = working;
+    if (bucket === mainBucket()) options.onPlanChanged?.(plan, working);
+  };
+  const readPlanEvent = (bucket: ConnectionBucket, raw: unknown): void => {
+    const event = raw as { readonly op?: string; readonly state?: AdmiralStateView; readonly plan?: AdmiralPlan | null; readonly run?: { readonly phase?: string } } | null;
+    if (event?.op === "plan") notePlan(bucket, event.plan ?? null, bucket.working);
+    else if (event?.op === "state" && event.state) notePlan(bucket, event.state.planning ?? null, event.state.run.phase === "turn");
+    else if (event?.op === "run" && event.run) notePlan(bucket, bucket.plan, event.run.phase === "turn");
+  };
+
   const syncAdmiral = async (bucket: ConnectionBucket, enabled: boolean): Promise<void> => {
     if (!enabled) {
       bucket.admiralChanges = undefined;
       const hadAdmiral = Boolean(bucket.admiral);
       bucket.admiral = null;
+      notePlan(bucket, null, false);
       if (hadAdmiral) emitAdmiral();
       return;
     }
@@ -290,6 +310,7 @@ export function createCompanionAdmiralSource(
       const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
       bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
       applyNotices(payload);
+      notePlan(bucket, payload.planning ?? null, payload.run?.phase === "turn");
       emitAdmiral();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
@@ -364,6 +385,7 @@ export function createCompanionAdmiralSource(
     if (name === ADMIRAL_CHANNEL && bucket.admiral) {
       const speech = bucket.readSpeech(event);
       if (speech && bucket === mainBucket()) options.onSpeech?.(speech);
+      readPlanEvent(bucket, event);
       const next = applyWorldAdmiralEvent(bucket.admiral, event, bucket.admiralChanges);
       if (next !== bucket.admiral) {
         bucket.admiral = next;
@@ -477,6 +499,8 @@ export function createCompanionAdmiralSource(
           },
         ),
         readSpeech: createAdmiralSpeechReader(),
+        plan: null,
+        working: false,
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
@@ -534,6 +558,8 @@ export function createCompanionAdmiralSource(
     setServerConnectionId(nextId) {
       if (nextId === serverConnectionId) return;
       serverConnectionId = nextId;
+      const main = mainBucket();
+      options.onPlanChanged?.(main?.plan ?? null, main?.working === true);
       emitAdmiral();
     },
 
