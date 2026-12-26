@@ -20,7 +20,7 @@ import {
 import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { MongleAvatar } from "../../../../foundation/ui/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { AdmiralWaysBox, createAdmiralWaysTracker, type AdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
+import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";
 import { getCompanionT } from "../../../companion/client/i18n.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
@@ -511,32 +511,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
 
   // ── 제독에게서 펴지는 두 갈래 ── 콘솔과 바탕화면의 제독과 같은 규칙이다.
   const waysBox = useRef<HTMLDivElement | null>(null);
-  const ways = useRef<AdmiralWaysTracker | null>(null);
-  useEffect(() => {
-    const tracker = createAdmiralWaysTracker({
-      onChange: setWaysOpen,
-      mayOpen: () => !starDrag.current?.moving,
-      box: () => waysBox.current?.getBoundingClientRect() ?? null,
-    });
-    ways.current = tracker;
-    const onMovePointer = (event: globalThis.PointerEvent): void => {
-      if (event.pointerType === "touch" && event.buttons === 0) return;
-      const onStar = event.target instanceof Node && starRef.current?.contains(event.target) === true;
-      tracker.move({ x: event.clientX, y: event.clientY }, onStar, event.buttons !== 0);
-    };
-    const onUp = (): void => tracker.release();
-    const onLeave = (): void => tracker.leave();
-    window.addEventListener("pointermove", onMovePointer, { passive: true });
-    window.addEventListener("pointerup", onUp);
-    document.documentElement.addEventListener("mouseleave", onLeave);
-    return () => {
-      window.removeEventListener("pointermove", onMovePointer);
-      window.removeEventListener("pointerup", onUp);
-      document.documentElement.removeEventListener("mouseleave", onLeave);
-      tracker.dispose();
-      ways.current = null;
-    };
-  }, []);
+  const ways = useAdmiralWaysTracker(starRef, waysBox, setWaysOpen, () => !starDrag.current?.moving);
   const chooseWay = (run: () => void) => (): void => {
     ways.current?.close(true);
     run();

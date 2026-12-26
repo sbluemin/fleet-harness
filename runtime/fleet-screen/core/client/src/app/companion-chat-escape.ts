@@ -13,6 +13,6 @@ export function admiralChatShouldClose(
   if (popupRoot && popupRoot.childElementCount > 0) return false;
   // 플로우와 새 목표를 쓰는 입력창은 안에서 열린 것부터 스스로 물러난다.
   if (shell?.querySelector(".companion-flow, .companion-goal")) return false;
-  if (shell?.querySelector(`[data-modal-open="true"], .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], ${COMPOSER_LIST}`)) return false;
+  if (shell?.querySelector(`[data-modal-open="true"], .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], .companion-admiral-ways[data-open], ${COMPOSER_LIST}`)) return false;
   return !readAdmiralSnapshot().railDrawerOpen;
 }

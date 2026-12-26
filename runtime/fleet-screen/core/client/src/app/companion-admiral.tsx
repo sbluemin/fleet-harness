@@ -55,6 +55,7 @@ import {
   type CompanionChatEvents,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
+import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
@@ -90,6 +91,8 @@ export interface CompanionAdmiralChatProps {
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
   readonly onReady: (() => void) | undefined;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
+  /** 콘솔 본 창을 꺼낸다. 콘솔 안에서는 없다. */
+  readonly onOpenConsole?: (() => void) | undefined;
   /** 바탕화면의 별도 창인가, 콘솔 안의 팝오버인가. 목표를 여는 곳의 안내만 달라진다. */
   readonly host: "desktop" | "console";
 }
@@ -137,6 +140,7 @@ function CompanionAdmiralStageContent({
   events,
   onReady,
   onSelectServer,
+  onOpenConsole,
   host,
 }: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null; readonly flowScene: FlowSceneState; readonly onWayBack: (back: WayBack) => void }) {
   const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
@@ -306,10 +310,13 @@ function CompanionAdmiralStageContent({
   });
 
   // 첫 줄을 보내거나 하던 입안을 고르면 채팅으로 넘어가지 않고 제독이 선 자리에서 잇는다.
-  const planNavigation = useMemo(() => ({
+  const admiralName = t("admiral.name");
+  const chatWays = useMemo<ChatAdmiralWays>(() => ({ onFlow: () => openWholeCommandBoard(), onConsole: onOpenConsole }), [onOpenConsole]);
+  const planNavigation = useMemo<AdmiralNavigationOverrides>(() => ({
     ...navigation,
     openPlanning: () => onTalk({ type: "planning", on: true }),
-  }), [navigation, onTalk]);
+    welcomeSeat: (avatar) => <WelcomeWaysSeat ways={chatWays} language={language} name={admiralName}>{avatar}</WelcomeWaysSeat>,
+  }), [admiralName, chatWays, language, navigation, onTalk]);
 
   const planned = useRef(0);
   const ready = enabled && snap.installed;
@@ -462,6 +469,7 @@ function CompanionAdmiralStageContent({
                 memberSessions={taskforceId === null ? undefined : memberSessions}
                 admiralFace={admiralFace}
                 admiralWaiting={admiralWaiting}
+                ways={chatWays}
                 onPick={pickPartner}
               />
             </div>
@@ -567,6 +575,7 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
         shown={flowOpen}
         moving={flowScene.moving}
         onBack={wayBack.go}
+        onConsole={props.onOpenConsole}
       />
     ) : null}
     </>

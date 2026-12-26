@@ -11,6 +11,7 @@ import { TaskforceStack } from "../../../../features/commodore/client/taskforce/
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { claimChatOpenHopForWelcome } from "./companion-chat-hop.js";
+import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerName, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
 
@@ -400,7 +401,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, session, memberSessions, admiralFace, admiralWaiting, onPick }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, session, memberSessions, admiralFace, admiralWaiting, ways, onPick }: {
   readonly language: AdmiralLanguage;
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
@@ -410,6 +411,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   readonly admiralFace: AdmiralAvatarProps;
   /** 제독 쪽에 사람이 볼 일이 있다. 사령관과 말하는 동안에도 놓치지 않게 한다. */
   readonly admiralWaiting: boolean;
+  /** 제독에게 커서를 올리면 펴지는 갈래. 제독과 말할 때는 아바타에서, 다른 상대일 때는 돌아가는 별에서 펴진다. */
+  readonly ways: ChatAdmiralWays;
   readonly onPick: (id: string | null, byKey: boolean, apply: () => void) => void;
 }) {
   const text: Text = TEXT[language === "ko" ? "ko" : "en"];
@@ -420,6 +423,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
+  const avatarWays = useChatWays(avatarRef, partnerId === null ? ways : null, language);
+  const backWays = useChatWays(backRef, partnerId === null ? null : ways, language);
   useRiseFromWelcome(rowRef, avatarRef);
   const partner = partners.find(({ id }) => id === partnerId);
   const name = partner?.name ?? admiralName;
@@ -473,11 +478,13 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
             title={admiralWaiting ? text.backWaiting : text.back}
             data-testid="companion-partner-back"
             onClick={(event) => pick(null, event.currentTarget, event.detail === 0)}
+            {...backWays.seatProps}
           >
             <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />
             {admiralWaiting ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
+        {backWays.box}
         <button
           ref={avatarRef}
           type="button"
@@ -493,6 +500,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
             event.preventDefault();
             setList("open");
           }}
+          {...avatarWays.seatProps}
         >
           <span key={partnerId ?? "admiral"} className="companion-partner-face">
             {partnerId === null
@@ -500,6 +508,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
               : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
+        {avatarWays.box}
         <AvatarContextPill
           key={partnerId ?? "admiral"}
           session={session}

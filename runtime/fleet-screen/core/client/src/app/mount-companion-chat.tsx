@@ -1222,6 +1222,11 @@ function CompanionServerBody({
     openArchive: () => onOpenMainWindow({ connectionId }),
   }), [connectionId, navigation, onOpenMainWindow]);
 
+  const openConsole = useCallback(() => {
+    onTalk({ type: "console" });
+    onOpenMainWindow({});
+  }, [onOpenMainWindow, onTalk]);
+
   const unreachable = status === "closed" || status === "unauthorized" || status === "incompatible";
   useEffect(() => {
     if (unreachable) onReady?.();
@@ -1241,7 +1246,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
 }
 
 /**

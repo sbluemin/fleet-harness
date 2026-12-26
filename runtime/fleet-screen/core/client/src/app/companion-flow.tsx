@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -7,6 +7,7 @@ import { CommandBoardStage } from "../../../../features/workspace/client/command
 import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
 
 import { flowMotionReduced, gatherFlowScene, startFlowMotion, type FlowGhost, type FlowMotion, type FlowMotionParts, type FlowScene } from "./companion-flow-motion.js";
+import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { useAfterComposition } from "./companion-partners.js";
 import "./companion-flow.css";
 
@@ -113,7 +114,7 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
  * 대화로 돌아가는 왼쪽 아래의 제독과, 복사본이 나는 층. 제독은 대화 중에도 자리를 지키며 가려져 있다.
  * 새로 세우면 첫 장이 늦어 제독이 사라지지만, 가린 것을 걷으면 그 자리에서 바로 그려진다.
  */
-export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack }: {
+export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack, onConsole }: {
   readonly language: AdmiralLanguage;
   readonly admiralFace: AdmiralAvatarProps;
   /** 돌아가면 이어질 대화의 상대. */
@@ -121,12 +122,18 @@ export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown
   readonly shown: boolean;
   readonly moving: boolean;
   readonly onBack: () => void;
+  /** 콘솔 본 창이 따로 있을 때만 있다. */
+  readonly onConsole: (() => void) | undefined;
 }) {
   const label = TEXT[language === "ko" ? "ko" : "en"].back(partnerName);
+  const seatRef = useRef<HTMLButtonElement | null>(null);
+  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack, onConsole }), [onBack, onConsole]);
+  const { seatProps, box } = useChatWays(seatRef, ways, language, true);
   return (
     <>
       <div className="companion-flow-air" aria-hidden="true" />
       <button
+        ref={seatRef}
         type="button"
         className="companion-flow-admiral"
         aria-label={label}
@@ -136,9 +143,11 @@ export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown
         data-avatar-occluded={shown || moving ? undefined : "true"}
         inert={!shown || undefined}
         onClick={onBack}
+        {...seatProps}
       >
         <AdmiralAvatar {...admiralFace} size={58} decorative testId="companion-flow-admiral-avatar" />
       </button>
+      {box}
     </>
   );
 }
