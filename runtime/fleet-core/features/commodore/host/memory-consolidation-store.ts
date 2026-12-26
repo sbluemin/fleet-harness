@@ -90,6 +90,14 @@ export interface MemoryConsolidationPatch {
   readonly how?: string;
 }
 
+interface MemoryRefAction<Op extends "delete" | "verify" | "keep_unverified"> {
+  readonly op: Op;
+  readonly opKey?: string;
+  readonly ref: string;
+  readonly reason: string;
+  readonly evidenceIds?: readonly string[];
+}
+
 export type MemoryConsolidationAction =
   | {
       readonly op: "merge";
@@ -110,27 +118,9 @@ export type MemoryConsolidationAction =
       readonly evidenceIds?: readonly string[];
       readonly confirmVerified?: boolean;
     }
-  | {
-      readonly op: "delete";
-      readonly opKey?: string;
-      readonly ref: string;
-      readonly reason: string;
-      readonly evidenceIds?: readonly string[];
-    }
-  | {
-      readonly op: "verify";
-      readonly opKey?: string;
-      readonly ref: string;
-      readonly reason: string;
-      readonly evidenceIds?: readonly string[];
-    }
-  | {
-      readonly op: "keep_unverified";
-      readonly opKey?: string;
-      readonly ref: string;
-      readonly reason: string;
-      readonly evidenceIds?: readonly string[];
-    }
+  | MemoryRefAction<"delete">
+  | MemoryRefAction<"verify">
+  | MemoryRefAction<"keep_unverified">
   | {
       readonly op: "keep";
       readonly opKey?: string;

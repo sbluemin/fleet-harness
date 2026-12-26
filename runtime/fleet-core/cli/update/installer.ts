@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { execFileSync } from "node:child_process";
-import { accessSync, constants, realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -16,9 +15,6 @@ import {
   type GlobalPackageSpawnContext,
   type GlobalPackageUpdater,
 } from "@fleet-console/updates";
-import {
-  resolvePathBinary,
-} from "@fleet-console/process";
 import { readFleetCliRelease } from "../release.js";
 import { classifyUpdateInstallation } from "../../features/updates/host/installation.js";
 import { checkUpdateStatus, describeReleaseLookupFailure, type UpdateCheckResult } from "./check.js";
@@ -103,11 +99,7 @@ function createFleetPackageUpdater(io: UpdateCommandIo, siblingCliPath?: string)
     packageNames: FLEET_PACKAGE_NAMES,
     resolveCurrentPackageRoot: getCurrentPackageRoot,
     report: (message) => reportUpdaterMessage(io, message),
-    resolveBinary: (command, env, options) => resolvePathBinary(command, env, options),
-    execFile: (file, args) => execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }),
     spawnInstall: (file, args, context) => spawnInstallProcess(file, args, context, io),
-    realpath: (targetPath) => realpathSync(targetPath),
-    canWrite,
   });
 }
 
@@ -185,15 +177,6 @@ function writeManualInstallCommands(io: UpdateCommandIo, manifest: ConsoleReleas
   io.stdout.write(`${header}\n`);
   for (const command of formatConsoleReleaseInstallCommands(manifest, packageName)) {
     io.stdout.write(`${command}\n`);
-  }
-}
-
-function canWrite(targetPath: string): boolean {
-  try {
-    accessSync(targetPath, constants.W_OK);
-    return true;
-  } catch {
-    return false;
   }
 }
 

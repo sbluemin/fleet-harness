@@ -152,25 +152,12 @@ export function createDeferredDeletionCoordinator(deps: DeferredDeletionCoordina
       if (restoredNodes.some((node) => deps.objectiveRecords.get(node.id) || archives.some((entry) => entry.objectiveRecord.id === node.id))) {
         throw new DeferredDeletionError(409, "restore_conflict");
       }
-      const previousObjectiveRecords = deps.objectiveRecords.list();
-      const nextTombstones = tombstones.filter((item) => item.deletionId !== deletionId);
-      deps.objectiveRecords.replace([...previousObjectiveRecords, ...activeRestores]);
-      try {
-        deps.save(nextTombstones, [...archives, ...restoredArchives]);
-      } catch (error) {
-        deps.objectiveRecords.replace(previousObjectiveRecords);
-        throw error;
+    } else {
+      assertOwners();
+      if (!tombstones.includes(tombstone)) throw new DeferredDeletionError(409, "restore_conflict");
+      if (tombstone.objectiveRecords.some((objectiveRecord) => deps.objectiveRecords.get(objectiveRecord.id) || archives.some((entry) => entry.objectiveRecord.id === objectiveRecord.id))) {
+        throw new DeferredDeletionError(409, "restore_conflict");
       }
-      tombstones = nextTombstones;
-      for (const node of activeRestores) publishObjective(OBJECTIVE_RESTORED_EVENT_CHANNEL, node);
-      schedule();
-      return { ok: true, kind: tombstone.kind, targetId: tombstone.targetId };
-    }
-
-    assertOwners();
-    if (!tombstones.includes(tombstone)) throw new DeferredDeletionError(409, "restore_conflict");
-    if (tombstone.objectiveRecords.some((objectiveRecord) => deps.objectiveRecords.get(objectiveRecord.id) || archives.some((entry) => entry.objectiveRecord.id === objectiveRecord.id))) {
-      throw new DeferredDeletionError(409, "restore_conflict");
     }
     const previousObjectiveRecords = deps.objectiveRecords.list();
     const nextTombstones = tombstones.filter((item) => item.deletionId !== deletionId);

@@ -37,15 +37,20 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
     res.end(JSON.stringify(preview));
   }
 
-  async function handleTheaterFoldersList(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  function rejectUnlessAuthorizedPost(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     if (req.method !== "POST") {
       writeJson(res, 405, { error: "Method not allowed" });
-      return;
+      return true;
     }
     if (!isTerminalAuthorized(req)) {
       writeJson(res, 401, { error: "unauthorized" });
-      return;
+      return true;
     }
+    return false;
+  }
+
+  async function handleTheaterFoldersList(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (rejectUnlessAuthorizedPost(req, res)) return;
     const body = await readJsonBody<TheaterFolderListBody>(req);
     if (!isPlainObject(body) || (body.path !== undefined && body.path !== null && typeof body.path !== "string")) {
       writeJson(res, 400, { error: "invalid_path" });
@@ -64,14 +69,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
   }
 
   async function handleTheaterFolderGrants(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (req.method !== "POST") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return;
-    }
-    if (!isTerminalAuthorized(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return;
-    }
+    if (rejectUnlessAuthorizedPost(req, res)) return;
     const body = await readJsonBody<TheaterFolderGrantBody>(req);
     if (!isPlainObject(body) || typeof body.path !== "string") {
       writeJson(res, 400, { error: "invalid_folder" });
@@ -85,14 +83,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
   }
 
   async function handleDeferredDeletionRestore(req: http.IncomingMessage, res: http.ServerResponse, deletionId: string): Promise<void> {
-    if (req.method !== "POST") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return;
-    }
-    if (!isTerminalAuthorized(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return;
-    }
+    if (rejectUnlessAuthorizedPost(req, res)) return;
     try {
       const restored = await deletionCoordinator.restore(deletionId);
       writeJson(res, 200, restored);

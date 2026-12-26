@@ -217,17 +217,22 @@ export function isWorldFocusDateKey(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-export function sanitizeWorldUnlockedStamps(raw: unknown): readonly WorldStampId[] | null {
+function sanitizeUniqueIds<T extends string>(raw: unknown, isId: (value: unknown) => value is T, limit = Infinity): readonly T[] | null {
   if (!Array.isArray(raw)) return null;
-  const result: WorldStampId[] = [];
-  const seen = new Set<WorldStampId>();
+  const result: T[] = [];
+  const seen = new Set<T>();
   for (const item of raw) {
-    if (isWorldStampId(item) && !seen.has(item)) {
+    if (isId(item) && !seen.has(item)) {
       seen.add(item);
       result.push(item);
+      if (result.length >= limit) break;
     }
   }
   return result;
+}
+
+export function sanitizeWorldUnlockedStamps(raw: unknown): readonly WorldStampId[] | null {
+  return sanitizeUniqueIds(raw, isWorldStampId);
 }
 
 export function sanitizeWorldCaughtFishCounts(raw: unknown): Record<string, number> | null {
@@ -242,17 +247,7 @@ export function sanitizeWorldCaughtFishCounts(raw: unknown): Record<string, numb
 }
 
 export function sanitizeWorldReleasedFishIds(raw: unknown): readonly WorldFishId[] | null {
-  if (!Array.isArray(raw)) return null;
-  const result: WorldFishId[] = [];
-  const seen = new Set<WorldFishId>();
-  for (const item of raw) {
-    if (isWorldFishId(item) && !seen.has(item)) {
-      seen.add(item);
-      result.push(item);
-      if (result.length >= MAX_RELEASED_FISH_COUNT) break;
-    }
-  }
-  return result;
+  return sanitizeUniqueIds(raw, isWorldFishId, MAX_RELEASED_FISH_COUNT);
 }
 
 export function sanitizeWorldOperationFlag(raw: unknown): WorldOperationFlag | null | undefined {

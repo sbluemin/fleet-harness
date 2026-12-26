@@ -1,19 +1,9 @@
 import type {
   CredentialMethod,
   CreditBalance,
-  ProviderBlock,
   ProviderDto,
-  ProviderSpend,
-  ProviderStatus,
-  QuotaScope,
-  QuotaSummaryDto,
   QuotaWindow,
-  QuotaWindowAmounts,
-  QuotaWindowPeriod,
   ResetCredits,
-  WindowDurationBasis,
-  WindowId,
-  WindowStartBasis,
 } from "@fleet-console/protocol/features/models/shared/quota";
 
 export type {
@@ -32,7 +22,7 @@ export type {
   WindowDurationBasis,
   WindowId,
   WindowStartBasis,
-};
+} from "@fleet-console/protocol/features/models/shared/quota";
 
 export interface ProviderSuccess {
   readonly status: "ok";

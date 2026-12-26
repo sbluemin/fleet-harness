@@ -534,27 +534,9 @@ interface GlobalSettingsRouteContext {
   readonly pathname: string;
 }
 
-interface GlobalSettingsBody {
-  readonly consolePortMode?: unknown;
-  readonly consoleStaticPort?: unknown;
-  readonly language?: unknown;
-  readonly remoteAccess?: unknown;
-  readonly seenFeatureTours?: unknown;
-  readonly theme?: unknown;
-  readonly sideBarDoubleClickOpen?: unknown;
-  readonly lightMotion?: unknown;
-  readonly avatarFuzz?: unknown;
-  readonly sidebarCommanderAvatar?: unknown;
-  readonly sidebarHideCommanders?: unknown;
-  readonly commodoreChatWidth?: unknown;
-  readonly lowerUnfocusedFrameRate?: unknown;
-  readonly taskforceBubbleColor?: unknown;
-  readonly uiFont?: unknown;
-  readonly fonts?: unknown;
-  readonly experiments?: unknown;
-  readonly shortcuts?: unknown;
-  readonly archiveRetentionDays?: unknown;
-}
+type GlobalSettingsBody = {
+  readonly [K in Exclude<keyof ConsoleGeneralSettings, "reduceMotion" | "calmAvatars">]?: unknown;
+};
 
 const GLOBAL_SETTINGS_MIN_STATIC_PORT = 1024;
 const GLOBAL_SETTINGS_MAX_STATIC_PORT = 65535;
@@ -606,94 +588,77 @@ async function mutateGlobalSettings(
   res: http.ServerResponse,
   deps: GlobalSettingsRouteDeps,
 ): Promise<void> {
+  function reject(status: number, error: string): void {
+    deps.writeJson(res, status, { error });
+  }
+
   if (!deps.isAuthorized(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
+    return reject(401, "unauthorized");
   }
   if (!isGlobalSettingsJsonRequest(req)) {
-    deps.writeJson(res, 415, { error: "unsupported_media_type" });
-    return;
+    return reject(415, "unsupported_media_type");
   }
   const body = await deps.readJsonBody<GlobalSettingsBody>(req);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    deps.writeJson(res, 400, { error: "invalid_json" });
-    return;
+    return reject(400, "invalid_json");
   }
   if (body.consolePortMode !== undefined && body.consolePortMode !== "dynamic" && body.consolePortMode !== "static") {
-    deps.writeJson(res, 400, { error: "invalid_console_port_mode" });
-    return;
+    return reject(400, "invalid_console_port_mode");
   }
   if (body.consoleStaticPort !== undefined && body.consoleStaticPort !== null && !isValidGlobalStaticPortInput(body.consoleStaticPort)) {
-    deps.writeJson(res, 400, { error: "invalid_console_static_port" });
-    return;
+    return reject(400, "invalid_console_static_port");
   }
   if (body.language !== undefined && body.language !== "auto" && body.language !== "en" && body.language !== "ko") {
-    deps.writeJson(res, 400, { error: "invalid_language" });
-    return;
+    return reject(400, "invalid_language");
   }
   if (body.remoteAccess !== undefined && deps.isRemoteAccessOwner !== undefined && !deps.isRemoteAccessOwner(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
+    return reject(401, "unauthorized");
   }
   // 읽기가 쓰기보다 느슨하면 GET 정규형을 그대로 PUT으로 돌려보낼 때 섹션 저장이 통째로 잠긴다.
   if (body.remoteAccess !== undefined && !isValidRemoteAccessInput(body.remoteAccess)) {
-    deps.writeJson(res, 400, { error: "invalid_remote_access" });
-    return;
+    return reject(400, "invalid_remote_access");
   }
   if (body.seenFeatureTours !== undefined && !isSeenFeatureToursInput(body.seenFeatureTours)) {
-    deps.writeJson(res, 400, { error: "invalid_seen_feature_tours" });
-    return;
+    return reject(400, "invalid_seen_feature_tours");
   }
   // 퇴역 테마 id를 보내는 낡은 화면도 거부하지 않고 정규화한다.
   if (body.theme !== undefined && normalizeConsoleThemeId(body.theme) === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_theme" });
-    return;
+    return reject(400, "invalid_theme");
   }
   if (body.sideBarDoubleClickOpen !== undefined && typeof body.sideBarDoubleClickOpen !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_side_bar_double_click_open" });
-    return;
+    return reject(400, "invalid_side_bar_double_click_open");
   }
   if (body.lightMotion !== undefined && typeof body.lightMotion !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_light_motion" });
-    return;
+    return reject(400, "invalid_light_motion");
   }
   const avatarFuzz = body.avatarFuzz === undefined ? undefined : sanitizeAvatarFuzz(body.avatarFuzz);
   if (body.avatarFuzz !== undefined && avatarFuzz === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_avatar_fuzz" });
-    return;
+    return reject(400, "invalid_avatar_fuzz");
   }
   if (body.sidebarCommanderAvatar !== undefined && typeof body.sidebarCommanderAvatar !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_sidebar_commander_avatar" });
-    return;
+    return reject(400, "invalid_sidebar_commander_avatar");
   }
   if (body.sidebarHideCommanders !== undefined && typeof body.sidebarHideCommanders !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_sidebar_hide_commanders" });
-    return;
+    return reject(400, "invalid_sidebar_hide_commanders");
   }
   const commodoreChatWidth = body.commodoreChatWidth === undefined ? undefined : sanitizeCommodoreChatWidth(body.commodoreChatWidth);
   if (body.commodoreChatWidth !== undefined && commodoreChatWidth === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_commodore_chat_width" });
-    return;
+    return reject(400, "invalid_commodore_chat_width");
   }
   if (body.lowerUnfocusedFrameRate !== undefined && typeof body.lowerUnfocusedFrameRate !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_lower_unfocused_frame_rate" });
-    return;
+    return reject(400, "invalid_lower_unfocused_frame_rate");
   }
   if (body.taskforceBubbleColor !== undefined && typeof body.taskforceBubbleColor !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_taskforce_bubble_color" });
-    return;
+    return reject(400, "invalid_taskforce_bubble_color");
   }
   if (body.fonts !== undefined && !readFontSettings(body.fonts)) {
-    deps.writeJson(res, 400, { error: "invalid_fonts" });
-    return;
+    return reject(400, "invalid_fonts");
   }
   if (!isUiFontSettingsOrUndefined(body.uiFont)) {
-    deps.writeJson(res, 400, { error: "invalid_ui_font" });
-    return;
+    return reject(400, "invalid_ui_font");
   }
   if (body.experiments !== undefined && !isExperimentSettingsInput(body.experiments)) {
-    deps.writeJson(res, 400, { error: "invalid_experiments" });
-    return;
+    return reject(400, "invalid_experiments");
   }
   const previousExperiments = readExperimentSettings(deps.consoleSettingsStore);
   const nextExperiments = body.experiments === undefined ? previousExperiments : resolveExperimentSettings({
@@ -709,8 +674,7 @@ async function mutateGlobalSettings(
   const remotePreviewChanged = nextExperiments.computerUseRemotePreview !== previousExperiments.computerUseRemotePreview;
 
   if ((computerUseChanged || remotePreviewChanged) && deps.isRemoteAccessOwner?.(req) === false) {
-    deps.writeJson(res, 403, { error: "computer_use_local_only" });
-    return;
+    return reject(403, "computer_use_local_only");
   }
   if (computerUseChanged && nextExperiments.computerUse && deps.computerUseAvailability) {
     const availability = await deps.computerUseAvailability();
@@ -720,13 +684,11 @@ async function mutateGlobalSettings(
     }
   }
   if (body.shortcuts !== undefined && !isShortcutBindingsInput(body.shortcuts)) {
-    deps.writeJson(res, 400, { error: "invalid_shortcuts" });
-    return;
+    return reject(400, "invalid_shortcuts");
   }
   // 허용 일수(1–365 정수)·null 외에는 저장하지 않는다. 잘못된 값을 꺼짐으로 접으면 화면이 저장됐다고 믿는다.
   if (body.archiveRetentionDays !== undefined && body.archiveRetentionDays !== null && !isValidArchiveRetentionDays(body.archiveRetentionDays)) {
-    deps.writeJson(res, 400, { error: "invalid_archive_retention_days" });
-    return;
+    return reject(400, "invalid_archive_retention_days");
   }
   const theme = normalizeConsoleThemeId(body.theme);
   const beforeUpdate = deps.consoleSettingsStore.load();
