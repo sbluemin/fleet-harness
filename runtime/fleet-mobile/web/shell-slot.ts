@@ -259,6 +259,11 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
         // Ignore a throwing handler so lower handlers or native back still run.
       }
     }
+    const history = win?.history;
+    if (history && history.state?.idx > 0) {
+      history.back();
+      return true;
+    }
     return false;
   };
   if (win) {
