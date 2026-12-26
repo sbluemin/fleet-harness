@@ -4295,82 +4295,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   max-width: min(34ch, calc(70 * var(--console-vw)));
 }
 
-/* 에이전트가 쓰는 중 — 별도 배지 대신 그 기능의 버튼이 표식이 된다. 채움은 agent-control 채널, 링은 바깥으로
-   퍼져 사라진다. 위치(brass, aria-pressed)보다 뒤에 서서 이긴다: 사람이 열어 둔 채 에이전트가 쓰는 순간이 더 급하다. */
-.fleet-caption-action.is-agent,
-.fleet-caption-action.is-agent[aria-pressed="true"] {
-  position: relative;
-  color: var(--agent-control-badge-ink);
-  background: var(--agent-control-badge);
-  border-color: var(--agent-control-badge);
-}
-.fleet-caption-action.is-agent::before {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: calc(var(--radius-xs) + 3px);
-  border: 2px solid var(--agent-control-badge);
-  opacity: 0;
-  pointer-events: none;
-  animation: fleet-caption-agent-halo 1.6s ease-out infinite; animation-name: var(--state-motion, fleet-caption-agent-halo);
-}
-@keyframes fleet-caption-agent-halo {
-  0% { transform: scale(0.9); opacity: 0.6; }
-  100% { transform: scale(1.35); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) { .fleet-caption-action.is-agent::before { animation: none; opacity: 0.35; } }
-
-/* 진행 표시는 aurora(상태 채널) 점 하나다 — brass(위치)와 겹치지 않으므로 열린 버튼 위에서도
-   무엇이 도는지 따로 읽힌다. */
-.fleet-caption-action-live {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--aurora);
-  box-shadow: 0 0 6px var(--aurora-glow);
-  animation: caption-action-live 1.6s ease-in-out infinite; animation-name: var(--state-motion, caption-action-live);
-}
-
-/* 사람의 손을 기다리는 수 — 레일 도구 배지(.right-rail-ico-badge)와 같은 문법이다: brass 테두리만
-   두르고 채우지 않아 켜짐(워시)과 겹쳐도 켜짐으로 읽히지 않는다. */
-.fleet-caption-action-badge {
-  position: absolute;
-  top: -6px;
-  right: -7px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  box-sizing: border-box;
-  border: 1px solid var(--brass);
-  border-radius: var(--radius-pill);
-  background: var(--ink-abyss);
-  color: var(--brass-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 13px;
-  text-align: center;
-  pointer-events: none;
-}
-
-@keyframes caption-action-live {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-.fleet-caption-action.is-pending svg {
-  transform-origin: 50% 50%;
-  animation: caption-action-pending 1.1s linear infinite; animation-name: var(--state-motion, caption-action-pending);
-}
-
-@keyframes caption-action-pending {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 /* 말풍선 — 라벨 없는 마크가 서는 줄의 이름표. 오른쪽 가장자리에 붙여 왼쪽으로 자란다:
    이 줄의 버튼은 언제나 패널 오른쪽 끝에 있어, 가운데 정렬하면 마지막 풍선이 패널 밖으로 나간다.
    지연을 두는 쪽만 transition을 갖는다 — 스치는 포인터가 줄 전체를 깜빡이게 하지 않는다. */
@@ -7575,7 +7499,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 
 .fc-settings-card,
-.fc-objective-body,
 .fc-plugin-error {
   border: 1px solid var(--surface-rim);
   background: var(--surface-glass);
@@ -7805,14 +7728,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .fc-settings-toggle:has(.fc-settings-toggle__input:focus-visible) .settings-switch {
   box-shadow: var(--focus-face);
-}
-
-.fc-objective-body {
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
 }
 
 .fc-plugin-error {

@@ -601,10 +601,34 @@ describe("Console core design contract", () => {
     expect(focus).not.toContain("border-color");
     expect(focus).not.toContain("outline:");
 
-    // 진행은 aurora(상태)로, 위치는 brass로 — 한 버튼 위에서도 두 채널이 겹치지 않는다.
-    const live = components.match(/\.fleet-caption-action-live \{[^}]*\}/)?.[0] ?? "";
-    expect(live).toContain("background: var(--aurora);");
-    expect(live).not.toContain("--brass");
+    const conversation = new URL("features/workspace/client/conversation/", CONSOLE_ROOT);
+    const shell = externalSource(new URL("conversation-shell.tsx", conversation));
+    expect(shell).toContain('className="fleet-caption-action conversation-avatar-profile-btn"');
+    expect(shell).toContain('className="fleet-caption-action conversation-world-quest-btn"');
+
+    // 진행은 레일의 aurora 점으로 알린다. 열림을 나타내는 brass가 진행 색을 덮지 않는다.
+    const rail = stripComments(externalSource(new URL("context-rail/context-rail.css", conversation)));
+    const rules = [...rail.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    function dotRule(selector: string) {
+      const matches = rules.filter(([, name]) => name?.trim().replace(/\s+/g, " ") === selector);
+      expect(matches, selector).toHaveLength(1);
+      const body = matches[0]![2]!.trim();
+      expect(body, selector).not.toBe("");
+      return body;
+    }
+    const shared = dotRule(".context-rail-extra-dot, .context-rail-browser-live");
+    expect(shared.match(/\bbackground(?:-[\w-]+)?\s*:[^;]+;/gi)).toEqual(["background: var(--aurora);"]);
+    expect(shared).not.toContain("--brass");
+    for (const selector of [
+      ".context-rail-extra-dot",
+      '.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot',
+      ".context-rail-browser-live",
+      ".context-rail-chip.is-browser.is-open .context-rail-browser-live",
+    ]) {
+      const body = dotRule(selector);
+      expect(body, selector).not.toContain("--brass");
+      expect(body, selector).not.toMatch(/\bbackground(?:-[\w-]+)?\s*:/i);
+    }
 
     // 라벨 없는 마크가 서는 줄이므로 이름표는 전부 같은 말풍선이다 — 브라우저 기본 title은 쓰지 않는다.
     expect(shelf).toContain('className="fleet-caption-slot"');

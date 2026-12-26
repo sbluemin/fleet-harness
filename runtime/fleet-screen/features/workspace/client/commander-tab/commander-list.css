@@ -145,13 +145,6 @@
 
 .commander-tab { padding: 10px 10px 16px; }
 .commander-tab-list.side-bar-group-chips { gap: 2px; }
-.commander-list-owner { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px; border: 0; border-radius: var(--radius-lg); background: none; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
-.commander-list-owner:hover, .commander-list-owner[aria-current="true"] { background: var(--wash-hover); }
-.commander-list-owner:focus-visible { box-shadow: var(--focus-face); }
-.commander-list-owner > span { min-width: 0; }
-.commander-list-owner strong, .commander-list-owner small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.commander-list-owner strong { font-size: var(--t-sm); font-weight: var(--weight-medium); }
-.commander-list-owner small { font-size: var(--t-xs); color: var(--text-tertiary); }
 .commander-list-rule { flex: none; height: 1px; margin: 0 10px; background: var(--hairline); }
 
 /* 좌측 사이드바 비컴팩트 지휘관 행(원격·명부·사령관 질문 등) 글자 위계(시안 3) — 선이나 묶음 배경 없이 굵기와 대비로 사령관 행과 구분한다.
