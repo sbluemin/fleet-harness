@@ -1259,7 +1259,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
   const dockLayout = useViewMode().effective;
   const desktopDock = dockLayout !== "mobile";
-  const decisionInShell = decision !== null && decisionInComposer && desktopDock;
+  const decisionInShell = decision !== null && decisionInComposer;
   const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking && desktopDock;
   const topEntriesHere = composerTopEntries && !desktopDock;
   const keepWorkingChip = desktopDock && inlineWorking && inlineWorkingRow === "persistent"

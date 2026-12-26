@@ -112,7 +112,7 @@ export function mobilePluginRows(bindings: readonly RailEntryBinding[]): readonl
     (binding) =>
       binding.entry.mobile?.destination === undefined &&
       binding.entry.id !== SETTINGS_RAIL_ENTRY_ID &&
-      (binding.entry.panel !== undefined || binding.entry.surfaceId !== undefined) &&
+      ((binding.entry.panes !== undefined && binding.entry.panes.length > 0) || binding.entry.surfaceId !== undefined) &&
       visible(binding),
   );
 }

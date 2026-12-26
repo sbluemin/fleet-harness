@@ -9,7 +9,8 @@ import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../.
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
-import { openAsks, openCommodoreMobile, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
+import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
+import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
@@ -98,6 +99,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const clusterIndex = useClusterIndex();
   const owners = useCommodoreList();
   const goals = useAllObjectives();
+  const admiralSnap = useAdmiralSnapshot();
   const server = useOptionalActiveServerStore();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
 
@@ -106,6 +108,9 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
 
   useEffect(() => {
     for (const owner of owners) {
+      if (!readCommodore(owner.commodoreId).view) {
+        void loadCommodore(owner.commodoreId);
+      }
       if (!finishedObjectivesLoaded(owner.commodoreId, server ?? undefined)) {
         loadFinishedObjectives(owner.commodoreId, server ?? undefined);
       }
@@ -132,14 +137,35 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       list.push(goal);
       byOwner.set(goal.commodoreId, list);
     }
-    return owners.map((owner) => ({
-      commodoreId: owner.commodoreId,
-      active: readCommodore(owner.commodoreId).view?.active,
-      asks: openAsks(owner.commodoreId),
-      objectives: byOwner.get(owner.commodoreId) ?? [],
-      finished: finishedObjectives(owner.commodoreId, server ?? undefined),
-    }));
-  }, [owners, goals, server, finishedRev, commodoreRev]);
+    const admiralAsksByOwner = new Map<string, ReturnType<typeof openAsks>[number][]>();
+    for (const del of admiralSnap.state?.delegations ?? []) {
+      if (!del.openAsks?.length) continue;
+      const list = admiralAsksByOwner.get(del.commodoreId) ?? [];
+      for (const ask of del.openAsks) {
+        list.push({
+          id: ask.id,
+          at: del.updatedAt ?? del.createdAt ?? 0,
+          reason: ask.reason,
+          objectiveId: ask.objectiveId,
+          admiralDelegationId: del.id,
+          questions: ask.questions,
+        } as ReturnType<typeof openAsks>[number]);
+      }
+      admiralAsksByOwner.set(del.commodoreId, list);
+    }
+    return owners.map((owner) => {
+      const liveAsks = openAsks(owner.commodoreId);
+      const extraAsks = admiralAsksByOwner.get(owner.commodoreId) ?? [];
+      const asks = liveAsks.length > 0 ? liveAsks : extraAsks;
+      return {
+        commodoreId: owner.commodoreId,
+        active: readCommodore(owner.commodoreId).view?.active,
+        asks,
+        objectives: byOwner.get(owner.commodoreId) ?? [],
+        finished: finishedObjectives(owner.commodoreId, server ?? undefined),
+      };
+    });
+  }, [owners, goals, admiralSnap.state?.delegations, server, finishedRev, commodoreRev]);
 
   const turnItems = useMemo(() => myTurnItems(sources), [sources]);
 
@@ -173,12 +199,12 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const openCommodoreAsk = (commodoreId: string, askId?: string) => {
     setMobileReturnDestination(null);
     selectMobileCommodore(commodoreId);
-    if (askId) {
-      setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId, ask: askId } });
-      navigateConsoleRoute("/objectives");
-      return;
-    }
-    openCommodoreMobile("log", commodoreId);
+    setMobileDestination({
+      kind: "plugin",
+      entryId: "commodore",
+      params: askId ? { commodoreId, ask: askId } : { commodoreId },
+    });
+    navigateConsoleRoute("/objectives");
   };
 
   const openGoal = (objectiveId: string, theaterId?: string) => {
