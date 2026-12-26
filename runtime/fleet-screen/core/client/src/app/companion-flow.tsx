@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -6,7 +6,7 @@ import type { AdmiralLanguage } from "../../../../features/admiral/client/i18n.j
 import { CommandBoardStage } from "../../../../features/workspace/client/command-board/command-board.js";
 import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
 
-import { flowMotionReduced, gatherFlowScene, startFlowMotion, type FlowGhost, type FlowMotion, type FlowMotionParts, type FlowScene } from "./companion-flow-motion.js";
+import { flowMotionReduced, gatherFlowScene, openFlowMotion, startFlowMotion, type FlowGathered, type FlowMotion, type FlowMotionParts, type FlowScene } from "./companion-flow-motion.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { useAfterComposition } from "./companion-partners.js";
 import "./companion-flow.css";
@@ -34,7 +34,7 @@ function readParts(chat: HTMLElement | null): FlowMotionParts | null {
   return shell && chat && flow && admiral && air ? { shell, chat, flow, admiral, air } : null;
 }
 
-const staysStill = (element: HTMLElement): boolean => document.hidden || typeof element.animate !== "function" || flowMotionReduced(element.ownerDocument);
+const staysStill = (element: HTMLElement): boolean => typeof element.animate !== "function" || flowMotionReduced(element.ownerDocument);
 
 /**
  * 플로우를 열고 닫으라는 뜻(`wanted`)과 눈에 보이는 화면을 나눈다. 바꾸기 전에 지금의 모습을 담고,
@@ -45,18 +45,16 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
   const [state, setState] = useState<{ readonly scene: FlowScene; readonly moving: boolean }>({ scene: next, moving: false });
   const motion = useRef<FlowMotion | null>(null);
   /** 바꾸기 전에 담은 모습과 향하는 화면. */
-  const gathered = useRef<{ readonly scene: FlowScene; readonly ghosts: readonly FlowGhost[] } | null>(null);
+  const gathered = useRef<{ readonly scene: FlowScene; readonly ghosts: FlowGathered } | null>(null);
   const afterComposition = useAfterComposition(chat?.parentElement ?? null);
   const latest = useRef(next);
   latest.current = next;
   /** 창이 뜨고 한 장이 그려졌다. 그전에 플로우가 되면 거둘 대화가 없다. */
   const settled = useRef(false);
-  const start = useCallback((parts: FlowMotionParts, scene: FlowScene, ghosts: readonly FlowGhost[], fresh: boolean): void => {
-    motion.current = startFlowMotion(parts, scene, ghosts, fresh, () => {
-      motion.current = null;
-      setState((current) => ({ ...current, moving: false }));
-    });
-  }, []);
+  const [land] = useState(() => (): void => {
+    motion.current = null;
+    setState((current) => current.moving ? { ...current, moving: false } : current);
+  });
 
   useLayoutEffect(() => {
     if (state.scene === next) return;
@@ -71,13 +69,21 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
       motion.current = null;
       const air = readPart(chat, "companion-flow-air");
       const root = state.scene === "chat" ? chat : readPart(chat, "companion-flow");
-      const moves = chatting && settled.current && root !== null && air !== null && !staysStill(air);
+      const moves = chatting && settled.current && root !== null && air !== null && !document.hidden && !staysStill(air);
       gathered.current = moves ? { scene: next, ghosts: gatherFlowScene(state.scene, root, air) } : null;
       setState({ scene: next, moving: moves });
     };
     if (chatting) afterComposition(change);
     else change();
   }, [afterComposition, chat, chatting, next, state.scene]);
+
+  // 창을 여닫는 이동이 어느 제독에게서 뜨고 앉을지 이 값으로 안다.
+  useLayoutEffect(() => {
+    const shell = chat?.parentElement;
+    if (!shell || !chatting) return undefined;
+    shell.dataset.chatScene = state.scene;
+    return () => { delete shell.dataset.chatScene; };
+  }, [chat, chatting, state.scene]);
 
   // 화면이 바뀐 바로 그 그리기에서 움직임을 건다.
   useLayoutEffect(() => {
@@ -86,12 +92,12 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
     gathered.current = null;
     const parts = readParts(chat);
     if (parts && held) {
-      start(parts, held.scene, held.ghosts, false);
+      motion.current = startFlowMotion(parts, held.scene, held.ghosts, null, land);
       return;
     }
     // 닫혀 있던 창이 플로우로 열렸다. 퀵 입력에서 넓어질 때는 창이 자라는 중이라 자리를 잴 수 없다.
     if (!parts || !chatting || settled.current || state.scene !== "flow" || motion.current || parts.shell.dataset.widened || staysStill(parts.air)) return;
-    start(parts, "flow", [], true);
+    motion.current = openFlowMotion(parts, land);
   });
 
   useEffect(() => {

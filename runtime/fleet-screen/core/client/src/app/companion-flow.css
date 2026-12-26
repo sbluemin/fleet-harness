@@ -53,6 +53,9 @@
 }
 .companion-flow-ghost { position: absolute; opacity: 0; will-change: transform; }
 .companion-flow-ghost > div { width: 100%; height: 100%; will-change: transform, opacity; }
+/* 스크롤 막대는 투명도를 따르지 않아 가려 둔 대화의 것까지 보인다. 다 놓인 뒤에 나타난다. */
+.companion-chat-shell[data-flow-moving] ::-webkit-scrollbar-thumb { background: transparent !important; }
+.companion-chat-shell[data-flow-moving] :is(.group-chat-log, .command-board-col-list, .command-board-canvas) { scrollbar-color: transparent transparent; }
 /* 조상은 규칙만 물려준다. 조상이 그리던 그림자 띠는 복사본마다 따라오지 않게 한다. */
 .companion-flow-ghost [data-husk]::before,
 .companion-flow-ghost [data-husk]::after { content: none !important; }
@@ -77,8 +80,8 @@
 .companion-flow-admiral[data-shown],
 .companion-chat-shell[data-flow-seat="corner"] .companion-flow-admiral { opacity: 1; }
 /* 거두고 펼치는 동안 제독은 이 값이 가리키는 한 자리에만 보인다. */
-.companion-chat-shell[data-flow-seat="chat"] .companion-flow-admiral,
-.companion-chat-shell[data-flow-seat="corner"] :is(
+.companion-chat-shell:is([data-flow-seat="chat"], [data-flow-seat="air"]) .companion-flow-admiral,
+.companion-chat-shell:is([data-flow-seat="corner"], [data-flow-seat="air"]) :is(
   .companion-partner-side.is-back .admiral-avatar,
   [data-testid="admiral-header-avatar"],
   .admiral-welcome-avatar-float

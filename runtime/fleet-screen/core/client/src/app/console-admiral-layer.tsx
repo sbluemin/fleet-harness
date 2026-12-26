@@ -10,7 +10,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
-import { CompanionChatHop, type ChatAvatarHopPhase, type ChatAvatarHopRequest } from "./companion-chat-hop.js";
+import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatAvatarHopRequest } from "./companion-chat-hop.js";
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import {
   DRAWN_DELAY_FRAMES,
@@ -202,6 +202,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     readonly phase: ChatAvatarHopPhase;
     readonly seq: number;
     readonly anchor: CompanionPlacementAnchor | null;
+    readonly from?: AvatarHopSpot | null;
   }>({ phase: "idle", seq: 0, anchor: null });
   const chatHopRef = useRef(chatHop);
   chatHopRef.current = chatHop;
@@ -692,6 +693,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     }
     // 월드 입장이 출발 전에 취소되면 비행 없이 바로 콘솔로 돌아온다. 그때도 채팅으로 옮겨 가야 둘이 되지 않는다.
     const worldJustLanded = prevHandoff !== "console" && ui.form === "chat";
+    // 갑판에서 넘어오면 갑판에 선 제독이 그 자리에서 뜬다.
+    const deckStar = prevForm === "deck" ? layerRef.current?.querySelector(".admiral-deck-star .admiral-avatar") : null;
     if (ui.form === "chat" && (prevForm !== "chat" || worldJustLanded)) {
       const seq = chatHopSeqRef.current + 1;
       chatHopSeqRef.current = seq;
@@ -702,7 +705,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
         setChatAvatarHeld(true);
       }
       setClosingChat(false);
-      const next = { phase: "open" as const, seq, anchor: targetAnchor };
+      const next = { phase: "open" as const, seq, anchor: targetAnchor, from: deckStar && layerRef.current ? avatarSpotIn(deckStar, layerRef.current) : null };
       chatHopRef.current = next;
       setChatHop(next);
       return;
@@ -756,8 +759,17 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     phase: chatHop.phase,
     seq: chatHop.seq,
     anchor: chatHop.anchor,
+    from: chatHop.from,
     reducedMotion,
-  }), [chatHop.anchor, chatHop.phase, chatHop.seq, reducedMotion]);
+  }), [chatHop.anchor, chatHop.from, chatHop.phase, chatHop.seq, reducedMotion]);
+
+  // 갑판의 제독은 비행 아바타가 이어받을 때까지 서 있다. 그 전에 갑판이 다 접혔으면 이어받은 뒤에 걷는다.
+  const deckHandover = !planning && ui.form === "chat" ? chatAvatarHeld ? "taken" as const : chatHop.phase === "open" ? "waits" as const : undefined : undefined;
+  const [deckFolded, setDeckFolded] = useState(false);
+  if (deckFolded && deckHandover !== "waits") {
+    setDeckFolded(false);
+    setDecked(false);
+  }
 
   const handleChatHopDrawn = useCallback((): void => {
     if (chatHopRef.current.phase !== "open" || chatHopRef.current.seq !== chatHopSeqRef.current) return;
@@ -991,8 +1003,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           anchor={anchor}
           from={deckFrom.current}
           onTalk={send}
+          handover={deckHandover}
           onGone={() => {
-            setDecked(false);
+            if (deckHandover === "waits") setDeckFolded(true);
+            else setDecked(false);
             setPlaced(null);
             requestAnimationFrame(() => runtimeRef.current?.leaveKeepOut());
           }}

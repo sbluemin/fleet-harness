@@ -86,6 +86,8 @@ export interface AdmiralDeckProps {
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 접는 움직임이 끝났다. 화면 위의 제독이 이어 선다. */
   readonly onGone: () => void;
+  /** 접으면서 채팅으로 넘어간다. 제독은 제자리로 뛰지 않고 서서 기다리다가(`waits`), 비행 아바타가 이어받으면(`taken`) 숨는다. */
+  readonly handover?: "waits" | "taken" | undefined;
   readonly onOpenFlow?: (() => void) | undefined;
   readonly onOpenConsole?: (() => void) | undefined;
   /**
@@ -150,7 +152,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen, handover }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -271,6 +273,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   }, []);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
+  const handoverRef = useRef(handover);
+  handoverRef.current = handover;
   useEffect(() => {
     if (open) {
       focusAdmiralComposer();
@@ -279,7 +283,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     setPane(null);
     // 접은 뒤의 퀵 입력은 제독과의 보통 대화다.
     if (kept.current) setAdmiralComposing("chat");
-    if (homeSpotRef.current()) {
+    if (!handoverRef.current && homeSpotRef.current()) {
       hopRef.current?.start({ to: () => homeSpotRef.current(), kind: "fold", rest: "hold", reducedMotion: calm });
     }
     const timer = window.setTimeout(() => goneRef.current(), calm ? 0 : AVATAR_HOP_FOLD_MS);
@@ -692,7 +696,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         data-testid="admiral-deck-star"
         data-talking={talker === "admiral" || undefined}
         aria-label={t("fold")}
-        style={{ left: spot.star.x - spot.x - starSize / 2, width: starSize, height: starSize, marginBottom: -Math.round(starSize * 0.26), "--lean": `${lean("admiral")}deg` } as CSSProperties}
+        style={{ left: spot.star.x - spot.x - starSize / 2, width: starSize, height: starSize, marginBottom: -Math.round(starSize * 0.26), visibility: handover === "taken" ? "hidden" : undefined, "--lean": `${lean("admiral")}deg` } as CSSProperties}
         onPointerDown={onStarDown}
         onPointerMove={onStarMove}
         onPointerUp={onStarUp}
