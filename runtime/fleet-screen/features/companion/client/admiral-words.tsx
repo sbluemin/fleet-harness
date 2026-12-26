@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
@@ -8,14 +8,15 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
+import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 
-const REPLY_MS = 8_000;
-/** 커서가 답 위에 머무는 동안에는 이 간격으로 떠났는지 다시 본다. */
-const HOVER_RECHECK_MS = 300;
-/** 이보다 길면 두 줄만 보이고, 누르면 퀵 입력에서 모두 편다. */
-const LONG_REPLY = 90;
+/** 짧은 답은 8초, 긴 답은 글자당 0.1초씩 최대 90초. 읽는 동안에는 재지 않는다. */
+function readingTime(text: string): number {
+  return Math.min(90_000, Math.max(8_000, text.length * 100));
+}
+
 /** 퀵 입력에서 접히며 제 크기가 되기까지의 시간. */
 const ARRIVE_MS = 340;
 const DOT_PX = 28;
@@ -61,41 +62,63 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, he
   /** 퀵 입력의 카드가 다른 창에 아직 남아 있다. 그 자리에 그려 두고 `onShown`으로 알린 뒤, 풀리면 줄어든다. */
   readonly held: boolean;
   readonly onShown: () => void;
-  readonly onPress: () => void;
+  readonly onPress: (type: "words" | "chat") => void;
   readonly onSeen: () => void;
   readonly onPassed: () => void;
   /** 차지한 자리. 완료 두 줄이 이 자리를 비켜 선다. */
   readonly onBounds: (bounds: CompanionBounds | null) => void;
 }) {
-  const inner = useRef<HTMLSpanElement | null>(null);
-  const hovering = useRef(false);
+  const inner = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [hovering, setHovering] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [lastScroll, setLastScroll] = useState(0);
   const { phase } = words;
-  const text = phase === "sent" ? said : reply;
-  const long = phase === "reply" && text.length > LONG_REPLY;
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const answer = useMemo(() => admiralReplyText(reply), [reply]);
+  const text = phase === "sent" ? said : answer.text;
+  const [size, setSize] = useState({ width: 0, height: 0, footer: 0 });
+  const bounds = computeAdmiralQuickBounds({ ...workArea, x: 0, y: 0 }, anchor, phase === "passed"
+    ? { width: DOT_PX, height: DOT_PX }
+    : { width: size.width, height: size.height + size.footer, scrollable: phase === "reply" });
+  const { x, y, width, height } = bounds;
+  const showMore = phase === "reply" && (answer.hasCard || size.height > height);
   useLayoutEffect(() => {
     const element = inner.current;
     if (!element || phase === "passed") return;
-    const width = Math.ceil(element.offsetWidth);
-    const height = Math.ceil(element.offsetHeight);
-    setSize((current) => current.width === width && current.height === height ? current : { width, height });
-  }, [long, phase, text, workArea.width]);
+    // 스크롤 영역은 줄어들어도 본문은 제 높이 그대로다. 단추가 들어설 때도 본문만으로 넘침을 판정한다.
+    const measure = () => {
+      const width = element.offsetWidth;
+      const height = body.current?.offsetHeight ?? 0;
+      const footer = more.current?.offsetHeight ?? 0;
+      setSize((current) => current.width === width && current.height === height && current.footer === footer
+        ? current : { width, height, footer });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (body.current) observer.observe(body.current);
+    if (more.current) observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [phase, showMore, text, workArea.width]);
 
   useEffect(() => {
-    if (phase !== "reply") return undefined;
-    if (hovering.current) onSeen();
-    let timer = window.setTimeout(function pass() {
-      if (hovering.current) {
-        timer = window.setTimeout(pass, HOVER_RECHECK_MS);
-        return;
-      }
-      onPassed();
-    }, REPLY_MS);
+    if (phase !== "reply") return;
+    if (hovering || focused) {
+      if (!words.seen) onSeen();
+      return;
+    }
+    const timer = window.setTimeout(onPassed, readingTime(text));
     return () => window.clearTimeout(timer);
-  }, [onPassed, onSeen, phase, reply]);
+  }, [focused, hovering, lastScroll, onPassed, onSeen, phase, text, words.seen]);
 
-  const bounds = computeAdmiralQuickBounds({ ...workArea, x: 0, y: 0 }, anchor, phase === "passed" ? { width: DOT_PX, height: DOT_PX } : size);
-  const { x, y, width, height } = bounds;
+  // 터치로 손을 뗀 뒤에도 관성 스크롤이 끝날 때까지 읽는 시간을 갱신한다.
+  const onScroll = () => {
+    if (phase !== "reply" || hovering || focused) return;
+    if (!words.seen) onSeen();
+    setLastScroll(Date.now());
+  };
+
   const [arriving, setArriving] = useState(from);
   useEffect(() => {
     if (!arriving || held) return undefined;
@@ -124,27 +147,36 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, he
     ? t("companion.words.passedAria")
     : t(phase === "sent" ? "companion.words.sentAria" : "companion.words.replyAria", { text });
   return (
-    <button
-      type="button"
+    <div
       className="companion-admiral-words"
       data-companion-hit={settled ? "" : undefined}
       data-phase={phase}
       data-testid="companion-admiral-words"
-      aria-label={label}
       aria-live="polite"
       data-arrived={from ? "from-quick" : undefined}
       style={{ left: drawn.x, top: drawn.y, width: drawn.width, height: drawn.height, pointerEvents: settled ? undefined : "none" }}
-      onPointerEnter={() => { hovering.current = true; if (phase === "reply") onSeen(); }}
-      onPointerLeave={() => { hovering.current = false; }}
+      onPointerEnter={() => setHovering(true)}
+      onPointerLeave={() => setHovering(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}
-      onClick={onPress}
     >
-      {phase === "passed" ? <i aria-hidden="true" /> : (
-        <span ref={inner} className="companion-admiral-words-text" style={{ maxWidth: Math.min(ADMIRAL_QUICK_WIDTH, workArea.width - 24) }}>
-          <span className={long ? "is-brief" : undefined}>{text}</span>
-          {long && <small>{t("companion.words.more")}</small>}
-        </span>
+      {phase === "passed" ? (
+        <button type="button" aria-label={label} onClick={() => onPress("words")}><i aria-hidden="true" /></button>
+      ) : (
+        <div ref={inner} className="companion-admiral-words-text" style={{ maxWidth: Math.min(ADMIRAL_QUICK_WIDTH, workArea.width - 24) }}>
+          {(text || !showMore) && (
+            <div className="companion-admiral-words-scroll" onScroll={onScroll}>
+              <button type="button" ref={body} aria-label={label} onClick={() => onPress("words")}>{text}</button>
+            </div>
+          )}
+          {showMore && (
+            <button type="button" ref={more} className="companion-admiral-words-more" onClick={() => onPress("chat")}>
+              {t("companion.words.more")}
+            </button>
+          )}
+        </div>
       )}
-    </button>
+    </div>
   );
 }

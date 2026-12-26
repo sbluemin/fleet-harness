@@ -3,10 +3,8 @@ import { delegationHeadline } from "@fleet-console/protocol/features/admiral/sha
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
-import { admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
+import { admiralReplyBody, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
-
-const CARD = /```openui[\s\S]*?(?:```|$)/gu;
 
 /** 퀵 입력에 이어 보일 말. 카드로 온 답은 채팅에서 본다. */
 function QuickText({ title, text, language, onChat }: {
@@ -15,7 +13,7 @@ function QuickText({ title, text, language, onChat }: {
   readonly language: AdmiralLanguage;
   readonly onChat: () => void;
 }) {
-  const plain = text.replace(CARD, "").trim();
+  const plain = admiralReplyBody(text);
   return (
     <div className="companion-quick-words" tabIndex={0} data-testid="companion-quick-words">
       {title ? <p className="companion-quick-words-title">{title}</p> : null}
