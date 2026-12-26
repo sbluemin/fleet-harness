@@ -378,6 +378,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return {
       phase,
       step: currentStep,
+      ...(activeSourceMessageSeq !== undefined ? { messageSeq: activeSourceMessageSeq } : {}),
       ...(lastError ? { error: lastError } : {}),
       ...(lastDetail ? { detail: lastDetail } : {}),
       ...routineScheduler.status(),
@@ -772,8 +773,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         case "input-started": {
           const item = resident.takeInput(event.id);
           if (item) {
+            // 앞말의 답을 새 말의 답과 섞지 않는다.
+            flushText();
             activeSourceMessageSeq = item.sourceMessageSeq;
             replaySafe = false;
+            emitRun();
           }
           return;
         }

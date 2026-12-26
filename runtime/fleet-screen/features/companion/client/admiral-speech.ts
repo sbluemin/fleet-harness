@@ -17,6 +17,7 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
   /** 지금 흐르는 턴. 사람이 말하기 전부터 돌던 턴의 말은 그 말의 답이 아니다. */
   let turn: string | null = null;
   let before: string | null = null;
+  let asked: number | null = null;
   let waiting = false;
   let text = "";
   /** 이번 턴이 맡긴 일의 보고를 전했다. */
@@ -27,6 +28,11 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       if (isRecord(event.event) && typeof event.event.turnId === "string") turn = event.event.turnId;
       return null;
     }
+    if (event.op === "run") {
+      // 돌던 턴이 이 말을 받았다. 이제부터는 그 턴의 말이 답이다.
+      if (waiting && asked !== null && isRecord(event.run) && event.run.messageSeq === asked) before = null;
+      return null;
+    }
     if (event.op !== "transcript" || !isRecord(event.entry)) return null;
     const { entry } = event;
     const turnId = typeof entry.turnId === "string" ? entry.turnId : null;
@@ -34,6 +40,7 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       if (entry.planId !== undefined || typeof entry.text !== "string") return null;
       waiting = true;
       before = turn;
+      asked = typeof entry.seq === "number" ? entry.seq : null;
       text = "";
       return { kind: "said", text: entry.text };
     }

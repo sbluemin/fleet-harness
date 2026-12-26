@@ -196,6 +196,8 @@ export const EMPTY_ADMIRAL_RUN_TOTALS: AdmiralRunTotals = Object.freeze({
 export interface AdmiralRunStatus {
   readonly phase: AdmiralRunPhase;
   readonly step?: string | null;
+  /** 지금 턴이 답하는 사람 메시지. 도는 중에 건넨 말을 턴이 받으면 그 말로 바뀐다. */
+  readonly messageSeq?: number;
   readonly error?: string;
   readonly detail?: string;
   readonly routineTimeZone?: string;

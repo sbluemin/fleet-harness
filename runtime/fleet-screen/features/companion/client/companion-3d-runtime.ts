@@ -650,6 +650,8 @@ export function createCompanion3dRuntime(
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
   let externalPointerInside = false;
+  /** 제독이 나타나기 전에 받은 커서. 그대로 멈춰 있으면 다시 오지 않으므로, 나타난 뒤 한 번 더 알린다. */
+  let externalPointerEarly = false;
   let activeGesture: ActivePointerGesture | null = null;
 
   const isEffectivelyVisible = (): boolean =>
@@ -1057,7 +1059,11 @@ export function createCompanion3dRuntime(
     dirty = false;
     renderSingleFrame(sampleMs);
     if (updateHit && lastPointerPos !== null && activeGesture === null) {
-      updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
+      const onActor = updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
+      if (externalPointerEarly && externalPointerInside && simulation.getPose()) {
+        externalPointerEarly = false;
+        options.onExternalPointer?.(lastPointerPos, onActor);
+      }
     }
     if (simulation.hasHighRateMotion()) {
       idleThrottled = false;
@@ -1483,6 +1489,7 @@ export function createCompanion3dRuntime(
       if (pointer !== null && (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y))) return;
       const nextPointer = pointer !== null ? { x: pointer.x, y: pointer.y } : null;
       externalPointerInside = nextPointer !== null;
+      externalPointerEarly = nextPointer !== null && (!isEffectivelyVisible() || !simulation.getPose());
       // 네이티브 누름·드래그 제스처가 진행 중이면 외부 커서 위치 갱신이 간섭하지 않는다.
       if (activeGesture !== null) return;
       if (!isEffectivelyVisible()) {

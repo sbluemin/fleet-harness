@@ -58,6 +58,7 @@ import {
   type Companion3dRuntimeHandle,
   type CompanionSceneRendererAdapter,
 } from "../client/companion-3d-runtime.js";
+import { createAdmiralSpeechReader } from "../client/admiral-speech.js";
 import { createCompanionAdmiralSource } from "../client/companion-admiral-source.js";
 import { mountCompanionOverlay } from "../client/companion-overlay-stage.js";
 import { createCompanionRoamSimulation } from "../client/companion-roam-simulation.js";
@@ -840,6 +841,59 @@ describe("desktop companion Admiral", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(1);
     expect(clock.pendingRafCount()).toBe(0);
     expect(clock.pendingTimerCount()).toBe(0);
+  });
+
+  it("reports a resting external cursor again once the Admiral appears under it", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const reports: boolean[] = [];
+    const start = () => createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      onExternalPointer: (_point, onActor) => reports.push(onActor),
+    });
+    const probe = start();
+    probe.syncAdmiral(makeAdmiral());
+    clock.flushRaf(16);
+    const { hitX: x, hitY: y } = probe.getPerfStats().admiral!;
+    probe.dispose();
+
+    // The desktop host reads the cursor before the Admiral has loaded, and says nothing more while it rests.
+    const runtime = start();
+    runtime.syncExternalPointer({ x, y });
+    expect(reports).toEqual([false]);
+    runtime.syncAdmiral(makeAdmiral());
+    clock.flushRaf(16);
+    clock.flushRaf(16);
+    expect(reports).toEqual([false, true]);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    runtime.dispose();
+  });
+
+  it("pairs a reply with a message the running turn took in, and with one that waited for the next turn", () => {
+    const said = (seq: number, text: string) => ({ op: "transcript", entry: { seq, kind: "message", text } });
+    const answered = (turnId: string, text: string) => ({ op: "transcript", entry: { kind: "text", turnId, text } });
+    const ended = (turnId: string) => ({ op: "transcript", entry: { kind: "result", turnId, outcome: "ok" } });
+    const running = (messageSeq: number) => ({ op: "run", run: { phase: "turn", messageSeq } });
+    const live = (turnId: string) => ({ op: "live", event: { kind: "text-delta", turnId, text: "" } });
+    const read = (events: readonly unknown[]) => events.map(createAdmiralSpeechReader()).filter((speech) => speech?.kind !== "said" && speech);
+
+    expect(read([
+      said(1, "A"), running(1), live("t1"), said(2, "B"), answered("t1", "about A"), running(2), answered("t1", "about B"), ended("t1"),
+    ])).toEqual([{ kind: "replied", text: "about B" }]);
+    expect(read([
+      said(1, "A"), running(1), live("t1"), said(2, "B"), answered("t1", "about A"), ended("t1"),
+      running(2), live("t2"), answered("t2", "about B"), ended("t2"),
+    ])).toEqual([{ kind: "replied", text: "about B" }]);
   });
 
   it("keeps hover and click unlocked across DOM mouseleave/blur while external cursor remains inside overlay, and restores click-through on empty move or external exit", () => {
