@@ -7,6 +7,7 @@ import {
   createStableTabNumberRegistry,
   DESKTOP_BROWSER_DEFAULT_SPACE_ID,
   isDesktopBrowserHandoffKind,
+  isDesktopBrowserTabAlias,
   isLoginHandoffAttention,
   resolveDuplicateTabNumbers,
   type DesktopBrowserHandoffKind,
@@ -239,6 +240,7 @@ interface ServerBrowserSurfaceStore {
 }
 
 interface RawBrowserTab {
+  readonly alias?: string;
   readonly id: string;
   readonly documentId?: string;
   readonly spaceId: string;
@@ -274,7 +276,7 @@ function readRawTabs(tabs: readonly unknown[], previous: readonly RawBrowserTab[
   const previousById = new Map(previous.map((tab) => [tab.id, tab]));
   for (const raw of tabs) {
     if (!raw || typeof raw !== "object") continue;
-    const t = raw as { id?: unknown; documentId?: unknown; loading?: unknown; spaceId?: unknown; title?: unknown; url?: unknown; displayNumber?: unknown; favicon?: unknown };
+    const t = raw as { id?: unknown; documentId?: unknown; loading?: unknown; spaceId?: unknown; title?: unknown; alias?: unknown; url?: unknown; displayNumber?: unknown; favicon?: unknown };
     if (typeof t.id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(t.id) || typeof t.spaceId !== "string") continue;
     const favicon = typeof t.favicon === "string" ? t.favicon : null;
     const old = previousById.get(t.id);
@@ -283,11 +285,12 @@ function readRawTabs(tabs: readonly unknown[], previous: readonly RawBrowserTab[
       ...(t.loading === false && typeof t.documentId === "string" && t.documentId ? { documentId: t.documentId } : {}),
       spaceId: t.spaceId,
       title: typeof t.title === "string" ? t.title : "",
+      ...(isDesktopBrowserTabAlias(t.alias) && t.alias ? { alias: t.alias } : {}),
       url: typeof t.url === "string" ? t.url : "",
       ...(typeof t.displayNumber === "number" && Number.isSafeInteger(t.displayNumber) && t.displayNumber >= 1 ? { displayNumber: t.displayNumber } : {}),
       favicon,
     };
-    if (old && old.spaceId === tab.spaceId && old.documentId === tab.documentId && old.favicon === favicon && old.url === tab.url && old.title === tab.title && old.displayNumber === tab.displayNumber) {
+    if (old && old.spaceId === tab.spaceId && old.documentId === tab.documentId && old.favicon === favicon && old.url === tab.url && old.title === tab.title && old.alias === tab.alias && old.displayNumber === tab.displayNumber) {
       list.push(old);
     } else {
       const faviconUrl = old && old.favicon === favicon ? old.faviconUrl : tabFavicon(server, t.id, favicon, revision);
@@ -748,6 +751,7 @@ function browserTabTitle(tab: RawBrowserTab, domain: string): string {
 }
 
 export interface CommodoreBrowserTab {
+  readonly alias?: string;
   readonly id: string;
   readonly title: string;
   readonly domain: string;
@@ -775,6 +779,7 @@ export function useCommodoreBrowserTabs(commodoreId: string | null, untitled: st
       const item: CommodoreBrowserTab = {
         id: tab.id,
         title: browserTabTitle(tab, domain) || untitled,
+        ...(tab.alias ? { alias: tab.alias } : {}),
         domain,
         active,
         ...(disambiguator !== undefined ? { disambiguator } : {}),

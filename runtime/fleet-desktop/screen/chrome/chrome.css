@@ -1793,6 +1793,24 @@
   transition: width 160ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity 140ms ease;
 }
 
+.fc-rail-flyout .fc-tab.is-keyboard-focused {
+  box-shadow: var(--focus-face);
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+
+.fc-tab-position {
+  display: none;
+  margin-inline-end: var(--space-2);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.fc-tab:is(.is-keyboard-focused, :focus-visible) .fc-tab-position {
+  display: inline;
+}
+
 .fc-rail-flyout.is-closing {
   width: 54px;
   opacity: 0;
@@ -1815,6 +1833,26 @@
 
 .fc-menu.fc-tabs-menu {
   min-width: 220px;
+}
+
+.fc-tab-alias {
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-end;
+  padding: var(--space-1) var(--popover-row-inline);
+}
+
+.fc-tab-alias label {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.fc-tab-alias button {
+  flex: none;
+  align-items: center;
 }
 
 .fc-menu-item {
@@ -2401,6 +2439,8 @@
   white-space: nowrap;
 }
 
+.fc-tile-more:hover,
+.fc-tile-more:focus-visible,
 .fc-tile-tab-row:hover:not(:disabled),
 .fc-tile-tab-row:focus-visible {
   background: var(--wash-hover);
@@ -2430,9 +2470,13 @@
 
 .fc-tile-more {
   flex: none;
-  padding: 2px 6px 0;
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
 

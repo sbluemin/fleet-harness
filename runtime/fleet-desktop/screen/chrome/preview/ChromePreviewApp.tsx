@@ -378,6 +378,7 @@ export function ChromePreviewApp(): ReactElement {
       navigate: mockCall("navigate"),
       newTab: mockCall("newTab"),
       selectTab: mockCall("selectTab"),
+      setTabAlias: mockCall("setTabAlias"),
       closeTab: mockCall("closeTab"),
       selectSpace: mockCall("selectSpace"),
       setStripPrefs: mockCall("setStripPrefs"),

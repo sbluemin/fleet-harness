@@ -77,6 +77,7 @@ export function SpacesPopover({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const currentTileRef = useRef<HTMLButtonElement | null>(null);
+  const [expandedSpaces, setExpandedSpaces] = useState<ReadonlySet<string>>(new Set());
   const chrome = state.chrome;
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const duplicateNumbers = useMemo(
@@ -173,6 +174,8 @@ export function SpacesPopover({
 
           <div ref={gridRef} className="fc-spaces-grid" role="list" onKeyDown={handleGridKeyDown}>
             {tiles.map(({ space, tabs, current, needsYou, attentionTabId, operators }) => {
+              const expanded = expandedSpaces.has(space.id);
+              const remaining = tabs.length - TILE_TABS_LIMIT;
               const name = spaceName(t, space);
               const avatar = resolveSpaceAvatar(space);
               const count = tabCountLabel(t, tabs.length);
@@ -270,7 +273,7 @@ export function SpacesPopover({
 
                     {tabs.length > 0 && (
                       <div className="fc-tile-tabs">
-                        {tabs.slice(0, TILE_TABS_LIMIT).map((tab) => {
+                        {(expanded ? tabs : tabs.slice(0, TILE_TABS_LIMIT)).map((tab) => {
                           const tabTitle = tab.title || hostOf(tab.url) || t("newTab");
                           const dupNum = duplicateNumbers.get(tab.id);
                           const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
@@ -325,8 +328,24 @@ export function SpacesPopover({
                             </div>
                           );
                         })}
-                        {tabs.length > TILE_TABS_LIMIT && (
-                          <span className="fc-tile-more">{`+${tabs.length - TILE_TABS_LIMIT}`}</span>
+                        {remaining > 0 && (
+                          <button
+                            type="button"
+                            className="fc-tile-more"
+                            aria-expanded={expanded}
+                            onClick={() => {
+                              setExpandedSpaces((previous) => {
+                                const next = new Set(previous);
+                                if (expanded) next.delete(space.id);
+                                else next.add(space.id);
+                                return next;
+                              });
+                            }}
+                          >
+                            {expanded
+                              ? t("spaces.collapseTabs")
+                              : t(remaining === 1 ? "spaces.moreTab" : "spaces.moreTabs", { count: String(remaining) })}
+                          </button>
                         )}
                       </div>
                     )}

@@ -39,7 +39,8 @@ export function revealActiveTabInStrip(
   horizontal: boolean,
   animate: boolean,
 ): void {
-  const activeEl = tabsEl.querySelector<HTMLElement>(".fc-tab.is-active");
+  const activeEl = tabsEl.querySelector<HTMLElement>(".fc-tab.is-keyboard-focused, .fc-tab:focus-visible")
+    ?? tabsEl.querySelector<HTMLElement>(".fc-tab.is-active");
   if (!activeEl) return;
   const view = scrollEl.getBoundingClientRect();
   const box = activeEl.getBoundingClientRect();
@@ -82,7 +83,21 @@ export function revealActiveTabInStrip(
   }
 }
 
+export function moveVerticalTabFocus(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const row = event.currentTarget;
+  const list = row.parentElement;
+  if (!list || list.getAttribute("aria-orientation") !== "vertical") return;
+  event.preventDefault();
+  const next = event.key === "ArrowDown"
+    ? row.nextElementSibling ?? list.firstElementChild
+    : row.previousElementSibling ?? list.lastElementChild;
+  (next as HTMLElement | null)?.focus();
+}
+
 export interface TabStripProps {
+  readonly onKeyboardFocus?: (tabId: string | null) => void;
   readonly state: ChromeSnapshot;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
@@ -127,6 +142,7 @@ export function TabStrip({
   onPopoverChange,
   railRef,
   autoCollapsed = false,
+  onKeyboardFocus,
   onFlyoutPointerEnter,
   onFlyoutPointerLeave,
 }: TabStripProps): ReactElement {
@@ -263,6 +279,7 @@ export function TabStrip({
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    moveVerticalTabFocus(event);
     if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       handleTabClick(tab);
@@ -336,6 +353,12 @@ export function TabStrip({
                 aria-selected={tab.active}
                 aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
                 title={tab.tooltip}
+                onFocus={(event) => {
+                  if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) {
+                    onKeyboardFocus?.(tab.id);
+                  }
+                }}
+                onBlur={() => onKeyboardFocus?.(null)}
                 onMouseDown={(event) => handleTabMouseDown(event, tab)}
                 onClick={() => handleTabClick(tab)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab)}

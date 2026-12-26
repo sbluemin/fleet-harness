@@ -16,6 +16,7 @@ import type { BridgeDocumentRole } from "./shell.js";
 
 import {
   isDesktopBrowserHandoffOutcome,
+  isDesktopBrowserTabAlias,
   isDesktopBrowserViewportDisplayScale,
   type DesktopBrowserActiveAction,
   type DesktopBrowserAttention,
@@ -458,6 +459,18 @@ export const CHROME_BRIDGE_ACTIONS = {
       const surface = validateSurfaceRef(raw.surface);
       if (!surface || !isSafeId(raw.tabId)) return null;
       return { surface, tabId: raw.tabId };
+    },
+  }),
+
+  setTabAlias: defineAction({
+    name: "chrome.setTabAlias",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly tabId: string; readonly alias: string } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId) || !isDesktopBrowserTabAlias(raw.alias)) return null;
+      return { surface, tabId: raw.tabId, alias: raw.alias };
     },
   }),
 

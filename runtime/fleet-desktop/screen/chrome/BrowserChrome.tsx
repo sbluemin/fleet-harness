@@ -148,6 +148,7 @@ function BrowserChromeInner({
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
   const [suggestSettingsOverride, setSuggestSettingsOverride] = useState<ChromeSuggestSettings | null>(null);
   const [localToast, setLocalToast] = useState<LocalToastState | null>(null);
+  const [keyboardTabId, setKeyboardTabId] = useState<string | null>(null);
   const [flyoutClosing, setFlyoutClosing] = useState(false);
   const [prevFlyoutOpen, setPrevFlyoutOpen] = useState(false);
   const [closingToast, setClosingToast] = useState<{
@@ -630,7 +631,9 @@ function BrowserChromeInner({
 
   // In view-pool mode, transition `rail` and `toast` synchronously into `.is-closing` without
   // unmounting for an intermediate render, keeping their slot views expanded until `transitionend`.
-  const flyoutOpen = activePopover?.kind === "rail-flyout" && !horizontal && !effectivePinned;
+  const keyboardPreview = keyboardTabId !== null && activePopover === null && activeModal === null
+    && state.chrome?.tabs.some((tab) => tab.id === keyboardTabId && tab.spaceId === state.spaceId) === true;
+  const flyoutOpen = (activePopover?.kind === "rail-flyout" || keyboardPreview) && !horizontal && !effectivePinned;
   if (prevFlyoutOpen !== flyoutOpen) {
     setPrevFlyoutOpen(flyoutOpen);
     if (chromePool) {
@@ -881,6 +884,7 @@ function BrowserChromeInner({
               onPopoverChange={handlePopoverChange}
               railRef={railRef}
               autoCollapsed={railAutoCollapsed}
+              onKeyboardFocus={setKeyboardTabId}
               onFlyoutPointerEnter={handleFlyoutPointerEnter}
               onFlyoutPointerLeave={handleFlyoutPointerLeave}
             />
@@ -902,6 +906,8 @@ function BrowserChromeInner({
 
       {flyoutRendered && (
         <TabRailFlyout
+          keyboardTabId={keyboardTabId}
+          autoCollapsed={railAutoCollapsed}
           state={state}
           t={t}
           actions={actions}
@@ -915,7 +921,10 @@ function BrowserChromeInner({
             setFlyoutClosing(false);
             handlePopoverChange({ kind: "tabs-menu", x, y, ...(tabId ? { tabId } : {}) });
           }}
-          onClose={closePopover}
+          onClose={() => {
+            setKeyboardTabId(null);
+            closePopover();
+          }}
         />
       )}
 

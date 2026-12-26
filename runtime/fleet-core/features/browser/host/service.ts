@@ -147,7 +147,7 @@ export interface BrowserAvailability {
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export type BrowserReducedMotion = "reduce" | "no-preference";
 export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly displayScale?: DesktopBrowserViewportDisplayScale; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null; readonly touch?: boolean }
-export interface BrowserTabState { readonly id: string; readonly documentId?: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
+export interface BrowserTabState { readonly id: string; readonly documentId?: string; readonly displayNumber: number; readonly alias?: string; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
 export const GLOBAL_BROWSER_OWNER_ID = BROWSER_GLOBAL_ID;
@@ -527,6 +527,7 @@ function validateHandoffObserve(spec: unknown): { target: BrowserTarget; attribu
 
 interface Tab {
   readonly displayNumber: number;
+  alias?: string;
   lastHistoryUrl?: string;
   readonly id: string;
   /** 이 탭이 속한 스페이스. 만들 때 정해지고 바뀌지 않는다. */
@@ -2490,7 +2491,7 @@ export class BrowserService {
       browserId: state.browserId,
       spaces: state.spaces,
       // 크롬 문서는 `img-src data:` 만 연다 — 아이콘은 Console 이 받아 바꾼 data: URL 을 싣는다.
-      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}), ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}), ...(tab.presenceMask ? { presenceMask: tab.presenceMask } : {}) })),
+      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, ...(tab.alias ? { alias: tab.alias } : {}), spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}), ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}), ...(tab.presenceMask ? { presenceMask: tab.presenceMask } : {}) })),
       activeTabId: state.activeTabId,
       viewport: {
         preset: state.viewport.preset,
@@ -3690,6 +3691,15 @@ export class BrowserService {
     return tab;
   }
 
+  setTabAlias(objectiveId: string, tabId: string, alias: string): void {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    if ((tab.alias ?? "") === alias) return;
+    if (alias) tab.alias = alias;
+    else delete tab.alias;
+    this.emitState(op);
+  }
+
   private tabState(op: ObjectiveBrowser, tab: Tab): BrowserTabState {
     const viewport = tab.viewport !== undefined ? this.viewportFor(op, tab) : undefined;
     const presenceMask = this.effectivePresenceMask(op, tab);
@@ -3697,6 +3707,7 @@ export class BrowserService {
     return {
       id: tab.id,
       displayNumber: tab.displayNumber,
+      ...(tab.alias ? { alias: tab.alias } : {}),
       url: tab.url,
       title: tab.title,
       favicon: tab.favicon,

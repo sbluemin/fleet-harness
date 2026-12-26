@@ -76,7 +76,8 @@ export function composerToolItems(
       : null;
     const currentTab = tab.active ? t("composer.deck.currentTab") : null;
     const value = [currentTab, tabNumber].filter(Boolean).join(" · ") || undefined;
-    const inlineLabel = tabNumber ? `${tab.title} · ${tabNumber}` : tab.title;
+    const label = tab.alias ? `${tab.alias} · ${tab.title}` : tab.title;
+    const inlineLabel = tabNumber ? `${label} · ${tabNumber}` : label;
     const extraSearch = [
       tabNumber,
       tab.disambiguator !== undefined ? String(tab.disambiguator) : null,
@@ -84,7 +85,7 @@ export function composerToolItems(
     ].filter(Boolean).join(" ");
     return item(
       { kind: "tab", id: tab.id },
-      tab.title,
+      label,
       tab.domain ? `${tab.domain} · ${browser}` : browser,
       tools.browser.disabledReason,
       { favicon: tab.faviconUrl, value, inlineLabel, extraSearch },

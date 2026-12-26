@@ -24,7 +24,7 @@ import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
 import { AgentGlyph, GlobeGlyph, PinGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
 import { deriveTabStripModel, type TabRowModel } from "../model.js";
-import { revealActiveTabInStrip } from "../TabStrip.js";
+import { moveVerticalTabFocus, revealActiveTabInStrip } from "../TabStrip.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 import { computeRailFlyoutRect, useChromePopupPool } from "./pool-context.js";
@@ -35,6 +35,8 @@ export interface TabRailFlyoutProps {
   readonly state: ChromeSnapshot;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
+  readonly keyboardTabId: string | null;
+  readonly autoCollapsed: boolean;
   readonly railRect: ViewportRect | null;
   /** True while the CSS collapse transition is running before unmounting the `rail` slot view. */
   readonly closing?: boolean;
@@ -64,6 +66,8 @@ export function TabRailFlyout({
   t,
   actions,
   railRect,
+  keyboardTabId,
+  autoCollapsed,
   closing = false,
   onCollapseComplete,
   onPointerEnter,
@@ -79,7 +83,7 @@ export function TabRailFlyout({
   const hostRect = poolCtx?.hostRect ?? null;
   const stripRect = poolCtx?.stripRect ?? null;
   const collapseDoneRef = useRef(false);
-  const model = useMemo(() => deriveTabStripModel(state, t), [state, t]);
+  const model = useMemo(() => deriveTabStripModel(state, t, undefined, autoCollapsed), [state, t, autoCollapsed]);
   const hidden = model.horizontal || model.pinned;
 
   // Pre-expand `rail` slot before first paint and keep expanded throughout collapse transition.
@@ -143,7 +147,7 @@ export function TabRailFlyout({
     return () => {
       scrollObserver.disconnect();
     };
-  }, [hidden, model.tabs, state.chrome?.activeTabId, state.spaceId]);
+  }, [hidden, keyboardTabId, model.tabs, state.chrome?.activeTabId, state.spaceId]);
 
   if (hidden) return null;
 
@@ -172,6 +176,7 @@ export function TabRailFlyout({
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    moveVerticalTabFocus(event);
     if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       handleTabClick(tab);
@@ -243,12 +248,12 @@ export function TabRailFlyout({
             aria-label={model.listLabel}
             hidden={model.tabs.length === 0}
           >
-            {model.tabs.map((tab) => {
+            {model.tabs.map((tab, index) => {
               const hasStatus = tab.isWorking || tab.isAgent;
               return (
                 <div
                   key={tab.id}
-                  className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
+                  className={`fc-tab${tab.id === keyboardTabId ? " is-keyboard-focused" : ""}${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
                   role="tab"
                   tabIndex={0}
                   data-id={tab.id}
@@ -260,7 +265,10 @@ export function TabRailFlyout({
                   onKeyDown={(event) => handleTabKeyDown(event, tab)}
                 >
                   <FlyoutTabFavicon src={tab.favicon} />
-                  <span className="fc-tab-title">{tab.title}</span>
+                  <span className="fc-tab-title">
+                    <span className="fc-tab-position" aria-hidden="true">{index + 1} / {model.tabs.length}</span>
+                    {tab.title}
+                  </span>
                   {tab.activeActor && (
                     <span
                       className="fc-tab-operator"

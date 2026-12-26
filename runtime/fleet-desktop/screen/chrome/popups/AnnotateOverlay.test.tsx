@@ -35,6 +35,7 @@ function createMockActions(deliverResult: { readonly delivered: boolean } = { de
     navigate: make(),
     newTab: make(),
     selectTab: make(),
+    setTabAlias: make(),
     closeTab: make(),
     selectSpace: make(),
     setStripPrefs: make(),

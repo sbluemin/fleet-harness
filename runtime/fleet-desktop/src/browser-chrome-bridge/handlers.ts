@@ -408,6 +408,12 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       await runObjectivePost(surface, "tabs", { action: "select", tabId: args.tabId });
     },
 
+    async setTabAlias(args, caller) {
+      const surface = authorize("setTabAlias", args.surface, caller);
+      if (surface.kind === "view-only") return;
+      await runObjectivePost(surface, "tabs", { action: "alias", tabId: args.tabId, alias: args.alias });
+    },
+
     async closeTab(args, caller) {
       const surface = authorize("closeTab", args.surface, caller);
       if (surface.kind === "view-only") return;

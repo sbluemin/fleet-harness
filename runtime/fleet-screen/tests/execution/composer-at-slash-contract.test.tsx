@@ -395,7 +395,7 @@ describe("unified @ and / composer contracts", () => {
       activeTabId: "tab-doc-5",
       tabs: [
         { id: "tab-doc-2", spaceId, title: "Docs", url: "https://docs.example.com/a?token=secret-a", displayNumber: 2, favicon: null },
-        { id: "tab-doc-5", spaceId, title: "Docs", url: "https://docs.example.com/b?token=secret-b", displayNumber: 5, favicon: null },
+        { id: "tab-doc-5", spaceId, title: "Docs", alias: "Seoul", url: "https://docs.example.com/b?token=secret-b", displayNumber: 5, favicon: null },
         { id: "tab-home", spaceId, title: "Home", url: "https://docs.example.com/home", displayNumber: 3, favicon: null },
         { id: "tab-url-7", spaceId, title: "https://docs.example.com/private/one?k=v1", url: "https://docs.example.com/private/one?k=v1", displayNumber: 7, favicon: null },
         { id: "tab-url-9", spaceId, title: "https://docs.example.com/private/two?k=v2", url: "https://docs.example.com/private/two?k=v2", displayNumber: 9, favicon: null },
@@ -454,7 +454,7 @@ describe("unified @ and / composer contracts", () => {
         name: row.querySelector(".fc-unified-deck-name")?.textContent,
         value: row.querySelector(".fc-unified-deck-value")?.textContent ?? null,
       }))).toEqual([
-        { id: "tab:tab-doc-5", name: "Docs", value: "Current tab · Tab 5" },
+        { id: "tab:tab-doc-5", name: "Seoul · Docs", value: "Current tab · Tab 5" },
         { id: "tab:tab-doc-2", name: "Docs", value: "Tab 2" },
         { id: "tab:tab-home", name: "Home", value: null },
         { id: "tab:tab-url-7", name: "docs.example.com", value: "Tab 7" },

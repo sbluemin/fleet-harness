@@ -735,6 +735,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setProfile",
       "chrome.setStripPrefs",
       "chrome.setSuggestEnabled",
+      "chrome.setTabAlias",
       "chrome.setViewerQuality",
       "chrome.setViewport",
       "chrome.setViewportPan",
@@ -1396,6 +1397,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("chrome.navigate", { surface: homeSurface, url: "https://example.com/docs" });
     await callAction("chrome.newTab", { surface: homeSurface, spaceId: "default" });
     await callAction("chrome.selectTab", { surface: homeSurface, tabId: "tab-1" });
+    await callAction("chrome.setTabAlias", { surface: homeSurface, tabId: "tab-1", alias: "Docs" });
     await callAction("chrome.closeTab", { surface: homeSurface, tabId: "tab-1" });
     await callAction("chrome.selectSpace", { surface: homeSurface, spaceId: "default" });
     await callAction("chrome.setStripPrefs", { surface: homeSurface, pinned: true, orientation: "vertical", autoExpand: true });
