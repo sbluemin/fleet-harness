@@ -283,8 +283,9 @@ export interface CompanionController {
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   /** 채팅 카드를 끌어 옮기고 있다. */
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
-  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
+  /** 플로우를 보는 동안 채팅 카드를 잠시 키우거나 되돌린다. 저장하지 않는다. */
   enlargeChat(input: CompanionEnlargeChatInput): { readonly ok: true };
+  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
   chatHop(input: CompanionChatHopInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
