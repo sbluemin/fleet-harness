@@ -13,7 +13,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactElement,
   type RefObject,
 } from "react";
@@ -49,6 +48,7 @@ import {
 import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
+import { moveMenuFocus } from "./menu-keyboard.js";
 import { useChromePopupPool } from "./pool-context.js";
 
 const PERSISTENT_PROFILE = "default" as const;
@@ -141,33 +141,6 @@ export function MoreMenu({
     }
   }, [poolCtx, stripRect, viewLocked, state.viewOnly, hasCapture, hasCollapsedControls]);
 
-  const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const el = menuRef.current;
-    if (!el) return;
-    const items = Array.from(
-      el.querySelectorAll<HTMLElement>('.fc-menu-item:not(:disabled):not([aria-disabled="true"])'),
-    );
-    if (items.length === 0) return;
-
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      const active = el.ownerDocument.activeElement as HTMLElement | null;
-      const currentItem = active
-        ? (items.includes(active) ? active : active.closest<HTMLElement>(".fc-menu-item"))
-        : null;
-      const index = currentItem ? items.indexOf(currentItem) : -1;
-      const next = index < 0 ? (step > 0 ? 0 : items.length - 1) : (index + step + items.length) % items.length;
-      items[next]!.focus({ preventScroll: true });
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]!.focus({ preventScroll: true });
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]!.focus({ preventScroll: true });
-    }
-  };
-
   const renderQualitySection = (withSeparator: boolean): ReactElement => (
     <>
       {withSeparator && <div className="fc-menu-sep" role="separator" />}
@@ -234,7 +207,7 @@ export function MoreMenu({
                 pointerEvents: "auto",
               }
         }
-        onKeyDown={handleMenuKeyDown}
+        onKeyDown={(event) => moveMenuFocus(event, menuRef.current, "more")}
       >
         {hasCollapsedControls && (
           <>

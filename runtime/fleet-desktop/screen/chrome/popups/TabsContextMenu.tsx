@@ -9,7 +9,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactElement,
   type RefObject,
 } from "react";
@@ -30,6 +29,7 @@ import type { ChromeTranslator } from "../messages.js";
 import { isChromeViewLocked } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport } from "./geometry.js";
+import { moveMenuFocus } from "./menu-keyboard.js";
 import { useChromePopupPool } from "./pool-context.js";
 
 export interface TabsContextMenuProps {
@@ -96,28 +96,6 @@ export function TabsContextMenu({
     }
   }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked, stopTarget?.participantId, aliasDraft !== null]);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const el = menuRef.current;
-    if (!el) return;
-    const items = Array.from(el.querySelectorAll<HTMLElement>(".fc-menu-item:not(:disabled)"));
-    if (items.length === 0) return;
-
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      const active = el.ownerDocument.activeElement as HTMLElement | null;
-      const index = active ? items.indexOf(active) : -1;
-      const next = index < 0 ? (step > 0 ? 0 : items.length - 1) : (index + step + items.length) % items.length;
-      items[next]!.focus({ preventScroll: true });
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]!.focus({ preventScroll: true });
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]!.focus({ preventScroll: true });
-    }
-  };
-
   return (
     <ChromePopupPortal
       name="tabs-menu"
@@ -146,7 +124,7 @@ export function TabsContextMenu({
           right: "auto",
           pointerEvents: "auto",
         }}
-        onKeyDown={handleKeyDown}
+        onKeyDown={(event) => moveMenuFocus(event, menuRef.current, "tabs")}
       >
         {stopTarget && (
           <>

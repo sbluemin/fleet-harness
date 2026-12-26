@@ -441,50 +441,24 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
   const bgChipPx = input.hasBgChip && !collapseBgChip ? (compactBgChip ? BG_CHIP_COMPACT_PX : BG_CHIP_FULL_PX) : 0;
   const availablePx = Math.max(0, baseAvailablePx - bgChipPx);
 
-  if (availablePx >= normalNeeded) {
+  function layout(density: AddressBarDensity, tier: 0 | 1 | 2 | 3 | 4): AddressBarOverflowLayout {
     return {
       availablePx,
-      density: "normal",
-      collapseDetach: false,
-      collapseSpaces: false,
-      collapseBackForward: false,
-      collapseReload: false,
+      density,
+      collapseDetach: tier >= 1,
+      collapseSpaces: tier >= 2,
+      collapseBackForward: tier === 4 ? input.showNav : tier === 3,
+      collapseReload: tier === 4 && input.showNav,
       compactBgChip,
       collapseBgChip,
       compactViewportChip,
-      hasCollapsed: false,
+      hasCollapsed: tier > 0,
     };
   }
 
-  if (availablePx >= compactAllNeeded) {
-    return {
-      availablePx,
-      density: "compact",
-      collapseDetach: false,
-      collapseSpaces: false,
-      collapseBackForward: false,
-      collapseReload: false,
-      compactBgChip,
-      collapseBgChip,
-      compactViewportChip,
-      hasCollapsed: false,
-    };
-  }
-
-  if (availablePx >= compactNoDetachNeeded) {
-    return {
-      availablePx,
-      density: "compact",
-      collapseDetach: true,
-      collapseSpaces: false,
-      collapseBackForward: false,
-      collapseReload: false,
-      compactBgChip,
-      collapseBgChip,
-      compactViewportChip,
-      hasCollapsed: true,
-    };
-  }
+  if (availablePx >= normalNeeded) return layout("normal", 0);
+  if (availablePx >= compactAllNeeded) return layout("compact", 0);
+  if (availablePx >= compactNoDetachNeeded) return layout("compact", 1);
 
   // Tier 2 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 116px min URL):
   // collapse detach + spaces into `⋮` while preserving host readability; narrow Windows
@@ -498,20 +472,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     buttonCount: allButtons - 2,
     showViewMark: input.showViewMark,
   });
-  if (availablePx >= tightNoDetachNoSpacesNeeded) {
-    return {
-      availablePx,
-      density: "tight",
-      collapseDetach: true,
-      collapseSpaces: true,
-      collapseBackForward: false,
-      collapseReload: false,
-      compactBgChip,
-      collapseBgChip,
-      compactViewportChip,
-      hasCollapsed: true,
-    };
-  }
+  if (availablePx >= tightNoDetachNoSpacesNeeded) return layout("tight", 2);
 
   // Tier 3: also collapse back/forward into `⋮` (covers 356px / 320px / 296px pane with 138px cutout).
   if (input.showNav) {
@@ -524,36 +485,12 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       buttonCount: 1 /* reload */ + fixedTailCount,
       showViewMark: input.showViewMark,
     });
-    if (availablePx >= tightReloadOnlyNeeded) {
-      return {
-        availablePx,
-        density: "tight",
-        collapseDetach: true,
-        collapseSpaces: true,
-        collapseBackForward: true,
-        collapseReload: false,
-        compactBgChip,
-        collapseBgChip,
-        compactViewportChip,
-        hasCollapsed: true,
-      };
-    }
+    if (availablePx >= tightReloadOnlyNeeded) return layout("tight", 3);
   }
 
   // Tier 4 (extreme narrow fallback): collapse reload as well and allow URL to shrink to 0
   // so `⋮` and `×` stay visible strictly before the trailing cutout.
-  return {
-    availablePx,
-    density: "tight",
-    collapseDetach: true,
-    collapseSpaces: true,
-    collapseBackForward: input.showNav,
-    collapseReload: input.showNav,
-    compactBgChip,
-    collapseBgChip,
-    compactViewportChip,
-    hasCollapsed: true,
-  };
+  return layout("tight", 4);
 }
 
 export function deriveAddressBarModel(
