@@ -46,6 +46,7 @@ export interface ColumnSplitDividerHandlers {
 }
 
 export interface UseColumnSplitWidthResult {
+  readonly containerWidth: number;
   readonly effectiveWidth: number;
   readonly minWidth: number;
   readonly maxWidth: number;
@@ -199,6 +200,7 @@ export function useColumnSplitWidth({
   };
 
   return {
+    containerWidth: effectiveContainerWidth,
     effectiveWidth,
     minWidth: spec.minWidthPx,
     maxWidth,

@@ -35,7 +35,7 @@ import { useFeatureRegistry } from "../../../../core/client/src/integration/feat
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
-import { useSideBarState } from "./objective-records-side-bar-store.js";
+import { useSideBarContentCompact } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
 import { useShowSidebarCommanderAvatar } from "./side-bar-cluster-row.js";
 import { CommanderRosterRow } from "./console-roster.js";
@@ -129,7 +129,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
   readonly standingMenu?: UnifiedStandingMenu | null;
 }) {
   const t = useT();
-  const compact = useSideBarState().compact;
+  const compact = useSideBarContentCompact();
   const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
   const layout = unified.layout;
   const serverStores = useOptionalServerStores();
@@ -348,7 +348,7 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
   readonly children: ReactNode;
 }) {
   const t = useT();
-  const compact = useSideBarState().compact;
+  const compact = useSideBarContentCompact();
   const header = useRef<HTMLButtonElement>(null);
   const restoreNameFocus = useRef(false);
   const [editing, setEditing] = useState(false);

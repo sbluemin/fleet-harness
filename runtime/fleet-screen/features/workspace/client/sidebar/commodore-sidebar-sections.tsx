@@ -13,7 +13,7 @@ import { useCommodoreSidebarCommands } from "../../../commodore/client/sidebar-s
 import { MAX_SIDEBAR_SECTION_NAME, type CommodoreSidebarCommand, type CommodoreSidebarSection } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { useLongPress } from "../long-press.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
-import { useSideBarState } from "./objective-records-side-bar-store.js";
+import { useSideBarContentCompact } from "./objective-records-side-bar-store.js";
 import { PencilIcon, PlusIcon, SectionMoveIcon, TrashIcon } from "./sidebar-menu-icons.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import "./commodore-sidebar-sections.css";
@@ -39,7 +39,7 @@ export function CommodoreSidebarSection({ id, controller, count, children, dropT
 }) {
   const t = useT();
   // 좁은 열은 섹션 이름·안내 문구 없이 가는 구분선으로만 섹션을 가르고, 그 구분선이 펼친 열과 같은 접힘을 켜고 끈다.
-  const compact = useSideBarState().compact;
+  const compact = useSideBarContentCompact();
   const section = controller.layout.sections.find((row) => row.id === id);
   const name = section?.name ?? t("sidebar.commodoreSection.none");
   const collapsed = section?.collapsed ?? controller.layout.unsectionedCollapsed;

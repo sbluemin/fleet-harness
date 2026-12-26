@@ -80,7 +80,7 @@ import { getWorkbenchKey, isWorkbenchEntryShown, subscribeWorkbench, isWorkbench
 import { ContextRailHost } from "./context-rail/rail.js";
 import { setContextFlyout, useContextFlyout } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
-import { setSideBarConversationCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
+import { setSideBarConversationCompact, useSideBarContentCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { CommandBoardStage } from "../command-board/command-board.js";
 import {
   clearCommandBoardReturnOrigin,
@@ -145,7 +145,7 @@ const PlusGlyph = () => (
  */
 export function ConversationSideBarActions() {
   const t = useT();
-  const compact = useSideBarState().compact;
+  const compact = useSideBarContentCompact();
   const slots = useOptionalScreenSlots();
   const canAddServer = slots?.connections.manage !== null && slots !== null;
   // 좁은 열은 앰블럼만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
