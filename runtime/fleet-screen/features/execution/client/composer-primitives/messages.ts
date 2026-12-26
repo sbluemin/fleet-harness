@@ -140,7 +140,7 @@ const en = {
   "composer.deck.chromeNotConnected": "Not connected · Fleet Desktop → Settings → Browser → Fleet Chrome → Set up",
   "composer.deck.chromeSettings": "Settings → Browser",
   "composer.deck.chromeSettingsAria": "{name}, {reason}. Opens Settings → Browser",
-  "composer.deck.chromeReferenceDisconnected": "Message not sent. Open Fleet Desktop → Settings → Browser → Fleet Chrome, choose Set up or Reconnect, then send again.",
+  "composer.deck.chromeReferenceDisconnected": "Fleet Chrome is disconnected, so this message wasn't sent. Open Fleet Desktop → Settings → Browser → Fleet Chrome, choose Set up or Reconnect, then send again.",
 } as const;
 
 export type ComposerMessageKey = keyof typeof en;
@@ -276,7 +276,7 @@ const ko: Record<ComposerMessageKey, string> = {
   "composer.deck.chromeNotConnected": "미연결 · Fleet Desktop → 설정 → 브라우저 → 플릿 크롬 → 설정 시작",
   "composer.deck.chromeSettings": "설정 → 브라우저",
   "composer.deck.chromeSettingsAria": "{name}, {reason}. 설정 → 브라우저 열기",
-  "composer.deck.chromeReferenceDisconnected": "메시지를 보내지 못했어요. Fleet Desktop → 설정 → 브라우저 → 플릿 크롬에서 ‘설정 시작’ 또는 ‘다시 연결’을 누른 뒤 보내 주세요.",
+  "composer.deck.chromeReferenceDisconnected": "플릿 크롬 연결이 끊겨 메시지를 보내지 못했어요. Fleet Desktop → 설정 → 브라우저 → 플릿 크롬에서 ‘설정 시작’ 또는 ‘다시 연결’을 누른 뒤 보내 주세요.",
 };
 
 const translators: Record<ConsoleLocale, Translate<ComposerMessageKey>> = {
