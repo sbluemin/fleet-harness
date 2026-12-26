@@ -5,6 +5,50 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.374.0] - 2026-12-26
+
+### fleet-console
+
+#### Added
+- Click Admiral to send a quick message without opening the full chat. The reply appears beside Admiral, and the message box grows into the chat with your text intact.
+- Rest the pointer on Admiral to open the chat or see every Commodore's objectives in Flow.
+- Manage installed plugins in their own tab, and turn each one on or off for the Admiral as well as for commanders and members.
+- Add Voyage objectives: the Commodore sets up to five short success criteria with the evidence each needs, the Commander seals images, videos, files, PRs or Artifacts to each one, and the Commodore completes the objective or returns only the criteria that fall short. A Swarm becomes a Voyage without interrupting its work.
+- Add four corner landmarks to The World (Maple Observatory, Sunflower Farm, Firefly Marsh, and Hot Spring Woods) connected by loop roads and marked on the tactical map, along with wildflower meadows, wayside rest stops, and roaming wildlife.
+- Fleet Browser can read and click controls in embedded pages from other sites and attach files through buttons that open a file picker.
+
+#### Changed
+- Mention a TaskForce or Commodore with `@` in Admiral's message box, right below your operations.
+- Clicking outside now closes Admiral's chat. Your draft stays, and so does a plan in progress.
+- Objective members can now use subagents too, as Commanders do.
+- New objectives now start as a Swarm or a Voyage. Objectives made earlier with missions keep working as before, including extensions, and no longer show a mark before their title.
+- Automatic assignments now use subscriptions marked "Use first" in order, switching only when the current subscription runs out or becomes unavailable.
+- Avatars and the Admiral keep moving as before while using far less graphics memory and processing power on a Mac.
+
+#### Fixed
+- Pressing Esc while the @ or / list is open in Admiral's chat now closes only the list.
+- The Admiral chat window in Console now reopens where you left it and at the size you chose, including after a restart.
+- Resizing the Admiral's side panel no longer changes the Commodore's panel, and each keeps its own width.
+- While operations are in progress, the floating Admiral now moves exactly like the avatar above its chat, whichever motion setting you chose, and both move more calmly.
+- Fleet Browser can click partially covered buttons and buttons with a visible label outside their bounds.
+- Messages sent to a commander or member while its subagent works in the background now arrive instead of failing with an unsupported model error.
+
+### fleet-desktop
+
+#### Added
+- The desktop companion has the same quick message, reply and hover choices as Admiral in Console. Press the shortcut once for a quick message and again for the chat.
+- Add a Console on a Linux server by its SSH address: Fleet installs it with your SSH key, connects through a tunnel, and leaves it running when you quit the app.
+
+#### Changed
+- Adding a Console is now one window with one field for an SSH address or an access link. It also lists the servers in your SSH config and, on Windows, your WSL distributions.
+- The Admiral on your desktop and over the Console moves as before while using far less graphics memory on a Mac.
+- On macOS, Fleet Desktop now gives back the memory used to draw its main window while only the desktop companion is showing or the window is closed.
+
+#### Fixed
+- Admiral no longer disappears when you turn off Windows animations while a full-screen app is open.
+- On macOS, Korean typed right after opening Admiral with the shortcut no longer breaks apart.
+- Starting Fleet in WSL no longer leaves the Console on this computer on an old version. A new version is prepared while you work and used the next time you start Fleet in WSL.
+
 ## [1.373.0] - 2026-12-25
 
 ### fleet-console
