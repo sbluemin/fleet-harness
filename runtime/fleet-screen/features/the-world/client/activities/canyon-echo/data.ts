@@ -334,7 +334,7 @@ export const CANYON_ECHO_SPOTS: readonly CanyonEchoSpotSpec[] = [
     icon: "weather",
     tone: "cerulean",
     name: { ko: "서쪽 벼랑 끝", en: "Western Cliff Overlook" },
-    subtitle: { ko: "숨은 자리 · 바람 피리 메아리", en: "Hidden spot · Airy wind-flute echo" },
+    subtitle: { ko: "바람 피리 메아리", en: "Airy wind-flute echo" },
     prompt: { ko: "벼랑 바람에 실어 외치기", en: "Send a call on the cliff draft" },
     hint: {
       ko: "북쪽 고원에서 다리 대신 서쪽 흙길을 따라 등불이 선 벼랑 끝까지 걸어가 보자.",
@@ -371,7 +371,7 @@ export const CANYON_ECHO_SPOTS: readonly CanyonEchoSpotSpec[] = [
     icon: "sparkle",
     tone: "rose",
     name: { ko: "무너진 돌기둥 고리", en: "Ruined Pillar Ring" },
-    subtitle: { ko: "숨은 자리 · 다섯 번 튀는 핑퐁 메아리", en: "Hidden spot · 5-tap stone ricochet" },
+    subtitle: { ko: "다섯 번 튀는 핑퐁 메아리", en: "5-tap stone ricochet" },
     prompt: { ko: "돌기둥 사이로 외쳐보기", en: "Bounce a shout off the pillars" },
     hint: {
       ko: "북쪽 다리 갈림길에서 동쪽으로 벗어나면 다섯 개의 무너진 돌기둥이 고리를 이룬다.",
@@ -408,7 +408,7 @@ export const CANYON_ECHO_SPOTS: readonly CanyonEchoSpotSpec[] = [
     icon: "compass",
     tone: "warn",
     name: { ko: "돌문 너머 붉은 반향터", en: "Red Echo Terrace Beyond the Arch" },
-    subtitle: { ko: "숨은 자리 · 먼 절벽의 뿔피리 답가", en: "Hidden spot · Warm canyon-horn answer" },
+    subtitle: { ko: "먼 절벽의 뿔피리 답가", en: "Warm canyon-horn answer" },
     prompt: { ko: "먼 붉은 절벽을 향해 외치기", en: "Call toward the far red cliffs" },
     hint: {
       ko: "남쪽 돌문을 지나 흙길이 끝나는 곳, 세 돌기둥과 등불이 지키는 너른 반향터.",

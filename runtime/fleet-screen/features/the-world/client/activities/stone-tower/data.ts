@@ -8,6 +8,7 @@
 
 import { ALPINE_CAIRN_S, alpineHash, besideTrail } from "../../engine/regions/alpine/alpine-layout.js";
 import type { WorldRegionId } from "../../engine/regions/region-contract.js";
+import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
 import type { WorldIconName, WorldIconTone } from "../../surfaces/world-icons.js";
 
 export const STONE_TOWER_ACTIVITY_ID = "stone-tower" as const;
@@ -85,6 +86,26 @@ export const STONE_TOWER_PLINTH: StoneTowerPlinthPlacement = {
   s: STONE_TOWER_PLINTH_S,
   side: STONE_TOWER_PLINTH_SIDE,
 };
+
+const alpineOrigin = REGION_PLACEMENTS.alpine;
+const plinthWorldX = alpineOrigin.x + STONE_TOWER_PLINTH.lx;
+const plinthWorldZ = alpineOrigin.z + STONE_TOWER_PLINTH.lz;
+
+/**
+ * 돌탑 쌓기 창이 열린 동안 쓰는 측면 카메라 시점.
+ * 산길 오르막 서쪽에서 개인 돌탑과 제독을 나란히 비추고, 왼쪽 오버레이 창과
+ * 동쪽 기존 큰 돌탑(`ALPINE_CAIRN`)이 개인 돌탑을 가리지 않게 시선을 약간 북서쪽으로 둔다.
+ */
+export const STONE_TOWER_CAMERA_OVERRIDE = {
+  id: "stone-tower:view",
+  posX: Number((plinthWorldX - 3.1).toFixed(2)),
+  posY: Number((STONE_TOWER_PLINTH.y + 1.65).toFixed(2)),
+  posZ: Number((plinthWorldZ + 1.7).toFixed(2)),
+  lookAtX: Number((plinthWorldX - 0.35).toFixed(2)),
+  lookAtY: Number((STONE_TOWER_PLINTH.y + 0.62).toFixed(2)),
+  lookAtZ: Number((plinthWorldZ - 0.55).toFixed(2)),
+  fov: 40,
+} as const;
 
 /**
  * 상호작용 자리: 기존 `ALPINE_CAIRN` 바로 앞 산길 바깥쪽 절반(`side = -1.9`, `radius = 1.9`)에만 걸쳐

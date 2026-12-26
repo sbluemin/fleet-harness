@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import type { WorldCameraOverrideSpec } from "../activity-contract.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
 import { playStoneStackSound } from "./audio.js";
 import {
@@ -8,6 +9,7 @@ import {
   getStoneTowerMilestone,
   MAX_STONE_TOWER_STONES,
   readStoneTowerCount,
+  STONE_TOWER_CAMERA_OVERRIDE,
   STONE_TOWER_COMMAND_PLACE,
   STONE_TOWER_DROP_DURATION_SEC,
   type StoneTowerLocalizedText,
@@ -307,6 +309,7 @@ export interface StoneTowerFrameworkActionContext {
     mutate(mutation: StoneTowerMutation): Promise<StoneTowerMutationResult>;
   };
   sendEngineCommand(command: string, payload?: unknown): void;
+  setCameraOverride?: ((spec: WorldCameraOverrideSpec | null) => void) | undefined;
 }
 
 export interface StoneTowerActivityOverlayProps {
@@ -326,6 +329,15 @@ export interface StoneTowerActivityOverlayProps {
  */
 export function StoneTowerActivityOverlay({ ctx, onClose }: StoneTowerActivityOverlayProps) {
   const count = readStoneTowerCount(ctx.storage.records);
+  const setCameraOverrideRef = useRef(ctx.setCameraOverride);
+  setCameraOverrideRef.current = ctx.setCameraOverride;
+
+  useEffect(() => {
+    setCameraOverrideRef.current?.(STONE_TOWER_CAMERA_OVERRIDE);
+    return () => {
+      setCameraOverrideRef.current?.(null);
+    };
+  }, []);
 
   const handlePlaceStone = useCallback(async (): Promise<StoneTowerMutationResult> => {
     const mutation = createAddStoneMutation(ctx.storage.records);

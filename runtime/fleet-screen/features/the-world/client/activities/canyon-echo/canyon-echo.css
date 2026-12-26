@@ -3,7 +3,7 @@
   left: calc(var(--world-sidebar-inset, 0px) + var(--space-4));
   bottom: 64px;
   z-index: 42;
-  width: min(360px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
+  width: min(304px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
   max-height: calc(100% - 120px);
   overflow-y: auto;
   display: flex;
