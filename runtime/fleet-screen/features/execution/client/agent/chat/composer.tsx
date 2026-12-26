@@ -3,7 +3,6 @@ import { useConversationDockHeight } from "../../../../workspace/client/conversa
 import { focusComposerDomElement, useRegisterStageComposer } from "../../../../workspace/client/conversation/conversation-composer-focus.js";
 import { revealContextCard } from "../../../../workspace/client/conversation/context-rail/store.js";
 import * as React from "react";
-import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { ObjectiveRenderContext } from "../../../shared/client-contract.js";
 import { AttachImageIcon } from "../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuItem, ComposerPlusButton } from "../../composer-primitives/attachment-surface.js";
@@ -15,7 +14,7 @@ import { composerAttachmentNoticeText, composerT } from "../../composer-primitiv
 import { composerDeckKeyDown } from "../../composer-primitives/deck.js";
 import { useComposerAttachmentInput } from "../../composer-primitives/attachment-input.js";
 
-import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
+import { useComposerPlusMenu } from "./use-composer-plus-menu.js";
 import { getT } from "../i18n/index.js";
 import type { AgentChatCatalog, AgentChatQueueEntry } from "./chat-events.js";
 import { ChatComposerDeck, renderComposerSpans } from "./composer-deck-view.js";
@@ -157,42 +156,7 @@ export function AgentChatComposer({
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const menuId = React.useId();
   const plusAnchorRefs = React.useMemo(() => [plusRootRef] as const, []);
-  usePopupDismiss({
-    open: menuOpen,
-    surfaceRef: menuRef,
-    anchorRefs: plusAnchorRefs,
-    outsidePolicy: "topmost",
-    onDismiss: (reason) => {
-      setMenuOpen(false);
-      if (reason === "escape") plusRef.current?.focus();
-    },
-  });
-  React.useEffect(() => {
-    if (!menuOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR)?.focus();
-    });
-    const doc = getOwnerDocument(menuRef.current) ?? document;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Tab") { setMenuOpen(false); return; }
-      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR) ?? [])];
-      if (items.length === 0) return;
-      event.preventDefault();
-      const at = items.findIndex((item) => item === doc.activeElement);
-      const next = event.key === "Home" || (event.key === "ArrowDown" && at === items.length - 1)
-        ? 0
-        : event.key === "End" || (event.key === "ArrowUp" && at <= 0)
-          ? items.length - 1
-          : event.key === "ArrowDown" ? at + 1 : at - 1;
-      items[next]?.focus();
-    };
-    doc.addEventListener("keydown", onKey);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      doc.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
+  useComposerPlusMenu(menuOpen, setMenuOpen, menuRef, plusRef, plusAnchorRefs);
   const { dragOver } = attachmentInput;
   // 카탈로그는 덱과 미러가 함께 읽는다 — 미러가 좌표를 칠하려면 이름이 실재하는지
   // 대조해야 하므로 덱 블록보다 앞에 선다.
