@@ -340,6 +340,14 @@ export interface CompanionRoamSimulation {
   isDragging(): boolean;
   getPose(): CompanionActorPoseState | null;
   getSafeBounds(): SafeRoamBounds;
+  /** 지금 제독의 상태를 떠 둔다. 앞을 미리 그리고 돌아올 때 쓴다. */
+  capture(): CompanionRoamSnapshot | null;
+  restore(snapshot: CompanionRoamSnapshot): void;
+}
+
+/** 안은 이 모듈만 읽는다. */
+export interface CompanionRoamSnapshot {
+  readonly state: unknown;
 }
 
 export function createCompanionRoamSimulation(
@@ -1061,6 +1069,15 @@ export function createCompanionRoamSimulation(
 
     getSafeBounds() {
       return bounds;
+    },
+
+    capture() {
+      return admiral && { state: { ...admiral, reactionTimers: { ...admiral.reactionTimers } } };
+    },
+
+    restore({ state }) {
+      const from = state as AdmiralState;
+      if (admiral) admiral = { ...from, spec: admiral.spec, reactionTimers: { ...from.reactionTimers } };
     },
   };
 }
