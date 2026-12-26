@@ -490,6 +490,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       displays: displays.source,
       createOverlayWindow: (area) => {
         const fake = createFakeOverlayWindow(area);
+        fake.win.setShape = vi.fn();
         overlays.push(fake);
         return fake.win;
       },
@@ -534,6 +535,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
     controller.enter();
     const overlay = overlays[0]!;
+
+    // Windows must take the first touch without a preceding hover, but never intercept the whole desktop.
+    const input = COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name;
+    const shape = [{ x: 1350, y: 750, width: 60, height: 60 }];
+    await ipc.invokeCall(overlay.webContents, input, { passthrough: true, shape });
+    expect(overlay.win.setShape).toHaveBeenCalledWith(shape);
+    expect(overlay.ignoreCalls.at(-1)?.ignore).toBe(false);
 
     // First selection: authoritative state is set BEFORE chat document finishes loading.
     controller.talk({
@@ -581,12 +589,15 @@ describe("companion controller: default off, overlay visibility, click-through, 
       card: controller.getChatBootstrapData().card,
     });
 
-    // Closing chat blurs + hides chat window (returning input to underlying app) and resets overlay passthrough.
+    // Closing chat blurs + hides chat window (returning input to underlying app) and leaves the Admiral reachable.
     controller.setPointerPassthrough(false);
     controller.talk({ event: { type: "close" } });
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
     expect(chat.hideCalls).toHaveBeenCalledTimes(1);
-    expect(overlay.ignoreCalls.at(-1)).toEqual({ ignore: true, forward: true });
+    expect(overlay.ignoreCalls.at(-1)?.ignore).toBe(false);
+    await ipc.invokeCall(overlay.webContents, input, { passthrough: true, shape: [] });
+    expect(overlay.ignoreCalls.at(-1)?.ignore).toBe(true);
+    expect(overlay.win.setShape).not.toHaveBeenCalledWith([]);
     expect(controller.getState().chatOpen).toBe(false);
     expect(controller.getState().chatConnectionId).toBeNull();
 

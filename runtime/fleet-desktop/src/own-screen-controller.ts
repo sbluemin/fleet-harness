@@ -828,8 +828,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       };
     },
 
-    "companion.setPointerPassthrough": ({ passthrough }) => {
-      if (deps.companion) return deps.companion.setPointerPassthrough(passthrough);
+    "companion.setPointerPassthrough": ({ passthrough, shape }) => {
+      if (deps.companion) return deps.companion.setPointerPassthrough(passthrough, shape);
       return { ok: true as const };
     },
 

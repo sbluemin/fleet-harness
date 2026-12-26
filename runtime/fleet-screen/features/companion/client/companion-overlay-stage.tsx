@@ -32,7 +32,7 @@ import {
   type CompanionSavedPosition,
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
-import { createCompanion3dRuntime, type Companion3dRuntimeHandle } from "./companion-3d-runtime.js";
+import { createCompanion3dRuntime, type Companion3dRuntimeHandle, type CompanionActorProjection } from "./companion-3d-runtime.js";
 import {
   resolveCompanionActorSizePx,
   resolveCompanionMaxActorSizePx,
@@ -295,13 +295,8 @@ export interface CompanionOverlayMountState {
 export type CompanionMenuToggle = "stillOnBattery" | "hideOnFullScreen";
 const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["stillOnBattery", "hideOnFullScreen"];
 
-export interface CompanionOverlayStageProps extends CompanionOverlayMountState {
-  readonly transport: CompanionHostTransport;
-  readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
-  readonly initialRoamDelayMs?: number | undefined;
-  readonly roamConfig?: CompanionRoamConfig | undefined;
+export interface CompanionOverlayStageProps extends CompanionOverlayMountState, CompanionOverlayMountOptions {
   readonly onSourceReady?: ((source: CompanionAdmiralSource | null) => void) | undefined;
-  readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
 export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
@@ -572,6 +567,28 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.yieldToTalk();
   }, [waysOpen, talk.form, talk.words, folding, speech]);
 
+  // 호스트가 창을 제독 둘레로 자르면 바깥 누름은 뒤 앱만 받는다. 메뉴가 열려 있을 때만
+  // 단추 상태를 확인한다. 메뉴나 슬라이더 위에서 시작한 누름은 원래 처리기에 맡긴다.
+  useEffect(() => {
+    const pressed = latestPropsRef.current.callbacks?.isPointerPressed;
+    if (!visible || !props.onActorHitChange || !pressed || (!contextMenu && !waysOpen)) return;
+    let stopped = false;
+    const overControl = () => stageRef.current?.querySelector("[role=menu]:hover, [data-companion-hit]:hover, :active");
+    const timer = window.setInterval(() => {
+      if (overControl()) return;
+      void pressed().then((down) => {
+        if (!down || stopped || overControl()) return;
+        closeContextMenu();
+        waysRef.current?.close();
+        runtimeRef.current?.handlePointerLeave();
+      }).catch(() => {});
+    }, 40);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [visible, props.onActorHitChange, contextMenu, waysOpen]);
+
   const waysEnabled = visible && !isDraggingActor;
   useEffect(() => {
     if (!waysEnabled) waysRef.current?.close();
@@ -654,6 +671,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       },
       onOverlayMarkerChange: setMarker,
       onActorHitChange: (hit) => {
+        latestPropsRef.current.onActorHitChange?.(hit);
         if (hit) {
           const next: CompanionPlacementAnchor = {
             x: Math.round(hit.hitX),
@@ -1359,6 +1377,7 @@ export interface CompanionOverlayMountOptions {
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly onActorHitChange?: ((hit: CompanionActorProjection | null) => void) | undefined;
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
