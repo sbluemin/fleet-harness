@@ -22,6 +22,7 @@ import {
   type AdmiralPlanEdit,
   type AdmiralRecallResult,
   type AdmiralReportLevel,
+  type AdmiralReportRef,
   type AdmiralStateView,
   type AdmiralStyle,
   type AdmiralStylePatch,
@@ -387,10 +388,10 @@ export function readAdmiralSnapshot(): AdmiralClientSnapshot {
  * 본문의 빈 상태 판정과 같은 기준이어야 아바타가 첫 화면에서 머리로 올라가는 순간이 한 번에 맞는다.
  */
 export function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
-  if (snap.live.text && !snap.live.reportDelegationIds?.length && !snap.live.planId) return true;
+  if (snap.live.text && !snap.live.planId) return true;
   return snap.transcript.some((entry) => {
     if (entry.kind === "message" || entry.kind === "delegation") return true;
-    if (entry.kind === "text") return !entry.reportDelegationIds?.length && entry.text.trim().length > 0;
+    if (entry.kind === "text") return !(entry.planId && entry.reportDelegationIds?.length) && entry.text.trim().length > 0;
     if (entry.kind === "result") return entry.outcome === "error" || entry.outcome === "cancelled";
     if (entry.kind === "tool") return entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE;
     return false;
@@ -1122,6 +1123,8 @@ export async function sendAdmiralMessage(
   options?: {
     readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
+    readonly reportRef?: AdmiralReportRef;
+    readonly onAccepted?: (seq: number) => void;
     readonly plan?: boolean;
     /** 입안 중에 이 사령관에게 직접 말한다. 첨부와 참조는 제독만 받으므로, 있으면 제독에게 보낸다. */
     readonly planTo?: string;
@@ -1156,14 +1159,18 @@ export async function sendAdmiralMessage(
       if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
       return true;
     }
-    await postAdmiralJson(ADMIRAL_API_PATHS.message, {
+    const result = await postAdmiralJson<{ entry?: { seq: number } }>(ADMIRAL_API_PATHS.message, {
       text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       ...(language ? { language } : {}),
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
+      ...(options?.reportRef ? { reportRef: options.reportRef } : {}),
       ...(isPlanMessage ? { plan: true } : {}),
     });
-    if (epoch === snapshot.connectionEpoch) update({ sending: false });
+    if (epoch === snapshot.connectionEpoch) {
+      update({ sending: false });
+      if (result?.entry) options?.onAccepted?.(result.entry.seq);
+    }
     return true;
   } catch (err) {
     const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";

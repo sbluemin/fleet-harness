@@ -23,7 +23,7 @@ import { CaptionTipHost } from "../../workspace/client/components/caption-action
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
-import { admiralSummaryLine } from "./admiral-summary-line.js";
+import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -192,15 +192,6 @@ function AdmiralDelegationEntry({
   const objectives: readonly NormalizedDelegationObjective[] = liveDelegation
     ? delegationObjectives(liveDelegation)
     : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null, commodoreId: undefined }] : []);
-  const rawSummary = excluded
-    ? ""
-    : recovery
-      ? ""
-      : admiralSummaryLine(liveDelegation?.attentionReason, language)
-        || admiralSummaryLine(liveDelegation?.summary, language)
-        || admiralSummaryLine(entry.summary, language);
-  const summaryText = rawSummary && rawSummary !== stateInfo.label ? rawSummary : "";
-
   const openTarget = () => {
     if (objectives.length > 1) {
       openAdmiralDelegationInRail(entry.delegationId);
@@ -238,9 +229,6 @@ function AdmiralDelegationEntry({
           receivedAt={receivedAt}
           onClick={openTarget}
         />
-        {summaryText ? (
-          <span className="admiral-delegation-strip-summary">{summaryText}</span>
-        ) : null}
       </div>
       <div className="admiral-delegation-actions">
         {openAsks.length > 0 ? (
@@ -705,12 +693,58 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     [admiralSpeaker, isTurning],
   );
 
+  const linkedReport = draftValue.report;
+  // 별도 보고 목록에만 있던 과거 글은 연결한 동안만 원래 번호로 보여 준다.
+  // 같은 글을 대화에서 불러오면 그 자리의 한 건만 남긴다.
+  const transcript = useMemo(() => {
+    if (!linkedReport || snap.transcript.some((row) => row.seq === linkedReport.seq)) return snap.transcript;
+    const past = snap.olderReports?.find((row) => row.seq === linkedReport.seq);
+    return past ? [past, ...snap.transcript] : snap.transcript;
+  }, [linkedReport, snap.transcript, snap.olderReports]);
+
+  const reportContent = useMemo(() => {
+    const byId = new Map(transcript.map((entry) => [`a${entry.seq}`, entry]));
+    const titles = new Map<string, string>();
+    for (const task of state?.tasks ?? []) {
+      for (const id of task.delegationIds) titles.set(id, task.title);
+    }
+    const titleFor = (id: string, seq: number) => titles.get(id) || delegationsById.get(id)?.commodoreAlias
+      || `${getAdmiralT(language)("admiral.conversation.reportBadge")} #${seq}`;
+    return ({ id }: { id: string }) => {
+      const entry = byId.get(id);
+      if (entry?.kind === "message" && entry.reportRef) {
+        const { seq, delegationId } = entry.reportRef;
+        return { header: <div className="admiral-report-quoted">↳ {titleFor(delegationId, seq)}</div> };
+      }
+      if (entry?.kind !== "text" || entry.planId || !entry.reportDelegationIds?.length) return undefined;
+      const targets = new Map<string, string>();
+      for (const key of entry.reportDelegationIds) {
+        const taskId = delegationsById.get(key)?.taskId ?? key;
+        if (!targets.has(taskId)) targets.set(taskId, key);
+      }
+      return { footer: (
+        <div className="admiral-report-targets">
+          {[...targets.values()].map((delegationId) => (
+            <AdmiralReportReplyButton
+              key={delegationId}
+              seq={entry.seq}
+              delegationId={delegationId}
+              title={titleFor(delegationId, entry.seq)}
+              showTitle={targets.size > 1}
+              language={language}
+            />
+          ))}
+        </div>
+      ) };
+    };
+  }, [transcript, state?.tasks, delegationsById, language]);
+
   const entries = useMemo(() => {
     const out: AgentConversationEntry[] = [];
     let chromeNoteTurn: string | undefined;
-    const skipped = new Set(snap.transcript.flatMap((entry) =>
+    const skipped = new Set(transcript.flatMap((entry) =>
       entry.kind === "result" && entry.undelivered && !entry.undelivered.retrying ? [entry.undelivered.messageSeq] : []));
-    for (const entry of snap.transcript) {
+    for (const entry of transcript) {
       switch (entry.kind) {
         case "message": {
           const references = toConversationReferences(entry.references);
@@ -733,7 +767,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           break;
         }
         case "text":
-          if (entry.text.trim() && !entry.reportDelegationIds?.length) {
+          if (entry.text.trim() && !(entry.planId && entry.reportDelegationIds?.length)) {
             const id = `a${entry.seq}`;
             out.push({
               kind: "message",
@@ -808,7 +842,10 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       }
     }
 
-    if (snap.live.text && !snap.live.reportDelegationIds?.length && !snap.live.planId) {
+    // 새로 읽은 원장에 이미 도착한 보고와 같은 턴의 실시간 글이 겹칠 수 있다.
+    const recordedReport = snap.live.reportDelegationIds?.length && snap.live.turnId
+      && transcript.some((row) => row.kind === "text" && row.reportDelegationIds?.length && row.turnId === snap.live.turnId);
+    if (snap.live.text && !snap.live.planId && !recordedReport) {
       const liveId = "admiral:live:text";
       out.push({
         kind: "message",
@@ -823,7 +860,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     }
 
     return out;
-  }, [snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+  }, [transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.turnId, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
@@ -984,6 +1021,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
               <Conversation
                 inheritAccent
                 entries={entries}
+                messageContent={reportContent}
+                reveal={linkedReport ? { entryId: `a${linkedReport.seq}`, nonce: snap.focusComposerNonce, align: "top" } : null}
                 participants={participants}
                 speakerMarks={false}
                 speakerNames={false}

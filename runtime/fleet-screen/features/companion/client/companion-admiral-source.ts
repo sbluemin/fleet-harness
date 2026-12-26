@@ -74,6 +74,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
   /** 바탕화면에 선 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
   readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
+  /** 채팅을 읽는 동안에는 위임별 결과 대신 완료된 작전의 이름만 알린다. */
+  readonly onTaskCompleted?: ((work: CompanionFinishedWork) => void) | undefined;
   /** 화면에 선 제독과 사람이 주고받은 말. */
   readonly onSpeech?: ((speech: AdmiralSpeech) => void) | undefined;
   /** 화면에 선 제독이 하던 입안이 바뀌었다. 없으면 `null`이다. */
@@ -496,6 +498,17 @@ export function createCompanionAdmiralSource(
               title: line(item.objectiveTitle) || taskTitle || line(delegationHeadline(item.request, item.fields)) || item.commodoreAlias,
               result: (failed && line(item.attentionReason)) || line(item.summary) || line(item.latestReply),
             }, live);
+          },
+          (task, delegationId) => {
+            if (descriptor.id !== mainBucket()?.descriptor.id) return;
+            options.onTaskCompleted?.({
+              connectionId: descriptor.id,
+              id: delegationId,
+              failed: false,
+              at: task.completedAt ?? task.updatedAt,
+              title: task.title,
+              result: "",
+            });
           },
         ),
         readSpeech: createAdmiralSpeechReader(),

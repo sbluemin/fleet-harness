@@ -30,6 +30,7 @@ import {
   type AdmiralDelegationStatus,
   type AdmiralPlanShip,
   type AdmiralReportLevel,
+  type AdmiralReportRef,
   type AdmiralRoutine,
   type AdmiralRoutineInput,
   type AdmiralRunTotals,
@@ -863,7 +864,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const entry: AdmiralTranscriptEntry = (() => {
         switch (input.kind) {
           case "message":
-            return { seq, at, kind: "message", ...(input.planId ? { planId: input.planId } : {}), ...(input.images ? { images: input.images } : {}), ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return {
+              seq, at, kind: "message", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT),
+              ...(input.planId ? { planId: input.planId } : {}),
+              ...(input.images ? { images: input.images } : {}),
+              ...(input.references?.length ? { references: input.references } : {}),
+              ...(input.reportRef ? { reportRef: input.reportRef } : {}),
+              ...(input.turnId ? { turnId: input.turnId } : {}),
+            };
           case "text":
             return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "thinking":
@@ -897,6 +905,15 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     personMessage(seq: number | undefined): { readonly seq: number; readonly at: number } | null {
       if (seq === undefined || seq <= state.clearedThrough) return null;
       return transcript.find((entry) => entry.kind === "message" && entry.seq === seq) ?? null;
+    },
+    /** 화면에 불러온 범위나 작전 원장의 보존 기간과 무관하게 그때 고른 보고 한 건만 읽는다. */
+    reportText({ seq, delegationId }: AdmiralReportRef): string | null {
+      if (!Number.isSafeInteger(seq) || seq <= state.clearedThrough || seq > lastSeq) return null;
+      const entry = transcript.findLast((row) => row.seq === seq);
+      if (entry?.kind !== "text" || entry.planId !== undefined || entry.launched
+        || !Array.isArray(entry.reportDelegationIds) || !entry.reportDelegationIds.includes(delegationId)
+        || typeof entry.text !== "string" || !entry.text.trim()) return null;
+      return entry.text;
     },
     transcriptRead(query?: { readonly limit?: number; readonly before?: number; readonly taskId?: string; readonly reportsOnly?: boolean }): AdmiralTranscriptPage {
       const limit = Math.min(Math.max(query?.limit ?? 50, 1), MAX_ADMIRAL_TRANSCRIPT_PAGE);

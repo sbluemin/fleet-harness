@@ -1,7 +1,7 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   compareTasksNewestFirst,
@@ -19,13 +19,13 @@ import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/fe
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
 import { AdmiralAutoReportHeader } from "./admiral-conversation.js";
+import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
 import { OpenUIEntityAvatarContext, OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
 import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
-import { prefersReducedMotion } from "../../commodore/client/motion.js";
 import { afterPanelFade, movePanelTitle, PanelFadeSwitch, panelSheetTitle } from "../../commodore/client/panel-fade.js";
 import {
   findAnyObjective,
@@ -80,6 +80,7 @@ import { AdmiralOperationHold } from "./admiral-operation-hold.js";
 import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
+import "./admiral-activity-panel.css";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
@@ -208,11 +209,6 @@ export interface TaskCommodoreBranch {
   readonly latestReply: string | null;
   readonly results: readonly TaskDelegationResult[];
 }
-
-export type ResolvedSourceMessage =
-  | { readonly seq: number; readonly kind: "resolved"; readonly text: string; readonly at: number }
-  | { readonly seq: number; readonly kind: "cleared" }
-  | { readonly seq: number; readonly kind: "unloaded" };
 
 function resolveObjectiveSummary(
   base: {
@@ -423,30 +419,6 @@ export function buildTaskCommodoreBranches(
   return branches;
 }
 
-export function resolveTaskSourceMessages(
-  sourceMessageSeqs: readonly number[],
-  transcript: readonly AdmiralTranscriptEntry[],
-  clearedThrough: number,
-): readonly ResolvedSourceMessage[] {
-  const uniqueSeqs = [...new Set(sourceMessageSeqs)].sort((a, b) => a - b);
-  const bySeq = new Map<number, Extract<AdmiralTranscriptEntry, { readonly kind: "message" }>>();
-  for (const entry of transcript) {
-    if (entry.kind === "message" && entry.seq > clearedThrough) {
-      bySeq.set(entry.seq, entry);
-    }
-  }
-  return uniqueSeqs.map((seq) => {
-    if (seq <= clearedThrough) {
-      return { seq, kind: "cleared" } as const;
-    }
-    const found = bySeq.get(seq);
-    if (found) {
-      return { seq, kind: "resolved", text: found.text, at: found.at } as const;
-    }
-    return { seq, kind: "unloaded" } as const;
-  });
-}
-
 function groupUpcomingWaves(
   upcoming: readonly AdmiralPlanShip[] | undefined,
 ): readonly (readonly [number, readonly AdmiralPlanShip[]])[] {
@@ -603,34 +575,82 @@ function objectiveRowTitle(listEl: HTMLElement | null, objectiveId: string): HTM
   return null;
 }
 
-// 접는 도중에 높이가 갑자기 줄지 않도록 전환이 끝난 뒤 본문을 제거한다.
-function ActivityDisclosure({ label, children, more = false }: {
-  label: ReactNode;
-  children: ReactNode;
-  more?: boolean;
+// 목록과 상세는 별도로 스크롤한다. 각 창에서 한 화면 앞까지 Markdown·OpenUI를 준비한다.
+function createReportObserver() {
+  const pending = new Map<Element, () => void>();
+  let observer: IntersectionObserver | undefined;
+  return (node: HTMLElement, show: () => void) => {
+    observer ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) pending.get(entry.target)?.();
+      }
+    }, { root: node.closest(".admiral-pane"), rootMargin: "640px 0px" });
+    pending.set(node, show);
+    observer.observe(node);
+    return () => {
+      observer?.unobserve(node);
+      pending.delete(node);
+      if (!pending.size) {
+        observer?.disconnect();
+        observer = undefined;
+      }
+    };
+  };
+}
+
+interface TaskReport {
+  readonly id: string;
+  readonly seq?: number;
+  readonly text: string;
+  readonly at: number;
+  readonly ids: readonly string[];
+}
+
+const ActivityReport = memo(function ActivityReport({
+  report, title, time, language, header, port, onLinked, observe, eager,
+}: {
+  report: TaskReport;
+  title: string;
+  time: string | null;
+  language: AdmiralLanguage;
+  header: ReactNode;
+  port: ReturnType<typeof useAdmiralOpenUIPort>;
+  onLinked: () => void;
+  observe: ReturnType<typeof createReportObserver>;
+  eager: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  // 한 번 보인 본문은 그대로 두어 목록으로 돌아올 때 읽던 자리를 지킨다.
+  const [ready, setReady] = useState(() => eager || typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!ready && ref.current) return observe(ref.current, () => setReady(true));
+  }, [ready, observe]);
+  const delegationId = report.ids[0];
   return (
-    <div className={more ? "admiral-earlier" : "admiral-task-report"}>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => {
-        setMounted(!open || !prefersReducedMotion());
-        setOpen(!open);
-      }}>
-        {label}
-        <span className="commodore-objective-panel-chevron" aria-hidden="true"><RowChevronGlyph /></span>
-      </button>
-      <div id={id} className="admiral-disclosure" inert={!open} onTransitionEnd={event => {
-        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
-          setMounted(false);
-        }
-      }}>
-        <div>{mounted && children}</div>
+    <div ref={ref} className="admiral-task-report" onFocusCapture={() => setReady(true)}>
+      <div className="admiral-task-report-body">
+        {ready || eager ? (
+          <>
+            {header}
+            <OpenUIPluginBoundary port={port} language={language}>
+              <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
+                <StreamedMarkdown text={report.text} streaming={report.seq === undefined} preserveStreamingDom
+                  className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui />
+              </OpenUIEntityAvatarContext.Provider>
+            </OpenUIPluginBoundary>
+          </>
+        ) : <div className="admiral-report-space" aria-busy="true" />}
+        {report.seq !== undefined && delegationId && (
+          <div className="admiral-task-report-actions">
+            <AdmiralReportReplyButton language={language} seq={report.seq} delegationId={delegationId}
+              title={title} onLinked={onLinked} />
+            {time && <time>{time}</time>}
+          </div>
+        )}
       </div>
     </div>
   );
-}
+});
 
 /**
  * 제독 우측 활동 패널.
@@ -706,12 +726,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const tasks = state?.tasks ?? [];
   const [expiryTick, setExpiryTick] = useState(0);
   const now = Date.now();
-  const nextExpiryMs = nextAdmiralTaskExpiryDelayMs(tasks, now);
   useEffect(() => {
+    const nextExpiryMs = nextAdmiralTaskExpiryDelayMs(tasks);
     if (nextExpiryMs === null) return;
     const timer = window.setTimeout(() => setExpiryTick((v) => v + 1), nextExpiryMs);
     return () => window.clearTimeout(timer);
-  }, [nextExpiryMs]);
+  }, [tasks, expiryTick]);
 
   const delegations = state?.delegations ?? [];
   const clearedThrough = state?.clearedThrough ?? 0;
@@ -897,38 +917,27 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     idleArrivalIds,
   ]);
 
-  const buildRow = useCallback((task: AdmiralTask, visibleByDefaultOverride?: boolean) => {
+  const buildRow = useCallback((task: AdmiralTask, visibleByDefault: boolean) => {
     const branches = buildTaskCommodoreBranches(
       task,
       delegationsById,
       commodoreObjectiveMap,
       liveObjectivesById,
     );
-    const sourceSeqs = [...task.sourceMessageSeqs];
-    for (const delegationId of task.delegationIds) {
-      const excludedSeq = delegationsById.get(delegationId)?.excludedByMessageSeq;
-      if (excludedSeq !== undefined) sourceSeqs.push(excludedSeq);
-    }
-    const sourceMessages = resolveTaskSourceMessages(
-      sourceSeqs,
-      snap.transcript,
-      clearedThrough,
-    );
-    const visibleByDefault = visibleByDefaultOverride ?? isTaskVisibleByDefault(task, now);
     const attention = isAttentionTask(task, branches);
     return {
       task,
       branches,
-      sourceMessages,
       visibleByDefault,
       attention,
     };
-  }, [delegationsById, commodoreObjectiveMap, liveObjectivesById, snap.transcript, clearedThrough, now]);
+  }, [delegationsById, commodoreObjectiveMap, liveObjectivesById]);
 
   const taskRows = useMemo(() => {
     void finishedRevision;
     void expiryTick;
-    return tasks.map((task) => buildRow(task));
+    const at = Date.now();
+    return tasks.map((task) => buildRow(task, isTaskVisibleByDefault(task, at)));
   }, [tasks, buildRow, finishedRevision, expiryTick]);
   const taskRowsRef = useRef(taskRows);
   taskRowsRef.current = taskRows;
@@ -1003,9 +1012,21 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     return out;
   }, [isSearching, historySearchTasks, localTaskIds, buildRow, finishedRevision]);
 
+  // 검색할 때만 대화에서 원 요청과 제외 요청을 한 번에 찾는다.
+  const matchingSourceSeqs = useMemo(() => {
+    const matching = new Set<number>();
+    if (!normalizedQuery) return matching;
+    for (const entry of snap.transcript) {
+      if (entry.kind === "message" && entry.seq > clearedThrough && entry.text.toLowerCase().includes(normalizedQuery)) {
+        matching.add(entry.seq);
+      }
+    }
+    return matching;
+  }, [snap.transcript, clearedThrough, normalizedQuery]);
+
   const matchesQuery = useCallback((row: (typeof taskRows)[number]): boolean => {
     if (!normalizedQuery) return true;
-    const { task, branches, sourceMessages } = row;
+    const { task, branches } = row;
     if (task.title.toLowerCase().includes(normalizedQuery)) return true;
     if (task.description.toLowerCase().includes(normalizedQuery)) return true;
     if (task.emoji.includes(trimmedQuery)) return true;
@@ -1017,8 +1038,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       ship.goal.toLowerCase().includes(normalizedQuery)
       || (crewNameById.get(ship.commodoreId ?? ship.taskforceId ?? "") ?? "").toLowerCase().includes(normalizedQuery),
     )) return true;
-    for (const msg of sourceMessages) {
-      if (msg.kind === "resolved" && msg.text.toLowerCase().includes(normalizedQuery)) return true;
+    if (task.sourceMessageSeqs.some(seq => matchingSourceSeqs.has(seq))) return true;
+    for (const id of task.delegationIds) {
+      const seq = delegationsById.get(id)?.excludedByMessageSeq;
+      if (seq !== undefined && matchingSourceSeqs.has(seq)) return true;
     }
     for (const branch of branches) {
       if (branch.commodoreAlias.toLowerCase().includes(normalizedQuery)) return true;
@@ -1033,7 +1056,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       )) return true;
     }
     return false;
-  }, [normalizedQuery, trimmedQuery, language, crewNameById]);
+  }, [normalizedQuery, trimmedQuery, language, crewNameById, matchingSourceSeqs, delegationsById]);
 
   const candidateRows = useMemo(
     () => (isSearching
@@ -1236,51 +1259,62 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           : t(isSearching ? "admiral.rail.finished" : "admiral.rail.filterRecent")
   );
 
-  const reportsByTask = useMemo(() => {
-    type Report = { id: string; seq?: number; text: string; at: number; ids: readonly string[]; streaming: boolean };
-    const map = new Map<string, Report[]>();
-    const taskByDelegation = new Map<string, string>();
+  const observeListReport = useMemo(createReportObserver, []);
+  const observeDetailReport = useMemo(createReportObserver, []);
+  const taskByDelegation = useMemo(() => {
+    const map = new Map<string, string>();
     for (const task of [...(revealedPast ? [revealedPast.task] : []), ...historySearchTasks, ...tasks]) {
-      for (const id of task.delegationIds) taskByDelegation.set(id, task.id);
+      for (const id of task.delegationIds) map.set(id, task.id);
     }
-    // 여러 태스크의 위임을 묶은 보고는 각 태스크에 한 번씩, 해당 위임 링크만 붙인다.
-    const add = (report: Report) => {
-      const byTask = new Map<string, string[]>();
-      for (const id of new Set(report.ids)) {
-        const taskId = taskByDelegation.get(id);
-        if (!taskId) continue;
-        const ids = byTask.get(taskId) ?? [];
-        ids.push(id);
-        byTask.set(taskId, ids);
-      }
-      for (const [taskId, ids] of byTask) {
+    return map;
+  }, [revealedPast, historySearchTasks, tasks]);
+
+  // 묶음 보고는 작전마다 한 번씩 보이고, 그 작전에 속하는 위임만 연결한다.
+  const groupReportIds = useCallback((delegationIds: readonly string[]) => {
+    const byTask = new Map<string, string[]>();
+    for (const id of new Set(delegationIds)) {
+      const taskId = taskByDelegation.get(id);
+      if (!taskId) continue;
+      const ids = byTask.get(taskId) ?? [];
+      ids.push(id);
+      byTask.set(taskId, ids);
+    }
+    return byTask;
+  }, [taskByDelegation]);
+
+  // 스트리밍 델타마다 지난 보고 전체를 다시 분류하지 않는다.
+  const { reportsByTask, recordedTurns } = useMemo(() => {
+    const map = new Map<string, TaskReport[]>();
+    const turns = new Set<string>();
+    const add = (entry: AdmiralTranscriptEntry) => {
+      if (entry.kind !== "text" || entry.planId || !entry.reportDelegationIds?.length || !entry.text.trim()) return;
+      if (entry.turnId) turns.add(entry.turnId);
+      for (const [taskId, ids] of groupReportIds(entry.reportDelegationIds)) {
         const reports = map.get(taskId) ?? [];
-        reports.push({ ...report, ids });
+        reports.push({ id: entry.turnId ?? String(entry.seq), seq: entry.seq, text: entry.text, at: entry.at, ids });
         map.set(taskId, reports);
       }
     };
     // 대화에서 더 불러온 구간은 별도로 조회한 보고와 겹친다.
     const first = snap.transcript[0]?.seq ?? Infinity;
-    const older = snap.olderReports?.filter(entry => entry.seq < first) ?? [];
-    let liveRecorded = false;
-    for (const entry of [...older, ...snap.transcript]) {
-      if (entry.kind !== "text" || !entry.reportDelegationIds?.length || !entry.text.trim()) continue;
-      if (entry.turnId && entry.turnId === snap.live.turnId) liveRecorded = true;
-      add({ id: entry.turnId ?? String(entry.seq), seq: entry.seq, text: entry.text, at: entry.at, ids: entry.reportDelegationIds, streaming: false });
-    }
-    if (!liveRecorded && snap.live.text && snap.live.reportDelegationIds?.length) {
-      add({ id: snap.live.turnId ?? "live", text: snap.live.text, at: 0, ids: snap.live.reportDelegationIds, streaming: true });
-    }
+    for (const entry of snap.olderReports ?? []) if (entry.seq < first) add(entry);
+    for (const entry of snap.transcript) add(entry);
     for (const reports of map.values()) reports.reverse();
-    return map;
-  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, revealedPast, historySearchTasks, tasks]);
+    return { reportsByTask: map, recordedTurns: turns };
+  }, [snap.olderReports, snap.transcript, groupReportIds]);
 
-  const historyComplete = snap.olderReports !== null;
-  const renderTaskItem = (row: (typeof taskRows)[number], collapsed = true) => {
+  const live = snap.live;
+  const liveIds = !live.planId && live.text && live.reportDelegationIds?.length && !(live.turnId && recordedTurns.has(live.turnId))
+    ? groupReportIds(live.reportDelegationIds) : null;
+  const renderTaskItem = (row: (typeof taskRows)[number], rowIndex: number, collapsed = true) => {
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
     const dotClass = taskDotClass(task, attention, branches);
-    const reports = reportsByTask.get(task.id) ?? [];
+    const recorded = reportsByTask.get(task.id) ?? [];
+    const ids = liveIds?.get(task.id);
+    const reports: readonly TaskReport[] = ids
+      ? [{ id: live.turnId ?? "live", text: live.text, at: 0, ids }, ...recorded]
+      : recorded;
     const conclusion = reports.length === 0 && collapsed && task.status === "completed" && !attention
       ? taskConclusion(branches, language)
       : null;
@@ -1292,7 +1326,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       ? `${t("admiral.rail.holdTitle")} · ${holdReasonText}`
       : upcomingCount > 0 && collapsed
         ? `${t("admiral.rail.upcomingBadge", { n: upcomingCount })}${task.description ? ` · ${task.description}` : ""}`
-        : (conclusion ?? task.description);
+        : reports.length ? null : (conclusion ?? task.description);
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
@@ -1300,34 +1334,24 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const canRecall = task.archivedAt === undefined && (task.status === "active" || task.status === "attention" || upcomingCount > 0);
     const upcomingWaves = groupUpcomingWaves(task.upcoming);
 
-    const renderReport = (report: (typeof reports)[number], index: number) => {
-      const preview = admiralSummaryLine(report.text.split("```")[0], language);
-      const number = reports.length - index;
+    const renderReport = (report: TaskReport, index: number) => {
+      const streaming = report.seq === undefined;
       return (
-        // 최신 보고는 스트림의 펼침 상태를 잇고 같은 턴의 이전 본문들은 개별 기록으로 구분한다.
-        <ActivityDisclosure key={index === 0 ? report.id : report.seq} label={(
-          <>
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <path d="M8 3 10 9 16 11 10 13 8 19 6 13 1 11 6 9Z M15 1v6m-3-3h6"/>
-            </svg>
-            <strong>{report.streaming ? t("admiral.conversation.reportStreaming")
-              : !historyComplete ? t("admiral.conversation.reportBadge")
-              : language === "ko" ? `보고 ${number}` : `Report ${number}`}</strong>
-            <span>{preview || task.title}</span>
-            <time>{report.at ? formatAdmiralRelativeTime(report.at, language, now) : ""}</time>
-          </>
-        )}>
-          <div className="admiral-task-report-body">
+        <ActivityReport
+          key={index === 0 ? `latest:${report.id}` : report.seq}
+          report={report}
+          title={task.title}
+          time={reports.length > 1 && report.at ? formatAdmiralRelativeTime(report.at, language, now) : null}
+          language={language}
+          port={openUIOpen}
+          onLinked={handleClose}
+          observe={collapsed ? observeListReport : observeDetailReport}
+          eager={rowIndex + index < 3 || streaming}
+          header={(!collapsed || attention || streaming) && (
             <AdmiralAutoReportHeader delegationIds={report.ids} delegationsById={delegationsById}
-              taskforces={state?.taskforces} streaming={report.streaming} receivedAt={undefined} language={language} />
-            <OpenUIPluginBoundary port={openUIOpen} language={language}>
-              <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
-                <StreamedMarkdown text={report.text} streaming={report.streaming} preserveStreamingDom
-                  className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui />
-              </OpenUIEntityAvatarContext.Provider>
-            </OpenUIPluginBoundary>
-          </div>
-        </ActivityDisclosure>
+              taskforces={state?.taskforces} streaming={streaming} receivedAt={undefined} language={language} />
+          )}
+        />
       );
     };
     return (
@@ -1342,7 +1366,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           className="admiral-task-head"
           data-testid="admiral-task-row"
           aria-expanded={!collapsed}
-          title={collapsed && subtext ? `${task.title} · ${subtext} · ${metaLabel}` : undefined}
+          title={collapsed ? [task.title, subtext, metaLabel].filter(Boolean).join(" · ") : undefined}
           onClick={event => {
             if (!collapsed) return leaveTask();
             origin.current = event.currentTarget;
@@ -1515,21 +1539,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             ) : null}
           </section>
         )}
-        {reports[0] && renderReport(reports[0], 0)}
-        {reports.length > 1 && (
-          <ActivityDisclosure more label={
-            <>
-              {!historyComplete ? (language === "ko" ? "이전 보고" : "Earlier reports")
-                : language === "ko" ? `이전 보고 ${reports.length - 1}건` : `${reports.length - 1} earlier reports`}
-              <span className="admiral-more-action">
-                <span>{language === "ko" ? "더보기" : "Show"}</span>
-                <span>{language === "ko" ? "접기" : "Hide"}</span>
-              </span>
-            </>
-          }>
-            {reports.slice(1).map((report, index) => renderReport(report, index + 1))}
-          </ActivityDisclosure>
-        )}
+        {reports.map(renderReport)}
       </div>
     );
   };
@@ -1669,7 +1679,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("attention")}
                         onToggle={() => toggleSection("attention")}
                       >
-                        {attentionRows.map(row => renderTaskItem(row))}
+                        {attentionRows.map((row, index) => renderTaskItem(row, index))}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1681,7 +1691,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("active")}
                         onToggle={() => toggleSection("active")}
                       >
-                        {activeRows.map(row => renderTaskItem(row))}
+                        {activeRows.map((row, index) => renderTaskItem(row, index))}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1702,7 +1712,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("recent")}
                         onToggle={() => toggleSection("recent")}
                       >
-                        {recentRows.map(row => renderTaskItem(row))}
+                        {recentRows.map((row, index) => renderTaskItem(row, index))}
                       </ObjectiveStatusSection>
                     ) : null}
                   </>
@@ -1734,7 +1744,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             <div ref={detailRef} className="commodore-objective-panel-list admiral-pane panel-fade"
               inert={detailOpen || !focused} data-hidden={!focused}>
               <div className="commodore-objective-panel-list-content">
-                {selected && renderTaskItem(selected, false)}
+                {selected && renderTaskItem(selected, 0, false)}
               </div>
             </div>
           </div>

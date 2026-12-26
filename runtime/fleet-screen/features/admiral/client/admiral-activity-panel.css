@@ -1,0 +1,34 @@
+.admiral-task-report .admiral-task-report-body {
+  padding: 0 12px 5px;
+  line-height: 1.6;
+}
+
+.admiral-task-report .markdown-body:first-child {
+  margin-top: 0;
+}
+
+.admiral-task-report .markdown-body p {
+  margin: 0 0 5px;
+  line-height: 1.62;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.admiral-task-report .openui-stat-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admiral-task-report-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+
+.admiral-report-space {
+  min-block-size: 4lh;
+}

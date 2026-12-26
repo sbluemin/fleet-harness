@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
@@ -17,6 +17,7 @@ import { useComposerAttachmentSnapshot } from "../../execution/client/composer-p
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
+import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
@@ -30,6 +31,7 @@ import {
   setAdmiralCommandMode,
   setAdmiralComposing,
   setAdmiralCoordinates,
+  setAdmiralError,
   stopAdmiralTurn,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
@@ -152,6 +154,8 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
         <p className="objectives-commodore-failure" role="alert">
           {error === "attachment_budget_exceeded"
             ? compT("composer.attach.commodoreBudget")
+            : error === "unknown_report"
+              ? t("admiral.reports.missing")
             : error === "unknown_operation"
               ? compT("composer.deck.invalidReference")
             : error === "approval_limit"
@@ -258,6 +262,16 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
       }}
     >
       {ring}
+      {value.report && !plan && (
+        <div className="admiral-report-reference">
+          <span>↳ {value.report.title}</span>
+          <button type="button" aria-label={t("admiral.reports.unlink")} disabled={value.sending} onClick={() => {
+            draft.setReport(null);
+            if (snap.error === "unknown_report") setAdmiralError(null);
+            inputRef.current?.focus({ preventScroll: true });
+          }}>×</button>
+        </div>
+      )}
       <div className="admiral-composer-modebar">
         <div
           ref={modeBarRef}
@@ -323,6 +337,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const sending = snapSending || draftValue.sending;
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef, attachInput } = composer;
+  const beginSend = useContext(SentBubbleContext);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const addFiles = (files: readonly File[]) => {
     // 보내는 동안 붙인 파일은 다음 말의 첨부로 남는다.
@@ -338,6 +353,10 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const text = value.text.trim();
     const sent = draft.attachments.read();
     if (!text || sending || value.sending || sent.uploading) return;
+    const report = !plan ? value.report : null;
+    // 과거 보고를 읽던 자리에서 직접 보낸 질문만 새 말풍선으로 따라간다.
+    const flight = report ? beginSend(inputRef.current?.getElement()?.closest<HTMLElement>(".fc-composer-capsule") ?? null) : null;
+    let acceptedId: string | undefined;
     onSend();
     // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
     draft.set(EMPTY_REFERENCE_VALUE);
@@ -346,10 +365,16 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const epoch = readAdmiralSnapshot().connectionEpoch;
     const ok = await sendAdmiralMessage(text, language, {
       references: value.references.map(outgoingReference),
+      ...(report ? {
+        reportRef: { seq: report.seq, delegationId: report.delegationId },
+        onAccepted: (seq: number) => { acceptedId = `a${seq}`; },
+      } : {}),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
       ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
     });
+    flight?.finish(acceptedId);
     if (ok) {
+      if (report && report === draft.read().report) draft.setReport(null);
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       // 보내는 사이 서버를 바꿨으면 지금 제독이 받은 말이 아니다.
       if (epoch === readAdmiralSnapshot().connectionEpoch) onSent?.();
@@ -357,7 +382,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       await draft.compositionSettled();
       draft.set(prependUnsent(value, draft.read()));
     }
-  }, [draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
+  }, [beginSend, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {

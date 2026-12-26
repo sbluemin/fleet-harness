@@ -54,6 +54,10 @@ const transcriptSchema = z.object({
 const messageSchema = z.object({
   references: messageReferencesSchema.optional(),
   attachmentIds: z.array(z.uuid()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
+  reportRef: z.object({
+    seq: z.number().int().positive(),
+    delegationId: z.string().min(1).max(128),
+  }).strict().optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
   language: languageSchema,
   plan: z.literal(true).optional(),
@@ -98,7 +102,7 @@ const emptySchema = z.object({}).strict();
 
 function routeErrorStatus(code: string): number {
   if (["one_target_required", "invalid_arguments", "ship_set_aside", "plan_text_too_long", "invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
-  if (code === "attachment_not_found") return 404;
+  if (code === "attachment_not_found" || code === "unknown_report") return 404;
   if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
   if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
@@ -265,14 +269,14 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.message,
-      "Send the person's message to Admiral with optional images and inline references to operations, Commodores, their Objectives, installed plugins, tools or default-space tabs.",
+      "Send the person's message to Admiral with an optional report reference, images and inline references to operations, Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      async ({ text, language, references = [], attachmentIds, plan }, req) => {
+      async ({ text, language, references = [], attachmentIds, plan, reportRef }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
         }
         const message = resolveAdmiralMessage(deps, text, references);
-        return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds, plan);
+        return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds, plan, reportRef);
       },
     ),
     post(

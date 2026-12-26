@@ -54,16 +54,6 @@
   flex: none;
 }
 
-.admiral-delegation-strip-summary {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .admiral-delegation-actions {
   display: inline-flex;
   align-items: center;
@@ -980,32 +970,6 @@
   min-width: 0;
 }
 
-.admiral-task-report > button {
-  width: 100%;
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
-  gap: 7px;
-  align-items: center;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: inherit;
-  color: var(--text-secondary);
-  background: transparent;
-  font-size: var(--t-xs);
-  cursor: pointer;
-  text-align: left;
-}
-
-.admiral-task-report > button:hover { background: var(--wash-hover); }
-.admiral-task-report > button:focus-visible { background: var(--focus-face); }
-.admiral-task-report > button > :is(svg, strong) { color: var(--identity-admiral-star-ink); }
-.admiral-task-report > button > span:first-of-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.admiral-task-report time { color: var(--text-tertiary); }
-.admiral-task-report > button[aria-expanded="true"] .commodore-objective-panel-chevron { transform: rotate(90deg); }
 .admiral-task-report-body {
   padding: 4px 12px 14px;
   color: var(--text-primary);
@@ -1019,7 +983,7 @@
 .admiral-navigation { display: grid; flex: 1; min-width: 0; }
 .admiral-navigation > * { grid-area: 1 / 1; }
 
-.admiral-earlier > button, .admiral-all {
+.admiral-all {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1034,36 +998,66 @@
 }
 .admiral-all { font-size: var(--t-sm); color: var(--text-primary); }
 .admiral-all svg { transform: rotate(180deg); width: 14px; }
-.admiral-earlier > button { margin-left: 25px; }
-.admiral-earlier > button:is(:hover, :focus-visible),
 .admiral-all:is(:hover, :focus-visible) { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-earlier > button .commodore-objective-panel-chevron { transform: rotate(90deg); }
-.admiral-earlier > button[aria-expanded="true"] .commodore-objective-panel-chevron { transform: rotate(-90deg); }
 
 .admiral-pane { overflow-anchor: none; }
-.admiral-disclosure {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-.admiral-disclosure[inert] { grid-template-rows: 0fr; opacity: 0; }
-.admiral-disclosure > div { min-height: 0; overflow: hidden; min-width: 0; }
-
 @media (prefers-reduced-motion: no-preference) {
-  .admiral-disclosure {
-    transition: grid-template-rows 460ms cubic-bezier(.4,0,.2,1), opacity 340ms ease 80ms;
-  }
-  .admiral-disclosure[inert] { transition-delay: 0ms; }
   .admiral-pane .commodore-objective-panel-chevron { transition: transform 320ms ease; }
+  .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
 }
 
-.admiral-more-action { display: grid; }
-.admiral-more-action > span { grid-area: 1 / 1; }
-[aria-expanded="true"] > .admiral-more-action > :first-child,
-[aria-expanded="false"] > .admiral-more-action > :last-child { opacity: 0; visibility: hidden; }
-@media (prefers-reduced-motion: no-preference) {
-  .admiral-more-action > span { transition: opacity 210ms ease, visibility 210ms; }
-  .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
+.admiral-report-reply,
+.admiral-report-reference button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 0;
+  color: var(--identity-admiral-star-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-md);
+  padding: 6px;
+  cursor: pointer;
+}
+
+.admiral-report-targets { display: grid; justify-items: start; }
+.admiral-report-reply svg { flex: none; }
+.admiral-report-reply { max-width: 100%; overflow-wrap: anywhere; text-align: left; margin: 3px 0 0 -6px; }
+.admiral-report-reply:is(:hover, :focus-visible),
+.admiral-report-reference button:is(:hover, :focus-visible) { background: var(--wash-hover); }
+
+.admiral-report-reference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px 0 14px;
+  color: var(--identity-admiral-star-ink);
+  font-size: var(--t-sm);
+}
+
+.admiral-report-reference span {
+  max-height: 3lh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.admiral-report-reference button {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  font-size: var(--t-lg);
+}
+
+.admiral-report-quoted {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  margin-bottom: 3px;
 }
 
 /* ── 4. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
