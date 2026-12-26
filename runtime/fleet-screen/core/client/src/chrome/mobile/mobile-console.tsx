@@ -10,6 +10,9 @@ import { AdmiralConversationBody } from "../../../../../features/admiral/client/
 import { AdmiralNavigationContext } from "../../../../../features/admiral/client/admiral-nav-context.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { CommodoreLinkNavigation } from "../../../../../features/commodore/client/commodore-link-navigation.js";
+import { useCommodoreOpenUIPort } from "../../../../../features/commodore/client/openui-ports.js";
+import { getT as getCommodoreT } from "../../../../../features/commodore/client/i18n/index.js";
 import { CommodoreChatPane } from "../../../../../features/commodore/client/commodore-chat-pane.js";
 import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../../../features/commodore/client/commodore-header.js";
@@ -38,6 +41,22 @@ const isWide = () => wide.matches;
 function Face({ id, size }: { id: string; size: number }) {
   const state = useCommodoreMongleState(id);
   return <CommodoreAvatar commodoreId={id} size={size} state={state} label="" decorative />;
+}
+
+function CommodoreChat({ id, openObjective, openCommodore }: {
+  id: string; openObjective: (id: string) => void; openCommodore: (id: string) => void;
+}) {
+  const language = useConsoleLocale();
+  const openUIOpen = useCommodoreOpenUIPort(id, openObjective, openCommodore);
+  return (
+    <CommodoreChatPane commodoreId={id} language={language} openUIOpen={openUIOpen}
+      onOpenReportObjective={openObjective}
+      openBoardAction={{
+        label: getCommodoreT(language)("commodore.trail.open"),
+        open: entry => { if (entry.objectiveId) openObjective(entry.objectiveId); },
+      }}
+    />
+  );
 }
 
 export default function MobileConsole() {
@@ -94,6 +113,7 @@ export default function MobileConsole() {
   const goBack = () => navigate(-1);
   const openObjective = (id: string) => show({ kind: "objective", id });
   const openCommodore = (id: string) => show({ kind: "commodore", id });
+  const navigation = { openCommodore, openObjective };
 
   // Fold the drawer into the permanent list without leaving a ghost Back step.
   useEffect(() => {
@@ -156,19 +176,21 @@ export default function MobileConsole() {
           </header>
         )}
         <div className="mobile-content" key={pageKey(page)} data-back={returning}>
-          {page.kind === "admiral" ? (
-            <AdmiralNavigationContext.Provider value={{ openCommodore, openObjective }}>
-              <AdmiralConversationBody language={language} compact />
-            </AdmiralNavigationContext.Provider>
-          ) : page.kind === "commodore" ? (
-            loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
-            <CommodoreChatPane commodoreId={page.id} language={language} onOpenReportObjective={openObjective} />
-          ) : (
-            <CommandBoardCardSheet objectiveId={page.id} language={language} onClose={goBack} hideWorldShortcut
-              backLabel={back} onOpenObjective={null} expandBrief resolveTimeline
-              {...(selectedGoal && { onOpenCommodore: () => openCommodore(selectedGoal.commodoreId) })}
-              onSelectObjective={id => { openObjective(id); return true; }} />
-          )}
+          <CommodoreLinkNavigation.Provider value={navigation}>
+            {page.kind === "admiral" ? (
+              <AdmiralNavigationContext.Provider value={navigation}>
+                <AdmiralConversationBody language={language} compact />
+              </AdmiralNavigationContext.Provider>
+            ) : page.kind === "commodore" ? (
+              loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
+              <CommodoreChat id={page.id} {...navigation} />
+            ) : (
+              <CommandBoardCardSheet objectiveId={page.id} language={language} onClose={goBack} hideWorldShortcut
+                backLabel={back} onOpenObjective={null} expandBrief resolveTimeline
+                {...(selectedGoal && { onOpenCommodore: () => openCommodore(selectedGoal.commodoreId) })}
+                onSelectObjective={id => { openObjective(id); return true; }} />
+            )}
+          </CommodoreLinkNavigation.Provider>
         </div>
       </section>
     </div>
