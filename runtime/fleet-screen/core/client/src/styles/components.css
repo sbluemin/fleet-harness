@@ -436,7 +436,8 @@
   background: var(--control-hover-fill);
 }
 
-.global-settings-shortcut-chord:focus-visible {
+.global-settings-shortcut-chord:focus-visible,
+.settings-help-tip__glyph:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -504,10 +505,6 @@
   color: var(--text-secondary);
   background: var(--control-hover-fill);
   border-color: transparent;
-}
-
-.settings-help-tip__glyph:focus-visible {
-  box-shadow: var(--focus-face);
 }
 
 .settings-help-tip__glyph[aria-expanded="true"] {
@@ -2322,7 +2319,8 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
     height var(--duration-fast) var(--ease-spring);
 }
 
-.segmented-thumb::after {
+.segmented-thumb::after,
+.segmented-option.is-active::after {
   position: absolute;
   bottom: 3px;
   left: 50%;
@@ -2371,18 +2369,6 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
   position: relative;
   background: var(--control-wash);
   color: var(--text-primary);
-}
-
-.segmented-option.is-active::after {
-  position: absolute;
-  bottom: 3px;
-  left: 50%;
-  width: 14px;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--brass);
-  transform: translateX(-50%);
-  content: "";
 }
 
 /* 썸이 자리를 잡으면 활성 옵션의 자체 face·다텀은 물러난다 — 이중 도장은 슬라이드 중 두 자리를 만든다. */
@@ -5420,7 +5406,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
     opacity: 0.22;
   }
 
-  .effort-track-apex-burst {
+  .effort-track-apex-burst,
+  .effort-track-stop[data-apex-rung="true"] {
     animation: none;
   }
 
@@ -5432,10 +5419,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
     background-clip: unset;
     color: var(--crest-ink);
     text-shadow: 0 0 12px var(--crest-glow);
-  }
-
-  .effort-track-stop[data-apex-rung="true"] {
-    animation: none;
   }
 
   /* 티어 모션 전부 정지 — 결·헤일로는 정적 상태로 남는다. */
@@ -6180,7 +6163,9 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 /* 사령관 행의 이름 줄 — 소속 섹션 칩이 있으면 대화창 말풍선 머리(.group-chat-name.has-section)와 같은 6px 틈으로 이름 앞에 선다. */
-.objective-search-commodore-row > .objective-search-result-text {
+.objective-search-commodore-row > .objective-search-result-text,
+.objective-search-objective-row > .objective-search-result-text,
+.objective-search-result.is-renaming > .objective-search-result-text {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -6190,10 +6175,10 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
  * 사령관 소속 섹션 칩 — 말풍선 머리(SpeakerName)·사령관 1:1 헤더가 같은 알약 형태와 틴트를 공유한다.
  * 글자색은 감싸는 이름의 지금 잉크(currentColor)를 그대로 읽고, 바탕은 테마의 --identity-section-chip-tint(다크 16%·라이트 12%)를 쓴다.
  */
-.group-chat-section-tag {
+.group-chat-section-tag,
+.objective-search-section-tag {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 16em;
   overflow: hidden;
   padding: 0 7px;
   border-radius: var(--radius-pill);
@@ -6207,6 +6192,10 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   white-space: nowrap;
 }
 
+.group-chat-section-tag {
+  max-width: 16em;
+}
+
 /*
  * 사령관 소속 섹션 칩(⌘K 팔레트) — 위 공용 섹션 칩(.group-chat-section-tag)과 같은 알약 형태·아바타 톤 잉크·
  * 배경 틴트(다크 16%·라이트 12%)를 쓴다. 긴 이름은 말줄임하고 title이 전체를 보인다.
@@ -6214,21 +6203,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .objective-search-section-tag {
   --palette-section-ink: var(--text-primary);
   --palette-section-face: var(--text-primary);
-  flex: 0 1 auto;
-  min-width: 0;
   max-width: min(16em, 50%);
-  overflow: hidden;
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, currentColor var(--identity-section-chip-tint), transparent);
   color: color-mix(in oklch, var(--palette-section-ink) var(--identity-section-chip-ink-mix), var(--palette-section-face));
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .objective-search-section-tag.is-tone-teal { --palette-section-ink: var(--id-teal); --palette-section-face: var(--mongle-teal); }
@@ -6332,12 +6308,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .objective-search-objective-row {
   padding-left: 46px;
-}
-
-.objective-search-objective-row > .objective-search-result-text {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .objective-search-objective-row:not(.is-context) > .objective-search-result-text > strong {
@@ -6541,12 +6511,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   cursor: default;
 }
 
-.objective-search-result.is-renaming > .objective-search-result-text {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .objective-search-row-arrow {
   flex: none;
   /* 상태 열의 오른쪽 끝을 맞추는 기준 — 지휘관 행의 ▸/◂와 사령관·구성원 행의 빈자리가 같은 폭이다. */
@@ -6693,7 +6657,12 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-.directory-browser-close:hover {
+.directory-browser-close:hover,
+.directory-browser-filter-clear:hover,
+.directory-browser-up:hover:not(:disabled),
+.directory-browser-root-tab:hover:not(:disabled),
+.directory-browser-crumb:hover:not(:disabled),
+.directory-browser-path-edit:hover:not(:disabled) {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
@@ -6776,11 +6745,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-.directory-browser-filter-clear:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
 /* 보조 조작은 쉬는 상태에서 투명하게 물러나고 호버·포커스에만 중립 워시를 드러낸다. */
 .directory-browser-up {
   flex: none;
@@ -6804,11 +6768,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .directory-browser-up svg {
   width: 14px;
   height: 14px;
-}
-
-.directory-browser-up:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .directory-browser-up:disabled {
@@ -6837,23 +6796,22 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   border-right: 1px solid var(--popover-divider);
 }
 
-.directory-browser-root-tab {
-  min-height: 26px;
-  padding: 0 7px;
+.directory-browser-root-tab,
+.directory-browser-crumb {
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-tertiary);
+}
+
+.directory-browser-root-tab {
+  min-height: 26px;
+  padding: 0 7px;
   font-family: var(--font-code);
   font-size: var(--font-code-size);
   font-weight: var(--weight-regular);
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
-}
-
-.directory-browser-root-tab:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .directory-browser-root-tab.is-active {
@@ -6907,21 +6865,12 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   max-width: 200px;
   overflow: hidden;
   padding: 3px 6px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
   font-family: var(--font-code);
   font-size: var(--font-code-size);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
-}
-
-.directory-browser-crumb:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .directory-browser-crumb.is-current {
@@ -6954,12 +6903,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   height: 13px;
 }
 
-.directory-browser-path-edit:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.directory-browser-path-edit:disabled {
+.directory-browser-path-edit:disabled,
+.directory-browser-button:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
@@ -7282,11 +7227,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .directory-browser-button.is-primary:hover:not(:disabled) {
   background: color-mix(in oklch, var(--brass) 86%, var(--text-primary));
   color: var(--text-on-brass);
-}
-
-.directory-browser-button:disabled {
-  opacity: var(--control-disabled-opacity);
-  cursor: not-allowed;
 }
 
 @container console-area (max-width: 560px) {
@@ -9481,10 +9421,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 /* 멘션 덱 폭 — 입력창 캡슐과 100% 동일 폭(480px 캡 제거). 높이는 덱 배치가 정한다. */
 .fc-composer-deck { --fc-mention-deck-width: 100%; }
 /* 멘션·슬래시 덱의 행 문법 — 높이 28px, 간격 2px, 반경 8px. */
-.fc-composer-deck-row.is-mention {
-  min-height: 28px;
-  border-radius: 8px;
-}
+.fc-composer-deck-row.is-mention,
 .agent-chat-deck .fc-composer-deck-row {
   min-height: 28px;
   border-radius: 8px;
@@ -9503,10 +9440,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .fc-composer-deck-list:has(.fc-composer-deck-row.is-mention) {
   grid-template-columns: calc(12px + 20px) fit-content(50%) minmax(0, 1fr) fit-content(30%);
 }
-.fc-composer-deck-row.is-mention .fc-composer-deck-lead {
-  width: 20px;
-  height: 20px;
-}
+.fc-composer-deck-row.is-mention .fc-composer-deck-lead,
 .fc-composer-deck-row.is-mention .fc-composer-deck-lead > svg {
   width: 20px;
   height: 20px;
@@ -9516,7 +9450,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   outline: none;
 }
 /* 고를 수 없는 행(입력 대기 중·이미 붙음) — 흐리게 서고 방향키가 건너뛴다. 숨기면 "내 대상이 왜 없지"가 된다. */
-.fc-composer-deck-row.is-dim {
+.fc-composer-deck-row.is-dim,
+.fc-unified-deck-row.is-dim {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -9700,10 +9635,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .fc-unified-deck-row:hover:not(.is-dim) { background: var(--wash-hover); }
 .fc-unified-deck-row:focus-visible { background: var(--wash-hover); box-shadow: none; }
 .fc-unified-deck-row.is-active { background: var(--wash-selected); }
-.fc-unified-deck-row.is-dim {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
 .fc-unified-deck-icon {
   flex: 0 0 16px;
   width: 16px;
@@ -9720,7 +9651,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   height: 16px;
   display: block;
 }
-.fc-unified-deck-icon > img {
+.fc-unified-deck-icon > img,
+.fc-inline-ref-icon > img {
   border-radius: 3px;
   object-fit: cover;
 }
@@ -9894,10 +9826,6 @@ button.fc-inline-ref:focus-visible {
   width: 16px;
   height: 16px;
   display: block;
-}
-.fc-inline-ref-icon > img {
-  border-radius: 3px;
-  object-fit: cover;
 }
 /* 글자 기준선이 바깥으로 새면 토큰이 옆 글보다 내려앉는다. */
 .fc-ref-emoji {
@@ -10609,7 +10537,8 @@ button.fc-inline-ref:focus-visible {
 
 .fc-live-line__stop:hover { background: var(--control-wash-hover); color: var(--text-primary); }
 
-.fc-live-line__stop:focus-visible {
+.fc-live-line__stop:focus-visible,
+.fc-history-band:focus-visible {
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-face);
 }
@@ -10715,11 +10644,6 @@ button.fc-inline-ref:focus-visible {
 }
 
 .fc-history-band:hover { color: var(--text-primary); }
-
-.fc-history-band:focus-visible {
-  border-radius: var(--radius-xs);
-  box-shadow: var(--focus-face);
-}
 
 @media (prefers-reduced-motion: reduce) {
   .fc-live-line__orbit,
@@ -11010,7 +10934,8 @@ button.fc-inline-ref:focus-visible {
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
-.archive-retention-quick-chip:hover:not(:disabled) {
+.archive-retention-quick-chip:hover:not(:disabled),
+.archive-retention-cancel:hover:not([aria-disabled]) {
   color: var(--text-primary);
   background: var(--wash-hover);
 }
@@ -11103,10 +11028,6 @@ button.fc-inline-ref:focus-visible {
 .archive-retention-cancel {
   background: transparent;
   color: var(--text-secondary);
-}
-.archive-retention-cancel:hover:not([aria-disabled]) {
-  color: var(--text-primary);
-  background: var(--wash-hover);
 }
 .archive-retention [aria-disabled="true"] { cursor: default; opacity: 0.45; }
 

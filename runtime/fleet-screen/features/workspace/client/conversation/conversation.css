@@ -421,6 +421,15 @@
   pointer-events: none;
 }
 
+.conversation-avatar-item,
+.conversation-avatar-lead-trigger {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+
 .conversation-avatar-item {
   position: relative;
   z-index: 1;
@@ -428,11 +437,6 @@
   place-items: center;
   flex: none;
   margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
   font: inherit;
   cursor: default;
   pointer-events: auto;
@@ -460,11 +464,6 @@
   place-items: center;
   width: 80px;
   height: 80px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
   cursor: pointer;
   transition: background var(--duration-fast);
 }
@@ -616,7 +615,8 @@
   outline: none;
 }
 
-.conversation-avatar-roster-chip[aria-expanded="true"] {
+.conversation-avatar-roster-chip[aria-expanded="true"],
+.conversation-avatar-profile-btn[aria-expanded="true"] {
   background: var(--wash-selected);
   color: var(--text-primary);
 }
@@ -635,11 +635,6 @@
 .conversation-avatar-roster-chip[aria-expanded="true"] .conversation-avatar-roster-chev,
 button.conversation-pill-details[aria-expanded="true"] .conversation-avatar-roster-chev {
   transform: rotate(180deg);
-}
-
-.conversation-avatar-profile-btn[aria-expanded="true"] {
-  background: var(--wash-selected);
-  color: var(--text-primary);
 }
 
 /* 명단 팝오버 — 뷰포트 내 max-height 제한 + 내부 스크롤로 15명 이상도 이탈 없이 탐색한다. */
@@ -713,7 +708,8 @@ html[data-window-drag="true"] .conversation-roster-popover {
   color: var(--text-primary);
 }
 
-.conversation-roster-close:focus-visible {
+.conversation-roster-close:focus-visible,
+.conversation-roster-row.is-interactive:focus-visible {
   box-shadow: var(--focus-face);
   outline: none;
 }
@@ -753,11 +749,6 @@ html[data-window-drag="true"] .conversation-roster-popover {
 
 .conversation-roster-row.is-interactive:hover {
   background: var(--wash-hover);
-}
-
-.conversation-roster-row.is-interactive:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
 }
 
 .conversation-roster-row.is-selected {
@@ -1131,7 +1122,8 @@ button.conversation-pill-details {
 .conversation-pill-tools .right-rail-ico.is-active::before { display: none; }
 
 /* Theater 가 없는 빈 칸의 Theater 도구 — 닫힌 문은 흐리게 서서 말풍선이 이름을 말한다(캡션 동작의 닫힌 문과 같은 농도). */
-.conversation-pill-tools .right-rail-ico:disabled {
+.conversation-pill-tools .right-rail-ico:disabled,
+.conversation-pill-tools-menu-item:disabled {
   cursor: default;
   opacity: 0.42;
 }
@@ -1207,11 +1199,6 @@ button.conversation-pill-details {
 }
 
 .conversation-pill-tools-menu-item.is-active { color: var(--brass-ink); }
-
-.conversation-pill-tools-menu-item:disabled {
-  cursor: default;
-  opacity: 0.42;
-}
 
 /* 머리 줄 오른쪽 끝 묶음(플러그인이 넘긴 동작). 측정이 걷는 .right-rail-ico 밖이라 「⋯」로 걷히지 않는다. */
 .conversation-pill-tools-lead { display: inline-flex; flex: none; align-items: center; }

@@ -82,7 +82,12 @@
   color: var(--text-primary);
 }
 
-.dispatch-flow-ribbon:focus-visible {
+.dispatch-flow-ribbon:focus-visible,
+.dispatch-flow-collapse:focus-visible,
+button.dispatch-flow-node-target:focus-visible,
+.dispatch-flow-open:focus-visible,
+.dispatch-flow-step-more:focus-visible,
+button.dispatch-flow-step:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -231,11 +236,6 @@
   background: var(--wash-hover);
 }
 
-.dispatch-flow-collapse:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .dispatch-flow-collapse-chev {
   width: 11px;
   height: 11px;
@@ -278,11 +278,6 @@ button.dispatch-flow-node-target:hover {
 
 button.dispatch-flow-node-target:hover .dispatch-flow-open-glyph {
   color: var(--text-primary);
-}
-
-button.dispatch-flow-node-target:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .dispatch-flow-open-glyph {
@@ -407,11 +402,6 @@ button.dispatch-flow-node-target:focus-visible {
   background: var(--control-rest-hover);
 }
 
-.dispatch-flow-open:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 /* ── 단계 칩 시퀀스 ────────────────────────────────────────────────────── */
 
 .dispatch-flow-steps {
@@ -448,11 +438,6 @@ button.dispatch-flow-node-target:focus-visible {
   color: var(--text-primary);
 }
 
-.dispatch-flow-step-more:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .dispatch-flow-step {
   display: inline-flex;
   align-items: center;
@@ -485,11 +470,6 @@ button.dispatch-flow-step {
 button.dispatch-flow-step:hover {
   background: var(--control-rest-hover);
   color: var(--text-primary);
-}
-
-button.dispatch-flow-step:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .dispatch-flow-step.is-done {
@@ -720,14 +700,18 @@ button.dispatch-flow-step:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.dispatch-exchange-reply {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.dispatch-exchange-reply,
+.dispatch-exchange-waiting {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--hairline);
   background: var(--surface-capsule);
+}
+
+.dispatch-exchange-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   color: var(--text-primary);
 }
 
@@ -735,10 +719,6 @@ button.dispatch-flow-step:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
-  background: var(--surface-capsule);
   color: var(--text-secondary);
 }
 

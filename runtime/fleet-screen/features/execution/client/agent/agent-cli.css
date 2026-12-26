@@ -414,10 +414,14 @@
   text-decoration-style: solid;
 }
 
-.models-palette-signin:focus-visible { box-shadow: var(--focus-face);
+.models-palette-signin:focus-visible,
+.models-key-input:focus-visible,
+.models-key-signout:focus-visible { box-shadow: var(--focus-face);
 }
 
-.models-palette-signin:disabled {
+.models-palette-signin:disabled,
+.models-key-input:disabled,
+.models-key-signout:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
@@ -634,14 +638,6 @@
   border-color: var(--control-hover-rim);
 }
 
-.models-key-input:focus-visible { box-shadow: var(--focus-face);
-}
-
-.models-key-input:disabled {
-  cursor: not-allowed;
-  opacity: var(--control-disabled-opacity);
-}
-
 /* 머리글의 로그아웃 — 상태 점 없이 글자 하나. 로그인됨은 로그아웃 버튼이 있다는 사실이 말한다. */
 .models-key-signout {
   padding: 2px var(--space-2);
@@ -658,14 +654,6 @@
 .models-key-signout:hover:not(:disabled) {
   background: var(--control-wash);
   color: var(--text-primary);
-}
-
-.models-key-signout:focus-visible { box-shadow: var(--focus-face);
-}
-
-.models-key-signout:disabled {
-  cursor: not-allowed;
-  opacity: var(--control-disabled-opacity);
 }
 
 @container (max-width: 720px) {
