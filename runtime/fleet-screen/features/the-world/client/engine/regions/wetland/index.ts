@@ -55,7 +55,7 @@ function createNear(ctx: RegionStageContext): RegionStage {
   return {
     root,
     update(frame) {
-      for (const mesh of floating) mesh.visible = frame.snow < 0.5;
+      floating.update(frame.dt, frame.snow);
       swarm.update(frame);
     },
     dispose() {

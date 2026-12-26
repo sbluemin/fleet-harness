@@ -1,4 +1,5 @@
 import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
+import { setMarshBoatFootprint } from "../../engine/regions/wetland/grove.js";
 import type {
   WorldActivityEngineContext,
   WorldActivityEngineFrame,
@@ -13,6 +14,7 @@ import {
   WETLAND_BOAT_RIDE_ID,
   WETLAND_BOAT_TRIPS_RECORD_ID,
   resolveSafeBoatDismount,
+  worldToMarshUV,
 } from "./boat-navigation.js";
 import {
   createBoatRidePoseOut,
@@ -47,9 +49,24 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
   let lastElapsed = 0;
   let lastRideEnv: WorldRideEnvironment | null = null;
   let trailSparkleCarry = 0;
+  const footprintUV = { u: 0, v: 0 };
+
+  function syncBoatFootprint(): void {
+    if (state.moored) {
+      setMarshBoatFootprint(false, 0, 0, -1, 0);
+      return;
+    }
+    worldToMarshUV(state.x, state.z, footprintUV);
+    const sinY = Math.sin(state.yaw);
+    const cosY = Math.cos(state.yaw);
+    const fwdU = (sinY - cosY) * Math.SQRT1_2;
+    const fwdV = (sinY + cosY) * Math.SQRT1_2;
+    setMarshBoatFootprint(true, footprintUV.u, footprintUV.v, fwdU, fwdV);
+  }
 
   // 초기 정박 포즈 즉시 동기화
   rig.sync(state, 0, 0, 0, 0, host.isReducedMotion());
+  syncBoatFootprint();
 
   const rideHandle: WorldRideHandle = {
     id: WETLAND_BOAT_RIDE_ID,
@@ -61,6 +78,7 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
 
       // 선체 메시를 step 안에서 바로 동기화해 플레이어와 1프레임도 어긋나지 않게 한다.
       rig.sync(state, input.dt, input.elapsed, lastNight, lastSnow, reducedMotion);
+      syncBoatFootprint();
 
       if (result.shouldRecordTrip) {
         void host.getStorage().mutate({
@@ -113,6 +131,7 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
       const dismount = resolveSafeBoatDismount(state.x, state.z, lastRideEnv ?? host);
       resetBoatToMooring(state);
       trailSparkleCarry = 0;
+      syncBoatFootprint();
       rig.sync(state, 0, lastElapsed, lastNight, lastSnow, host.isReducedMotion());
       host.playSfx("select");
       return { x: dismount.x, z: dismount.z, yaw: dismount.yaw };
@@ -142,6 +161,7 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
         // 월드 나가기·재우기 등 외부 사유로 탑승이 끊겼을 때도 배를 부두로 되돌린다.
         resetBoatToMooring(state);
         trailSparkleCarry = 0;
+        syncBoatFootprint();
       }
       stepMooredBoatIdle(state, lastDt, lastElapsed, host.isReducedMotion());
       rig.sync(state, lastDt, lastElapsed, lastNight, lastSnow, host.isReducedMotion());
@@ -156,6 +176,7 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
         const started = host.startRide(rideHandle);
         if (started) {
           state.moored = false;
+          syncBoatFootprint();
           rig.spawnChimeRipple(state.x, state.z);
           rig.sync(state, 0, lastElapsed, lastNight, lastSnow, host.isReducedMotion());
           host.playSfx("splash");
@@ -172,6 +193,7 @@ export function createWetlandBoatStage(host: WorldActivityEngineContext): WorldA
         host.stopRide();
       }
       resetBoatToMooring(state);
+      setMarshBoatFootprint(false, 0, 0, -1, 0);
       rig.dispose();
     },
   };
