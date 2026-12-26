@@ -3,7 +3,7 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
-import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupLayerId, type UsePopupDismissOptions } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { DeliveryNotice } from "../../../execution/client/composer-primitives/delivery-notice.js";
@@ -667,6 +667,20 @@ function useBoardDetailWidth(splitRef: RefObject<HTMLDivElement | null>, active:
   };
 }
 
+function useBoardPopupDismiss(
+  open: boolean,
+  surfaceRef: RefObject<HTMLElement | null>,
+  onDismiss: UsePopupDismissOptions["onDismiss"],
+) {
+  usePopupDismiss({
+    open,
+    surfaceRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss,
+  });
+}
+
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
@@ -831,52 +845,16 @@ export function CommandBoardStage() {
   }, [detailOpen, selectedCardId, selectedColumn, store.viewMode]);
 
   // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
-  usePopupDismiss({
-    open: filterOpen,
-    surfaceRef: filterAnchorRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setFilterOpen(false),
+  useBoardPopupDismiss(filterOpen, filterAnchorRef, () => setFilterOpen(false));
+  useBoardPopupDismiss(doneMenuOpen, doneMenuAnchorRef, () => setDoneMenuOpen(false));
+  useBoardPopupDismiss(selectedCard !== null && selectedCommodore !== null, detailDockRef, (reason) => {
+    if (reason !== "escape") desktopSheet.dismissImmediately();
+    setCommandBoardSelectedCardId(null);
+    if (reason === "escape") restoreCardTriggerFocus();
   });
-  usePopupDismiss({
-    open: doneMenuOpen,
-    surfaceRef: doneMenuAnchorRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setDoneMenuOpen(false),
-  });
-  usePopupDismiss({
-    open: selectedCard !== null && selectedCommodore !== null,
-    surfaceRef: detailDockRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: (reason) => {
-      if (reason !== "escape") desktopSheet.dismissImmediately();
-      setCommandBoardSelectedCardId(null);
-      if (reason === "escape") restoreCardTriggerFocus();
-    },
-  });
-  usePopupDismiss({
-    open: modal !== null,
-    surfaceRef: modalLayerRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setModal(null),
-  });
-  usePopupDismiss({
-    open: pendingMove !== null,
-    surfaceRef: moveBarRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: closeMove,
-  });
-  usePopupDismiss({
-    open: personHoldMove !== null,
-    surfaceRef: holdModalRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setPersonHoldMove(null),
-  });
+  useBoardPopupDismiss(modal !== null, modalLayerRef, () => setModal(null));
+  useBoardPopupDismiss(pendingMove !== null, moveBarRef, closeMove);
+  useBoardPopupDismiss(personHoldMove !== null, holdModalRef, () => setPersonHoldMove(null));
 
   const triggerCardSettle = useCallback((cardId: string) => {
     const existing = settleTimersRef.current.get(cardId);
@@ -1591,6 +1569,25 @@ export function CommandBoardStage() {
     triggerMoveIntent(dropped.id, colId);
   };
 
+  const renderQuickFilter = (
+    label: string,
+    checked: boolean,
+    setChecked: (value: boolean) => void,
+    tone?: "is-attention" | "is-overdue",
+  ) => (
+    <button
+      type="button"
+      className={`command-board-filter-btn${tone ? ` ${tone}` : ""}${checked ? " is-active" : ""}`}
+      aria-pressed={checked}
+      onClick={() => setChecked(!checked)}
+    >
+      <span className={`command-board-checkbox${checked ? " is-checked" : ""}`} aria-hidden="true">
+        {checked ? <CheckMarkGlyph /> : null}
+      </span>
+      <span>{label}</span>
+    </button>
+  );
+
   const renderQuickAddButton = (onClick: () => void) => (
     <button type="button" className="command-board-quick-add-btn" onClick={onClick}>
       <PlusGlyph />
@@ -1760,39 +1757,9 @@ export function CommandBoardStage() {
                   <div className="command-board-popover-section">
                     <span className="command-board-popover-label">{t("commandBoard.filter.quickSection")}</span>
                     <div className="command-board-popover-chips">
-                      <button
-                        type="button"
-                        className={`command-board-filter-btn is-attention${onlyAttention ? " is-active" : ""}`}
-                        aria-pressed={onlyAttention}
-                        onClick={() => setCommandBoardOnlyAttention(!onlyAttention)}
-                      >
-                        <span className={`command-board-checkbox${onlyAttention ? " is-checked" : ""}`} aria-hidden="true">
-                          {onlyAttention ? <CheckMarkGlyph /> : null}
-                        </span>
-                        <span>{t("commandBoard.filterAttention")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`command-board-filter-btn${onlyDue ? " is-active" : ""}`}
-                        aria-pressed={onlyDue}
-                        onClick={() => setCommandBoardOnlyDue(!onlyDue)}
-                      >
-                        <span className={`command-board-checkbox${onlyDue ? " is-checked" : ""}`} aria-hidden="true">
-                          {onlyDue ? <CheckMarkGlyph /> : null}
-                        </span>
-                        <span>{t("commandBoard.filterDue")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`command-board-filter-btn is-overdue${onlyOverdue ? " is-active" : ""}`}
-                        aria-pressed={onlyOverdue}
-                        onClick={() => setCommandBoardOnlyOverdue(!onlyOverdue)}
-                      >
-                        <span className={`command-board-checkbox${onlyOverdue ? " is-checked" : ""}`} aria-hidden="true">
-                          {onlyOverdue ? <CheckMarkGlyph /> : null}
-                        </span>
-                        <span>{t("commandBoard.filterOverdue")}</span>
-                      </button>
+                      {renderQuickFilter(t("commandBoard.filterAttention"), onlyAttention, setCommandBoardOnlyAttention, "is-attention")}
+                      {renderQuickFilter(t("commandBoard.filterDue"), onlyDue, setCommandBoardOnlyDue)}
+                      {renderQuickFilter(t("commandBoard.filterOverdue"), onlyOverdue, setCommandBoardOnlyOverdue, "is-overdue")}
                     </div>
                   </div>
 
@@ -3726,13 +3693,7 @@ function InlineQuickAddComposer(props: ObjectivePromptProps) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [pickerOpen]);
 
-  usePopupDismiss({
-    open: pickerOpen,
-    surfaceRef: pickerRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setPickerOpen(false),
-  });
+  useBoardPopupDismiss(pickerOpen, pickerRef, () => setPickerOpen(false));
 
   return (
     <div className="command-board-quick-add-box">
