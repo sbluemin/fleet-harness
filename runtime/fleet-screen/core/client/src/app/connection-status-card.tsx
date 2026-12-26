@@ -80,6 +80,7 @@ export function AddServerForm({
         setErrorState(result as ServerAddFailure);
       }
     } catch {
+      console.error("[fleet-screen] Console pairing failed");
       setErrorState(raw instanceof File ? { ok: false, reason: "pairing_target_invalid" } : "generic");
     } finally {
       setBusy(false);
