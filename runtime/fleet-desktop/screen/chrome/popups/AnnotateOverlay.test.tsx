@@ -12,7 +12,7 @@ import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.
 import { BrowserChrome } from "../BrowserChrome.js";
 import { createChromeTranslator } from "../messages.js";
 import { buildPreviewSnapshot, type PreviewOptions } from "../preview/fixtures.js";
-import { AnnotateOverlay, drawAnnotatePin, formatRgbHex } from "./AnnotateOverlay.js";
+import { AnnotateOverlay, drawAnnotatePins, formatRgbHex } from "./AnnotateOverlay.js";
 
 const BASE_PREVIEW_OPTIONS: PreviewOptions = {
   mode: "managed",
@@ -629,7 +629,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     });
     expect(popupRoot.querySelector(".fc-pin.is-anchor")?.textContent).toBe("2");
 
-    // drawAnnotatePin wraps long space-less Korean text across multiple lines and clamps inside canvas bounds.
+    // drawAnnotatePins wraps long space-less Korean text across multiple lines and clamps inside canvas bounds.
     const fillTextCalls: Array<{ text: string; x: number; y: number }> = [];
     const roundRectCalls: Array<{ x: number; y: number; w: number; h: number }> = [];
     const fakeCtx = {
@@ -658,7 +658,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     } as unknown as CanvasRenderingContext2D;
 
     const longKorean = "한글주석긴텍스트잘림검증문장입니다일이삼사오육칠팔구십가나다라마바사아자차카타파하열글자더추가하여길게작성한주석핀입니다";
-    drawAnnotatePin(fakeCtx, { x: 480, y: 390, text: longKorean }, 1, 1, "#2f6fdd", 500, 400);
+    drawAnnotatePins(fakeCtx, [{ x: 480, y: 390, text: longKorean }], 1, "#2f6fdd");
 
     const badgeCall = fillTextCalls.at(-1)!;
     expect(badgeCall.text).toBe("1");
