@@ -21,24 +21,6 @@
   -webkit-app-region: no-drag;
 }
 
-.companion-chat-shell.console-admiral-popover {
-  box-shadow: var(--companion-chat-drop, none);
-}
-
-/* 입력창 밖으로 펼친 목록 위에 테두리가 지나가지 않게, 껍데기가 직접 두른다. */
-.console-admiral-popover[data-form="quick"]::after { display: none; }
-.companion-chat-shell.console-admiral-popover[data-form="quick"] { box-shadow: var(--companion-chat-rim, none), var(--companion-chat-drop, none); }
-/* 대화와 입안 무대의 배경이 안쪽 테두리를 덮으므로 맨 위에 한 겹 두른다. */
-.console-admiral-popover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 62;
-  border-radius: inherit;
-  box-shadow: var(--companion-chat-rim, none);
-  pointer-events: none;
-}
-
 /* 조타 줄의 빈틈을 누르면 아래 캔버스 대신 팝오버의 이동 손잡이가 입력을 받는다. */
 .console-admiral-popover .admiral-stage-helm {
   pointer-events: auto;
