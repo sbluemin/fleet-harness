@@ -21,7 +21,7 @@ import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, 
 import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER, MEMBER_TOOL_RENAMES, SWARM_COMMANDER_TOOL_RENAMES } from "./objective-tools.js";
 import { checkedVoyageCriteria, lacksReportTool, newObjectiveMode, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
 import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
-import { COMMANDER_PRESET, runsWithoutMissions, type VoyageCriteriaChange, type VoyageCriterionInput, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMANDER_PRESET, MAX_CRITERIA, runsWithoutMissions, type VoyageCriteriaChange, type VoyageCriterionInput, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
 
 // Match the CLI's model-error result, not arbitrary assistant text or the quota state.
@@ -2019,6 +2019,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (!options?.criteria?.length || !actor || actor === "human" || actor === "commander") throw new ObjectiveStoreError("voyage_no_extend", undefined, { hint: "Extend a Voyage with new criteria." });
         checkedVoyageCriteria(options.criteria);
         if (!current.done && !current.awaitingReview) throw new ObjectiveStoreError("not_in_review", undefined, { hint: "Use criteria_edit to add criteria." });
+        // 다시 연 뒤에 거절하면 끝난 목표가 연장 없이 열린 채 남는다.
+        if (current.criteria.length + options.criteria.length > MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_CRITERIA, hint: "Start a new objective." });
         if (current.done) {
           store.reopen(objectiveId, lifecycleIntent(objectiveId), actor);
           await applyObjectiveIntent(objectiveId);

@@ -1331,12 +1331,14 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
 
   // 모든 파일을 같은 보드 쓰기에 묶는다. 실패하면 저장된 manifest를 기준으로 고아 파일만 회수한다.
   const sealBatch = <T>(objectiveId: string, ownerObjectiveId: string, inputs: readonly EvidenceBytes[],
-    commitBatch: (sealed: NonNullable<StoredObjective["evidence"]>) => T): T => {
+    commitBatch: (sealed: NonNullable<StoredObjective["evidence"]>) => T,
+    /** 이 묶음이 대신할 증거를 뺀 보드. 다시 봉인할 때 옛 파일까지 세면 들어갈 자리가 있어도 거절된다. */
+    replacing: (stored: StoredObjective) => StoredObjective = (stored) => stored): T => {
     if (!inputs.length) return commitBatch([]);
     sweepEvidence(objectiveId);
     const { commodoreId, stored } = locate(objectiveId);
     if (stored.done) throw new ObjectiveStoreError("objective_done");
-    const manifest = stored.evidence ?? [];
+    const manifest = replacing(stored).evidence ?? [];
     const linked = linkedEvidenceIds(stored);
     checkCapacity(manifest.filter((entry) => !linked.has(entry.evidenceId)).length + inputs.length,
       manifest.reduce((sum, entry) => sum + entry.bytes, 0) + inputs.reduce((sum, input) => sum + input.data.length, 0), RESULT_LIMITS.pendingEvidence);
@@ -1918,7 +1920,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
             return { ...base, results: checkedResults(results), criteria: base.criteria!.map((entry) => entry.id !== criterionId ? entry
               : (({ returned: _returned, ...rest }) => ({ ...rest, met: claim, seal }))(entry)) };
           });
-        });
+        }, (stored) => withoutSealed(stored, [criterionId]));
         return saved;
       } finally { cleanEvidence(objectiveId); }
     },

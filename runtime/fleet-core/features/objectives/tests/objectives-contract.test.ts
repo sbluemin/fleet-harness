@@ -25,7 +25,7 @@ import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, createSwarmCommanderMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES, FLEET_SWARM_COMMANDER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "../host/store.js";
-import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent, type VoyageCriterionInput } from "@fleet-console/protocol/features/objectives/shared/types";
+import { extensionOf, MAX_CRITERIA, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent, type VoyageCriterionInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { prepareWakeChanges } from "../host/wake-changes.js";
 import { boardFromDocument, documentFromBoard, documentFromObjective, objectiveRecordFromDocument } from "../host/storage-codec.js";
 import { createBoardViews } from "../host/views.js";
@@ -100,6 +100,7 @@ type InjectedFailure = { readonly error: string; readonly error_details?: string
 type Saved = {
   readonly id: string;
   readonly rank: number;
+  readonly evidence?: readonly { readonly bytes: number }[];
   readonly note?: string;
   readonly members?: readonly { readonly role: string }[];
   readonly memberHistory?: readonly import("@fleet-console/protocol/features/objectives/shared/types").ObjectiveMemberHistoryEntry[];
@@ -5140,7 +5141,13 @@ describe("Objectives contract", () => {
     expect(h.store.find(id)!.criteria[0]).not.toHaveProperty("met");
     expect((await execCommodore(runTool, { action: "steer", objectiveId: id, context: "Keep going" })).isError).toBe(false);
     expect(h.store.find(id)!.criteria[1]!.seal).toBeTruthy();
-    expect(await seal({ n: 1, summary: "Reproduced twice", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { awaitingReview: true } });
+    // The replaced file frees its room: a full board still takes the correction.
+    const limits = RESULT_LIMITS as { totalEvidenceBytes: number };
+    const roomy = limits.totalEvidenceBytes;
+    limits.totalEvidenceBytes = h.savedObjective(id).evidence!.reduce((sum, entry) => sum + entry.bytes, 0);
+    try {
+      expect(await seal({ n: 1, summary: "Reproduced twice", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { awaitingReview: true } });
+    } finally { limits.totalEvidenceBytes = roomy; }
     expect(h.store.find(id)!.results).toHaveLength(1);
 
     // 8. Changing a criterion clears only its seal and keeps the reason; dropping the last open one reaches review without waking anyone.
@@ -5161,6 +5168,20 @@ describe("Objectives contract", () => {
     expect((await execCommodore(runTool, { action: "extend", objectiveId: id, context: "Next step" })).isError).toBe(true);
     expect((await execCommodore(runTool, { action: "extend", objectiveId: id, context: "Next step", criteria: [{ text: "The next step works", evidence: need("text", "Log") }] })).isError).toBe(false);
     expect(h.store.find(id)).toMatchObject({ done: null, awaitingReview: false, criteria: [{ seal: expect.any(Object) }, { seal: expect.any(Object) }, { text: "The next step works" }] });
+
+    // Past the lifetime limit the extension is refused before the finished Voyage is reopened.
+    for (let round = 0; ; round++) {
+      await callSwarm("objective_read", {}, id);
+      for (const [index, entry] of h.store.find(id)!.criteria.entries()) if (!entry.seal) expect((await seal({ n: index + 1, summary: "Checked", evidence: [{ path: "findings.md" }] })).isError).toBe(false);
+      expect((await execCommodore(reviewTool, { action: "complete", objectiveId: id })).isError).toBe(false);
+      const more = Array.from({ length: 5 }, (_, index) => ({ text: `Round ${round} step ${index}`, evidence: need("text", "Log") }));
+      const extended = await execCommodore(runTool, { action: "extend", objectiveId: id, context: "More", criteria: more });
+      if (!extended.isError) continue;
+      expect(extended.structuredContent).toMatchObject({ error: "too_many_criteria", limit: MAX_CRITERIA });
+      expect(h.store.find(id)!.criteria).toHaveLength(18);
+      expect(h.store.find(id)!.done).toBeTruthy();
+      break;
+    }
 
     // A clear outcome starts as a Voyage; the legacy modes cannot be created through any path.
     const direct = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Clear", criteria: [{ text: "It works", evidence: need("text", "Log") }] });
