@@ -1,0 +1,151 @@
+/* 13 온천욕: 날씨별 노천탕 풍경 & 입욕 횟수 카드 오버레이 */
+
+.the-world-onsen-card {
+  position: fixed;
+  right: 20px;
+  bottom: 164px;
+  z-index: 48;
+  width: min(344px, calc(100vw - 32px));
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-rim);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  color: var(--text-primary);
+  pointer-events: auto;
+}
+
+.the-world-onsen-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-onsen-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.the-world-onsen-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-onsen-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.the-world-onsen-subtitle {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.the-world-onsen-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.the-world-onsen-close:hover {
+  background: var(--control-wash-hover);
+  color: var(--text-primary);
+}
+
+.the-world-onsen-close:focus-visible {
+  background: var(--focus-face);
+  outline: none;
+}
+
+.the-world-onsen-weathers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-onsen-weather-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--control-field);
+  border: 1px solid transparent;
+}
+
+.the-world-onsen-weather-row.is-current {
+  background: color-mix(in oklab, var(--control-rest) 86%, var(--world-ink-teal, var(--aurora-ink)) 14%);
+  border-color: var(--hairline-strong);
+}
+
+.the-world-onsen-weather-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-onsen-weather-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.the-world-onsen-weather-row.is-current .the-world-onsen-weather-badge {
+  color: var(--text-primary);
+}
+
+.the-world-onsen-weather-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.the-world-onsen-weather-line {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.the-world-onsen-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+@media (forced-colors: active) {
+  .the-world-onsen-close:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

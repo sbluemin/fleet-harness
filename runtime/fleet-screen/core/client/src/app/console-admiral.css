@@ -65,6 +65,10 @@
   will-change: transform;
 }
 
+.console-admiral-hop-actor[data-waiting-paint] {
+  opacity: 0;
+}
+
 @media (forced-colors: active) {
   .console-admiral-popover,
   .console-flow-door { border: 1px solid CanvasText; }
