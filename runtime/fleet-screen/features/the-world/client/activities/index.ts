@@ -1,8 +1,11 @@
 import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
+import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
 import { shellSnackShareActivity } from "./shell-snack-share/index.js";
+import { steleStoryActivity } from "./stele-story/index.js";
+import { stoneTowerActivity } from "./stone-tower/index.js";
 import { wetlandBoatActivity } from "./wetland-boat/index.js";
 
 /**
@@ -16,6 +19,9 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   onsenBathActivity,
   shellSnackShareActivity,
   wetlandBoatActivity,
+  steleStoryActivity,
+  canyonEchoActivity,
+  stoneTowerActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);
