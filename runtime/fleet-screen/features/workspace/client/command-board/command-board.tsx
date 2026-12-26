@@ -1879,6 +1879,19 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
               <span>{archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}</span>
             </button>
 
+            {navigation.enlarge ? (
+              <button
+                type="button"
+                className="command-board-icon-btn"
+                aria-pressed={navigation.enlarge.on}
+                aria-label={t(navigation.enlarge.on ? "commandBoard.restoreSize" : "commandBoard.enlarge")}
+                title={t(navigation.enlarge.on ? "commandBoard.restoreSize" : "commandBoard.enlarge")}
+                onClick={navigation.enlarge.toggle}
+              >
+                <SizeGlyph shrink={navigation.enlarge.on} />
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="command-board-primary-btn"
@@ -4143,6 +4156,14 @@ function CommandBoardQuickTray({
 
       {error ? <p className="command-board-error" role="alert">{error}</p> : null}
     </div>
+  );
+}
+
+function SizeGlyph({ shrink }: { readonly shrink: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={shrink ? "M13 6.5H9.5V3M9.5 6.5L13.5 2.5M3 9.5h3.5V13M6.5 9.5l-4 4" : "M9.5 3H13v3.5M13 3L9 7M6.5 13H3V9.5M3 13l4-4"} />
+    </svg>
   );
 }
 

@@ -38,7 +38,12 @@ import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
 const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
 const NARROW_MARGIN_PX = 14;
-const FLOW_NAVIGATION = { openObjective: openCommanderConversation, openArchive: openConsoleArchive };
+/** 크게 펼친 플로우. 네 열이 한꺼번에 선다. */
+const ENLARGED_WIDTH = 1180;
+const ENLARGED_HEIGHT = 820;
+const ENLARGED_MARGIN = 24;
+/** 이만큼도 커지지 않으면 단추를 두지 않는다. */
+const ENLARGED_GAIN = 80;
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
@@ -112,7 +117,31 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     positionRef.current ?? { x: chatBounds.x, y: chatBounds.y },
   );
   const [gesture, setGesture] = useState<"move" | "resize" | null>(null);
-  const bounds = quickBounds ?? chatBounds;
+  const flowOpen = useCommandBoardOpen() && talk.form === "chat";
+  /** 플로우를 보는 동안만 크다. 사람이 놓은 자리와 크기는 그대로 두고 저장하지 않는다. */
+  const [enlarged, setEnlarged] = useState(false);
+  if (enlarged && !flowOpen && !closing) setEnlarged(false);
+  const largeBounds = useMemo<CompanionBounds | null>(() => {
+    const width = Math.min(ENLARGED_WIDTH, area.width - ENLARGED_MARGIN * 2);
+    const height = Math.min(ENLARGED_HEIGHT, area.height - ENLARGED_MARGIN * 2);
+    if (width - chatBounds.width < ENLARGED_GAIN) return null;
+    // 오른쪽 아래를 붙들고 커진다. 화면 끝에는 여백을 남긴다.
+    const place = (end: number, size: number, room: number): number =>
+      Math.min(Math.max(end - size, ENLARGED_MARGIN), room - size - ENLARGED_MARGIN);
+    return {
+      x: place(chatBounds.x + chatBounds.width, width, area.width),
+      y: place(chatBounds.y + chatBounds.height, height, area.height),
+      width,
+      height,
+    };
+  }, [area, chatBounds]);
+  const large = enlarged && largeBounds !== null;
+  const flowNavigation = useMemo(() => ({
+    openObjective: openCommanderConversation,
+    openArchive: openConsoleArchive,
+    enlarge: largeBounds ? { on: large, toggle: () => setEnlarged((on) => !on) } : undefined,
+  }), [large, largeBounds]);
+  const bounds = quickBounds ?? (large ? largeBounds : chatBounds);
 
   const placedArea = useRef(area);
   useLayoutEffect(() => {
@@ -152,6 +181,9 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const onResize = ({ edge, dx, dy, phase }: CompanionChatResize): void => {
     if (phase === "start") {
       resizeStart.current = bounds;
+      // 크게 펼친 창의 변을 끌면 그때부터는 사람이 고른 크기다.
+      setBounds(bounds);
+      setEnlarged(false);
       setGesture("resize");
       return;
     }
@@ -162,7 +194,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
 
   const startMove = (event: PointerEvent<HTMLElement>): void => {
     const shell = shellRef.current;
-    if (event.button !== 0 || !shell || quick) return;
+    if (event.button !== 0 || !shell || quick || large) return;
     event.preventDefault();
     const { pointerId, clientX, clientY } = event;
     const start = bounds;
@@ -229,7 +261,6 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
   const tc = useT();
-  const flowOpen = useCommandBoardOpen() && talk.form === "chat";
   return (
     <section
       ref={bindShellRef}
@@ -260,7 +291,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onTalk={onTalk}
           onQuickHeight={setQuickHeight}
           navigation={navigation}
-          flowNavigation={FLOW_NAVIGATION}
+          flowNavigation={flowNavigation}
           server={server}
           events={events}
           onReady={undefined}

@@ -130,6 +130,8 @@ export const workspaceEn = {
   "workspace.plugin.objectiveRecordFailed": "Plugin objective failed to render.",
   // ── command board (목표) ───────────────────────────────────────────────
   "commandBoard.title": "Flow",
+  "commandBoard.enlarge": "Enlarge",
+  "commandBoard.restoreSize": "Restore size",
   "commandBoard.aria": "Flow",
   "commandBoard.returnToBoard": "Flow",
   "commandBoard.returnToBoardAria": "Back to Flow",
@@ -509,6 +511,8 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "rail.theater.fallback": "작전 구역",
   "workspace.plugin.objectiveRecordFailed": "Plugin 목표를 그리지 못했어요.",
   "commandBoard.title": "플로우",
+  "commandBoard.enlarge": "크게 펼치기",
+  "commandBoard.restoreSize": "원래 크기로",
   "commandBoard.aria": "플로우",
   "commandBoard.returnToBoard": "플로우",
   "commandBoard.returnToBoardAria": "플로우로 돌아가기",

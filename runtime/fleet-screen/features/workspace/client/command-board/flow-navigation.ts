@@ -7,6 +7,8 @@ export interface FlowNavigation {
   /** 지휘관이나 시작 전 목표의 대화로 간다. */
   readonly openObjective: (commodoreId: string, objectiveId: string) => void;
   readonly openArchive: () => void;
+  /** 창을 잠시 키우고 되돌린다. 키울 자리가 없으면 넘기지 않는다. */
+  readonly enlarge?: { readonly on: boolean; readonly toggle: () => void } | undefined;
 }
 
 /** 플로우 밖에서 쓰는 목표 상세에는 없다. */
