@@ -67,7 +67,7 @@ describe("objectiveRecord browser screenshots", () => {
       expect(content.every((block) => block.type === "text")).toBe(true);
       expect(content.map((block) => block.text ?? "").join("\n")).not.toContain(CAPTURE.toString("base64").slice(0, 64));
 
-      const filePath = /Read the image file to see it: (.+)$/.exec(content[0]?.text ?? "")?.[1];
+      const filePath = /Read the image file to see it: (.+)$/m.exec(content[0]?.text ?? "")?.[1];
       expect(filePath).toBeTruthy();
       // 좌표 계는 캡처 기준을 따른다 — 다음 클릭이 이 픽셀을 쓴다.
       expect(content[0]?.text).toMatch(/Screenshot capture 1404x1177 CSS px/);
@@ -134,11 +134,11 @@ describe("objectiveRecord browser screenshots", () => {
 
       const defaultShot = await fileCapture.execute({ tabId }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(defaultShot.isError).toBe(false);
-      expect(defaultShot.content[0]?.text).toMatch(/shot-0001\.jpg$/);
+      expect(defaultShot.content[0]?.text).toMatch(/shot-0001\.jpg$/m);
 
       const pngShot = await fileCapture.execute({ tabId, format: "png" }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(pngShot.isError).toBe(false);
-      expect(pngShot.content[0]?.text).toMatch(/shot-0002\.png$/);
+      expect(pngShot.content[0]?.text).toMatch(/shot-0002\.png$/m);
 
       // 스크롤 중에도 이미지를 돌려주되 캡처 전후 어느 위치에서도 그 좌표로 입력하지 않는다.
       options.onCapture = () => { desktop.scroll.pageY = 100; };
@@ -156,7 +156,7 @@ describe("objectiveRecord browser screenshots", () => {
 
       const batchPng = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "png" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(batchPng.isError).toBe(false);
-      expect(batchPng.content.map((b) => b.text ?? "").join("\n")).toMatch(/shot-0003\.png$/);
+      expect(batchPng.content.map((b) => b.text ?? "").join("\n")).toMatch(/shot-0003\.png$/m);
 
       const badBatch = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "webp" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(badBatch.isError).toBe(true);
@@ -999,12 +999,12 @@ describe("objectiveRecord browser tool target admission", () => {
         const { tabId } = JSON.parse(created.content[0]!.text) as { tabId: string };
 
         const first = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };
-        const firstPath = /Read the image file to see it: (.+)$/.exec(first.content[0]!.text)![1]!;
-        expect(first.content[0]!.text).toContain("1/2 captures retained");
+        const firstPath = /Read the image file to see it: (.+)$/m.exec(first.content[0]!.text)![1]!;
+        expect(first.content[0]!.text).toContain("1 of 2 captures retained");
         expect(existsSync(firstPath)).toBe(true);
 
         const second = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };
-        expect(second.content[0]!.text).toContain("2/2 captures retained");
+        expect(second.content[0]!.text).toContain("2 of 2 captures retained");
         expect(existsSync(firstPath)).toBe(true);
 
         const third = await captureTool.execute({ tabId }, ctx) as { content: { text: string }[] };

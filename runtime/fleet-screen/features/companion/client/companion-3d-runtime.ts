@@ -2,12 +2,8 @@ import {
   AmbientLight,
   CustomToneMapping,
   DirectionalLight,
-  DoubleSide,
   Matrix4,
-  Mesh,
-  MeshBasicMaterial,
   PerspectiveCamera,
-  RingGeometry,
   Scene,
   ShaderChunk,
   SRGBColorSpace,
@@ -352,20 +348,6 @@ function createThreeCompanionRendererAdapter(
   keyLight.position.set(4.5, 9.5, 6.5);
   scene.add(keyLight);
 
-  // 채팅창이 열려 있으면 발밑에 은은한 3D 선택 링을 표시한다(공유 리그 무수정).
-  const selectionRingGeo = new RingGeometry(0.56, 0.72, 32);
-  const selectionRingMat = new MeshBasicMaterial({
-    color: 0x60a5fa,
-    transparent: true,
-    opacity: 0.65,
-    side: DoubleSide,
-    depthWrite: false,
-  });
-  const selectionRingMesh = new Mesh(selectionRingGeo, selectionRingMat);
-  selectionRingMesh.visible = false;
-  selectionRingMesh.renderOrder = 2;
-  scene.add(selectionRingMesh);
-
   let current: RigEntry | null = null;
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
   const worldTint = new Vector3(1, 1, 1);
@@ -557,9 +539,6 @@ function createThreeCompanionRendererAdapter(
       adapterDisposed = true;
       tapeParts?.screen.dispose();
       releaseRig();
-      scene.remove(selectionRingMesh);
-      selectionRingGeo.dispose();
-      selectionRingMat.dispose();
       releaseSharedMongleRigResources();
       renderer.dispose();
       try {
@@ -590,7 +569,6 @@ function createThreeCompanionRendererAdapter(
       let projection: CompanionActorProjection | null = null;
       let hasActiveTransition = false;
       let hasWorkMotion = false;
-      selectionRingMesh.visible = pose?.isSelected === true;
 
       if (!pose) {
         releaseRig();
@@ -652,14 +630,6 @@ function createThreeCompanionRendererAdapter(
           topY,
         };
         if (paint) rect = frameActor(projection.hitX, projection.hitY, pose.actorSizePx);
-
-        if (pose.isSelected) {
-          const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
-          selectionRingMesh.position.set(worldPos.wx, worldPos.wy + 0.012 * actorScale, worldPos.wz);
-          selectionRingMesh.scale.setScalar(actorScale * pulse);
-          selectionRingMesh.rotation.set(-Math.PI / 2 + contactTilt, 0, 0);
-          selectionRingMat.opacity = isDarkTheme ? 0.68 : 0.56;
-        }
       }
 
       if (paint) {
