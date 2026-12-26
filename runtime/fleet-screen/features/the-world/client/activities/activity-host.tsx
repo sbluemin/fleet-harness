@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, type ReactNode } from "react";
 
+import type { WorldTimeMode, WorldWeatherMode } from "../../shared/world-types.js";
 import { WorldIcon } from "../surfaces/world-icons.js";
 import {
   CAMPFIRE_SEAT_ID,
@@ -23,6 +24,8 @@ import type { ResolvedActivitySeatAction } from "./activity-registry.js";
 export interface WorldActivityHostProps {
   readonly locale: ConsoleLocale | undefined;
   readonly suppressed: boolean;
+  readonly weatherMode?: WorldWeatherMode | undefined;
+  readonly timeMode?: WorldTimeMode | undefined;
   readonly activeSession: WorldActivityOverlaySession | null;
   readonly activeActivity: WorldActivityDefinition | null;
   readonly actionCtx: WorldActivityActionContext | null;
@@ -51,6 +54,8 @@ const DEFAULT_RIDE_BANNER: ActivityLocalizedText = {
 export const WorldActivityHost = memo(function WorldActivityHost({
   locale,
   suppressed,
+  weatherMode = "clear",
+  timeMode = "day",
   activeSession,
   activeActivity,
   actionCtx,
@@ -69,6 +74,9 @@ export const WorldActivityHost = memo(function WorldActivityHost({
   const isSeatedDock = activeSeat !== null;
   const showNonCampfireSeatBanner =
     !suppressed && activeSeat !== null && activeSeat.id !== CAMPFIRE_SEAT_ID;
+  const seatBannerText = activeSeat
+    ? (activeSeat.getBannerLabel?.({ weatherMode, timeMode }) ?? activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER)
+    : DEFAULT_SEAT_BANNER;
   const showSeatExtraActions =
     !suppressed && activeSession === null && activeSeat !== null && seatActions.length > 0;
   const showRideBanner = !suppressed && activeRideId !== null;
@@ -87,12 +95,12 @@ export const WorldActivityHost = memo(function WorldActivityHost({
             type="button"
             className="the-world-campfire-banner"
             data-activity-seat-banner={activeSeat.id}
-            aria-label={pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}
+            aria-label={pickActivityText(seatBannerText, locale)}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onStandUpSeat}
           >
             <WorldIcon name="sparkle" size={14} tone="teal" />
-            <span>{pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}</span>
+            <span>{pickActivityText(seatBannerText, locale)}</span>
             <kbd className="the-world-keycap">Esc</kbd>
           </button>
         ) : null}
