@@ -153,9 +153,17 @@ function AdmiralReportGlyph() {
   );
 }
 
+// 제독에게는 정확한 위임 번호를 보낸다. 두 언어의 단추가 만든 원문만 말풍선에서 작업 이름으로 바꾼다.
+function cancellationTarget(text: string) {
+  const match = /^(.+)에게 맡긴 이 위임만 취소해 주세요\. \(위임 ID: ([\w-]+)\)$/u.exec(text)
+    ?? /^Please cancel only this delegation to (.+) \(ID: ([\w-]+)\)\.$/u.exec(text);
+  return match ? { alias: match[1]!, delegationId: match[2]! } : null;
+}
+
 function AdmiralDelegationEntry({
   compact,
   sending,
+  cancellation,
   taskTitle,
   entry,
   liveDelegation,
@@ -166,6 +174,7 @@ function AdmiralDelegationEntry({
 }: {
   readonly compact: boolean;
   readonly sending: boolean;
+  readonly cancellation: { seq: number; sent: boolean } | undefined;
   readonly taskTitle: string | undefined;
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
   readonly liveDelegation: AdmiralDelegation | undefined;
@@ -177,6 +186,17 @@ function AdmiralDelegationEntry({
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
   const toneOf = useAvatarToneOf();
+  // HTTP 응답과 대화 기록 도착 순서가 달라도 두 번 누르지 못하게 한다.
+  const [acceptedAfter, setAcceptedAfter] = useState<number | null>(null);
+  const requested = cancellation?.sent || (acceptedAfter !== null && acceptedAfter === (cancellation?.seq ?? 0));
+  const requestCancellation = async () => {
+    if (sending || requested) return;
+    const sent = await sendAdmiralMessage(t("admiral.conversation.cancelMessage", {
+      id: entry.delegationId,
+      alias: entry.commodoreAlias,
+    }), language);
+    if (sent) setAcceptedAfter(cancellation?.seq ?? 0);
+  };
   const excluded = liveDelegation?.excludedAt !== undefined;
   const status = liveDelegation?.status ?? entry.status;
   const openAsks = excluded ? [] : (liveDelegation?.openAsks ?? []);
@@ -262,13 +282,10 @@ function AdmiralDelegationEntry({
           <button
             type="button"
             className="admiral-delegation-drill-btn"
-            disabled={sending}
-            onClick={() => void sendAdmiralMessage(t("admiral.conversation.cancelMessage", {
-              id: entry.delegationId,
-              alias: entry.commodoreAlias,
-            }), language)}
+            disabled={sending || requested}
+            onClick={() => void requestCancellation()}
           >
-            {t("admiral.conversation.cancelRequest")}
+            {t(requested ? "admiral.conversation.cancelSent" : "admiral.conversation.cancelRequest")}
           </button>
         )}
         {openAsks.length > 0 ? (
@@ -777,6 +794,17 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     let chromeNoteTurn: string | undefined;
     const skipped = new Set(snap.transcript.flatMap((entry) =>
       entry.kind === "result" && entry.undelivered && !entry.undelivered.retrying ? [entry.undelivered.messageSeq] : []));
+    const cancellations = new Map<string, { seq: number; sent: boolean }>();
+    const bubbles = new Map<number, string>();
+    for (const entry of snap.transcript) {
+      if (entry.kind !== "message" || entry.planId || entry.references?.length || entry.images) continue;
+      const target = cancellationTarget(entry.text);
+      if (!target) continue;
+      const live = delegationsById.get(target.delegationId);
+      const title = live && taskTitles.get(live.taskId);
+      bubbles.set(entry.seq, t("admiral.conversation.cancelBubble", { title: title || target.alias }));
+      cancellations.set(target.delegationId, { seq: entry.seq, sent: !skipped.has(entry.seq) });
+    }
     for (const entry of snap.transcript) {
       switch (entry.kind) {
         case "message": {
@@ -791,7 +819,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
             at: entry.at,
             objectiveId: "",
             speaker: humanSpeaker,
-            text: entry.text,
+            text: bubbles.get(entry.seq) ?? entry.text,
             ...(references ? { references } : {}),
             ...(attachments?.length ? { attachments } : {}),
             ...(skipped.has(entry.seq) ? { deliveryNote: getCommodoreT(language)("commodore.message.skipped") } : {}),
@@ -841,6 +869,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
                 compact={compact}
                 entry={entry}
                 sending={sending}
+                cancellation={cancellations.get(entry.delegationId)}
                 taskTitle={live ? taskTitles.get(live.taskId) : undefined}
                 liveDelegation={live}
                 recovery={delegationRecoveryStatus(live ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}

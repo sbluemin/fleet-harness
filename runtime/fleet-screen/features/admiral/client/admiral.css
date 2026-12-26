@@ -1655,7 +1655,8 @@
   border-radius: var(--radius-md);
 }
 
-.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:is(:hover, :focus-visible),
+.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:disabled { color: var(--text-tertiary); cursor: default; }
+.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:enabled:is(:hover, :focus-visible),
 .admiral-request > summary:is(:hover, :focus-visible) { background: var(--wash-selected); }
 .admiral-request { color: var(--text-secondary); font-size: var(--t-sm); }
 .admiral-request > summary { padding: 10px; cursor: pointer; }
