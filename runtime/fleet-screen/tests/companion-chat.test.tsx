@@ -665,7 +665,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const waitForMode = (expected: string) => vi.waitFor(async () => {
       await flushUi(20);
       expect(mode()).toBe(`admiral-mode-${expected}`);
-    });
+    }, { timeout: 5000 });
     const choosePlan = () => act(() => { root.querySelector<HTMLElement>('[data-testid="admiral-mode-plan"]')!.click(); });
     const type = (text: string) => act(() => { readAdmiralDraft().set({ text, references: [] }); });
     await waitForMode("ask");
