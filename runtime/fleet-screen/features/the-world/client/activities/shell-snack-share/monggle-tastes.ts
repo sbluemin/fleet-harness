@@ -395,7 +395,7 @@ export function evaluateSnackReaction(
     return {
       tier: "like",
       profile,
-      emote: "cheer",
+      emote: "clap",
       sfx: "sparkle",
       burstColorHex: FLAVOR_SPECS[flavor].particleHex,
       burstCount: 12,

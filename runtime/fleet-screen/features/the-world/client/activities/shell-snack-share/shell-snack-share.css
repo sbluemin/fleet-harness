@@ -7,11 +7,11 @@
 
 .the-world-shell-snack-sheet {
   position: fixed;
-  right: 20px;
-  bottom: 76px;
+  top: 64px;
+  right: 16px;
   z-index: 42;
-  width: min(410px, calc(100vw - 32px));
-  max-height: min(620px, calc(100vh - 124px));
+  width: min(376px, calc(100vw - 32px));
+  max-height: min(510px, calc(100vh - 246px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -23,6 +23,16 @@
   -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
   color: var(--text-primary);
   font-family: var(--font-ui);
+}
+
+@media (max-width: 760px) {
+  .the-world-shell-snack-sheet {
+    top: 60px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: calc(100vh - 216px);
+  }
 }
 
 .the-world-shell-snack-header {

@@ -325,11 +325,17 @@ export function createShellSnackStage(
 
     const lease = ctx.borrowMonggle(payload.actorId, {
       includeCompanions: true,
-      onRevoked: (revokedId) => {
+      onRevoked: (revokedId, reason) => {
         for (let i = activeLeases.length - 1; i >= 0; i -= 1) {
           if (activeLeases[i]!.lease.actorId === revokedId) {
             activeLeases.splice(i, 1);
           }
+        }
+        if (reason === "duty") {
+          ctx.pushToast({
+            ko: "몽글이 새 일을 시작해 자리로 돌아갔어요.",
+            en: "A Monggle headed back to work.",
+          });
         }
       },
     });
@@ -342,7 +348,8 @@ export function createShellSnackStage(
         faceX: payload.playerX,
         faceZ: payload.playerZ,
       });
-      lease.emote(payload.emote, 2.2);
+      const emoteDuration = payload.starSparkles ? 2.8 : payload.emote === "clap" ? 2.1 : 1.5;
+      lease.emote(payload.emote, emoteDuration);
       lease.speak(payload.speech, 4.4);
       activeLeases.push({
         lease,
@@ -376,7 +383,7 @@ export function createShellSnackStage(
         );
       }
     }
-    ctx.triggerPlayerEmote("wave");
+    ctx.triggerPlayerEmote(ctx.getActiveSeat() ? "sit" : "wave");
     ctx.playSfx(payload.sfx);
   };
 
@@ -463,7 +470,7 @@ export function createShellSnackStage(
           ctx.spawnTrailSparkle(cx, cy + 1.15, cz, 0xffe082, 1.05, true);
         }
         if (p.eat) {
-          ctx.triggerPlayerEmote("cheer");
+          ctx.triggerPlayerEmote(ctx.getActiveSeat() ? "sit" : "cheer");
         }
         return;
       }
