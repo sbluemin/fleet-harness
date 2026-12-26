@@ -60,7 +60,7 @@ export function createAlpineSledOverlay(handlers: AlpineSledOverlayHandlers) {
       const altCopy = SLED_ROUTE_COPY[altRouteId];
 
       return (
-        <div className="alpine-sled-backdrop" role="dialog" aria-modal="true" aria-label={pickSledText(SLED_UI_COPY.finishTitle, locale)}>
+        <div className="alpine-sled-backdrop" role="dialog" aria-label={pickSledText(SLED_UI_COPY.finishTitle, locale)}>
           <div className="alpine-sled-card">
             <div className="alpine-sled-header">
               <div className="alpine-sled-title-row">
@@ -123,7 +123,7 @@ export function createAlpineSledOverlay(handlers: AlpineSledOverlayHandlers) {
     }
 
     return (
-      <div className="alpine-sled-backdrop" role="dialog" aria-modal="true" aria-label={pickSledText(SLED_UI_COPY.title, locale)}>
+      <div className="alpine-sled-backdrop" role="dialog" aria-label={pickSledText(SLED_UI_COPY.title, locale)}>
         <div className="alpine-sled-card">
           <div className="alpine-sled-header">
             <div className="alpine-sled-title-row">
