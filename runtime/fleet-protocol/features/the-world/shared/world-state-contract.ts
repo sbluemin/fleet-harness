@@ -718,6 +718,8 @@ export interface TheWorldStatePatch {
   readonly focusDailySessions?: WorldFocusDailySessions | null | undefined;
   /** 활동 물건·기록·글은 통째 덮어쓰기 대신 호스트가 합치는 델타 요청으로만 갱신한다. */
   readonly activityMutation?: WorldActivityMutation | undefined;
+  /** 초원 기록 초기화 시 활동 물건·기록·글 3필드만 단독으로 비운다. */
+  readonly clearActivityState?: true | undefined;
 }
 
 export interface TheWorldStateResponse {

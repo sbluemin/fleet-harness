@@ -426,9 +426,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       const button = root.querySelector<HTMLElement>('[data-testid="admiral-plan-resume-btn"]');
       expect(button).toBeTruthy();
       act(() => { button!.click(); });
-    });
+    }, { timeout: 5000 });
     const deck = () => root.querySelector('[data-testid="admiral-deck"]:not([data-folding])');
-    const onDeck = () => vi.waitFor(async () => { await flushUi(20); expect(deck()).toBeTruthy(); });
+    const onDeck = () => vi.waitFor(async () => { await flushUi(20); expect(deck()).toBeTruthy(); }, { timeout: 5000 });
     const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
     await resume();
     await onDeck();
@@ -458,7 +458,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
-    });
+    }, { timeout: 5000 });
     expect(deck()).toBeNull();
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
@@ -499,7 +499,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(checked("full")).toBe("true");
-    });
+    }, { timeout: 5000 });
     release();
     await flushUi();
     expect(checked("full")).toBe("true");

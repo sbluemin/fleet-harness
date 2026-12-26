@@ -1580,18 +1580,24 @@ describe("feature-b (다) store multi-server isolation", () => {
       resetWorldProgressData();
     });
     await vi.waitFor(() => {
-      expect(worldPosts.length).toBeGreaterThan(worldPostsBeforeReset);
+      expect(worldPosts.length).toBeGreaterThanOrEqual(worldPostsBeforeReset + 2);
       expect(commodorePosts.length).toBeGreaterThan(commodorePostsBeforeReset);
     });
-    expect(worldPosts[worldPosts.length - 1]).toMatchObject({
-      unlockedStamps: [],
-      caughtFishCounts: {},
-      releasedFishIds: [],
-      operationFlag: null,
-      pinnedDestinations: [],
-      mailboxReadKeys: [],
-      focusDailySessions: null,
-    });
+    const resetWorldPosts = worldPosts.slice(worldPostsBeforeReset);
+    expect(resetWorldPosts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          unlockedStamps: [],
+          caughtFishCounts: {},
+          releasedFishIds: [],
+          operationFlag: null,
+          pinnedDestinations: [],
+          mailboxReadKeys: [],
+          focusDailySessions: null,
+        }),
+        { clearActivityState: true },
+      ]),
+    );
     expect(commodorePosts[commodorePosts.length - 1]).toMatchObject({
       commodoreId: "comm-1",
       giftHat: null,

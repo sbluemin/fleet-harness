@@ -573,6 +573,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
       && !worldSnap.entryCanceling;
     const [retryKey, setRetryKey] = useState(0);
     const [stageReadyGen, setStageReadyGen] = useState<number>(-1);
+    const stageMountedGenRef = useRef<number>(-1);
     useEffect(() => {
       if (!enabled && worldLoaded) {
         unloadTheWorld();
@@ -620,9 +621,12 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     const allowStageMount =
       worldSnap.resumeDive
       || worldSnap.lifecycle === "open"
-      || worldSnap.lifecycle === "suspended"
       || worldSnap.lifecycle === "escaping"
+      || (worldSnap.lifecycle === "suspended" && stageMountedGenRef.current === entryGeneration)
       || (!worldSnap.entryCanceling && stageReadyGen === entryGeneration);
+    if (allowStageMount) {
+      stageMountedGenRef.current = entryGeneration;
+    }
     const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary

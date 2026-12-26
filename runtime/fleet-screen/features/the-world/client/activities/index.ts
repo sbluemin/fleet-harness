@@ -1,7 +1,8 @@
 import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
-import { landmarkRestActivity } from "./landmark-rest/index.js";
 import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
+import { onsenBathActivity } from "./onsen-bath/index.js";
+import { scenicSeatActivity } from "./scenic-seat/index.js";
 import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 
 /**
@@ -11,7 +12,8 @@ import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
  * 아래 `WORLD_ACTIVITIES` 배열에 1줄만 추가한다.
  */
 export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
-  landmarkRestActivity,
+  scenicSeatActivity,
+  onsenBathActivity,
   sunflowerHideSeekActivity,
   landmarkThoughtsActivity,
 ];

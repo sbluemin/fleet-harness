@@ -12,6 +12,11 @@ import {
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { CompanionChatHop, type ChatAvatarHopPhase, type ChatAvatarHopRequest } from "./companion-chat-hop.js";
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
+import {
+  DRAWN_DELAY_FRAMES,
+  waitAnimationFrames,
+  waitPaintedThen,
+} from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { focusAdmiralComposer, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import type { CompanionAdmiralSource } from "../../../../features/companion/client/companion-admiral-source.js";
@@ -176,6 +181,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const [handoffPhase, setHandoffPhase] = useState<WorldAdmiralHandoffPhase>(() => (wantsWorld ? "world" : "console"));
   const handoffPhaseRef = useRef<WorldAdmiralHandoffPhase>(handoffPhase);
   handoffPhaseRef.current = handoffPhase;
+  /** 첫 입장 등에서 비행 `<AdmiralAvatar>`가 그려지고 화면에 오를 때까지 떠 있는 제독을 유지해 빈 프레임을 막는다. */
+  const [worldHopHoldingFloating, setWorldHopHoldingFloating] = useState(false);
+  const worldHopHoldingFloatingRef = useRef(worldHopHoldingFloating);
+  worldHopHoldingFloatingRef.current = worldHopHoldingFloating;
+  const worldHopWaitingPaintRef = useRef(false);
+  const worldHopSeqRef = useRef(0);
+  const cancelWorldHopPaintRef = useRef<(() => void) | null>(null);
+  const cancelWorldHopSettleRef = useRef<(() => void) | null>(null);
+  const worldLifecycleRef = useRef(worldLifecycle);
+  worldLifecycleRef.current = worldLifecycle;
   /** 채팅 여닫기 아바타 이동. 월드 전환(`handoffPhase`)이 `"console"`일 때만 돌려 늘 한 명만 보이게 한다. */
   const chatHopSeqRef = useRef(0);
   const [chatHop, setChatHop] = useState<{
@@ -352,7 +367,12 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   // 월드 입장·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
   const hideWorldAdmiral = inWorld && (decked || (!ui.hidden && handoffPhase !== "world"));
+  const closeHideFrameRef = useRef(0);
   const cancelChatHop = useCallback((): void => {
+    if (closeHideFrameRef.current) {
+      window.cancelAnimationFrame(closeHideFrameRef.current);
+      closeHideFrameRef.current = 0;
+    }
     chatHopSeqRef.current += 1;
     const next = { phase: "idle" as const, seq: chatHopSeqRef.current, anchor: null };
     chatHopRef.current = next;
@@ -369,6 +389,27 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     };
   }, [hideWorldAdmiral, theWorld]);
 
+  const clearWorldHopWaiters = useCallback((clearWaitingAttr = true): void => {
+    cancelWorldHopPaintRef.current?.();
+    cancelWorldHopPaintRef.current = null;
+    cancelWorldHopSettleRef.current?.();
+    cancelWorldHopSettleRef.current = null;
+    worldHopWaitingPaintRef.current = false;
+    if (clearWaitingAttr && hopElRef.current) {
+      delete hopElRef.current.dataset.waitingPaint;
+    }
+  }, []);
+
+  useEffect(() => () => clearWorldHopWaiters(), [clearWorldHopWaiters]);
+
+  const placeWorldHopAtSpot = useCallback((hopEl: HTMLElement, spot: AvatarHopSpot): void => {
+    const scale = WORLD_HOP_BASE_SIZE_PX > 0 ? spot.size / WORLD_HOP_BASE_SIZE_PX : 1;
+    hopEl.style.transformOrigin = "50% 100%";
+    hopEl.style.transform = Math.abs(scale - 1) < 0.001
+      ? `translate(${spot.x}px, ${spot.y}px)`
+      : `translate(${spot.x}px, ${spot.y}px) scale(${scale})`;
+  }, []);
+
   const inWorldRef = useRef(inWorld);
   inWorldRef.current = inWorld;
   const prevWantsWorldRef = useRef(wantsWorld);
@@ -376,11 +417,14 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     if (!hasArea) return;
     if (prevWantsWorldRef.current === wantsWorld) return;
     prevWantsWorldRef.current = wantsWorld;
+    const seq = worldHopSeqRef.current + 1;
+    worldHopSeqRef.current = seq;
     const hop = hopRef.current;
     const hopEl = hopElRef.current;
 
     if (wantsWorld) {
       cancelChatHop();
+      clearWorldHopWaiters();
       // 월드 입장 시 떠 있던 콘솔 팝오버·퀵 입력은 접고 갑판만 유지한다.
       const form = store.get().form;
       if (form !== "away" && form !== "deck") {
@@ -390,51 +434,149 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
         hop?.cancel();
         if (hopEl) hopEl.style.visibility = "hidden";
         theWorld?.setAdmiralHandoffHidden(deckedRef.current);
+        worldHopHoldingFloatingRef.current = false;
+        setWorldHopHoldingFloating(false);
         handoffPhaseRef.current = "world";
         setHandoffPhase("world");
         return;
       }
-      const interruptingExit = handoffPhaseRef.current === "to-console" && hop.isActive();
-      theWorld.setAdmiralHandoffHidden(true);
-      hopEl.style.visibility = "visible";
-      handoffPhaseRef.current = "to-world";
-      setHandoffPhase("to-world");
+      const settleToWorld = (): void => {
+        clearWorldHopWaiters();
+        hop.cancel();
+        hopEl.style.visibility = "hidden";
+        theWorld.setAdmiralHandoffHidden(deckedRef.current);
+        worldHopHoldingFloatingRef.current = false;
+        setWorldHopHoldingFloating(false);
+        handoffPhaseRef.current = "world";
+        setHandoffPhase("world");
+      };
       const readWorldTarget = (): AvatarHopSpot | null => {
         const reading = theWorld.readAdmiralScreenSpot();
         if (reading.spot) return toLayerSpot(reading.spot);
         if (reading.sceneHidden) {
-          hop.cancel();
-          hopEl.style.visibility = "hidden";
-          theWorld.setAdmiralHandoffHidden(deckedRef.current);
-          handoffPhaseRef.current = "world";
-          setHandoffPhase("world");
+          settleToWorld();
         }
         return null;
       };
       const onEnterDone = (result: AvatarHopResult): void => {
         if (result.outcome !== "arrived") return;
+        clearWorldHopWaiters();
         hopEl.style.visibility = "hidden";
         theWorld.setAdmiralHandoffHidden(deckedRef.current);
+        worldHopHoldingFloatingRef.current = false;
+        setWorldHopHoldingFloating(false);
         handoffPhaseRef.current = "world";
         setHandoffPhase("world");
       };
-      hop.start({
-        ...(interruptingExit ? {} : { from: readConsoleFootSpot() }),
-        to: readWorldTarget,
-        kind: "hop",
-        reducedMotion: reducedMotionRef.current,
-        onDone: onEnterDone,
-      });
+      const interruptingExit = handoffPhaseRef.current === "to-console" && hop.isActive();
+      if (interruptingExit) {
+        theWorld.setAdmiralHandoffHidden(true);
+        hopEl.style.visibility = "visible";
+        worldHopHoldingFloatingRef.current = false;
+        setWorldHopHoldingFloating(false);
+        handoffPhaseRef.current = "to-world";
+        setHandoffPhase("to-world");
+        hop.start({
+          to: readWorldTarget,
+          kind: "hop",
+          reducedMotion: reducedMotionRef.current,
+          onDone: onEnterDone,
+        });
+        return;
+      }
+      if (reducedMotionRef.current) {
+        // 움직임 줄이기는 이동 연출 없이 목표가 준비되는 순간 바로 전환한다. 로딩 중에는 떠 있는 제독을 유지한다.
+        theWorld.setAdmiralHandoffHidden(true);
+        hopEl.dataset.waitingPaint = "true";
+        hopEl.style.visibility = "visible";
+        worldHopHoldingFloatingRef.current = true;
+        setWorldHopHoldingFloating(true);
+        handoffPhaseRef.current = "to-world";
+        setHandoffPhase("to-world");
+        hop.start({
+          from: readConsoleFootSpot(),
+          to: readWorldTarget,
+          kind: "hop",
+          reducedMotion: true,
+          onDone: onEnterDone,
+        });
+        return;
+      }
+
+      theWorld.setAdmiralHandoffHidden(true);
+      // IntersectionObserver가 첫 그리기를 시작하도록 뷰포트 안 현재 제독 자리에 투명하게 먼저 배치한다.
+      placeWorldHopAtSpot(hopEl, readConsoleFootSpot());
+      hopEl.dataset.waitingPaint = "true";
+      hopEl.style.visibility = "visible";
+      worldHopWaitingPaintRef.current = true;
+      worldHopHoldingFloatingRef.current = true;
+      setWorldHopHoldingFloating(true);
+      handoffPhaseRef.current = "to-world";
+      setHandoffPhase("to-world");
+
+      cancelWorldHopPaintRef.current = waitPaintedThen(
+        () => hopElRef.current,
+        () => {
+          cancelWorldHopPaintRef.current = null;
+          if (worldHopSeqRef.current !== seq || handoffPhaseRef.current !== "to-world") return;
+          if (uiHiddenRef.current || deckedRef.current || worldLifecycleRef.current === "open") {
+            settleToWorld();
+            return;
+          }
+          if (theWorld.readAdmiralScreenSpot().sceneHidden) {
+            settleToWorld();
+            return;
+          }
+          worldHopWaitingPaintRef.current = false;
+          // 기다리는 동안 떠 있는 제독이 걸었을 수 있으므로 바꾸는 순간의 자리를 다시 읽는다.
+          placeWorldHopAtSpot(hopEl, readConsoleFootSpot());
+          delete hopEl.dataset.waitingPaint;
+          // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 원래 제독을 숨기고 비행을 시작한다.
+          cancelWorldHopSettleRef.current = waitAnimationFrames(DRAWN_DELAY_FRAMES, () => {
+            cancelWorldHopSettleRef.current = null;
+            if (worldHopSeqRef.current !== seq || handoffPhaseRef.current !== "to-world") return;
+            if (uiHiddenRef.current || deckedRef.current || worldLifecycleRef.current === "open") {
+              settleToWorld();
+              return;
+            }
+            const launchFrom = readConsoleFootSpot();
+            worldHopHoldingFloatingRef.current = false;
+            setWorldHopHoldingFloating(false);
+            hop.start({
+              from: launchFrom,
+              to: readWorldTarget,
+              kind: "hop",
+              reducedMotion: reducedMotionRef.current,
+              onDone: onEnterDone,
+            });
+          });
+        },
+        { timeoutMs: null, settleFrames: 1 },
+      );
       return;
     }
 
     // 월드 퇴장 → 콘솔 복귀 (escaping 페이드가 남아 있으면 3D 월드 제독을 계속 숨긴다)
+    const wasHoldingFloating = worldHopHoldingFloatingRef.current;
+    const wasWaitingPaint = worldHopWaitingPaintRef.current;
+    clearWorldHopWaiters();
+    worldHopHoldingFloatingRef.current = false;
+    setWorldHopHoldingFloating(false);
     const keepWorldHidden = inWorldRef.current && (deckedRef.current || !uiHiddenRef.current);
     if (uiHiddenRef.current || deckedRef.current || !hop || !hopEl || !theWorld) {
       hop?.cancel();
       if (hopEl) hopEl.style.visibility = "hidden";
       theWorld?.setAdmiralHandoffHidden(keepWorldHidden);
       if (deckedRef.current) setAnchor(findAnchor());
+      handoffPhaseRef.current = "console";
+      setHandoffPhase("console");
+      return;
+    }
+    if (wasWaitingPaint || (wasHoldingFloating && !hop.isActive())) {
+      // 비행 아바타가 아직 출발하지 않았고 콘솔 제독이 자리에 그대로 있으므로 즉시 콘솔 상태로 돌아간다.
+      hop.cancel();
+      hopEl.style.visibility = "hidden";
+      theWorld.setAdmiralHandoffHidden(keepWorldHidden);
       handoffPhaseRef.current = "console";
       setHandoffPhase("console");
       return;
@@ -476,7 +618,21 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       reducedMotion: reducedMotionRef.current,
       onDone: onExitDone,
     });
-  }, [cancelChatHop, hasArea, readConsoleFootSpot, store, theWorld, toLayerSpot, wantsWorld]);
+  }, [cancelChatHop, clearWorldHopWaiters, hasArea, placeWorldHopAtSpot, readConsoleFootSpot, store, theWorld, toLayerSpot, wantsWorld]);
+
+  // 첫 그리기를 기다리는 동안 월드가 열리거나 갑판·숨김·촬영 상태가 되면 떠 있는 제독을 남기지 않고 바로 월드 상태로 마친다.
+  useLayoutEffect(() => {
+    if (handoffPhase !== "to-world" || !worldHopHoldingFloating) return;
+    if (!decked && !ui.hidden && !filming && worldLifecycle !== "open") return;
+    clearWorldHopWaiters();
+    hopRef.current?.cancel();
+    if (hopElRef.current) hopElRef.current.style.visibility = "hidden";
+    theWorld?.setAdmiralHandoffHidden(deckedRef.current);
+    worldHopHoldingFloatingRef.current = false;
+    setWorldHopHoldingFloating(false);
+    handoffPhaseRef.current = "world";
+    setHandoffPhase("world");
+  }, [clearWorldHopWaiters, decked, filming, handoffPhase, theWorld, ui.hidden, worldHopHoldingFloating, worldLifecycle]);
 
   const hopVisible = handoffPhase === "to-world" || handoffPhase === "to-console";
   useLayoutEffect(() => {
@@ -601,8 +757,17 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     setChatHop(next);
     chatAvatarHeldRef.current = false;
     setChatAvatarHeld(false);
-    setClosingChat(false);
-  }, []);
+    if (!reducedMotion) {
+      setClosingChat(false);
+      return;
+    }
+    if (closeHideFrameRef.current) window.cancelAnimationFrame(closeHideFrameRef.current);
+    // 축소 모션 닫기에서도 WebGL 제독이 다음 프레임에 복귀할 때까지 카드를 한 프레임 유지해 빈 순간을 막는다.
+    closeHideFrameRef.current = window.requestAnimationFrame(() => {
+      closeHideFrameRef.current = 0;
+      if (chatHopRef.current.phase === "idle" && !chatAvatarHeldRef.current) setClosingChat(false);
+    });
+  }, [reducedMotion]);
 
   // 여는 순간의 제독 옆에 선다. 연 뒤에 제독을 옮겨도 대화창은 그 자리에 남는다.
   const [opened, setOpened] = useState(false);
@@ -744,7 +909,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [close, inWorld, shown]);
 
   if (!hasArea) return null;
-  const floatingVisible = !ui.hidden && !filming && handoffPhase === "console";
+  const floatingVisible =
+    !ui.hidden
+    && !filming
+    && (handoffPhase === "console" || (handoffPhase === "to-world" && worldHopHoldingFloating));
   const showPopover = !planning && ((shown && !wantsWorld) || closingChat);
   const popoverTalk = closingChat ? lastChatTalkRef.current : ui;
   const still = !floatingVisible || decked || chatAvatarHeld ? null : (
