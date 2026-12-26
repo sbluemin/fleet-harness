@@ -43,6 +43,7 @@
   opacity: var(--anchored-t, 0);
   transform: translateY(calc(4px * (1 - var(--anchored-t, 0))));
 }
+.avatar-context-count { flex: none; }
 .avatar-context-chevron { color: var(--text-secondary); flex: none; transform: rotate(calc(var(--anchored-t, 0) * 180deg)); }
 .conversation-avatar-header > .avatar-context-trigger[data-present] {
   background: transparent;
@@ -115,6 +116,7 @@
 .avatar-context-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; scroll-padding-block: var(--space-2); }
 .avatar-context-scroll:focus-visible { box-shadow: var(--focus-face); outline: none; }
 .avatar-context-scroll .context-rail-card { background: transparent; border: 0; padding: 2px 15px 14px; font-size: var(--t-sm); }
+.avatar-context-scroll .context-rail-unified-list { padding: 0 var(--space-2) var(--space-2); }
 .avatar-context-scroll .context-rail-card-head { display: none; }
 .avatar-context-scroll .context-rail-big { flex-wrap: wrap; }
 .avatar-context-scroll .context-rail-rows li { min-height: 20px; }

@@ -1,10 +1,10 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState, type CSSProperties } from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import type { ContextRailSession } from "../../../shared/context-rail.js";
 import { useAvatarAccent } from "../../avatar-accent.js";
-import { ContextArc, ContextCard, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
+import { ContextArc, ContextCard, UnifiedContextList, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
 import { useContextFlyout, useContextRailState } from "./store.js";
 import "./avatar-context-pill.css";
 
@@ -14,25 +14,34 @@ export function AvatarContextPill({
   avatarKey = null,
   section = null,
   titleTone = false,
+  members,
+  tone,
 }: {
   readonly session: ContextRailSession;
+  /** 여럿이 함께 있는 대화면 저마다의 세션. `session`은 이름과 가장 많이 쓴 값을 보인다. */
+  readonly members?: readonly ContextRailSession[] | undefined;
+  /** 아바타 하나의 색을 따르지 않는 대화의 색. */
+  readonly tone?: CSSProperties | undefined;
   readonly avatarKey?: string | null;
   readonly section?: string | null;
   readonly titleTone?: boolean;
 }) {
-  const accent = useAvatarAccent(avatarKey);
+  const avatarTone = useAvatarAccent(avatarKey);
+  const accent = tone ?? avatarTone;
   const t = useT();
   const state = useContextRailState();
   const { flyout, read: readFlyout, set: setContextFlyout } = useContextFlyout();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [hintDismissed, setHintDismissed] = useState(false);
   const id = useId();
-  const open = flyout === session.id;
+  const member = members?.find((candidate) => candidate.id === flyout);
+  const open = flyout === session.id || member !== undefined;
   const { present, surfaceRef } = useAnchoredPopover({
     side: "top",
     active: open && anchor ? { id: session.id, anchor, value: session } : null,
     onSuperseded: () => {
-      if (readFlyout() === session.id) setContextFlyout(null);
+      const current = readFlyout();
+      if (current === session.id || members?.some((candidate) => candidate.id === current)) setContextFlyout(null);
     },
   });
   const visible = present !== null;
@@ -65,8 +74,10 @@ export function AvatarContextPill({
     };
   }, [anchor, visible, surfaceRef]);
 
-  const label = chipLabel(session, t);
   const measure = session.measure;
+  const label = !members ? chipLabel(session, t) : `${session.name} · ${measure
+    ? t("conversation.rail.unifiedAria", { count: String(members.length), percent: String(percentOf(measure)) })
+    : t("conversation.rail.unifiedUnmeasuredAria", { count: String(members.length) })}`;
   const close = () => {
     setContextFlyout(null);
     anchor?.focus({ preventScroll: true });
@@ -96,6 +107,7 @@ export function AvatarContextPill({
             </span>
           ) : null}
           <span className={`conversation-pill-title${titleTone ? " is-avatar-tone" : ""}`}>{session.name}</span>
+          {members ? <span className="conversation-pill-sub avatar-context-count">· {t(members.length === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: members.length })}</span> : null}
           <span className="avatar-context-mode" aria-hidden="true">
             <span className="avatar-context-meter">
               <ContextArc ratio={ratioOf(measure)} size={14} />
@@ -113,7 +125,9 @@ export function AvatarContextPill({
             <div className="anchored-popover-content">
               <button type="button" className="avatar-context-close" aria-label={t("conversation.rail.closePanel")} onClick={close}>✕</button>
               <div className="avatar-context-scroll" tabIndex={0} role="region" aria-label={t("conversation.rail.title")}>
-                <ContextCard session={present.value} open forced state={state} t={t} />
+                {members
+                  ? <UnifiedContextList sessions={members} initialSessionId={member?.id ?? null} state={state} t={t} />
+                  : <ContextCard session={present.value} open forced state={state} t={t} />}
               </div>
             </div>
           </div>

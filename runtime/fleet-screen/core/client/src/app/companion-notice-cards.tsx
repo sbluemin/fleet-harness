@@ -1,5 +1,6 @@
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useConsoleState } from "../hooks/use-store.js";
 import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
@@ -89,6 +90,18 @@ export function useCompanionApprovals(server: ServerStore, events: CompanionChat
     ...state,
     answered: (id) => setState((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })),
   };
+}
+
+/** 승인마다 그 일을 요청한 사령관. 알 수 없으면 비운다. */
+export function useApprovalOwners(items: readonly ApprovalItem[]): ReadonlyMap<string, string> {
+  const objectives = useAllObjectives();
+  const { objectiveRecords } = useConsoleState();
+  return useMemo(() => new Map(items.flatMap(({ id, payload }) => {
+    const { objectiveId, proposerId } = payload;
+    const owner = typeof proposerId === "string" ? proposerId : typeof objectiveId !== "string" ? undefined
+      : objectives.find((objective) => objective.id === objectiveId)?.commodoreId ?? objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId;
+    return owner ? [[id, owner] as const] : [];
+  })), [items, objectiveRecords, objectives]);
 }
 
 function useCommodoreIds(): { readonly key: string; readonly loaded: boolean } {

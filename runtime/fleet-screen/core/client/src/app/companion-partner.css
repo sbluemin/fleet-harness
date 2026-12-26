@@ -1,0 +1,305 @@
+/* 제독 대화창 위에 뜬 상대. 자리를 차지하는 머리 줄이 아니라 대화 위의 아바타와 이름표이고, 빈 곳은 창을 끄는 손잡이로 넘긴다. */
+.companion-partner-host {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 7;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+}
+
+.companion-partner-host :is(button, label, .companion-partner-list-face, .avatar-context-surface) { -webkit-app-region: no-drag; }
+
+.companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 108px; }
+
+/* 아바타 뒤로 지나가는 글은 거의 지워 겹쳐 읽히지 않게 한다. 띠로 보이지 않도록 아래로 갈수록 풀린다. */
+.companion-admiral.conversation-column.has-partner::before {
+  right: 80px;
+  height: 108px;
+  background: linear-gradient(to bottom, var(--conversation-surface, var(--canvas-abyss)), color-mix(in oklch, var(--conversation-surface, var(--canvas-abyss)) 82%, transparent) 50%, transparent);
+}
+
+.companion-partner { flex: none; }
+
+.companion-partner-host .companion-partner > button { pointer-events: auto; }
+
+.companion-partner-avatar {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 80px;
+  height: 80px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 300ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.companion-partner-avatar:active { transform: scale(0.94); }
+.companion-partner-avatar:focus-visible,
+.companion-partner-side button:focus-visible,
+.companion-partner-side.is-back:focus-visible { outline: none; box-shadow: var(--focus-face); }
+
+.companion-partner-face,
+.companion-partner-row-face { display: grid; place-items: center; }
+
+/* 누르는 자리가 둘로 나뉜다. 이름표가 아바타까지 덮지 않는다. */
+.companion-partner > .avatar-context-trigger::before { content: none; }
+
+.companion-partner-side {
+  position: absolute;
+  top: 31px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  pointer-events: auto;
+}
+
+.companion-partner-side.is-back,
+.companion-partner-side > button:first-child {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.companion-partner-side.is-back { left: calc(50% - 84px); }
+.companion-partner-side.is-wait { left: calc(50% + 46px); animation: companion-partner-in 460ms cubic-bezier(0.3, 1.4, 0.5, 1); }
+.companion-partner-side > button { position: relative; }
+
+@keyframes companion-partner-in {
+  from { opacity: 0; transform: translateX(-26px) scale(0.3); }
+}
+
+.companion-partner-mark {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
+  color: var(--canvas-abyss);
+  font-size: var(--t-xs);
+  font-style: normal;
+  font-weight: var(--weight-bold);
+  line-height: 16px;
+  text-align: center;
+}
+
+.companion-partner-mark:empty { top: 3px; right: 3px; width: 9px; min-width: 0; height: 9px; box-shadow: 0 0 0 2px var(--canvas-abyss); }
+.companion-partner-mark.is-new { background: var(--aurora); }
+
+.companion-partner-more {
+  flex: none;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-capsule);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.companion-partner-more:hover { background: linear-gradient(var(--wash-hover), var(--wash-hover)) var(--surface-capsule); color: var(--text-primary); }
+
+/* 목록이 열린 동안 이름표는 찾는 칸에 자리를 내준다. */
+.companion-partner-host .companion-partner > .avatar-context-trigger,
+.companion-partner-side { transition: opacity 160ms var(--ease-glide), box-shadow var(--duration-fast); }
+.companion-partner-host[data-list] :is(.companion-partner > .avatar-context-trigger, .companion-partner-side) { opacity: 0; pointer-events: none; }
+.companion-partner-host[data-list] .avatar-context-hint { display: none; }
+.companion-partner:has(> .avatar-context-trigger[aria-expanded="true"]) .companion-partner-side { opacity: 0; pointer-events: none; }
+
+.companion-partner-flight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  width: 80px;
+  height: 80px;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.companion-partner-flight > canvas { display: block; width: 100%; height: 100%; }
+
+/* ── 상대 목록 ── */
+.companion-partner-list {
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  width: min(334px, calc(100% - 24px));
+  height: calc(100cqh - 78px);
+  transform: translateX(-50%);
+  filter: drop-shadow(0 0 0.6px var(--text-tertiary)) drop-shadow(0 12px 22px rgb(0 0 0 / 0.3));
+  pointer-events: none;
+}
+
+.companion-partner-list-face {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--popover-face);
+  color: var(--text-primary);
+}
+.companion-partner-list[data-open] .companion-partner-list-face { pointer-events: auto; }
+
+.companion-partner-find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 14px;
+  color: var(--text-tertiary);
+}
+.companion-partner-find svg { flex: none; width: 14px; height: 14px; }
+.companion-partner-find input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-base);
+}
+.companion-partner-find input::placeholder { color: var(--text-tertiary); }
+
+.companion-partner-options {
+  position: relative;
+  min-height: 0;
+  padding: 0 6px 6px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.companion-partner-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 10px 0 6px;
+  border-radius: 13px;
+  font-size: var(--t-base);
+  cursor: pointer;
+  scroll-margin-block: 6px;
+}
+.companion-partner-row.is-active { background: var(--wash-selected); }
+.companion-partner-row.is-admiral { margin-bottom: 9px; }
+.companion-partner-row.is-admiral:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px -5px;
+  height: 1px;
+  background: var(--hairline);
+}
+.companion-partner-row-face { flex: none; width: 32px; height: 32px; }
+.companion-partner-row b { flex: 0 1 auto; max-width: 58%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-bold); }
+.companion-partner-row-count { flex: none; margin-left: -4px; color: var(--text-secondary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.companion-partner-row-last { flex: 1 1 34px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: var(--t-sm); }
+.companion-partner-row-note { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); }
+.companion-partner-row-note.is-ask { color: var(--warn-ink); }
+.companion-partner-row-note.is-new { color: var(--aurora-ink); }
+.companion-partner-none { margin: 0; padding: 10px 12px 14px; color: var(--text-secondary); font-size: var(--t-sm); }
+
+.companion-partner-list[data-open] .companion-partner-row { animation: companion-partner-row-in 340ms var(--ease-glide) backwards; animation-delay: calc(var(--partner-row, 0) * 16ms + 40ms); }
+@keyframes companion-partner-row-in {
+  from { opacity: 0; transform: translateY(-9px); }
+}
+
+.companion-partner-ahead {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  height: 32px;
+  padding: 0 13px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  color: var(--ink-abyss);
+  font: inherit;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.companion-partner-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── 낮은 창 ── 이름표가 아바타 옆에 서고, 기다리는 사령관은 그 아래로 내려온다. 오른쪽 80px은 레일의 몫이다. */
+@container companion-chat (max-height: 560px) {
+  .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 84px; }
+  .companion-admiral.conversation-column.has-partner::before {
+    height: 84px;
+    background: linear-gradient(to bottom, var(--conversation-surface, var(--canvas-abyss)) 40%, color-mix(in oklch, var(--conversation-surface, var(--canvas-abyss)) 88%, transparent) 78%, transparent);
+  }
+  .companion-partner-host { padding: 0 78px 0 40px; }
+  .companion-partner.conversation-avatar-header { flex: 0 1 auto; flex-direction: row; align-items: flex-start; }
+  .companion-partner > .conversation-pill.avatar-context-trigger { --context-pill-cap: 180px; flex: 0 1 auto; margin: 9px 0 0 -6px; padding-left: 11px; }
+  /* 몇 명인지는 받는 사람 줄이 늘 알린다. 좁은 이름표는 이름에 쓴다. */
+  .companion-partner .avatar-context-count { display: none; }
+  .companion-partner-side.is-back { top: 47px; left: -30px; width: 30px; height: 30px; }
+  .companion-partner-side.is-wait { top: 44px; left: 80px; }
+  .companion-partner-side.is-wait > button:first-child { width: 32px; height: 32px; }
+  /* 몽글은 제 크기로 그려진다. 캔버스의 크기를 바꾸면 그림이 깨지므로 자리째 줄인다. */
+  .companion-partner-side :is(.mongle-avatar, .admiral-avatar) { transform: scale(0.84); }
+  .companion-partner-more { min-width: 20px; padding: 0 3px; }
+  .companion-partner-host[data-list] .companion-partner > .avatar-context-trigger { opacity: 1; pointer-events: auto; }
+  .companion-partner-list { top: 64px; }
+  .companion-partner > .avatar-context-surface { top: 64px; }
+  .companion-partner > .avatar-context-surface .anchored-popover-content { padding-top: 10px; }
+  .companion-partner-find { height: 30px; margin-top: 14px; }
+  .companion-partner-row { height: 38px; }
+}
+
+@container companion-chat (max-width: 400px) {
+  .companion-partner-row b { max-width: none; flex-shrink: 1; }
+  .companion-partner-row-last { display: none; }
+  .companion-partner-row-note { margin-left: auto; }
+}
+
+:root[data-reduce-motion="on"] :is(.companion-partner-host, .companion-partner-host *) { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-partner-host,
+  .companion-partner-host * { animation: none; transition: none; }
+}
+
+@media (forced-colors: active) {
+  .companion-partner-host button:focus-visible { outline: 2px solid Highlight; }
+  .companion-partner-row.is-active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .companion-partner-list-face { border: 1px solid CanvasText; }
+}

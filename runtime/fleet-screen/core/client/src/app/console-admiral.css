@@ -128,6 +128,12 @@
   background: linear-gradient(to bottom, color-mix(in oklab, var(--canvas-abyss) 70%, transparent), transparent);
 }
 
+/* 아바타와 이름표가 선 자리는 덮어 지울 바탕색이 없으니 지나가는 글 쪽을 지운다. */
+:root[data-the-world-open="true"] .console-admiral-popover .has-partner .conversation-body:not(:has(> .companion-notice-cards)) .group-chat-log {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.08) 0, rgb(0 0 0 / 0.16) calc(var(--conversation-overlay-top, 108px) - 24px), #000 calc(var(--conversation-overlay-top, 108px) + 16px));
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.08) 0, rgb(0 0 0 / 0.16) calc(var(--conversation-overlay-top, 108px) - 24px), #000 calc(var(--conversation-overlay-top, 108px) + 16px));
+}
+
 :root[data-the-world-open="true"] .companion-chat-close {
   background: var(--surface-capsule);
 }
@@ -145,6 +151,10 @@
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .avatar-context-trigger:not(.is-warn, .is-critical) {
   --context-rail-ink: color-mix(in oklab, var(--conversation-accent, var(--text-secondary)) 70%, var(--text-primary));
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .avatar-context-trigger .conversation-pill-title.is-avatar-tone {
+  color: var(--context-rail-ink);
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .workspace-avatar-panel {

@@ -27,7 +27,7 @@ export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 /** 다인 대화(지휘관 목표·태스크포스)의 우측 통합 컨텍스트 버튼 좌표. */
-const UNIFIED_CONTEXT_KEY = "context-rail:unified";
+export const UNIFIED_CONTEXT_KEY = "context-rail:unified";
 /** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
 const BROWSER_CHIP_KEY = "context-rail:browser";
 
@@ -37,7 +37,7 @@ type RailFlyoutValue =
   | { readonly kind: "extra"; readonly item: ContextRailExtraItem }
   | { readonly kind: "browser-desktop-entry" };
 
-function peakSessionOf(sessions: readonly ContextRailSession[]): {
+export function peakSessionOf(sessions: readonly ContextRailSession[]): {
   readonly session: ContextRailSession | null;
   readonly measure: ContextRailMeasure | null;
   readonly ratio: number;
@@ -85,7 +85,7 @@ function resolveBrowserEntryTarget(scope: ContextRailScope): {
 
 export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
   readonly scope: ContextRailScope;
-  /** 머리에서 여는 세션도 같은 플라이아웃 상태와 닫기 경로를 쓴다. */
+  /** 머리에서 여는 세션도 같은 플라이아웃 상태와 닫기 경로를 쓴다. `UNIFIED_CONTEXT_KEY`면 모든 세션을 머리가 맡는다. */
   readonly headerSessionId?: string | undefined;
   /**
    * 참이면 제공자 칩을 그리지 않는다 — 본문을 통째로 쓰는 표면(지도)이 가릴 때 쓴다.
@@ -127,7 +127,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const setContextFlyout = flyoutControl.set;
   // 보는 세션이 맨 위에 선다. 나머지는 제공자가 준 순서(지휘관, 구성원)를 지킨다.
   const ordered = React.useMemo(() => {
-    const chips = sessions.filter((session) => session.id !== headerSessionId);
+    const chips = headerSessionId === UNIFIED_CONTEXT_KEY ? [] : sessions.filter((session) => session.id !== headerSessionId);
     return [...chips.filter((session) => session.focus), ...chips.filter((session) => !session.focus)];
   }, [sessions, headerSessionId]);
   const overlayRef = React.useRef<HTMLDivElement | null>(null);
@@ -246,7 +246,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
       }
       event.preventDefault();
       event.stopPropagation();
-      const trigger = flyoutId === headerSessionId
+      const trigger = flyoutId === headerSessionId || headerSessionId === UNIFIED_CONTEXT_KEY && sessions.some((session) => session.id === flyoutId)
         ? overlayRef.current?.closest(".conversation-column")?.querySelector<HTMLElement>("[data-context-header-trigger]")
         : (anchorFlyoutId !== null ? chipRefs.current.get(anchorFlyoutId)?.querySelector("button") : null);
       if (flyoutId === contextRailExtraFlyoutId("routines") && consumeTheaterInboxReturnCallback("routines")) {
@@ -262,12 +262,12 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [flyoutId, anchorFlyoutId, headerSessionId, showOverlay, closeFlyoutReturningFocus]);
+  }, [flyoutId, anchorFlyoutId, headerSessionId, sessions, showOverlay, closeFlyoutReturningFocus]);
 
   React.useEffect(() => {
     if (!showOverlay || flyoutId === null || flyoutValue) return;
-    if (!sessions.some((session) => session.id === flyoutId)) setContextFlyout(null);
-  }, [sessions, flyoutValue, showOverlay, flyoutId]);
+    if (flyoutId !== headerSessionId && !sessions.some((session) => session.id === flyoutId)) setContextFlyout(null);
+  }, [sessions, flyoutValue, headerSessionId, showOverlay, flyoutId]);
 
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;
@@ -637,10 +637,6 @@ function UnifiedContextPanel({ sessions, peak, initialSessionId, state, t }: {
   readonly state: ContextRailState;
   readonly t: Translate;
 }) {
-  const [expandedId, setExpandedId] = React.useState<string | null>(initialSessionId);
-  React.useEffect(() => {
-    if (initialSessionId !== null) setExpandedId(initialSessionId);
-  }, [initialSessionId]);
   const { set: setContextFlyout } = useContextFlyout();
   const close = () => setContextFlyout(null);
   const subtitle = peak.measure
@@ -664,74 +660,91 @@ function UnifiedContextPanel({ sessions, peak, initialSessionId, state, t }: {
         </div>
       </header>
       <div className="context-rail-panel-body is-flush">
-        <div className="context-rail-unified-list" role="list">
-          {sessions.map((session) => {
-            const measure = session.measure;
-            const expanded = expandedId === session.id;
-            const pct = measure ? percentOf(measure) : null;
-            const tone = toneOf(measure);
-            const barWidth = `${Math.max(0, Math.min(100, ratioOf(measure) * 100)).toFixed(1)}%`;
-            const detailId = `context-rail-unified-detail-${session.id}`;
-            return (
-              <div
-                key={session.id}
-                role="listitem"
-                className={`context-rail-unified-item${expanded ? " is-expanded" : ""}${session.focus ? " is-focus" : ""}${tone}`}
-              >
-                <button
-                  type="button"
-                  className="context-rail-unified-head"
-                  aria-expanded={expanded}
-                  aria-controls={detailId}
-                  onClick={() => setExpandedId((current) => (current === session.id ? null : session.id))}
-                >
-                  <span className="context-rail-unified-avatar" aria-hidden="true">{session.avatar}</span>
-                  <span className="context-rail-unified-meta">
-                    <span className="context-rail-unified-name">{session.name}</span>
-                    <span className="context-rail-unified-tokens">
-                      {measure ? summaryOf(measure) : t("conversation.rail.unmeasuredShort")}
-                    </span>
-                    <span className="context-rail-unified-bar" aria-hidden="true">
-                      <i className={`context-rail-unified-bar-fill${tone}`} style={{ width: barWidth }} />
-                    </span>
-                  </span>
-                  <span className={`context-rail-unified-pct${measure ? "" : " is-none"}${tone}`}>
-                    {pct !== null ? `${pct}%` : "—"}
-                  </span>
-                  <ChevronGlyph direction={expanded ? "down" : "right"} className="context-rail-chev" />
-                </button>
-                {expanded ? (
-                  <div id={detailId} className="context-rail-unified-detail">
-                    {session.actions && session.actions.length > 0 ? (
-                      <div className="context-rail-unified-actions">
-                        {session.actions.map((action) => (
-                          <button
-                            key={action.id}
-                            type="button"
-                            className={`context-rail-unified-action${action.active ? " is-active" : ""}`}
-                            onClick={() => {
-                              close();
-                              action.onPress();
-                            }}
-                          >
-                            {action.label}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    <div className="context-rail-unified-card-body">
-                      {measure
-                        ? <ContextBody sessionId={session.id} measure={measure} footnote={session.footnote} state={state} t={t} />
-                        : <p className="context-rail-muted">{t("conversation.rail.unmeasured")}</p>}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+        <UnifiedContextList sessions={sessions} initialSessionId={initialSessionId} state={state} t={t} />
       </div>
     </section>
+  );
+}
+
+/** 여러 세션의 사용률을 한 줄씩 세우고, 누른 줄은 그 자리에서 상세로 펼친다. */
+export function UnifiedContextList({ sessions, initialSessionId, state, t }: {
+  readonly sessions: readonly ContextRailSession[];
+  readonly initialSessionId: string | null;
+  readonly state: ContextRailState;
+  readonly t: Translate;
+}) {
+  const [expandedId, setExpandedId] = React.useState<string | null>(initialSessionId);
+  React.useEffect(() => {
+    if (initialSessionId !== null) setExpandedId(initialSessionId);
+  }, [initialSessionId]);
+  const { set: setContextFlyout } = useContextFlyout();
+  return (
+    <div className="context-rail-unified-list" role="list">
+      {sessions.map((session) => {
+        const measure = session.measure;
+        const expanded = expandedId === session.id;
+        const pct = measure ? percentOf(measure) : null;
+        const tone = toneOf(measure);
+        const barWidth = `${Math.max(0, Math.min(100, ratioOf(measure) * 100)).toFixed(1)}%`;
+        const detailId = `context-rail-unified-detail-${session.id}`;
+        return (
+          <div
+            key={session.id}
+            role="listitem"
+            className={`context-rail-unified-item${expanded ? " is-expanded" : ""}${session.focus ? " is-focus" : ""}${tone}`}
+          >
+            <button
+              type="button"
+              className="context-rail-unified-head"
+              aria-expanded={expanded}
+              aria-controls={detailId}
+              onClick={() => setExpandedId((current) => (current === session.id ? null : session.id))}
+            >
+              <span className="context-rail-unified-avatar" aria-hidden="true">{session.avatar}</span>
+              <span className="context-rail-unified-meta">
+                <span className="context-rail-unified-name">{session.name}</span>
+                <span className="context-rail-unified-tokens">
+                  {measure ? summaryOf(measure) : t("conversation.rail.unmeasuredShort")}
+                </span>
+                <span className="context-rail-unified-bar" aria-hidden="true">
+                  <i className={`context-rail-unified-bar-fill${tone}`} style={{ width: barWidth }} />
+                </span>
+              </span>
+              <span className={`context-rail-unified-pct${measure ? "" : " is-none"}${tone}`}>
+                {pct !== null ? `${pct}%` : "—"}
+              </span>
+              <ChevronGlyph direction={expanded ? "down" : "right"} className="context-rail-chev" />
+            </button>
+            {expanded ? (
+              <div id={detailId} className="context-rail-unified-detail">
+                {session.actions && session.actions.length > 0 ? (
+                  <div className="context-rail-unified-actions">
+                    {session.actions.map((action) => (
+                      <button
+                        key={action.id}
+                        type="button"
+                        className={`context-rail-unified-action${action.active ? " is-active" : ""}`}
+                        onClick={() => {
+                          setContextFlyout(null);
+                          action.onPress();
+                        }}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="context-rail-unified-card-body">
+                  {measure
+                    ? <ContextBody sessionId={session.id} measure={measure} footnote={session.footnote} state={state} t={t} />
+                    : <p className="context-rail-muted">{t("conversation.rail.unmeasured")}</p>}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

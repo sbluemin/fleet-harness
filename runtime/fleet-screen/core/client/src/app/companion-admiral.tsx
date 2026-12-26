@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
+import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
+import { admiralContextSession } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { collectAdmiralAskItems, directAskDelegationId } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
@@ -14,26 +16,43 @@ import {
   enterAdmiralPlanning,
   focusAdmiralAsk,
   focusAdmiralComposer,
+  hasVisibleAdmiralTranscript,
+  isAdmiralRailVisible,
   loadAdmiralState,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
+  setAdmiralRailOpen,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
+import { commodoreContextSession } from "../../../../features/commodore/client/commodore-context.js";
+import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
+import { CommodoreObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
+import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
+import { useCommodore, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
+import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
+import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
+import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
+import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
-import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
+import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
-import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
+import type { ContextRailScope, ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import { CompanionCommodoreBody, CompanionTaskforceBody } from "./companion-commodore.js";
 import {
   CompanionNoticeCards,
+  useApprovalOwners,
   useCompanionApprovals,
   useCompanionDirectAsks,
   useCompanionReviews,
   type CompanionChatEvents,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
+import { CompanionPartnerHeader } from "./companion-partner-header.js";
+import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickWords } from "./companion-quick-words.js";
@@ -59,6 +78,8 @@ export interface CompanionAdmiralChatProps {
   readonly language: AdmiralLanguage;
   /** 사령관·목표·태스크포스를 여는 곳. 별도 창은 콘솔 본 창에서 열고, 콘솔 안에서는 가운데 화면이나 월드에서 연다. */
   readonly navigation: AdmiralNavigationOverrides;
+  /** 사령관의 목표를 플로우에서 여는 길. 없으면 이 화면에서 연다. */
+  readonly openFlow?: ((commodoreId: string, searchQuery: string) => void) | undefined;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
@@ -68,10 +89,29 @@ export interface CompanionAdmiralChatProps {
   readonly host: "desktop" | "console";
 }
 
+/** 몇 장 안에 입력칸이 서지 않으면 초점을 옮기지 않는다. */
+const COMPOSER_FRAMES = 30;
+
+/** 새 상대의 입력창이 서면 초점을 준다. 손가락으로 쓰는 화면에서는 자판을 띄우지 않는다. */
+function focusPartnerComposer(stage: HTMLElement | null): () => void {
+  if (!stage || window.matchMedia?.("(hover: none)").matches) return () => undefined;
+  let frame = 0;
+  let left = COMPOSER_FRAMES;
+  const look = (): void => {
+    const field = stage.querySelector<HTMLElement>(':is(.objectives-commodore-foot, .taskforce-foot) :is([contenteditable="true"], textarea)');
+    if (field) field.focus({ preventScroll: true });
+    else if (--left > 0) frame = requestAnimationFrame(look);
+  };
+  frame = requestAnimationFrame(look);
+  return () => cancelAnimationFrame(frame);
+}
+
 function CompanionAdmiralStageContent({
   language,
   enabled,
   navigation,
+  openFlow,
+  stage,
   talk,
   onTalk,
   server,
@@ -79,7 +119,7 @@ function CompanionAdmiralStageContent({
   onReady,
   onSelectServer,
   host,
-}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean }) {
+}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null }) {
   const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
   const quick = talk.form === "quick";
   /** 퀵 입력에서 골라 펼친 보고. 채팅에서는 활동 패널이 보인다. */
@@ -90,7 +130,28 @@ function CompanionAdmiralStageContent({
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
-  const { isDrawer: isDrawerViewport } = useAdmiralDrawerMode();
+  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
+  /** 지금 말하는 사령관이나 태스크포스. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const chatting = enabled && snap.installed && talk.form === "chat";
+  if (picked !== null && !chatting) setPicked(null);
+  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
+  const cancelFocus = useRef<() => void>(() => undefined);
+  useEffect(() => () => cancelFocus.current(), []);
+  const turnTo = useCallback((id: string | null): void => {
+    cancelFocus.current();
+    setPicked(id);
+    setNoticeFocus(null);
+    cancelFocus.current = focusPartnerComposer(stage);
+  }, [stage]);
+  const partners = useCompanionPartners(picked);
+  const partner = partners.find(({ id }) => id === picked);
+  const partnerId = partner?.id ?? null;
+  const taskforceId = partner?.members ? partner.id : null;
+  const commodoreId = partner?.members ? null : partnerId;
+  if (picked !== null && partnerId === null && partners.length > 0) setPicked(null);
+  // 제독과 아직 나눈 말이 없는 첫 화면은 가운데 제독이 대신한다. 사령관과의 대화는 비어 있어도 돌아갈 길을 남긴다.
+  const headed = chatting && (partnerId !== null || hasVisibleAdmiralTranscript(snap));
   const focused = useRef(0);
   const branches = snap.state?.delegations;
   const drawerOpen = enabled && isDrawerViewport && snap.railDrawerOpen;
@@ -116,7 +177,6 @@ function CompanionAdmiralStageContent({
   }, [askNonce, branches, directAsks, enabled]);
 
   const launches = snap.state?.approvals ?? [];
-  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const unfold = useCallback((section: CompanionNoticeFocus["section"], id: string) => {
     setNoticeFocus((current) => ({ section, id, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
@@ -240,57 +300,157 @@ function CompanionAdmiralStageContent({
   }, [askNonce, composerNonce, ready]);
 
   useEffect(() => {
-    // 퀵 입력에는 보고가 보이지 않으므로 본 것으로 치지 않는다.
-    if (enabled && !quick && snap.state?.star.state === "complete") void acknowledgeAdmiral();
-  }, [enabled, quick, snap.state?.star.state]);
+    // 퀵 입력이나 사령관과 말하는 동안에는 보고가 보이지 않으므로 본 것으로 치지 않는다.
+    if (enabled && !quick && partnerId === null && snap.state?.star.state === "complete") void acknowledgeAdmiral();
+  }, [enabled, partnerId, quick, snap.state?.star.state]);
+
+  // 제독의 대화에서 보여 줄 것이 생기면(소식, 질문, 보고, 채워 줄 글) 제독에게 돌아가 그 자리를 보인다.
+  const admiralCall = [askNonce, planNonce, composerNonce, notice ? talk.selectionNonce : 0, snap.requestedAsk?.nonce, snap.requestedReport?.nonce, snap.focusComposerNonce, snap.pendingDraft?.nonce, snap.railOpenRequestNonce].join(":");
+  const heardCall = useRef(admiralCall);
+  useLayoutEffect(() => {
+    if (heardCall.current === admiralCall) return;
+    heardCall.current = admiralCall;
+    setPicked(null);
+  }, [admiralCall]);
+
+  const afterComposition = useAfterComposition(stage);
+  /** 목록에서 고른 Enter가 떼어지기 전에 새 상대에게 보내지지 않게 한다. */
+  const heldEnter = useRef(false);
+  useEffect(() => {
+    const release = (event: globalThis.KeyboardEvent): void => { if (event.key === "Enter") heldEnter.current = false; };
+    window.addEventListener("keyup", release, true);
+    return () => window.removeEventListener("keyup", release, true);
+  }, []);
+  const holdEnter = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key !== "Enter" || !(heldEnter.current && event.repeat)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const pickPartner = (id: string | null, byKey: boolean, apply: () => void): void => {
+    heldEnter.current = byKey;
+    afterComposition(() => {
+      apply();
+      turnTo(id);
+    });
+  };
+
+  const ct = getCommodoreT(language);
+  const { view: partnerView } = useCommodore(commodoreId);
+  const partnerName = useCommodoreName(commodoreId ?? "", ct);
+  const memberSessions = useTaskforceContextSessions(partner?.members, language === "ko" ? "ko" : "en", turnTo);
+  const session: ContextRailSession = partnerId === null
+    ? admiralContextSession(t("admiral.name"), snap.state?.run.context, language)
+    : commodoreId === null
+      ? { id: UNIFIED_CONTEXT_KEY, name: partner?.name ?? "", role: "commodore", measure: peakSessionOf(memberSessions).measure, focus: false }
+      : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
+  const star = snap.state?.star;
+  const admiralFace: AdmiralAvatarProps = {
+    state: star?.state ?? "idle",
+    activity: snap.state?.run.step ?? null,
+    attentionTone: snap.state?.run.phase === "error" || star?.reason === "admiral_turn_error" ? "coral" : "warn",
+  };
+  const partnerRail = useMemo<ContextRailScope>(() => partnerId === null
+    ? ADMIRAL_RAIL_SCOPE
+    : taskforceId === null
+      ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }
+      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [partnerId, taskforceId]);
+  // 다른 상대와 말하는 동안에는 그 사령관이 요청한 승인만 보인다. 검토는 그 대화의 입력창 위에 이미 있다.
+  // 나머지는 제독의 줄에서 기다리고, 돌아가는 별이 알린다.
+  const approvalOwners = useApprovalOwners(approvals.items);
+  const ownApprovals = commodoreId === null ? [] : approvals.items.filter(({ id }) => approvalOwners.get(id) === commodoreId);
+  const admiralWaiting = launches.length > 0
+    || approvals.items.length > ownApprovals.length
+    || reviews.items.some((objective) => objective.commodoreId !== commodoreId)
+    || star?.state === "complete"
+    || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
+  const panelOpen = isAdmiralRailVisible(snap, isDrawerViewport);
+  const panelHost = useMemo<CommodorePanelHost | null>(() => partnerId === null ? null : {
+    open: panelOpen,
+    setOpen: (open) => setAdmiralRailOpen(open, isDrawerViewport),
+    isDrawer: isDrawerViewport,
+    dockStageWidth,
+    areaWidth,
+    // 작전 패널과 같은 폭으로 서서 상대를 바꿔도 대화의 폭이 흔들리지 않는다.
+    widthKey: ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY,
+    openObjective: (objectiveId, ownerId = partnerId) => navigation.openObjective?.(objectiveId, ownerId),
+    openCommodore: turnTo,
+    openFlow: openFlow && ((searchQuery) => openFlow(partnerId, searchQuery)),
+  }, [areaWidth, dockStageWidth, isDrawerViewport, navigation, openFlow, panelOpen, partnerId, turnTo]);
 
   return (
     <AdmiralNavigationContext.Provider value={planNavigation}>
-      <div
-        className={`companion-chat-body conversation-column companion-admiral${drawerOpen ? " is-drawer-open" : ""}`}
-      >
+      <CommodorePanelHostContext.Provider value={panelHost}>
         <div
-          className="companion-chat-handle"
-          inert={drawerOpen || undefined}
-          aria-hidden={drawerOpen || undefined}
+          className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
+          onKeyDownCapture={holdEnter}
         >
-          {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
-          {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} /> : null}
-        </div>
-        <ContextRailHost
-          scope={ADMIRAL_RAIL_SCOPE}
-          hidden={!enabled || !snap.installed}
-        >
-          <div className="conversation-body is-surface">
-            {enabled && snap.installed ? (
-              <>
-                {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
-                <CompanionNoticeCards
-                  approvals={approvals.items}
-                  onApprovalAnswered={answered}
-                  launches={launches.length}
-                  reviews={reviews.items}
-                  focus={noticeFocus}
-                  folded={quick}
-                  language={language}
-                  host={host}
-                  openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
-                />
-                <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
-              </>
-            ) : (
-              <p className="companion-chat-empty" role="status">
-                {settings.loadStatus === "pending"
-                  ? t("admiral.rail.loadingMore")
-                  : language === "ko"
-                    ? "이 서버에서 제독을 사용할 수 없습니다."
-                    : "Admiral is unavailable on this server."}
-              </p>
-            )}
+          <div
+            className="companion-chat-handle"
+            inert={drawerOpen || undefined}
+            aria-hidden={drawerOpen || undefined}
+          >
+            {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
+            {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} /> : null}
           </div>
-        </ContextRailHost>
-      </div>
-      {enabled && snap.installed && !quick ? <AdmiralActivityPanel language={language} /> : null}
+          {headed ? (
+            <div className="companion-partner-slot" inert={drawerOpen || undefined} aria-hidden={drawerOpen || undefined}>
+              <CompanionPartnerHeader
+                language={language}
+                partnerId={partnerId}
+                partners={partners}
+                session={session}
+                memberSessions={taskforceId === null ? undefined : memberSessions}
+                admiralFace={admiralFace}
+                admiralWaiting={admiralWaiting}
+                onPick={pickPartner}
+              />
+            </div>
+          ) : null}
+          <ContextRailHost
+            scope={partnerRail}
+            headerSessionId={headed ? session.id : undefined}
+            hidden={!enabled || !snap.installed}
+          >
+            <div className="conversation-body is-surface">
+              {enabled && snap.installed ? (
+                <>
+                  {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
+                  <CompanionNoticeCards
+                    key={`notices:${partnerId ?? "admiral"}`}
+                    approvals={partnerId === null ? approvals.items : ownApprovals}
+                    onApprovalAnswered={answered}
+                    launches={partnerId === null ? launches.length : 0}
+                    reviews={partnerId === null ? reviews.items : []}
+                    focus={noticeFocus}
+                    folded={quick}
+                    language={language}
+                    host={host}
+                    openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
+                  />
+                  {partnerId === null
+                    ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
+                    : taskforceId !== null
+                      ? <CompanionTaskforceBody key={taskforceId} taskforceId={taskforceId} language={language} navigation={navigation} />
+                      : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
+                </>
+              ) : (
+                <p className="companion-chat-empty" role="status">
+                  {settings.loadStatus === "pending"
+                    ? t("admiral.rail.loadingMore")
+                    : language === "ko"
+                      ? "이 서버에서 제독을 사용할 수 없습니다."
+                      : "Admiral is unavailable on this server."}
+                </p>
+              )}
+            </div>
+          </ContextRailHost>
+        </div>
+        {!enabled || !snap.installed || quick ? null : partnerId === null
+          ? <AdmiralActivityPanel language={language} />
+          : taskforceId !== null
+            ? <TaskforceActivityPanel id={taskforceId} language={language} />
+            : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
+      </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
   );
 }
@@ -320,7 +480,7 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
       data-form={props.talk.form}
     >
       <ConversationDockHost.Provider value={stageEl}>
-        <CompanionAdmiralStageContent {...props} enabled={enabled} />
+        <CompanionAdmiralStageContent {...props} enabled={enabled} stage={stageEl} />
       </ConversationDockHost.Provider>
     </div>
   );

@@ -87,6 +87,8 @@ export interface CommodoreChatPaneProps {
   readonly chatWidth?: CommodoreChatWidth | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서만 입력창 오른쪽에 [기록 지우기] [대화 폭] 단추를 붙인다. */
   readonly composerActions?: boolean | undefined;
+  /** 상대를 바꿔 가며 말하는 창에서 입력창에 상대의 이름을 적는다. */
+  readonly composerNamed?: boolean | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서 자문·목표 보드 동작을 오른쪽 목표 패널로 분리한다. */
   readonly separateObjectives?: boolean | undefined;
   /** 호스트가 직접 주입할 대화 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
@@ -128,6 +130,7 @@ export function CommodoreChatPane({
   composerSettings = false,
   chatWidth,
   composerActions = false,
+  composerNamed = false,
   separateObjectives = false,
   Conversation: conversationOverride,
   failure: controlledFailure,
@@ -320,6 +323,9 @@ export function CommodoreChatPane({
             running={turning}
             {...(firstMessage ? {
               placeholder: t("commodore.composer.firstPrompt", { name: title }),
+              ariaLabel: t("commodore.composer.firstLabel", { name: title }),
+            } : composerNamed ? {
+              placeholder: t("commodore.composer.recipient", { name: title }),
               ariaLabel: t("commodore.composer.firstLabel", { name: title }),
             } : {})}
             onFail={fail}

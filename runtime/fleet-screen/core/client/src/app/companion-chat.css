@@ -52,6 +52,10 @@
   user-select: none;
 }
 
+/* 아바타와 이름표가 떠도 끄는 자리는 창의 윗줄이다. 그 아래는 대화의 몫이다. */
+.companion-admiral.has-partner > .companion-chat-handle { height: 52px; }
+.companion-partner-slot { display: contents; }
+
 /* 맨 위 카드를 펼치면 상세의 윗부분이 손잡이 위에 뜬다. */
 .companion-admiral .context-rail-fly { -webkit-app-region: no-drag; }
 
@@ -267,7 +271,7 @@
   box-sizing: border-box;
 }
 
-.companion-notice-cards ~ .admiral-conversation-shell {
+.companion-notice-cards ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) {
   --conversation-overlay-top: 0px;
   flex: 1 1 0;
   height: auto;
@@ -352,8 +356,8 @@
   mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-list-fade, 0px));
 }
 
-/* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. */
-.companion-notice-cards[data-open="cards"][data-squeezed] ~ .admiral-conversation-shell .group-chat-log { visibility: hidden; }
+/* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. 여백이 입력창을 창 밖으로 밀지도 않는다. */
+.companion-notice-cards[data-open="cards"][data-squeezed] ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) .group-chat-log { padding-block: 0; visibility: hidden; }
 
 .companion-notice-cards-list .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .companion-notice-cards-list .group-card-route { flex: 1 1 140px; }
@@ -394,6 +398,15 @@
   padding-bottom: 6px;
   /* 스크롤된 대화가 반투명한 서버 단추와 그 사이로 비치지 않게 한다. */
   background: var(--canvas-abyss);
+}
+
+/* 이름표가 있으면 그 아래에 선다. 끄는 자리는 그대로 윗줄이다. */
+.companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 132px; }
+.companion-admiral.has-partner > .companion-chat-handle:has(.companion-server-switch) { background: none; }
+.companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { position: absolute; top: 102px; left: 50%; transform: translateX(-50%); }
+@container companion-chat (max-height: 560px) {
+  .companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 108px; }
+  .companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { top: 82px; }
 }
 
 .companion-server-switch {
@@ -450,6 +463,13 @@
   .companion-notice-cards-list > [data-tall] .commodore-person-inbox-detail:has(.commodore-person-inbox-acts) .group-card-foot { position: static; }
   .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck { max-height: calc(100 * var(--admiral-chat-vh, 1vh) - 210px); }
   .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100 * var(--admiral-chat-vh, 1vh) - 298px)); }
+}
+
+/* 가장 작은 창에서도 돌려주기와 완료가 한 줄에 서서 처음부터 보인다. */
+@container companion-chat (max-width: 400px) and (max-height: 560px) {
+  .companion-notice-cards-list .approval-card { padding-inline: 8px; }
+  .companion-notice-cards-list .group-card-foot { gap: 4px; }
+  .companion-notice-cards-list .group-card-send { padding-inline: 7px; }
 }
 
 @media (forced-colors: active) {
