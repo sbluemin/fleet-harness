@@ -1295,6 +1295,13 @@ interface WorldBucket {
   focusDailySessions: WorldFocusDailySessions | null;
   warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
+  coldBootReported: boolean;
+  coldBootReady: boolean;
+  suspendedBeforeReady: boolean;
+  suspendedEntryStage: Exclude<WorldEntryStage, "idle" | "revealing" | "ready">;
+  suspendedEntryProgress: number;
+  suspendedEntryCompletedCount: number;
+  suspendedEntryTotalCount: number;
   nonceCounter: number;
   devicePrefsRevision: number;
   worldStateLoaded: boolean;
@@ -1323,6 +1330,16 @@ function clearBucketTransitionTimer(bucket: WorldBucket): void {
     clearTimeout(bucket.transitionTimer);
     bucket.transitionTimer = null;
   }
+}
+
+function resetColdBootTracking(bucket: WorldBucket): void {
+  bucket.coldBootReported = false;
+  bucket.coldBootReady = false;
+  bucket.suspendedBeforeReady = false;
+  bucket.suspendedEntryStage = "loading_module";
+  bucket.suspendedEntryProgress = 0.04;
+  bucket.suspendedEntryCompletedCount = 0;
+  bucket.suspendedEntryTotalCount = 0;
 }
 
 const COMMODORE_EVENT_CHANNEL = "commodore";
@@ -2507,6 +2524,13 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     focusDailySessions: initialFocusDaily,
     warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
+    coldBootReported: false,
+    coldBootReady: false,
+    suspendedBeforeReady: false,
+    suspendedEntryStage: "loading_module",
+    suspendedEntryProgress: 0.04,
+    suspendedEntryCompletedCount: 0,
+    suspendedEntryTotalCount: 0,
     nonceCounter: 1,
     devicePrefsRevision,
     worldStateLoaded: false,
@@ -2538,6 +2562,7 @@ function disposeWorldBucket(bucket: WorldBucket): void {
   liveWorldBuckets.delete(bucket);
   bucket.disposed = true;
   clearBucketTransitionTimer(bucket);
+  resetColdBootTracking(bucket);
   for (const cleanup of bucket.syncCleanups) {
     try {
       cleanup();
@@ -2685,6 +2710,7 @@ export function notifyWorldStoreActiveServerChanged(): void {
     const prevBucket = retainedServerBuckets.get(previousServer);
     if (prevBucket && !prevBucket.disposed && prevBucket.state.lifecycle === "suspended") {
       clearBucketTransitionTimer(prevBucket);
+      resetColdBootTracking(prevBucket);
       prevBucket.state = {
         ...prevBucket.state,
         ...CLOSED_HUD_POPOVERS,
@@ -3200,12 +3226,32 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
   }
   clearBucketTransitionTimer(bucket);
   const resumingFromSuspend = bucket.state.lifecycle === "suspended";
-  const duration = options?.reducedMotion
-    ? REDUCED_TRANSITION_MS
-    : resumingFromSuspend
-      ? RESUME_DIVE_DURATION_MS
-      : DIVE_DURATION_MS;
-  if (resumingFromSuspend) {
+  const resumingIncompleteColdBoot = resumingFromSuspend && bucket.suspendedBeforeReady;
+  const duration = resumingIncompleteColdBoot
+    ? COLD_ENTRY_FAILSAFE_MS
+    : options?.reducedMotion
+      ? REDUCED_TRANSITION_MS
+      : resumingFromSuspend
+        ? RESUME_DIVE_DURATION_MS
+        : DIVE_DURATION_MS;
+  if (resumingIncompleteColdBoot) {
+    // 첫 부팅이 끝나기 전에 콘솔로 나갔다 돌아오면 open을 강제하지 않고 하늘 로딩을 이어간다.
+    bucket.suspendedBeforeReady = false;
+    bucket.state = {
+      ...bucket.state,
+      ...CLOSED_HUD_POPOVERS,
+      lifecycle: "diving",
+      resumeDive: false,
+      entryStage: bucket.suspendedEntryStage,
+      entryProgress: bucket.suspendedEntryProgress,
+      entryCompletedCount: bucket.suspendedEntryCompletedCount,
+      entryTotalCount: bucket.suspendedEntryTotalCount,
+      entryCanceling: false,
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      districtContextMenu: null,
+    };
+  } else if (resumingFromSuspend) {
     // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 하늘 위로 짧게 이어진다.
     bucket.state = {
       ...bucket.state,
@@ -3222,6 +3268,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       districtContextMenu: null,
     };
   } else {
+    resetColdBootTracking(bucket);
     bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
     bucket.state = {
       ...bucket.state,
@@ -3243,6 +3290,8 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     bucket.transitionTimer = setTimeout(() => {
       bucket.transitionTimer = null;
       if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+      bucket.coldBootReady = true;
+      bucket.suspendedBeforeReady = false;
       bucket.state = {
         ...bucket.state,
         lifecycle: "open",
@@ -3273,20 +3322,32 @@ export function onWorldExitToConsole(listener: WorldForegroundExitListener): () 
  */
 export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
   const { bucket, server } = resolveBucket();
+  if (bucket.disposed) return;
+  const clamped = Math.max(0, Math.min(0.99, Number.isFinite(input.progress) ? input.progress : 0));
+  if (bucket.state.lifecycle === "suspended" && bucket.suspendedBeforeReady) {
+    // 백그라운드 상주 상태에서 셰이더·건물 준비가 이어진 진행률을 보존해 복귀 시 바로 반영한다.
+    bucket.suspendedEntryStage = input.stage;
+    bucket.suspendedEntryProgress = Math.max(bucket.suspendedEntryProgress, clamped);
+    bucket.suspendedEntryCompletedCount = input.completedCount ?? 0;
+    bucket.suspendedEntryTotalCount = input.totalCount ?? 0;
+    return;
+  }
   if (
-    bucket.disposed
-    || bucket.state.lifecycle !== "diving"
+    bucket.state.lifecycle !== "diving"
     || bucket.state.resumeDive
     || bucket.state.entryCanceling
     || bucket.state.entryStage === "revealing"
   ) {
     return;
   }
+  bucket.coldBootReported = true;
   clearBucketTransitionTimer(bucket);
   if (typeof window !== "undefined") {
     bucket.transitionTimer = setTimeout(() => {
       bucket.transitionTimer = null;
       if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+      bucket.coldBootReady = true;
+      bucket.suspendedBeforeReady = false;
       bucket.state = {
         ...bucket.state,
         lifecycle: "open",
@@ -3297,7 +3358,6 @@ export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
       emitBucket(bucket, server);
     }, COLD_ENTRY_FAILSAFE_MS);
   }
-  const clamped = Math.max(0, Math.min(0.99, Number.isFinite(input.progress) ? input.progress : 0));
   const nextProgress = Math.max(bucket.state.entryProgress, clamped);
   const nextCompleted = input.completedCount ?? 0;
   const nextTotal = input.totalCount ?? 0;
@@ -3324,8 +3384,16 @@ export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
  */
 export function beginWorldEntryReveal(options?: { readonly reducedMotion?: boolean }): void {
   const { bucket, server } = resolveBucket();
-  if (bucket.disposed || bucket.state.lifecycle !== "diving" || bucket.state.resumeDive || bucket.state.entryCanceling) return;
+  if (bucket.disposed) return;
+  if (bucket.state.lifecycle === "suspended" && bucket.suspendedBeforeReady) {
+    bucket.coldBootReady = true;
+    bucket.suspendedBeforeReady = false;
+    return;
+  }
+  if (bucket.state.lifecycle !== "diving" || bucket.state.resumeDive || bucket.state.entryCanceling) return;
   if (bucket.state.entryStage === "revealing") return;
+  bucket.coldBootReady = true;
+  bucket.suspendedBeforeReady = false;
   clearBucketTransitionTimer(bucket);
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : REVEAL_DURATION_MS;
   bucket.state = {
@@ -3355,7 +3423,15 @@ export function beginWorldEntryReveal(options?: { readonly reducedMotion?: boole
  */
 export function cancelWorldEntryVeil(): void {
   const { bucket, server } = resolveBucket();
-  if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+  if (bucket.disposed) return;
+  if (bucket.state.lifecycle === "suspended" && bucket.suspendedBeforeReady) {
+    bucket.coldBootReady = true;
+    bucket.suspendedBeforeReady = false;
+    return;
+  }
+  if (bucket.state.lifecycle !== "diving") return;
+  bucket.coldBootReady = true;
+  bucket.suspendedBeforeReady = false;
   clearBucketTransitionTimer(bucket);
   bucket.state = {
     ...bucket.state,
@@ -3486,6 +3562,26 @@ export function suspendTheWorld(): void {
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
   captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
+  const stage = bucket.state.entryStage;
+  const isColdLoadingStage =
+    stage === "loading_module"
+    || stage === "building_scene"
+    || stage === "compiling_shaders"
+    || stage === "loading_buildings";
+  if (
+    bucket.state.lifecycle === "diving"
+    && !bucket.state.resumeDive
+    && !bucket.state.entryCanceling
+    && isColdLoadingStage
+    && bucket.coldBootReported
+    && !bucket.coldBootReady
+  ) {
+    bucket.suspendedBeforeReady = true;
+    bucket.suspendedEntryStage = stage;
+    bucket.suspendedEntryProgress = Math.max(bucket.suspendedEntryProgress, bucket.state.entryProgress);
+    bucket.suspendedEntryCompletedCount = bucket.state.entryCompletedCount;
+    bucket.suspendedEntryTotalCount = bucket.state.entryTotalCount;
+  }
   bucket.state = {
     ...bucket.state,
     ...CLOSED_HUD_POPOVERS,
@@ -3510,6 +3606,7 @@ function closeWorldBucketImmediate(
   if (bucket.disposed) return;
   captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
+  resetColdBootTracking(bucket);
   bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   if (bucket.state.lifecycle === "closed") return;
   const wasForeground = isWorldForegroundLifecycle(bucket.state.lifecycle);
