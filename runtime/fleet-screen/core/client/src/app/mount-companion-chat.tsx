@@ -129,13 +129,16 @@ import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { FeatureRegistryProvider, partialFeatureRegistry } from "../integration/feature-registry-context.js";
+import { readObjectiveSummaries } from "../integration/objective-summaries.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import {
   clearObjectiveRuntime,
+  getState,
   hydrateServerObjectiveRecords,
   setActiveTheme,
   setObjectiveRuntime,
   setObjectiveRuntimeHydration,
+  subscribe as subscribeConsoleStore,
 } from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
 import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useSlotValue } from "../runtime/screen-context.js";
@@ -1542,8 +1545,13 @@ export function mountCompanionChat(
           .filter((theater) => theater.status === "available")
           .map((theater) => ({ id: theater.theaterId, label: theater.label }))),
       getViewedCommodoreId: () => null,
+      getObjectiveRecords: readObjectiveSummaries,
+      getObjectiveRuntimeHydration: () => getState().objectiveRecordRuntimeHydration,
       getConnection: () => uiStore.get().connection,
-      subscribe: (listener) => uiStore.subscribe(listener),
+      subscribe: (listener) => {
+        const offs = [uiStore.subscribe(listener), subscribeConsoleStore(listener)];
+        return () => { for (const off of offs) off(); };
+      },
     },
     experiments: {
       read: () => getGlobalSettingsStoreState().state?.experiments ?? DEFAULT_EXPERIMENT_SETTINGS,
@@ -1634,7 +1642,8 @@ export function mountCompanionChat(
     },
     consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
-    objectiveRecords: baseCaps.objectiveRecords,
+    // 이 창에는 목표의 대화가 설 자리가 없다. 콘솔이 가운데로 옮기는 곳에서 콘솔 창을 연다.
+    objectiveRecords: { ...baseCaps.objectiveRecords, focus: (objectiveId) => { openInMainWindow({ objectiveId }); } },
     preferences: baseCaps.preferences,
     runtime: baseCaps.runtime,
     rail: baseCaps.rail,

@@ -52,6 +52,7 @@ import {
   failGlobalSettingsLoad,
   hydrateGlobalSettings,
 } from "../features/settings/client/global-settings-store.js";
+import { listedObjectiveSummaries, openObjectiveFromCluster, runtimeHydration } from "../features/objectives/client/objectives-state.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
 import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
 import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds, unloadTheWorld } from "../features/the-world/client/world-store.js";
@@ -1232,6 +1233,64 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => { closing.unmount(); });
     expect(home.openStreams.size).toBe(0);
     expect(lab.openStreams.size).toBe(0);
+  });
+
+  it("knows a goal's Commander and members, not only the goal, and opens a started one in the main window", async () => {
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const server = (id: "home" | "lab") => {
+      const goal = {
+        ...reviewObjective([]), id: `${id}-goal`, title: `${id} goal`, awaitingReview: false,
+        commander: { started: true, sessionName: "commander" },
+        members: [{ id: `${id}-member`, role: "Builder", sessionName: "builder" }],
+      };
+      const session = (sessionId: string, modelActivity: string) => ({
+        sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
+      });
+      const ts = { createdAt: 1, updatedAt: 1 };
+      return createFakeServerConnection({
+        id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+        onRequest: async (path) => {
+          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] });
+          if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+          if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [goal], launch: { available: true } });
+          if (path === "/api/v1/objectives/records") {
+            return jsonResponse({ objectiveRecords: [{
+              id: goal.id, commodoreId: COMMODORE_B, theaterId: THEATER_B, title: goal.title, ts, sessions: [{ id: `${id}-member`, ts }],
+            }] });
+          }
+          if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+          if (path === "/api/v1/agent/sessions") {
+            if (id === "home") await answered;
+            return jsonResponse({ sessions: [session(goal.id, "not-working"), session(`${id}-member`, "working")] });
+          }
+          return jsonResponse({ error: "not_found" }, 404);
+        },
+      });
+    };
+    const home = server("home");
+    const lab = server("lab");
+    const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
+    const onOpenMainWindow = vi.fn();
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow });
+    });
+    await flushUi();
+    // Until the sessions are read, no one is taken to be resting.
+    expect(runtimeHydration()).toBe("pending");
+    answer();
+    await flushUi();
+    expect(runtimeHydration()).toBe("ready");
+    const known = () => listedObjectiveSummaries().map(({ id, ownActivity, activity }) => [id, ownActivity ?? activity]);
+    expect(known()).toEqual([["home-goal", "idle"], ["home-member", "running"]]);
+
+    act(() => { openObjectiveFromCluster(THEATER_B, "home-goal"); });
+    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", objectiveId: "home-goal" }]]);
+
+    act(() => tell({ type: "chat" }, "lab"));
+    await flushUi();
+    expect(known()).toEqual([["lab-goal", "idle"], ["lab-member", "running"]]);
   });
 
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
