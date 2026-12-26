@@ -51,7 +51,7 @@ import {
   type CompanionRoamSimulation,
   type CompanionRoamSnapshot,
 } from "./companion-roam-simulation.js";
-import { readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
+import { freePicture, readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
 
 /**
  * 데스크톱 컴패니언 투명 배경 3D 오버레이 런타임.
@@ -158,8 +158,8 @@ type CompanionRenderContext = Parameters<CompanionSceneRendererAdapter["render"]
 export interface CompanionTapeAdapter {
   /** 방금 `render`한 그림을 그대로 둔 채 그림 캔버스로 넘어간다. 다음 `render`가 3D 캔버스로 돌아온다. */
   hold(): void;
-  /** `begin`과 `finish` 사이에 그린 장들의 그림은 `finish`가 `true`로 끝나야 채워진다. */
-  begin(count: number): void;
+  /** 이번 묶음에 그릴 장수를 준다. 그 그림들은 `finish`가 `true`로 끝나야 채워진다. */
+  begin(most: number): number;
   finish(alive: () => boolean): Promise<boolean>;
   record(pose: CompanionActorPoseState, context: CompanionRenderContext): {
     readonly picture: TapePicture;
@@ -536,9 +536,7 @@ function createThreeCompanionRendererAdapter(
       hold() {
         if (rect) tapeParts.screen.show(readPicture(tapeParts.gl, rect, canvas.width, canvas.height));
       },
-      begin(count) {
-        tapeParts.reader.begin(count, canvas.width, canvas.height);
-      },
+      begin: (most) => tapeParts.reader.begin(most, canvas.width, canvas.height),
       finish: (alive) => tapeParts.reader.finish(alive),
       record(pose, context) {
         const { projection, hasActiveTransition, hasWorkMotion } = draw(pose, context, true);
@@ -865,16 +863,19 @@ export function createCompanion3dRuntime(
       if (!present) break;
       const wallOffsetMs = Date.now() - now();
       const batch: TapeFrame[] = [];
-      adapter.begin(TAPE_BATCH);
+      const count = adapter.begin(TAPE_BATCH);
       simulation.restore(current.tail.sim);
-      while (batch.length < TAPE_BATCH) {
+      while (batch.length < count) {
         current.tail = recordFrame(current.tail, wallOffsetMs);
         batch.push(current.tail);
       }
       simulation.restore(present);
       current.frames.push(...batch);
       if (!(await adapter.finish(alive))) break;
-      if (tape === current) for (const frame of batch) tapeBytes += frame.picture?.bytes ?? 0;
+      for (const frame of batch) {
+        if (tape === current) tapeBytes += frame.picture?.bytes ?? 0;
+        else freePicture(frame.picture);
+      }
     }
     if (tape === current || tape === null) adapter.rest();
     current.recording = false;
@@ -923,6 +924,7 @@ export function createCompanion3dRuntime(
     for (const past of shown) {
       rendererAdapter.tape!.prime(past.pose, renderContext(past.elapsedSec, (past.at + wallOffsetMs) / 1000));
     }
+    for (const { picture } of current.frames) freePicture(picture);
     lastTickMs = frame.at;
     elapsedSec = frame.elapsedSec;
     nextWakeDeadlineMs = 0;
@@ -961,7 +963,10 @@ export function createCompanion3dRuntime(
     } else {
       const frame = frames[index]!;
       for (let at = 1; at <= index; at += 1) remember(frames[at]!);
-      for (const passed of frames.splice(0, index)) tapeBytes -= passed.picture?.bytes ?? 0;
+      for (const passed of frames.splice(0, index)) {
+        tapeBytes -= passed.picture?.bytes ?? 0;
+        freePicture(passed.picture);
+      }
       simulation.restore(frame.sim);
       projectedHit = frame.projection;
       elapsedSec = frame.elapsedSec;
@@ -1502,7 +1507,11 @@ export function createCompanion3dRuntime(
   let hostReducedMotion = false;
   const syncReducedMotion = (): void => simulation.setReducedMotion(hostReducedMotion || reducedMotionQuery?.matches === true);
   const onReducedMotionChange = (): void => {
-    if (!disposed) syncReducedMotion();
+    if (disposed) return;
+    syncReducedMotion();
+    clearRoamTimer();
+    dirty = true;
+    ensureFrameScheduled();
   };
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     try {

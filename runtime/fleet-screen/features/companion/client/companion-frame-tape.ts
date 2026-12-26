@@ -25,6 +25,22 @@ export interface TapePicture {
   bytes: number;
 }
 
+/** 한 번에 받아 오는 크기. 크게 잡으면 렌더러와 GPU 프로세스가 그만큼을 계속 쥐고 있는다. */
+const READ_BYTES = 4 * 1024 * 1024;
+
+function freeBytes(buffer: ArrayBufferLike): void {
+  // 큰 버퍼는 가비지 수집을 기다리면 수백 MB까지 쌓인다. 넘겨받아 바로 놓는다.
+  (buffer as { transfer?: (length: number) => ArrayBuffer }).transfer?.(0);
+}
+
+/** 다시 쓰지 않을 그림의 메모리를 바로 놓는다. */
+export function freePicture(picture: TapePicture | null): void {
+  if (!picture?.image) return;
+  freeBytes(picture.image.data.buffer);
+  picture.image = null;
+  picture.bytes = 0;
+}
+
 /** 아래에서 위로 쌓인 곱해진 알파 픽셀에서 몸이 있는 네모만 잘라 `putImageData`가 받는 꼴로 옮긴다. */
 function cutPicture(source: Uint8Array, offset: number, width: number, height: number, picture: TapePicture): void {
   const words = new Uint32Array(source.buffer, source.byteOffset + offset, width * height);
@@ -82,7 +98,7 @@ function cutPicture(source: Uint8Array, offset: number, width: number, height: n
 export class TapeScreen {
   private readonly surface: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
-  private drawn: TapePicture | null = null;
+  private drawn: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null = null;
 
   constructor(private readonly live: HTMLCanvasElement) {
     this.surface = live.ownerDocument.createElement("canvas");
@@ -101,9 +117,9 @@ export class TapeScreen {
       this.surface.height = picture.height;
       this.drawn = null;
     }
-    if (this.drawn?.image) this.context.clearRect(this.drawn.x, this.drawn.y, this.drawn.image.width, this.drawn.image.height);
+    if (this.drawn) this.context.clearRect(this.drawn.x, this.drawn.y, this.drawn.width, this.drawn.height);
     this.context.putImageData(picture.image, picture.x, picture.y);
-    this.drawn = picture;
+    this.drawn = { x: picture.x, y: picture.y, width: picture.image.width, height: picture.image.height };
     const { style } = this.surface;
     if (style.left !== picture.rect.left) style.left = picture.rect.left;
     if (style.top !== picture.rect.top) style.top = picture.rect.top;
@@ -151,8 +167,10 @@ export class TapeReader {
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
-  begin(count: number, width: number, height: number): void {
+  /** 이번 묶음에 담을 수 있는 장수를 준다. */
+  begin(most: number, width: number, height: number): number {
     const { gl } = this;
+    const count = Math.max(1, Math.min(most, Math.floor(READ_BYTES / (width * height * 4))));
     this.width = width;
     this.height = height;
     this.pictures = [];
@@ -160,6 +178,7 @@ export class TapeReader {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffer);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, count * width * height * 4, gl.STREAM_READ);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return count;
   }
 
   read(rect: TapeRect): TapePicture {
@@ -199,6 +218,7 @@ export class TapeReader {
   }
 
   rest(): void {
+    if (this.bytes) freeBytes(this.bytes.buffer);
     this.bytes = null;
   }
 }
