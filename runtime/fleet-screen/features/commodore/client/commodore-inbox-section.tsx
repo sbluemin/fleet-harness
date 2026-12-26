@@ -3,6 +3,7 @@ import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
+import { ComposerSendLabel } from "../../execution/client/composer-primitives/attachment-surface.js";
 
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
@@ -972,7 +973,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         className={armed ? undefined : "is-idle"}
         aria-busy={sending || undefined}
         aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
-        title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : preview?.sendTitle ?? t("commodore.composer.send")}
+        title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
         disabled={cliBlocked || !armed}
         onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
         onKeyUp={clearKey.up}
@@ -998,7 +999,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     {decisionShell ? null : decisionDock?.line}
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}
     {decisionShell && decisionDock ? <div className="commodore-decision-shell" role="region" aria-label={t("commodore.decision.region")}>{decisionDock.card}{decisionDock.line}</div> : null}
-    {capsule}
+    <ComposerSendLabel.Provider value={cliBlocked ? undefined : preview?.sendTitle}>{capsule}</ComposerSendLabel.Provider>
     {clear.armed ? <p className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.enterConfirm")}</p> : null}
     {active ? null : <p id={`objectives-commodore-composer-idle-${theaterId}`} className="objectives-commodore-hint objectives-commodore-composer-idle">{t("commodore.composer.idle")}</p>}
     </>
