@@ -13,13 +13,15 @@ import { createServerStore } from "../../core/client/src/runtime/server-store.js
 import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
 import { publishBrowserEngine, readBrowserEngineBody } from "../../features/browser/client/browser-engine.js";
 import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
-import { CommodoreComposer } from "../../features/commodore/client/commodore-inbox-section.js";
+import { bindViewModeLayoutPolicy } from "../../core/client/src/integration/view-mode-store.js";
+import { CommodoreComposer, readFlushedCommodoreComposerText } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
 import { getComposerDraft } from "../../features/execution/client/objective-view-state.js";
 import { messageDelivery } from "../../features/execution/client/composer-primitives/message-delivery.js";
 import { fillGroupComposerDraft, getGroupComposerDraft, GroupComposer } from "../../features/execution/client/agent/chat/group/group-composer.js";
 import {
   RichInlineEditor,
+  type RichInlineEditorHandle,
 } from "../../features/execution/client/composer-primitives/rich-inline-editor.js";
 import {
   createEditorHistory,
@@ -755,5 +757,283 @@ describe("unified @ and / composer contracts", () => {
     act(() => { blurReplay.el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
     expect(blurReplay.el.textContent).toBe("느리\n> ");
     expect(blurReplay.emitted.length).toBe(blurCount);
+  });
+
+  it("flushes deferred composition text on send and draft read without resurrecting cleared text on late compositionend", async () => {
+    const sent: string[] = [];
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Home",
+      status: "open",
+      access: "full",
+      onRequest: async () => new Response(JSON.stringify({}), { status: 200 }),
+    });
+    const storage = createScreenStorage({ backend: null });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    cleanups.push(bindScreenStorageForTest(storage));
+    cleanups.push(bindActiveServerForTest(store));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    act(() => {
+      root.render(createElement(CommodoreComposer, {
+        t: getCommodoreT("ko"),
+        theaterId: "ime-send-theater",
+        active: true,
+        onFail: () => undefined,
+        onClear: () => undefined,
+        sender: async ({ text }) => { sent.push(text); },
+      }));
+    });
+    const field = host.querySelector<HTMLDivElement>(".objectives-commodore-composer-input")!;
+    const sendBtn = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
+    field.focus();
+
+    // Compose multi-syllable Korean word without pressing Space (Samsung Keyboard pattern)
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "ㅍ";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    field.textContent = "필요없을듯";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+
+    // Draft readers like MobileRegister flush the deferred composing word before reading
+    expect(readFlushedCommodoreComposerText("ime-send-theater", store)).toBe("필요없을듯");
+
+    // Continue composing further without Space, then press Send while preventing blur (ComposerSendButton behavior)
+    field.textContent = "필요없을듯함";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      sendBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      sendBtn.click();
+    });
+    expect(sent).toEqual(["필요없을듯함"]);
+    expect(field.textContent).toBe("");
+
+    // A late compositionend after send must not resurrect the sent text
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "필요없을듯함" })); });
+    expect(field.textContent).toBe("");
+
+    // Immediately typing a follow-up composing word sends cleanly on its own
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "ㅂ";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    field.textContent = "반가워";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { sendBtn.click(); });
+    expect(sent).toEqual(["필요없을듯함", "반가워"]);
+    expect(field.textContent).toBe("");
+  });
+
+  it("defers Enter send only on touch-first mobile layout while keeping desktop, external-pointer mobile, and open @ deck Enter intact", async () => {
+    const sent: string[] = [];
+    const originalMatchMedia = window.matchMedia;
+    let coarse = true;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(pointer: coarse)" ? coarse : false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    cleanups.push(() => { window.matchMedia = originalMatchMedia; });
+
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Home",
+      status: "open",
+      access: "full",
+      onRequest: async () => new Response(JSON.stringify({}), { status: 200 }),
+    });
+    const storage = createScreenStorage({ backend: null });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    cleanups.push(bindScreenStorageForTest(storage));
+    cleanups.push(bindActiveServerForTest(store));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    const unbindCompact = bindViewModeLayoutPolicy("compact");
+    cleanups.push(unbindCompact);
+    act(() => {
+      root.render(createElement(CommodoreComposer, {
+        t: getCommodoreT("ko"),
+        theaterId: "enter-policy-theater",
+        active: true,
+        onFail: () => undefined,
+        onClear: () => undefined,
+        sender: async ({ text }) => { sent.push(text); },
+      }));
+    });
+    const field = host.querySelector<HTMLDivElement>(".objectives-commodore-composer-input")!;
+    field.focus();
+    field.textContent = "첫줄";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+
+    // Mobile + coarse pointer: Enter does NOT submit (leaves newline handling to editor)
+    let mobileEnter!: KeyboardEvent;
+    await act(async () => {
+      mobileEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field.dispatchEvent(mobileEnter);
+    });
+    expect(mobileEnter.defaultPrevented).toBe(false);
+    expect(sent).toEqual([]);
+
+    // Mobile + fine pointer (external keyboard/mouse): Enter submits (0.31.0 parity)
+    coarse = false;
+    await act(async () => {
+      const fineEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field.dispatchEvent(fineEnter);
+    });
+    expect(sent).toEqual(["첫줄"]);
+
+    // Desktop wide layout even with coarse pointer: Enter submits; Shift+Enter inserts newline without sending
+    coarse = true;
+    const unbindWide = bindViewModeLayoutPolicy("wide");
+    cleanups.push(unbindWide);
+    field.textContent = "둘째";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(sent).toEqual(["첫줄"]);
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(sent).toEqual(["첫줄", "둘째"]);
+
+    // Verify RichInlineEditor flush/finishComposition contract directly with ref
+    const ref: { current: RichInlineEditorHandle | null } = { current: null };
+    const emitted: string[] = [];
+    const edHost = document.createElement("div");
+    document.body.append(edHost);
+    const edRoot = createRoot(edHost);
+    cleanups.push(() => {
+      act(() => { edRoot.unmount(); });
+      edHost.remove();
+    });
+    act(() => {
+      edRoot.render(createElement(RichInlineEditor, {
+        ref,
+        ariaLabel: "direct",
+        value: [],
+        placeholder: "",
+        className: "",
+        onChange: (nodes) => { emitted.push(nodesToPlainText(nodes)); },
+      }));
+    });
+    const edEl = ref.current!.getElement()!;
+    edEl.focus();
+    act(() => { edEl.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    edEl.textContent = "ㄱ";
+    act(() => { edEl.dispatchEvent(new Event("input", { bubbles: true })); });
+    edEl.textContent = "가나다";
+    act(() => { edEl.dispatchEvent(new Event("input", { bubbles: true })); });
+    // Still deferred during typing (#3320 perf preserved)
+    expect(emitted).toEqual(["ㄱ"]);
+    act(() => { ref.current!.flush(); });
+    expect(emitted).toEqual(["ㄱ", "가나다"]);
+    act(() => { ref.current!.finishComposition([]); });
+    expect(edEl.textContent).toBe("");
+  });
+
+  it("keeps composing text visible in GroupComposer when submitBoard ends failed or held and clears on done", async () => {
+    const commodoreId = "c-board-submit";
+    const objId = "obj-board-submit";
+    const run = vi.fn<NonNullable<GroupConversationActions["board"]>["run"]>()
+      .mockResolvedValueOnce({ outcome: "failed" })
+      .mockResolvedValueOnce({ outcome: "held" })
+      .mockResolvedValueOnce({ outcome: "done" });
+    const snapshot: GroupTimelineSnapshot = {
+      rootObjectiveId: objId,
+      entries: [],
+      participants: [
+        { speaker: { kind: "commander", name: "Commander", objectiveId: objId }, activity: "idle" },
+      ],
+      working: [],
+      decision: null,
+      holds: [],
+      preview: null,
+      loading: false,
+      truncated: false,
+      unavailableObjectiveIds: [],
+    };
+    const host = mount(
+      createElement(GroupComposer, {
+        rootObjectiveId: objId,
+        snapshot,
+        actions: {
+          commodoreId,
+          send: async () => ({ targets: [] }),
+          stopAll: async () => ({ targets: [] }),
+          board: {
+            suggestions: [{
+              id: "steer",
+              label: "지시",
+              glyph: "steer",
+              context: {
+                required: true,
+                maxLength: 500,
+                placeholder: "지시 입력",
+              },
+            }],
+            run,
+          },
+        },
+        language: "ko",
+        onStopOne: async () => undefined,
+      }),
+    );
+
+    // Seat the board action chip
+    const chip = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((btn) => btn.textContent?.includes("지시"))!;
+    act(() => { chip.click(); });
+    const field = host.querySelector<HTMLDivElement>(".group-composer-input")!;
+    field.focus();
+
+    // 1. Single composing jamo (no deferred change) + failed -> text must stay visible in DOM and store
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "ㄱ";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(1, "steer", "ㄱ");
+    expect(field.textContent).toBe("ㄱ");
+    expect(getGroupComposerDraft(objId).read().text).toBe("ㄱ");
+
+    // 2. Deferred composing word + held -> full composing word sent and preserved in DOM
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "가나다";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(2, "steer", "가나다");
+    expect(field.textContent).toBe("가나다");
+    expect(getGroupComposerDraft(objId).read().text).toBe("가나다");
+
+    // 3. Done -> settle clears both draft store and DOM
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(3, "steer", "가나다");
+    expect(getGroupComposerDraft(objId).read().text).toBe("");
+    expect(field.textContent).toBe("");
   });
 });

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { useCommodoreComposerText } from "../../../../../features/commodore/client/commodore-inbox-section.js";
+import { readFlushedCommodoreComposerText, useCommodoreComposerText } from "../../../../../features/commodore/client/commodore-inbox-section.js";
 import { commodoreSectionLabel } from "../../../../../features/commodore/client/commodore-list.js";
 import { objectivesApi, post } from "../../../../../features/objectives/client/objectives-state.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
@@ -36,9 +36,10 @@ export function MobileRegister({ owner, openObjective }: {
   const disabled = busy || !count || count > 20 || briefing.length > 20000 || (folders.length > 1 && !theaterId);
 
   function showForm() {
-    const short = Array.from(draft).length <= 20;
-    setTitle(short ? draft : "");
-    setBriefing(short ? "" : draft);
+    const latest = readFlushedCommodoreComposerText(owner.commodoreId).trim();
+    const short = Array.from(latest).length <= 20;
+    setTitle(short ? latest : "");
+    setBriefing(short ? "" : latest);
     setFolder("");
     setError(null);
     setOpen(true);
@@ -75,7 +76,13 @@ export function MobileRegister({ owner, openObjective }: {
     <>
       {draft ? (
         <div className="mobile-register-bar">
-          <button type="button" data-press="r1" className="mobile-register-pill" onClick={showForm}>
+          <button
+            type="button"
+            data-press="r1"
+            className="mobile-register-pill"
+            onMouseDown={(event) => { if (event.button === 0) event.preventDefault(); }}
+            onClick={showForm}
+          >
             <MobileIcon name="target" size={15} />
             <span>{copy.register}</span>
           </button>

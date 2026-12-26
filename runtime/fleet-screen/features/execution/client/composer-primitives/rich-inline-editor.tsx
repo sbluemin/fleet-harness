@@ -61,6 +61,10 @@ export interface RichInlineEditorHandle {
   ) => void;
   replaceRange: (start: number, end: number, text: string) => void;
   getNodes: () => readonly ComposerEditorNode[];
+  /** 조합 중 미뤄 둔 DOM 변경을 즉시 onChange로 내보낸다. */
+  flush: () => readonly ComposerEditorNode[];
+  /** 전송 직후 입력창을 비울 때 활성 IME 조합을 끝내고 DOM과 초점을 정리한다. */
+  finishComposition: (nextNodes?: readonly ComposerEditorNode[]) => void;
   placeCaretAtEnd: () => void;
 }
 
@@ -466,7 +470,9 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       }
     }, []);
 
-    useEffect(() => () => clearTypingTimer(), [clearTypingTimer]);
+    useEffect(() => () => {
+      clearTypingTimer();
+    }, [clearTypingTimer]);
 
     const scanIconSlots = useCallback((nodesHint?: readonly ComposerEditorNode[]) => {
       const root = rootRef.current;
@@ -622,7 +628,9 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       // 대화 전환 시 포커스가 늦게 오거나 다른 곳에 남아도 쓰던 줄부터 보인다.
       const saved = latest.current.selectionMemory?.current;
       if (saved?.scrollTop !== undefined) root.scrollTop = saved.scrollTop;
-      isEmptyRef.current = isEditorEmpty(normalized);
+      const nextEmpty = isEditorEmpty(normalized);
+      isEmptyRef.current = nextEmpty;
+      root.classList.toggle("is-empty", nextEmpty);
       deferredChangeRef.current = false;
       emittedRef.current = normalized;
       lastEmittedValueRef.current = normalized;
@@ -734,6 +742,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         const root = rootRef.current;
         if (!root) return;
         const entering = document.activeElement !== root;
+        if (!entering && composingRef.current) return;
         root.focus(options);
         // 코드로 포커스를 돌려줄 때 focus 이벤트 뒤 브라우저가 선택을 맨 앞으로 접을 수 있다.
         const selection = getSelectionOffsets(root);
@@ -786,7 +795,35 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         const root = rootRef.current;
         return root ? serializeDomToNodes(root) : latest.current.value;
       },
-    }), [applyAndEmitNodes, restoreSelection]);
+      flush: () => {
+        const root = rootRef.current;
+        if (!root) return latest.current.value;
+        return emitFromDom() ?? latest.current.value;
+      },
+      finishComposition: (nextNodes) => {
+        const root = rootRef.current;
+        if (!root) return;
+        const wasComposing = composingRef.current;
+        const hadDeferred = deferredChangeRef.current;
+        if (!wasComposing && !hadDeferred) return;
+        composingRef.current = false;
+        compositionDirtyNotifiedRef.current = false;
+        deferredChangeRef.current = false;
+        emittedDuringCompRef.current = [];
+        pendingExternalValueRef.current = null;
+        pendingImeCommitRef.current = null;
+        if (nextNodes !== undefined) applyExternalValue(root, nextNodes);
+        if (wasComposing) {
+          latest.current.onCompositionEnd?.();
+          if (document.activeElement === root) {
+            // Android WebView + 삼성 키보드는 DOM만 비우면 InputConnection 조합 버퍼를 남겨 둔다.
+            // 초점을 옮기지 않고 inputMode(default ↔ text)만 한 번 전환해 단일 restartInput으로
+            // 키보드 깜빡임과 이중 onStartInput 지연 없이 조합 버퍼만 비운다.
+            root.inputMode = root.inputMode === "text" ? "" : "text";
+          }
+        }
+      },
+    }), [applyAndEmitNodes, applyExternalValue, emitFromDom, restoreSelection]);
 
     const performUndo = () => {
       const root = rootRef.current;
@@ -1006,6 +1043,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     };
 
     const handleCompositionEnd = (_event: CompositionEvent<HTMLDivElement>) => {
+      if (!composingRef.current && !deferredChangeRef.current && !pendingExternalValueRef.current) return;
       composingRef.current = false;
       compositionDirtyNotifiedRef.current = false;
       emittedDuringCompRef.current = [];

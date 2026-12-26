@@ -12,7 +12,8 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { isPhoneTouchEnterNewline } from "../../../execution/client/composer-primitives/input.js";
 import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
@@ -294,8 +295,10 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   }, [activated, open, decisionsOnly]);
 
   const send = async (preset?: string) => {
+    if (!preset) input.current?.flush();
     const { text, sending } = draft.read();
     if (!(preset ?? text).trim() || sending) return;
+    if (!preset) input.current?.finishComposition(EMPTY_REFERENCE_VALUE);
     setError(null);
     // 전송을 시작할 때만 과거 위치를 지운다. 닫힌 서랍과 결정 목록은 대화가 열릴 때 끝을 잡는다.
     prependHeight.current = null;
@@ -454,7 +457,7 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
           placeholder={placeholder} ariaLabel={placeholder}
           onFocus={() => { if (!open) draft.drawer.setOpen(true); }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229 || isPhoneTouchEnterNewline()) return;
             event.preventDefault();
             if (!event.repeat) void send();
           }} />
