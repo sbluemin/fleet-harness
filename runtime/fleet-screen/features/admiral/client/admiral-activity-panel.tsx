@@ -11,7 +11,6 @@ import {
   type AdmiralDelegationStatus,
   type AdmiralOpenAsk,
   type AdmiralPlanShip,
-  type AdmiralStarStatus,
   type AdmiralTask,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -89,31 +88,6 @@ export interface AdmiralActivityPanelProps {
 
 type ActivityFilter = "all" | "attention" | "active" | "recent";
 type ActivitySectionKey = AdmiralActivitySectionKey;
-
-export function resolveStarStatusPhrase(
-  star: AdmiralStarStatus | undefined,
-  runPhase: string | undefined,
-  language: AdmiralLanguage,
-): string {
-  const t = getAdmiralT(language);
-  const state = star?.state ?? "idle";
-  if (state === "attention") {
-    if (star?.reason === "admiral_turn_error") return t("admiral.star.attentionError");
-    const count = Math.max(1, star?.attentionCount ?? 1);
-    return t("admiral.star.attention", { n: count });
-  }
-  if (state === "working") {
-    const active = star?.activeTasks ?? 0;
-    if (active > 1) return t("admiral.star.workingTasks", { n: active });
-    if (active === 1) return t("admiral.star.workingSingle");
-    if (runPhase === "turn") return t("admiral.star.working");
-    return t("admiral.star.workingSynthesizing");
-  }
-  if (state === "complete") {
-    return t("admiral.star.complete");
-  }
-  return t("admiral.star.idle");
-}
 
 function delegationStatusLabel(status: AdmiralDelegationStatus, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
