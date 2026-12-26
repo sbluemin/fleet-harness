@@ -91,12 +91,27 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
   const gaugeRef = useRef(0);
   const roastStartRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const seatedAtCampfire = ctx.activeSeat?.kind === "campfire";
+  const wasSeatedAtCampfireRef = useRef(seatedAtCampfire);
 
   // 세션 payload가 바뀌면 탭과 대상 몽글을 동기화한다.
   useEffect(() => {
     if (initial.mode) setTab(initial.mode);
     if (initial.targetActorId) setSelectedMonggleId(initial.targetActorId);
   }, [initial.mode, initial.targetActorId]);
+
+  // 모닥불에서 일어나면 진행 중이던 굽기를 재료 손실 없이 중단하고 굽기 창을 닫는다.
+  useEffect(() => {
+    if (seatedAtCampfire) {
+      wasSeatedAtCampfireRef.current = true;
+      return;
+    }
+    if (wasSeatedAtCampfireRef.current && tab === "roast") {
+      wasSeatedAtCampfireRef.current = false;
+      setRoasting(false);
+      onClose();
+    }
+  }, [onClose, seatedAtCampfire, tab]);
 
   const heldIngredients = useMemo(
     () => listHeldRoastIngredients(ctx.storage.items),
@@ -193,7 +208,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
   }, [mutating, roasting]);
 
   const handleStartRoast = useCallback(() => {
-    if (mutating || roasting) return;
+    if (mutating || roasting || !seatedAtCampfire) return;
     setErrorMsg(null);
     setRawNotice(false);
     setRoastOutcome(null);
@@ -201,7 +216,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
     setGauge01(0);
     setRoasting(true);
     ctx.playSfx("select");
-  }, [ctx, mutating, roasting]);
+  }, [ctx, mutating, roasting, seatedAtCampfire]);
 
   const handlePullSkewer = useCallback(async () => {
     if (!roasting || mutating) return;
@@ -531,14 +546,16 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
                 <button
                   type="button"
                   className="the-world-shell-snack-btn is-primary"
-                  disabled={mutating}
+                  disabled={mutating || !seatedAtCampfire}
                   onClick={handleStartRoast}
                 >
                   <WorldIcon name="fire" size={14} />
                   <span>
                     {mutating
                       ? (isEn ? "Saving…" : "저장 중…")
-                      : (isEn ? "Start Roasting" : "굽기 시작")}
+                      : !seatedAtCampfire
+                        ? (isEn ? "Sit by Campfire to Roast" : "모닥불에 앉으면 구울 수 있어요")
+                        : (isEn ? "Start Roasting" : "굽기 시작")}
                   </span>
                 </button>
               )}

@@ -6,12 +6,12 @@
  */
 
 .the-world-shell-snack-sheet {
-  position: fixed;
+  position: absolute;
   top: 64px;
   right: 16px;
   z-index: 42;
-  width: min(376px, calc(100vw - 32px));
-  max-height: min(510px, calc(100vh - 246px));
+  width: min(376px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
+  max-height: min(510px, calc(100% - 246px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -25,13 +25,21 @@
   font-family: var(--font-ui);
 }
 
+.the-world-root:has(.the-world-minimap-collapsed) .the-world-shell-snack-sheet {
+  max-height: min(580px, calc(100% - 156px));
+}
+
 @media (max-width: 760px) {
   .the-world-shell-snack-sheet {
     top: 60px;
-    left: 12px;
+    left: calc(var(--world-sidebar-inset, 0px) + 12px);
     right: 12px;
     width: auto;
-    max-height: calc(100vh - 216px);
+    max-height: calc(100% - 224px);
+  }
+
+  .the-world-root:has(.the-world-minimap-collapsed) .the-world-shell-snack-sheet {
+    max-height: calc(100% - 148px);
   }
 }
 
