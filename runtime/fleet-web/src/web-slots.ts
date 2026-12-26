@@ -397,14 +397,46 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     preferred: null,
   };
 
+  const { slots, permissionWatcher, popupLayer } = createBrowserSlots(connections, doc, win, options, (common) => ({
+    mobile: options.mobile ?? false,
+    appVersion: null,
+    screenSource: "served",
+    ...common,
+    openLocalPath: null,
+    openExternal(url: string): void {
+      openSafeExternalUrl(win, url);
+    },
+    window: null,
+    managed: null,
+  }));
+
+  return {
+    slots,
+    connection,
+    getPopupCounts: popupLayer.getCounts,
+    dispose(): void {
+      permissionWatcher.dispose();
+      disposeWake();
+      connection.dispose();
+      popupLayer.dispose();
+    },
+  };
+}
+
+type BrowserShellDefaults = Pick<ShellSlot, "routeBase" | "signalReady" | "setLocale" | "insets" | "setAppearance" | "storage">;
+
+export function createBrowserSlots(
+  connections: ConnectionSlot,
+  doc: Document | null,
+  win: WebFontsWindow | null,
+  options: Pick<CreateWebSlotsOptions, "popupContainer" | "permissions">,
+  createShell: (common: BrowserShellDefaults) => ShellSlot,
+) {
   const popupLayer = createInDocumentPopupLayer(doc, options.popupContainer);
   const insets = createSlotValue({ top: 0, right: 0, bottom: 0, left: 0 });
   let readySignaled = false;
 
-  const shell: ShellSlot = {
-    mobile: options.mobile ?? false,
-    appVersion: null,
-    screenSource: "served",
+  const shell = createShell({
     routeBase: "/console",
     signalReady: () => {
       if (readySignaled) return;
@@ -415,13 +447,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     insets,
     setAppearance: () => undefined,
     storage: null,
-    openLocalPath: null,
-    openExternal(url: string): void {
-      openSafeExternalUrl(win, url);
-    },
-    window: null,
-    managed: null,
-  };
+  });
 
   const fontScale = createSlotValue(1);
   const localFontsSupported = typeof win?.queryLocalFonts === "function";
@@ -468,15 +494,5 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     updates: null,
   };
 
-  return {
-    slots,
-    connection,
-    getPopupCounts: popupLayer.getCounts,
-    dispose(): void {
-      permissionWatcher.dispose();
-      disposeWake();
-      connection.dispose();
-      popupLayer.dispose();
-    },
-  };
+  return { slots, permissionWatcher, popupLayer };
 }
