@@ -26,6 +26,9 @@ import { CommodoreChatWidthButton } from "./commodore-chat-width.js";
 import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { commodoreParticipants } from "./commodore-participants.js";
+import { MobileAskContext } from "../../execution/client/agent/chat/group/mobile-ask-context.js";
+import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
+import { AskCorrection } from "./commodore-ask.js";
 import { useCommodoreDecisionDock, type CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
 import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
@@ -278,11 +281,21 @@ export function CommodoreChatPane({
   }, [commodoreId]);
 
   // 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
+  const navigation = useContext(CommodoreLinkNavigation);
+  const [inlineAsk, setInlineAsk] = useState<{
+    owner: string;
+    boardNonce: number | undefined;
+    boardId: string | undefined;
+    request: CommodoreDecisionAskRequest;
+  } | null>(null);
+  const mobile = navigation && !readOnly;
+  const request = mobile && inlineAsk?.owner === commodoreId && inlineAsk.boardNonce === boardAsk?.nonce && inlineAsk.boardId === boardAsk?.askId
+    ? inlineAsk.request : boardAsk;
   const decision = useCommodoreDecisionDock({
     theaterId: commodoreId,
     language,
     compactOpen: true,
-    requestedAsk: !readOnly ? boardAsk : null,
+    requestedAsk: !readOnly ? request : null,
     onEnded: fail,
   });
   const dock = readOnly ? null : decision;
@@ -394,8 +407,31 @@ export function CommodoreChatPane({
     </>
   );
 
+  const mobileActions = useMemo<React.ContextType<typeof MobileAskContext>>(() => mobile ? {
+    selected: n => t("commodore.board.ask.selected", { n }),
+    note: t("commodore.board.ask.note"),
+    addNote: t("commodore.board.ask.addNote"),
+    action: (id, answers) => {
+      if (answers?.length) {
+        return <AskCorrection key={id} id={id} answers={answers} t={t}
+          send={text => messageCommodore(commodoreId, text)} onFailed={fail} />;
+      }
+      const ask = view?.state.asks?.find(row => row.id === id);
+      if (!ask || ask.settled) return null;
+      return (
+        <button type="button" className="commodore-ask-action" onClick={() => {
+          setInlineAsk(prev => ({
+            owner: commodoreId,
+            boardNonce: boardAsk?.nonce,
+            boardId: boardAsk?.askId,
+            request: { askId: id, nonce: Math.min(prev?.request.nonce ?? 0, boardAsk?.nonce ?? 0) - 1 },
+          }));
+        }}>{t("commodore.board.ask.answerHere")}</button>
+      );
+    },
+  } : null, [mobile, t, view?.state.asks, commodoreId, boardAsk?.nonce, boardAsk?.askId, fail]);
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-chat-width={chatWidth}>
+    <div className="objectives-commodore-conversation" data-chat-width={chatWidth} data-mobile-answers={mobile || undefined}>
       <div className="objectives-commodore-conversation-stage">
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
@@ -463,8 +499,6 @@ export function CommodoreChatPane({
     </div>
   );
 
-  if (renderFrame) {
-    return renderFrame(conversationNode, paneState);
-  }
-  return conversationNode;
+  const frame = renderFrame ? renderFrame(conversationNode, paneState) : conversationNode;
+  return mobileActions ? <MobileAskContext.Provider value={mobileActions}>{frame}</MobileAskContext.Provider> : frame;
 }

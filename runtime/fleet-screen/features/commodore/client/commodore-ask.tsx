@@ -1,5 +1,5 @@
 import { askEvidence } from "./ask-evidence.js";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -90,4 +90,46 @@ function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { thea
       }
     },
   };
+}
+
+/** 원래 답은 그대로 남기고, 질문과 답을 인용한 새 메시지로 정정을 요청한다. */
+export function AskCorrection({ id, answers, t, send, onFailed }: {
+  readonly id: string;
+  readonly answers: readonly { question: string; answer: string }[];
+  readonly t: T;
+  readonly send: (text: string) => Promise<unknown>;
+  readonly onFailed: (error: unknown) => void;
+}) {
+  const [state, setState] = useState<"closed" | "editing" | "sending" | "sent">("closed");
+  const [answer, setAnswer] = useState("");
+  const busy = state === "sending";
+  const label = t("commodore.board.ask.correct");
+  if (state === "closed" || state === "sent") return (
+    <div>
+      {state === "sent" && <span role="status">{t("commodore.board.ask.sent")}</span>}
+      <button type="button" className="commodore-ask-action" onClick={() => setState("editing")}>{label}</button>
+    </div>
+  );
+  const submit = async () => {
+    if (busy || !answer.trim()) return;
+    setState("sending");
+    const original = answers.map(row => `${row.question} → ${row.answer}`).join("\n");
+    try {
+      await send(t("commodore.board.ask.correction", { id, original, answer: answer.trim() }));
+      setAnswer("");
+      setState("sent");
+    } catch (error) {
+      setState("editing");
+      onFailed(error);
+    }
+  };
+  const hint = t("commodore.board.ask.replacement");
+  return (
+    <div className="commodore-ask-correction">
+      <input autoFocus aria-label={hint} placeholder={hint} value={answer} disabled={busy}
+        maxLength={MAX_DECISION_ANSWER_INPUT} onChange={event => setAnswer(event.target.value)} />
+      <button type="button" className="commodore-ask-action" disabled={busy || !answer.trim()} onClick={() => void submit()}>{label}</button>
+      <button type="button" className="commodore-ask-action" disabled={busy} onClick={() => setState("closed")}>{t("commodore.description.cancel")}</button>
+    </div>
+  );
 }

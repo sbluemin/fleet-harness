@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { MobileAskContext } from "./mobile-ask-context.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { AskCardEntry } from "../../../../shared/conversation/ask-card.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
@@ -11,6 +13,8 @@ export function AskCardBody({ exchange, language, answerLabel }: {
 }) {
   const ask: AskCardEntry | null = exchange.askEntry;
   const reply: AskCardEntry | null = exchange.answerEntry;
+  const mobile = useContext(MobileAskContext);
+  const id = ask?.correlationId ?? reply?.correlationId;
   const body = ask?.askBody;
   const answers = reply?.askAnswers;
   // 페이지 경계에서는 답만 올 수 있다. 질문 순서·내용이 다르면 양쪽 기록을 모두 남긴다.
@@ -49,6 +53,7 @@ export function AskCardBody({ exchange, language, answerLabel }: {
           ) : markdown(exchange.answerText)}
         </div>
       )}
+      {id && mobile?.action(id, answers)}
     </div>
   );
 }

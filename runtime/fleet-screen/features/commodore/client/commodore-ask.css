@@ -33,3 +33,55 @@
   border-color: var(--hairline-strong);
   box-shadow: var(--field-focus-edge);
 }
+
+.commodore-ask-action {
+  justify-self: start;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  background: var(--control-wash);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.commodore-ask-action:hover:not(:disabled) { background: var(--wash-hover); }
+.commodore-ask-action:focus-visible { box-shadow: var(--focus-face); }
+.commodore-ask-action:disabled { opacity: 0.45; cursor: default; }
+.commodore-ask-correction { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.commodore-ask-correction input {
+  flex: 1 0 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  background: var(--control-wash);
+  font: inherit;
+}
+.commodore-ask-correction input:focus { box-shadow: var(--field-focus-edge); }
+.commodore-ask-action,
+[data-mobile-answers] .commodore-decision-line button,
+[data-mobile-answers] .commodore-decision-card :is(.group-chat-link, .group-card-send, .group-card-own, .group-card-choice-pick) {
+  min-width: 44px;
+  min-height: 44px;
+}
+[data-mobile-answers] .commodore-decision-line .commodore-decision-title { margin-left: 0; }
+[data-mobile-answers] .commodore-decision-card .group-card-own-row { flex-direction: column; }
+[data-mobile-answers] .commodore-decision-card .group-card-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+[data-mobile-answers] .commodore-decision-card .group-card-answer-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+}
+[data-mobile-answers] .commodore-decision-card[data-commodore-ask-id] .group-card-choice { padding-block: 0; }
+[data-mobile-answers] .commodore-decision-card .group-card-choice-pick { align-items: center; }
