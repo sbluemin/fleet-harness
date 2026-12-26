@@ -4271,7 +4271,7 @@ function useObjectivePrompt({ commodores, initialCommodoreId, place, server, onC
       if (error) setError(null);
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && !isPhoneTouchEnterNewline()) {
         event.preventDefault();
         void submit();
       }
