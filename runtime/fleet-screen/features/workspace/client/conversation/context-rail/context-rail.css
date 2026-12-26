@@ -573,7 +573,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   width: 18px;
   height: 18px;
 }
-.context-rail-extra-icon svg {
+.context-rail-extra-icon svg,
+.context-rail-browser-entry-icon svg {
   display: block;
   width: 16px;
   height: 16px;
@@ -586,7 +587,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   line-height: 1;
 }
 /* 안 읽음·진행·활성 점 — 아바타 활성 하이라이트와 분리된 상태 채널(--aurora) + 컷아웃 링으로 8톤 활성 면 위에서도 선명하다. */
-.context-rail-extra-dot {
+.context-rail-extra-dot,
+.context-rail-browser-live {
   position: absolute;
   top: 6px;
   right: 7px;
@@ -594,8 +596,10 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   height: 6px;
   border-radius: 50%;
   background: var(--aurora);
-  box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss));
   pointer-events: none;
+}
+.context-rail-extra-dot {
+  box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss));
 }
 .context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot {
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
@@ -609,15 +613,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   border-color: transparent;
 }
 .context-rail-browser-live {
-  position: absolute;
-  top: 6px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--aurora);
   box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss)), 0 0 6px var(--aurora);
-  pointer-events: none;
 }
 .context-rail-chip.is-browser.is-open .context-rail-browser-live {
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid), 0 0 6px var(--aurora);
@@ -695,7 +691,11 @@ html[data-window-drag="true"] .context-rail-fly {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
-.context-rail-panel-close:focus-visible {
+.context-rail-panel-close:focus-visible,
+.context-rail-browser-entry-action:focus-visible,
+.context-rail-browser-entry-link:focus-visible,
+.context-rail-unified-head:focus-visible,
+.context-rail-unified-action:focus-visible {
   box-shadow: var(--focus-face);
   outline: none;
 }
@@ -773,11 +773,6 @@ html[data-window-drag="true"] .context-rail-fly {
 .context-rail-browser-entry-icon.is-action {
   color: var(--brass-ink);
 }
-.context-rail-browser-entry-icon svg {
-  display: block;
-  width: 16px;
-  height: 16px;
-}
 .context-rail-browser-entry-copy {
   flex: 1 1 auto;
   min-width: 0;
@@ -814,11 +809,6 @@ html[data-window-drag="true"] .context-rail-fly {
 .context-rail-browser-entry-action:hover,
 .context-rail-browser-entry-link:hover {
   background: var(--wash-hover);
-}
-.context-rail-browser-entry-action:focus-visible,
-.context-rail-browser-entry-link:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
 }
 .context-rail-browser-entry-action[aria-busy="true"] {
   opacity: 0.7;
@@ -886,10 +876,6 @@ html[data-window-drag="true"] .context-rail-fly {
 }
 .context-rail-unified-head:hover {
   background: var(--wash-hover);
-}
-.context-rail-unified-head:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
 }
 .context-rail-unified-avatar {
   flex: none;
@@ -993,10 +979,6 @@ html[data-window-drag="true"] .context-rail-fly {
 .context-rail-unified-action:hover {
   background: var(--wash-hover);
   border-color: var(--hairline-strong);
-}
-.context-rail-unified-action:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
 }
 .context-rail-unified-action.is-active {
   background: var(--wash-selected);
