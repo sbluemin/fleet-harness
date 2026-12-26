@@ -2731,9 +2731,11 @@ describe("commodore session", () => {
     const outside = path.join(h.objectivesDir, "..", "..", "..", "outside.txt");
     h.store.setDescription("t1", "Fix remote first.");
     const stub = agentStub();
+    const sourceTitles = new Map([["saved", "Original title"]]);
     let nextFeedback: string | null = null;
     const session = createCommodoreSession({
       commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: { ...stub.agent, browserTools: true }, store: h.store,
+      objective: (id) => sourceTitles.has(id) ? { id, title: sourceTitles.get(id)! } : null,
       onOpenUIFeedback: (note) => { nextFeedback = note; },
       theaters: () => [{ theaterId: "th1", label: "fleet-harness", root: theaterRoot }, { theaterId: "th2", label: "gone", root: null }],
       coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [
@@ -2847,9 +2849,18 @@ describe("commodore session", () => {
     expect(errandNote([origin])).not.toContain("d1");
     h.store.errandDone("t1", origin.id);
 
-    // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
-    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
-    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." })).structuredContent).toMatchObject({ ref: "quality/Console E2E/offline-keeps-sse" });
+    // 새 출처는 보드에서 확인하고, 사라진 목표는 같은 항목에 저장된 근거만 유지한다.
+    const save = { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." };
+    const ref = "quality/Console E2E/offline-keeps-sse";
+    expect((await call("memory", { ...save, sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective", objectiveId: "elsewhere" });
+    expect((await call("memory", { ...save, sourceObjectiveIds: ["saved"] })).structuredContent).toMatchObject({ ref });
+    sourceTitles.clear();
+    const { sources } = (await call("memory", { action: "view", ref })).structuredContent;
+    const sourceObjectiveIds = (sources as { objectiveId: string }[]).map((source) => source.objectiveId);
+    const update = { action: "update", ref, sourceObjectiveIds };
+    expect((await call("memory", { ...update, sourceObjectiveIds: [...sourceObjectiveIds, "new"] })).structuredContent).toMatchObject({ error: "unknown_objective", objectiveId: "new" });
+    expect((await call("memory", update)).isError).toBe(false);
+    expect((await call("memory", { action: "view", ref })).structuredContent.sources).toEqual([{ objectiveId: "saved", title: "Original title" }]);
     expect((await call("memory", { action: "list" })).structuredContent).toMatchObject({ entries: [{ ref: "quality/Console E2E/offline-keeps-sse" }] });
 
     // 턴 오류는 결말로 돌아오고 기록에 남는다; 폐기는 세션을 닫는다.
