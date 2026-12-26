@@ -506,6 +506,10 @@ const TERRAIN_ARM_SAMPLES = 14;
 const CAMERA_FOOTPRINT = 0.6;
 /** 지지대를 아무리 줄여도 캐릭터와 이만큼은 떨어진다(m). */
 const TERRAIN_ARM_MIN_DIST = 2.4;
+/** 자유 비행 전방 지형 예측 프로브 시간(초) 및 최소 거리(m). */
+const FLIGHT_LOOKAHEAD_TIMES = [0.18, 0.42, 0.72, 1.08, 1.48, 1.92, 2.40, 2.90] as const;
+const FLIGHT_LOOKAHEAD_MIN_DIST = [3.5, 8.0, 14.0, 22.0, 32.0, 44.0, 58.0, 72.0] as const;
+const FLIGHT_GROUND_FOOTPRINT = 1.2;
 
 /**
  * 카메라–대상(제독·대화 상대 흉부) 시선 선분에 중간 지형 능선·언덕이 실제로 닿을 때만
@@ -774,8 +778,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const FLIGHT_TARGET_ALT = 18.0;
   const FLIGHT_REDUCED_MOTION_ALT = 10.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;
-  /** 고산 봉우리(약 90m)를 넘어갈 수 있는 높이. */
-  const FLIGHT_MAX_WORLD_ALT = 110.0;
+  /** 앞 지형이 급히 솟을 때 봉우리·암벽 위로 여유 있게 넘기기 위한 추가 간격(m). */
+  const FLIGHT_TERRAIN_AVOID_EXTRA_CLEARANCE = 2.6;
+  /** 고산 주봉(약 110m) 위로도 여유 있게 넘어가고 이륙할 수 있는 절대 고도 상한(m). */
+  const FLIGHT_MAX_WORLD_ALT = 124.0;
   const GROUND_WALK_SPEED = 6.4;
   const GROUND_SPRINT_SPEED = 10.6;
   const ORBIT_PAN_SPEED = 28;
@@ -807,7 +813,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let chaseManualOrbitTimer = 0;
   let chaseDist = 8.4;
   let chasePitch = 0.22;
-  let flightCruiseAlt = FLIGHT_TARGET_ALT;
+  let flightCruiseWorldY = FLIGHT_TARGET_ALT;
+  let flightBaseWorldY = FLIGHT_TARGET_ALT;
+  let flightVertVel = 0;
+  let takeoffTargetWorldY = FLIGHT_TARGET_ALT;
   let skyBoostBurstTimer = 0;
   let mediaReducedMotion = false;
   let lastReducedMotion = false;
@@ -2210,8 +2219,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     const arcBoost = fromSky
       ? 2.4
       : Math.min(14.5, Math.max(7.2, dist * 0.34));
+    const dropY = Math.max(0, startY - endGy);
     const duration = fromSky
-      ? Math.max(0.56, Math.min(0.80, 0.62 + dist * 0.004))
+      ? Math.max(0.56, Math.min(1.35, 0.62 + dist * 0.004 + Math.max(0, dropY - 18) * 0.007))
       : Math.max(0.52, Math.min(0.78, 0.58 + dist * 0.0045));
 
     districtFocus = null;
@@ -2717,7 +2727,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         chasePitch = reduceMotion
           ? Math.max(0.18, Math.min(0.48, dampValueToward(smoothedEffPitch, 0.22, 0.35, 0.10)))
           : 0.22;
-        flightCruiseAlt = reduceMotion ? FLIGHT_REDUCED_MOTION_ALT : FLIGHT_TARGET_ALT;
+        const takeoffRise = reduceMotion ? FLIGHT_REDUCED_MOTION_ALT : FLIGHT_TARGET_ALT;
+        takeoffTargetWorldY = Math.min(FLIGHT_MAX_WORLD_ALT, player.y + takeoffRise);
+        flightCruiseWorldY = takeoffTargetWorldY;
+        flightBaseWorldY = takeoffTargetWorldY;
+        flightVertVel = 0;
         player.diving = false;
         player.flying = true;
         player.boosting = false;
@@ -3009,8 +3023,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         player.x = diveState.startX + (diveState.endX - diveState.startX) * xzEase;
         player.z = diveState.startZ + (diveState.endZ - diveState.startZ) * xzEase;
         const linearY = diveState.startY + (diveState.endY - diveState.startY) * rawT;
-        player.y = linearY + 4 * diveState.arcBoost * rawT * (1 - rawT);
+        const arcY = linearY + 4 * diveState.arcBoost * rawT * (1 - rawT);
         const curGy = Math.max(-0.05, opts.getGroundHeight(player.x, player.z));
+        player.y = rawT < 0.96 ? Math.max(arcY, curGy + 0.35 * (1 - rawT)) : arcY;
         player.flightAlt = Math.max(0, player.y - curGy);
         player.playerJumpY = player.flightAlt;
         player.jumpVel = opts.dt > 0.0005 ? (player.y - prevY) / opts.dt : -12;
@@ -3091,10 +3106,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (reduceMotion) {
           player.takeoffPhase = "none";
           player.takeoffProgress = 0;
-          flightCruiseAlt = FLIGHT_REDUCED_MOTION_ALT;
-          player.flightAlt = FLIGHT_REDUCED_MOTION_ALT;
-          player.y = gyNow + FLIGHT_REDUCED_MOTION_ALT;
-          player.playerJumpY = FLIGHT_REDUCED_MOTION_ALT;
+          const targetWorldY = Math.max(
+            gyNow + FLIGHT_MIN_GROUND_CLEARANCE,
+            Math.min(FLIGHT_MAX_WORLD_ALT, gyNow + FLIGHT_REDUCED_MOTION_ALT),
+          );
+          takeoffTargetWorldY = targetWorldY;
+          flightCruiseWorldY = targetWorldY;
+          flightBaseWorldY = targetWorldY;
+          flightVertVel = 0;
+          player.y = targetWorldY;
+          player.flightAlt = Math.max(0, player.y - gyNow);
+          player.playerJumpY = player.flightAlt;
           player.onGround = false;
           // 동작 줄이기 이륙 시 현재 바라보던 방향(camYaw)을 보존해 급회전으로 인한 방향 상실을 막는다.
         } else if (player.takeoffPhase === "charge") {
@@ -3112,6 +3134,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           camYaw += yawDiff * (1 - Math.exp(-opts.dt * 11.0));
 
           if (takeoffElapsed >= TAKEOFF_CHARGE_SEC) {
+            takeoffTargetWorldY = Math.max(
+              gyNow + FLIGHT_MIN_GROUND_CLEARANCE,
+              Math.min(FLIGHT_MAX_WORLD_ALT, gyNow + FLIGHT_TARGET_ALT),
+            );
             player.takeoffPhase = "ascend";
             player.takeoffProgress = 0;
             takeoffElapsed = 0;
@@ -3119,16 +3145,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             pendingAscendCue = true;
           }
         } else {
-          // 2단계 `ascend`: 0 -> 18.0m 빙글빙글 회오리 급상승 (로켓 초기 점프를 부드럽게 완화해 전 구간 선명하게 추적)
+          // 2단계 `ascend`: 이륙 지점 기준 절대 고도까지 빙글빙글 회오리 급상승 (로켓 초기 점프를 부드럽게 완화해 전 구간 선명하게 추적)
           takeoffElapsed += opts.dt;
           const t = Math.min(1, takeoffElapsed / TAKEOFF_ASCEND_SEC);
           player.takeoffProgress = t;
-          const prevAlt = player.flightAlt;
+          const prevY = player.y;
           const altEase = 1 - Math.pow(1 - t, 2.2);
-          player.flightAlt = FLIGHT_TARGET_ALT * altEase;
-          player.y = gyNow + player.flightAlt;
+          const ascendRise = Math.max(FLIGHT_MIN_GROUND_CLEARANCE, takeoffTargetWorldY - gyNow);
+          player.y = gyNow + ascendRise * altEase;
+          player.flightAlt = Math.max(0, player.y - gyNow);
           player.playerJumpY = player.flightAlt;
-          player.jumpVel = opts.dt > 0.0005 ? (player.flightAlt - prevAlt) / opts.dt : 22;
+          player.jumpVel = opts.dt > 0.0005 ? (player.y - prevY) / opts.dt : 22;
           player.onGround = false;
 
           let yawBack = takeoffStartCamYaw - camYaw;
@@ -3139,8 +3166,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           if (t >= 1) {
             player.takeoffPhase = "none";
             player.takeoffProgress = 0;
-            flightCruiseAlt = FLIGHT_TARGET_ALT;
-            player.flightAlt = FLIGHT_TARGET_ALT;
+            flightCruiseWorldY = takeoffTargetWorldY;
+            flightBaseWorldY = takeoffTargetWorldY;
+            flightVertVel = 0;
+            player.y = takeoffTargetWorldY;
+            player.flightAlt = Math.max(0, player.y - gyNow);
+            player.playerJumpY = player.flightAlt;
             flightClock = 0;
           }
         }
@@ -3260,34 +3291,118 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           }
 
           const gyUnder = Math.max(-0.05, opts.getGroundHeight(player.x, player.z));
-          const minRelAlt = FLIGHT_MIN_GROUND_CLEARANCE;
-          const maxRelAlt = Math.max(minRelAlt, FLIGHT_MAX_WORLD_ALT - gyUnder);
+          const localGroundY = Math.max(
+            gyUnder,
+            opts.getGroundHeight(player.x + FLIGHT_GROUND_FOOTPRINT, player.z),
+            opts.getGroundHeight(player.x - FLIGHT_GROUND_FOOTPRINT, player.z),
+            opts.getGroundHeight(player.x, player.z + FLIGHT_GROUND_FOOTPRINT),
+            opts.getGroundHeight(player.x, player.z - FLIGHT_GROUND_FOOTPRINT),
+          );
+          const hardFloorY = localGroundY + FLIGHT_MIN_GROUND_CLEARANCE;
+          const maxWorldY = Math.max(FLIGHT_MAX_WORLD_ALT, hardFloorY);
 
-          // (#5) 에이스 비행 자유 고도 조절: E 상승 / Q 하강 최우선 + 전진 비행 중 카메라 피치에 따른 부드러운 고도 연동
+          // (#5) 에이스 비행 자유 고도 조절(월드 절대 고도 기준): E 상승 / Q 하강 최우선 + 전진 비행 중 카메라 피치에 따른 부드러운 고도 연동
           const altInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
+          let pitchAltActive = false;
           if (altInput !== 0) {
+            if (altInput > 0 && flightBaseWorldY > flightCruiseWorldY) {
+              flightCruiseWorldY = flightBaseWorldY;
+            } else if (altInput < 0 && flightBaseWorldY < flightCruiseWorldY) {
+              flightCruiseWorldY = flightBaseWorldY;
+            }
             const altRate = player.sprinting ? 17.0 : 12.0;
-            flightCruiseAlt += altInput * altRate * opts.dt;
+            flightCruiseWorldY += altInput * altRate * opts.dt;
+            flightCruiseWorldY = Math.max(hardFloorY, Math.min(maxWorldY, flightCruiseWorldY));
           } else if (ix !== 0 || iz !== 0) {
             const pitchDelta = 0.22 - chasePitch;
             const excess = Math.sign(pitchDelta) * Math.max(0, Math.abs(pitchDelta) - 0.07);
             if (excess !== 0) {
-              flightCruiseAlt += excess * 11.0 * Math.min(1.6, speedMag / 24.0) * opts.dt;
+              pitchAltActive = true;
+              if (excess > 0 && flightBaseWorldY > flightCruiseWorldY) {
+                flightCruiseWorldY = flightBaseWorldY;
+              } else if (excess < 0 && flightBaseWorldY < flightCruiseWorldY) {
+                flightCruiseWorldY = flightBaseWorldY;
+              }
+              flightCruiseWorldY += excess * 11.0 * Math.min(1.6, speedMag / 24.0) * opts.dt;
+              flightCruiseWorldY = Math.max(hardFloorY, Math.min(maxWorldY, flightCruiseWorldY));
             }
           }
-          flightCruiseAlt = Math.max(minRelAlt, Math.min(maxRelAlt, flightCruiseAlt));
+          flightCruiseWorldY = Math.max(
+            -0.05 + FLIGHT_MIN_GROUND_CLEARANCE,
+            Math.min(maxWorldY, flightCruiseWorldY),
+          );
+
+          // 전방 지형 예측: 비행 중 앞의 산·언덕이 순항 고도를 막을 때만 미리 부드럽게 상승해 넘고, 지나면 원래 순항 고도로 천천히 복귀한다.
+          // 제자리 호버 중에는 먼 봉우리를 보고 혼자 떠오르지 않도록 이동 속도에 비례해 예측 거리를 연다.
+          const moveWeight = Math.min(1, speedMag / 6.0);
+          let terrainEnvelopeY = hardFloorY;
+          let maxReqClimbVel = 0;
+          if (moveWeight > 0.01) {
+            const dirX = player.vx / speedMag;
+            const dirZ = player.vz / speedMag;
+            const sideX = -dirZ;
+            const sideZ = dirX;
+            const effSpeed = Math.max(8.0, speedMag);
+            for (let i = 0; i < FLIGHT_LOOKAHEAD_TIMES.length; i += 1) {
+              const probeDist = Math.max(
+                FLIGHT_LOOKAHEAD_MIN_DIST[i]! * moveWeight,
+                speedMag * FLIGHT_LOOKAHEAD_TIMES[i]!,
+              );
+              const sx = player.x + dirX * probeDist;
+              const sz = player.z + dirZ * probeDist;
+              let gSample = Math.max(-0.05, opts.getGroundHeight(sx, sz));
+              if (i <= 2) {
+                const gL = opts.getGroundHeight(sx + sideX * 2.2, sz + sideZ * 2.2);
+                const gR = opts.getGroundHeight(sx - sideX * 2.2, sz - sideZ * 2.2);
+                if (gL > gSample) gSample = gL;
+                if (gR > gSample) gSample = gR;
+              }
+              const rise = Math.max(0, gSample - gyUnder);
+              const sampleClearance = FLIGHT_MIN_GROUND_CLEARANCE + Math.min(FLIGHT_TERRAIN_AVOID_EXTRA_CLEARANCE, rise * 0.12);
+              const neededY = gSample + sampleClearance;
+              if (neededY > terrainEnvelopeY) terrainEnvelopeY = neededY;
+              if (neededY > flightBaseWorldY) {
+                const tta = Math.max(0.25, (probeDist / effSpeed) * 0.85);
+                const reqVel = (neededY - flightBaseWorldY) / tta;
+                if (reqVel > maxReqClimbVel) maxReqClimbVel = reqVel;
+              }
+            }
+          }
+
+          const desiredBaseY = Math.min(maxWorldY, Math.max(flightCruiseWorldY, terrainEnvelopeY));
+          const yError = desiredBaseY - flightBaseWorldY;
+          let targetVertVel: number;
+          if (altInput !== 0) {
+            targetVertVel = yError * 7.8;
+          } else if (yError > 0) {
+            const maxAutoClimb = Math.max(18.0, speedMag * 0.85);
+            const smoothClimb = Math.min(yError * 1.8, maxAutoClimb);
+            targetVertVel = Math.max(smoothClimb, maxReqClimbVel);
+          } else {
+            const maxDescent = pitchAltActive ? Math.max(14.0, speedMag * 0.65) : 11.5;
+            targetVertVel = Math.max(-maxDescent, yError * 1.25);
+          }
+          const velRate = altInput !== 0 ? 10.0 : (targetVertVel > flightVertVel ? 5.5 : 4.2);
+          flightVertVel += (targetVertVel - flightVertVel) * (1 - Math.exp(-opts.dt * velRate));
+          flightBaseWorldY += flightVertVel * opts.dt;
+          if (flightBaseWorldY < hardFloorY) {
+            flightBaseWorldY = hardFloorY;
+            if (flightVertVel < 0) flightVertVel = 0;
+          }
+          if (flightBaseWorldY > maxWorldY) {
+            flightBaseWorldY = maxWorldY;
+            if (flightVertVel > 0) flightVertVel = 0;
+          }
 
           // (#10) 저모션 모드에서는 비행 바빙·배럴롤 상승·롤 흔들림 진폭을 25% 수준으로 부드럽게 완화
           const motionScale = reduceMotion ? 0.25 : 1.0;
           const bob = Math.sin(flightClock * 2.2) * 0.42 * motionScale;
           const spinLift = Math.sin(flightSpinWave * Math.PI) * 1.15 * motionScale;
-          const desiredAlt = Math.max(minRelAlt, Math.min(maxRelAlt, flightCruiseAlt + bob + spinLift));
-          const prevAlt = player.flightAlt;
-          const altLerp = 1 - Math.exp(-opts.dt * (altInput !== 0 ? 7.8 : 5.2));
-          player.flightAlt += (desiredAlt - player.flightAlt) * altLerp;
-          player.y = gyUnder + player.flightAlt;
+          const prevY = player.y;
+          player.y = Math.max(hardFloorY, Math.min(maxWorldY, flightBaseWorldY + bob + spinLift));
+          player.flightAlt = Math.max(0, player.y - gyUnder);
           player.playerJumpY = player.flightAlt;
-          player.jumpVel = opts.dt > 0.0005 ? (player.flightAlt - prevAlt) / opts.dt : 0;
+          player.jumpVel = opts.dt > 0.0005 ? (player.y - prevY) / opts.dt : 0;
 
           bankRollSmoothed += (targetBankRoll * motionScale - bankRollSmoothed) * Math.min(1, opts.dt * 8.5);
           let barrelAdd = 0;
@@ -3297,7 +3412,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             barrelAdd = barrelRollDir * rollEase * Math.PI * 2;
           }
           player.flightRoll = bankRollSmoothed + barrelAdd;
-          const climbPitchBias = Math.max(-0.24, Math.min(0.24, -player.jumpVel * 0.018));
+          const climbPitchBias = Math.max(-0.24, Math.min(0.24, -flightVertVel * 0.015));
           const targetPitch = Math.max(
             -0.28,
             Math.min(0.56, (speedMag / 44.0) * 0.42 + (boostNow ? 0.08 : 0) + climbPitchBias),
@@ -4126,7 +4241,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const inFocusFraming = drawerFraming || customizerFraming || pondFraming;
       const finiteGy = Number.isFinite(gy) ? gy : 0.44;
       const minValidTargetY = Math.max(-2.0, finiteGy - 1.5);
-      const maxValidTargetY = Math.max(finiteGy + 64.0, 72.0);
+      const maxValidTargetY = Math.max(finiteGy + 64.0, FLIGHT_MAX_WORLD_ALT + 16.0);
       const safeDesiredX = Number.isFinite(desiredTargetX) ? desiredTargetX : player.x;
       const safeDesiredY = Number.isFinite(desiredTargetY)
         ? Math.max(minValidTargetY, Math.min(maxValidTargetY, desiredTargetY))
@@ -4184,7 +4299,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             : takeoffAscending
               ? 4.9 + (chaseDist - 4.9) * ascendEase
               : player.diving
-                ? Math.max(camDist, 12.5 + player.flightAlt * 0.95)
+                ? Math.max(camDist, 12.5 + Math.min(24.0, player.flightAlt) * 0.95)
                 : cinemaFraming && opts.cinemaTarget
                   ? opts.cinemaTarget.dist
                   : pondFraming && pondFocus
