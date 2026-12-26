@@ -2,7 +2,12 @@
    `command-board.css`에는 모바일 규칙도 함께 있으므로 그쪽 규칙은 바꾸지 않는다. */
 
 /* 대화는 자리와 쓰던 글을 지킨 채 물러난다. `inert`가 초점과 숨은 얼굴의 그리기를 멈춘다. */
-.companion-admiral-stage[data-behind-flow] { opacity: 0; }
+.companion-admiral-stage[data-behind-flow],
+.companion-flow[data-behind-chat] { opacity: 0; }
+/* 움직임을 줄이면 전역 규칙이 모든 속성에 아주 짧은 전환을 건다. 그 한 장 동안 제독이 사라지지 않게 곧바로 바꾼다. */
+.companion-admiral-stage,
+.companion-flow,
+.companion-flow-admiral { transition-property: none; }
 .companion-flow-host { display: contents; }
 
 .companion-flow {
@@ -38,6 +43,22 @@
   pointer-events: none;
 }
 
+/* 거두고 펼치는 복사본이 나는 층. 제독보다 아래, 두 화면보다 위다. */
+.companion-flow-air {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  overflow: hidden;
+  pointer-events: none;
+}
+.companion-flow-ghost { position: absolute; opacity: 0; will-change: transform; }
+.companion-flow-ghost > div { width: 100%; height: 100%; will-change: transform, opacity; }
+/* 조상은 규칙만 물려준다. 조상이 그리던 그림자 띠는 복사본마다 따라오지 않게 한다. */
+.companion-flow-ghost [data-husk]::before,
+.companion-flow-ghost [data-husk]::after { content: none !important; }
+/* 복사하며 등장 연출이 처음부터 다시 돌지 않게 한다. */
+.companion-flow-ghost * { animation: none !important; transition: none !important; }
+
 /* 대화로 돌아가는 제독. 아래에 뜬 보기 전환과 나란하다. */
 .companion-flow-admiral {
   position: absolute;
@@ -50,8 +71,21 @@
   border: 0;
   border-radius: var(--radius-lg);
   background: none;
+  opacity: 0;
   cursor: pointer;
 }
+.companion-flow-admiral[data-shown],
+.companion-chat-shell[data-flow-seat="corner"] .companion-flow-admiral { opacity: 1; }
+/* 거두고 펼치는 동안 제독은 이 값이 가리키는 한 자리에만 보인다. */
+.companion-chat-shell[data-flow-seat="chat"] .companion-flow-admiral,
+.companion-chat-shell[data-flow-seat="corner"] :is(
+  .companion-partner-side.is-back .admiral-avatar,
+  [data-testid="admiral-header-avatar"],
+  .admiral-welcome-avatar-float
+) { opacity: 0; transition: none; }
+.companion-flow-admiral > .admiral-avatar { transform-origin: 50% 90%; }
+/* 창을 여닫는 비행 아바타가 있는 동안에는 그것이 제독이다. */
+.companion-chat-shell:is([data-hop-opening], [data-hop-closing]) .companion-flow-admiral { opacity: 0; }
 .companion-flow-admiral:focus-visible { outline: none; box-shadow: var(--focus-face); }
 @media (forced-colors: active) {
   .companion-flow-admiral:focus-visible { outline: 2px solid Highlight; }

@@ -55,7 +55,7 @@ import {
   type CompanionChatEvents,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
-import { CompanionFlow } from "./companion-flow.js";
+import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
@@ -111,6 +111,17 @@ function focusPartnerComposer(stage: HTMLElement | null): () => void {
   return () => cancelAnimationFrame(frame);
 }
 
+function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSnapshot>): AdmiralAvatarProps {
+  return {
+    state: state?.star.state ?? "idle",
+    activity: state?.run.step ?? null,
+    attentionTone: state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn",
+  };
+}
+
+/** 플로우에서 돌아갈 대화. */
+interface WayBack { readonly name: string; readonly go: () => void }
+
 function CompanionAdmiralStageContent({
   language,
   enabled,
@@ -118,6 +129,8 @@ function CompanionAdmiralStageContent({
   flowNavigation,
   stage,
   flowHost,
+  flowScene,
+  onWayBack,
   talk,
   onTalk,
   server,
@@ -125,7 +138,7 @@ function CompanionAdmiralStageContent({
   onReady,
   onSelectServer,
   host,
-}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null }) {
+}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null; readonly flowScene: FlowSceneState; readonly onWayBack: (back: WayBack) => void }) {
   const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
   const quick = talk.form === "quick";
   /** 퀵 입력에서 골라 펼친 보고. 채팅에서는 활동 패널이 보인다. */
@@ -153,7 +166,7 @@ function CompanionAdmiralStageContent({
   // 플로우는 대화를 밀어내지 않고 그 위에 선다. 상대, 쓰던 글, 읽던 자리는 뒤에 그대로 있다.
   // 제독이 없는 서버에서도 플로우는 선다.
   const chatForm = talk.form === "chat";
-  const flowOpen = useCommandBoardOpen() && chatForm;
+  const flowOpen = flowScene.scene === "flow" && chatForm;
   const heardFlow = useRef(0);
   useLayoutEffect(() => {
     if (!chatForm || heardFlow.current === talk.selectionNonce) return;
@@ -183,6 +196,17 @@ function CompanionAdmiralStageContent({
       setGoal(id);
     } : undefined,
   }), [backToChat, commodoreId, enabled, flowNavigation]);
+  // ⌘B처럼 단추를 거치지 않고 돌아와도 이어서 쓸 수 있다. 새 목표를 쓰러 왔으면 그 입력창이 초점을 갖는다.
+  const wasFlow = useRef(flowOpen);
+  useEffect(() => {
+    const returned = wasFlow.current && !flowOpen && chatting;
+    wasFlow.current = flowOpen;
+    // 물러난 플로우에 남은 초점은 다음 장에서야 풀린다. 사람이 다른 곳으로 옮긴 초점은 가져오지 않는다.
+    const active = document.activeElement;
+    if (!returned || goal !== null || active !== null && active !== document.body && !active.closest("[inert]")) return;
+    cancelFocus.current();
+    cancelFocus.current = focusPartnerComposer(stage);
+  }, [chatting, flowOpen, goal, stage]);
   const leaveGoal = useCallback((): void => {
     setGoal(null);
     cancelFocus.current();
@@ -383,11 +407,9 @@ function CompanionAdmiralStageContent({
       ? { id: UNIFIED_CONTEXT_KEY, name: partner?.name ?? "", role: "commodore", measure: peakSessionOf(memberSessions).measure, focus: false }
       : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
   const star = snap.state?.star;
-  const admiralFace: AdmiralAvatarProps = {
-    state: star?.state ?? "idle",
-    activity: snap.state?.run.step ?? null,
-    attentionTone: snap.state?.run.phase === "error" || star?.reason === "admiral_turn_error" ? "coral" : "warn",
-  };
+  const admiralFace = readAdmiralFace(snap);
+  const backName = partner?.name ?? t("admiral.name");
+  useLayoutEffect(() => { onWayBack({ name: backName, go: () => backToChat(partnerId) }); }, [backName, backToChat, onWayBack, partnerId]);
   const partnerRail = useMemo<ContextRailScope>(() => partnerId === null
     ? ADMIRAL_RAIL_SCOPE
     : taskforceId === null
@@ -489,17 +511,9 @@ function CompanionAdmiralStageContent({
           : taskforceId !== null
             ? <TaskforceActivityPanel id={taskforceId} language={language} />
             : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
-        {flowOpen && flowHost ? createPortal(
-          <CompanionFlow
-            language={language}
-            admiralFace={admiralFace}
-            partnerName={partner?.name ?? t("admiral.name")}
-            navigation={flow}
-            onBack={enabled ? () => backToChat(partnerId) : null}
-            onLeave={leaveCommandBoard}
-          />,
-          flowHost,
-        ) : null}
+        {flowScene.drawn && flowHost
+          ? createPortal(<CompanionFlow navigation={flow} shown={flowOpen} onLeave={leaveCommandBoard} />, flowHost)
+          : null}
       </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
   );
@@ -523,7 +537,11 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const [flowEl, setFlowEl] = useState<HTMLDivElement | null>(null);
   // 플로우가 앞에 선 동안 대화는 같은 자리에 남되 그려지거나 초점을 받지 않는다.
-  const flowOpen = useCommandBoardOpen() && props.talk.form === "chat";
+  const chatForm = props.talk.form === "chat";
+  const flowScene = useFlowScene(useCommandBoardOpen() && chatForm, chatForm, stageEl);
+  const flowOpen = flowScene.scene === "flow" && chatForm;
+  const snap = useAdmiralSnapshot();
+  const [wayBack, setWayBack] = useState<WayBack | null>(null);
   useQuickHeight(stageEl, props.talk.form === "quick" ? onQuickHeight : undefined);
 
   return (
@@ -536,10 +554,21 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
       data-form={props.talk.form}
     >
       <ConversationDockHost.Provider value={stageEl}>
-        <CompanionAdmiralStageContent {...props} enabled={enabled} stage={stageEl} flowHost={flowEl} />
+        <CompanionAdmiralStageContent {...props} enabled={enabled} stage={stageEl} flowHost={flowEl} flowScene={flowScene} onWayBack={setWayBack} />
       </ConversationDockHost.Provider>
     </div>
     <div ref={setFlowEl} className="companion-flow-host" />
+    {/* 제독이 없는 서버에는 돌아갈 대화도 없다. */}
+    {chatForm && enabled && snap.installed && wayBack ? (
+      <CompanionFlowAdmiral
+        language={props.language}
+        admiralFace={readAdmiralFace(snap)}
+        partnerName={wayBack.name}
+        shown={flowOpen}
+        moving={flowScene.moving}
+        onBack={wayBack.go}
+      />
+    ) : null}
     </>
   );
 }

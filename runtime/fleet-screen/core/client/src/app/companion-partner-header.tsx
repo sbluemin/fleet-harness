@@ -64,7 +64,7 @@ function boxOf(source: Element): DOMRect {
 }
 
 /** 지금 그려진 몽글을 그대로 옮겨 담은 그림. 새로 그리면 첫 장이 비어 깜빡인다. */
-function pictureOf(source: Element | null, doc: Document): HTMLCanvasElement | null {
+export function pictureOf(source: Element | null, doc: Document): HTMLCanvasElement | null {
   const view = doc.defaultView;
   if (!source || !view) return null;
   const frame = boxOf(source);
