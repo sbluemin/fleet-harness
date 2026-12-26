@@ -109,6 +109,8 @@ const DRAWN_MS = 34;
 const MAC_CHAT_SHOWN_MS = 200;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
 const WORDS_HANDOFF_MS = 200;
+/** 크게 펼친 카드가 화면에서 원래 크기로 다 줄어들기까지. 화면의 움직임(340ms)이 늦게 시작해도 넉넉하게 둔다. */
+const CHAT_SHRINK_MS = 500;
 /** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
 const ENTER_PREPARE_MS = 600;
 /** 높이를 들은 뒤 카드가 그려졌다는 소식을 기다리는 한도. */
@@ -548,6 +550,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPlanning = false;
   /** 크게 펼치기 전의 카드. 화면 좌표이고, 펼치지 않았으면 `null`이다. */
   let chatHome: CompanionBounds | null = null;
+  /** 줄어드는 중인 카드의 앞 자리. 창 안의 좌표이고, Windows에서 창 모양이 카드보다 먼저 작아져 그림을 자르지 않게 한다. */
+  let chatShrinkFrom: CompanionBounds | null = null;
+  let chatShrinkTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHopPhase: CompanionChatHopPhase = "idle";
   let chatHopSeq = 0;
   let chatHopDrawn = false;
@@ -866,7 +871,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatWindow.setShape?.(shown);
         return;
       }
-      const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
+      const card = chatHitBounds(cardInRoom, chatOverflow);
+      const visible = roomAround(chatShrinkFrom ? unionBounds(card, chatShrinkFrom) : card);
       const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
       const y = Math.max(0, visible.y);
@@ -887,6 +893,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (passes === chatPassthrough) return;
     chatPassthrough = passes;
     chatWindow.setIgnoreMouseEvents(passes, { forward: true });
+  };
+
+  const endChatShrink = (): void => {
+    if (chatShrinkTimer !== null) clearTimeout(chatShrinkTimer);
+    chatShrinkTimer = null;
+    chatShrinkFrom = null;
   };
 
   const stopChatHits = (): void => {
@@ -1480,6 +1492,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     moveStart = null;
     chatHome = null;
     chatPlaced = null;
+    endChatShrink();
   };
 
   const ensureOverlayWindow = (): void => {
@@ -2630,6 +2643,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
       if (!next) return { ok: true };
       chatHome = on ? card : null;
+      endChatShrink();
+      if (!on && platform === "win32") {
+        chatShrinkFrom = cardInRoom;
+        chatShrinkTimer = setTimeout(() => {
+          endChatShrink();
+          applyChatHits();
+        }, CHAT_SHRINK_MS);
+      }
       placeCard(next);
       emitChatTargetChanged();
       return { ok: true };

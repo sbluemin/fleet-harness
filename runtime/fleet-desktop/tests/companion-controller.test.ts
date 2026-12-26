@@ -1271,6 +1271,20 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
       expect(saved.chatSize).toBeUndefined();
+      // Windows clips what is drawn outside the window shape, so the shape waits for the card to finish shrinking on screen.
+      controller.chatHop({ phase: "drawn", seq: flow.hop!.seq });
+      controller.chatHop({ phase: "landed", seq: flow.hop!.seq });
+      vi.advanceTimersByTime(1_000);
+      const small = lastShape();
+      controller.enlargeChat({ on: true });
+      const large = lastShape();
+      expect(large![0]!.width).toBeGreaterThan(small![0]!.width);
+      controller.enlargeChat({ on: false });
+      expect(lastShape()).toEqual(large);
+      vi.advanceTimersByTime(340);
+      expect(lastShape()).toEqual(large);
+      vi.advanceTimersByTime(1_000);
+      expect(lastShape()).toEqual(small);
       controller.enlargeChat({ on: true });
       controller.talk({ event: { type: "planning", on: true } });
       controller.talk({ event: { type: "flow" } });
