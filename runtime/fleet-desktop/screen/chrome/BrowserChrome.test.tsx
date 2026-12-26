@@ -24,6 +24,7 @@ function createMockActions(): {
     navigate: make("navigate"),
     newTab: make("newTab"),
     selectTab: make("selectTab"),
+    setTabAlias: make("setTabAlias"),
     closeTab: make("closeTab"),
     selectSpace: make("selectSpace"),
     setStripPrefs: make("setStripPrefs"),

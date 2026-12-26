@@ -113,7 +113,14 @@ export interface DesktopBrowserPresenceMask {
   readonly regions: readonly DesktopBrowserPresenceRegion[];
 }
 
+export const DESKTOP_BROWSER_TAB_ALIAS_MAX = 48;
+
+export function isDesktopBrowserTabAlias(value: unknown): value is string {
+  return typeof value === "string" && value.length <= DESKTOP_BROWSER_TAB_ALIAS_MAX && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+}
+
 export interface DesktopBrowserChromeTab {
+  readonly alias?: string;
   readonly id: string;
   readonly spaceId: string;
   readonly url: string;
@@ -383,6 +390,7 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
     && value.tabs.every((tab) => isRecord(tab) && isSafeId(tab.id) && isSafeId(tab.spaceId) && isShortText(tab.url, 4096) && isShortText(tab.title, 1024) && isFaviconUrl(tab.favicon)
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"
       && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm" || tab.dialog.type === "prompt") && isShortText(tab.dialog.message, 2000) && (tab.dialog.defaultPrompt === undefined || isShortText(tab.dialog.defaultPrompt, 2000)) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
+      && (tab.alias === undefined || isDesktopBrowserTabAlias(tab.alias))
       && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
       && (tab.activeActor === undefined || isShortText(tab.activeActor, 256))
       && (tab.activeParticipantId === undefined || isSafeId(tab.activeParticipantId))

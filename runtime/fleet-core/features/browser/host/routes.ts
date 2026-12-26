@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isFleetBrowserOpenTarget, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isDesktopBrowserTabAlias, isFleetBrowserOpenTarget, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
 import { serveViewerStream } from "./viewer-stream.js";
@@ -334,6 +334,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (action === "tabs") {
         const tabId = typeof body.tabId === "string" ? body.tabId : null;
         if (body.action === "create") { const space = spaceId(body); const tab = await browserService.createTab(objectiveId, typeof body.url === "string" ? body.url : null, "user", space ? { spaceId: space } : {}); writeJson(res, 200, { tab }); return true; }
+        if (body.action === "alias" && tabId && isDesktopBrowserTabAlias(body.alias)) {
+          browserService.setTabAlias(objectiveId, tabId, body.alias.trim());
+          writeJson(res, 200, { updated: tabId });
+          return true;
+        }
         if (body.action === "close" && tabId) { await browserService.closeTab(objectiveId, tabId); writeJson(res, 200, { closed: tabId }); return true; }
         // 사람이 탭줄에서 직접 고른 표시 탭이다 — 삽입 관계를 잊는 크롬 규칙을 적용하는 유일한 제스처 경로다.
         if (body.action === "select" && tabId) { await browserService.selectTab(objectiveId, tabId, true); writeJson(res, 200, { selected: tabId }); return true; }

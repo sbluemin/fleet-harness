@@ -14,9 +14,11 @@ import {
   type RefObject,
 } from "react";
 
+import { DESKTOP_BROWSER_TAB_ALIAS_MAX } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import {
   AgentGlyph,
+  PenGlyph,
   PinGlyph,
   PlusGlyph,
   PointerGlyph,
@@ -56,6 +58,7 @@ export function TabsContextMenu({
     top: at.y,
   });
 
+  const [aliasDraft, setAliasDraft] = useState<string | null>(null);
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const ready = state.chrome !== null && state.chrome.available && !state.busy;
   const horizontal = state.orientation === "horizontal";
@@ -91,7 +94,7 @@ export function TabsContextMenu({
     } else {
       setPos({ left: at.x, top: at.y });
     }
-  }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked, stopTarget?.participantId]);
+  }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked, stopTarget?.participantId, aliasDraft !== null]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const el = menuRef.current;
@@ -192,6 +195,49 @@ export function TabsContextMenu({
                 <strong>{t("newTab")}</strong>
               </span>
             </button>
+            {targetTab && (aliasDraft === null ? (
+              <button
+                className="fc-menu-item"
+                type="button"
+                role="menuitem"
+                disabled={!ready}
+                onClick={() => setAliasDraft(targetTab.alias ?? "")}
+              >
+                <span className="fc-menu-glyph"><PenGlyph /></span>
+                <span className="fc-menu-body">
+                  <strong>{t(targetTab.alias ? "tabsMenu.editAlias" : "tabsMenu.alias")}</strong>
+                </span>
+              </button>
+            ) : (
+              <form
+                className="fc-tab-alias"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void actions.setTabAlias({ surface: state.surface, tabId: targetTab.id, alias: aliasDraft.trim() });
+                  onClose();
+                }}
+              >
+                <label>
+                  {t("tabsMenu.aliasLabel")}
+                  <input
+                    autoFocus
+                    onKeyDown={(event) => { if (event.key !== "Escape" && event.key !== "Tab") event.stopPropagation(); }}
+                    className="fc-dialog-input"
+                    maxLength={DESKTOP_BROWSER_TAB_ALIAS_MAX}
+                    value={aliasDraft}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setAliasDraft(event.currentTarget.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="fc-menu-item"
+                  disabled={!ready || aliasDraft.trim() === (targetTab.alias ?? "")}
+                >
+                  {t(aliasDraft.trim() || !targetTab.alias ? "tabsMenu.saveAlias" : "tabsMenu.removeAlias")}
+                </button>
+              </form>
+            ))}
             <div className="fc-menu-sep" role="separator" />
           </>
         )}
