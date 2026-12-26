@@ -91,7 +91,7 @@ export function createFar(ctx: RegionStageContext): RegionStage {
     for (let v = -75; v <= 75; v += 5) {
       if (!inField(u, v, 1)) continue;
       b.addCone(ctx.materials.accent, [u, y(u, v) + 1.22, v], [8.2, 1.54, 6.2], undefined,
-        { castShadow: true, receiveShadow: true, color: (u + v) % 3 ? 0xbe8a0d : 0x779021 });
+        { castShadow: true, receiveShadow: true, color: (u + v) % 3 ? 0xffc400 : 0x7bd900 });
     }
   }
   const root = new Group();
