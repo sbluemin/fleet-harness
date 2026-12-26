@@ -96,6 +96,7 @@ import {
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { installQuotaClient, quotaClient } from "../../../../features/quota/client/index.js";
+import { notifyQuotaSummaryReconnect } from "../../../../features/quota/client/summary-store.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import {
@@ -1221,6 +1222,7 @@ export function mountCompanionChat(
       const store = activeServerController.active();
       if (store) {
         syncQuotaClient(store, true);
+        notifyQuotaSummaryReconnect();
         hydrateObjectiveRecordsForStore(store);
         void loadGlobalSettings(undefined, store).catch(() => undefined);
       }

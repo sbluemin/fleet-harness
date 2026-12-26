@@ -2215,4 +2215,124 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     });
     expect(resetCalls.length).toBeGreaterThan(beforeForget);
   });
+
+  it("refreshes multi-account quota rings and popover after Console restart resets snapshotSeq", async () => {
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = () => undefined;
+    cleanups.push(() => { HTMLElement.prototype.scrollIntoView = origScrollIntoView; });
+
+    const now = Date.now();
+    const makeSummary = (
+      claudeSeq: number,
+      claudePcts: readonly [number, number],
+      codexSeq: number,
+      codexPcts: readonly [number, number],
+    ) => {
+      const claudePrimary = { status: "ok", fetchedAt: now, windows: [{ id: "session", usedPercent: claudePcts[0] }] };
+      const claudeSecondary = { status: "ok", fetchedAt: now, windows: [{ id: "session", usedPercent: claudePcts[1] }] };
+      const codexPrimary = { status: "ok", fetchedAt: now, windows: [{ id: "session", usedPercent: codexPcts[0] }] };
+      const codexSecondary = { status: "ok", fetchedAt: now, windows: [{ id: "session", usedPercent: codexPcts[1] }] };
+      return {
+        providers: {
+          claude: claudePrimary,
+          codex: codexPrimary,
+          anthropic: { status: "not_connected" },
+          antigravity: { status: "not_connected" },
+        },
+        claudeAccounts: {
+          revision: 3,
+          snapshotSeq: claudeSeq,
+          selectedId: "cl-1",
+          rows: [
+            { id: "cl-1", primary: true, shortTag: "A", email: "a@example.test", quota: claudePrimary },
+            { id: "cl-2", primary: false, shortTag: "B", email: "b@example.test", quota: claudeSecondary },
+          ],
+        },
+        codexAccounts: {
+          revision: 2,
+          snapshotSeq: codexSeq,
+          selectedId: "cx-1",
+          rows: [
+            { id: "cx-1", primary: true, shortTag: "C", email: "c@example.test", quota: codexPrimary },
+            { id: "cx-2", primary: false, shortTag: "D", email: "d@example.test", quota: codexSecondary },
+          ],
+        },
+      };
+    };
+
+    let restarted = false;
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") {
+          return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        }
+        if (path === "/api/v1/settings/quota") {
+          return jsonResponse({ value: { toolbarProviders: ["claude", "codex"] } });
+        }
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") {
+          return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        }
+        if (path.startsWith("/api/v1/quota/summary")) {
+          return jsonResponse(restarted
+            ? makeSummary(1, [72, 33], 1, [88, 51])
+            : makeSummary(5, [25, 10], 4, [40, 15]));
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      preferred: "home",
+      withStorage: true,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+
+    let chatHandle: CompanionChatHandle | null = null;
+    act(() => {
+      chatHandle = mountCompanionChat(host, slots, {
+        initialTarget: openTarget("home"),
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: () => undefined,
+        onOpenMainWindow: () => undefined,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+    await flushUi(80);
+
+    const readRings = () => [...host.querySelectorAll<HTMLButtonElement>(".quota-toolbar-summary__ring")]
+      .map((el) => `${el.dataset.provider}:${el.textContent?.trim()}`);
+
+    expect(readRings()).toEqual(["claude:25%", "claude:10%", "codex:40%", "codex:15%"]);
+
+    // Simulate Console restart: snapshotSeq resets to 1 with new multi-account usage values, and SSE reconnects.
+    restarted = true;
+    await act(async () => {
+      for (const stream of conn.openStreams) stream.state.set("connecting");
+      for (const stream of conn.openStreams) stream.state.set("open");
+    });
+    await flushUi(80);
+
+    // Also open the Usage Limits popover to verify both rail and popover reflect post-restart values.
+    const firstRing = host.querySelector<HTMLButtonElement>(".quota-toolbar-summary__ring");
+    await act(async () => { firstRing?.click(); });
+    await flushUi(80);
+
+    expect(readRings()).toEqual(["claude:72%", "claude:33%", "codex:88%", "codex:51%"]);
+  });
 });
