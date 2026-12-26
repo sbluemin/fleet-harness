@@ -10,7 +10,8 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
-import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
+import { CompanionChatHop, type ChatAvatarHopPhase, type ChatAvatarHopRequest } from "./companion-chat-hop.js";
+import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { focusAdmiralComposer, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import type { CompanionAdmiralSource } from "../../../../features/companion/client/companion-admiral-source.js";
@@ -138,7 +139,13 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const display = useDeviceDisplaySettingsStore().state;
   const systemReducedMotion = useSyncExternalStore(subscribeSystemReducedMotion, readSystemReducedMotion, () => false);
   const reducedMotion = display?.lightMotion === true || systemReducedMotion;
-  const starState = useAdmiralSnapshot().state?.star.state ?? "idle";
+  const admiralSnap = useAdmiralSnapshot();
+  const starState = admiralSnap.state?.star.state ?? "idle";
+  const admiralFace = useMemo<AdmiralAvatarProps>(() => ({
+    state: starState,
+    activity: admiralSnap.state?.run.step ?? null,
+    attentionTone: admiralSnap.state?.run.phase === "error" || admiralSnap.state?.star.reason === "admiral_turn_error" ? "coral" : "warn",
+  }), [admiralSnap.state?.run.phase, admiralSnap.state?.run.step, admiralSnap.state?.star.reason, starState]);
   const theWorld = useProvidedFeatureRegistry()?.theWorld ?? null;
   const inWorld = useSyncExternalStore(
     theWorld?.subscribeContext ?? subscribeNothing,
@@ -161,6 +168,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const preferences = shared?.preferences ?? memory.preferences;
 
   const layerRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLElement | null>(null);
   const hopElRef = useRef<HTMLDivElement | null>(null);
   const hopRef = useRef<AvatarHopHandle | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
@@ -168,6 +176,23 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const [handoffPhase, setHandoffPhase] = useState<WorldAdmiralHandoffPhase>(() => (wantsWorld ? "world" : "console"));
   const handoffPhaseRef = useRef<WorldAdmiralHandoffPhase>(handoffPhase);
   handoffPhaseRef.current = handoffPhase;
+  /** 채팅 여닫기 아바타 이동. 월드 전환(`handoffPhase`)이 `"console"`일 때만 돌려 늘 한 명만 보이게 한다. */
+  const chatHopSeqRef = useRef(0);
+  const [chatHop, setChatHop] = useState<{
+    readonly phase: ChatAvatarHopPhase;
+    readonly seq: number;
+    readonly anchor: CompanionPlacementAnchor | null;
+  }>({ phase: "idle", seq: 0, anchor: null });
+  const chatHopRef = useRef(chatHop);
+  chatHopRef.current = chatHop;
+  const [chatAvatarHeld, setChatAvatarHeld] = useState(false);
+  const chatAvatarHeldRef = useRef(chatAvatarHeld);
+  chatAvatarHeldRef.current = chatAvatarHeld;
+  const [closingChat, setClosingChat] = useState(false);
+  const lastChatTalkRef = useRef<ConsoleAdmiralUi>(ui);
+  if (ui.form === "chat") lastChatTalkRef.current = ui;
+  const prevChatFormRef = useRef(ui.form);
+  const prevChatHandoffRef = useRef(handoffPhase);
   /** 더 월드 구역 정보 패널이 열려 있을 때 그 왼쪽 변(레이어 좌표). */
   const [districtLeft, setDistrictLeft] = useState<number | null>(null);
   useEffect(() => {
@@ -313,8 +338,17 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     return { x: pos.x, y: pos.y, size: bounds.actorSizePx };
   }, []);
 
-  // 월드 진입·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
+  // 월드 입장·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
   const hideWorldAdmiral = inWorld && (decked || (!ui.hidden && handoffPhase !== "world"));
+  const cancelChatHop = useCallback((): void => {
+    chatHopSeqRef.current += 1;
+    const next = { phase: "idle" as const, seq: chatHopSeqRef.current, anchor: null };
+    chatHopRef.current = next;
+    setChatHop(next);
+    chatAvatarHeldRef.current = false;
+    setChatAvatarHeld(false);
+    setClosingChat(false);
+  }, []);
   useLayoutEffect(() => {
     if (!theWorld) return undefined;
     theWorld.setAdmiralHandoffHidden(hideWorldAdmiral);
@@ -334,6 +368,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     const hopEl = hopElRef.current;
 
     if (wantsWorld) {
+      cancelChatHop();
       // 월드 입장 시 떠 있던 콘솔 팝오버·퀵 입력은 접고 갑판만 유지한다.
       const form = store.get().form;
       if (form !== "away" && form !== "deck") {
@@ -429,7 +464,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       reducedMotion: reducedMotionRef.current,
       onDone: onExitDone,
     });
-  }, [hasArea, readConsoleFootSpot, store, theWorld, toLayerSpot, wantsWorld]);
+  }, [cancelChatHop, hasArea, readConsoleFootSpot, store, theWorld, toLayerSpot, wantsWorld]);
 
   const hopVisible = handoffPhase === "to-world" || handoffPhase === "to-console";
   useLayoutEffect(() => {
@@ -458,6 +493,104 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     const bounds = computeSafeRoamBounds(width, height, preferences.actorSize);
     return { ...resolveDefaultPosition(bounds), actorSize: bounds.actorSizePx };
   }, [height, inWorld, preferences.actorSize, theWorld, width]);
+
+  // 채팅 여닫기 이동은 월드 밖(`!wantsWorld`)이고 월드 퇴장 비행이 끝난 뒤(`handoffPhase === "console"`)에만 돈다.
+  const waitingForWorldExit = !wantsWorld && !ui.hidden && !filming && handoffPhase === "to-console" && ui.form === "chat";
+  useLayoutEffect(() => {
+    const prevForm = prevChatFormRef.current;
+    const prevHandoff = prevChatHandoffRef.current;
+    prevChatFormRef.current = ui.form;
+    prevChatHandoffRef.current = handoffPhase;
+    if (!hasArea || wantsWorld || ui.hidden || filming) {
+      if (chatHopRef.current.phase !== "idle" || chatAvatarHeldRef.current || closingChat) cancelChatHop();
+      return;
+    }
+    if (handoffPhase !== "console") {
+      // 월드 퇴장 비행 중 채팅이 열렸으면 그 비행이 끝날 때까지 헤더 아바타만 숨기고 한 명을 유지한다.
+      if (handoffPhase === "to-console" && ui.form === "chat" && popoverRef.current) {
+        popoverRef.current.dataset.hopOpening = "true";
+      } else if (chatHopRef.current.phase !== "idle" || chatAvatarHeldRef.current || closingChat) {
+        cancelChatHop();
+      }
+      return;
+    }
+    const worldJustLanded = prevHandoff === "to-console" && ui.form === "chat";
+    if (ui.form === "chat" && (prevForm !== "chat" || worldJustLanded)) {
+      const seq = chatHopSeqRef.current + 1;
+      chatHopSeqRef.current = seq;
+      const resumingClose = chatHopRef.current.phase === "close";
+      const targetAnchor = resumingClose ? (chatHopRef.current.anchor ?? anchor ?? findAnchor()) : (anchor ?? findAnchor());
+      if (resumingClose) {
+        chatAvatarHeldRef.current = true;
+        setChatAvatarHeld(true);
+      }
+      setClosingChat(false);
+      const next = { phase: "open" as const, seq, anchor: targetAnchor };
+      chatHopRef.current = next;
+      setChatHop(next);
+      return;
+    }
+    if (prevForm === "chat" && ui.form === "away") {
+      if (!chatAvatarHeldRef.current) {
+        cancelChatHop();
+        return;
+      }
+      const seq = chatHopSeqRef.current + 1;
+      chatHopSeqRef.current = seq;
+      setClosingChat(true);
+      const next = { phase: "close" as const, seq, anchor: anchor ?? findAnchor() };
+      chatHopRef.current = next;
+      setChatHop(next);
+      return;
+    }
+    if (ui.form !== "chat" && ui.form !== "away" && (chatHopRef.current.phase !== "idle" || chatAvatarHeldRef.current || closingChat)) {
+      cancelChatHop();
+    }
+  }, [anchor, cancelChatHop, closingChat, filming, findAnchor, handoffPhase, hasArea, ui.form, ui.hidden, wantsWorld]);
+
+  useLayoutEffect(() => {
+    if (!waitingForWorldExit) return undefined;
+    const popover = popoverRef.current;
+    if (!popover) return undefined;
+    popover.dataset.hopOpening = "true";
+    return () => {
+      if (chatHopRef.current.phase === "idle" && popoverRef.current === popover) {
+        delete popover.dataset.hopOpening;
+      }
+    };
+  }, [waitingForWorldExit]);
+
+  const chatHopRequest = useMemo<ChatAvatarHopRequest>(() => ({
+    phase: chatHop.phase,
+    seq: chatHop.seq,
+    anchor: chatHop.anchor,
+    reducedMotion,
+  }), [chatHop.anchor, chatHop.phase, chatHop.seq, reducedMotion]);
+
+  const handleChatHopDrawn = useCallback((): void => {
+    if (chatHopRef.current.phase !== "open" || chatHopRef.current.seq !== chatHopSeqRef.current) return;
+    chatAvatarHeldRef.current = true;
+    setChatAvatarHeld(true);
+  }, []);
+
+  const handleChatHopLanded = useCallback((): void => {
+    if (chatHopRef.current.phase !== "open" || chatHopRef.current.seq !== chatHopSeqRef.current) return;
+    const next = { phase: "idle" as const, seq: chatHopSeqRef.current, anchor: chatHopRef.current.anchor };
+    chatHopRef.current = next;
+    setChatHop(next);
+    chatAvatarHeldRef.current = true;
+    setChatAvatarHeld(true);
+  }, []);
+
+  const handleChatHopGone = useCallback((): void => {
+    if (chatHopRef.current.phase !== "close" || chatHopRef.current.seq !== chatHopSeqRef.current) return;
+    const next = { phase: "idle" as const, seq: chatHopSeqRef.current, anchor: null };
+    chatHopRef.current = next;
+    setChatHop(next);
+    chatAvatarHeldRef.current = false;
+    setChatAvatarHeld(false);
+    setClosingChat(false);
+  }, []);
 
   // 여는 순간의 제독 옆에 선다. 연 뒤에 제독을 옮겨도 대화창은 그 자리에 남는다.
   const [opened, setOpened] = useState(false);
@@ -600,7 +733,9 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   if (!hasArea) return null;
   const floatingVisible = !ui.hidden && !filming && handoffPhase === "console";
-  const still = !floatingVisible || decked ? null : (
+  const showPopover = !planning && ((shown && !wantsWorld) || closingChat);
+  const popoverTalk = closingChat ? lastChatTalkRef.current : ui;
+  const still = !floatingVisible || decked || chatAvatarHeld ? null : (
     <StillAdmiral
       area={workArea}
       keepOut={roamConfig.keepOut}
@@ -669,10 +804,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           }}
         />
       ) : null}
-      {shown && !planning ? (
+      {showPopover ? (
         <ConsoleAdmiralPopover
           server={server}
-          talk={ui}
+          talk={popoverTalk}
           onTalk={send}
           onQuickBounds={noteQuickBounds}
           language={language}
@@ -683,8 +818,18 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           initialPosition={memory.chatPosition}
           onPlaced={(placed) => rememberConsoleAdmiral(storage, placed)}
           onClose={close}
+          outerRef={popoverRef}
+          closing={closingChat}
         />
       ) : null}
+      <CompanionChatHop
+        shellRef={popoverRef}
+        request={chatHopRequest}
+        admiralFace={admiralFace}
+        onDrawn={handleChatHopDrawn}
+        onLanded={handleChatHopLanded}
+        onGone={handleChatHopGone}
+      />
       {canDrawAdmiral3d() ? (
         <FeatureErrorBoundary fallback={still}>
           <CompanionOverlayStage
@@ -696,7 +841,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             workArea={workArea}
             bubbleArea={bubbleArea}
             visible={floatingVisible}
-            onDeck={decked}
+            onDeck={decked || chatAvatarHeld}
             theme={theme}
             locale={language}
             talk={ui}
