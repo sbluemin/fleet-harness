@@ -452,6 +452,8 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     const compositionDirtyNotifiedRef = useRef(false);
     const lastTriggerRef = useRef<ComposerDeckTrigger | null>(null);
     const pendingImeCommitRef = useRef<(() => void) | null>(null);
+    const pendingExternalValueRef = useRef<readonly ComposerEditorNode[] | null>(null);
+    const emittedDuringCompRef = useRef<(readonly ComposerEditorNode[])[]>([]);
     const slotsRef = useRef<readonly IconSlot[]>([]);
     const [slots, setSlots] = useState<readonly IconSlot[]>([]);
     const latest = useRef(props);
@@ -605,19 +607,15 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         if (composingRef.current) compositionDirtyNotifiedRef.current = true;
         lastEmittedValueRef.current = clamped;
         if (!sameEditorNodes(clamped, latest.current.value)) {
+          if (composingRef.current) emittedDuringCompRef.current.push(clamped);
           latest.current.onChange(clamped);
         }
       }
       return clamped;
     }, [scanIconSlots]);
 
-    // 바깥 값 변경(초안 복원·전송 후 비우기·서버 전환 등)만 DOM 을 재구축한다.
-    useLayoutEffect(() => {
-      const root = rootRef.current;
-      if (!root) return;
-      if (emittedRef.current && sameEditorNodes(emittedRef.current, value)) return;
-      if (deferredChangeRef.current && lastEmittedValueRef.current && sameEditorNodes(lastEmittedValueRef.current, value)) return;
-      const normalized = normalizeEditorNodes(value);
+    const applyExternalValue = useCallback((root: HTMLDivElement, nextValue: readonly ComposerEditorNode[]) => {
+      const normalized = normalizeEditorNodes(nextValue);
       const endOffset = totalEditorUnits(normalized);
       const focused = document.activeElement === root;
       renderNodesToDom(root, normalized, focused ? endOffset : undefined);
@@ -631,7 +629,28 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       historyRef.current.reset(normalized, endOffset);
       scanIconSlots(normalized);
       if (focused) evaluateTrigger(normalized, endOffset);
-    }, [value, scanIconSlots, evaluateTrigger]);
+      return normalized;
+    }, [scanIconSlots, evaluateTrigger]);
+
+    // 바깥 값 변경(초안 복원·전송 후 비우기·서버 전환 등)만 DOM 을 재구축한다.
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      if (emittedRef.current && sameEditorNodes(emittedRef.current, value)) {
+        pendingExternalValueRef.current = null;
+        return;
+      }
+      if (deferredChangeRef.current && lastEmittedValueRef.current && sameEditorNodes(lastEmittedValueRef.current, value)) return;
+      // 조합 중 DOM 을 다시 쓰면 입력기 조합 범위가 끊겨 조합하던 글자가 사라진다.
+      // 우리가 보낸 이전 값의 늦은 반향은 버리고, 외부 갱신은 보류했다가 조합이 끝난 뒤 반영한다.
+      if (composingRef.current) {
+        const isStaleEcho = emittedDuringCompRef.current.some((prev) => sameEditorNodes(prev, value));
+        if (!isStaleEcho) pendingExternalValueRef.current = value;
+        return;
+      }
+      pendingExternalValueRef.current = null;
+      applyExternalValue(root, value);
+    }, [value, applyExternalValue]);
 
     const rememberSelection = useCallback(() => {
       const root = rootRef.current;
@@ -977,13 +996,24 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     const handleCompositionStart = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = true;
       compositionDirtyNotifiedRef.current = false;
+      pendingExternalValueRef.current = null;
+      // 조합 시작 시점에 value 가 아직 emittedRef 를 따라오지 못한 경우에만 직전 값을 반향 후보로 남긴다.
+      // 이미 따라왔다면 이후 그 값으로 돌아오는 변경은 진짜 외부 갱신(비우기·초안 전환 등)이다.
+      emittedDuringCompRef.current = emittedRef.current && !sameEditorNodes(emittedRef.current, latest.current.value)
+        ? [emittedRef.current]
+        : [];
       latest.current.onCompositionStart?.();
     };
 
     const handleCompositionEnd = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = false;
       compositionDirtyNotifiedRef.current = false;
-      const nodes = emitFromDom();
+      emittedDuringCompRef.current = [];
+      const pendingExternal = pendingExternalValueRef.current;
+      pendingExternalValueRef.current = null;
+      const nodes = pendingExternal && rootRef.current
+        ? applyExternalValue(rootRef.current, pendingExternal)
+        : emitFromDom();
       if (rootRef.current) revealCaretAfterLayout(rootRef.current);
       rememberSelection();
       latest.current.onCompositionEnd?.();
@@ -993,7 +1023,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         window.setTimeout(pending, 0);
         return;
       }
-      if (nodes) evaluateTrigger(nodes);
+      if (!pendingExternal && nodes) evaluateTrigger(nodes);
       scheduleTypingHistory();
     };
 
@@ -1050,9 +1080,17 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
             latest.current.onFocus?.();
           }}
           onBlur={() => {
-            if (deferredChangeRef.current) {
+            if (composingRef.current || deferredChangeRef.current) {
               composingRef.current = false;
-              emitFromDom();
+              compositionDirtyNotifiedRef.current = false;
+              emittedDuringCompRef.current = [];
+              const pendingExternal = pendingExternalValueRef.current;
+              pendingExternalValueRef.current = null;
+              if (pendingExternal && rootRef.current) {
+                applyExternalValue(rootRef.current, pendingExternal);
+              } else {
+                emitFromDom();
+              }
             }
             rememberSelection();
             emitTrigger(null);
