@@ -159,6 +159,14 @@ const FeatureRegistryContext = createContext<FeatureRegistry | null>(null);
 
 export const FeatureRegistryProvider = FeatureRegistryContext.Provider;
 
+/**
+ * 콘솔 전체를 조합하지 않는 창(컴패니언)이 실제로 쓰는 것만 채운 레지스트리.
+ * 이 창도 반드시 공급해야 한다. 빠뜨리면 목표 목록과 상태가 오류 없이 비어 보인다.
+ */
+export function partialFeatureRegistry(parts: Partial<FeatureRegistry>): FeatureRegistry {
+  return { ...UNBOUND_FEATURE_REGISTRY, ...parts };
+}
+
 export function useProvidedFeatureRegistry(): FeatureRegistry | null {
   return useContext(FeatureRegistryContext);
 }

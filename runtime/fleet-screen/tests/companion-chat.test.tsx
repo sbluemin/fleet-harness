@@ -1056,6 +1056,74 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(root.querySelector(".companion-notice-cards")).toBeNull();
   });
 
+  it("lists the picked Commodore's running and finished objectives and opens one in place", async () => {
+    // jsdom has no CSS.escape, and the partner list looks its rows up with it.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const objective = (id: string, commodoreId: string, title: string, done = false) => ({
+      ...reviewObjective([]), id, commodoreId, title, awaitingReview: false, done: done ? { at: 5, by: "person" } : null, removed: null, archived: null,
+    });
+    const boards: Record<string, unknown[]> = {
+      [COMMODORE_A]: [objective("a-running", COMMODORE_A, "Alpha running"), objective("a-done", COMMODORE_A, "Alpha finished", true)],
+      [COMMODORE_B]: [objective("b-running", COMMODORE_B, "Beta running"), objective("b-done", COMMODORE_B, "Beta finished", true)],
+    };
+    const row = (commodoreId: string, alias: string) => ({ commodoreId, alias, label: alias, theaters: [] });
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
+      onRequest: async (path, init) => {
+        const body = init?.body ? JSON.parse(String(init.body)) as { commodoreId?: string } : {};
+        const id = body.commodoreId ?? COMMODORE_A;
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") {
+          return jsonResponse({ entries: [{ kind: "text", seq: 1, at: 1, text: "Hello" }], clearedThrough: 0, hasMore: false });
+        }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [row(COMMODORE_A, "Alpha"), row(COMMODORE_B, "Beta")] });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(id, id === COMMODORE_A ? "Alpha" : "Beta", THEATER_B));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: boards[id], launch: { available: true } });
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+    });
+    const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
+    const listed = () => [...root.querySelectorAll("[data-objective-panel-item]")].map((item) => item.getAttribute("data-objective-panel-item"));
+    const pick = async (commodoreId: string) => {
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy();
+      });
+      click('[data-testid="companion-partner-avatar"]');
+      await flushUi();
+      click(`[data-partner-id="${commodoreId}"]`);
+      await flushUi();
+      if (!root.querySelector(".commodore-objective-panel-list")) click(".context-rail-chip.is-extra");
+    };
+
+    for (const [commodoreId, prefix, title] of [[COMMODORE_A, "a", "Alpha running"], [COMMODORE_B, "b", "Beta running"]] as const) {
+      await pick(commodoreId);
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(listed()).toContain(`${prefix}-running`);
+      });
+      if (!listed().includes(`${prefix}-done`)) click('[data-objective-panel-section-toggle="completed"]');
+      await flushUi();
+      expect(listed()).toEqual([`${prefix}-running`, `${prefix}-done`]);
+      click(`[data-objective-panel-item="${prefix}-running"] [role="button"], [data-objective-panel-item="${prefix}-running"] button`);
+      await flushUi();
+      expect(root.querySelector(`[data-command-board-sheet="${prefix}-running"]`)?.textContent).toContain(title);
+    }
+  });
+
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
     const fixture = createCompanionFixture();
     const { slots } = createFakeScreenSlots({

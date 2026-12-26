@@ -127,6 +127,7 @@ import { fetchObjectiveRecords } from "../integration/api.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { observeStateMotion } from "../integration/state-motion.js";
+import { FeatureRegistryProvider, partialFeatureRegistry } from "../integration/feature-registry-context.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
@@ -1266,6 +1267,17 @@ function createWriteFreeStorageBackend(source: DeviceStorage | null): DeviceStor
   };
 }
 
+const companionRegistry = partialFeatureRegistry({ objectiveRecordClusters: objectivesClusterSource });
+
+/** 목표 목록, 상태, @참조, 태스크포스 활동은 레지스트리에서, 대화는 `GroupClusterProvider`에서 같은 목표를 읽는다. */
+function CompanionObjectivesProvider({ children }: { readonly children: ReactNode }) {
+  return (
+    <FeatureRegistryProvider value={companionRegistry}>
+      <GroupClusterProvider value={objectivesClusterSource}>{children}</GroupClusterProvider>
+    </FeatureRegistryProvider>
+  );
+}
+
 /**
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
@@ -1686,7 +1698,7 @@ export function mountCompanionChat(
     <StrictMode>
       <ScreenRuntimeProvider value={runtimeValue}>
         <ComposerTopEntriesProvider value={companionComposerTopEntries}>
-          <GroupClusterProvider value={objectivesClusterSource}>
+          <CompanionObjectivesProvider>
             <ScreenPopupLayerProvider screenRoot={root} target="console-area">
               <CompanionChatApp
                 getZoomFactor={options.getZoomFactor}
@@ -1703,7 +1715,7 @@ export function mountCompanionChat(
                 onSelectServer={options.onSelectServer}
               />
             </ScreenPopupLayerProvider>
-          </GroupClusterProvider>
+          </CompanionObjectivesProvider>
         </ComposerTopEntriesProvider>
       </ScreenRuntimeProvider>
     </StrictMode>,
