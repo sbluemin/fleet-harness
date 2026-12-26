@@ -383,6 +383,27 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         }
       }
 
+      if (patch.clearActivityState === true) {
+        const hadItems = Object.keys(snapshot.state.activityItems).length > 0;
+        const hadRecords = Object.keys(snapshot.state.activityRecords).length > 0;
+        const hadNotes = Object.keys(snapshot.state.activityNotes).length > 0;
+        if (hadItems) {
+          nextState.activityItems = {};
+          nextPersistedFields.add("activityItems");
+          changed = true;
+        }
+        if (hadRecords) {
+          nextState.activityRecords = {};
+          nextPersistedFields.add("activityRecords");
+          changed = true;
+        }
+        if (hadNotes) {
+          nextState.activityNotes = {};
+          nextPersistedFields.add("activityNotes");
+          changed = true;
+        }
+      }
+
       if (!changed) {
         return {
           response: buildResponse(snapshot, activityMutationResult),
@@ -390,7 +411,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         };
       }
 
-      const at = now();
+      const at = Math.max(now(), snapshot.state.updatedAt + 1);
       nextState.version = THE_WORLD_STATE_VERSION;
       nextState.updatedAt = at;
       const finalized = nextState as unknown as TheWorldPersistedState;

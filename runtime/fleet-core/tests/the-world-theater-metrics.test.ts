@@ -672,10 +672,42 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       reason: "note_entry_cap",
     });
 
+    // 6. clearActivityState must be standalone (400 when mixed) and clears only the 3 activity fields
+    // while keeping existing world fields and unknown top-level disk fields intact.
+    const mixedClearBodies: unknown[] = [
+      { clearActivityState: true, weatherMode: "clear" },
+      { clearActivityState: true, ifUnset: true },
+      { clearActivityState: true, activityMutation: { itemDeltas: [{ id: "item:k_0", delta: -1 }] } },
+    ];
+    for (const bad of mixedClearBodies) {
+      nextBody = bad;
+      await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+      expect(writes.at(-1)?.status).toBe(400);
+    }
+
+    const updatedAtBeforeClear = cappedFeature.stateStore!.readState().updatedAt;
+    nextBody = { clearActivityState: true };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const clearedRes = writes.at(-1);
+    expect(clearedRes?.status).toBe(200);
+    const clearedBody = clearedRes?.body as TheWorldStateResponse;
+    expect(clearedBody.state.activityItems).toEqual({});
+    expect(clearedBody.state.activityRecords).toEqual({});
+    expect(clearedBody.state.activityNotes).toEqual({});
+    expect(clearedBody.state.weatherMode).toBe("sakura");
+    expect(clearedBody.state.unlockedStamps).toEqual(["first_dive", "photo_snap"]);
+    expect(clearedBody.state.caughtFishCounts).toEqual({ meadow_minnow: 4 });
+    expect(clearedBody.updatedAt).toBeGreaterThan(updatedAtBeforeClear);
+
     // Legacy top-level unknown field & legacy world fields remained intact on disk.
     const finalDisk = JSON.parse(fs.readFileSync(worldStateFile, "utf8")) as Record<string, unknown>;
     expect(finalDisk.version).toBe(1);
     expect(finalDisk.weatherMode).toBe("sakura");
+    expect(finalDisk.unlockedStamps).toEqual(["first_dive", "photo_snap"]);
+    expect(finalDisk.caughtFishCounts).toEqual({ meadow_minnow: 4 });
+    expect(finalDisk.activityItems).toEqual({});
+    expect(finalDisk.activityRecords).toEqual({});
+    expect(finalDisk.activityNotes).toEqual({});
     expect(finalDisk.futureTopLevel).toEqual({ preserved: true });
     cappedFeature.dispose();
   });
