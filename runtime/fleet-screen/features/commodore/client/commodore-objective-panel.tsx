@@ -1230,7 +1230,7 @@ export function CommodoreObjectivePanel({
                     className="commodore-edge-board-link"
                     onClick={() => {
                       if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
-                      openCommandBoard({ commodoreId });
+                      openCommandBoard({ commodoreId, searchQuery: query });
                     }}
                   >
                     <span className="commodore-edge-board-link-main">
