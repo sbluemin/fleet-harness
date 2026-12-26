@@ -108,6 +108,7 @@ import {
   openActorPanelFromAdmiral,
   openActorRadialMenu,
   openAdmiralCommandRoom,
+  registerWorldAdmiralHandoffBridge,
   openAdmiralCustomizer,
   openDistrictContextMenu,
   openGazette,
@@ -2142,7 +2143,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime.setOperationFlag({ id: flag.id, x: flag.x, z: flag.z }, flag.commodoreId);
     }
     runtimeRef.current = runtime;
+    const unregisterAdmiralBridge = registerWorldAdmiralHandoffBridge({
+      readSpot: () => runtime.getPlayerScreenSpot(),
+      setHidden: (hidden) => runtime.setAdmiralHandoffHidden(hidden),
+    });
     return () => {
+      unregisterAdmiralBridge();
       runtime.dispose();
       runtimeRef.current = null;
     };

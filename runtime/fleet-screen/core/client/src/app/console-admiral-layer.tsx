@@ -226,14 +226,35 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   // 끊겼다 이어지면 그사이의 제독 상태와 소식을 바로 다시 읽는다.
   useEffect(() => subscribeServerConsoleReconnect(server, () => void sourceRef.current?.refreshNow()), [server]);
 
+  // 갑판이 열려 있는 동안 월드 안 3D 제독도 숨겨 갑판 위 제독과 둘로 보이지 않게 한다.
+  useEffect(() => {
+    if (!inWorld || !decked) return undefined;
+    theWorld?.setAdmiralHandoffHidden(true);
+    return () => {
+      theWorld?.setAdmiralHandoffHidden(false);
+    };
+  }, [decked, inWorld, theWorld]);
+
   const findAnchor = useCallback((): CompanionPlacementAnchor => {
+    if (inWorld) {
+      const worldSpot = theWorld?.readAdmiralScreenSpot().spot ?? theWorld?.getLastAdmiralScreenSpot() ?? null;
+      const origin = layerRef.current?.getBoundingClientRect();
+      if (worldSpot && origin) {
+        const actorSize = Math.min(64, Math.max(36, Math.round(worldSpot.size)));
+        return {
+          x: Math.round(worldSpot.x - origin.left),
+          y: Math.round(worldSpot.y - origin.top - actorSize * 0.42),
+          actorSize,
+        };
+      }
+    }
     const drawn = runtimeRef.current?.getPerfStats().admiral;
     if (drawn) return { x: drawn.hitX, y: drawn.hitY, actorSize: drawn.actorSizePx };
     const button = layerRef.current?.querySelector<HTMLElement>(".console-admiral-still");
     if (button) return { x: button.offsetLeft + button.offsetWidth / 2, y: button.offsetTop + button.offsetHeight / 2, actorSize: button.offsetHeight };
     const bounds = computeSafeRoamBounds(width, height, preferences.actorSize);
     return { ...resolveDefaultPosition(bounds), actorSize: bounds.actorSizePx };
-  }, [height, preferences.actorSize, width]);
+  }, [height, inWorld, preferences.actorSize, theWorld, width]);
 
   // 여는 순간의 제독 옆에 선다. 연 뒤에 제독을 옮겨도 대화창은 그 자리에 남는다.
   const [opened, setOpened] = useState(false);
@@ -257,6 +278,11 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   /** 일어난 일을 규칙에 넘기고, 접혔으면 초점을 쓰던 곳으로 돌려준다. */
   const send = useCallback((event: AdmiralTalkEvent) => {
+    if (inWorld && event.type === "toggle-chat") {
+      store.send({ type: "close" });
+      theWorld?.openAdmiralCommandRoom();
+      return;
+    }
     const active = document.activeElement;
     const hadFocus = active === document.body || (active instanceof Node && layerRef.current?.contains(active) === true);
     const before = store.get().form;
@@ -265,7 +291,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     const back = returnFocusRef.current;
     returnFocusRef.current = null;
     if (hadFocus && admiralTalkReturnsFocus(event) && back?.isConnected) back.focus({ preventScroll: true });
-  }, [store]);
+  }, [inWorld, store, theWorld]);
   const close = useCallback(() => send({ type: "close" }), [send]);
 
   // 바깥 누름은 퀵 입력만 접는다. 누른 것은 막지 않는다. 월드에서는 빈 곳 끌기가 시점을 돌린다.
@@ -407,9 +433,11 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           onMove={(next, dragging) => {
             if (dragging) return;
             setAnchor(next);
-            setPlaced(next);
-            // 3D를 그릴 수 없으면 걷힌 뒤에 서는 제독이 저장한 자리를 읽는다.
-            if (!canDrawAdmiral3d()) rememberConsoleAdmiral(storage, { position: { xRatio: next.x / width, yRatio: (next.y + (next.actorSize ?? 44) / 2) / height } });
+            if (!inWorld) {
+              setPlaced(next);
+              // 3D를 그릴 수 없으면 걷힌 뒤에 서는 제독이 저장한 자리를 읽는다.
+              if (!canDrawAdmiral3d()) rememberConsoleAdmiral(storage, { position: { xRatio: next.x / width, yRatio: (next.y + (next.actorSize ?? 44) / 2) / height } });
+            }
           }}
         />
       ) : null}
