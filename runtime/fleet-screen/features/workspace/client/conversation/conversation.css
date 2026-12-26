@@ -228,6 +228,7 @@
 }
 
 .console-body.is-conversation .objective-records-side-bar.is-compact .side-bar-top-strip:has(.side-bar-overlay-toggle) {
+  flex-direction: column;
   gap: var(--space-1);
 }
 
