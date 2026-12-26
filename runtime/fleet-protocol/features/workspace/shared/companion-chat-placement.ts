@@ -9,7 +9,7 @@ export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 /** 채팅 안의 입력창과 같은 폭. */
 export const ADMIRAL_QUICK_WIDTH = 352;
-export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 112;
+export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
@@ -211,6 +211,7 @@ export function computeAdmiralWaysPlacement(
   workArea: Pick<CompanionPlacementArea, "width" | "height">,
   anchor: CompanionPlacementAnchor,
   size: { readonly width: number; readonly height: number },
+  avoid?: CompanionBounds | null,
 ): AdmiralWaysPlacement {
   const { width, height } = size;
   const edge = 8;
@@ -219,7 +220,14 @@ export function computeAdmiralWaysPlacement(
   if (standsLow({ x: 0, y: 0, ...workArea }, anchor)) {
     const belowY = anchor.y + radius + 14;
     if (belowY + height <= workArea.height - 6) {
-      return { side: "below", x: clampX(anchor.x - width / 2), y: Math.round(belowY) };
+      let preferredX = anchor.x - width / 2;
+      // 채팅 창이 옆에 열려 있으면 그 변과 겹치지 않게 반대쪽으로 살짝 비켜 선다.
+      if (avoid && belowY < avoid.y + avoid.height && belowY + height > avoid.y) {
+        const avoidRight = avoid.x + avoid.width;
+        if (avoidRight <= anchor.x) preferredX = Math.max(preferredX, avoidRight + 6);
+        else if (avoid.x >= anchor.x) preferredX = Math.min(preferredX, avoid.x - width - 6);
+      }
+      return { side: "below", x: clampX(preferredX), y: Math.round(belowY) };
     }
   }
   const gap = radius + 12;

@@ -4,6 +4,7 @@ import {
   ADMIRAL_WAYS_SIZE,
   admiralWaysWidth,
   computeAdmiralWaysPlacement,
+  computeCompanionChatBounds,
   type AdmiralWaysPlacement,
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
@@ -191,8 +192,14 @@ export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxP
 }) {
   const width = admiralWaysWidth(1 + (props.onFlow ? 1 : 0) + (props.onConsole ? 1 : 0));
   const placement = useMemo<AdmiralWaysPlacement | null>(
-    () => anchor && computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }),
-    [anchor, width, workArea.height, workArea.width],
+    () => {
+      if (!anchor) return null;
+      const avoid = props.chatOpen
+        ? computeCompanionChatBounds({ x: 0, y: 0, width: workArea.width, height: workArea.height }, anchor)
+        : null;
+      return computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }, avoid);
+    },
+    [anchor, props.chatOpen, width, workArea.height, workArea.width],
   );
   return placement && <AdmiralWaysBox {...props} placement={placement} area={workArea} />;
 }
