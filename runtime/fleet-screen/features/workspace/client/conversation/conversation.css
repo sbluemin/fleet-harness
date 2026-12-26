@@ -1235,15 +1235,6 @@ button.conversation-pill-details {
   outline: none;
 }
 
-/* 에이전트가 브라우저를 쓰는 표식은 켜짐보다 급하다 — 머리 줄에서도 그 채움을 유지한다. */
-:is(.conversation-column > .conversation-pill-row, .conversation-pill-tools) .fleet-caption-action.is-agent,
-:is(.conversation-column > .conversation-pill-row, .conversation-pill-tools) .fleet-caption-action.is-agent[aria-pressed="true"],
-:is(.conversation-column > .conversation-pill-row, .conversation-pill-tools) .fleet-caption-action.is-agent:hover:not(:disabled) {
-  border-color: var(--agent-control-badge);
-  background: var(--agent-control-badge);
-  color: var(--agent-control-badge-ink);
-}
-
 /* pill 안의 보기 제어는 위치 채널이다 — 턴을 읽는 방식의 눌림을 brass-quiet 로 표시한다. */
 .conversation-column > .conversation-pill-row .conversation-pill-controls .fleet-caption-action {
   flex: none;
