@@ -6,6 +6,7 @@
  * 주요 이정표(1, 5, 14, 25, 36)에는 은은한 고산 풍경(chime) 여운을 얹는다.
  */
 
+import { getWorldAudioOutput } from "../../engine/world-audio.js";
 import { clampStoneTowerCount, isStoneTowerMilestone, MAX_STONE_TOWER_STONES } from "./data.js";
 
 export interface StoneStackSoundOptions {
@@ -14,32 +15,26 @@ export interface StoneStackSoundOptions {
   readonly muted?: boolean | undefined;
 }
 
-type WebkitAudioWindow = Window & {
-  readonly webkitAudioContext?: typeof AudioContext | undefined;
-};
-
-let fallbackAudioCtx: AudioContext | null = null;
 let cachedNoiseBuffer: AudioBuffer | null = null;
 let cachedNoiseSampleRate = 0;
 
-function resolveAudioContext(provided: AudioContext | null | undefined): AudioContext | null {
-  if (provided) {
-    return provided.state === "running" ? provided : null;
+function resolveAudioOutput(
+  options?: StoneStackSoundOptions,
+): { readonly ctx: AudioContext; readonly destination: AudioNode } | null {
+  if (options?.muted) return null;
+  if (options?.audioCtx) {
+    if (options.audioCtx.state !== "running") return null;
+    return {
+      ctx: options.audioCtx,
+      destination: options.destination ?? options.audioCtx.destination,
+    };
   }
-  if (typeof window === "undefined") return null;
-  const Ctor = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
-  if (!Ctor) return null;
-  if (!fallbackAudioCtx || fallbackAudioCtx.state === "closed") {
-    try {
-      fallbackAudioCtx = new Ctor();
-    } catch {
-      return null;
-    }
-  }
-  if (fallbackAudioCtx.state === "suspended") {
-    void fallbackAudioCtx.resume().catch(() => {});
-  }
-  return fallbackAudioCtx.state === "running" ? fallbackAudioCtx : null;
+  const shared = getWorldAudioOutput();
+  if (!shared) return null;
+  return {
+    ctx: shared.ctx,
+    destination: options?.destination ?? shared.out,
+  };
 }
 
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -67,11 +62,9 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
  * SSR·헤드리스·음소거·정지된 오디오 컨텍스트에서는 안전하게 무시(`false`)한다.
  */
 export function playStoneStackSound(stoneIndex: number, options?: StoneStackSoundOptions): boolean {
-  if (options?.muted) return false;
-  const ctx = resolveAudioContext(options?.audioCtx);
-  if (!ctx) return false;
-
-  const destination = options?.destination ?? ctx.destination;
+  const output = resolveAudioOutput(options);
+  if (!output) return false;
+  const { ctx, destination } = output;
   const safeIndex = Math.max(1, clampStoneTowerCount(stoneIndex));
   const progress = (safeIndex - 1) / Math.max(1, MAX_STONE_TOWER_STONES - 1);
   const now = ctx.currentTime;

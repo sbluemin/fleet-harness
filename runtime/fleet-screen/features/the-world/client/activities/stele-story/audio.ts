@@ -5,6 +5,8 @@
  * 조각을 모을수록 이야기가 하나의 선율로 이어지는 감각을 준다.
  */
 
+import { getWorldAudioOutput } from "../../engine/world-audio.js";
+
 const STELE_FREQUENCIES_HZ = [293.66, 329.63, 392.0, 440.0, 493.88, 587.33] as const;
 
 export interface SteleAudioOptions {
@@ -12,8 +14,6 @@ export interface SteleAudioOptions {
   readonly destination?: AudioNode | null | undefined;
   readonly muted?: boolean | undefined;
 }
-
-let fallbackAudioCtx: AudioContext | null = null;
 
 function resolveAudioOutput(options?: SteleAudioOptions): {
   readonly ctx: AudioContext;
@@ -28,19 +28,9 @@ function resolveAudioOutput(options?: SteleAudioOptions): {
     if (options.audioCtx.state !== "running") return null;
     return { ctx: options.audioCtx, out: options.destination ?? options.audioCtx.destination };
   }
-  if (typeof window === "undefined") return null;
-  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
-  try {
-    if (!fallbackAudioCtx) fallbackAudioCtx = new Ctx();
-    if (fallbackAudioCtx.state === "suspended") {
-      void fallbackAudioCtx.resume().catch(() => {});
-    }
-    if (fallbackAudioCtx.state !== "running") return null;
-    return { ctx: fallbackAudioCtx, out: fallbackAudioCtx.destination };
-  } catch {
-    return null;
-  }
+  const shared = getWorldAudioOutput();
+  if (!shared) return null;
+  return { ctx: shared.ctx, out: options?.destination ?? shared.out };
 }
 
 function playStoneTone(

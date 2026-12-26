@@ -1,3 +1,4 @@
+import { getWorldAudioOutput } from "../../engine/world-audio.js";
 import {
   SHOUT_CHOICES,
   type CanyonEchoAcousticProfile,
@@ -10,26 +11,28 @@ export interface PlayCanyonEchoSoundOptions {
   readonly muted?: boolean | undefined;
 }
 
-let sharedAudioCtx: AudioContext | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
 
-function resolveAudioContext(provided?: AudioContext | null): AudioContext | null {
-  if (provided) {
-    return provided.state === "closed" ? null : provided;
-  }
-  if (typeof window === "undefined") return null;
-  const Ctor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return null;
-  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
-    try {
-      sharedAudioCtx = new Ctor();
-    } catch {
-      return null;
+function resolveAudioOutput(
+  options?: PlayCanyonEchoSoundOptions,
+): { readonly ctx: AudioContext; readonly dest: AudioNode } | null {
+  if (options?.muted) return null;
+  if (options?.audioCtx) {
+    if (options.audioCtx.state === "closed") return null;
+    if (options.audioCtx.state === "suspended") {
+      void options.audioCtx.resume().catch(() => {});
     }
+    return {
+      ctx: options.audioCtx,
+      dest: options.destination ?? options.audioCtx.destination,
+    };
   }
-  return sharedAudioCtx;
+  const shared = getWorldAudioOutput();
+  if (!shared) return null;
+  return {
+    ctx: shared.ctx,
+    dest: options?.destination ?? shared.out,
+  };
 }
 
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer | null {
@@ -163,15 +166,9 @@ export function playCanyonEchoSound(
   shoutId: CanyonEchoShoutId,
   options?: PlayCanyonEchoSoundOptions,
 ): boolean {
-  if (options?.muted) return false;
-  const ctx = resolveAudioContext(options?.audioCtx);
-  if (!ctx) return false;
-
-  if (ctx.state === "suspended") {
-    void ctx.resume().catch(() => {});
-  }
-
-  const dest = options?.destination ?? ctx.destination;
+  const output = resolveAudioOutput(options);
+  if (!output) return false;
+  const { ctx, dest } = output;
   const now = ctx.currentTime + 0.015;
   const shoutPitch = getShoutPitchShift(shoutId);
   const callFreq = profile.baseFreqHz * shoutPitch;
