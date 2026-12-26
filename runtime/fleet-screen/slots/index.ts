@@ -169,6 +169,8 @@ export type ServerAddResult =
     };
 
 export interface ServerManagement {
+  /** Read a pairing QR locally. Cancellation returns null. Only add() sends the link to the gateway. */
+  readonly scanAccessLink?: (image?: File) => Promise<string | null>;
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
   add(accessLink: string): Promise<ServerAddResult>;
   /**

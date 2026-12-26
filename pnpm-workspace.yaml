@@ -18,6 +18,7 @@ packages:
   - "runtime/fleet-web"
   - "runtime/fleet-console"
   - "runtime/fleet-desktop"
+  - "runtime/fleet-mobile"
 allowBuilds:
   esbuild: true
   electron: true

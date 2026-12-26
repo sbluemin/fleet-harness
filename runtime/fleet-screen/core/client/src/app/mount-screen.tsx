@@ -335,12 +335,13 @@ function ZeroConnectionsScreen({
 }) {
   const t = useT();
   const registry = useServerRegistry();
+  const scan = useScreenSlots().connections.manage?.scanAccessLink;
   return (
-    <section className="screen-status-shell" role="main" data-screen-state="empty">
+    <section className="screen-status-shell" role="main" data-screen-state="empty" data-pairing={!!scan || undefined}>
       <div className="screen-status-card">
         <span className="screen-brand-badge" data-fleet-brand-mark="true" aria-hidden="true">F</span>
-        <h1>{t("screen.empty.title")}</h1>
-        <p>{t("screen.empty.body")}</p>
+        <h1>{t(scan ? "screen.empty.connect" : "screen.empty.title")}</h1>
+        <p>{t(scan ? "screen.empty.qrBody" : "screen.empty.body")}</p>
         <AddServerForm
           submitLabel={t("screen.empty.addSubmit")}
           placeholder={t("screen.empty.addPlaceholder")}

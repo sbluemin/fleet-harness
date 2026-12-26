@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Fleet",
+    "slug": "fleet-mobile",
+    "version": "0.51.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "android": {
+      "package": "com.dotobokuri.fleet.mobile",
+      "versionCode": 65,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#F6F5F2"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.dotobokuri.fleet.mobile",
+      "buildNumber": "65",
+      "supportsTablet": true
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "usesCleartextTraffic": false
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Fleet uses the camera only to read a Console access link from a QR code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      "./modules/fleet-console-view",
+      "./plugins/withFleetAndroid.ts",
+      "./plugins/withFleetIos.ts"
+    ]
+  }
+}
