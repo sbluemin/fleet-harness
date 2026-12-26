@@ -189,6 +189,18 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const chatAvatarHeldRef = useRef(chatAvatarHeld);
   chatAvatarHeldRef.current = chatAvatarHeld;
   const [closingChat, setClosingChat] = useState(false);
+  const [prevFormState, setPrevFormState] = useState(ui.form);
+  if (prevFormState !== ui.form) {
+    setPrevFormState(ui.form);
+    if (
+      width > 0 && height > 0 && !wantsWorld && !ui.hidden && !filming && handoffPhase === "console"
+      && prevFormState === "chat" && ui.form === "away" && chatAvatarHeld
+    ) {
+      setClosingChat(true);
+    } else if (ui.form !== "away" && closingChat) {
+      setClosingChat(false);
+    }
+  }
   const lastChatTalkRef = useRef<ConsoleAdmiralUi>(ui);
   if (ui.form === "chat") lastChatTalkRef.current = ui;
   const prevChatFormRef = useRef(ui.form);

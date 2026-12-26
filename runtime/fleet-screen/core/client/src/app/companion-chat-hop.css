@@ -15,6 +15,10 @@
   will-change: transform;
 }
 
+.companion-chat-hop-actor[data-waiting-paint] {
+  opacity: 0;
+}
+
 .companion-chat-hop-actor > .admiral-avatar {
   display: block;
   width: 100%;

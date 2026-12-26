@@ -540,6 +540,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
   /** 갑판이 퀵 입력에서 넓어졌으면 그 카드의 자리. */
   let deckFrom: CompanionBounds | null = null;
   /** 갑판을 끌어 옮겼고, 바탕화면의 제독은 아직 따라 서지 않았다. */
@@ -831,11 +832,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatPassthrough = !chatOpen;
         chatWindow.setIgnoreMouseEvents(chatPassthrough);
       }
-      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) return;
+      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null && chatHideTimer === null) return;
       const { width: roomWidth, height: roomHeight } = roomSize;
-      if (deckFoldTimer !== null || chatFoldTimer !== null || talk.form === "deck" || chatHopPhase !== "idle") {
+      if (deckFoldTimer !== null || chatFoldTimer !== null || chatHideTimer !== null || talk.form === "deck" || chatHopPhase !== "idle") {
         // 창 모양 밖은 그림도 잘린다. 움직이는 동안에는 자르지 않고, 멈춘 뒤에는 그림자와 눈금까지 남긴다.
-        const shown = deckMoving || deckFoldTimer !== null || chatFoldTimer !== null || chatHopPhase !== "idle" || deckRects.length === 0
+        const shown = deckMoving || deckFoldTimer !== null || chatFoldTimer !== null || chatHideTimer !== null || chatHopPhase !== "idle" || deckRects.length === 0
           ? [{ x: 0, y: 0, width: roomWidth, height: roomHeight }]
           : deckRects.map((rect) => {
             const x = Math.max(0, rect.x - DECK_RIM);
@@ -950,6 +951,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopTimer = null;
     if (chatFoldTimer !== null) clearTimeout(chatFoldTimer);
     chatFoldTimer = null;
+    if (chatHideTimer !== null) clearTimeout(chatHideTimer);
+    chatHideTimer = null;
   };
 
   const endChatHop = (): void => {
@@ -969,10 +972,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   });
 
   const startOpenChatHop = (resumingClose: boolean): void => {
-    if (chatHopTimer !== null) clearTimeout(chatHopTimer);
-    chatHopTimer = null;
-    if (chatFoldTimer !== null) clearTimeout(chatFoldTimer);
-    chatFoldTimer = null;
+    clearChatHopTimers();
     chatHopSeq += 1;
     chatHopPhase = "open";
     if (!resumingClose) {
@@ -1596,15 +1596,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }, DRAWN_MS * 2);
   };
 
-  /** 채팅 닫기 비행이 끝났다. 바탕화면의 제독을 다시 세우고 창을 거둔다. */
+  /** 채팅 닫기 비행이 끝났다. 바탕화면의 제독을 먼저 그린 뒤 창과 이동 상태를 거둔다. */
   const finishChatClose = (): void => {
     if (chatFoldTimer === null) return;
-    endChatHop();
-    emitChatTargetChanged();
+    clearTimeout(chatFoldTimer);
+    chatFoldTimer = null;
+    chatHopDrawn = false;
+    chatAvatarHeld = false;
     emitStateChanged();
-    // 제독이 그려지기 전에 창을 거두면 한 번 깜빡인다.
-    setTimeout(() => {
-      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) hideChatWindow();
+    // 오버레이가 제독을 그린 뒤 창을 숨겨 카드가 다시 비치거나 아바타가 비는 순간을 막는다.
+    if (chatHideTimer !== null) clearTimeout(chatHideTimer);
+    chatHideTimer = setTimeout(() => {
+      chatHideTimer = null;
+      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) {
+        hideChatWindow();
+        endChatHop();
+        emitChatTargetChanged();
+      }
       lastEmittedPointer = null;
       pollOverlayPointer();
     }, DRAWN_MS * 2);
@@ -2518,8 +2526,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } {
       if (seq !== chatHopSeq) return { ok: true };
+      const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       if (phase === "drawn") {
-        if (talk.form === "chat" && !chatHopDrawn) {
+        if (talk.form === "chat" && !chatHopDrawn && chatVisible) {
+          if (chatVeilTimer !== null) unveilChat();
           chatHopDrawn = true;
           chatAvatarHeld = overlayVisible && !snoozed;
           emitStateChanged();
@@ -2530,9 +2540,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (chatHopTimer !== null) clearTimeout(chatHopTimer);
         chatHopTimer = null;
         if (chatHopPhase === "open") {
+          if (chatVisible && chatVeilTimer !== null) unveilChat();
           chatHopPhase = "idle";
-          chatHopDrawn = true;
-          chatAvatarHeld = talk.form === "chat" && overlayVisible && !snoozed;
+          chatHopDrawn = chatVisible;
+          chatAvatarHeld = chatVisible && talk.form === "chat" && overlayVisible && !snoozed;
           if (platform === "win32") stopChatHits();
           applyChatHits();
           emitChatTargetChanged();
