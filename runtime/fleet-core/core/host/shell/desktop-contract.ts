@@ -13,6 +13,16 @@ interface DesktopRouteContext {
   readonly pathname: string;
 }
 
+interface DesktopHttpDeps {
+  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
+  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
+}
+
+interface DesktopMutationDeps extends DesktopHttpDeps {
+  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
+  readonly writeNoContent: (res: http.ServerResponse) => void;
+}
+
 const desktopStrictGet = catalogEntry("Desktop", "GET", "origin-strict");
 const desktopStrictPut = catalogEntry("Desktop", "PUT", "origin-strict");
 const desktopStrictPost = catalogEntry("Desktop", "POST", "origin-strict");
@@ -33,14 +43,10 @@ export const DESKTOP_WINDOW_COMMAND_API_CATALOG: readonly ApiCatalogEntry[] = [
   ),
 ];
 
-interface DesktopWindowCommandRouteDeps {
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
-  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
+interface DesktopWindowCommandRouteDeps extends DesktopMutationDeps {
   /** 요청한 창의 셸 주인에게만 흘린다. 주인을 가릴 수 없는 요청은 조용히 버린다. */
   readonly requestCommand: (req: http.IncomingMessage, command: DesktopWindowCommand, spaceId?: string) => void;
   readonly subscribe: (req: http.IncomingMessage, res: http.ServerResponse) => void;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
-  readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
 export function createDesktopWindowCommandRouter(deps: DesktopWindowCommandRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
@@ -88,19 +94,14 @@ export const DESKTOP_SCREEN_PERMISSION_API_CATALOG: readonly ApiCatalogEntry[] =
   ),
 ];
 
-interface DesktopScreenPermissionRouteDeps {
+interface DesktopScreenPermissionRouteDeps extends DesktopMutationDeps {
   readonly getReason: () => DesktopScreenPermissionReason | null;
   readonly setReason: (reason: DesktopScreenPermissionReason | null) => void;
   readonly isLoopback: (req: http.IncomingMessage) => boolean;
-  /** 미리보기가 읽는 쪽. 루프백 위에서 같은 출처임이 확인된 요청만 통과한다. */
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
   /**
    * Desktop 메인 프로세스의 보고. 렌더러는 User-Agent를 바꾸지 못하고 Sec-Fetch-Site를 지우지 못한다.
    */
   readonly isShellReport: (req: http.IncomingMessage) => boolean;
-  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
-  readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
 export function createDesktopScreenPermissionRouter(deps: DesktopScreenPermissionRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
@@ -111,6 +112,7 @@ export function createDesktopScreenPermissionRouter(deps: DesktopScreenPermissio
       return true;
     }
     if (req.method === "GET") {
+      // 미리보기가 읽는 쪽. 루프백 위에서 같은 출처임이 확인된 요청만 통과한다.
       if (!deps.isAuthorized(req)) {
         deps.writeJson(res, 401, { error: "unauthorized" });
         return true;
@@ -203,16 +205,12 @@ function isConsoleOriginShape(origin: string): boolean {
   }
 }
 
-interface DesktopShellRouteDeps {
+interface DesktopShellRouteDeps extends DesktopMutationDeps {
   /** 요청자에 따라 답이 달라진다 — 이 값을 되돌려 받을 자격은 게시한 창에만 있다. */
   readonly getShell: (req: http.IncomingMessage) => DesktopShellSnapshot;
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
-  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly setShell: (req: http.IncomingMessage, snapshot: DesktopShellSnapshot) => void;
   /** 루프백 게시가 받아들여진 뒤. 관리 창 증명을 기록하는 쪽은 서버다. */
   readonly onPublished?: (req: http.IncomingMessage) => void;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
-  readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
 export const DESKTOP_SHELL_API_CATALOG: readonly ApiCatalogEntry[] = [
@@ -394,15 +392,13 @@ export function isDesktopThemeOverlayRequest(value: unknown): value is { readonl
   return keys.length === 1 && keys[0] === "transparent" && typeof entry.transparent === "boolean";
 }
 
-interface DesktopThemeRouteDeps {
+interface DesktopThemeRouteDeps extends DesktopHttpDeps {
   readonly getTheme: () => ConsoleThemeId;
   readonly getFonts?: () => ConsoleFontSettings;
   readonly isTransparentOverlay?: (req: http.IncomingMessage) => boolean;
   readonly setTransparentOverlay?: (req: http.IncomingMessage, transparent: boolean) => void;
   readonly readJsonBody?: <T>(req: http.IncomingMessage) => Promise<T | null>;
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
   readonly subscribe: (req: http.IncomingMessage, res: http.ServerResponse, snapshot: DesktopThemeSnapshot) => void;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly writeNoContent?: (res: http.ServerResponse) => void;
 }
 
@@ -480,10 +476,8 @@ export const DESKTOP_UPDATE_EVENT = "desktop:update";
 
 type DesktopUpdateRequestSnapshot = { readonly requestedVersion: null; readonly requestId: null };
 
-interface DesktopUpdateRouteDeps {
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
+interface DesktopUpdateRouteDeps extends DesktopHttpDeps {
   readonly subscribe: (res: http.ServerResponse, snapshot: DesktopUpdateRequestSnapshot) => void;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
 }
 
 export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
@@ -627,16 +621,12 @@ export const DESKTOP_SHELL_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
   ),
 ];
 
-interface DesktopShellUpdateRouteDeps {
+interface DesktopShellUpdateRouteDeps extends DesktopMutationDeps {
   readonly getUpdate: (req: http.IncomingMessage) => DesktopShellUpdateSnapshot;
   readonly setUpdate: (req: http.IncomingMessage, snapshot: DesktopShellUpdateSnapshot) => void;
   readonly getCommand: (req: http.IncomingMessage) => DesktopShellUpdateCommandSnapshot;
   readonly requestCommand: (req: http.IncomingMessage, command: DesktopShellUpdateCommandKind) => void;
-  readonly isAuthorized: (req: http.IncomingMessage) => boolean;
-  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly subscribeCommand: (req: http.IncomingMessage, res: http.ServerResponse, snapshot: DesktopShellUpdateCommandSnapshot) => void;
-  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
-  readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
 export function createDesktopShellUpdateRouter(deps: DesktopShellUpdateRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {

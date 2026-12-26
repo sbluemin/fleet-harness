@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 
-import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
+import type { ConsoleActionInput, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
 import { toolReferencePrompt, toolReferenceTitle } from "../../execution/host/composer-tools.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
@@ -2576,5 +2576,3 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
   return service;
 }
-
-export const selfCaller = (ctx: ObjectivesFeatureDeps): ConsoleCaller => ({ kind: "plugin", pluginId: "objectives" });

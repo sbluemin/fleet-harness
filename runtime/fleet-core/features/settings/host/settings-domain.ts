@@ -534,27 +534,9 @@ interface GlobalSettingsRouteContext {
   readonly pathname: string;
 }
 
-interface GlobalSettingsBody {
-  readonly consolePortMode?: unknown;
-  readonly consoleStaticPort?: unknown;
-  readonly language?: unknown;
-  readonly remoteAccess?: unknown;
-  readonly seenFeatureTours?: unknown;
-  readonly theme?: unknown;
-  readonly sideBarDoubleClickOpen?: unknown;
-  readonly lightMotion?: unknown;
-  readonly avatarFuzz?: unknown;
-  readonly sidebarCommanderAvatar?: unknown;
-  readonly sidebarHideCommanders?: unknown;
-  readonly commodoreChatWidth?: unknown;
-  readonly lowerUnfocusedFrameRate?: unknown;
-  readonly taskforceBubbleColor?: unknown;
-  readonly uiFont?: unknown;
-  readonly fonts?: unknown;
-  readonly experiments?: unknown;
-  readonly shortcuts?: unknown;
-  readonly archiveRetentionDays?: unknown;
-}
+type GlobalSettingsBody = {
+  readonly [K in Exclude<keyof ConsoleGeneralSettings, "reduceMotion" | "calmAvatars">]?: unknown;
+};
 
 const GLOBAL_SETTINGS_MIN_STATIC_PORT = 1024;
 const GLOBAL_SETTINGS_MAX_STATIC_PORT = 65535;
