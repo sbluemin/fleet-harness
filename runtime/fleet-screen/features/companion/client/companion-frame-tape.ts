@@ -25,6 +25,12 @@ export interface TapePicture {
   bytes: number;
 }
 
+/** 쉬지 않고 그리면 드라이버가 큰 블록을 붙드는 GPU인가. 다른 GPU에서는 줄어들 것이 없고 그림의 메모리만 더 든다. */
+export function holdsDriverBlocks(gl: WebGL2RenderingContext): boolean {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return /\bApple\b/u.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
+
 /** 한 번에 받아 오는 크기. 크게 잡으면 렌더러와 GPU 프로세스가 그만큼을 계속 쥐고 있는다. */
 const READ_BYTES = 4 * 1024 * 1024;
 

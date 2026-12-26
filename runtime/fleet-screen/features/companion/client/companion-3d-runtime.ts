@@ -51,7 +51,7 @@ import {
   type CompanionRoamSimulation,
   type CompanionRoamSnapshot,
 } from "./companion-roam-simulation.js";
-import { freePicture, readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
+import { freePicture, holdsDriverBlocks, readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
 
 /**
  * 데스크톱 컴패니언 투명 배경 3D 오버레이 런타임.
@@ -455,7 +455,7 @@ function createThreeCompanionRendererAdapter(
   };
   let rect: TapeRect | null = null;
   const gl = (renderer as Partial<WebGLRenderer>).getContext?.() as WebGL2RenderingContext | undefined;
-  const tapeParts = gl?.fenceSync ? { gl, screen: new TapeScreen(canvas), reader: new TapeReader(gl) } : null;
+  const tapeParts = gl?.fenceSync && holdsDriverBlocks(gl) ? { gl, screen: new TapeScreen(canvas), reader: new TapeReader(gl) } : null;
 
   applySize(initialArea.width, initialArea.height, initialArea.scaleFactor);
 
