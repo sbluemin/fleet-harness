@@ -1846,6 +1846,8 @@
   --admiral-composer-deck-auto-rim: color-mix(in oklab, var(--warn) 36%, var(--wdc-border));
   --admiral-composer-deck-wash: color-mix(in oklab, var(--wdc-ink-strong) 8%, transparent);
   --admiral-composer-deck-wash-hover: color-mix(in oklab, var(--wdc-ink-strong) 14%, transparent);
+  --admiral-composer-line: var(--admiral-line-day);
+  --admiral-composer-line-lit: var(--admiral-line-day-lit);
 }
 
 .the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host[data-role="admiral"],
@@ -1856,6 +1858,8 @@
   --admiral-composer-deck-auto-rim: color-mix(in oklab, var(--warn) 32%, var(--wdc-border));
   --admiral-composer-deck-wash: color-mix(in oklab, var(--wdc-ink-strong) 10%, transparent);
   --admiral-composer-deck-wash-hover: color-mix(in oklab, var(--wdc-ink-strong) 18%, transparent);
+  --admiral-composer-line: var(--admiral-line-night);
+  --admiral-composer-line-lit: var(--admiral-line-night-lit);
 }
 
 /* 전권 위임 활성 전송 버튼은 서랍 공용 .fc-composer-circle 유리 규칙 대신 금색 전송 톤을 유지한다. */
