@@ -1,10 +1,11 @@
 import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
 import { objectiveProgress, runsWithoutMissions } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "./swarm-glyph.js";
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
+import { getState } from "../../../core/client/src/integration/store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard, useCommandBoardReturnTarget } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -116,7 +117,8 @@ export function openFreshConversation(objectiveId: string, theaterId?: string, o
   const target = (theaterId || undefined) ?? known?.theaterId;
   // 부르는 쪽이 사령관을 알면(출처 따라가기) 아직 읽지 못한 보관 목표에도 사령관의 사이드바를 그대로 둔다.
   const commodoreId = owner ?? known?.commodoreId;
-  return port.open(FRESH_SURFACE_ID, { objectiveId, ...(target ? { theaterId: target } : {}), ...(commodoreId ? { commodoreId } : {}) });
+  const focusTitle = getState().objectiveRecordSearchOpen;
+  return port.open(FRESH_SURFACE_ID, { objectiveId, ...(focusTitle ? { focusTitle } : {}), ...(target ? { theaterId: target } : {}), ...(commodoreId ? { commodoreId } : {}) });
 }
 
 /**
@@ -240,6 +242,21 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   const launchRows = useLaunchRows();
   const today = useLocalTodayIso();
   const surface = useConversationSurface();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const searchTarget = surface?.surfaceId === FRESH_SURFACE_ID && surface.params.objectiveId === objectiveId
+    && surface.params.focusTitle === true ? surface : null;
+  const titleReady = !!objective && !live;
+  // 검색 결과를 연 뒤 팔레트가 포커스를 놓을 때까지 기다린다. 같은 목표를 다시 고른 경우도 포함한다.
+  useEffect(() => {
+    if (!titleReady || !searchTarget) return;
+    const frame = requestAnimationFrame(() => {
+      const title = titleRef.current;
+      if (!title || getState().objectiveRecordSearchOpen) return;
+      const doc = title.ownerDocument;
+      if (doc.activeElement === doc.body) title.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [searchTarget, titleReady]);
   const commandBoardReturnTarget = useCommandBoardReturnTarget();
   const showTopBoardReturn = surface !== null
     && commandBoardReturnTarget?.kind === "surface"
@@ -312,7 +329,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                 </button>
               )}
             </div>
-            <h2 className="objectives-fresh-title"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
+            <h2 ref={titleRef} tabIndex={-1} className="objectives-fresh-title"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
           </header>
 
           <section className="objectives-fresh-section objectives-fresh-brief-section" aria-label={t("objectives.objective.memo")}>
@@ -399,7 +416,19 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
         </div>
   );
   return (
-    <div className="objectives-fresh-conversation" style={accent}>
+    <div
+      className="objectives-fresh-conversation"
+      style={accent}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        const target = event.target;
+        if (!(target instanceof Element) || !event.currentTarget.contains(target) || target === titleRef.current) return;
+        if (target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [aria-modal="true"]')) return;
+        if (!searchTarget) return;
+        event.preventDefault();
+        titleRef.current?.focus({ preventScroll: true });
+      }}
+    >
       {runsWithoutMissions(objective.executionMode) && objective.missions.length === 0 ? startBody : (
         <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
           {startBody}

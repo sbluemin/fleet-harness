@@ -392,7 +392,11 @@ export function ObjectiveSearch({
       return;
     }
     lastPointerRef.current = null;
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // 검색과 함께 사라지는 메뉴 항목 대신 남아 있는 앰블럼으로 돌아간다.
+    previousFocusRef.current = opener?.closest("#sidebar-emblem-menu")
+      ? document.querySelector<HTMLElement>('[aria-controls="sidebar-emblem-menu"]')
+      : opener;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {

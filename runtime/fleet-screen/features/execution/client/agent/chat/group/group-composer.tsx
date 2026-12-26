@@ -7,7 +7,7 @@ import {
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
-import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
+import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton, ComposerStopButton } from "../../../composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../../composer-primitives/quote-tray.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { composerAttachmentNoticeText, composerT } from "../../../composer-primitives/messages.js";
@@ -866,8 +866,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const empty = serializedBody.trim().length === 0 && contextReferences.length === 0;
   const uploading = attachments.some((attachment) => attachment.uploading);
   const blank = empty && !hasQuotes && (attachments.length === 0 || target?.kind === "all" || target?.kind === "commodore");
-  const stopMode = text.trim().length === 0 && nodes.length === 0 && attachments.length === 0 && !hasQuotes && working.length > 0 && seated === null;
-  const stopMenuOpen = stopOpen && stopMode;
+  const canStop = working.length > 0 && seated === null;
+  const stopMenuOpen = stopOpen && canStop;
+  React.useEffect(() => {
+    if (!canStop) setStopOpen(false);
+  }, [canStop]);
 
   usePopupDismiss({
     open: stopMenuOpen,
@@ -1021,6 +1024,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         onDismiss={() => setNotice(null)}
       />
         : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); editorRef.current?.focus(); }} /> : null}
+      {canStop ? (
+        <ComposerStopButton ref={stopBtnRef} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
+          {t("group.composer.stop")}
+        </ComposerStopButton>
+      ) : null}
       {stopMenuOpen ? (
         <div ref={stopMenuRef} className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
           {actions ? <button type="button" role="menuitem" className="group-composer-pop-row" onClick={() => { void stopAll(); }}>{t("group.stop.all")}</button> : null}
@@ -1211,19 +1219,13 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             renderRefIcon={renderRefIcon}
           />
         </span>
-        {stopMode ? (
-          <ComposerSendButton ref={stopBtnRef} className="is-stop" aria-label={t("group.composer.stop")} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
-            <span className="group-composer-stop-mark" aria-hidden="true" />
-          </ComposerSendButton>
-        ) : (
-          <ComposerSendButton
-            className={seated ? "group-composer-send-action" : undefined}
-            aria-label={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : seated ? local(seated.label) : t("group.composer.send")}
-            title={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : seated ? local(seated.label) : t("group.composer.send")}
-            disabled={!actions || busy || uploading || (seated ? !!seated.unavailable : cliBlocked || blank || !!board?.actionsOnly)}
-            onClick={() => { void submit(); }}
-          />
-        )}
+        <ComposerSendButton
+          className={seated ? "group-composer-send-action" : undefined}
+          aria-label={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : seated ? local(seated.label) : t("group.composer.send")}
+          title={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : seated ? local(seated.label) : t("group.composer.send")}
+          disabled={!actions || busy || uploading || (seated ? !!seated.unavailable : cliBlocked || blank || !!board?.actionsOnly)}
+          onClick={() => { void submit(); }}
+        />
       </div>
     </div>
   );

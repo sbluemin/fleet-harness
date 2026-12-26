@@ -5680,8 +5680,16 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   font-size: var(--t-xs) !important;
 }
 
+.commissioning-card:has(> .commissioning-header + .commissioning-footer) {
+  grid-template-rows: auto auto;
+  overflow: auto;
+}
+
+.commissioning-footer .commissioning-primary-action { margin: 0; }
+
 .commissioning-footer {
   display: flex;
+  gap: 12px;
   align-items: center;
   justify-content: flex-end;
 }

@@ -17,7 +17,7 @@ import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.
 import { openTheaterInbox } from "../../workspace/client/theater-inbox/store.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { createCommodore } from "./theaters-api.js";
-import { refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
+import { readCommodoreList, refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
 
 let open = false;
 const listeners = new Set<() => void>();
@@ -47,6 +47,8 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   const layerId = usePopupLayerId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const [first] = useState(() => readCommodoreList().length === 0);
+  const [customizing, setCustomizing] = useState(false);
   const [name, setName] = useState("");
   const composingRef = useRef(false);
   const [base, setBase] = useState(() => pickMongleBase(new Set()));
@@ -138,8 +140,8 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
       }
       setZoneCommodore(commodoreId);
       openCommodoreConversation(commodoreId);
-      // 만든 사령관의 「설정」으로 착지한다 — 맨 위가 그 사령관의 Theater 목록이다.
-      openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "settings" });
+      // 첫 사령관은 설정을 거치지 않고 바로 대화를 시작한다.
+      if (!first) openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "settings" });
       onClose();
     } catch (error) {
       if (originServer !== null && getActiveServer() !== originServer) return;
@@ -173,7 +175,6 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
     restoreFocus: true,
   });
 
-  // 머리(제목·머신 선택·닫기) · 본문(큰 미리보기와 상태 줄 · 이름 · 모양 · 색) · 발(취소·만들기)이 구분선으로 나뉜다. 큰 아바타가 고른 상태를 연기한다.
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className="commodore-create-scrim" role="presentation">
@@ -186,7 +187,7 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         >
         <header className="commodore-create-head">
           <div className="commodore-create-head-start">
-            <h2 id="commodore-create-title">{t("sidebar.commodore.createTitle")}</h2>
+            <h2 id="commodore-create-title">{t(first ? "sidebar.starter.name" : "sidebar.commodore.createTitle")}</h2>
             {otherMachines.length > 0 ? <CommodoreCreateMachineSelect
               value={targetId}
               homeLabel={t("chrome.consoles.thisComputer")}
@@ -205,15 +206,14 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
           <div className="commodore-create-hero">
             <MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={112} label={alias || t("sidebar.commodore.createTitle")} decorative />
           </div>
-          <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
           <div className="commodore-create-name-group">
             <input
               ref={nameInputRef}
               className="commodore-create-name"
               value={name}
               autoFocus
-              placeholder={t("sidebar.commodore.namePlaceholder")}
-              aria-label={t("sidebar.commodore.name")}
+              placeholder={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.namePlaceholder")}
+              aria-label={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.name")}
               onChange={(event) => {
                 setName(composingRef.current ? event.target.value : clampCommodoreAlias(event.target.value));
                 setFailed(false);
@@ -230,8 +230,24 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
             />
             {nameLimitReached ? <p className="commodore-create-limit" role="status">{t("sidebar.commodore.nameLimit", { max: COMMODORE_ALIAS_MAX_LENGTH })}</p> : null}
           </div>
-          <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
-          <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
+          {first ? (
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary commodore-create-customize"
+              aria-expanded={customizing}
+              onClick={() => {
+                setCustomizing(!customizing);
+                if (customizing) nameInputRef.current?.focus();
+              }}
+            >
+              {t(customizing ? "sidebar.starter.done" : "sidebar.starter.customize")}
+            </button>
+          ) : null}
+          {!first || customizing ? <>
+            <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
+            <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
+            <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
+          </> : null}
           {targetMachine && blockedReason(targetMachine.consoleId) === null
             ? <p className="commodore-create-machine-note" role="status">{t("sidebar.commodore.createRemoteNote", { machine: targetMachine.label })}</p> : null}
         </div>

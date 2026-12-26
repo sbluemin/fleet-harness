@@ -239,6 +239,7 @@ function useActiveConsole() {
     isHome,
     kind,
     managed,
+    searchOpen: state.objectiveRecordSearchOpen,
     name: label?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer"),
     dotConnection: dotConnectionFor(state.connection, connStatus, managed.lifecycle),
   };
@@ -285,6 +286,11 @@ export function SidebarEmblemMenu() {
   useEffect(() => {
     if (menu === "devices" && rows.length === 0) setMenu(null);
   }, [menu, rows.length]);
+
+  // 단축키로 검색을 열면 바깥 누름이 없으므로 부모 메뉴도 명시적으로 닫는다.
+  useEffect(() => {
+    if (active.searchOpen) setMenu(null);
+  }, [active.searchOpen]);
 
   const menuLabel = t("chrome.system.menu");
   const triggerLabel = t("chrome.system.menuCurrent", { name: active.name });

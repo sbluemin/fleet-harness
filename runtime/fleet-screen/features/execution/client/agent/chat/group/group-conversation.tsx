@@ -60,6 +60,7 @@ import {
   type VisualAnchor,
 } from "./group-conversation-virtual.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
+import { ComposerStopHost } from "../../../composer-primitives/attachment-surface.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
@@ -255,6 +256,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   }, [itemKeys]);
 
   // 가상화 상태: 뷰포트·폭·실측 높이·창 범위·핀(포커스·선택·펼침)·창 찾기 확장 모드.
+  const [stopHost, setStopHost] = React.useState<HTMLDivElement | null>(null);
   const [viewportMetrics, setViewportMetrics] = React.useState<{ readonly height: number; readonly width: number; readonly gap: number }>({
     height: DEFAULT_VIEWPORT_HEIGHT,
     width: 720,
@@ -1480,7 +1482,11 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
         {decision && !decisionInTop && !decisionInShell ? decision.card : null}
         {decision && !decisionInTop && !decisionInShell ? decision.line : null}
         {renderComposerWithWorking ? <SentBubbleContext.Provider value={beginSend}>{renderComposerWithWorking(workingLine)}</SentBubbleContext.Provider> : <>
-          {keepWorkingChip ? <div className="group-chat-working-track">{workingLine}</div> : null}
+          {keepWorkingChip ? (
+            <div className="group-chat-working-track">
+              <div ref={setStopHost} className="group-chat-working-cluster">{workingLine}</div>
+            </div>
+          ) : null}
           {keepWorkingChip || decisionInShell
             ? null
             : decision && !decisionInTop
@@ -1491,7 +1497,9 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
           {renderedComposer ? (
             <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>
-              <SentBubbleContext.Provider value={beginSend}>{renderedComposer}</SentBubbleContext.Provider>
+              <SentBubbleContext.Provider value={beginSend}>
+                <ComposerStopHost.Provider value={stopHost}>{renderedComposer}</ComposerStopHost.Provider>
+              </SentBubbleContext.Provider>
             </div>
           ) : null}
         </>}

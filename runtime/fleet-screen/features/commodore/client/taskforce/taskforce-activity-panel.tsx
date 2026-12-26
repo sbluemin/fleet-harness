@@ -43,6 +43,7 @@ import { useObjectivePanelDrawerMode } from "../commodore-objective-panel-store.
 import { loadCommodore } from "../commodore-state.js";
 import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "../panel-fade.js";
 import { ObjectiveStatusSection } from "../objective-status-section.js";
+import { computeTaskforceMemberStatuses, type TaskforceMemberStatusKind } from "./display-model.js";
 import { taskforceT } from "./i18n.js";
 import { useTaskforce, useTaskforces } from "./state.js";
 import { taskforceAccent } from "./taskforce-accent.js";
@@ -351,23 +352,26 @@ function TaskforceActivityCommodoreRow({
   commodoreId,
   name,
   quiet,
+  status,
   language,
   onOpen,
 }: {
   readonly commodoreId: string;
   readonly name: string;
   readonly quiet: boolean;
+  readonly status?: TaskforceMemberStatusKind | undefined;
   readonly language: "ko" | "en";
   readonly onOpen: (commodoreId: string) => void;
 }) {
   const t = taskforceT(language);
   const state = useCommodoreMongleState(commodoreId);
+  const statusLabel = status ? t(`taskforce.status.${status}`) : null;
   return (
     <button
       type="button"
       className={`taskforce-activity-commodore-link${quiet ? " is-quiet" : ""}`}
       data-taskforce-activity-commodore-link={commodoreId}
-      aria-label={t("taskforce.activity.openCommodore", { name })}
+      aria-label={t("taskforce.activity.openCommodore", { name: statusLabel ? `${name} ${statusLabel}` : name })}
       onClick={() => onOpen(commodoreId)}
     >
       <CommodoreAvatar
@@ -379,6 +383,7 @@ function TaskforceActivityCommodoreRow({
         className="taskforce-activity-commodore-avatar"
       />
       <span className="taskforce-activity-commodore-name">{name}</span>
+      {statusLabel ? <span className="taskforce-activity-commodore-status">{statusLabel}</span> : null}
     </button>
   );
 }
@@ -631,6 +636,19 @@ export function TaskforceActivityPanel({
   const sectionIdBase = useId();
   const summary = useTaskforceActivitySummary(id, undefined, language);
 
+  const { state, entries, judging, reviewing, outcomes } = useTaskforce(id);
+  const memberStatuses = useMemo(() => {
+    const statuses = computeTaskforceMemberStatuses({
+      members: state?.members ?? [],
+      entries,
+      judging,
+      reviewing,
+      outcomes,
+      chainPaused: state?.chain?.paused === true,
+    });
+    return new Map(statuses.map(({ commodoreId, kind }) => [commodoreId, kind] as const));
+  }, [state?.members, state?.chain?.paused, entries, judging, reviewing, outcomes]);
+
   const normalizedQuery = query.trim().toLowerCase();
   const searchActive = normalizedQuery.length > 0;
 
@@ -653,9 +671,11 @@ export function TaskforceActivityPanel({
         (item) => (filter === "all" || filter === "done") && (nameMatches || objectiveMatchesQuery(item, normalizedQuery)),
       );
 
+      // 답변 검토와 목표 진행은 별개다. 답을 마친 사령관의 진행 목표도 계속 보여 준다.
+      if (filter === "active" && matchingOpen.length === 0 && memberStatuses.get(branch.commodoreId) !== "reviewing") continue;
       const showBranch = filter === "done"
         ? matchingCompleted.length > 0
-        : (!searchActive && filter === "all")
+        : (!searchActive && (filter === "all" || filter === "active"))
           || nameMatches
           || matchingOpen.length > 0
           || matchingCompleted.length > 0;
@@ -684,7 +704,7 @@ export function TaskforceActivityPanel({
       visibleBranches: branches,
       visibleObjectiveCount: objectiveTotal,
     };
-  }, [filter, normalizedQuery, searchActive, summary.branches]);
+  }, [filter, memberStatuses, normalizedQuery, searchActive, summary.branches]);
 
   const lastRowRef = useRef<string | null>(null);
   const detailOpen = expandedObjectiveId !== null;
@@ -884,7 +904,11 @@ export function TaskforceActivityPanel({
                   aria-label={`${filterLabel(filter)} · ${t("taskforce.activity.clearFilter")}`}
                   onClick={() => setTaskforceActivityFilter("all")}
                 >
-                  <span>{t("taskforce.activity.activeFilterSummary", { filter: filterLabel(filter), shown: visibleObjectiveCount, total: summary.totalCount })}</span>
+                  <span>{t("taskforce.activity.activeFilterSummary", {
+                    filter: filterLabel(filter),
+                    shown: filter === "active" ? visibleBranches.length : visibleObjectiveCount,
+                    total: filter === "active" ? summary.branches.length : summary.totalCount,
+                  })}</span>
                   <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
                 </button>
               </div>
@@ -925,6 +949,7 @@ export function TaskforceActivityPanel({
                               commodoreId={branch.commodoreId}
                               name={branch.name}
                               quiet={!branch.hasAnyRoomObjectives}
+                              status={memberStatuses.get(branch.commodoreId)}
                               language={language}
                               onOpen={handleOpenCommodore}
                             />

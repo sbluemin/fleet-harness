@@ -90,52 +90,55 @@ export function CommissioningOverlay({ state }: CommissioningOverlayProps) {
             <p>{t(hasCommodores ? "chrome.commissioning.readyBody" : "sidebar.starter.body")}</p>
           </header>
 
-          <ol className="commissioning-steps">
-            <li className="commissioning-step is-current">
-              <span className="commissioning-step-node" aria-hidden="true">1</span>
-              <div className="commissioning-step-body">
-                <h3>{t(hasCommodores ? "chrome.commissioning.step2Title" : "chrome.commissioning.createTitle")}</h3>
-                <p>{t(hasCommodores ? "chrome.commissioning.step2Body" : "chrome.commissioning.createBody")}</p>
-                {!hasCommodores ? (
-                  <button
-                    type="button"
-                    ref={(node) => {
-                      primaryActionRef.current = node;
-                    }}
-                    className="commissioning-primary-action"
-                    onClick={handleCreateCommodore}
-                  >
-                    {t("chrome.commissioning.createArrow")}
-                  </button>
-                ) : onObjectivesRoute ? (
-                  <button
-                    type="button"
-                    ref={(node) => {
-                      primaryActionRef.current = node;
-                    }}
-                    className="commissioning-primary-action"
-                    onClick={closeOnboarding}
-                  >
-                    {t("chrome.commissioning.startHereArrow")}
-                  </button>
-                ) : (
-                  <Link
-                    ref={(node) => {
-                      primaryActionRef.current = node;
-                    }}
-                    className="commissioning-primary-action"
-                    to="/objectives"
-                    onClick={closeOnboarding}
-                  >
-                    {t("chrome.commissioning.goToObjectiveRecordsArrow")}
-                  </Link>
-                )}
-              </div>
-            </li>
-          </ol>
+          {hasCommodores ? (
+            <ol className="commissioning-steps">
+              <li className="commissioning-step is-current">
+                <span className="commissioning-step-node" aria-hidden="true">1</span>
+                <div className="commissioning-step-body">
+                  <h3>{t("chrome.commissioning.step2Title")}</h3>
+                  <p>{t("chrome.commissioning.step2Body")}</p>
+                  {onObjectivesRoute ? (
+                    <button
+                      type="button"
+                      ref={(node) => {
+                        primaryActionRef.current = node;
+                      }}
+                      className="commissioning-primary-action"
+                      onClick={closeOnboarding}
+                    >
+                      {t("chrome.commissioning.startHereArrow")}
+                    </button>
+                  ) : (
+                    <Link
+                      ref={(node) => {
+                        primaryActionRef.current = node;
+                      }}
+                      className="commissioning-primary-action"
+                      to="/objectives"
+                      onClick={closeOnboarding}
+                    >
+                      {t("chrome.commissioning.goToObjectiveRecordsArrow")}
+                    </Link>
+                  )}
+                </div>
+              </li>
+            </ol>
+          ) : null}
 
           <footer className="commissioning-footer">
             <button type="button" className="commissioning-skip" onClick={closeOnboarding}>{t("chrome.commissioning.skip")}</button>
+            {!hasCommodores ? (
+              <button
+                type="button"
+                ref={(node) => {
+                  primaryActionRef.current = node;
+                }}
+                className="commissioning-primary-action"
+                onClick={handleCreateCommodore}
+              >
+                {t("sidebar.starter.name")}
+              </button>
+            ) : null}
           </footer>
         </section>
       </div>
