@@ -1,4 +1,3 @@
-import { isExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -20,6 +19,7 @@ import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
 import { openChatFile } from "./chat-file.js";
+import { readObjectiveSummaries } from "./objective-summaries.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getBoundActiveServerAccess, type ActiveServerAccess } from "../runtime/server-bucket.js";
 
@@ -27,7 +27,6 @@ import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOption
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { resolveObjectiveRuntimeActivity } from "../../../../features/execution/client/objective-activity.js";
 import { AgentConversation, AgentDecisionCard } from "../../../../features/execution/client/agent/index.js";
 import { clearObjectiveStatusDetail, setObjectiveStatusDetail } from "../../../../features/execution/client/objective-marks.js";
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "./objective-records-sse.js";
@@ -36,7 +35,7 @@ import { getArenaInsets, subscribeArenaInsets } from "../../../../features/works
 import { theaterInboxCapability } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface, subscribeConversationSurface, type ConversationSurfaceSelection } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { clearObjectiveRuntime, dismissNotificationsForObjective, focusObjective, getState, ownObjectiveRuntime,
+import { clearObjectiveRuntime, dismissNotificationsForObjective, focusObjective, getState,
   raiseObjectiveNotification, setObjectiveRuntime, setObjectiveRuntimeHydration } from "./store.js";
 
 /** 그 폴더를 지금 가진 사령관들 — 같은 폴더를 여러 사령관이 나눌 수 있다. */
@@ -241,28 +240,7 @@ export function createHostCapabilities(
     },
     consoleState: {
       getTheaters: () => readCommodoreList().flatMap((owner) => owner.theaters.filter((theater) => theater.status === "available").map((theater) => ({ id: theater.theaterId, label: theater.label }))),
-      // 기본은 사이드바와 같은 목록(구성원 제외)이다 — 목록을 읽는 플러그인이 따로 거르지 않아도 된다.
-      // 구성원을 거느리는 플러그인(목표)만 nested 로 부모와 함께 읽는다.
-      // nested 읽기의 부모 요약은 끌어올리기 전 자기 활동(ownActivity)도 싣는다 — 같은 규칙(resolveObjectiveRuntimeActivity)을 원 런타임에 쓴다.
-      // 활동은 표시 어휘가 아니라 원시 값이다(background 를 접지 않는다) — 플러그인 계약이고, 접는 것은 각 표면의 표시 몫이다.
-      getObjectiveRecords: (options) => {
-        const snapshot = getState();
-        const nested = options?.nested === true;
-        const objectiveRecords = nested ? [...snapshot.objectiveRecords, ...snapshot.nestedObjectiveRecords] : snapshot.objectiveRecords;
-        const parents = nested ? new Set(snapshot.nestedObjectiveRecords.map((objectiveRecord) => objectiveRecord.parentObjectiveId)) : null;
-        const own = parents && parents.size > 0 ? ownObjectiveRuntime() : null;
-        return objectiveRecords.map((objectiveRecord) => ({
-          id: objectiveRecord.id,
-          commodoreId: objectiveRecord.commodoreId,
-          theaterId: objectiveRecord.theaterId,
-          type: "agent",
-          title: objectiveRecord.title,
-          ...(isExecutionMode(objectiveRecord.executionMode) ? { executionMode: objectiveRecord.executionMode } : {}),
-          activity: resolveObjectiveRuntimeActivity(objectiveRecord, snapshot.objectiveRecordRuntime),
-          ...(nested && objectiveRecord.parentObjectiveId ? { parentObjectiveId: objectiveRecord.parentObjectiveId } : {}),
-          ...(own && parents!.has(objectiveRecord.id) ? { ownActivity: resolveObjectiveRuntimeActivity(objectiveRecord, own) } : {}),
-        }));
-      },
+      getObjectiveRecords: readObjectiveSummaries,
       getActiveTheaterId: getViewedTheaterId,
       getViewedTheaterId,
       getViewedCommodoreId,

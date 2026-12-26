@@ -93,6 +93,7 @@ import {
   AgentConversation,
   AgentDecisionCard,
 } from "../../../../features/execution/client/agent/index.js";
+import { startAgentConnection } from "../../../../features/execution/client/agent/connection.js";
 import {
   bindGroupClusterSource,
   GroupClusterProvider,
@@ -127,8 +128,18 @@ import { fetchObjectiveRecords } from "../integration/api.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { observeStateMotion } from "../integration/state-motion.js";
+import { FeatureRegistryProvider, partialFeatureRegistry } from "../integration/feature-registry-context.js";
+import { readObjectiveSummaries } from "../integration/objective-summaries.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
-import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
+import {
+  clearObjectiveRuntime,
+  getState,
+  hydrateServerObjectiveRecords,
+  setActiveTheme,
+  setObjectiveRuntime,
+  setObjectiveRuntimeHydration,
+  subscribe as subscribeConsoleStore,
+} from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
 import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useSlotValue } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
@@ -1266,6 +1277,17 @@ function createWriteFreeStorageBackend(source: DeviceStorage | null): DeviceStor
   };
 }
 
+const companionRegistry = partialFeatureRegistry({ objectiveRecordClusters: objectivesClusterSource });
+
+/** 목표 목록, 상태, @참조, 태스크포스 활동은 레지스트리에서, 대화는 `GroupClusterProvider`에서 같은 목표를 읽는다. */
+function CompanionObjectivesProvider({ children }: { readonly children: ReactNode }) {
+  return (
+    <FeatureRegistryProvider value={companionRegistry}>
+      <GroupClusterProvider value={objectivesClusterSource}>{children}</GroupClusterProvider>
+    </FeatureRegistryProvider>
+  );
+}
+
 /**
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
@@ -1523,8 +1545,13 @@ export function mountCompanionChat(
           .filter((theater) => theater.status === "available")
           .map((theater) => ({ id: theater.theaterId, label: theater.label }))),
       getViewedCommodoreId: () => null,
+      getObjectiveRecords: readObjectiveSummaries,
+      getObjectiveRuntimeHydration: () => getState().objectiveRecordRuntimeHydration,
       getConnection: () => uiStore.get().connection,
-      subscribe: (listener) => uiStore.subscribe(listener),
+      subscribe: (listener) => {
+        const offs = [uiStore.subscribe(listener), subscribeConsoleStore(listener)];
+        return () => { for (const off of offs) off(); };
+      },
     },
     experiments: {
       read: () => getGlobalSettingsStoreState().state?.experiments ?? DEFAULT_EXPERIMENT_SETTINGS,
@@ -1615,7 +1642,8 @@ export function mountCompanionChat(
     },
     consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
-    objectiveRecords: baseCaps.objectiveRecords,
+    // 이 창에는 목표의 대화가 설 자리가 없다. 콘솔이 가운데로 옮기는 곳에서 콘솔 창을 연다.
+    objectiveRecords: { ...baseCaps.objectiveRecords, focus: (objectiveId) => { openInMainWindow({ objectiveId }); } },
     preferences: baseCaps.preferences,
     runtime: baseCaps.runtime,
     rail: baseCaps.rail,
@@ -1644,6 +1672,14 @@ export function mountCompanionChat(
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
+  // 목표가 일하는지, 답을 기다리는지는 세션 소식이 말한다. 콘솔과 같은 연결이 활성 서버 하나만 듣는다. 알림은 제독 곁의 말이 맡아 여기서 내지 않는다.
+  setObjectiveRuntimeHydration("pending");
+  cleanups.push(startAgentConnection({
+    objectiveRecords: baseCaps.objectiveRecords,
+    notifications: baseCaps.notifications,
+    runtime: { set: setObjectiveRuntime, clear: clearObjectiveRuntime, setHydration: setObjectiveRuntimeHydration },
+    refreshObjectiveRecords: baseCaps.api.resync,
+  }));
   cleanups.push(installCommodoreBoard(companionBoard));
   bindGroupClusterSource(objectivesClusterSource);
   publishConversationClusters(objectivesClusterSource.get());
@@ -1686,7 +1722,7 @@ export function mountCompanionChat(
     <StrictMode>
       <ScreenRuntimeProvider value={runtimeValue}>
         <ComposerTopEntriesProvider value={companionComposerTopEntries}>
-          <GroupClusterProvider value={objectivesClusterSource}>
+          <CompanionObjectivesProvider>
             <ScreenPopupLayerProvider screenRoot={root} target="console-area">
               <CompanionChatApp
                 getZoomFactor={options.getZoomFactor}
@@ -1703,7 +1739,7 @@ export function mountCompanionChat(
                 onSelectServer={options.onSelectServer}
               />
             </ScreenPopupLayerProvider>
-          </GroupClusterProvider>
+          </CompanionObjectivesProvider>
         </ComposerTopEntriesProvider>
       </ScreenRuntimeProvider>
     </StrictMode>,
