@@ -117,6 +117,15 @@
 @container companion-chat (max-height: 440px) {
   /* 창보다 긴 대화상자는 닫기 단추 아래에서 시작해 굴려 본다. */
   .companion-flow .command-board-scrim { place-items: start center; padding: 40px var(--space-2) var(--space-2); overflow-y: auto; }
+  /* 보내는 단추는 굴리지 않아도 보인다. */
+  .companion-flow .command-board-modal-foot {
+    position: sticky;
+    bottom: 0;
+    margin: 0 calc(var(--space-4) * -1) calc(var(--space-4) * -1);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    border-radius: 0 0 var(--dialog-radius) var(--dialog-radius);
+    background: var(--popover-face);
+  }
   .companion-flow { --conversation-top-row: 38px; }
   .companion-flow-admiral { left: 8px; bottom: 2px; width: 46px; height: 46px; }
   .companion-flow-admiral canvas, .companion-flow-admiral img { width: 46px; height: 46px; }

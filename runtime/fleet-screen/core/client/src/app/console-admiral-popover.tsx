@@ -22,8 +22,10 @@ import type { CompanionWorkArea } from "../../../../features/companion/shared/co
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
+import { useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { ContextRailZone } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { useT } from "../i18n/index.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
@@ -34,7 +36,7 @@ import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
-const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty";
+const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
 const NARROW_MARGIN_PX = 14;
 const FLOW_NAVIGATION = { openObjective: openCommanderConversation, openArchive: openConsoleArchive };
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
@@ -226,12 +228,14 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const moves = useCardMoves(placed);
   const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
+  const tc = useT();
+  const flowOpen = useCommandBoardOpen() && talk.form === "chat";
   return (
     <section
       ref={bindShellRef}
       className="companion-chat-shell companion-chat-card console-admiral-popover"
       role="region"
-      aria-label={t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
+      aria-label={flowOpen ? tc("commandBoard.title") : t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
       data-form={talk.form}
       data-placed={placed || undefined}
       data-moves={closing ? undefined : moves}

@@ -18,6 +18,7 @@ import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../..
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../../core/client/src/chrome/pane/column-split-divider.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import type { GoalDraftPlace } from "./command-board-store.js";
 import {
   captureElementScrollSnapshot,
   getServerScrollMemory,
@@ -72,7 +73,9 @@ import {
   getQuickDraft,
   readCommandBoardColumn,
   recordCardInstruction,
+  readGoalDraft,
   rememberCommandBoardColumn,
+  saveGoalDraft,
   setFirstObjectiveRequest,
   recordCommandBoardMove,
   reconcileCommandBoardMoves,
@@ -725,9 +728,13 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   useEffect(() => {
     if (store.moves.size) reconcileCommandBoardMoves(board.items, activeServer);
   }, [activeServer, board.items, store.moves]);
-  const [modal, setModal] = useState<ActiveModal | null>(null);
+  // 대화에 다녀오는 동안 쓰던 새 목표는 쓰던 자리에서 잇는다.
+  const [modal, setModal] = useState<ActiveModal | null>(() => {
+    const draft = readGoalDraft("create", activeServer);
+    return draft && { kind: "create", defaultCommodoreId: draft.commodoreId };
+  });
 
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(() => readGoalDraft("add", activeServer) !== null);
   const [quickAddCommodoreId, setQuickAddCommodoreId] = useState<string | null>(null);
   // 카드별 빠른 지시 트레이 — 보드 전체에서 한 번에 한 카드만 열린다. 닫힘 언마운트 횟수는 FLIP 서명에 반영한다.
   const [quickInstructCardId, setQuickInstructCardId] = useState<string | null>(null);
@@ -856,7 +863,10 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
     setCommandBoardSelectedCardId(null);
     if (reason === "escape") restoreCardTriggerFocus();
   });
-  useBoardPopupDismiss(modal !== null, modalLayerRef, () => setModal(null));
+  useBoardPopupDismiss(modal !== null, modalLayerRef, () => {
+    saveGoalDraft("create", null, activeServer);
+    setModal(null);
+  });
   useBoardPopupDismiss(pendingMove !== null, moveBarRef, closeMove);
   useBoardPopupDismiss(personHoldMove !== null, holdModalRef, () => setPersonHoldMove(null));
 
@@ -950,6 +960,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();
+          saveGoalDraft("add", null, activeServer);
           setQuickAddOpen(false);
         } else if (searchOpen || searchQuery) {
           event.stopPropagation();
@@ -970,7 +981,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
+  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
 
   const inTriage = store.viewMode === "triage";
   // Grouped lanes still share the board unless filtered to one owner.
@@ -2097,6 +2108,8 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                                     <InlineQuickAddComposer
                                       commodores={board.commodores}
                                       initialCommodoreId={quickAddCommodoreId ?? defaultCreateCommodoreId() ?? board.commodores[0]!.id}
+                                      place="add"
+                                      server={activeServer}
                                       onClose={() => setQuickAddOpen(false)}
                                       onSent={handleObjectiveSent}
                                     />
@@ -2597,6 +2610,8 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
           motion={createMotion}
           commodores={board.commodores}
           initialCommodoreId={modal?.defaultCommodoreId ?? board.commodores[0]?.id ?? ""}
+          place="create"
+          server={activeServer}
           onClose={() => setModal(null)}
           onSent={handleObjectiveSent}
         />
@@ -4134,20 +4149,30 @@ function CommandBoardQuickTray({
 interface ObjectivePromptProps {
   readonly commodores: readonly CommandBoardCommodore[];
   readonly initialCommodoreId: string;
+  readonly place: GoalDraftPlace;
+  readonly server: ServerStore | null;
   readonly onClose: () => void;
   readonly onSent: (commodoreId: string, receipt: CommodoreMessageReceipt | undefined, text: string) => void;
 }
 
 /** 두 입구에서 본문과 진행 의도를 따로 편집한다. 받는 사람이 사라지면 다른 사령관에게 대신 보내지 않는다. */
-function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }: ObjectivePromptProps) {
+function useObjectivePrompt({ commodores, initialCommodoreId, place, server, onClose, onSent }: ObjectivePromptProps) {
   const t = useT();
-  const [commodoreId, setCommodoreId] = useState(initialCommodoreId);
+  const [draft] = useState(() => readGoalDraft(place, server));
+  const [commodoreId, setCommodoreId] = useState(draft?.commodoreId ?? initialCommodoreId);
   const selected = commodores.find((comm) => comm.id === commodoreId);
-  const [intent, setIntent] = useState<"register" | "run" | null>(null);
-  const [text, setText] = useState("");
+  const [intent, setIntent] = useState<"register" | "run" | null>(draft?.intent ?? null);
+  const [text, setText] = useState(draft?.text ?? "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 플로우가 대화로 물러나도 쓰던 글이 남는다. 사람이 스스로 닫거나 보내면 지운다.
+  useEffect(() => { saveGoalDraft(place, { commodoreId, intent, text }, server); }, [commodoreId, intent, place, server, text]);
+  const close = () => {
+    saveGoalDraft(place, null, server);
+    onClose();
+  };
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
@@ -4163,7 +4188,8 @@ function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }:
     setError(null);
     try {
       const receipt = await messageCommodore(selected.id, prefix + text.trim());
-      if (inputRef.current?.isConnected) onClose();
+      if (inputRef.current?.isConnected) close();
+      else saveGoalDraft(place, null, server);
       onSent(selected.id, receipt, text.trim());
     } catch (caught) {
       const code = caught instanceof Error && caught.message ? caught.message : "failed";
@@ -4207,13 +4233,13 @@ function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }:
       }
     },
   };
-  return { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error };
+  return { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error, close };
 }
 
 function InlineQuickAddComposer(props: ObjectivePromptProps) {
   const t = useT();
-  const { commodores, onClose } = props;
-  const { selected, setCommodoreId, presets, input, submit, canSend, sending, error } = useObjectivePrompt(props);
+  const { commodores } = props;
+  const { selected, setCommodoreId, presets, input, submit, canSend, sending, error, close: onClose } = useObjectivePrompt(props);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -4424,8 +4450,8 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
 }) {
   const t = useT();
   const toneOf = useAvatarToneOf();
-  const { layerRef, commodores, motion, onClose } = props;
-  const { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error } = useObjectivePrompt(props);
+  const { layerRef, commodores, motion } = props;
+  const { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error, close: onClose } = useObjectivePrompt(props);
   const hintId = useId();
   const [hint, submitLabel] = intent === "register"
     ? [t("commandBoard.create.registerHint"), t("commandBoard.create.submitRegister")]

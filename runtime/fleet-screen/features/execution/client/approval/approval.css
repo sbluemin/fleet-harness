@@ -157,7 +157,7 @@
 }
 .approval-entry.is-low .approval-entry-bar { background: var(--coral); }
 
-/* 좁은 열(72px) 버튼 — 목표 보드 좁은 버튼(.side-bar-command-board-compact)과 치수 대칭 */
+/* 좁은 열(72px) 버튼 */
 .approval-entry.is-compact {
   display: inline-grid;
   place-items: center;

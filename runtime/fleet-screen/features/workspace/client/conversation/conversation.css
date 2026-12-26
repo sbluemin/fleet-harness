@@ -2876,7 +2876,6 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   .side-bar-cluster-row-title,
   .side-bar-tool-title-crest,
   .side-bar-cluster-row-fraction,
-  .side-bar-command-board-label,
   .sidebar-roster-failure-text
 ) {
   text-shadow: var(--world-sidebar-text-shadow);
@@ -2886,8 +2885,6 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
   .side-bar-theater-header.is-current,
   .side-bar-cluster-row--active,
-  .side-bar-command-board-row.is-active,
-  .side-bar-command-board-compact.is-active,
   .the-world-portal-btn.is-active,
   .the-world-portal-compact.is-active
 ) {
@@ -2923,8 +2920,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
-  .unified-machine-chip,
-  .side-bar-archive-inline-count
+  .unified-machine-chip
 ) {
   background: var(--world-sidebar-chip-bg);
   border-color: var(--world-sidebar-chip-border);

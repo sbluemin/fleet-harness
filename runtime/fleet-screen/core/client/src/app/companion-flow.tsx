@@ -23,8 +23,8 @@ export function CompanionFlow({ language, admiralFace, partnerName, navigation, 
   /** 돌아가면 이어질 대화의 상대. */
   readonly partnerName: string;
   readonly navigation: FlowNavigation;
-  /** 대화로 돌아간다. */
-  readonly onBack: () => void;
+  /** 대화로 돌아간다. 제독이 없는 서버에는 돌아갈 대화가 없다. */
+  readonly onBack: (() => void) | null;
   /** Esc로 물러난다. 플로우로 새로 연 창이면 창이 닫힌다. */
   readonly onLeave: () => void;
 }) {
@@ -52,9 +52,11 @@ export function CompanionFlow({ language, admiralFace, partnerName, navigation, 
   return (
     <div ref={rootRef} className="companion-flow" tabIndex={-1} data-testid="companion-flow">
       <CommandBoardStage navigation={navigation} />
-      <button type="button" className="companion-flow-admiral" aria-label={label} title={label} data-testid="companion-flow-admiral" onClick={onBack}>
-        <AdmiralAvatar {...admiralFace} size={58} decorative testId="companion-flow-admiral-avatar" />
-      </button>
+      {onBack ? (
+        <button type="button" className="companion-flow-admiral" aria-label={label} title={label} data-testid="companion-flow-admiral" onClick={onBack}>
+          <AdmiralAvatar {...admiralFace} size={58} decorative testId="companion-flow-admiral-avatar" />
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -150,15 +150,17 @@ function CompanionAdmiralStageContent({
     cancelFocus.current = focusPartnerComposer(stage);
   }, [stage]);
   // 플로우는 대화를 밀어내지 않고 그 위에 선다. 상대, 쓰던 글, 읽던 자리는 뒤에 그대로 있다.
-  const flowOpen = useCommandBoardOpen() && chatting;
+  // 제독이 없는 서버에서도 플로우는 선다.
+  const chatForm = talk.form === "chat";
+  const flowOpen = useCommandBoardOpen() && chatForm;
   const heardFlow = useRef(0);
   useLayoutEffect(() => {
-    if (!chatting || heardFlow.current === talk.selectionNonce) return;
+    if (!chatForm || heardFlow.current === talk.selectionNonce) return;
     heardFlow.current = talk.selectionNonce;
     // 갈래가 플로우를 골랐으면 플로우를, 다른 것을 골랐으면 그것이 보이는 대화를 앞에 둔다.
     if (!talk.openFlow) closeCommandBoard();
     else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
-  }, [chatting, talk.openFlow, talk.selectionNonce]);
+  }, [chatForm, talk.openFlow, talk.selectionNonce]);
   const backToChat = useCallback((id: string | null): void => {
     closeCommandBoard();
     turnTo(id);
@@ -475,7 +477,7 @@ function CompanionAdmiralStageContent({
             admiralFace={admiralFace}
             partnerName={partner?.name ?? t("admiral.name")}
             navigation={flow}
-            onBack={() => backToChat(partnerId)}
+            onBack={enabled ? () => backToChat(partnerId) : null}
             onLeave={leaveCommandBoard}
           />,
           flowHost,

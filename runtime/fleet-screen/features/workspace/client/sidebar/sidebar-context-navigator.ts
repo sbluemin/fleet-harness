@@ -4,7 +4,6 @@ export type SidebarScreenContext = WorldForegroundContext;
 
 export interface SidebarWorldPort {
   readonly getContext: () => SidebarScreenContext;
-  readonly suspend: () => void;
   readonly focusCommodore: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
@@ -34,7 +33,6 @@ export interface SidebarContextActions {
   readonly reselectCommodore: (commodoreId: string) => void;
   readonly openObjective: (commodoreId: string, objectiveId: string, worldObjectiveId?: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
-  readonly openConsoleSurface: (openSurface: () => void, toggleInConsole?: () => void) => void;
 }
 
 /**
@@ -59,9 +57,6 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         deps.closeStageView();
         deps.openTaskforceInConsole(taskforceId);
       },
-      openConsoleSurface: (openSurface, toggleInConsole) => {
-        (toggleInConsole ?? openSurface)();
-      },
     },
     world: {
       openCommodore: (commodoreId) => {
@@ -80,10 +75,6 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         (deps.syncTaskforceInWorld ?? deps.openTaskforceInConsole)(taskforceId);
         deps.theWorld.openTaskforce(taskforceId);
       },
-      openConsoleSurface: (openSurface) => {
-        deps.theWorld.suspend();
-        openSurface();
-      },
     },
   };
 
@@ -96,8 +87,6 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
     openObjective: (commodoreId, objectiveId, worldObjectiveId) =>
       resolve().openObjective(commodoreId, objectiveId, worldObjectiveId),
     openTaskforce: (taskforceId) => resolve().openTaskforce(taskforceId),
-    openConsoleSurface: (openSurface, toggleInConsole) =>
-      resolve().openConsoleSurface(openSurface, toggleInConsole),
   };
 }
 

@@ -58,6 +58,8 @@ interface ReviewOrigin extends DecisionPacketResume {
 
 /** 플로우가 서는 제독 채팅창. 모바일 배치처럼 묶인 창이 없으면 상태만 바뀐다. */
 export interface FlowWindow {
+  /** 창을 띄울 수 있는가. 서버와 이어질 수 없는 동안에는 띄우지 않는다. */
+  canShow(): boolean;
   /** 창이 채팅으로 떠 있는가. */
   isShown(): boolean;
   /** 창을 띄운다. 이미 떠 있으면 그대로 둔다. */
@@ -209,8 +211,18 @@ export function getQuickDraft(key: string, server: ServerStore | null) {
   return draft;
 }
 
+/** 새 목표를 쓰는 두 자리. 글과 고른 것이 서로 섞이지 않는다. */
+export type GoalDraftPlace = "create" | "add";
+export interface GoalDraft {
+  readonly commodoreId: string;
+  readonly intent: "register" | "run" | null;
+  readonly text: string;
+}
+
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
+  /** 플로우가 화면에서 내려가도 남는, 아직 보내지 않은 새 목표. 화면을 다시 그리지 않는다. */
+  readonly goalDrafts: Map<GoalDraftPlace, GoalDraft>;
   readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
   firstRequest: CommandBoardStoreState["firstRequest"];
   instructions: CommandBoardStoreState["instructions"];
@@ -239,6 +251,17 @@ interface CommandBoardBucket {
   snapshot: CommandBoardStoreState;
 }
 
+export function readGoalDraft(place: GoalDraftPlace, server: ServerStore | null): GoalDraft | null {
+  return resolveBucket(server).goalDrafts.get(place) ?? null;
+}
+
+/** 빈 글은 남기지 않는다. */
+export function saveGoalDraft(place: GoalDraftPlace, draft: GoalDraft | null, server: ServerStore | null): void {
+  const { goalDrafts } = resolveBucket(server);
+  if (draft?.text.trim()) goalDrafts.set(place, draft);
+  else goalDrafts.delete(place);
+}
+
 interface CommandBoardBucketPatch {
   firstRequest?: CommandBoardStoreState["firstRequest"];
   instructions?: CommandBoardStoreState["instructions"];
@@ -257,7 +280,7 @@ interface CommandBoardBucketPatch {
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     firstRequest: bucket.firstRequest,
@@ -297,6 +320,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     server,
     ...base,
     quickDrafts: new Map(),
+    goalDrafts: new Map(),
     suspendedForWorld: false,
     column: null,
     keptConditions: null,
@@ -308,6 +332,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
 function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.unifiedOnEntry = false;
   bucket.quickDrafts.clear();
+  bucket.goalDrafts.clear();
   bucket.firstRequest = null;
   bucket.instructions = new Map();
   bucket.moves = new Map();
@@ -463,6 +488,7 @@ export function openCommandBoard(
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
+  if (server === getActiveServer() && flowWindow?.canShow() === false) return false;
   const showing = bucket.open && (flowWindow?.isShown() ?? true);
   // 월드나 질문에 답하던 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
   const returning = bucket.suspendedForWorld || bucket.resumeReview !== null;
@@ -541,7 +567,7 @@ export function rememberCommandBoardColumn(column: CommandBoardColumnId, server:
 /** `direct`는 창이 플로우로 새로 떴다는 뜻이다. 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
 export function openWholeCommandBoard({ direct = false }: { readonly direct?: boolean } = {}): void {
   const bucket = resolveBucket();
-  if (bucket.open && (flowWindow?.isShown() ?? true)) return;
+  if (flowWindow?.canShow() === false || (bucket.open && (flowWindow?.isShown() ?? true))) return;
   settleNarrowed(bucket);
   if (hasBoardConditions(bucket)) bucket.keptConditions = pickBoardConditions(bucket);
   const kept = bucket.keptConditions;
@@ -604,6 +630,7 @@ export function clearCommandBoardWorldReturn(targetServer?: ServerStore | null):
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
+  if (flowWindow?.canShow() === false) return false;
   if (bucket.open && (flowWindow?.isShown() ?? true)) {
     leaveCommandBoard();
     return true;

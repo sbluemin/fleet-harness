@@ -556,12 +556,12 @@ describe("plugin stage shell integration", () => {
       closeStageView: () => calls.push("stage:close"),
     });
 
-    // 1. Enter The World -> foreground is "world", opening Objectives suspends The World without unloading.
+    // 1. Enter The World -> foreground is "world", suspending keeps The World loaded.
     enterTheWorld({ reducedMotion: true });
     expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
-    nav.openConsoleSurface(() => calls.push("console:commandBoard"), () => calls.push("console:toggleCommandBoard"));
+    theWorldPort.suspend();
     expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
-    expect(calls).toEqual(["world:suspend", "console:commandBoard"]);
+    expect(calls).toEqual(["world:suspend"]);
 
     // 2. While suspended in background, sidebar clicks MUST route to normal Console chat, never in-world jump.
     calls.length = 0;
