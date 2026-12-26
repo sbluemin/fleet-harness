@@ -81,8 +81,18 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
   const isRemoteFullMobile = deps.isRemoteFullMobile ?? (() => false);
   const withSurface = <T extends object>(req: IncomingMessage, body: T) => ({ ...body, surfaceMode: surfaceMode(req) });
   const executionHost = (): BrowserExecutionHost => browserService.availability().executionHost;
+
+  function reply(res: ServerResponse, status: number, body: unknown): true {
+    writeJson(res, status, body);
+    return true;
+  }
+
+  function replyError(res: ServerResponse, status: number, error: string): true {
+    return reply(res, status, { error });
+  }
+
   return async ({ req, res, pathname }) => {
-    if (!isWriteAdmitted(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
+    if (!isWriteAdmitted(req)) { return replyError(res, 404, "not_found"); }
     if (pathname === VIEWER_FRAME_PATH || pathname === VIEWER_UNWATCH_PATH) return serveViewer(req, res, pathname);
     if (pathname === DESKTOP_BROWSER_VIEWER_STREAM_PATH) {
       return serveViewerStream(req, res, { desktopEngine, browserService, viewerFrameRead, executionHost, withSecurityHeaders, writeJson, readUrl });
@@ -90,32 +100,30 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (pathname === DESKTOP_BROWSER_VIEWER_PATH || pathname === DESKTOP_BROWSER_VIEWER_EVENTS_PATH) {
       // 보기 전용 셸(이 Console 을 관리하지 않는 Desktop)이 읽는 투영 — 프레임 읽기와 같은 입장 규칙이다.
       const admission = viewerFrameRead(req);
-      if (admission !== "ok") { writeJson(res, admission === "unauthorized" ? 401 : 403, { error: admission === "unauthorized" ? "unauthorized" : "forbidden" }); return true; }
-      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (pathname === DESKTOP_BROWSER_VIEWER_PATH) { res.setHeader("Cache-Control", "no-store"); writeJson(res, 200, browserService.viewerSnapshot(BROWSER_GLOBAL_ID, { remoteControl: surfaceMode(req) === "remote" })); return true; }
-      if (!deps.subscribeViewer) { writeJson(res, 404, { error: "not_found" }); return true; }
+      if (admission !== "ok") { return reply(res, admission === "unauthorized" ? 401 : 403, { error: admission === "unauthorized" ? "unauthorized" : "forbidden" }); }
+      if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
+      if (pathname === DESKTOP_BROWSER_VIEWER_PATH) { res.setHeader("Cache-Control", "no-store"); return reply(res, 200, browserService.viewerSnapshot(BROWSER_GLOBAL_ID, { remoteControl: surfaceMode(req) === "remote" })); }
+      if (!deps.subscribeViewer) { return replyError(res, 404, "not_found"); }
       deps.subscribeViewer(req, res);
       return true;
     }
     if (req.method === "GET" && pathname === "/api/v1/browser") {
       const body = withSurface(req, browserService.status());
-      writeJson(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
-      return true;
+      return reply(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
     }
     if (pathname === DESKTOP_BROWSER_OPEN_PATH) {
       res.setHeader("Cache-Control", "no-store");
-      if (!isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
-      if (!isExactConsoleOrigin(req)) { writeJson(res, 401, { error: "unauthorized" }); return true; }
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (!isLoopbackListener(req)) { return replyError(res, 404, "not_found"); }
+      if (!isExactConsoleOrigin(req)) { return replyError(res, 401, "unauthorized"); }
+      if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
       const body = await readJsonBody<unknown>(req, 4096);
-      if (!isFleetBrowserOpenTarget(body)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+      if (!isFleetBrowserOpenTarget(body)) { return replyError(res, 400, "invalid_request"); }
       const target: FleetBrowserOpenTarget = {
         ...(body.commodoreId !== undefined ? { commodoreId: body.commodoreId } : {}),
         ...(body.objectiveId !== undefined ? { objectiveId: body.objectiveId } : {}),
       };
       if (!deps.openDesktopBrowser?.(target)) {
-        writeJson(res, 409, { error: "desktop_not_connected" });
-        return true;
+        return replyError(res, 409, "desktop_not_connected");
       }
       res.writeHead(204, withSecurityHeaders({})).end();
       return true;
@@ -123,10 +131,9 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (pathname === CHROME_PREVIEW_PATH) {
       res.setHeader("Cache-Control", "no-store");
       if (!isLoopbackListener(req) || surfaceMode(req) !== "native" || !isNativeBrowserWrite(req) || !isSameOriginConsoleRead(req)) {
-        writeJson(res, 403, { error: "forbidden" });
-        return true;
+        return replyError(res, 403, "forbidden");
       }
-      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
       const query = readUrl(req).searchParams;
       const tabId = query.get("tabId") ?? "";
       // 느린 수신자에게 프레임을 쌓지 않는다. 캡처 중 연결이 닫혀도 relay는 응답까지 직렬화를 유지한다.
@@ -135,7 +142,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         mode: query.get("mode"), maxWidth: query.get("w"), maxHeight: query.get("h"),
       }) : null;
       if (res.destroyed) return true;
-      if (frame === null) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+      if (frame === null) { return replyError(res, 404, "browser_preview_not_current"); }
       if (!frame) { res.writeHead(204).end(); return true; }
       sendingChromeFrames.add(tabId);
       const done = () => {
@@ -152,16 +159,14 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (pathname === "/api/v1/browser/chrome/shared-notice") {
       res.setHeader("Cache-Control", "no-store");
       if (!isLoopbackListener(req) || !isSameOriginConsoleRead(req) || !isNativeBrowserWrite(req)) {
-        writeJson(res, 403, { error: "forbidden" });
-        return true;
+        return replyError(res, 403, "forbidden");
       }
-      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
       const query = readUrl(req).searchParams;
       const scope = query.get("scope");
       const at = Number(query.get("at"));
       if (!scope || scope.length > 256 || !Number.isSafeInteger(at) || at <= 0 || at > Date.now()) {
-        writeJson(res, 400, { error: "invalid_request" });
-        return true;
+        return replyError(res, 400, "invalid_request");
       }
       const available = deps.sharedNotice?.(scope, at);
       if (available == null) res.writeHead(410).end();
@@ -173,16 +178,15 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       const setup = !pathname.endsWith("/status");
       if (!isLoopbackListener(req) || !isNativeBrowserWrite(req) ||
           !(isExactConsoleOrigin(req) || (!setup && isSameOriginConsoleRead(req)) || isManagingDesktopProcess(req))) {
-        writeJson(res, 403, { error: "forbidden" });
-        return true;
+        return replyError(res, 403, "forbidden");
       }
-      if (req.method !== (setup ? "POST" : "GET")) { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (req.method !== (setup ? "POST" : "GET")) { return replyError(res, 405, "method_not_allowed"); }
       const status = deps.chrome?.status();
-      if (!deps.chrome || !status) { writeJson(res, 503, { error: "chrome_host_unavailable" }); return true; }
-      if (!setup) { writeJson(res, 200, status); return true; }
+      if (!deps.chrome || !status) { return replyError(res, 503, "chrome_host_unavailable"); }
+      if (!setup) { return reply(res, 200, status); }
       const body = await readJsonBody<unknown>(req, 4096);
       if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
-        writeJson(res, 400, { error: "invalid_request" }); return true;
+        return replyError(res, 400, "invalid_request");
       }
       const result = await deps.chrome.run({ action: pathname.endsWith("/copy") ? "copy" : "setup", owner: "settings", participant: "settings", input: {} });
       if (result.error) writeJson(res, 503, { error: "chrome_setup_failed" });
@@ -191,22 +195,21 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     }
     if (pathname === "/api/v1/browser/suggestion-settings") return serveSuggestionSettings(req, res);
     if (pathname === "/api/v1/browser/passwords" || pathname.startsWith("/api/v1/browser/passwords/")) return servePasswords(req, res, pathname);
-    if (!pathname.startsWith("/api/v1/browser/objectives/") && !isNativeBrowserWrite(req) && !(isRemoteBrowserControl(req) && REMOTE_GLOBAL_BROWSER_PATHS.has(pathname))) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+    if (!pathname.startsWith("/api/v1/browser/objectives/") && !isNativeBrowserWrite(req) && !(isRemoteBrowserControl(req) && REMOTE_GLOBAL_BROWSER_PATHS.has(pathname))) { return replyError(res, 403, "browser_viewer_read_only"); }
     if (req.method === "GET" && pathname === "/api/v1/browser/import-sources") {
-      if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+      if (!browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
       try { writeJson(res, 200, await browserService.importSources()); }
       catch (error) { writeJson(res, 500, { error: "browser_request_failed", message: error instanceof Error ? error.message : "browser_request_failed" }); }
       return true;
     }
     if (pathname === "/api/v1/browser/suggest") {
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+      if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
+      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
       res.setHeader("Cache-Control", "no-store");
       const finish = (transmitted: boolean, reason: string, suggestions: string[] = []) => {
         // 입력 원문·URL·예외 본문은 기록하지 않는다. 판정과 결과 개수만 남긴다.
         deps.logSuggestion?.({ event: "browser.suggest", timestamp: new Date().toISOString(), transmitted, reason, count: suggestions.length });
-        writeJson(res, 200, { suggestions });
-        return true;
+        return reply(res, 200, { suggestions });
       };
       if (!deps.suggestionSettings?.read().enabled) return finish(false, "disabled");
       if (!browserService.available()) return finish(false, "browser_unavailable");
@@ -236,10 +239,10 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     }
     if (pathname === "/api/v1/browser/default-profile") {
       // Console 전체의 설정이라 Objective 아래가 아니다. 엔진이 없어도 정할 수 있다 — 다음 Objective 을 위한 값이다.
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+      if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
+      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
       const body = await readJsonBody<Record<string, unknown>>(req);
-      if (!body || (body.profile !== null && typeof body.profile !== "string")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+      if (!body || (body.profile !== null && typeof body.profile !== "string")) { return replyError(res, 400, "invalid_request"); }
       try { writeJson(res, 200, { defaultProfile: browserService.setDefaultProfile(body.profile) }); }
       catch (error) {
         if (error instanceof BrowserPolicyError) writeJson(res, 400, { error: error.code, message: error.message });
@@ -248,7 +251,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       return true;
     }
     const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|preview-frame|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
-    if (!match) { writeJson(res, 404, { error: "not_found" }); return true; }
+    if (!match) { return replyError(res, 404, "not_found"); }
     const requestedId = decodeURIComponent(match[1] ?? "");
     const action = match[2] ?? "";
     const fail = (error: unknown) => {
@@ -267,11 +270,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     const remoteControl = isRemoteBrowserControl(req);
     const remoteFullMobile = !nativeWrite && !remoteControl && isRemoteFullMobile(req);
     if (action === "preview-frame") {
-      if (!nativeWrite && !remoteFullMobile) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
-      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!sessionOwner || !commodoreOfBrowserSpace(requestedId)) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
-      if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
-      if (!isSameOriginConsoleRead(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
+      if (!nativeWrite && !remoteFullMobile) { return replyError(res, 403, "browser_viewer_read_only"); }
+      if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
+      if (!sessionOwner || !commodoreOfBrowserSpace(requestedId)) { return replyError(res, 404, "browser_preview_not_current"); }
+      if (!browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
+      if (!isSameOriginConsoleRead(req)) { return replyError(res, 403, "forbidden"); }
       const params = readUrl(req).searchParams;
       const controller = new AbortController();
       const onClose = () => controller.abort();
@@ -279,26 +282,25 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       try {
         const frame = await browserService.chatFrame(requestedId, params.get("participantId") ?? "", params.get("tabId") ?? "", controller.signal);
         if (res.destroyed) return true;
-        if (!frame) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+        if (!frame) { return replyError(res, 404, "browser_preview_not_current"); }
         res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store", [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(Date.now()) }));
         res.end(frame);
       } catch (error) { if (!res.destroyed) fail(error); }
       finally { res.off("close", onClose); }
       return true;
     }
-    if (!global && !objectiveRecord && !sessionOwner) { writeJson(res, 404, { error: "objectiveRecord_not_found" }); return true; }
+    if (!global && !objectiveRecord && !sessionOwner) { return replyError(res, 404, "objectiveRecord_not_found"); }
     const objectiveId = BROWSER_GLOBAL_ID;
     // 사람이 보고 있는 스페이스는 셸이 안다 — 표시 탭이 없을 때의 새 탭·뷰포트 요청에 실어 보낸다.
     const spaceId = (body: Record<string, unknown>): string | undefined => typeof body.spaceId === "string" && body.spaceId && body.spaceId.length <= 256 ? body.spaceId : undefined;
     // 상태는 쓸 수 없을 때도 답한다 — 패널이 왜 닫혀 있는지 그 답으로 듣는다.
     const canWrite = admitsBrowserWrite(nativeWrite, remoteControl, action);
     const mobileControlExtendOnly = !canWrite && global && req.method === "POST" && action === "control" && remoteFullMobile;
-    if (!isHumanRead(req.method ?? "GET", pathname, action) && !canWrite && !mobileControlExtendOnly) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
-    if (!mobileControlExtendOnly && action !== "state" && action !== "surface" && !browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+    if (!isHumanRead(req.method ?? "GET", pathname, action) && !canWrite && !mobileControlExtendOnly) { return replyError(res, 403, "browser_viewer_read_only"); }
+    if (!mobileControlExtendOnly && action !== "state" && action !== "surface" && !browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
     if (req.method === "GET" && action === "state") {
       // 뒤따르는 변화는 Objective 스트림의 browser:state 로 간다 — 이 답은 그 스트림에 붙는 화면의 출발점이다.
-      writeJson(res, 200, withSurface(req, browserService.state(objectiveId)));
-      return true;
+      return reply(res, 200, withSurface(req, browserService.state(objectiveId)));
     }
     if (req.method === "GET" && action === "favicon") {
       const params = readUrl(req).searchParams;
@@ -306,7 +308,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       const icon = await (historyId && /^[a-f0-9]{64}$/u.test(historyId)
         ? browserService.historyFavicon(objectiveId, historyId)
         : browserService.favicon(objectiveId, params.get("tabId") ?? "")).catch(() => null);
-      if (!icon) { writeJson(res, 404, { error: "not_found" }); return true; }
+      if (!icon) { return replyError(res, 404, "not_found"); }
       res.writeHead(200, { ...withSecurityHeaders({ "Content-Type": icon.type, "Cache-Control": "no-store", "Content-Length": String(icon.body.byteLength) }), "Content-Security-Policy": "default-src 'none'; sandbox" });
       res.end(icon.body);
       return true;
@@ -324,58 +326,56 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       }
       return true;
     }
-    if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+    if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
+    if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
     const body = await readJsonBody<Record<string, unknown>>(req, action === "file-chooser" ? BROWSER_FILE_UPLOAD_MAX_BYTES : undefined);
-    if (!body) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+    if (!body) { return replyError(res, 400, "invalid_request"); }
     if (mobileControlExtendOnly) {
-      if (body.action !== "extend") { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
-      if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+      if (body.action !== "extend") { return replyError(res, 403, "browser_viewer_read_only"); }
+      if (!browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
     }
     try {
       if (action === "history") {
-        if (typeof body.query !== "string" || body.query.length > 2048) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (typeof body.query !== "string" || body.query.length > 2048) { return replyError(res, 400, "invalid_request"); }
         res.setHeader("Cache-Control", "no-store");
-        writeJson(res, 200, { history: await browserService.historySuggestions(objectiveId, body.query) }); return true;
+        return reply(res, 200, { history: await browserService.historySuggestions(objectiveId, body.query) });
       }
       if (action === "import") {
-        if (typeof body.profileId !== "string") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, await browserService.importFromChrome(objectiveId, body.profileId)); return true;
+        if (typeof body.profileId !== "string") { return replyError(res, 400, "invalid_request"); }
+        return reply(res, 200, await browserService.importFromChrome(objectiveId, body.profileId));
       }
       if (action === "profile") {
-        if (body.profile !== null && typeof body.profile !== "string") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, await browserService.setProfile(objectiveId, body.profile)); return true;
+        if (body.profile !== null && typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }
+        return reply(res, 200, await browserService.setProfile(objectiveId, body.profile));
       }
       if (action === "clear-profile") {
-        if (typeof body.profile !== "string") { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }
         await browserService.clearProfile(body.profile);
-        writeJson(res, 200, { cleared: body.profile }); return true;
+        return reply(res, 200, { cleared: body.profile });
       }
       if (action === "tabs") {
         const tabId = typeof body.tabId === "string" ? body.tabId : null;
-        if (body.action === "create") { const space = spaceId(body); const tab = await browserService.createTab(objectiveId, typeof body.url === "string" ? body.url : null, "user", space ? { spaceId: space } : {}); writeJson(res, 200, { tab }); return true; }
+        if (body.action === "create") { const space = spaceId(body); const tab = await browserService.createTab(objectiveId, typeof body.url === "string" ? body.url : null, "user", space ? { spaceId: space } : {}); return reply(res, 200, { tab }); }
         if (body.action === "alias" && tabId && isDesktopBrowserTabAlias(body.alias)) {
           browserService.setTabAlias(objectiveId, tabId, body.alias.trim());
-          writeJson(res, 200, { updated: tabId });
-          return true;
+          return reply(res, 200, { updated: tabId });
         }
-        if (body.action === "close" && tabId) { await browserService.closeTab(objectiveId, tabId); writeJson(res, 200, { closed: tabId }); return true; }
+        if (body.action === "close" && tabId) { await browserService.closeTab(objectiveId, tabId); return reply(res, 200, { closed: tabId }); }
         // 사람이 탭줄에서 직접 고른 표시 탭이다 — 삽입 관계를 잊는 크롬 규칙을 적용하는 유일한 제스처 경로다.
-        if (body.action === "select" && tabId) { await browserService.selectTab(objectiveId, tabId, true); writeJson(res, 200, { selected: tabId }); return true; }
+        if (body.action === "select" && tabId) { await browserService.selectTab(objectiveId, tabId, true); return reply(res, 200, { selected: tabId }); }
         // 크롬 표시줄의 확인·취소 — 그 탭의 alert·confirm·prompt 에 답한다.
         if (body.action === "dialog" && tabId && typeof body.accept === "boolean" && typeof body.dialogId === "string") {
           const promptText = typeof body.promptText === "string" ? body.promptText.slice(0, 2000) : undefined;
           await browserService.answerDialog(objectiveId, body.accept, body.dialogId, tabId, "user", promptText);
-          writeJson(res, 200, { answered: body.dialogId });
-          return true;
+          return reply(res, 200, { answered: body.dialogId });
         }
         // 셸이 탭 없는 스페이스를 띄운다 — 표시 탭만 내리고 탭은 그대로 둔다.
-        if (body.action === "deselect") { browserService.deselectTab(objectiveId); writeJson(res, 200, { selected: null }); return true; }
-        writeJson(res, 400, { error: "invalid_request" }); return true;
+        if (body.action === "deselect") { browserService.deselectTab(objectiveId); return reply(res, 200, { selected: null }); }
+        return replyError(res, 400, "invalid_request");
       }
       if (action === "navigate") {
-        if (typeof body.url !== "string") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, await browserService.navigate(objectiveId, body.url, "user", typeof body.tabId === "string" ? body.tabId : null, undefined, spaceId(body))); return true;
+        if (typeof body.url !== "string") { return replyError(res, 400, "invalid_request"); }
+        return reply(res, 200, await browserService.navigate(objectiveId, body.url, "user", typeof body.tabId === "string" ? body.tabId : null, undefined, spaceId(body)));
       }
       if (action === "viewport") {
         const preset = body.preset === "responsive" || body.preset === "mobile" || body.preset === "tablet" ? body.preset : undefined;
@@ -388,24 +388,24 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
           ? (typeof body.width === "number" && typeof body.height === "number" ? "set" : "clear" as const)
           : undefined;
         const remoteFitOwner = remoteFit !== undefined ? (deps.remoteFitOwner?.(req) ?? undefined) : undefined;
-        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, displayScale, colorScheme, reducedMotion }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}), ...(targetTabId ? { tabId: targetTabId } : {}) }) }); return true;
+        return reply(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, displayScale, colorScheme, reducedMotion }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}), ...(targetTabId ? { tabId: targetTabId } : {}) }) });
       }
       if (action === "surface") {
         if ((body.action !== "open" && body.action !== "close" && body.action !== "focus" && body.action !== "mode")
-          || (body.action !== "open" && typeof body.id !== "string") || (body.mode !== undefined && body.mode !== "pane" && body.mode !== "window") || (body.action === "mode" && body.mode === undefined)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+          || (body.action !== "open" && typeof body.id !== "string") || (body.mode !== undefined && body.mode !== "pane" && body.mode !== "window") || (body.action === "mode" && body.mode === undefined)) { return replyError(res, 400, "invalid_request"); }
+        if (!browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
         browserService.surface(objectiveId, body.action, typeof body.id === "string" ? body.id : undefined, body.mode as "pane" | "window" | undefined);
-        writeJson(res, 200, { surface: browserService.state(objectiveId).surface }); return true;
+        return reply(res, 200, { surface: browserService.state(objectiveId).surface });
       }
       if (action === "control") {
         // 사람의 제어 동작 — 셸이 그린 알약의 가져오기·돌려주기·중지·시간 연장이 이 길로 온다. 원격 Desktop 도 같은 setControl 이다.
         const space = spaceId(body);
-        if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop" && body.action !== "extend")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop" && body.action !== "extend")) { return replyError(res, 400, "invalid_request"); }
         const extendMs = typeof body.extendMs === "number" && Number.isFinite(body.extendMs) ? body.extendMs : undefined;
-        if (body.outcome !== undefined && !isDesktopBrowserHandoffOutcome(body.outcome)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (body.outcome !== undefined && !isDesktopBrowserHandoffOutcome(body.outcome)) { return replyError(res, 400, "invalid_request"); }
         const rawParticipantId = body.participantId;
         if (rawParticipantId !== undefined && (body.action !== "stop" || typeof rawParticipantId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/u.test(rawParticipantId))) {
-          writeJson(res, 400, { error: "invalid_request" }); return true;
+          return replyError(res, 400, "invalid_request");
         }
         const participantId = typeof rawParticipantId === "string" ? rawParticipantId : undefined;
         const outcome: DesktopBrowserHandoffOutcome | undefined = body.action === "return" ? body.outcome : undefined;
@@ -418,21 +418,16 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
           participantId?: string,
         ) => DesktopBrowserControl;
         const control = setControl.call(browserService, objectiveId, space, body.action, extendMs, outcome, participantId);
-        writeJson(res, 200, body.action === "return" ? { spaceId: space, control, outcome: outcome ?? "unknown" } : { spaceId: space, control, ...(participantId ? { participantId } : {}) }); return true;
+        return reply(res, 200, body.action === "return" ? { spaceId: space, control, outcome: outcome ?? "unknown" } : { spaceId: space, control, ...(participantId ? { participantId } : {}) });
       }
-      if (action === "input") { writeJson(res, 200, { accepted: true, ...await browserService.dispatchRemoteInput(objectiveId, body) }); return true; }
-      if (action === "select-popup") { await browserService.selectPopup(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }
-      if (action === "permission") { await browserService.answerPermission(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }
-      if (action === "password-action") { await browserService.passwordAction(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }
-      if (action === "file-chooser") { writeJson(res, 200, await browserService.answerFileChooser(objectiveId, body)); return true; }
+      if (action === "input") { return reply(res, 200, { accepted: true, ...await browserService.dispatchRemoteInput(objectiveId, body) }); }
+      if (action === "select-popup") { await browserService.selectPopup(objectiveId, body); return reply(res, 200, { accepted: true }); }
+      if (action === "permission") { await browserService.answerPermission(objectiveId, body); return reply(res, 200, { accepted: true }); }
+      if (action === "password-action") { await browserService.passwordAction(objectiveId, body); return reply(res, 200, { accepted: true }); }
+      if (action === "file-chooser") { return reply(res, 200, await browserService.answerFileChooser(objectiveId, body)); }
       if (action === "inspect") {
-        if (typeof body.x !== "number" || typeof body.y !== "number") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, { element: await browserService.inspectAt(objectiveId, body.x, body.y, typeof body.tabId === "string" ? body.tabId : null) }); return true;
-      }
-      if (action === "file-chooser") { writeJson(res, 200, await browserService.answerFileChooser(objectiveId, body)); return true; }
-      if (action === "inspect") {
-        if (typeof body.x !== "number" || typeof body.y !== "number") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, { element: await browserService.inspectAt(objectiveId, body.x, body.y, typeof body.tabId === "string" ? body.tabId : null) }); return true;
+        if (typeof body.x !== "number" || typeof body.y !== "number") { return replyError(res, 400, "invalid_request"); }
+        return reply(res, 200, { element: await browserService.inspectAt(objectiveId, body.x, body.y, typeof body.tabId === "string" ? body.tabId : null) });
       }
       writeJson(res, 404, { error: "not_found" });
     } catch (error) { fail(error); }
@@ -442,22 +437,20 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       res.setHeader("Cache-Control", "no-store");
       // 원격 리스너는 설정 '브라우저'를 숨긴다. 루프백은 publishShellHome 이 managingShellProven 을
       // 세우기 전(isNativeBrowserWrite 가 아직 거짓)에도 같은 출처면 제안 설정을 읽고 쓴다.
-      if (!isLoopbackListener(req)) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+      if (!isLoopbackListener(req)) { return replyError(res, 403, "browser_viewer_read_only"); }
       if (req.method === "GET") {
-        if (!isSameOriginConsoleRead(req) && !isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-        writeJson(res, 200, deps.suggestionSettings?.read() ?? DEFAULT_BROWSER_SUGGESTION_SETTINGS);
-        return true;
+        if (!isSameOriginConsoleRead(req) && !isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
+        return reply(res, 200, deps.suggestionSettings?.read() ?? DEFAULT_BROWSER_SUGGESTION_SETTINGS);
       }
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+      if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
+      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
       const body = await readJsonBody<Record<string, unknown>>(req, 4096);
-      if (!body || typeof body.enabled !== "boolean") { writeJson(res, 400, { error: "invalid_request" }); return true; }
-      if (!deps.suggestionSettings) { writeJson(res, 503, { error: "settings_unavailable" }); return true; }
+      if (!body || typeof body.enabled !== "boolean") { return replyError(res, 400, "invalid_request"); }
+      if (!deps.suggestionSettings) { return replyError(res, 503, "settings_unavailable"); }
       // 켜기·끄기·안내 닫기 모두 사람의 명시적 선택이다. 프로필 등 다른 설정은 저장 포트가 보존한다.
       const settings = { enabled: body.enabled, prompted: true };
       deps.suggestionSettings.write(settings);
-      writeJson(res, 200, settings);
-      return true;
+      return reply(res, 200, settings);
     }
 
     async function servePasswords(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
@@ -467,75 +460,70 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       const read = req.method === "GET" || req.method === "HEAD";
       const trusted = read ? isSameOriginConsoleRead(req) || isManagingDesktopProcess(req) : isExactConsoleOrigin(req) || isManagingDesktopProcess(req);
       if (!isLoopbackListener(req) || !isNativeBrowserWrite(req) || !trusted) {
-        writeJson(res, 403, { error: !isLoopbackListener(req) || !isNativeBrowserWrite(req) ? "browser_viewer_read_only" : "unauthorized" });
-        return true;
+        return reply(res, 403, { error: !isLoopbackListener(req) || !isNativeBrowserWrite(req) ? "browser_viewer_read_only" : "unauthorized" });
       }
       const route = browserPasswordRoute(pathname);
-      if (!route) { writeJson(res, 404, { error: "not_found" }); return true; }
+      if (!route) { return replyError(res, 404, "not_found"); }
       try {
         if (route === "favicon") {
-          if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+          if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
           const origin = browserPasswordOrigin(readUrl(req).searchParams.get("origin"));
-          if (!origin) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+          if (!origin) { return replyError(res, 400, "invalid_request"); }
           const vault = await browserService.browserPasswords({ action: "state" });
           const known = vault.kind === "state" && vault.body.entries.some((entry) => entry.origin === origin);
-          if (!known) { writeJson(res, 404, { error: "not_found" }); return true; }
+          if (!known) { return replyError(res, 404, "not_found"); }
           const icon = await browserService.originFavicon(BROWSER_GLOBAL_ID, origin, true).catch(() => null);
-          if (!icon) { writeJson(res, 404, { error: "not_found" }); return true; }
+          if (!icon) { return replyError(res, 404, "not_found"); }
           res.writeHead(200, { ...withSecurityHeaders({ "Content-Type": icon.type, "Cache-Control": "no-store", "Content-Length": String(icon.body.byteLength) }), "Content-Security-Policy": "default-src 'none'; sandbox" });
           res.end(icon.body);
           return true;
         }
         if (route === "list" || (route === "settings" && req.method === "GET") || (route === "never-save" && req.method === "GET")) {
-          if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+          if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
           const result = await browserService.browserPasswords({ action: "state" });
-          if (result.kind !== "state") { writeJson(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); return true; }
+          if (result.kind !== "state") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
           if (route === "settings") writeJson(res, 200, { available: result.body.available, reason: result.body.reason, offerToSave: result.body.offerToSave, osAuthSupported: result.body.osAuthSupported });
           else if (route === "never-save") writeJson(res, 200, { neverSaveOrigins: result.body.neverSaveOrigins });
           else writeJson(res, 200, result.body);
           return true;
         }
         if (route === "settings") {
-          if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+          if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
           const body = await readJsonBody<Record<string, unknown>>(req, 4096);
-          if (!body || typeof body.enabled !== "boolean") { writeJson(res, 400, { error: "invalid_request" }); return true; }
+          if (!body || typeof body.enabled !== "boolean") { return replyError(res, 400, "invalid_request"); }
           const result = await browserService.browserPasswords({ action: "set-offer-to-save", enabled: body.enabled });
-          if (result.kind !== "offer") { writeJson(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); return true; }
-          writeJson(res, 200, result.body);
-          return true;
+          if (result.kind !== "offer") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
+          return reply(res, 200, result.body);
         }
         if (route === "never-save") {
-          if (req.method !== "POST" && req.method !== "DELETE") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+          if (req.method !== "POST" && req.method !== "DELETE") { return replyError(res, 405, "method_not_allowed"); }
           const body = await readJsonBody<Record<string, unknown>>(req, 4096);
           const origin = browserPasswordOrigin(body?.origin);
-          if (!origin) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+          if (!origin) { return replyError(res, 400, "invalid_request"); }
           const result = await browserService.browserPasswords({ action: req.method === "POST" ? "add-never-save" : "remove-never-save", origin });
-          if (result.kind !== "never") { writeJson(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); return true; }
-          writeJson(res, 200, result.body);
-          return true;
+          if (result.kind !== "never") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
+          return reply(res, 200, result.body);
         }
-        if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+        if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
         const body = await readJsonBody<Record<string, unknown>>(req, 16 * 1024);
-        if (!body) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (!body) { return replyError(res, 400, "invalid_request"); }
         const command = passwordCommand(route, body);
-        if (!command) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        if (!command) { return replyError(res, 400, "invalid_request"); }
         const result = await browserService.browserPasswords(command);
-        if (result.kind === "state" || result.kind === "offer" || result.kind === "never") { writeJson(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); return true; }
-        writeJson(res, 200, result.body);
-        return true;
+        if (result.kind === "state" || result.kind === "offer" || result.kind === "never") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
+        return reply(res, 200, result.body);
       } catch (error) {
         const mapped = browserPasswordHttpError(error);
-        writeJson(res, mapped.status, mapped.body);
-        return true;
+        return reply(res, mapped.status, mapped.body);
       }
     }
 
     async function serveViewer(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
       const admission = viewerFrameRead(req);
-      if (admission !== "ok") { writeJson(res, admission === "unauthorized" ? 401 : 403, { error: admission === "unauthorized" ? "unauthorized" : "forbidden" }); return true; }
+      if (admission !== "ok") { return reply(res, admission === "unauthorized" ? 401 : 403, { error: admission === "unauthorized" ? "unauthorized" : "forbidden" }); }
       const params = readUrl(req).searchParams;
       const tabId = params.get("tabId") ?? "";
-      if (!/^[A-Za-z0-9._:-]{1,128}$/u.test(tabId)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+      if (!/^[A-Za-z0-9._:-]{1,128}$/u.test(tabId)) { return replyError(res, 400, "invalid_request"); }
       if (req.method === "POST" && pathname === VIEWER_UNWATCH_PATH) {
         const viewId = browserService.viewIdOfTab(BROWSER_GLOBAL_ID, tabId);
         if (viewId) desktopEngine.releaseWatchLease(viewId);
@@ -543,11 +531,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         res.end();
         return true;
       }
-      if (req.method !== "GET" || pathname !== VIEWER_FRAME_PATH) { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (req.method !== "GET" || pathname !== VIEWER_FRAME_PATH) { return replyError(res, 405, "method_not_allowed"); }
       const host = executionHost();
-      if (host.status !== "connected") { writeJson(res, 409, { error: "browser_unavailable", executionHost: host }); return true; }
+      if (host.status !== "connected") { return reply(res, 409, { error: "browser_unavailable", executionHost: host }); }
       const viewId = browserService.viewIdOfTab(BROWSER_GLOBAL_ID, tabId);
-      if (!viewId) { writeJson(res, 404, { error: "tab_not_found" }); return true; }
+      if (!viewId) { return replyError(res, 404, "tab_not_found"); }
       const afterSeq = Number(params.get("afterSeq") ?? "0");
       const requestedWait = params.has("waitMs") ? Number(params.get("waitMs")) : DEFAULT_FRAME_WAIT_MS;
       const waitMs = Number.isFinite(requestedWait) ? Math.min(MAX_FRAME_WAIT_MS, Math.max(0, requestedWait)) : DEFAULT_FRAME_WAIT_MS;
