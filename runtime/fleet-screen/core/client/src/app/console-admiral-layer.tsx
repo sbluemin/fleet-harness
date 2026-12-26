@@ -30,6 +30,7 @@ import { useOptionalSlotValue, useScreenSlots, useScreenStorage } from "../runti
 import { CONSOLE_ADMIRAL_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import type { AdmiralTalkStore, CompanionChatSelection } from "./companion-chat-target.js";
+import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { openFleetFlow } from "../integration/fleet-flow.js";
 import { canDrawAdmiral3d, StillAdmiral } from "./console-admiral-still.js";
 import { ConsoleAdmiralPopover } from "./console-admiral-popover.js";
@@ -571,6 +572,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       }
     };
   }, [waitingForWorldExit]);
+
+  // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
+  const chatGone = ui.form !== "chat" && !closingChat;
+  useEffect(() => { if (chatGone) closeCommandBoard(server); }, [chatGone, server]);
 
   const chatHopRequest = useMemo<ChatAvatarHopRequest>(() => ({
     phase: chatHop.phase,

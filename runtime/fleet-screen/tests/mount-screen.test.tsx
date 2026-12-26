@@ -313,7 +313,8 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { openCommandBoard(); });
     expect(isCommandBoardOpen()).toBe(true);
     act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
-    expect(isCommandBoardOpen()).toBe(false);
+    // Flow is the chat window's page, so the center can move without closing it.
+    expect(isCommandBoardOpen()).toBe(true);
     expect(getState().activeObjectiveId).toBe(targetObjectiveId);
 
     unmountActive();
@@ -371,7 +372,7 @@ describe("mountScreen thin vertical slice", () => {
       });
     });
 
-    expect(isCommandBoardOpen()).toBe(false);
+    expect(isCommandBoardOpen()).toBe(true);
     expect(getState().activeObjectiveId).toBe(targetObjectiveId);
     expect(bundle.pages!.selectedSpaces.at(-1)).toEqual({
       surface: browserSurface,

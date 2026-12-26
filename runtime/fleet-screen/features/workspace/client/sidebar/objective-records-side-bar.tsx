@@ -72,7 +72,6 @@ import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts, type CommandBoardCounts } from "../command-board/command-board-data.js";
 import {
   clearCommandBoardWorldReturn,
-  closeCommandBoard,
   openCommandBoard,
   toggleCommandBoard,
   useCommandBoardOpen,
@@ -516,7 +515,6 @@ export function ObjectiveRecordsSideBar({
   const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
     const wasOverlayOpen = stageOverlayOpen;
-    closeCommandBoard();
     closeStageView();
     sidebarNav.openCommodore(theater.id, returnFocus, wasOverlayOpen);
   };
@@ -653,7 +651,6 @@ export function ObjectiveRecordsSideBar({
     if (!consumed) return;
     clearCommandBoardWorldReturn(activeServerStore);
     registry.theWorld.unload();
-    if (commandBoardOpen) closeCommandBoard();
     if (stageViewOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);

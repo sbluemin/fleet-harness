@@ -42,7 +42,7 @@ import { getContextRailState } from "../features/workspace/client/conversation/c
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
-import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
+import { __resetStageViewStoreForTests, closeStageView, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
 import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
 import {
   enterTheWorld,
@@ -318,15 +318,14 @@ describe("plugin stage shell integration", () => {
     expect(isStageViewOpen("global-plugins")).toBe(true);
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
 
-    // Navigating to Command Board closes Plugins stage; clicking Plugins again closes Command Board.
+    // Flow opens in the chat window, so the Plugins stage stays put and neither closes the other.
     act(() => { expect(openCommandBoard(undefined, store)).toBe(true); });
     expect(isCommandBoardOpen(store)).toBe(true);
-    expect(isStageViewOpen("global-plugins")).toBe(false);
-    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).toBeNull();
-
-    act(() => { navBtn.click(); });
     expect(isStageViewOpen("global-plugins")).toBe(true);
-    expect(isCommandBoardOpen(store)).toBe(false);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+    act(() => { navBtn.click(); });
+    expect(isCommandBoardOpen(store)).toBe(true);
+    act(() => { closeCommandBoard(store); });
 
     // Opening Plugins while The World is active closes The World.
     worldActiveRef.current = true;
@@ -1048,10 +1047,10 @@ describe("plugin stage shell integration", () => {
 
     // 5. Returning to a different conversation does not hijack the new conversation's focus.
     act(() => { getComposer("c1").focus(); });
-    act(() => { openCommandBoard(undefined, store); });
+    act(() => { openStageView("global-plugins"); });
     act(() => {
       openConversationSurface("commodore", { commodoreId: "c2" }, store);
-      closeCommandBoard(store);
+      closeStageView("global-plugins");
     });
     expect(document.activeElement).not.toBe(getComposer("c2"));
   });

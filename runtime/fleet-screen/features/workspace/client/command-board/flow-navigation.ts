@@ -1,0 +1,13 @@
+import { createContext } from "react";
+
+/** 플로우에서 다른 자리로 가는 길. 콘솔과 바탕화면은 가는 곳이 달라 플로우를 세운 쪽이 넘긴다. */
+export interface FlowNavigation {
+  /** 사령관의 대화로 간다. */
+  readonly openCommodore: (commodoreId: string) => void;
+  /** 지휘관이나 시작 전 목표의 대화로 간다. */
+  readonly openObjective: (commodoreId: string, objectiveId: string) => void;
+  readonly openArchive: () => void;
+}
+
+/** 플로우 밖에서 쓰는 목표 상세에는 없다. */
+export const FlowNavigationContext = createContext<FlowNavigation | null>(null);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -39,6 +40,8 @@ import { useGlobalSettingsStore } from "../../../../features/settings/client/glo
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope, ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { closeCommandBoard, isCommandBoardOpen, leaveCommandBoard, openWholeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionCommodoreBody, CompanionTaskforceBody } from "./companion-commodore.js";
@@ -51,6 +54,7 @@ import {
   type CompanionChatEvents,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
+import { CompanionFlow } from "./companion-flow.js";
 import { CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
@@ -78,8 +82,8 @@ export interface CompanionAdmiralChatProps {
   readonly language: AdmiralLanguage;
   /** 사령관·목표·태스크포스를 여는 곳. 별도 창은 콘솔 본 창에서 열고, 콘솔 안에서는 가운데 화면이나 월드에서 연다. */
   readonly navigation: AdmiralNavigationOverrides;
-  /** 사령관의 목표를 플로우에서 여는 길. 없으면 이 화면에서 연다. */
-  readonly openFlow?: ((commodoreId: string, searchQuery: string) => void) | undefined;
+  /** 플로우에서 창 밖으로 나가는 길. 사령관의 대화는 이 창 안에서 열린다. */
+  readonly flowNavigation: Omit<FlowNavigation, "openCommodore">;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
@@ -110,8 +114,9 @@ function CompanionAdmiralStageContent({
   language,
   enabled,
   navigation,
-  openFlow,
+  flowNavigation,
   stage,
+  flowHost,
   talk,
   onTalk,
   server,
@@ -119,7 +124,7 @@ function CompanionAdmiralStageContent({
   onReady,
   onSelectServer,
   host,
-}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null }) {
+}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null }) {
   const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
   const quick = talk.form === "quick";
   /** 퀵 입력에서 골라 펼친 보고. 채팅에서는 활동 패널이 보인다. */
@@ -144,6 +149,21 @@ function CompanionAdmiralStageContent({
     setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
   }, [stage]);
+  // 플로우는 대화를 밀어내지 않고 그 위에 선다. 상대, 쓰던 글, 읽던 자리는 뒤에 그대로 있다.
+  const flowOpen = useCommandBoardOpen() && chatting;
+  const heardFlow = useRef(0);
+  useLayoutEffect(() => {
+    if (!chatting || heardFlow.current === talk.selectionNonce) return;
+    heardFlow.current = talk.selectionNonce;
+    // 갈래가 플로우를 골랐으면 플로우를, 다른 것을 골랐으면 그것이 보이는 대화를 앞에 둔다.
+    if (!talk.openFlow) closeCommandBoard();
+    else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
+  }, [chatting, talk.openFlow, talk.selectionNonce]);
+  const backToChat = useCallback((id: string | null): void => {
+    closeCommandBoard();
+    turnTo(id);
+  }, [turnTo]);
+  const flow = useMemo<FlowNavigation>(() => ({ ...flowNavigation, openCommodore: backToChat }), [backToChat, flowNavigation]);
   const partners = useCompanionPartners(picked);
   const partner = partners.find(({ id }) => id === picked);
   const partnerId = partner?.id ?? null;
@@ -301,8 +321,8 @@ function CompanionAdmiralStageContent({
 
   useEffect(() => {
     // 퀵 입력이나 사령관과 말하는 동안에는 보고가 보이지 않으므로 본 것으로 치지 않는다.
-    if (enabled && !quick && partnerId === null && snap.state?.star.state === "complete") void acknowledgeAdmiral();
-  }, [enabled, partnerId, quick, snap.state?.star.state]);
+    if (enabled && !quick && !flowOpen && partnerId === null && snap.state?.star.state === "complete") void acknowledgeAdmiral();
+  }, [enabled, flowOpen, partnerId, quick, snap.state?.star.state]);
 
   // 제독의 대화에서 보여 줄 것이 생기면(소식, 질문, 보고, 채워 줄 글) 제독에게 돌아가 그 자리를 보인다.
   const admiralCall = [askNonce, planNonce, composerNonce, notice ? talk.selectionNonce : 0, snap.requestedAsk?.nonce, snap.requestedReport?.nonce, snap.focusComposerNonce, snap.pendingDraft?.nonce, snap.railOpenRequestNonce].join(":");
@@ -374,8 +394,7 @@ function CompanionAdmiralStageContent({
     widthKey: ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY,
     openObjective: (objectiveId, ownerId = partnerId) => navigation.openObjective?.(objectiveId, ownerId),
     openCommodore: turnTo,
-    openFlow: openFlow && ((searchQuery) => openFlow(partnerId, searchQuery)),
-  }, [areaWidth, dockStageWidth, isDrawerViewport, navigation, openFlow, panelOpen, partnerId, turnTo]);
+  }, [areaWidth, dockStageWidth, isDrawerViewport, navigation, panelOpen, partnerId, turnTo]);
 
   return (
     <AdmiralNavigationContext.Provider value={planNavigation}>
@@ -450,6 +469,17 @@ function CompanionAdmiralStageContent({
           : taskforceId !== null
             ? <TaskforceActivityPanel id={taskforceId} language={language} />
             : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
+        {flowOpen && flowHost ? createPortal(
+          <CompanionFlow
+            language={language}
+            admiralFace={admiralFace}
+            partnerName={partner?.name ?? t("admiral.name")}
+            navigation={flow}
+            onBack={() => backToChat(partnerId)}
+            onLeave={leaveCommandBoard}
+          />,
+          flowHost,
+        ) : null}
       </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
   );
@@ -471,17 +501,25 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
   const settings = useGlobalSettingsStore();
   const enabled = settings.state?.experiments.admiral === true;
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const [flowEl, setFlowEl] = useState<HTMLDivElement | null>(null);
+  // 플로우가 앞에 선 동안 대화는 같은 자리에 남되 그려지거나 초점을 받지 않는다.
+  const flowOpen = useCommandBoardOpen() && props.talk.form === "chat";
   useQuickHeight(stageEl, props.talk.form === "quick" ? onQuickHeight : undefined);
 
   return (
+    <>
     <div
       ref={setStageEl}
+      inert={flowOpen || undefined}
+      data-behind-flow={flowOpen || undefined}
       className={`conversation-stage companion-admiral-stage${enabled ? " has-side-panel" : ""}`}
       data-form={props.talk.form}
     >
       <ConversationDockHost.Provider value={stageEl}>
-        <CompanionAdmiralStageContent {...props} enabled={enabled} stage={stageEl} />
+        <CompanionAdmiralStageContent {...props} enabled={enabled} stage={stageEl} flowHost={flowEl} />
       </ConversationDockHost.Provider>
     </div>
+    <div ref={setFlowEl} className="companion-flow-host" />
+    </>
   );
 }

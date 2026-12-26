@@ -815,6 +815,7 @@ function CompanionChatApp({
       ways: ui.ways,
       openAsk: ui.openAsk,
       openPlan: ui.openPlan,
+      openFlow: ui.openFlow,
       openComposer: ui.openComposer,
       notice: ui.notice,
       selectionNonce: ui.selectionNonce,
@@ -1215,7 +1216,11 @@ function CompanionServerBody({
       onOpenMainWindow({ connectionId, screen: { surface: "taskforce", taskforceId } });
     },
   }), [onOpenMainWindow, connectionId]);
-  const openFlow = useCallback(() => onOpenMainWindow({ connectionId, screen: { surface: "flow" } }), [onOpenMainWindow, connectionId]);
+  // 플로우는 이 창 안에 선다. 지휘관의 대화와 보관함만 콘솔 본 창에서 연다.
+  const flowNavigation = useMemo(() => ({
+    openObjective: (commodoreId: string, objectiveId: string) => navigation.openObjective(objectiveId, commodoreId),
+    openArchive: () => onOpenMainWindow({ connectionId }),
+  }), [connectionId, navigation, onOpenMainWindow]);
 
   const unreachable = status === "closed" || status === "unauthorized" || status === "incompatible";
   useEffect(() => {
@@ -1236,7 +1241,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} openFlow={openFlow} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} host="desktop" />;
 }
 
 /**

@@ -9,9 +9,10 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { DeliveryNotice } from "../../../execution/client/composer-primitives/delivery-notice.js";
 import { DeliveryDismissed, useMessageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
+import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
+import { getSettingsModalSnapshot } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-context.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../../core/client/src/chrome/pane/column-split-divider.js";
@@ -29,11 +30,10 @@ import { setExpandedObjective } from "../../../commodore/client/commodore-object
 import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { PanelFadeSwitch } from "../../../commodore/client/panel-fade.js";
-import { openCommodoreConversation, revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
+import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../avatar-accent.js";
-import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { DecisionPacket, resumeReviewKey, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry, type DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
@@ -68,9 +68,11 @@ import {
   cardDraftKey,
   clearCommandBoardFilters,
   clearCommandBoardReview,
-  enterConversationFromCommandBoard,
+  leaveCommandBoardForReview,
   getQuickDraft,
+  readCommandBoardColumn,
   recordCardInstruction,
+  rememberCommandBoardColumn,
   setFirstObjectiveRequest,
   recordCommandBoardMove,
   reconcileCommandBoardMoves,
@@ -687,7 +689,7 @@ function useBoardPopupDismiss(
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
-export function CommandBoardStage() {
+export function CommandBoardStage({ navigation }: { readonly navigation: FlowNavigation }) {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
@@ -776,8 +778,8 @@ export function CommandBoardStage() {
   const openArchive = useCallback(() => {
     setDoneMenuOpen(false);
     setFilterOpen(false);
-    openConsoleArchive();
-  }, []);
+    navigation.openArchive();
+  }, [navigation]);
 
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const beforeDetailLeft = useRef<number | null>(null);
@@ -1155,6 +1157,33 @@ export function CommandBoardStage() {
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "commodore" ? "command-board:swim" : null, swimScrollRef, scrollReady, scrollSignature, scrollFilters);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, filteredTriageTotal);
 
+  // 네 열이 한꺼번에 서지 못하면 보던 열로 돌아온다. 처음에는 진행 중인 일부터 보인다.
+  const [shownColumn, setShownColumn] = useState<CommandBoardColumnId | null>(null);
+  const boardReady = store.viewMode === "unified" && scrollReady;
+  useLayoutEffect(() => {
+    const canvas = canvasScrollRef.current;
+    if (!boardReady || !canvas) return undefined;
+    const columns = [...canvas.querySelectorAll<HTMLElement>(".command-board-col[data-command-board-col]")];
+    const read = (): void => {
+      if (canvas.scrollWidth <= canvas.clientWidth + 1) {
+        setShownColumn(null);
+        return;
+      }
+      const atEnd = canvas.scrollLeft >= canvas.scrollWidth - canvas.clientWidth - 2;
+      const edge = canvas.getBoundingClientRect().left + canvas.clientWidth / 3;
+      const current = atEnd ? columns.at(-1) : columns.filter((column) => column.getBoundingClientRect().left <= edge).at(-1) ?? columns[0];
+      const id = current?.dataset.commandBoardCol as CommandBoardColumnId | undefined;
+      if (!id) return;
+      setShownColumn(id);
+      rememberCommandBoardColumn(id, activeServer);
+    };
+    const start = columns.find((column) => column.dataset.commandBoardCol === (readCommandBoardColumn(activeServer) ?? "active"));
+    if (start) canvas.scrollLeft += start.getBoundingClientRect().left - canvas.getBoundingClientRect().left - Number.parseFloat(getComputedStyle(canvas).paddingLeft || "0");
+    read();
+    canvas.addEventListener("scroll", read, { passive: true });
+    return () => canvas.removeEventListener("scroll", read);
+  }, [activeServer, boardReady]);
+
   // 스크롤 기억을 먼저 복원한 뒤 이미 보이는 항목은 움직이지 않고 키보드 초점만 돌려준다.
   useLayoutEffect(() => {
     const resume = store.resumeReview;
@@ -1187,43 +1216,31 @@ export function CommandBoardStage() {
   };
 
   const handleOpenCommodoreChat = useCallback((commodoreId: string, ask?: DecisionPacketAskEntry["ask"], packet?: DecisionPacketResume) => {
-    const navigate = () => {
-      if (!openCommodoreConversation(commodoreId, ask ? { askId: ask.id } : {})) return;
-      setExpandedObjective(commodoreId, null);
-      if (ask) setCommandBoardSelectedCardId(null);
-    };
-    if (!ask || !inTriage) {
-      enterConversationFromCommandBoard(navigate);
-      return;
+    setExpandedObjective(commodoreId, null);
+    if (ask) setCommandBoardSelectedCardId(null);
+    if (ask) {
+      // 목록과 패킷 모두 질문, 넘겨받은 판단, 사령관 확인 순서다. 복귀 때 실제 대기 항목과 대조한다.
+      const review = packet ?? {
+        keys: [
+          ...triageAsks.map((row) => `ask:${row.commodoreId}:${row.id}`),
+          ...[...personItems, ...commodoreItems].map((row) => `objective:${row.id}`),
+        ],
+        index: triageAsks.findIndex((row) => row.commodoreId === commodoreId && row.id === ask.id),
+        resolvedCount: 0,
+      };
+      leaveCommandBoardForReview({ ...review, mode: packet ? "packet" : "list", triage: inTriage, commodoreId, askId: ask.id });
     }
-    // 목록과 패킷 모두 질문, 넘겨받은 판단, 사령관 확인 순서다. 복귀 때 실제 대기 항목과 대조한다.
-    const review = packet ?? {
-      keys: [
-        ...triageAsks.map((row) => `ask:${row.commodoreId}:${row.id}`),
-        ...[...personItems, ...commodoreItems].map((row) => `objective:${row.id}`),
-      ],
-      index: triageAsks.findIndex((row) => row.commodoreId === commodoreId && row.id === ask.id),
-      resolvedCount: 0,
-    };
-    enterConversationFromCommandBoard(navigate, { ...review, mode: packet ? "packet" : "list", commodoreId, askId: ask.id });
-  }, [commodoreItems, inTriage, personItems, triageAsks]);
+    navigation.openCommodore(commodoreId);
+  }, [commodoreItems, inTriage, navigation, personItems, triageAsks]);
 
   const handleOpenSentMessage = useCallback(({ commodoreId, receipt }: Pick<ToastNotice, "commodoreId" | "receipt">) => {
     if (!commodoreId) return;
-    enterConversationFromCommandBoard(() => {
-      if (!openCommodoreConversation(commodoreId)) return;
-      setExpandedObjective(commodoreId, null);
-      if (receipt) {
-        revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
-      }
-    });
-  }, []);
+    setExpandedObjective(commodoreId, null);
+    navigation.openCommodore(commodoreId);
+    if (receipt) revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
+  }, [navigation]);
 
-  const handleOpenObjectiveChat = useCallback((commodoreId: string, objectiveId: string) => {
-    enterConversationFromCommandBoard(() => {
-      openCommanderConversation(commodoreId, objectiveId);
-    }, objectiveId);
-  }, []);
+  const handleOpenObjectiveChat = navigation.openObjective;
 
   const defaultCreateCommodoreId = useCallback((preferred: string | null = null): string | null => {
     if (preferred && commodoreMap.has(preferred)) return preferred;
@@ -1602,6 +1619,9 @@ export function CommandBoardStage() {
   const personHoldMoveItem = personHoldMove ? itemMap.get(personHoldMove.cardId) ?? null : null;
   const personHoldMoveCommodore = personHoldMoveItem ? commodoreMap.get(personHoldMoveItem.commodoreId) ?? null : null;
 
+  const holdsEscape = filterOpen || doneMenuOpen || quickAddOpen || searchOpen || searchQuery !== ""
+    || selectedCard !== null || modal !== null || pendingMove !== null || personHoldMove !== null || quickInstructCardId !== null;
+
   const doneMenu = (
     <div className="command-board-popover-anchor" ref={doneMenuAnchorRef}>
       <button
@@ -1653,7 +1673,9 @@ export function CommandBoardStage() {
   );
 
   return (
-    <div className="command-board-workspace">
+    <FlowNavigationContext.Provider value={navigation}>
+    {/* 안에서 열린 것이 있는 동안에는 바깥 창이 Esc를 가져가지 않는다. */}
+    <div className="command-board-workspace" data-holds-escape={holdsEscape || undefined}>
     <div ref={presence?.mount} className="command-board" data-command-board-view={store.viewMode} aria-label={t("commandBoard.aria")}>
       {/* 단일 52px 상단 헤더 — 좌측 제목·카운트, 중앙 Desktop 창 드래그 안전 여백, 우측 검색·필터 팝오버·새 목표 */}
       <header className={`command-board-shell-bar${searchOpen || searchQuery ? " is-search-open" : ""}`}>
@@ -2012,6 +2034,7 @@ export function CommandBoardStage() {
                             key={col.id}
                             type="button"
                             className="command-board-narrow-col-btn"
+                            aria-current={shownColumn === col.id || undefined}
                             onClick={() => alignBoardColumn(canvasScrollRef.current, col.id)}
                           >
                             <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
@@ -2161,6 +2184,7 @@ export function CommandBoardStage() {
                                             className={`command-board-lane-cell${cellDropClass}`}
                                             data-command-board-lane={comm.id}
                                             data-command-board-col={col.id}
+                                            data-column-name={t(col.labelKey)}
                                             onDragOver={(event) => handleLaneDragOver(event, comm.id, col.id)}
                                             onDragLeave={(event) => {
                                               if (
@@ -2690,6 +2714,7 @@ export function CommandBoardStage() {
       </div>
     ) : null}
     </div>
+    </FlowNavigationContext.Provider>
   );
 }
 

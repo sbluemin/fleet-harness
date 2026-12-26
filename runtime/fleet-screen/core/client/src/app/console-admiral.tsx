@@ -3,6 +3,7 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
 import { bindAdmiralChat, setAdmiralComposing, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { bindFlowWindow } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
@@ -47,6 +48,16 @@ export function ConsoleAdmiralHost() {
     store.update({ hidden: false });
     store.send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
   }), [store, theWorld]);
+
+  // 플로우는 이 대화창 안에 선다. ⌘B, 검색, 링크가 플로우를 열면 창을 띄운다.
+  useEffect(() => bindFlowWindow({
+    isShown: () => store.get().form === "chat",
+    show: () => {
+      store.update({ hidden: false });
+      if (store.get().form !== "chat") store.send({ type: "flow" });
+    },
+    close: () => store.send({ type: "close" }),
+  }), [store]);
 
   if (!server || !enabled || !installed || (status !== "open" && status !== "reconnecting")) return null;
   return (

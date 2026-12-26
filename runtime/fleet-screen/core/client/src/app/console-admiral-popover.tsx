@@ -20,9 +20,9 @@ import type { AdmiralNavigationOverrides } from "../../../../features/admiral/cl
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import type { CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
-import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
-import { openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { ContextRailZone } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -36,6 +36,7 @@ import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
 const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty";
 const NARROW_MARGIN_PX = 14;
+const FLOW_NAVIGATION = { openObjective: openCommanderConversation, openArchive: openConsoleArchive };
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
@@ -133,11 +134,6 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   } : {
     openObjective: (objectiveId, commodoreId) => openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }),
   }, [theWorld]);
-  // 플로우는 가운데 화면에 선다. 월드 위에서는 월드를 잠시 내려야 보인다.
-  const openFlow = useMemo(() => theWorld ? (commodoreId: string, searchQuery: string): void => {
-    openCommandBoard({ commodoreId, searchQuery });
-    suspendTheWorld();
-  } : undefined, [theWorld]);
 
   /** 사람이 옮기거나 키운 자리만 기억한다. */
   const settle = (start: CompanionBounds, latest: CompanionBounds, resized: boolean): void => {
@@ -260,7 +256,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onTalk={onTalk}
           onQuickHeight={setQuickHeight}
           navigation={navigation}
-          openFlow={openFlow}
+          flowNavigation={FLOW_NAVIGATION}
           server={server}
           events={events}
           onReady={undefined}
