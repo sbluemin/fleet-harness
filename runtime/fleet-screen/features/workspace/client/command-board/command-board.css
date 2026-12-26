@@ -311,7 +311,8 @@
   box-shadow: var(--popover-surface-shadow);
 }
 
-.command-board-popover.is-closing {
+.command-board-popover.is-closing,
+.command-board-menu-popover.is-closing {
   pointer-events: none;
   animation: command-board-pop-out var(--duration-fast) var(--ease-glide) forwards;
 }
@@ -505,11 +506,6 @@
   transform-origin: top right;
   animation: command-board-pop-in var(--duration-base) var(--ease-spring) both;
   -webkit-app-region: no-drag;
-}
-
-.command-board-menu-popover.is-closing {
-  pointer-events: none;
-  animation: command-board-pop-out var(--duration-fast) var(--ease-glide) forwards;
 }
 
 .command-board-menu-popover.is-up {
@@ -1276,7 +1272,8 @@
 }
 
 .command-board-card-move-btn:hover,
-.command-board-card-move-btn[aria-expanded="true"] {
+.command-board-card-move-btn[aria-expanded="true"],
+.command-board-card-quick-btn:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
@@ -1372,11 +1369,6 @@
   flex: none;
   cursor: pointer;
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
-}
-
-.command-board-card-quick-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .command-board-card-quick-btn:focus-visible {
@@ -1974,7 +1966,8 @@
   cursor: pointer;
 }
 
-.command-board-dispatch-link:hover {
+.command-board-dispatch-link:hover,
+.command-board-dock-btn:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
@@ -2027,11 +2020,6 @@
   width: 13px;
   height: 13px;
   flex: none;
-}
-
-.command-board-dock-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .command-board-dock-btn.is-active {
@@ -2378,7 +2366,8 @@
   cursor: pointer;
 }
 
-.command-board-send-btn:disabled {
+.command-board-send-btn:disabled,
+.command-board-modal-btn:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: default;
 }
@@ -2472,7 +2461,8 @@
   color: var(--text-primary);
 }
 
-.command-board-quick-close svg {
+.command-board-quick-close svg,
+.command-board-quick-send svg {
   width: 12px;
   height: 12px;
 }
@@ -2554,11 +2544,6 @@
 .command-board-quick-send {
   width: 24px;
   height: 24px;
-}
-
-.command-board-quick-send svg {
-  width: 12px;
-  height: 12px;
 }
 
 @keyframes command-board-quick-tray-in {
@@ -2842,7 +2827,8 @@
   color: var(--text-primary);
 }
 
-.command-board-triage-switch-btn:focus-visible {
+.command-board-triage-switch-btn:focus-visible,
+.command-board-triage-packet-btn:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -3114,10 +3100,6 @@
   background: var(--wash-hover);
 }
 
-.command-board-triage-packet-btn:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
 /* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 카드 상세 팝업) ── */
 .command-board-scrim {
   position: absolute;
@@ -3284,11 +3266,6 @@
   background: var(--brass);
   color: var(--text-on-brass);
   font-weight: var(--weight-bold);
-}
-
-.command-board-modal-btn:disabled {
-  opacity: var(--control-disabled-opacity);
-  cursor: default;
 }
 
 /* ── 지시 전송 피드백 토스트 ── */

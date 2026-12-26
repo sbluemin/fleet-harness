@@ -175,6 +175,52 @@ export function createComposerAttachments(
 
   const stillThere = (key: string): boolean => items.some((item) => item.key === key);
 
+  const finishEdit = (
+    key: string,
+    previousId: string,
+    id: string,
+    file: Blob,
+    source: Blob | null,
+    edited: boolean,
+  ): ComposerAttachmentEditResult => {
+    if (disposed || canceled.delete(key) || !stillThere(key)) {
+      discard(id);
+      discard(previousId);
+      return "missing";
+    }
+    const next = items.find((item) => item.key === key);
+    if (!next) {
+      discard(id);
+      discard(previousId);
+      return "missing";
+    }
+    const previewUrl = URL.createObjectURL(file);
+    const previousPreview = next.previewUrl;
+    next.id = id;
+    next.previewUrl = previewUrl;
+    next.uploading = false;
+    next.edited = edited;
+    next.file = file;
+    next.source = source;
+    if (notice?.kind === "failed" || notice?.kind === "tooLarge") notice = null;
+    emit();
+    if (previousPreview !== previewUrl) revoke(previousPreview);
+    discard(previousId);
+    return "ok";
+  };
+
+  const failEdit = (key: string, previousId: string, error: unknown): ComposerAttachmentEditResult => {
+    if (disposed || canceled.delete(key) || !stillThere(key)) {
+      discard(previousId);
+      return "missing";
+    }
+    const next = items.find((item) => item.key === key);
+    if (next) next.uploading = false;
+    notice = uploadNotice(error);
+    emit();
+    return notice.kind === "tooLarge" ? "tooLarge" : "failed";
+  };
+
   const store: ComposerAttachments = {
     read: () => snapshot,
     subscribe: (listener) => {
@@ -363,40 +409,9 @@ export function createComposerAttachments(
       emit();
       try {
         const { id } = await port.upload(file);
-        if (disposed || canceled.delete(key) || !stillThere(key)) {
-          discard(id);
-          discard(previousId);
-          return "missing";
-        }
-        const next = items.find((item) => item.key === key);
-        if (!next) {
-          discard(id);
-          discard(previousId);
-          return "missing";
-        }
-        const previewUrl = URL.createObjectURL(file);
-        const previousPreview = next.previewUrl;
-        next.id = id;
-        next.previewUrl = previewUrl;
-        next.uploading = false;
-        next.edited = true;
-        next.file = file;
-        next.source = source;
-        if (notice?.kind === "failed" || notice?.kind === "tooLarge") notice = null;
-        emit();
-        if (previousPreview !== previewUrl) revoke(previousPreview);
-        discard(previousId);
-        return "ok";
+        return finishEdit(key, previousId, id, file, source, true);
       } catch (error) {
-        if (disposed || canceled.delete(key) || !stillThere(key)) {
-          discard(previousId);
-          return "missing";
-        }
-        const next = items.find((item) => item.key === key);
-        if (next) next.uploading = false;
-        notice = uploadNotice(error);
-        emit();
-        return notice.kind === "tooLarge" ? "tooLarge" : "failed";
+        return failEdit(key, previousId, error);
       }
     },
     revertEdit: async (key) => {
@@ -408,40 +423,9 @@ export function createComposerAttachments(
       emit();
       try {
         const { id } = await port.upload(source);
-        if (disposed || canceled.delete(key) || !stillThere(key)) {
-          discard(id);
-          discard(previousId);
-          return "missing";
-        }
-        const next = items.find((item) => item.key === key);
-        if (!next) {
-          discard(id);
-          discard(previousId);
-          return "missing";
-        }
-        const previewUrl = URL.createObjectURL(source);
-        const previousPreview = next.previewUrl;
-        next.id = id;
-        next.previewUrl = previewUrl;
-        next.uploading = false;
-        next.edited = false;
-        next.file = source;
-        next.source = source;
-        if (notice?.kind === "failed" || notice?.kind === "tooLarge") notice = null;
-        emit();
-        if (previousPreview !== previewUrl) revoke(previousPreview);
-        discard(previousId);
-        return "ok";
+        return finishEdit(key, previousId, id, source, source, false);
       } catch (error) {
-        if (disposed || canceled.delete(key) || !stillThere(key)) {
-          discard(previousId);
-          return "missing";
-        }
-        const next = items.find((item) => item.key === key);
-        if (next) next.uploading = false;
-        notice = uploadNotice(error);
-        emit();
-        return notice.kind === "tooLarge" ? "tooLarge" : "failed";
+        return failEdit(key, previousId, error);
       }
     },
     noteSendFailure: (error, submittedIds) => {
