@@ -297,6 +297,11 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     const { text, sending } = draft.read();
     if (!(preset ?? text).trim() || sending) return;
     setError(null);
+    // 전송을 시작할 때만 과거 위치를 지운다. 닫힌 서랍과 결정 목록은 대화가 열릴 때 끝을 잡는다.
+    prependHeight.current = null;
+    drawer.scroll.conversation = null;
+    server?.conversations?.savePosition(key, null);
+    if (open && !decisionsOnly && list.current) followEnd(list.current);
     drawer.setOpen(true, { decisionsOnly: false });
     input.current?.focus({ preventScroll: true });
     try {
