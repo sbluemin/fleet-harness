@@ -17,7 +17,14 @@ export interface ConversationSurfaceSelection {
   readonly nonce: number;
 }
 
+interface TaskforceOrigin {
+  readonly taskforceId: string;
+  readonly seq: number;
+  readonly objectiveId: string;
+}
+
 interface ConversationSurfaceBucket {
+  origin: TaskforceOrigin | null;
   selection: ConversationSurfaceSelection | null;
   emptyStage: boolean;
   nonce: number;
@@ -26,12 +33,14 @@ interface ConversationSurfaceBucket {
 function createBucket(): ConversationSurfaceBucket {
   return {
     selection: null,
+    origin: null,
     emptyStage: false,
     nonce: 0,
   };
 }
 
 function disposeBucket(bucket: ConversationSurfaceBucket): void {
+  bucket.origin = null;
   bucket.selection = null;
   bucket.emptyStage = false;
 }
@@ -64,6 +73,20 @@ export function subscribeConversationSurface(listener: () => void): () => void {
 
 export function getConversationSurface(targetStore?: ServerStore | null): ConversationSurfaceSelection | null {
   return getBucket(targetStore).selection;
+}
+
+export function getTaskforceOrigin(): TaskforceOrigin | null {
+  return getBucket().origin;
+}
+
+export function setTaskforceOrigin(origin: TaskforceOrigin | null): void {
+  getBucket().origin = origin;
+  emit();
+}
+
+export function useTaskforceOrigin(): TaskforceOrigin | null {
+  const bucket = conversationSurfaceBucket.useActive();
+  return useSyncExternalStore(subscribeConversationSurface, () => bucket.origin, () => null);
 }
 
 export function useConversationSurface(): ConversationSurfaceSelection | null {
@@ -109,6 +132,7 @@ export function openConversationSurface(
 ): boolean {
   const { bucket } = conversationSurfaceBucket.resolve(targetStore);
   bucket.emptyStage = false;
+  bucket.origin = null;
   bucket.nonce += 1;
   bucket.selection = { surfaceId, params, nonce: bucket.nonce };
   emit();
@@ -122,6 +146,7 @@ export function closeConversationSurface(surfaceId?: string, targetStore?: Serve
 }
 
 function clearBucket(bucket: ConversationSurfaceBucket): void {
+  bucket.origin = null;
   bucket.selection = null;
   emit();
 }

@@ -2014,7 +2014,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
-            {commodoreReport ? <CommodoreReportGoals report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
+            {commodoreReport ? <CommodoreReportGoals entryId={entry.id} report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
             {content?.header}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
@@ -2039,7 +2039,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
  * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
  * 같은 보고 안에서도 뒤늦게 붙은 목표만 등장하도록 목표별로 마운트 시각을 고정한다.
  */
-function CommodoreReportGoals({ report, owner, open, language }: {
+function CommodoreReportGoals({ entryId, report, owner, open, language }: {
+  readonly entryId: string;
   readonly report: ConversationMessageReport;
   readonly owner: string | undefined;
   readonly open: AgentConversationProps["onOpenReportObjective"];
@@ -2069,7 +2070,7 @@ function CommodoreReportGoals({ report, owner, open, language }: {
             tone={toneOf(objectiveRecordAvatarKey(objective.id))}
             index={index}
             receivedAt={receivedAt}
-            onClick={open ? () => open(objective.id, owner) : undefined}
+            onClick={open ? () => open(objective.id, owner, entryId) : undefined}
           />
         );
       })}
