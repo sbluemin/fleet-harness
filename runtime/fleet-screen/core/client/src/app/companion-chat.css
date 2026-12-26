@@ -533,7 +533,7 @@
 :root[data-reduce-motion="on"] .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
+  .companion-chat-shell.companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 }
 
 .companion-chat-close {

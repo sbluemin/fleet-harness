@@ -1141,8 +1141,12 @@ function CompanionChatApp({
             onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
             onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}
             onGone={() => {
-              setHeldChat(null);
-              onChatHop?.({ phase: "gone", seq: hopPlace.seq });
+              const goneSeq = hopPlace.seq;
+              onChatHop?.({ phase: "gone", seq: goneSeq });
+              // 오버레이 제독이 다시 그려질 한 프레임을 벌어 닫기 직후 빈 순간을 막는다.
+              window.requestAnimationFrame(() => {
+                if (uiStore.get().form !== "chat" && hopPlaceRef.current?.phase !== "open") setHeldChat(null);
+              });
             }}
           />
         ) : null}
