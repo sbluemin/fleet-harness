@@ -16,7 +16,7 @@ import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.
 export type { CommodoreDeletionHost } from "./deletion.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { admiralSessionPlugins, objectiveSessionPlugins, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_RUN_TOTALS, type CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
 export { createCommodoreOwnership } from "./ownership.js";
@@ -109,6 +109,27 @@ export function commodoreScreenEvent(payload: unknown): unknown | null {
   if (event?.op === "transcript" && isAdmiralDelegationEntry(event.entry)) return null;
   if (event?.op === "live" && isAdmiralDelegationEntry(event.live)) return null;
   return payload;
+}
+
+function projectAskQuestions(ask: CommodoreAsk) {
+  return ask.questions.map((question) => ({
+    id: question.id,
+    header: question.header,
+    text: question.text,
+    multiSelect: question.multiSelect,
+    options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
+  }));
+}
+
+function openDelegationAsks(asks: readonly CommodoreAsk[]) {
+  return asks.filter((ask) => !ask.settled && (ask.admiralDelegationId || ask.taskforceId)).map((ask) => ({
+    id: ask.id,
+    ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
+    ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
+    reason: ask.reason,
+    objectiveId: ask.objectiveId,
+    questions: projectAskQuestions(ask),
+  }));
 }
 
 /** Console 조합이 소유하는 UUID 엔티티와 비영속 상주 실행. */
@@ -530,20 +551,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           label: theater.label,
         }));
         const run = supervisor.status(id);
-        const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled && (ask.admiralDelegationId || ask.taskforceId)).map((ask) => ({
-          id: ask.id,
-          ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
-          ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
-          reason: ask.reason,
-          objectiveId: ask.objectiveId,
-          questions: ask.questions.map((question) => ({
-            id: question.id,
-            header: question.header,
-            text: question.text,
-            multiSelect: question.multiSelect,
-            options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
-          })),
-        }));
+        const openAsks = openDelegationAsks(state?.asks ?? []);
         const unreadAnsweredTaskforceIds = [...new Set((state?.asks ?? [])
           .filter((ask) => ask.settled?.outcome === "answered" && ask.readAt === undefined && ask.taskforceId)
           .map((ask) => ask.taskforceId!))];
@@ -621,20 +629,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
               ? { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, outcome: entry.outcome, error: entry.error, detail: entry.detail }
               : { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, text: entry.text });
         const run = supervisor.status(commodoreId);
-        const openAsks = (state.asks ?? []).filter((ask) => !ask.settled && (ask.admiralDelegationId || ask.taskforceId)).map((ask) => ({
-          id: ask.id,
-          ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
-          ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
-          reason: ask.reason,
-          objectiveId: ask.objectiveId,
-          questions: ask.questions.map((question) => ({
-            id: question.id,
-            header: question.header,
-            text: question.text,
-            multiSelect: question.multiSelect,
-            options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
-          })),
-        }));
+        const openAsks = openDelegationAsks(state.asks ?? []);
         return {
           commodoreId,
           alias: state.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore",
@@ -758,13 +753,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             commodoreAlias: labelOf(commodoreId),
             reason: ask.reason,
             objectiveId: ask.objectiveId,
-            questions: ask.questions.map((question) => ({
-              id: question.id,
-              header: question.header,
-              text: question.text,
-              multiSelect: question.multiSelect,
-              options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
-            })),
+            questions: projectAskQuestions(ask),
           }));
           const unreadAnsweredTfAsks = (cState?.asks ?? []).filter((ask) => ask.taskforceId === taskforceId && ask.settled?.outcome === "answered" && ask.readAt === undefined).length;
           return {
