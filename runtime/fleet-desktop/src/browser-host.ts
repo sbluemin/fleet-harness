@@ -1,4 +1,4 @@
-import type { DesktopBrowserChrome, DesktopBrowserSurface, DesktopBrowserSurfaceRelay } from "@fleet-console/protocol/desktop";
+import type { DesktopBrowserSurface, DesktopBrowserSurfaceRelay } from "@fleet-console/protocol/desktop";
 import type { ChromeViewportPanInput } from "../bridge/chrome.js";
 
 import type {
@@ -6,6 +6,7 @@ import type {
   BrowserSurfaceHost,
   BrowserViewStreamInfo,
   DesktopBrowserViews,
+  ManagedBrowserChrome,
 } from "./browser-views.js";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 
@@ -47,7 +48,7 @@ interface Binding {
   readonly host: BrowserSurfaceHost;
   show(): void;
   park(): void;
-  last(): { readonly surface: DesktopBrowserSurface | null; readonly chrome: DesktopBrowserChrome | null } | null;
+  last(): { readonly surface: DesktopBrowserSurface | null; readonly chrome: ManagedBrowserChrome | null } | null;
 }
 
 interface Slot {
@@ -63,7 +64,7 @@ function sameConnection(left: ManagedBrowserConnection, right: ManagedBrowserCon
 
 function createBinding(display: ManagedBrowserDisplay): Binding {
   let mode: "park" | "show" = "park";
-  let last: { surface: DesktopBrowserSurface | null; chrome: DesktopBrowserChrome | null } | null = null;
+  let last: { surface: DesktopBrowserSurface | null; chrome: ManagedBrowserChrome | null } | null = null;
   const host: BrowserSurfaceHost = {
     apply(surface, chrome, origin) {
       last = { surface: surface ?? null, chrome: chrome ?? null };

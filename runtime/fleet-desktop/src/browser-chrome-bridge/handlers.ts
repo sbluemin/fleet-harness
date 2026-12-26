@@ -396,7 +396,10 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     async newTab(args, caller) {
       const surface = authorize("newTab", args.surface, caller);
       if (surface.kind === "view-only") return;
-      await runObjectivePost(surface, "tabs", { action: "create", spaceId: surface.spaceId });
+      const result = await runObjectivePost<{ tab?: { id?: unknown } }>(
+        surface, "tabs", { action: "create", spaceId: surface.spaceId },
+      );
+      if (typeof result?.tab?.id === "string" && /^[A-Za-z0-9._:-]{1,120}$/u.test(result.tab.id)) return result.tab.id;
     },
 
     async selectTab(args, caller) {
@@ -888,17 +891,22 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       ) {
         return;
       }
-      await runObjectivePost(
+      const spaceId = args.spaceId ?? held.spaceId;
+      const space = surface.chrome?.spaces.find((candidate) => candidate.id === spaceId);
+      const result = await runObjectivePost<{ control?: unknown; spaceId?: unknown }>(
         surface,
         "control",
         {
-          spaceId: args.spaceId ?? held.spaceId,
+          spaceId,
           action: args.control,
           ...(args.control === "extend" && args.extendMs !== undefined ? { extendMs: args.extendMs } : {}),
           ...(args.control === "return" && args.outcome !== undefined ? { outcome: args.outcome } : {}),
         },
-        { quiet: true },
+        { quiet: args.control !== "return" },
       );
+      if (args.control === "return" && space && result?.spaceId === held.spaceId && result.control === "agent") {
+        return space.controlScope ?? "space";
+      }
     },
 
     async sendRemoteInput(args, caller) {
