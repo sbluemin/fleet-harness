@@ -220,6 +220,12 @@
   min-width: 0;
 }
 
+.admiral-task-head[aria-expanded="true"] .admiral-task-title {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .admiral-task-status,
 .admiral-task-time {
   flex: none;
@@ -261,6 +267,18 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
   color: var(--text-primary);
+}
+
+/* 좁은 서랍에서는 단추 옆에 몇 글자만 남으므로 질문을 두 줄까지 보인다. */
+@container admiral-pane (max-width: 330px) {
+  .admiral-task-group:not(.is-open) .admiral-task-need > p:first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 }
 
 .admiral-task-need-error {
@@ -835,11 +853,6 @@
   word-break: keep-all;
 }
 
-.admiral-task-head[aria-expanded="true"] .admiral-task-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .admiral-task-info {
   padding: 0 8px 10px 26px;
   font-size: var(--t-md);
@@ -1035,7 +1048,7 @@
 }
 
 .admiral-activity-stage { display: flex; flex-direction: column; }
-.admiral-pane { overflow-anchor: none; }
+.admiral-pane { overflow-anchor: none; container: admiral-pane / inline-size; }
 @media (prefers-reduced-motion: no-preference) {
   .admiral-pane .commodore-objective-panel-chevron { transition: transform 320ms ease; }
   .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
