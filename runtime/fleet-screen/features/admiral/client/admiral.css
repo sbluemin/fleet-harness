@@ -1141,10 +1141,11 @@
 
 /* ── 4. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
 
-.admiral-composer-with-modes {
+.fc-composer-capsule.admiral-composer-with-modes {
   position: relative;
   display: flex;
   flex-direction: column;
+  flex-wrap: nowrap;
   align-items: stretch;
   gap: 0;
   padding: 0;
@@ -1280,17 +1281,29 @@
   color: var(--admiral-composer-mid);
 }
 
+.admiral-composer-mode-note.is-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .admiral-composer-input-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 8px 6px 10px;
   min-width: 0;
 }
 
-.admiral-composer-input-row .fc-attachment-tray {
-  flex-basis: 100%;
+.admiral-composer-input-row .fc-composer-attachments {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
 /* 입력창 바로 위의 구상 중인 작전. 누르면 하던 입안으로 돌아간다. */
@@ -1702,15 +1715,9 @@
 
 .admiral-conversation-shell[data-compact] .admiral-composer-modebar {
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding-bottom: 6px;
-}
-
-.admiral-conversation-shell[data-compact] .admiral-composer-mode-note {
-  display: block;
-  text-align: center;
-  white-space: normal;
-  color: var(--text-secondary);
+  gap: 0;
+  min-height: 0;
+  padding-bottom: 5px;
 }
 
 .admiral-conversation-shell[data-compact] .admiral-composer-mode-btn {
@@ -1746,18 +1753,26 @@
 .admiral-request > summary { padding: 10px; cursor: pointer; }
 .admiral-request > div { white-space: pre-wrap; }
 
-.admiral-mobile-approvals > .admiral-approval-deck {
-  max-height: 44cqh;
-  overflow-y: auto;
+.admiral-mobile-approval-flow {
+  width: 100%;
+  min-width: 0;
 }
 
-.admiral-mobile-approvals .admiral-approval-card { flex: none; overflow-wrap: anywhere; }
-.admiral-mobile-approvals .admiral-approval-head { flex-wrap: wrap; }
-.admiral-mobile-approvals .admiral-approval-titles { flex-basis: 75%; }
-.admiral-mobile-approvals .admiral-approval-badge { white-space: normal; }
-.admiral-mobile-approvals .admiral-approval-items { max-height: none; overflow: visible; }
-.admiral-mobile-approvals .admiral-approval-item { flex-direction: column; gap: 2px; }
-.admiral-mobile-approvals .admiral-approval-target { white-space: normal; }
+.admiral-mobile-approval-flow > .admiral-approval-deck {
+  margin-bottom: 0;
+}
+
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-card { flex: none; overflow-wrap: anywhere; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-head { flex-wrap: wrap; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-titles { flex-basis: 75%; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-badge { white-space: normal; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-items { max-height: none; overflow: visible; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-item { flex-direction: column; gap: 2px; }
+:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-target { white-space: normal; }
+
+.admiral-mobile-approvals:not([data-bar-visible]) {
+  display: contents;
+}
 
 .admiral-mobile-approvals > button,
 .admiral-approval-nav button {
@@ -1783,6 +1798,10 @@
   background: var(--surface-panel-raised);
   font-size: var(--t-base);
   font-weight: var(--weight-bold);
+}
+
+.admiral-mobile-approvals[data-bar-visible] > button {
+  display: flex;
 }
 
 .admiral-approval-nav button { background: var(--wash-selected); }
@@ -1811,8 +1830,8 @@
 }
 
 @container commodore-conv (max-height: 500px) {
+  .admiral-mobile-approvals { display: block; }
   .admiral-mobile-approvals > button { display: flex; }
-  .admiral-mobile-approvals > .admiral-approval-deck { display: none; }
   .admiral-conversation-shell[data-compact] .admiral-composer-input-row .fc-composer-input {
     max-height: clamp(42px, 18cqh, 80px);
   }

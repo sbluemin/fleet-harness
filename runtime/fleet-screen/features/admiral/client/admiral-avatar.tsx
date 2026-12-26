@@ -103,7 +103,7 @@ export function AdmiralAvatar({
 
   const isDecorative = decorative ?? !label;
   const a11y = isDecorative ? { "aria-hidden": true as const } : { role: "img", "aria-label": label ?? "Admiral" };
-  const style: CSSProperties = { width: `${size}px`, height: `${size}px` };
+  const style = { "--admiral-size": `${size}px` } as CSSProperties;
 
   return (
     <span

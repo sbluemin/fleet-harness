@@ -65,24 +65,36 @@
   display: none;
 }
 
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-composer-input-row > :has(> .fc-composer-plus) {
+  display: contents;
+}
+
 :root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .admiral-composer-input-row {
   position: relative;
-  align-items: center;
-  min-height: 44px;
+  align-items: flex-end;
+  min-height: 40px;
   padding: 4px 4px 4px 34px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .admiral-composer-input-row .fc-composer-attachments {
+  flex: 1 0 calc(100% + 30px);
+  box-sizing: border-box;
+  margin-left: -30px;
+  padding: 2px 2px 4px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-plus {
   width: 32px;
   height: 32px;
   left: 0;
-  bottom: 6px;
+  bottom: 4px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-input {
+  box-sizing: border-box;
   field-sizing: content;
-  min-height: 24px;
-  padding: 2px 0;
+  min-height: var(--fc-composer-circle);
+  padding: 5px 0;
   line-height: 1.4;
   font-size: var(--m-fs-secondary);
 }
@@ -123,9 +135,9 @@
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-modebar {
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  gap: 0;
   min-height: 0;
-  padding: 8px 12px 6px;
+  padding: 6px 10px 5px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-modes {
@@ -147,19 +159,38 @@
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-input-row {
   position: relative;
-  align-items: center;
-  min-height: 48px;
+  align-items: flex-end;
+  min-height: 46px;
   padding: 6px 6px 6px 46px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-input-row .fc-composer-attachments {
+  flex: 1 0 calc(100% + 36px);
+  box-sizing: border-box;
+  margin-left: -36px;
+  padding: 2px 4px 4px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .fc-composer-capsule .fc-composer-plus {
   width: 44px;
+  height: 46px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .fc-composer-input {
+  box-sizing: border-box;
   field-sizing: content;
-  min-height: 24px;
-  padding: 2px 0;
+  min-height: var(--fc-composer-circle);
+  padding: 6px 0;
   line-height: 1.4;
   font-size: var(--m-fs-secondary);
+}
+
+/* 전권 위임·작전 입안 테두리가 독 윗선·하단 탭과 닿지 않게 바깥 여백만 확보한다. */
+:root[data-view-mode="mobile"] .mobile-admiral-chat .objectives-commodore-foot:has(> .admiral-composer-with-modes > .admiral-composer-ring) {
+  padding-top: 10px;
+  padding-bottom: 12px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .objectives-commodore-foot > .admiral-mobile-approvals:not([data-bar-visible]) + .admiral-composer-with-modes:has(> .admiral-composer-ring) {
+  margin-top: 0;
 }

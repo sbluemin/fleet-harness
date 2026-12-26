@@ -1,6 +1,6 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
 import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
@@ -188,6 +188,7 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
   const capsuleRef = useRef<HTMLDivElement | null>(null);
   const ringHostRef = useMemo(() => ringHost ? { current: ringHost } : capsuleRef, [ringHost]);
   const modeBarRef = useRef<HTMLDivElement | null>(null);
+  const modeNoteId = useId();
   const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const command = snap.state?.command;
   // 화면에 보이는 모드로 정하지 않는다. 전권 위임을 끄는 요청이 도는 동안에는 입안을 골랐어도 전권 위임으로 보이고, 그때 보통 말로 나가면 승인 없이 일이 시작된다.
@@ -236,11 +237,17 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
     }
   }, [command, delegationCount]);
 
-  const placeholder = mode === "full"
-    ? t("admiral.composer.placeholderFull")
-    : mode === "plan"
-      ? t("admiral.composer.placeholderPlan")
-      : t("admiral.composer.placeholder");
+  const placeholder = compact
+    ? t(mode === "full"
+      ? "admiral.composer.mobilePlaceholderFull"
+      : mode === "plan"
+        ? "admiral.composer.mobilePlaceholderPlan"
+        : "admiral.composer.mobilePlaceholderAsk")
+    : mode === "full"
+      ? t("admiral.composer.placeholderFull")
+      : mode === "plan"
+        ? t("admiral.composer.placeholderPlan")
+        : t("admiral.composer.placeholder");
   const modeNoteText = compact
     ? t(mode === "full" ? "admiral.composer.mobileFull" : mode === "plan" ? "admiral.composer.mobilePlan" : "admiral.composer.mobileAsk")
     : t(mode === "full" ? "admiral.composer.modeNoteFull" : mode === "plan" ? "admiral.composer.modeNotePlan" : "admiral.composer.modeNoteAsk");
@@ -296,6 +303,7 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
           className="admiral-composer-modes"
           role="radiogroup"
           aria-label={t("admiral.composer.modesAria")}
+          aria-describedby={modeNoteId}
           onKeyDown={handleModeKeyDown}
         >
           {MODES.map((modeKey) => {
@@ -324,7 +332,13 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
             );
           })}
         </div>
-        <span className="admiral-composer-mode-note">{modeNoteText}</span>
+        <span
+          id={modeNoteId}
+          className={`admiral-composer-mode-note${compact ? " is-sr-only" : ""}`}
+          aria-live={compact ? "polite" : undefined}
+        >
+          {modeNoteText}
+        </span>
       </div>
       <div className="admiral-composer-input-row">
         <AdmiralComposerRow
