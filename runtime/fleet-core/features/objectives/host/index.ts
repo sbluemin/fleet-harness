@@ -11,6 +11,7 @@ import { boardDeltaNotice, commanderFreshTurnNotice, interruptedMemberMissionsNo
 import { createCommanderMcpTools, createMemberMcpTools, createSwarmCommanderMcpTools, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER } from "./objective-tools.js";
 import { createGhPrLookup, createPrStatusService, type PrStatusService } from "./pr-status.js";
 import { createObjectiveRoutes } from "./routes.js";
+import { runsWithoutMissions } from "@fleet-console/protocol/features/objectives/shared/execution-mode";
 import { createObjectiveStore } from "./store.js";
 import { ObjectiveStoreError } from "./store.js";
 import fs from "node:fs";
@@ -207,15 +208,16 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     const commanderTools = createCommanderMcpTools(deps, store, launch, prStatus);
     const swarmCommanderTools = createSwarmCommanderMcpTools(deps, store, launch, prStatus);
     const isCommander = (sessionId: string): boolean => store.findMember(sessionId) === null && store.find(sessionId) !== null;
-    const isSwarm = (sessionId: string): boolean => store.find(sessionId)?.executionMode === "swarm";
+    // Swarm과 항해의 지휘관은 같은 서버를 쓴다. 승격해도 도구 연결이 바뀌지 않는다.
+    const usesSwarmTools = (sessionId: string): boolean => runsWithoutMissions(store.find(sessionId)?.executionMode);
     registerCleanup(deps.registerMcp(FLEET_COMMANDER_MCP_SERVER, commanderTools, {
-      admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId) && !isSwarm(caller.objectiveId),
+      admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId) && !usesSwarmTools(caller.objectiveId),
       refusal: "not_commander",
       alwaysLoad: true,
       mainThreadOnly: true,
     }));
     registerCleanup(deps.registerMcp(FLEET_SWARM_COMMANDER_MCP_SERVER, swarmCommanderTools, {
-      admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId) && isSwarm(caller.objectiveId),
+      admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId) && usesSwarmTools(caller.objectiveId),
       refusal: "not_swarm_commander",
       alwaysLoad: true,
       mainThreadOnly: true,
@@ -231,6 +233,8 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       board,
       dispose,
       listAll: store.all,
+      /** 화면이 만든 지휘관 레코드를 새 목표로 세운다. 방식을 보내지 않는 옛 앱의 목표도 여기서 Swarm이 된다. */
+      adoptCreated: (objectiveId: string) => { if (!store.recorded(objectiveId)) store.adopt(objectiveId, { by: "human" }); },
       executionModeOf: (objectiveId: string) => {
         const found = store.find(objectiveId);
         return found && !found.removed ? found.executionMode : undefined;
@@ -242,7 +246,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
           if (store.findMember(sessionId) !== null) return "member";
           const current = store.find(sessionId);
           if (!current) return null;
-          return current.executionMode === "swarm" ? "swarm-commander" : "commander";
+          return runsWithoutMissions(current.executionMode) ? "swarm-commander" : "commander";
         },
         boardUpdatedAt(sessionId: string): number | undefined {
           const current = store.findMember(sessionId)?.objective ?? store.find(sessionId);
@@ -263,7 +267,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
           const current = memberMatch?.objective ?? store.find(sessionId);
           if (!current) return prompt;
           const lang = deps.objectiveRecords.get(current.id)?.objectiveLanguage === "ko" ? "ko" : "en";
-          const swarm = current.executionMode === "swarm";
+          const mode = current.executionMode;
           if (opening.mode === "resumed") {
             deps.consoleControl?.consumeFreshNotice?.(sessionId);
             const delta = boardDeltaNotice(current, sessionId, opening.lastBoardUpdatedAt ?? opening.lastActiveAt, lang);
@@ -279,12 +283,12 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
           }
           if (memberMatch) {
             const memberRole = current.members.find((m) => m.id === memberMatch.memberId)?.role ?? "member";
-            return `${memberFreshTurnNotice(current.id, memberRole, lang, swarm)}${prompt}`;
+            return `${memberFreshTurnNotice(current.id, memberRole, lang, mode)}${prompt}`;
           }
-          const memberNotice = !swarm
+          const memberNotice = !runsWithoutMissions(mode)
             ? interruptedMemberMissionsNotice(current, (id) => deps.consoleControl?.isNextOpenFresh?.(id) ?? false, lang)
             : "";
-          return `${commanderFreshTurnNotice(current.id, lang, memberNotice, current.members.length === 0, swarm)}${prompt}`;
+          return `${commanderFreshTurnNotice(current.id, lang, memberNotice, current.members.length === 0, mode)}${prompt}`;
         },
       },
       evidenceDirectory(sessionId: string): string | null {

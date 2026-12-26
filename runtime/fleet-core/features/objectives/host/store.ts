@@ -16,9 +16,9 @@ import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execut
 
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, attachmentName, imageInfo, type BriefAttachmentInput } from "./attachments.js";
 import { FOLLOWUPS_AT_REVIEW_HINT, followupsJudgeable, heldItemStands, type HoldSubject } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { RESULT_LIMITS, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type PrObservation, type ResultInput, type ResultPatch } from "@fleet-console/protocol/features/objectives/shared/results";
+import { RESULT_LIMITS, VIDEO_EXTENSIONS, type SealedVideo, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type PrObservation, type ResultInput, type ResultPatch } from "@fleet-console/protocol/features/objectives/shared/results";
 import { artifactTarget, checkedResultInput, completionResultsSchema, evidenceMetadataSchema, patchedResultInput, prObservationSchema, prTarget, resultIdentity, ResultValidationError, storedEvidenceSchema, storedResultsSchema } from "./schemas/results.js";
-import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
+import { EVIDENCE_EXTENSIONS, type EvidenceBytes, type VideoBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
 import { storedDecisionHeader } from "../../commodore/host/schemas/questions.js";
 import {
@@ -32,16 +32,27 @@ import {
   storedPersonHoldSchema,
   storedSteerNoticesSchema,
   storedSwarmReportSchema,
+  voyageCriterionSchema,
 } from "./schemas/types.js";
 import {
+  criterionSealed,
   isExecutionMode,
+  runsWithoutMissions,
+  MAX_CRITERION_EVIDENCE,
+  MAX_CRITERION_EVIDENCE_WHAT,
+  MAX_CRITERION_REASON,
+  MAX_RECORD_LINE,
+  MAX_VOYAGE_CRITERIA,
+  MAX_VOYAGE_CRITERION_TEXT,
+  type StoredCriterion,
+  type VoyageCriteriaChange,
+  type VoyageCriterionInput,
   type ExecutionMode,
   type SwarmReport,
   type SwarmReportRecommendation,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
-  MAX_CRITERION_TEXT,
   MAX_FOLLOWUPS,
   MAX_FOLLOWUP_BATCHES,
   MAX_FOLLOWUP_DISCARDED,
@@ -172,9 +183,8 @@ export interface ObjectiveInit {
   readonly attachments?: readonly BriefAttachmentInput[];
   readonly dueDate?: string | null;
   readonly today?: boolean;
-  readonly missions?: readonly { readonly text: string; readonly prerequisites?: readonly number[] }[];
-  /** 함께 받은 달성 기준 문장 — 저장될 때 기본 요구사항으로 by "human" 이 된다. */
-  readonly criteria?: readonly string[];
+  /** 달성 기준 — 있으면 항해로 태어난다. */
+  readonly criteria?: readonly VoyageCriterionInput[];
   readonly by?: ObjectiveActor;
   readonly addedBy?: StoredObjective["addedBy"];
   readonly requestSource?: StoredObjective["requestSource"];
@@ -183,16 +193,33 @@ export interface ObjectiveInit {
   readonly origin?: StoredOrigin;
 }
 
-/**
- * 새 목표의 초기 달성 기준 — 다듬은 문장. 한 건이라도 맞지 않으면 던진다. 키 붙은 생성은 Objective 을 띄우기 **전에** 이 검사를
- * 먼저 거친다(띄운 뒤 거절되면 그 키의 Objective 을 지울 수 없다 — 지우면 키가 삭제로 종결된다).
- */
-export function checkedCriteria(init: Pick<ObjectiveInit, "criteria">): readonly string[] {
-  const criteriaTexts = (init.criteria ?? []).map((entry) => entry.trim());
-  if (criteriaTexts.length > MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria");
-  if (criteriaTexts.some((entry) => entry.length === 0 || entry.length > MAX_CRITERION_TEXT)) throw new ObjectiveStoreError("invalid_criteria");
-  return criteriaTexts;
+/** 항해의 기준 — 다듬은 값. 한 건이라도 맞지 않으면 던진다. */
+export function checkedVoyageCriteria(input: readonly VoyageCriterionInput[] | undefined): readonly VoyageCriterionInput[] {
+  if (!input?.length) throw new ObjectiveStoreError("criteria_required", undefined, { hint: `A Voyage needs 1–${MAX_VOYAGE_CRITERIA} criteria.` });
+  if (input.length > MAX_VOYAGE_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_VOYAGE_CRITERIA });
+  return input.map(({ text, evidence }) => {
+    const parsed = voyageCriterionSchema.safeParse({ text, evidence });
+    if (!parsed.success) throw new ObjectiveStoreError("invalid_criteria", undefined, { limits: { text: MAX_VOYAGE_CRITERION_TEXT, what: MAX_CRITERION_EVIDENCE_WHAT } });
+    return parsed.data;
+  });
 }
+
+/**
+ * 새 목표의 수행 방식 — 기준이 있으면 항해, 없으면 Swarm이다. 옛 방식은 이미 만든 목표에만 남고 새로 만들 수 없다.
+ * 모든 생성(도구·후속 채택·화면)이 이 저장 경로를 지나므로 여기서 거절한다.
+ */
+export function newObjectiveMode(init: Pick<ObjectiveInit, "criteria" | "executionMode">): "swarm" | "voyage" {
+  const mode = init.executionMode ?? (init.criteria?.length ? "voyage" : "swarm");
+  if (!runsWithoutMissions(mode)) throw new ObjectiveStoreError("legacy_mode_closed", undefined, { hint: "New objectives are Swarm, or Voyage with criteria." });
+  if (mode === "voyage") checkedVoyageCriteria(init.criteria);
+  else if (init.criteria?.length) throw new ObjectiveStoreError("swarm_no_criteria");
+  return mode;
+}
+
+/** 봉인에 담는 증거 — 공유 폴더에서 읽은 파일이나 관찰할 링크. */
+export type CriterionSealItem =
+  | { readonly file: EvidenceBytes | VideoBytes; readonly label?: string }
+  | { readonly url: string; readonly kind: "pr" | "artifact"; readonly label?: string };
 
 /** 완료와 함께 고른 후보 — 화면이 본 rev 와, 고른 순간 동결할 기동 조건. */
 export interface FollowupSelection {
@@ -295,8 +322,16 @@ export interface ObjectiveStore {
   handOff(objectiveId: string, input: { readonly by: ObjectiveActor }): Objective;
   /** Swarm 지휘관의 결과 보고를 저장해 검토 대기로 넘긴다. */
   swarmReport(objectiveId: string, input: { readonly by: "commander" | ObjectiveReviewer; readonly summary: readonly string[]; readonly files: readonly string[]; readonly recommendation?: SwarmReportRecommendation }): Objective;
-  /** Swarm 목표를 기존 목표 방식(구성원 유무에 따라 members 또는 solo)으로 승격한다. */
-  promote(objectiveId: string, by: ObjectiveReviewer, context?: string, reportFiles?: readonly { readonly file: EvidenceBytes; readonly label: string }[]): Objective;
+  /** Swarm을 기준이 있는 항해로 승격한다. 구성원·공유 폴더·보고는 그대로이고 개시된 상태로 이어진다. */
+  promote(objectiveId: string, by: ObjectiveReviewer, criteria: readonly VoyageCriterionInput[], context?: string): Objective;
+  /** 지휘관이 항해의 기준 하나에 증거를 봉인한다. 다시 봉인하면 앞 봉인을 갈아 끼운다. */
+  criterionSeal(objectiveId: string, criterionId: string, summary: string, items: readonly CriterionSealItem[]): Objective;
+  /** 모자란 기준만 봉인을 풀고 이유와 함께 돌려보낸다. */
+  criteriaReturn(objectiveId: string, returns: readonly { readonly criterionId: string; readonly reason: string }[], by: ObjectiveReviewer): Objective;
+  /** 항해의 기준을 더하거나 고치거나 뺀다. 고친 기준의 봉인만 풀린다. */
+  criteriaChange(objectiveId: string, change: VoyageCriteriaChange, by: ObjectiveReviewer): Objective;
+  /** 항해의 다음 회차 — 앞 기준과 봉인을 남기고 새 기준을 더한다. */
+  voyageExtend(objectiveId: string, criteria: readonly VoyageCriterionInput[], context: string, by: ObjectiveReviewer): Objective;
   /** `unplaced` — 사람이 선행 없이 더한 임무는 미분류로 들어간다(지휘관이 자리를 잡는다). */
   missionAdd(objectiveId: string, input: MissionAddInput, options?: { readonly unplaced?: boolean; readonly by?: ObjectiveActor }): Objective;
   missionPatch(objectiveId: string, missionId: string, input: MissionPatchInput, options?: { readonly by?: ObjectiveActor }): Objective;
@@ -377,6 +412,8 @@ export interface ObjectiveStore {
   evidenceRemaining(objectiveId: string): { files: number; bytes: number };
   evidenceSeal(objectiveId: string, ownerObjectiveId: string, input: EvidenceBytes): EvidenceMetadata;
   evidenceRead(objectiveId: string, resultId: string): Promise<{ readonly data: Buffer; readonly metadata: EvidenceMetadata }>;
+  /** 봉인한 동영상의 파일 — 크고 부분 요청으로 나가므로 읽지 않고 자리만 준다. 동영상이 아니면 null. */
+  sealedVideo(objectiveId: string, videoId: string): { readonly file: string; readonly video: SealedVideo } | null;
   evidenceCollect(): void;
   attachmentAdd(objectiveId: string, input: BriefAttachmentInput): { readonly objective: Objective; readonly attachment: ObjectiveAttachment };
   /** 브리핑·새 첨부·편집 귀속을 한 레코드 쓰기로 확정한다. 기존 첨부는 보존한다. */
@@ -833,6 +870,13 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     return candidate;
   };
 
+  const sealedVideos = (stored: StoredObjective): readonly SealedVideo[] => (stored.criteria ?? []).flatMap((entry) => entry.seal?.videos ?? []);
+  const videoFile = (commodoreId: string, objectiveId: string, video: Pick<SealedVideo, "id" | "mediaType">) => {
+    const candidate = containedFile(evidenceDir(commodoreId, objectiveId), `${dirSegment(video.id)}.${VIDEO_EXTENSIONS[video.mediaType]}`);
+    if (fs.existsSync(candidate) && fs.lstatSync(candidate).isSymbolicLink()) throw new ObjectiveStoreError("unsafe_path");
+    return candidate;
+  };
+
   /** 화면 모양 — 저장 레코드와 지휘관 Objective 을 합친다. 담당 세션 이름은 담당 Objective 에서. */
   const project = (stored: StoredObjective, node: ObjectiveRecord | null): Objective => {
     const pending = pendingPreset(stored);
@@ -1273,10 +1317,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }
     const dir = evidenceDir(commodoreId, objectiveId);
     if (!fs.existsSync(dir)) return;
-    const wanted = new Set((stored.evidence ?? []).map((entry) => path.basename(evidenceFile(commodoreId, objectiveId, entry))));
+    const wanted = new Set([...(stored.evidence ?? []).map((entry) => path.basename(evidenceFile(commodoreId, objectiveId, entry))),
+      ...sealedVideos(stored).map((entry) => path.basename(videoFile(commodoreId, objectiveId, entry)))]);
     for (const entry of fs.readdirSync(dir)) {
       // 자체 UUID bytes와 중단된 exclusive-write tmp만 정리한다. 낯선 파일·디렉터리는 건드리지 않는다.
-      if (wanted.has(entry) || !/^[a-f0-9-]{36}\.(?:png|jpg|webp|gif|txt)(?:\.\d+-[a-f0-9-]{36}\.tmp)?$/.test(entry)) continue;
+      if (wanted.has(entry) || !/^[a-f0-9-]{36}\.(?:png|jpg|webp|gif|txt|mp4|webm|mov)(?:\.\d+-[a-f0-9-]{36}\.tmp)?$/.test(entry)) continue;
       const file = path.join(dir, entry);
       if (fs.lstatSync(file).isDirectory()) throw new ObjectiveStoreError("unsafe_path");
       fs.unlinkSync(file);
@@ -1286,12 +1331,14 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
 
   // 모든 파일을 같은 보드 쓰기에 묶는다. 실패하면 저장된 manifest를 기준으로 고아 파일만 회수한다.
   const sealBatch = <T>(objectiveId: string, ownerObjectiveId: string, inputs: readonly EvidenceBytes[],
-    commitBatch: (sealed: NonNullable<StoredObjective["evidence"]>) => T): T => {
+    commitBatch: (sealed: NonNullable<StoredObjective["evidence"]>) => T,
+    /** 이 묶음이 대신할 증거를 뺀 보드. 다시 봉인할 때 옛 파일까지 세면 들어갈 자리가 있어도 거절된다. */
+    replacing: (stored: StoredObjective) => StoredObjective = (stored) => stored): T => {
     if (!inputs.length) return commitBatch([]);
     sweepEvidence(objectiveId);
     const { commodoreId, stored } = locate(objectiveId);
     if (stored.done) throw new ObjectiveStoreError("objective_done");
-    const manifest = stored.evidence ?? [];
+    const manifest = replacing(stored).evidence ?? [];
     const linked = linkedEvidenceIds(stored);
     checkCapacity(manifest.filter((entry) => !linked.has(entry.evidenceId)).length + inputs.length,
       manifest.reduce((sum, entry) => sum + entry.bytes, 0) + inputs.reduce((sum, input) => sum + input.data.length, 0), RESULT_LIMITS.pendingEvidence);
@@ -1328,6 +1375,69 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     if (!met && target.met && stored.extensionActive && stored.extensions?.at(-1)?.criterionIds.includes(criterionId)) throw new ObjectiveStoreError("recheck_approval_required");
     if (target.met === met) return stored;
     return { ...stored, criteria: criteria.map((entry) => (entry.id === criterionId ? { id: entry.id, text: entry.text, by: entry.by, ...(met ? { met } : {}) } : entry)) };
+  };
+
+  const isVideo = (file: EvidenceBytes | VideoBytes): file is VideoBytes => file.mediaType in VIDEO_EXTENSIONS;
+  // ── 항해 ──────────────────────────────────────────────────────────────────
+  /** 쓸 수 있는 항해인가. 승격은 같은 관문을 Swarm으로 지난다. */
+  const openVoyage = (stored: StoredObjective, mode: "swarm" | "voyage" = "voyage"): StoredObjective => {
+    if (stored.removed) throw new ObjectiveStoreError("objective_removed");
+    if (stored.executionMode !== mode) throw new ObjectiveStoreError(mode === "swarm" ? "not_swarm" : "not_voyage");
+    if (stored.done) throw new ObjectiveStoreError("objective_done");
+    return stored;
+  };
+  /** 옛 목표의 임무·기준 쓰기 — 항해는 임무가 없고 기준은 봉인·돌려보내기·변경으로만 바뀐다. */
+  const legacyBoard = (stored: StoredObjective): StoredObjective => {
+    if (stored.executionMode === "voyage") throw new ObjectiveStoreError("voyage_no_missions", undefined, { hint: "A Voyage runs on criteria set by the Commodore." });
+    return stored;
+  };
+  const voyageCriterion = (stored: StoredObjective, criterionId: string): StoredCriterion => {
+    const target = stored.criteria?.find((entry) => entry.id === criterionId);
+    if (!target) throw new ObjectiveStoreError("unknown_criterion");
+    return target;
+  };
+  const voyageCriteria = (input: readonly VoyageCriterionInput[], by: ObjectiveActor): readonly StoredCriterion[] => input.map(({ text, evidence }) => ({ id: randomUUID(), text, by, evidence }));
+  const checkedReason = (reason: string): string => {
+    const text = reason.trim();
+    if (!text || text.length > MAX_CRITERION_REASON) throw new ObjectiveStoreError("invalid_reason", undefined, { limit: MAX_CRITERION_REASON });
+    return text;
+  };
+  /** 기준 하나의 변경을 기록하고 지휘관에게 알릴 편집으로 쌓는다. `text`는 바뀌기 전(더한 기준은 새) 문구다. 옛 버전도 읽는 행위 종류만 쓴다. */
+  const criterionEdited = (stored: StoredObjective, by: ObjectiveReviewer, kind: ObjectiveCriterionProposal["kind"], target: Pick<StoredCriterion, "id" | "text">, reason: string): StoredObjective => ({
+    ...action(stored, by, "edit", { kinds: ["criteria"], targetId: target.id, proposal: { id: randomUUID(), kind, target: target.id, text: target.text, reason } }),
+    edited: { at: now(), kinds: [...new Set([...(stored.edited?.kinds ?? []), "criteria" as const])],
+      actors: [...(stored.edited?.actors ?? []).filter((actor) => JSON.stringify(actor) !== JSON.stringify(by)), by] },
+  });
+  /** 이번 회차에 세운 기준만 회차 상한으로 센다. 앞 회차의 봉인된 기준은 전체 상한에만 든다. */
+  const withAddedCriteria = (stored: StoredObjective, input: readonly VoyageCriterionInput[], by: ObjectiveReviewer, reason: string): StoredObjective => {
+    const before = new Set(stored.extensions?.at(-1)?.criterionIds ?? []);
+    const current = stored.criteria ?? [];
+    if (current.filter((entry) => !before.has(entry.id)).length + input.length > MAX_VOYAGE_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_VOYAGE_CRITERIA });
+    if (current.length + input.length > MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_CRITERIA, hint: "Start a new objective." });
+    const added = voyageCriteria(input, by);
+    return added.reduce<StoredObjective>((next, entry) => criterionEdited(next, by, "add", entry, reason), { ...stored, criteria: [...current, ...added] });
+  };
+  /** 이 기준들의 봉인과, 다른 기준이 함께 가리키지 않는 증거를 거둔다. */
+  const withoutSealed = (stored: StoredObjective, criterionIds: readonly string[]): StoredObjective => {
+    const kept = new Set((stored.criteria ?? []).flatMap((entry) => criterionIds.includes(entry.id) ? [] : entry.seal?.resultIds ?? []));
+    const drop = new Set((stored.criteria ?? []).flatMap((entry) => criterionIds.includes(entry.id) ? entry.seal?.resultIds ?? [] : []).filter((id) => !kept.has(id)));
+    const files = new Set((stored.results ?? []).flatMap((entry) => drop.has(entry.id) && entry.kind === "evidence" ? [entry.evidenceId] : []));
+    return { ...stored, results: stored.results?.filter((entry) => !drop.has(entry.id)), evidence: stored.evidence?.filter((entry) => !files.has(entry.evidenceId)),
+      criteria: stored.criteria?.map((entry) => criterionIds.includes(entry.id) ? (({ seal: _seal, met: _met, ...rest }) => rest)(entry) : entry) };
+  };
+  /** 새 일이 시작되면 Swarm의 보고는 옛것이다. 항해에 남은 보고는 승격 전 기록이라 거두지 않는다. */
+  const withoutSwarmReport = (stored: StoredObjective): StoredObjective => stored.executionMode === "swarm" && stored.swarmReport ? (({ swarmReport: _report, ...rest }) => rest)(stored) : stored;
+  /** 지휘관에게 전하는 말 — 새 세션과 보드 읽기에도 남는다. */
+  const steerNoticed = (stored: StoredObjective, by: ObjectiveActor, context: string | undefined): StoredObjective => {
+    const trimmed = context?.trim();
+    if (!trimmed) return stored;
+    const clipped = trimmed.length <= MAX_STEER_NOTICE_TEXT ? trimmed : (() => {
+      let end = MAX_STEER_NOTICE_TEXT - 1;
+      if (end > 0 && trimmed.charCodeAt(end - 1) >= 0xd800 && trimmed.charCodeAt(end - 1) <= 0xdbff) end -= 1;
+      return `${trimmed.slice(0, end)}…`;
+    })();
+    const notice: ObjectiveSteerNotice = { id: randomUUID(), at: now(), by, text: clipped };
+    return { ...stored, steerNotices: [...(stored.steerNotices ?? []), notice].slice(-MAX_STEER_NOTICES) };
   };
 
   const missionOf = (stored: StoredObjective, missionId: string): { at: number; mission: StoredMission } => {
@@ -1479,15 +1589,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const commodoreId = pending?.commodoreId ?? node!.commodoreId;
       const existing = load(commodoreId).get(objectiveId);
       if (existing && (!options.storage || existing.pending || existing.boardUpdatedAt !== undefined)) throw new ObjectiveStoreError("already_objective");
-      const missionIds = (init.missions ?? []).map(() => randomUUID());
-      const missions: StoredMission[] = (init.missions ?? []).map((mission, ix) => ({
-        id: missionIds[ix]!,
-        text: mission.text,
-        // 선행은 1-based 임무 번호 — 자기 앞에 선 임무만 가리킬 수 있다.
-        prerequisites: (mission.prerequisites ?? []).filter((n) => n >= 1 && n <= ix).map((n) => ({ id: missionIds[n - 1]! })),
-      }));
-      // 함께 받은 달성 기준은 같은 저장에 기본 요구사항(by "human")으로 남는다 — 한 건이라도 맞지 않으면 목표 자체를 세우지 않는다.
-      const criteriaTexts = checkedCriteria(init);
+      const executionMode = newObjectiveMode(init);
+      const criteria = executionMode === "voyage" ? voyageCriteria(checkedVoyageCriteria(init.criteria), init.by ?? "human") : [];
       const stored: StoredObjective = {
         id: objectiveId,
         // 새 목표는 저장된 자리의 맨 아래(양수 밴드)에 선다 — 레코드 없는 목표들 밑이다.
@@ -1498,11 +1601,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(init.today ? { today: true as const } : {}),
         ...(init.addedBy ? { addedBy: init.addedBy } : {}),
         requestSource: objectiveRequestSourceSchema.parse(init.requestSource ?? { kind: "direct" }),
-        executionMode: init.executionMode ?? "solo",
+        executionMode,
         ...(init.origin ? { origin: init.origin } : {}),
-        ...(criteriaTexts.length ? { criteria: criteriaTexts.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}),
+        ...(criteria.length ? { criteria } : {}),
         enlisted: true,
-        missions: [...lineupOrder(missions)],
+        missions: [],
       };
       return withAttachmentFiles(commodoreId, objectiveId, [], init.attachments ?? [], (attachments) => {
         const complete = attachments.length ? { ...stored, attachments: [...attachments] } : stored;
@@ -1553,7 +1656,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         if (refusals.some((entry) => entry.objectiveId === id)) continue;
         if (targetOwner && locate(id).commodoreId !== targetOwner) { refusals.push({ objectiveId: id, reason: "other_theater" }); continue; }
         const stored = locate(id).stored;
-        const kept = ([["missions", stored.missions.length], ["members", stored.members?.length ?? 0], ["attachments", stored.attachments?.length ?? 0], ["results", stored.results?.length ?? 0], ["followups", stored.followups?.length ?? 0], ["merged", stored.merged?.length ?? 0]] as const).filter(([, count]) => count > 0).map(([kind]) => kind);
+        const kept = ([["missions", stored.missions.length], ["members", stored.members?.length ?? 0], ["attachments", stored.attachments?.length ?? 0], ["results", stored.results?.length ?? 0], ["followups", stored.followups?.length ?? 0], ["merged", stored.merged?.length ?? 0],
+          // 기준은 항해끼리만 옮길 수 있다. Swarm에는 놓을 자리가 없다.
+          ["criteria", stored.executionMode === "voyage" && locate(targetId).stored.executionMode !== "voyage" ? stored.criteria?.length ?? 0 : 0]] as const).filter(([, count]) => count > 0).map(([kind]) => kind);
         if (kept.length) refusals.push({ objectiveId: id, reason: "merge_would_drop", kinds: kept });
       }
       if (refusals.length) throw new ObjectiveStoreError("tidy_refused", undefined, { refusals });
@@ -1572,7 +1677,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const criteriaIds: string[] = [];
         for (const criterion of stored.criteria ?? []) {
           if (criteria.some((existing) => existing.text === criterion.text)) continue;
-          const moved = { id: randomUUID(), text: criterion.text, by: criterion.by };
+          const moved: StoredCriterion = { id: randomUUID(), text: criterion.text, by: criterion.by, ...(criterion.evidence ? { evidence: criterion.evidence } : {}) };
           criteria.push(moved);
           criteriaIds.push(moved.id);
         }
@@ -1581,7 +1686,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         merged.push({ sourceId: id, title, at, by: by.objectiveId, ...(by.title ? { byTitle: by.title } : {}), noteBlock, criteriaIds, source });
       }
       if (note.length > MAX_NOTE) throw new ObjectiveStoreError("note_too_long", undefined, { limit: MAX_NOTE });
-      if (criteria.length > MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_CRITERIA });
+      const limit = target.executionMode === "voyage" ? MAX_VOYAGE_CRITERIA : MAX_CRITERIA;
+      if (criteria.length > limit) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit });
       const result = update(targetId, (stored) => ({ ...stored, note, criteria, merged: [...(stored.merged ?? []), ...merged] }));
       // 받은 목표 파일을 먼저 확정한다. 원본 삭제가 실패해도 내용은 양쪽에 남는다.
       for (const id of sources) store.removePending(id);
@@ -1725,6 +1831,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     // 완료는 상태이지 연결 해제가 아니다 — 담당 연결은 그대로 남아 묶음·이동이 살아 있다.
     complete: (objectiveId, by = "human") => update(objectiveId, (stored) => {
       if (stored.done) return stored;
+      // 항해는 봉인된 증거로 판정한다. 사람은 언제든 끝낼 수 있다.
+      if (stored.executionMode === "voyage" && by !== "human" && !awaitingReview(stored)) throw new ObjectiveStoreError("criteria_unsealed", undefined, {
+        unsealed: (stored.criteria ?? []).flatMap((entry, index) => criterionSealed(entry) ? [] : [index + 1]), hint: "Wait for the seals, or change criteria that no longer apply." });
       // 인계 대기는 넘기기를 거쳐야 완료된다. 남은 후보가 있으면 고르지 않은 완료도 후보 검토의 경계를 지난다 —
       // 그 밖의(진행 중이며 후보가 없는) 목표의 완료는 지금 그대로다. Swarm 은 모드와 보고를 그대로 두고 완료만 기록한다.
       if (awaitingHandoff(stored) || (stored.followups ?? []).some((candidate) => candidate.state === "open")) assertReviewable(stored);
@@ -1732,6 +1841,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
     reopen: (objectiveId, lifecycleIntent, by = "human") => update(objectiveId, (stored) => (stored.done ? { ...action(stored, by, "reopen"), done: undefined, lifecycleIntent } : stored)),
     extend: (objectiveId, context, lifecycleIntent, by = "human", direct) => update(objectiveId, (stored) => {
+      legacyBoard(stored);
       const next = extended(stored, context, by, direct);
       // 완료 표시는 복원이 성공하기 전까지 남긴다. 재시작도 같은 의도를 적용한다.
       return lifecycleIntent ? { ...stored, lifecycleIntent: { ...lifecycleIntent, extensionContext: context.trim(), by, ...(direct ? { direct: true } : {}) } } : next;
@@ -1756,42 +1866,116 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       };
       return { ...stored, swarmReport: report };
     }),
-    promote: (objectiveId, by, context, reportFiles = []) => sealBatch(objectiveId, objectiveId, reportFiles.map(({ file }) => file), (sealed) => update(objectiveId, (stored) => {
-      if (stored.removed) throw new ObjectiveStoreError("objective_removed");
-      if (stored.done) throw new ObjectiveStoreError("objective_done");
-      if (stored.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
-      const executionMode: ExecutionMode = (stored.members?.length ?? 0) > 0 ? "members" : "solo";
-      const trimmed = context?.trim();
-      const { swarmReport: report, stoppedAt: _stopped, ...rest } = stored;
-      // 검토 중 승격이면 Swarm 의 보고를 끝난 임무로, 보고 파일을 그 임무의 증거로 이어 준다.
-      const carried: StoredMission | undefined = report && stored.missions.length < MAX_MISSIONS ? {
-        id: randomUUID(),
-        text: options.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "Swarm에서 한 일" : "Work done in Swarm",
-        prerequisites: [],
-        done: true,
-        records: [{ id: randomUUID(), at: report.at, lines: [...report.summary] }],
-        seen: 0,
-      } : undefined;
-      const withEvidence = { ...rest, evidence: [...(stored.evidence ?? []), ...sealed] };
-      const added = sealed.map((entry, index) => resultChecked(() => makeResult(withEvidence, checkedResultInput({
-        kind: "evidence",
-        evidenceId: entry.evidenceId,
-        label: reportFiles[index]!.label.slice(0, RESULT_LIMITS.label),
-        ...(carried ? { sourceMissionId: carried.id } : {}),
-      }), { resultIndex: index })));
-      return {
-        ...(added.length ? { ...withEvidence, results: checkedResults([...(stored.results ?? []), ...added]) } : rest),
-        missions: carried ? [...stored.missions, carried] : stored.missions,
-        executionMode,
-        promotedAt: now(),
-        planning: true,
-        criteriaOpen: true,
-        ...(trimmed ? { planRequest: trimmed, planRequestBy: by } : {}),
-      };
-    })),
+    promote: (objectiveId, by, criteria, context) => {
+      const checked = checkedVoyageCriteria(criteria);
+      return update(objectiveId, (stored) => {
+        openVoyage(stored, "swarm");
+        // 앞선 보고는 거두지 않는다. 임무로 옮길 자리가 없으므로 Swarm에서 한 일의 기록으로 남고, 파일은 공유 폴더에 그대로 있다.
+        const next = steerNoticed({ ...stored, stoppedAt: undefined }, by, context);
+        // 시작 전에 승격하면 이어지는 개시가 시작을 남긴다.
+        const started = stored.commenced ? { ...action(next, by, "commence"), commencedBy: by } : next;
+        return { ...started, executionMode: "voyage" as const, promotedAt: now(), criteria: voyageCriteria(checked, by) };
+      });
+    },
+    criterionSeal: (objectiveId, criterionId, summary, items) => {
+      const found = voyageCriterion(openVoyage(locate(objectiveId).stored), criterionId);
+      const claim = summary.trim();
+      if (!claim || claim.length > MAX_RECORD_LINE) throw new ObjectiveStoreError("summary_format");
+      if (!items.length || items.length > MAX_CRITERION_EVIDENCE) throw new ObjectiveStoreError("invalid_arguments");
+      const files = items.flatMap((item) => "file" in item && !isVideo(item.file) ? [item.file] : []);
+      const types = items.map((item) => !("file" in item) ? item.kind : isVideo(item.file) ? "video" : item.file.mediaType === "text/plain" ? "text" : "image");
+      if (found.evidence && !types.includes(found.evidence.type)) throw new ObjectiveStoreError("evidence_type_missing", undefined, { needs: found.evidence, hint: "Include the needed type, or consult if it cannot be produced." });
+      try {
+        const saved = sealBatch(objectiveId, objectiveId, files, (sealed) => {
+          const videos = new Map<CriterionSealItem, SealedVideo>(items.flatMap((item) => {
+            if (!("file" in item) || !isVideo(item.file)) return [];
+            const { data, ...details } = item.file;
+            const video: SealedVideo = { id: randomUUID(), ...details, ...(item.label?.trim() ? { label: item.label.trim() } : {}), capturedAt: now() };
+            const file = videoFile(locate(objectiveId).commodoreId, objectiveId, video);
+            fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+            writeFileExclusive(file, data);
+            return [[item, video] as const];
+          }));
+          return update(objectiveId, (current) => {
+            voyageCriterion(openVoyage(current), criterionId);
+            const freed = withoutSealed(current, [criterionId]);
+            const base = { ...freed, evidence: [...(freed.evidence ?? []), ...sealed] };
+            const over = [...sealedVideos(base), ...videos.values()].reduce((sum, entry) => sum + entry.bytes, 0) - RESULT_LIMITS.totalVideoBytes;
+            if (over > 0) throw new ObjectiveStoreError("evidence_capacity", undefined, { bytesOver: over, hint: "Nothing in this call was saved." });
+            const results = [...(base.results ?? [])];
+            const resultIds: string[] = [];
+            let next = 0;
+            for (const item of items) {
+              if (videos.has(item)) continue;
+              const label = item.label?.trim() ? { label: item.label.trim() } : {};
+              const input = resultChecked(() => checkedResultInput("file" in item ? { kind: "evidence", evidenceId: sealed[next++]!.evidenceId, ...label } : { kind: item.kind, url: item.url, ...label }));
+              // 같은 PR·링크는 결과물 한 줄이다. 다른 기준이 이미 담았으면 그것을 함께 가리킨다.
+              const shared = results.find((entry) => resultIdentity(entry) === resultIdentity(input));
+              const result = shared ?? resultChecked(() => makeResult(base, input, {}));
+              if (resultIds.includes(result.id)) throw new ObjectiveStoreError("result_exists");
+              if (!shared) results.push(result);
+              resultIds.push(result.id);
+            }
+            const seal = { at: now(), summary: claim, resultIds, ...(videos.size ? { videos: [...videos.values()] } : {}) };
+            return { ...base, results: checkedResults(results), criteria: base.criteria!.map((entry) => entry.id !== criterionId ? entry
+              : (({ returned: _returned, ...rest }) => ({ ...rest, met: claim, seal }))(entry)) };
+          });
+        }, (stored) => withoutSealed(stored, [criterionId]));
+        return saved;
+      } finally { cleanEvidence(objectiveId); }
+    },
+    criteriaReturn: (objectiveId, returns, by) => update(objectiveId, (stored) => {
+      openVoyage(stored);
+      if (!returns.length || new Set(returns.map((entry) => entry.criterionId)).size !== returns.length) throw new ObjectiveStoreError("invalid_arguments");
+      return returns.reduce<StoredObjective>((current, { criterionId, reason }) => {
+        const target = voyageCriterion(current, criterionId);
+        if (!criterionSealed(target)) throw new ObjectiveStoreError("criterion_not_sealed", undefined, { criterionId });
+        const next: StoredObjective = { ...current, criteria: current.criteria!.map((entry) => entry.id !== criterionId ? entry
+          : (({ met: _met, ...rest }) => ({ ...rest, returned: { at: now(), by, reason: checkedReason(reason) } }))(entry)) };
+        return criterionEdited(next, by, "recheck", target, checkedReason(reason));
+      }, stored);
+    }),
+    criteriaChange(objectiveId, change, by) {
+      const reason = checkedReason(change.reason);
+      const added = change.add?.length ? checkedVoyageCriteria(change.add) : [];
+      const touched = [...(change.change ?? []).map((entry) => entry.criterionId), ...(change.remove ?? [])];
+      if ((!added.length && !touched.length) || new Set(touched).size !== touched.length) throw new ObjectiveStoreError("invalid_arguments");
+      const changed = update(objectiveId, (stored) => {
+        let next = openVoyage(stored);
+        for (const id of change.remove ?? []) {
+          const target = voyageCriterion(next, id);
+          const freed = withoutSealed(next, [id]);
+          next = criterionEdited({ ...freed, criteria: freed.criteria!.filter((entry) => entry.id !== id) }, by, "retire", target, reason);
+        }
+        for (const { criterionId, text, evidence } of change.change ?? []) {
+          const target = voyageCriterion(next, criterionId);
+          const wanted = checkedVoyageCriteria([{ text: text ?? target.text, evidence: evidence ?? target.evidence! }])[0]!;
+          // 같은 문구로 고친 것은 변경이 아니다. 봉인도 그대로 둔다.
+          if (wanted.text === target.text && isDeepStrictEqual(wanted.evidence, target.evidence)) continue;
+          const freed = withoutSealed(next, [criterionId]);
+          next = criterionEdited({ ...freed, criteria: freed.criteria!.map((entry) => entry.id !== criterionId ? entry : { id: entry.id, by: entry.by, ...wanted,
+            revised: { at: now(), by, text: target.text, ...(target.evidence ? { evidence: target.evidence } : {}), reason } }) }, by, "revise", target, reason);
+        }
+        if (added.length) next = withAddedCriteria(next, added, by, reason);
+        if (!next.criteria?.length) throw new ObjectiveStoreError("criteria_required", undefined, { hint: "Keep at least one criterion." });
+        return next;
+      });
+      cleanEvidence(objectiveId);
+      return changed;
+    },
+    voyageExtend: (objectiveId, criteria, context, by) => {
+      const checked = checkedVoyageCriteria(criteria);
+      return update(objectiveId, (stored) => {
+        openVoyage(stored);
+        const extensions = stored.extensions ?? [];
+        const round = { n: extensions.length + 1, at: now(), by, context: context.trim(), missionIds: [], criterionIds: (stored.criteria ?? []).map((entry) => entry.id), previousHandoff: null };
+        return withAddedCriteria(steerNoticed({ ...action(stored, by, "extend"), stoppedAt: undefined, extensions: [...extensions, round] }, by, context), checked, by, context.trim());
+      });
+    },
 
     missionAdd: (objectiveId, input, addOptions) => {
       const added = update(objectiveId, (stored) => {
+      legacyBoard(stored);
       const known = new Set(stored.missions.map((mission) => mission.id));
       const prerequisites = (input.prerequisites ?? []).filter((id) => known.has(id)).map((id): StoredEdge => ({ id, ...(input.why?.[id] ? { why: input.why[id] } : {}) }));
       // 선행을 함께 준 추가는 이미 자리가 있다 — 미분류는 선행 없이 더한 사람의 임무뿐이다.
@@ -2042,7 +2226,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     setPlanning: (objectiveId, planning) => update(objectiveId, (stored) => (!!stored.planning === planning ? stored : { ...stored, planning: planning ? true as const : undefined })),
     recordStage: (objectiveId, stage, by) => update(objectiveId, (stored) => {
       const commenced = stage === "commenced" || stored.commenced === true;
-      const base = stage === "commenced" && stored.swarmReport ? (({ swarmReport: _report, ...rest }) => rest)(stored) : stored;
+      const base = stage === "commenced" ? withoutSwarmReport(stored) : stored;
       const staged = base.enlisted === true && commenced === (base.commenced === true) ? base : { ...base, enlisted: true, ...(commenced ? { commenced: true as const } : {}) };
       if (!by) return staged;
       return stage === "commenced" ? { ...action(staged, by, "commence"), commencedBy: by } : action(staged, by, "plan");
@@ -2077,17 +2261,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
     setCriteriaOpen: (objectiveId, open) => update(objectiveId, (stored) => (!!stored.criteriaOpen === open ? stored : { ...stored, criteriaOpen: open ? true as const : undefined })),
     clearMet: (objectiveId, by, steerContext) => update(objectiveId, (stored) => {
-      const cleared = stored.swarmReport ? (({ swarmReport: _report, ...rest }) => rest)(stored) : stored;
+      const cleared = withoutSwarmReport(stored);
       const base = by ? action(cleared, by, "steer") : cleared;
-      const trimmed = steerContext?.trim();
-      if (!by || !trimmed) return withoutMet(base);
-      const clipped = trimmed.length <= MAX_STEER_NOTICE_TEXT ? trimmed : (() => {
-        let end = MAX_STEER_NOTICE_TEXT - 1;
-        if (end > 0 && trimmed.charCodeAt(end - 1) >= 0xd800 && trimmed.charCodeAt(end - 1) <= 0xdbff) end -= 1;
-        return `${trimmed.slice(0, end)}…`;
-      })();
-      const notice: ObjectiveSteerNotice = { id: randomUUID(), at: now(), by, text: clipped };
-      return withoutMet({ ...base, steerNotices: [...(base.steerNotices ?? []), notice].slice(-MAX_STEER_NOTICES) });
+      return withoutMet(by ? steerNoticed(base, by, steerContext) : base);
     }),
     steerNotices: (objectiveId) => {
       try { return locate(objectiveId).stored.steerNotices ?? []; }
@@ -2104,11 +2280,13 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     },
 
     criterionAdd: (objectiveId, text, by) => update(objectiveId, (stored) => {
+      legacyBoard(stored);
       const criteria = stored.criteria ?? [];
       if (criteria.length >= MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria");
       return { ...stored, criteria: [...criteria, { id: randomUUID(), text: text.trim(), by }] };
     }),
     criterionPatch: (objectiveId, criterionId, text) => update(objectiveId, (stored) => {
+      legacyBoard(stored);
       const criteria = stored.criteria ?? [];
       const target = criteria.find((entry) => entry.id === criterionId);
       if (!target) throw new ObjectiveStoreError("unknown_criterion");
@@ -2119,11 +2297,12 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return { ...stored, criteria: criteria.map((entry) => (entry.id === criterionId ? { id: entry.id, text: nextText, by: entry.by } : entry)), criteriaProposals: stored.criteriaProposals?.filter((proposal) => proposal.target !== criterionId) };
     }),
     criterionRemove: (objectiveId, criterionId) => update(objectiveId, (stored) => {
+      legacyBoard(stored);
       const criteria = stored.criteria ?? [];
       if (!criteria.some((entry) => entry.id === criterionId)) throw new ObjectiveStoreError("unknown_criterion");
       return { ...stored, criteria: criteria.filter((entry) => entry.id !== criterionId), criteriaProposals: stored.criteriaProposals?.filter((proposal) => proposal.target !== criterionId) };
     }),
-    criterionMet: (objectiveId, criterionId, evidence) => update(objectiveId, (stored) => marked(stored, criterionId, evidence)),
+    criterionMet: (objectiveId, criterionId, evidence) => update(objectiveId, (stored) => marked(legacyBoard(stored), criterionId, evidence)),
     proposalApprove: (objectiveId, proposalId, by = "human") => update(objectiveId, (stored) => {
       const proposal = stored.criteriaProposals?.find((entry) => entry.id === proposalId);
       if (!proposal) throw new ObjectiveStoreError("unknown_proposal");
@@ -2233,6 +2412,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const { ownerObjectiveId: _owner, ...publicMetadata } = metadata;
         return { data, metadata: publicMetadata };
       } finally { await handle.close(); }
+    },
+    sealedVideo(objectiveId, videoId) {
+      const { commodoreId, stored } = locate(objectiveId);
+      const video = sealedVideos(stored).find((entry) => entry.id === videoId);
+      return video ? { file: videoFile(commodoreId, objectiveId, video), video } : null;
     },
     evidenceCollect() { for (const objective of store.all()) cleanEvidence(objective.id); },
 

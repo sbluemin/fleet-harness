@@ -1,0 +1,101 @@
+.objectives-voyage-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--t-xs);
+  line-height: 1.5;
+}
+
+.objectives-voyage-detail dl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.objectives-voyage-detail dl > div {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.objectives-voyage-detail dt {
+  color: var(--text-tertiary);
+}
+
+.objectives-voyage-detail dd {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.objectives-voyage-before {
+  display: block;
+  color: var(--text-tertiary);
+}
+
+.objectives-voyage-returned {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.objectives-voyage-returned b {
+  color: var(--warn-ink);
+  font-weight: var(--weight-medium);
+}
+
+.objectives-voyage-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.objectives-voyage-items:empty {
+  display: none;
+}
+
+.objectives-voyage-video {
+  margin: 0;
+}
+
+.objectives-voyage-video video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius-md);
+  background: var(--canvas-abyss);
+}
+
+.objectives-voyage-video figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--text-tertiary);
+}
+
+.objectives-voyage-video-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.objectives-voyage-video-size {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.objectives-voyage-video a {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.objectives-voyage-video-failed {
+  margin: 0;
+  color: var(--text-secondary);
+}

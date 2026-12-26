@@ -991,7 +991,7 @@ private struct ConversationRowView: View {
                 let leadRefId = lead?.openableObjectiveId ?? lead?.targetId
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {
-                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                    ObjectiveTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
                       .fleetText(.aux, weight: .medium)
                       .underline()
                       .foregroundStyle(accent.ink)
@@ -1000,7 +1000,7 @@ private struct ConversationRowView: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
                 } else {
-                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
+                  ObjectiveTitleView(leadTitle, referenceId: leadRefId, textStyle: .subheadline, prefix: "@")
                     .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -1062,7 +1062,7 @@ private struct ConversationRowView: View {
             if !objectives.isEmpty {
               VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(objectives.enumerated()), id: \.offset) { _, obj in
-                  let rowContent = SwarmAttributedTitleView(
+                  let rowContent = ObjectiveAttributedTitleView(
                     reportLine(obj),
                     plainTitle: obj.title,
                     referenceId: obj.openableObjectiveId ?? (obj.id.isEmpty ? nil : obj.id),

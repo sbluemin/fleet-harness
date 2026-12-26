@@ -229,13 +229,13 @@ internal fun BoardReviewScreen(
         ) {
           if (current is BoardReview.Question) {
             val ask = current.ask
-            val askObjectiveSwarm = rememberObjectiveIsSwarm(ask.objectiveId, explicitMode = ask.executionMode)
+            val askObjectiveGlyph = rememberObjectiveGlyph(ask.objectiveId, explicitMode = ask.executionMode)
             Text(names[current.owner].orEmpty(), color = MaterialTheme.colorScheme.primary)
             Text(ask.summary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             ask.objectiveTitle?.let {
-              SwarmTitleText(
+              ObjectiveTitleText(
                 title = it,
-                isSwarm = askObjectiveSwarm,
+                glyph = askObjectiveGlyph,
                 style = MaterialTheme.typography.titleSmall,
                 korean = ko,
               )

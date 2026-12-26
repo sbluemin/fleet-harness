@@ -262,7 +262,7 @@ struct MarkdownLinkPreviewsView: View {
           .foregroundStyle(OpenUIStyle.control)
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 6) {
-            SwarmTitleView(
+            ObjectiveTitleView(
               title,
               mode: resolved?.executionMode,
               referenceId: id,

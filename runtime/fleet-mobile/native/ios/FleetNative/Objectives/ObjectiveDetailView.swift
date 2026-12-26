@@ -266,7 +266,7 @@ struct ObjectiveDetailView: View {
       expandedRecordMissionIds = []
     }
     .onChange(of: objective?.executionMode) { _, nextMode in
-      if ObjectiveExecutionMode.isSwarm(nextMode) {
+      if ObjectiveExecutionMode.runsWithoutMissions(nextMode) {
         if case .plan = activeSheet { activeSheet = nil }
         if case .extend = activeSheet { activeSheet = nil }
         if case .handOff = pendingConfirmation { pendingConfirmation = nil }
@@ -528,7 +528,7 @@ struct ObjectiveDetailView: View {
             }
 
             // 5. Missions
-            if !objective.missions.isEmpty {
+            if !objective.isVoyage, !objective.missions.isEmpty {
               sectionDivider
               collapsibleMissionsSection(objective)
             }
@@ -540,7 +540,7 @@ struct ObjectiveDetailView: View {
             }
 
             // 7. Follow-up Candidates
-            let hasFollowupContent = (objective.pendingReview?.kind != .followup)
+            let hasFollowupContent = !objective.isVoyage && (objective.pendingReview?.kind != .followup)
               && (!objective.followups.isEmpty || !objective.followupBatches.isEmpty)
             if hasFollowupContent {
               sectionDivider
@@ -731,6 +731,8 @@ struct ObjectiveDetailView: View {
     let isOpen = foldState.isOpen(.criteria, for: objective)
     let countText = objective.criteria.isEmpty
       ? (objective.criteriaProposals.isEmpty ? nil : "\(objective.criteriaProposals.count)")
+      : objective.isVoyage
+      ? strings.voyageSealedSummary(sealed: objective.metCriteriaCount, total: objective.totalCriteriaCount)
       : strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount)
     return VStack(alignment: .leading, spacing: 0) {
       foldSectionHeader(
@@ -746,7 +748,13 @@ struct ObjectiveDetailView: View {
       }
 
       if isOpen && !objective.criteria.isEmpty {
-        criteriaListContent(objective)
+        if objective.isVoyage {
+          VoyageCriteriaView(objective: objective, pairedConsoleOrigin: store.detailSession?.consoleOrigin, strings: strings) { target, siblings in
+            activeViewerPresentation = ObjectiveViewerPresentation(target: target, items: siblings)
+          }
+        } else {
+          criteriaListContent(objective)
+        }
       }
     }
   }
@@ -769,10 +777,10 @@ struct ObjectiveDetailView: View {
 
   private func collapsibleEvidenceSection(_ objective: ObjectiveItem) -> some View {
     let isOpen = foldState.isOpen(.evidence, for: objective)
-    let swarmSharedOnly = objective.isSwarm && objective.results.isEmpty && objective.decisions.isEmpty
-    let sectionTitle = swarmSharedOnly ? strings.sharedFolderTitle : strings.evidenceSectionTitle
+    let sharedOnly = objective.runsWithoutMissions && objective.results.isEmpty && objective.decisions.isEmpty
+    let sectionTitle = sharedOnly ? strings.sharedFolderTitle : strings.evidenceSectionTitle
     let countText: String? = {
-      if swarmSharedOnly {
+      if sharedOnly {
         if case .loaded(let list) = sharedFolderState {
           return list.entries.isEmpty ? (isOpen ? nil : strings.noneLabel) : "\(list.entries.count)"
         }
@@ -797,7 +805,7 @@ struct ObjectiveDetailView: View {
           ObjectiveSharedFolderSectionView(
             state: sharedFolderState,
             strings: strings,
-            showHeader: !swarmSharedOnly,
+            showHeader: !sharedOnly,
             onRetry: { sharedFolderReloadTick += 1 },
             onOpenEntry: { entry in
               let siblingItems: [ObjectiveViewerTarget]
@@ -860,7 +868,7 @@ struct ObjectiveDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: FleetSpace.xs) {
-      SwarmTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
+      ObjectiveTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
         .fleetText(.title, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .multilineTextAlignment(.leading)
@@ -1357,7 +1365,7 @@ struct ObjectiveDetailView: View {
       sectionHeader(title: strings.resultsTitle, countText: "\(objective.results.count)")
 
       ForEach(Array(objective.results.enumerated()), id: \.element.id) { index, entry in
-        let title = resultTitle(for: entry)
+        let title = strings.resultTitle(for: entry)
         let linkedMissionNumber = objective.missionNumber(for: entry.sourceMissionId)
         Button {
           activeViewerPresentation = ObjectiveViewerPresentation(
@@ -1366,7 +1374,7 @@ struct ObjectiveDetailView: View {
           )
         } label: {
           HStack(alignment: .center, spacing: 10) {
-            Image(systemName: resultSymbol(for: entry))
+            Image(systemName: entry.symbolName)
               .font(.subheadline)
               .foregroundStyle(FleetPalette.secondary)
               .frame(width: 28, height: 28)
@@ -1379,7 +1387,7 @@ struct ObjectiveDetailView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
 
-              if let subtitle = resultSubtitle(for: entry) {
+              if let subtitle = strings.resultSubtitle(for: entry) {
                 Text(subtitle)
                   .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
@@ -1466,45 +1474,6 @@ struct ObjectiveDetailView: View {
     .padding(.bottom, 6)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.isHeader)
-  }
-
-  private func resultSymbol(for entry: ObjectiveResultItem) -> String {
-    switch entry.kind {
-    case .pr: return "arrow.triangle.pull"
-    case .evidence: return entry.isImageEvidence ? "photo" : "doc.text"
-    case .artifact, .unknown: return "link"
-    }
-  }
-
-  private func resultTitle(for entry: ObjectiveResultItem) -> String {
-    if let label = entry.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-      return label
-    }
-    switch entry.kind {
-    case .pr:
-      return entry.observation?.title ?? entry.prReference ?? entry.url ?? strings.untitledArtifact
-    case .evidence:
-      return entry.name ?? strings.untitledArtifact
-    case .artifact, .unknown:
-      return entry.url ?? strings.untitledArtifact
-    }
-  }
-
-  private func resultSubtitle(for entry: ObjectiveResultItem) -> String? {
-    switch entry.kind {
-    case .pr:
-      var parts: [String] = []
-      if let ref = entry.prReference { parts.append(ref) }
-      if let state = entry.observation?.state { parts.append(strings.prStateLabel(state)) }
-      return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    case .evidence:
-      var parts: [String] = []
-      if entry.label != nil, let name = entry.name { parts.append(name) }
-      if let bytes = entry.bytes { parts.append(strings.formatBytes(bytes)) }
-      return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    case .artifact, .unknown:
-      return entry.label != nil ? entry.url : nil
-    }
   }
 
   // MARK: - Objective Actions UI & Helpers
@@ -1790,7 +1759,7 @@ struct ObjectiveDetailView: View {
                   let createdLiveMode = item.objectiveId.flatMap {
                     store.objective(for: ObjectiveTargetKey(commodoreId: objective.commodoreId, objectiveId: $0))?.executionMode
                   }
-                  SwarmTitleView(
+                  ObjectiveTitleView(
                     item.title,
                     mode: createdLiveMode,
                     referenceId: item.state == "created" ? item.objectiveId : nil,

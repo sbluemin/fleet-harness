@@ -27,8 +27,10 @@ export interface ConsoleRosterCommander {
   readonly run: ConsoleRosterRun;
   /** Additive: the objective's avatar book entry on that Console, so its row keeps the same face in every document. Absent or null: none yet. */
   readonly look?: ConsoleRosterLook | null;
-  /** Additive: the objective's current execution mode (`solo`, `members`, `swarm`). Absent on older Consoles. */
+  /** Additive: the objective's current execution mode. Absent on older Consoles. Never `voyage`: a screen from before Voyage rejects the whole summary on a mode it does not know. */
   readonly executionMode?: ExecutionMode;
+  /** Additive: a Voyage. `done` and `total` count its sealed criteria. */
+  readonly voyage?: true;
 }
 /** A section the person made in that Console's sidebar, in sidebar order. Its rows are hidden there while `collapsed`, so other documents hide them too. */
 export interface ConsoleRosterSection {
@@ -77,7 +79,8 @@ const rosterLook = (value: unknown): value is ConsoleRosterLook => object(value)
 const rosterCommander = (value: unknown): value is ConsoleRosterCommander => object(value) && clean(value.id, 128) && clean(value.title, 120)
   && count(value.done) && count(value.total) && value.done <= value.total && rosterRun(value.run)
   && (value.look === undefined || value.look === null || rosterLook(value.look))
-  && (value.executionMode === undefined || isExecutionMode(value.executionMode));
+  && (value.executionMode === undefined || isExecutionMode(value.executionMode))
+  && (value.voyage === undefined || value.voyage === true);
 const rosterSection = (value: unknown): value is ConsoleRosterSection => object(value) && clean(value.id, 128) && clean(value.name, 80)
   && (value.collapsed === undefined || value.collapsed === true);
 const rosterCommodore = (value: unknown): value is ConsoleRosterCommodore => object(value) && clean(value.id, 128) && clean(value.name, 120)

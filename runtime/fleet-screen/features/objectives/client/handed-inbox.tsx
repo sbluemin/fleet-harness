@@ -11,7 +11,7 @@ import { livePersonHold } from "@fleet-console/protocol/features/objectives/shar
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
-import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "./followups.js";
+import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, reviewSubKey, steeredEdits } from "./followups.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
@@ -210,7 +210,7 @@ function ReviewDetail({ objective, language, onEnded }: { readonly objective: Ob
         {error ? <span className="group-card-error" role="alert">{error}</span>
           : <span className="group-card-route">{blocked
             ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
-            : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : t("objectives.review.sub")}</span>}
+            : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : t(reviewSubKey(objective.executionMode, "objectives.review.sub"))}</span>}
         <GiveBack objectiveId={objective.id} target="review" busy={busy} label={t("objectives.decision.giveBack")} onRun={guarded} />
         <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>{t("objectives.review.complete")}</button>
       </div>

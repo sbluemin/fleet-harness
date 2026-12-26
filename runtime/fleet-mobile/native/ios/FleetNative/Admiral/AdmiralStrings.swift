@@ -700,8 +700,12 @@ struct AdmiralStrings: Equatable, Sendable {
       : "\(count) older or archived operations hidden — search above to find them"
   }
 
-  func missionProgress(done: Int, total: Int) -> String {
-    isKorean ? "임무 \(done)/\(total)" : "\(done)/\(total) missions"
+  /// For a Voyage the console counts sealed criteria in the same two numbers.
+  func objectiveProgress(done: Int, total: Int, mode: String?) -> String {
+    if ObjectiveExecutionMode.isVoyage(mode) {
+      return isKorean ? "기준 \(done)/\(total)" : "\(done)/\(total) criteria"
+    }
+    return isKorean ? "임무 \(done)/\(total)" : "\(done)/\(total) missions"
   }
 
   // MARK: - Tools Sheet (Report Level, Coordinates, Routines, Context)

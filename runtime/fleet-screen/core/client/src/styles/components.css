@@ -9876,6 +9876,10 @@ button.fc-inline-ref:focus-visible {
   flex: 0 0 16px;
   color: inherit;
 }
+/* 옛 목표는 표시가 없다. 빈 칸이 이름을 밀지 않게 접는다. */
+.fc-inline-ref-icon:empty {
+  display: none;
+}
 .fc-inline-ref-icon > svg,
 .fc-inline-ref-icon > img,
 .fc-inline-ref-icon > * {

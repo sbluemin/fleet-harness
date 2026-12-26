@@ -1,6 +1,6 @@
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
-import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { objectiveProgress, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
 import { findAnyObjective, findFinishedObjective, viewedCommodoreId } from "./objectives-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "./objective-status-chip.js";
@@ -40,10 +40,10 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
       if (!obj) return null;
       const defaultTitle = ko ? "목표" : "Objective";
       const title = cleanLabel(obj.title) ?? defaultTitle;
-      const missions = Array.isArray(obj.missions) ? obj.missions : [];
-      const doneCount = missions.filter((m) => Boolean(m.done)).length;
-      const subtitle = missions.length > 0
-        ? (ko ? `목표 · 임무 ${doneCount}/${missions.length}` : `Objective · ${doneCount}/${missions.length} missions`)
+      const progress = objectiveProgress(obj);
+      const countWord = obj.executionMode === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
+      const subtitle = progress.total > 0
+        ? (ko ? `목표 · ${countWord} ${progress.done}/${progress.total}` : `Objective · ${progress.done}/${progress.total} ${countWord}`)
         : (title === defaultTitle ? "" : defaultTitle);
       const { badge, badgeTone } = objectiveEntityBadge(obj, liveObjectiveEntityState(obj), ko ? "ko" : "en");
       return {

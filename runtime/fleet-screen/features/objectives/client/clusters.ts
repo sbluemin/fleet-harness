@@ -7,7 +7,7 @@ import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress
 
 import { inboxReasons, isObjectiveStarted, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
-import { latestRecord, missionReady, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { objectiveProgress, latestRecord, missionReady, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { actorKind, actorName, lastAct } from "./actors.js";
 import { objectiveConversation } from "./conversation.js";
 import { objectiveConversationActions } from "./conversation-actions.js";
@@ -172,7 +172,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
   const done = !!objective.done;
   const provenance = provenanceOf(objective, now, alias);
   const overdue = isDueDateOverdue(objective.dueDate, done, localTodayIso(now));
-  const doneMissions = objective.missions.filter((mission) => mission.done).length;
+  const progress = objectiveProgress(objective);
   const review = objective.awaitingReview;
   const started = isObjectiveStarted(objective, commanderActivity);
   return {
@@ -184,7 +184,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
     ...(done ? {} : { ...(objective.today || overdue ? { today: true } : {}), ...(objective.dueDate ? { due: { date: objective.dueDate, overdue } } : {}) }),
     ...(objective.done ? { doneAt: objective.done.at } : {}),
     ...personZoneOf(objective),
-    ...(objective.missions.length ? { progress: { done: doneMissions, total: objective.missions.length } } : {}),
+    ...(progress.total ? { progress } : {}),
     createdAt: objective.createdAt,
     activityAt: objective.boardUpdatedAt ?? objective.createdAt,
     ...(originTitle !== undefined ? { followup: { originTitle, objectiveId: objective.origin?.objectiveId } } : {}),

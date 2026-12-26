@@ -674,7 +674,7 @@ private struct OpenUIInertLabel: View {
       Image(systemName: "nosign").foregroundStyle(.secondary)
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 6) {
-          SwarmTitleView(
+          ObjectiveTitleView(
             title,
             mode: objectiveMode,
             referenceId: objectiveReferenceId,
@@ -766,7 +766,7 @@ private struct OpenUIEntityRow: View {
           }
           VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
-              SwarmTitleView(
+              ObjectiveTitleView(
                 title,
                 mode: objPreview?.executionMode,
                 referenceId: objId,
@@ -1417,8 +1417,8 @@ private struct OpenUITableView: View {
   }
 }
 
-/// Renders inline Markdown with `SwarmGlyph` immediately before any `objective:<uuid>` link
-/// whose executionMode is `"swarm"` (direct via `ports.resolveObjective` or via `referenceModes`).
+/// Renders inline Markdown with its `ObjectiveGlyph` immediately before any `objective:<uuid>` link
+/// whose executionMode has one (direct via `ports.resolveObjective` or via `referenceModes`).
 private struct MarkdownInlineTextView: View {
   let raw: String
   let ports: OpenUIPorts
@@ -1427,7 +1427,7 @@ private struct MarkdownInlineTextView: View {
   @Environment(\.objectiveReferenceModes) private var referenceModes
   @Environment(\.displayScale) private var displayScale
   @State private var subscribedModes: [String: String?] = [:]
-  @State private var subscriptions: [String: SwarmSubscriptionHolder] = [:]
+  @State private var subscriptions: [String: ObjectiveModeSubscriptionHolder] = [:]
 
   var body: some View {
     let parsed = parseAttributed()
@@ -1482,8 +1482,8 @@ private struct MarkdownInlineTextView: View {
         if objId != lastLinkObjId {
           let mode = ports.resolveObjective?(objId)?.executionMode
             ?? (subscribedModes[objId] ?? referenceModes?.knownMode(for: objId))
-          if ObjectiveExecutionMode.isSwarm(mode) {
-            result = result + SwarmGlyphDrawing.inlineText(fontSize: fontSize, displayScale: displayScale)
+          if let glyph = ObjectiveGlyph(mode: mode) {
+            result = result + ObjectiveGlyphDrawing.inlineText(glyph, fontSize: fontSize, displayScale: displayScale)
           }
         }
         lastLinkObjId = objId
@@ -1505,7 +1505,7 @@ private struct MarkdownInlineTextView: View {
     guard let store = referenceModes else { return }
     for id in ids where subscriptions[id] == nil {
       subscribedModes[id] = store.knownMode(for: id)
-      let holder = SwarmSubscriptionHolder()
+      let holder = ObjectiveModeSubscriptionHolder()
       holder.replace(
         store.subscribe(id) { nextMode in
           subscribedModes[id] = nextMode

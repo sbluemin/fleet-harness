@@ -326,6 +326,10 @@ data class ObjectivesStrings(
     "launch_unavailable" -> launchUnavailableReason
     "objective_done" -> if (isKorean) "이미 완료된 목표입니다." else "This objective is already completed."
     "criteria_pending" -> criteriaPendingReason
+    "voyage_no_plan" -> if (isKorean) "항해는 구상 단계 없이 진행합니다." else "A Voyage runs without a planning step."
+    "voyage_no_extend" ->
+      if (isKorean) "항해는 사령관이 기준을 더해 이어 갑니다. 사령관에게 말해 주세요."
+      else "The Commodore extends a Voyage by adding criteria. Ask the Commodore."
     "criteria_not_planning" -> if (isKorean) "계획 단계가 아니어서 기준 제안을 처리할 수 없습니다." else "Cannot resolve criteria proposals outside planning."
     "followup_changed" -> if (isKorean) "후속 후보 내용이 바뀌었습니다. 다시 확인해 주세요." else "Follow-up candidate changed. Please review again."
     "steer_required" -> steerRequiredReason

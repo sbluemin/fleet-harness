@@ -197,6 +197,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const isVideo = (ev: Pick<WorldDeliverableEvidenceItem, "mediaType">): boolean => ev.mediaType.startsWith("video/");
+
 function deriveFileBadge(ev: WorldDeliverableEvidenceItem, t: TrophyTranslate): string {
   const lower = ev.name.toLowerCase();
   const dotIdx = lower.lastIndexOf(".");
@@ -2333,7 +2335,7 @@ function WorldTrophyHallInner({
               </div>
 
               <div className="the-world-th-preview-controls">
-                {!previewItem.isImage && deps.renderEvidencePreview ? (
+                {!previewItem.isImage && !isVideo(previewItem) && deps.renderEvidencePreview ? (
                   <div
                     className="the-world-th-preview-seg"
                     role="group"
@@ -2381,6 +2383,10 @@ function WorldTrophyHallInner({
                   {previewItem.note ? (
                     <p className="the-world-th-note">{previewItem.note}</p>
                   ) : null}
+                </div>
+              ) : isVideo(previewItem) ? (
+                <div className="the-world-th-preview-image-wrap">
+                  <video className="the-world-th-preview-image" src={previewItem.mediaUrl} controls playsInline aria-label={previewItem.label || previewItem.name} />
                 </div>
               ) : deps.renderEvidencePreview ? (
                 deps.renderEvidencePreview({

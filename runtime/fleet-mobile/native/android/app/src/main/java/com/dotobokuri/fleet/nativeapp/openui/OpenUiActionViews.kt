@@ -193,12 +193,12 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
   val resolvedObjective = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
     runCatching { block.ports.resolveObjective(targetId) }.getOrNull()
   } else null
-  val objectiveIsSwarm = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
-    com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+  val objectiveGlyph = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
+    com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
       objectiveId = targetId,
       explicitMode = resolvedObjective?.executionMode,
     )
-  } else false
+  } else null
   val cleanedTitle = title?.let { OpenUiText.withoutUuid(it) }?.takeIf { it.isNotBlank() && it != "…" }
   val shownTitle = cleanedTitle
     ?: resolvedCommodore?.title?.takeIf { it.isNotBlank() }
@@ -228,9 +228,9 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
             title = OpenUiText.withoutUuid(shownTitle),
-            isSwarm = objectiveIsSwarm,
+            glyph = objectiveGlyph,
             modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
@@ -275,9 +275,9 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+        com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
           title = OpenUiText.withoutUuid(shownTitle),
-          isSwarm = objectiveIsSwarm,
+          glyph = objectiveGlyph,
           modifier = Modifier.weight(1f, fill = false),
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Medium,

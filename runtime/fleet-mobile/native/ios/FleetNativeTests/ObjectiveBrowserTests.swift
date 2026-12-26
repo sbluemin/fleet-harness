@@ -247,7 +247,7 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertEqual(store.count(in: .done), 1)
 
     let fresh = try XCTUnwrap(store.objective(for: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-fresh")))
-    XCTAssertEqual(fresh.missionProgressText, "1/2")
+    XCTAssertEqual(fresh.progressText, "1/2")
     XCTAssertEqual(fresh.metCriteriaCount, 1)
     XCTAssertEqual(fresh.decisions.first?.formattedAnswer(declinedLabel: "결정 안 함"), "Yes\nConfirmed")
     XCTAssertEqual(fresh.results.count, 3)

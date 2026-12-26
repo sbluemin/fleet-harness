@@ -22,8 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
-import com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText
-import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText
+import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -73,10 +73,10 @@ internal fun ObjectiveHandoffBanner(
           color = colors.primary,
         )
       }
-      val isSwarm = rememberObjectiveIsSwarm(banner.handoff.target.objectiveId)
-      SwarmTitleText(
+      val glyph = rememberObjectiveGlyph(banner.handoff.target.objectiveId)
+      ObjectiveTitleText(
         title = banner.handoff.objectiveTitle,
-        isSwarm = isSwarm,
+        glyph = glyph,
         modifier = Modifier.padding(top = 6.dp),
         style = typography.titleMedium,
         maxLines = 2,

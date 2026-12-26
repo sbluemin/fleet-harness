@@ -411,6 +411,7 @@ internal class FleetRemoteClient(
       cookies = cookies,
       includeOrigin = true,
       maxResponseBytes = route.maxResponseBytes,
+      extraHeaders = route.range?.let { mapOf("Range" to it) }.orEmpty(),
       request = request,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)

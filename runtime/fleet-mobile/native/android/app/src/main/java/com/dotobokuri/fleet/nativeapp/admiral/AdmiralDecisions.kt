@@ -157,15 +157,15 @@ internal fun DecisionSheet(nav: AdmiralNavigation, selected: AskKey, choose: (As
           Text(ko.word("태스크포스 열기", "Open TaskForce"))
         }
         ask.payload.objectiveId?.let { id ->
-          val askObjIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          val askObjGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
             objectiveId = id,
             explicitMode = ask.objectiveExecutionMode,
             knownMode = store.state.objective(id)?.row?.str("executionMode")?.ifEmpty { null },
           )
           TextButton(onClick = { close(); nav.objective(ask.owner, id) }) {
-            com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
               title = ask.objectiveTitle ?: ko.word("목표 보기", "Open objective"),
-              isSwarm = askObjIsSwarm,
+              glyph = askObjGlyph,
               korean = ko,
             )
           }

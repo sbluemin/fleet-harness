@@ -83,8 +83,8 @@ export type DispatchTimelineItem =
   | { readonly kind: "alert-note"; readonly id: string; readonly entry: NoteEntry; readonly anchor: AgentConversationEntry };
 
 const DONE_ACTIONS = new Set(["complete", "criteria_approve", "restore"]);
-const ACTIVE_ACTIONS = new Set(["commence", "plan", "steer", "hand_off", "extend", "message", "create", "followup", "followup_retry"]);
-const WARN_ACTIONS = new Set(["criteria_reject", "stop", "reopen", "hand_to_person", "discard", "followup_discard", "followup_abandon", "archive", "purge", "remove"]);
+const ACTIVE_ACTIONS = new Set(["commence", "plan", "steer", "hand_off", "extend", "message", "create", "followup", "followup_retry", "promote", "criteria_edit"]);
+const WARN_ACTIONS = new Set(["criteria_reject", "return", "stop", "reopen", "hand_to_person", "discard", "followup_discard", "followup_abandon", "archive", "purge", "remove"]);
 
 function actionTone(actionKey: string | null): DispatchTone {
   if (!actionKey) return "neutral";

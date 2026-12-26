@@ -8,6 +8,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.objectives.VOYAGE_EXECUTION_MODE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -183,8 +184,7 @@ internal object HomeActiveObjectivesCodec {
       val flowOnly = !awaitingReview && !hasPersonHold && !commanderStarted && !commenced && !planning
       if (flowOnly && dueDate == null) continue
 
-      val missions = obj.optJSONArray("missions")
-      val progressLabel = resolveProgressLabel(missions)
+      val progressLabel = resolveProgressLabel(obj, executionMode)
       val awaitingHandoff = obj.optBoolean("awaitingHandoff", false)
       val stopped = !obj.isNull("stoppedAt")
 
@@ -241,15 +241,14 @@ internal object HomeActiveObjectivesCodec {
     return entries.groupBy { it.first }.mapNotNull { it.value.singleOrNull() }.toMap()
   }
 
-  private fun resolveProgressLabel(missions: JSONArray?): String? {
-    if (missions == null || missions.length() == 0) return null
-    var doneCount = 0
-    for (i in 0 until missions.length()) {
-      if (missions.optJSONObject(i)?.optBoolean("done", false) == true) {
-        doneCount += 1
-      }
+  /** Mirrors `ObjectiveItem.progressLabel` on this lighter row. */
+  private fun resolveProgressLabel(obj: JSONObject, executionMode: String?): String? {
+    val voyage = executionMode == VOYAGE_EXECUTION_MODE
+    val rows = obj.optJSONArray(if (voyage) "criteria" else "missions")?.takeIf { it.length() > 0 } ?: return null
+    val finished = (0 until rows.length()).mapNotNull(rows::optJSONObject).count {
+      if (voyage) it.optJSONObject("seal") != null && it.optJSONObject("returned") == null else it.optBoolean("done", false)
     }
-    return "$doneCount/${missions.length()}"
+    return "$finished/${rows.length()}"
   }
 
   private fun hasPendingCriteria(obj: JSONObject): Boolean {

@@ -5,6 +5,9 @@ export const RESULT_LIMITS = {
   imageBytes: 10 * 1024 * 1024,
   textBytes: 1024 * 1024,
   totalEvidenceBytes: 100 * 1024 * 1024,
+  /** 동영상은 항해의 봉인에만 담고 다른 증거와 따로 센다. */
+  videoBytes: 50 * 1024 * 1024,
+  totalVideoBytes: 300 * 1024 * 1024,
   pendingEvidence: 20,
   pendingEvidenceTtlMs: 24 * 60 * 60 * 1000,
   evidenceGcMs: 60 * 60 * 1000,
@@ -85,6 +88,22 @@ export interface EvidenceMetadata {
   width?: number | undefined;
   height?: number | undefined;
   capturedAt: number;
+}
+
+export const VIDEO_EXTENSIONS = { "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov" } as const;
+export type VideoMediaType = keyof typeof VIDEO_EXTENSIONS;
+/**
+ * 봉인한 동영상 — 옛 버전은 결과물 목록의 모르는 형식을 손상으로 보고 목표를 격리하므로 `results`가 아니라 기준의 봉인 안에 둔다.
+ * `id`는 파일 이름이자 `result/file`이 받는 주소다.
+ */
+export interface SealedVideo {
+  readonly id: string;
+  readonly name: string;
+  readonly label?: string;
+  readonly mediaType: VideoMediaType;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly capturedAt: number;
 }
 
 /** 미첨부 증거도 목표가 보존한다. 소유 Objective은 서버 manifest에만 남는다. */

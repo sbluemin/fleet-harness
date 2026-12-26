@@ -1,4 +1,4 @@
-import { SwarmGlyph, swarmLabel } from "../../../objectives/client/swarm-glyph.js";
+import { SwarmGlyph, modeLabel } from "../../../objectives/client/swarm-glyph.js";
 import type { ReactNode } from "react";
 import type { ConsoleRosterCommander, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -26,6 +26,7 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCom
   const look = commander.look ?? null;
   const base = look?.base ?? fallbackMongleBase(objectiveRecordAvatarKey(commander.id));
   const tone = look?.tone !== undefined && look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
+  const mode = commander.voyage ? "voyage" as const : commander.executionMode;
   return (
     <li className="side-bar-cluster-row side-bar-cluster-row--conversation" onClick={(event) => {
       if (!blocked && !(event.target as Element).closest("button")) onOpen(event.currentTarget);
@@ -41,11 +42,11 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCom
           className="side-bar-cluster-row-main"
           data-roster-commander={commander.id}
           aria-disabled={blocked || undefined}
-          aria-label={[swarmLabel(commander.executionMode, locale), commander.title, progress ? `${progress.done}/${progress.total}` : "", run ?? ""].filter(Boolean).join(", ")}
+          aria-label={[modeLabel(mode, locale), commander.title, progress ? `${progress.done}/${progress.total}` : "", run ?? ""].filter(Boolean).join(", ")}
           title={commander.title}
           onClick={(event) => { if (!blocked) onOpen(event.currentTarget); }}
         >
-          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title"><SwarmGlyph mode={commander.executionMode} />{commander.title}</span></span>
+          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title"><SwarmGlyph mode={mode} />{commander.title}</span></span>
         </button>
         {progress !== null || run !== null ? (
           <span className="side-bar-cluster-row-line" aria-hidden="true">

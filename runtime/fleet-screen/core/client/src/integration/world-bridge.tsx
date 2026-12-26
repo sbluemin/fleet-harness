@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -141,7 +142,7 @@ import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../featur
 import { followupsJudgeable, isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
-import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
+import { resultFileUrl, sealedVideoUrl } from "../../../../features/objectives/client/file-urls.js";
 import { newBatchId, openFollowups, readBatches, readHistory } from "../../../../features/objectives/client/followups.js";
 import { FollowupBatchResults, FollowupDiscardButton } from "../../../../features/objectives/client/followups-view.js";
 import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
@@ -1921,8 +1922,7 @@ export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjec
     const out: Record<string, WorldObjectiveLiveSummary> = {};
     for (const objective of objectives) {
       if (objective.removed) continue;
-      const doneMissions = objective.missions.filter((m) => m.done).length;
-      const totalMissions = objective.missions.length;
+      const { done: doneMissions, total: totalMissions } = objectiveProgress(objective);
       const pendingCriteria = objective.criteriaProposals.length;
       const summary = byId.get(objective.id);
       const started = isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity);
@@ -3581,11 +3581,20 @@ function compileTrophyObjectives(
 
     // 완료·보관 목표 목록에는 실제로 완료된 목표만 포함해 함대 일보·우체통 수치와 일치시킨다.
     // 검토 대기(미완료) 목표의 열린 후속 안건·결과물은 위의 각 섹션 컬렉션에 독립 수집된다.
+    // 항해가 봉인한 동영상은 결과물 목록이 아니라 기준에 있다.
+    for (const video of obj.executionMode === "voyage" ? obj.criteria.flatMap((criterion) => criterion.seal?.videos ?? []) : []) {
+      const item: WorldDeliverableEvidenceItem = {
+        id: video.id, evidenceId: video.id, objectiveId: obj.id, executionMode: obj.executionMode, objectiveTitle: obj.title,
+        commodoreId: obj.commodoreId, commodoreActorId: ownerActor?.id ?? null, commodoreName, commodoreTone, theaterId: obj.theaterId, theaterLabel,
+        name: video.name, label: video.label ?? null, note: null, mediaType: video.mediaType, isImage: false, isMarkdown: false,
+        bytes: video.bytes, capturedAt: video.capturedAt, addedAt: video.capturedAt, mediaUrl: meta.resolveMediaUrl(sealedVideoUrl(obj.id, video.id)),
+      };
+      evidences.push(item);
+      allEvidences.push(item);
+    }
+
     if (Boolean(obj.done)) {
-      let progressDone = 0;
-      for (const m of obj.missions) {
-        if (m.done) progressDone += 1;
-      }
+      const progress = objectiveProgress(obj);
       trophyObjectives.push({
         objectiveId: obj.id,
         executionMode: obj.executionMode,
@@ -3601,8 +3610,8 @@ function compileTrophyObjectives(
         archived: obj.archived === true,
         done: Boolean(obj.done),
         awaitingReview: obj.awaitingReview,
-        progressDone,
-        progressTotal: obj.missions.length,
+        progressDone: progress.done,
+        progressTotal: progress.total,
         prs,
         evidences,
         artifacts,

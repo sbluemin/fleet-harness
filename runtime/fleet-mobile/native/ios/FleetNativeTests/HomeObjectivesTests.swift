@@ -144,7 +144,7 @@ final class HomeObjectivesTests: XCTestCase {
   func testCommanderChipsPrioritizeInputThenProgressThenActivity() {
     func row(_ id: String, _ fraction: Double?, _ activity: Double) -> MobileHomeActiveObjective {
       .init(id: id, commodoreId: "c", commodoreName: "Owner", title: id, tone: .running, progress: nil,
-            activityAt: activity, missionFraction: fraction)
+            activityAt: activity, progressFraction: fraction)
     }
     let waiting = row("wait", nil, 0).withWaitingSessions(["wait"])
     let chips = [row("new", 0.2, 5), row("old", 0.2, 1), row("almost", 0.9, 2), row("unknown", nil, 9), waiting]

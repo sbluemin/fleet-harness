@@ -10,6 +10,8 @@ import type { ObjectiveCluster, ObjectiveClusterRow } from "../shared/objective-
 import * as state from "../client/objectives-state.js";
 import * as fresh from "../client/fresh-conversation.js";
 import { commodoreBoardOf, installCommodoreHost } from "../client/commodore-host.js";
+import { reviewSubKey } from "../client/followups.js";
+import { getT } from "../client/i18n/index.js";
 import { clustersOf, objectiveSidebarRow, objectivesClusterSource } from "../client/clusters.js";
 import { isDueDateOverdue, localTodayIso, subscribeLocalToday } from "../client/local-date.js";
 import {
@@ -460,5 +462,13 @@ describe("objective clusters projection contract", () => {
     expect(objectiveSidebarRow({ ...restoredUnstarted, commander: { sessionName: "cmd-restored", started: true } }, 0, [], "ended", false, undefined)?.glyph).toBeUndefined();
     expect(objectiveSidebarRow({ ...restoredUnstarted, awaitingReview: true }, 0, [], "ended", false, undefined)?.glyph).toBe("review");
     expect(objectiveSidebarRow({ ...restoredUnstarted, done: { at: 2_000, by: "human" } }, 0, [], "ended", false, undefined)?.glyph).toBe("done");
+  });
+
+  it("does not mention missions when a Voyage or Swarm waits for review", () => {
+    for (const language of ["ko", "en"] as const) {
+      const sub = (mode: Objective["executionMode"]) => getT(language)(reviewSubKey(mode, "objectives.review.subCriteria"));
+      for (const mode of ["voyage", "swarm"] as const) expect(sub(mode)).not.toMatch(/임무|mission/);
+      expect(sub("members")).toMatch(/임무|mission/);
+    }
   });
 });

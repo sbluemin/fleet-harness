@@ -1,3 +1,5 @@
+import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
+import { objectiveProgress, runsWithoutMissions } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "./swarm-glyph.js";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
@@ -281,6 +283,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
       : formatShortDueDate(dueDate))
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
+  const voyage = objective.executionMode === "voyage";
   const hasMembersSection = objective.executionMode !== "solo" && (!objective.done || objective.members.length > 0);
   const startBody = (
         <div className="objectives-fresh-start">
@@ -323,7 +326,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
               <div className="objectives-fresh-section-head">
                 <h3 className="objectives-fresh-section-title">{t("objectives.criteria.title")}</h3>
                 <div className="objectives-fresh-section-meta">
-                  {objective.criteria.length > 0 ? <span>{t("objectives.criteria.count", { met, total: objective.criteria.length })}</span> : null}
+                  {objective.criteria.length > 0 ? <span>{voyage ? t("objectives.voyage.count", objectiveProgress(objective)) : t("objectives.criteria.count", { met, total: objective.criteria.length })}</span> : null}
                   {objective.criteriaProposals.length > 0 ? (
                     <span className="is-pending">{t("objectives.criteria.pending", { count: objective.criteriaProposals.length })}</span>
                   ) : null}
@@ -337,14 +340,17 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                       <span className="objectives-fresh-criterion-num" aria-hidden="true">{index + 1}</span>
                       <div className="objectives-fresh-criterion-body">
                         <span className="objectives-fresh-criterion-text"><LinkText text={criterion.text} /></span>
-                        {criterion.met ? (
+                        {voyage ? <>
+                          <VoyageReturnedReason criterion={criterion} t={t} />
+                          <VoyageCriterionDetail objectiveId={objective.id} criterion={criterion} t={t} />
+                        </> : criterion.met ? (
                           <span className="objectives-fresh-criterion-sub is-evidence">
                             <LinkText text={t("objectives.criteria.evidence", { evidence: criterion.met })} />
                           </span>
                         ) : null}
                       </div>
                       <span className={`objectives-fresh-criterion-state${criterion.met ? " is-met" : ""}`}>
-                        {t(criterion.met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
+                        {voyage ? voyageStateLabel(criterion, t) : t(criterion.met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
                       </span>
                     </li>
                   ))}
@@ -394,7 +400,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   );
   return (
     <div className="objectives-fresh-conversation" style={accent}>
-      {objective.executionMode === "swarm" && objective.missions.length === 0 ? startBody : (
+      {runsWithoutMissions(objective.executionMode) && objective.missions.length === 0 ? startBody : (
         <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
           {startBody}
         </MissionDockSplit>

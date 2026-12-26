@@ -75,6 +75,11 @@
   margin-top: 2px;
 }
 
+/* 옛 목표는 표시가 없다. 빈 칸이 이름을 밀지 않게 접는다. */
+.chat-inline-header-glyph-wrap:empty {
+  display: none;
+}
+
 .chat-inline-header-glyph {
   display: block;
   width: 13px;

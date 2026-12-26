@@ -38,6 +38,7 @@ describe("commander chat CLI failure classification", () => {
 
     const errors = events.filter((event): event is Extract<AgentChatStreamEvent, { kind: "error" }> => event.kind === "error");
     expect(errors.map((event) => event.code)).toEqual(["chat_cli_unavailable"]);
+    expect(events.find((event) => event.kind === "turn-end")).toMatchObject({ failure: { error: "chat_cli_unavailable" } });
     unsub();
     await registry.disposeAll();
   });

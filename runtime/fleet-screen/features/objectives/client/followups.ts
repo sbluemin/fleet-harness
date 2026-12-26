@@ -440,3 +440,7 @@ export function newBatchId(): string {
   const hex = () => Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0");
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-${((parseInt(hex().slice(0, 1), 16) & 0x3) | 0x8).toString(16)}${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
+
+/** 검토 대기 한 줄 — 항해와 스웜에는 임무가 없다. 임무로 진행한 목표는 부른 자리의 문구를 쓴다. */
+export const reviewSubKey = <K extends string>(mode: Objective["executionMode"], missions: K): K | "objectives.review.subVoyage" | "objectives.objectives.review" =>
+  mode === "voyage" ? "objectives.review.subVoyage" : mode === "swarm" ? "objectives.objectives.review" : missions;

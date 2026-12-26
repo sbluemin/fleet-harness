@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -90,10 +91,10 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         if (!obj) return null;
         const defaultTitle = ko ? "목표" : "Objective";
         const title = cleanLabel(obj.title) ?? defaultTitle;
-        const missions = Array.isArray(obj.missions) ? obj.missions : [];
-        const doneCount = missions.filter((m) => Boolean(m.done)).length;
-        const subtitle = missions.length > 0
-          ? (ko ? `목표 · 임무 ${doneCount}/${missions.length}` : `Objective · ${doneCount}/${missions.length} missions`)
+        const progress = objectiveProgress(obj);
+        const countWord = obj.executionMode === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
+        const subtitle = progress.total > 0
+          ? (ko ? `목표 · ${countWord} ${progress.done}/${progress.total}` : `Objective · ${progress.done}/${progress.total} ${countWord}`)
           : (title === defaultTitle ? "" : defaultTitle);
         const state: ObjectiveEntityState | undefined = obj.done ? "done"
           : obj.awaitingReview ? "review"

@@ -644,6 +644,19 @@
   color: var(--positive-ink);
 }
 
+.command-board-sheet-criterion.is-sealed .command-board-sheet-criterion-num {
+  border-color: var(--positive);
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-criterion.is-sealed .command-board-sheet-criterion-state {
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-criterion-notice {
+  padding: 0 0 4px 28px;
+}
+
 .command-board-sheet-criterion-body {
   flex: 1;
   min-width: 0;

@@ -8,7 +8,7 @@ import { livePersonHold } from "@fleet-console/protocol/features/objectives/shar
 import type { BriefAttachmentInput } from "./attachments.js";
 import type { LaunchOptions, LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, VoyageCriteriaChange, VoyageCriterionInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type Ref = { readonly objectiveId: string; readonly language?: "en" | "ko" };
 type ContextRef = Ref & Pick<LaunchOptions, "context" | "commander" | "signal">;
@@ -128,8 +128,11 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       if (commodore && current?.done) return objective(await launch.adoptFollowups(body.objectiveId, batch, options(body)));
       return objective(await launch.completeWithFollowups(body.objectiveId, batch, options(body)));
     }), true, (body: CompleteAction) => (body.undone ? [] : ["followup"]))),
-    extend: holding(() => ["review"], unlessBusy((body: Ref & { context: string; direct?: boolean }) => launch.extend(body.objectiveId, body.context, { ...options(body), direct: body.direct }))),
-    promote: holding(() => ["review"], (body: ContextRef) => launch.promote(body.objectiveId, options(body))),
+    extend: holding(() => ["review"], unlessBusy((body: Ref & { context: string; direct?: boolean; criteria?: readonly VoyageCriterionInput[] }) => launch.extend(body.objectiveId, body.context, { ...options(body), direct: body.direct, criteria: body.criteria }))),
+    promote: holding(() => ["review"], (body: ContextRef & { criteria?: readonly VoyageCriterionInput[] }) => launch.promote(body.objectiveId, { ...options(body), criteria: body.criteria })),
+    // 항해의 판정과 기준 — 검토를 사람에게 넘긴 동안에는 사령관이 바꾸지 못한다.
+    criteriaReturn: holding(() => ["review"], (body: Ref & { returns: readonly { readonly criterionId: string; readonly reason: string }[] }) => launch.criteriaReturn(body.objectiveId, body.returns, options(body))),
+    criteriaChange: holding(() => ["review"], (body: Ref & { change: VoyageCriteriaChange }) => launch.criteriaChange(body.objectiveId, body.change, options(body))),
     handOff: unlessBusy(({ objectiveId }: Ref) => objective(store.handOff(objectiveId, { by: actor }))),
     // 새 구상은 기준 제안을 갈아 끼운다 — 사람에게 넘긴 제안이 서 있는 동안 사령관은 청하지 못한다.
     plan: holding(() => ["criteria"], unlessBusy((body: ContextRef) => {

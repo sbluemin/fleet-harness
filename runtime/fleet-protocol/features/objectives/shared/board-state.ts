@@ -1,4 +1,5 @@
 import type { ConsoleObjectiveObservation } from "../../execution/shared/control.js";
+import { runsWithoutMissions } from "./execution-mode.js";
 import type { Objective, ObjectivePersonHold, PersonHoldTarget, StoredPersonHold } from "./types.js";
 import { liftNestedActivity } from "./records/activity.js";
 
@@ -18,6 +19,8 @@ export const COMMANDER_REST_MS = 15 * 60_000;
 export type BoardObservation = Pick<ConsoleObjectiveObservation, "activity" | "lifecycle"> & {
   /** 쉬기 시작한 시각(ms) — `restClock` 이 얹는다. 없으면 오래 쉬었다고 추측하지 않는다. */
   readonly restingSince?: number;
+  /** 마지막 턴의 결과 — 실패로 끝난 턴은 점검 사이에 지나가도 새 사건이다. */
+  readonly output?: Partial<Pick<ConsoleObjectiveObservation["output"], "revision" | "outcome" | "failure">>;
 };
 export type BoardObserver = (objectiveId: string) => BoardObservation | null | undefined;
 const resting = (observation: BoardObservation): boolean => observation.lifecycle === "dormant" || observation.activity === "idle";
@@ -75,7 +78,7 @@ export function objectiveStatus(objective: Objective): ObjectiveStatus {
   if (objective.removed) return "removed";
   if (objective.done) return "done";
   if (objective.awaitingReview) return "review";
-  if (!objective.commenced) return objective.executionMode === "swarm" ? "pending" : objective.planning ? "planning" : objective.missions.length ? "planned" : "pending";
+  if (!objective.commenced) return runsWithoutMissions(objective.executionMode) ? "pending" : objective.planning ? "planning" : objective.missions.length ? "planned" : "pending";
   if (objective.awaitingHandoff) return "missions-done";
   return "running";
 }
@@ -85,7 +88,7 @@ export function objectiveStatus(objective: Objective): ObjectiveStatus {
  * 관측할 수 없는 세션을 유휴라고 추측하지 않는다.
  */
 export function stallGate(objective: Objective): boolean {
-  if (objective.executionMode === "swarm") {
+  if (runsWithoutMissions(objective.executionMode)) {
     return !!objective.commenced && !objective.done && !objective.removed && !objective.awaitingReview && objective.stoppedAt === null;
   }
   return !!objective.commenced && !objective.done && !objective.removed && !objective.planning && !objective.awaitingReview && !objective.awaitingHandoff && !objective.criteriaProposals.length && objective.missions.some((mission) => !mission.done);

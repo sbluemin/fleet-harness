@@ -1,4 +1,4 @@
-import { SwarmGlyph, swarmLabel, useReferenceMode } from "../../../objectives/client/swarm-glyph.js";
+import { SwarmGlyph, modeLabel, useReferenceMode } from "../../../objectives/client/swarm-glyph.js";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -289,7 +289,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   // 이름 변경 — 칩과 같은 인라인 편집이다(F2·메뉴·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
   const renameRow = row.rename;
   const sourceMode = useReferenceMode(row.followup?.objectiveId ?? row.provenance?.find(part => part.objectiveId)?.objectiveId);
-  const sourceLabel = swarmLabel(sourceMode, locale);
+  const sourceLabel = modeLabel(sourceMode, locale);
   const rename = useInlineRename({ currentTitle: layout.cluster.title, onBegin: onRenameBegin, onCommit: (next) => renameRow?.(next) });
   // 메뉴의 「이름 바꾸기」가 여는 통로 — 뿌리가 선 줄은 그 Objective id, 뿌리 없는 줄(시작 전 목표)은 줄 id 로 듣는다.
   const actionId = anchor?.objectiveRecord?.id ?? layout.cluster.id;
@@ -433,7 +433,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
       aria-current={active ? "true" : undefined}
       aria-haspopup={onContextMenu ? "menu" : undefined}
       aria-label={[
-        swarmLabel(layout.cluster.executionMode, locale),
+        modeLabel(layout.cluster.executionMode, locale),
         layout.cluster.title,
         label,
         compact && conversationLine && conversationLine !== label ? conversationLine : "",

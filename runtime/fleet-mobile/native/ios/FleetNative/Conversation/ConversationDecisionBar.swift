@@ -212,7 +212,7 @@ struct ConversationDecisionLine<Trailing: View>: View {
           if isOpen {
             Text(strings.collapseDecision).foregroundStyle(FleetPalette.text).lineLimit(1)
           } else {
-            SwarmTitleView(
+            ObjectiveTitleView(
               summary,
               mode: objectiveMode,
               referenceId: objectiveReferenceId,
@@ -351,7 +351,7 @@ private struct ConversationObjectiveDecisionCard: View {
         ConversationReferenceMark(reference: .objective(target.objectiveId), avatarBook: avatarBook, size: 28)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          SwarmTitleView(
+          ObjectiveTitleView(
             row.title,
             mode: objective?.executionMode ?? row.objectiveExecutionMode,
             referenceId: target.objectiveId,

@@ -34,12 +34,10 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   var waitingParticipant: String?
   var needsReview = false
   var review: ObjectiveReview?
-  var missionFraction: Double?
+  var progressFraction: Double?
   var dueDate: String?
   var hasPersonHold = false
   var executionMode: String? = nil
-
-  var isSwarm: Bool { ObjectiveExecutionMode.isSwarm(executionMode) }
 
   var waitsForPerson: Bool { tone == .awaiting || needsReview || hasPersonHold || waitingParticipant != nil }
 
@@ -84,7 +82,7 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
 
   static func sortOrder(_ lhs: Self, _ rhs: Self) -> Bool {
     if lhs.waitsForPerson != rhs.waitsForPerson { return lhs.waitsForPerson }
-    if lhs.missionFraction != rhs.missionFraction { return (lhs.missionFraction ?? -1) > (rhs.missionFraction ?? -1) }
+    if lhs.progressFraction != rhs.progressFraction { return (lhs.progressFraction ?? -1) > (rhs.progressFraction ?? -1) }
     if lhs.activityAt != rhs.activityAt { return lhs.activityAt > rhs.activityAt }
     return lhs.id < rhs.id
   }
@@ -129,7 +127,19 @@ private struct ObjectiveList: Decodable {
     let followups: [Followup]?
     let personHolds: [Hold]?
     let missions: [Mission]?
+    struct Criterion: Decodable { let seal: Marker?; let returned: Marker? }
+    let criteria: [Criterion]?
     let executionMode: String?
+
+    /// Mirrors `ObjectiveItem.progress` on this lighter row.
+    private var progress: (done: Int, total: Int) {
+      if ObjectiveExecutionMode.isVoyage(executionMode) {
+        let rows = criteria ?? []
+        return (rows.filter { $0.seal != nil && $0.returned == nil }.count, rows.count)
+      }
+      let rows = missions ?? []
+      return (rows.filter(\.done).count, rows.count)
+    }
 
     func remoteControlBoard(for owner: CommodoreSummary) -> RemoteControlNames.Board? {
       guard removed == nil, archived != true,
@@ -168,19 +178,17 @@ private struct ObjectiveList: Decodable {
       let kind = ObjectiveReview.kind(hasProposals: criteriaProposals?.isEmpty == false,
                                       hasOpenFollowup: followups?.contains { $0.state == "open" } == true)
       let reason = personHolds?.first { $0.settled == nil && $0.target == kind.rawValue }?.reason
-      let progress = missions.flatMap { rows in
-        rows.isEmpty ? nil : "\(rows.filter(\.done).count)/\(rows.count)"
-      }
+      let (finished, total) = progress
       return MobileHomeActiveObjective(
         id: id, commodoreId: owner.id, commodoreName: owner.displayName, title: title,
-        tone: awaiting ? .awaiting : (running ? .running : .idle), progress: progress,
+        tone: awaiting ? .awaiting : (running ? .running : .idle), progress: total > 0 ? "\(finished)/\(total)" : nil,
         activityAt: boardUpdatedAt ?? createdAt,
         memberRoles: Dictionary(grouping: members ?? [], by: \.id).compactMapValues { participants in
           participants.count == 1 ? participants[0].role : nil
         },
         needsReview: awaiting,
         review: awaiting ? ObjectiveReview(kind: kind, reason: reason) : nil,
-        missionFraction: missions.flatMap { $0.isEmpty ? nil : Double($0.filter(\.done).count) / Double($0.count) },
+        progressFraction: total > 0 ? Double(finished) / Double(total) : nil,
         dueDate: due, hasPersonHold: !liveHolds.isEmpty,
         executionMode: executionMode
       )

@@ -3616,8 +3616,13 @@ describe("commodore supervisor", () => {
     const open = () => createObjectiveStore({ dirOf: () => path.join(h.objectivesDir, "boards"), commodoreIds: () => ["t1"], objectiveRecords,
       emit: (event) => { for (const listener of listeners) listener(event); } });
     let store = open();
-    const draft = store.adopt(id, { missions: [{ text: "Build" }] },
-      { commodoreId: "t1", theaterId: "t1", title: "Build", sessionName: "build", cwd: h.objectivesDir, createdAt: Date.now() });
+    store.adopt(id, {}, { commodoreId: "t1", theaterId: "t1", title: "Build", sessionName: "build", cwd: h.objectivesDir, createdAt: Date.now() });
+    // 임무 기록의 전달을 보는 시험이라 이미 만든 옛 목표로 바꾼다. 새 목표는 이 방식으로 만들 수 없다.
+    const legacyFile = path.join(h.objectivesDir, "boards", id, "objective.json");
+    const { executionMode: _mode, ...legacy } = JSON.parse(fs.readFileSync(legacyFile, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(legacyFile, JSON.stringify(legacy));
+    store = open();
+    const draft = store.missionAdd(id, { text: "Build" });
     store.recordStage(id, "commenced");
     const data = Buffer.from("not part of the wake");
     const { evidenceId } = store.evidenceSeal(id, id, { data, bytes: data.length, name: "build.log", mediaType: "text/plain", sha256: createHash("sha256").update(data).digest("hex") });
@@ -5938,6 +5943,54 @@ describe("commodore supervisor", () => {
       expect(sessions).toHaveLength(5);
       expect(sessions[4]!.options.systemPrompt).not.toContain("# Description");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("wakes for a Commander turn that fails right after the Commodore's own write, without waking for its own writes or short successful turns", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const executionMode of ["voyage", "members"] as const) {
+        const objective = { id: "o1", commodoreId: "t1", title: "Voyage", executionMode, createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, stoppedAt: null, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [], criteria: [{ id: "k1", text: "Runs", by: { kind: "commodore", commodoreId: "t1" }, evidence: { type: "text", what: "log" } }] } as unknown as Objective;
+        let revision = 1; let outcome: "succeeded" | "failed" = "succeeded"; let activity: "idle" | "running" = "idle";
+        const observe = restClock(() => ({ activity, lifecycle: "live" as const, generation: "g1", output: { revision, outcome, ...(outcome === "failed" ? { failure: { error: "chat_cli_unavailable" } } : {}) } }));
+        const wakes: string[] = [];
+        const watch = createCommodoreBoardWatch({ objectives: () => [objective], subscribeObjectives: () => () => undefined, observe }, "t1",
+          { wake: (code) => { wakes.push(code); }, automatic: () => true, forget: () => undefined, stalledChanged: () => undefined });
+        const write = watch.attribute({ name: "objective_review", description: "", inputSchema: {}, execute: async () => { Object.assign(objective, { boardUpdatedAt: Date.now() }); return { content: [] }; } } as unknown as Parameters<typeof watch.attribute>[0], { stopping: () => false } as Parameters<typeof watch.attribute>[1]);
+        const review = () => write.execute({ action: "return", objectiveId: "o1" }, {} as Parameters<typeof write.execute>[1]);
+        const wait = SETTLE_MS + 2 * SETTLE_CHECK_MS;
+        await vi.advanceTimersByTimeAsync(wait);
+        await review(); revision++;
+        await vi.advanceTimersByTimeAsync(wait * 2);
+        expect(wakes).toEqual([]);
+        // 점검 사이에 뜨지 못하고 실패했다. 그사이 사령관이 같은 목표를 또 써도 실패는 전한다.
+        await review(); revision++; outcome = "failed";
+        await vi.advanceTimersByTimeAsync(SETTLE_MS - 1_000);
+        expect(wakes).toEqual([]);
+        await review();
+        await vi.advanceTimersByTimeAsync(wait * 2);
+        expect(wakes).toEqual(executionMode === "voyage" ? ["settled"] : []);
+        if (executionMode === "voyage") {
+          expect(watch.brief(["o1"])?.text).toContain("Voyage Commander's last turn failed (chat_cli_unavailable). Check unsealed criteria 1 for blockers.");
+          // 이미 전한 실패는 되풀이하지 않고, 다시 실패하면 다시 전한다.
+          await review(); await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(1);
+          await review(); revision++;
+          await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(2);
+          // 점검이 일하는 중을 본 뒤 실패해도, 쉬는 알림이 나갈 무렵의 쓰기가 그 실패를 덮지 않는다.
+          activity = "running"; await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS);
+          activity = "idle"; revision++;
+          await vi.advanceTimersByTimeAsync(500); observe("o1"); // 화면이 점검보다 먼저 관측한다.
+          await vi.advanceTimersByTimeAsync(SETTLE_MS - 500);
+          await review();
+          await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(3);
+          await review(); await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(3);
+        }
+        watch.dispose();
+      }
+    } finally { vi.useRealTimers(); }
   });
 
   it("records turnId, source and threadObjectiveId across wake, objective-panel, mixed and steered turns and live events", async () => {

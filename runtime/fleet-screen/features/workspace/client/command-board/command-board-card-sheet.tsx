@@ -1,3 +1,4 @@
+import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "../../../objectives/client/voyage-criteria.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback, type RefObject } from "react";
@@ -6,7 +7,7 @@ import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import {
+import { criterionSealed, runsWithoutMissions,
   missionTitle,
   type Objective,
   type ObjectiveCriterionProposal,
@@ -427,8 +428,10 @@ function ObjectiveFlowFooter({ timeline, commodoreId, objectiveId, language, onO
  * 달성 기준 한 줄 행. 보조 내용(근거·제안자)이 있거나 문구가 실제로 잘린 행만 눌러 펼친다.
  * 잘리지 않고 보조 내용도 없는 행은 반응하지 않는다. 펼친 동안에는 잘림을 잴 수 없으므로 마지막 판정을 유지한다.
  */
-function CriterionRow({ met, index, text, stateLabel, secondary, open, onToggle, detailId }: {
-  met: boolean; index: number; text: string; stateLabel: string; secondary: ReactNode;
+function CriterionRow({ met, sealed = false, index, text, stateLabel, notice, secondary, open, onToggle, detailId }: {
+  met: boolean; sealed?: boolean; index: number; text: string; stateLabel: string;
+  /** 접혀 있어도 줄 아래에 보이는 말 — 항해의 돌려보낸 이유. */
+  notice?: ReactNode; secondary: ReactNode;
   open: boolean; onToggle: () => void; detailId: string;
 }) {
   const textRef = useRef<HTMLSpanElement | null>(null);
@@ -454,7 +457,7 @@ function CriterionRow({ met, index, text, stateLabel, secondary, open, onToggle,
       <span className="command-board-sheet-criterion-state">{stateLabel}</span>
     </>
   );
-  const cls = `command-board-sheet-criterion${met ? " is-met" : ""}${shownOpen ? " is-open" : ""}${expandable ? "" : " is-static"}`;
+  const cls = `command-board-sheet-criterion${met ? " is-met" : sealed ? " is-sealed" : ""}${shownOpen ? " is-open" : ""}${expandable ? "" : " is-static"}`;
   // 행 요소는 늘 같은 div다. 잘림 판정이 바뀌어도 글 span이 다시 만들어지지 않아 관찰이 끊기지 않고,
   // 펼칠 수 없는 행 안의 링크도 그대로 눌린다. 펼칠 수 있을 때만 버튼 역할·포커스·키 조작을 얹는다.
   return (
@@ -477,6 +480,7 @@ function CriterionRow({ met, index, text, stateLabel, secondary, open, onToggle,
         } : {})}>
         {inner}
       </div>
+      {notice ? <div className="command-board-sheet-criterion-notice">{notice}</div> : null}
       {secondary ? (
         <div className="command-board-sheet-fold" id={detailId} data-open={shownOpen} inert={!shownOpen}>
           <div className="command-board-sheet-fold-inner">
@@ -765,11 +769,13 @@ function ObjectiveDetailBody({
   const followupHistory = useMemo(() => readHistory(objective), [objective]);
   const followupOrigin = useMemo(() => readOrigin(objective), [objective]);
 
-  const metCriteriaCount = criteria.filter((criterion) => Boolean(criterion.met)).length;
+  // 항해는 기준이 곧 진척이다. 봉인은 증거가 담겼다는 뜻이고, 충족 표시는 사령관이 완료했을 때 선다.
+  const voyage = objective.executionMode === "voyage";
+  const metCriteriaCount = criteria.filter((criterion) => voyage ? criterionSealed(criterion) : Boolean(criterion.met)).length;
   const criteriaPct = criteria.length > 0 ? Math.round((metCriteriaCount / criteria.length) * 100) : 0;
   const doneMissionsCount = missions.filter((mission) => mission.done).length;
   const missionsPct = missions.length > 0 ? Math.round((doneMissionsCount / missions.length) * 100) : 0;
-  const evidenceTotalCount = results.length + sharedEntries.length;
+  const evidenceTotalCount = (voyage ? 0 : results.length) + sharedEntries.length;
 
   const statusLabel = objectiveStatusLabel(objective, ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
     : column === "fresh" ? "commodore.panel.statusFresh" : "commodore.panel.statusRunning"), language);
@@ -804,7 +810,7 @@ function ObjectiveDetailBody({
     forcedKeys = next.keys;
   }
   const sectionDefault = (key: DetailFoldSection): boolean => {
-    if (key === "criteria" && (criteriaProposals.length > 0 || criteriaHold)) return true;
+    if (key === "criteria" && (voyage || criteriaProposals.length > 0 || criteriaHold)) return true;
     if (key === "followup" && followupHold) return true;
     return sectionFoldDefault(column, key);
   };
@@ -1800,7 +1806,9 @@ function ObjectiveDetailBody({
   });
 
   const criteriaEmpty = criteria.length === 0 && criteriaProposals.length === 0 && !criteriaHold;
-  const evidenceEmpty = results.length === 0 && !sharedFolder.failed && sharedFolder.list !== null && sharedGroups.length === 0;
+  // 항해의 증거는 기준 줄에 선다. 이 칸에는 공유 폴더와 앞선 스웜의 보고만 남는다.
+  const sharedOnly = voyage || (objective.executionMode === "swarm" && results.length === 0);
+  const evidenceEmpty = (voyage ? !objective.swarmReport : results.length === 0) && !sharedFolder.failed && sharedFolder.list !== null && sharedGroups.length === 0;
   const followupEmpty = !followupHold && followupOpenList.length === 0 && followupBatches.length === 0 && !followupHistory;
   const source = objective.requestSource;
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
@@ -1817,7 +1825,7 @@ function ObjectiveDetailBody({
           <div className="command-board-sheet-summary">
           <div className="command-board-sheet-context-head">
             <span className="command-board-sheet-context-meta">
-              {statusLabel}{missions.length ? ` · ${ct("commodore.panel.missionsCount", { done: doneMissionsCount, total: missions.length })}` : ""}
+              {statusLabel}{missions.length ? ` · ${ct("commodore.panel.missionsCount", { done: doneMissionsCount, total: missions.length })}` : voyage ? ` · ${ot("objectives.voyage.count", { done: metCriteriaCount, total: criteria.length })}` : ""}
             </span>
             {openObjectiveAction ? (
               <button type="button" className="command-board-sheet-open-link" onClick={openObjectiveAction}>
@@ -1984,7 +1992,7 @@ function ObjectiveDetailBody({
           <FoldSection ref={presence?.anchor} section="criteria" glyph={<ChecklistGlyph />} title={ot("objectives.criteria.title")}
             meta={criteriaProposals.length === 0 && criteria.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
-                {ot("objectives.criteria.count", { met: metCriteriaCount, total: criteria.length })}
+                {voyage ? ot("objectives.voyage.count", { done: metCriteriaCount, total: criteria.length }) : ot("objectives.criteria.count", { met: metCriteriaCount, total: criteria.length })}
               </span>
             ) : undefined}
             tools={criteriaProposals.length > 0 || (!criteriaHold && !objective.done && criteriaProposals.length > 1) ? (
@@ -2036,6 +2044,15 @@ function ObjectiveDetailBody({
                 </div>
                 <ul className="command-board-sheet-criteria-list">
                   {criteria.map((criterion, index) => {
+                    const foldKey = criterionFoldKey(criterion.id);
+                    if (voyage) return (
+                      <CriterionRow key={criterion.id} met={!!objective.done && criterionSealed(criterion)} sealed={criterionSealed(criterion)} index={index} text={criterion.text}
+                        stateLabel={voyageStateLabel(criterion, ot)}
+                        notice={criterion.returned ? <VoyageReturnedReason criterion={criterion} t={ot} /> : undefined}
+                        secondary={<VoyageCriterionDetail objectiveId={objective.id} criterion={criterion} t={ot} renderResult={(id) => resultRows.find((row) => row.key === `result:${id}`)?.node ?? null} />}
+                        open={foldOpen(foldKey, false)} onToggle={() => toggleFold(foldKey, false)}
+                        detailId={`${foldIdBase}-criterion-${index}`} />
+                    );
                     const met = Boolean(criterion.met);
                     const approvedBy = !met && criterion.by === "commander"
                       ? actorDid(ot, criterionApproval(objective, criterion), "approved")
@@ -2051,7 +2068,6 @@ function ObjectiveDetailBody({
                           : ot("objectives.criteria.proposed")}
                       </p>
                     ) : null;
-                    const foldKey = criterionFoldKey(criterion.id);
                     return (
                       <CriterionRow key={criterion.id} met={met} index={index} text={criterion.text}
                         stateLabel={ot(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
@@ -2066,7 +2082,7 @@ function ObjectiveDetailBody({
           )}
 
           {/* ③ 임무 — 한 줄 행. 기본은 진행 중 임무만 펼친다. */}
-          {objective.executionMode === "swarm" && missions.length === 0 ? null : (
+          {runsWithoutMissions(objective.executionMode) && missions.length === 0 ? null : (
           <FoldSection ref={presence?.anchor} section="missions" glyph={<MissionsGlyph />} title={ot("objectives.missions.title")}
             meta={missions.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
@@ -2090,9 +2106,9 @@ function ObjectiveDetailBody({
           )}
 
           {/* ⑥ 증거 · 공유 폴더 — 묶음마다 3개 + 외 N개. 유형 묶음·별도 창·인라인 미리보기는 그대로. */}
-          <FoldSection ref={presence?.anchor} section="evidence" glyph={<AttachmentGlyph />} title={objective.executionMode === "swarm" && results.length === 0 ? ot("objectives.shared.title") : t("commandBoard.sheet.evidenceShared")}
+          <FoldSection ref={presence?.anchor} section="evidence" glyph={<AttachmentGlyph />} title={sharedOnly ? ot("objectives.shared.title") : t("commandBoard.sheet.evidenceShared")}
             meta={evidenceTotalCount > 0 ? <span className="command-board-sheet-sec-meta">{evidenceTotalCount}</span> : undefined}
-            tools={results.length > 0 ? (
+            tools={results.length > 0 && !voyage ? (
               <button
                 type="button"
                 className="command-board-link-btn"
@@ -2105,7 +2121,14 @@ function ObjectiveDetailBody({
             empty={evidenceEmpty} noneLabel={noneLabel} open={sectionOpen("evidence")} onToggle={() => toggleSection("evidence")}
             bodyClassName="is-evidence">
             {/* 봉인 증거 · 결과물 */}
-            {objective.executionMode === "swarm" && results.length === 0 ? null : (
+            {voyage && objective.swarmReport ? (
+              <div className="command-board-sheet-subblock">
+                <div className="command-board-sheet-subhead">{ot("objectives.voyage.swarmReport")}</div>
+                {objective.swarmReport.summary.map((line, index) => <p key={index} className="command-board-sheet-record-line"><LinkText text={line} /></p>)}
+                {objective.swarmReport.files.length > 0 ? <p className="command-board-sheet-sub">{objective.swarmReport.files.join(" · ")}</p> : null}
+              </div>
+            ) : null}
+            {sharedOnly ? null : (
             <div className="command-board-sheet-subblock">
               {results.length > 0 ? (
                 <>
@@ -2125,7 +2148,7 @@ function ObjectiveDetailBody({
 
             {/* 공유 폴더 */}
             <div className="command-board-sheet-subblock">
-              {objective.executionMode === "swarm" && results.length === 0 ? (
+              {sharedOnly && !(voyage && objective.swarmReport) ? (
                 sharedFolder.list?.truncated ? (
                   <div className="command-board-sheet-subhead">{ot("objectives.shared.truncated")}</div>
                 ) : null
@@ -2160,7 +2183,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ⑦ 후속 — 사람 차례 후속 상자는 접혀도 보인다. */}
-          {objective.executionMode === "swarm" && followupEmpty && !followupHold ? null : (
+          {runsWithoutMissions(objective.executionMode) && followupEmpty && !followupHold ? null : (
           <FoldSection ref={presence?.anchor} section="followup" glyph={<FollowupGlyph />} title={t("commandBoard.sheet.followup")}
             tools={followupHold ? (
               <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>

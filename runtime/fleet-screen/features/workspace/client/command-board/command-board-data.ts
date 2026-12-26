@@ -18,7 +18,7 @@ import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import { objectiveProgress, missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { conversationDecisionText } from "./command-board-conversation.js";
@@ -477,8 +477,7 @@ export function useCommandBoardData(hydrate = true): {
       const record = recordsById.get(objective.id) ?? null;
       const recordActivity = record ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime) : null;
       const column = classifyObjectiveColumn(objective, cluster, recordActivity);
-      const doneMissions = objective.missions.filter((mission) => mission.done).length;
-      const totalMissions = objective.missions.length;
+      const { done: doneMissions, total: totalMissions } = objectiveProgress(objective);
       const overdue = isDueDateOverdue(objective.dueDate, column === "done", today);
       const due = column !== "done" && objective.dueDate ? { date: objective.dueDate, overdue } : null;
 

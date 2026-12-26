@@ -370,6 +370,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
       accept: route.acceptHeader,
       maxBodyBytes: route.maxBodyBytes,
       timeoutSeconds: Self.attachmentTimeoutSeconds,
+      range: route.rangeHeader,
       request: request
     )
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
@@ -818,6 +819,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
     timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
     includePresence: Bool = false,
+    range: String? = nil,
     request: RequestLifetime = RequestLifetime()
   ) async throws -> HTTPResponseData {
     let detach = lifetime.register { request.cancel() }
@@ -826,14 +828,14 @@ final class PinnedHTTPClient: @unchecked Sendable {
       try await send(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
                      body: body, contentType: contentType, accept: accept, clientSendId: clientSendId,
                      maxBodyBytes: maxBodyBytes, timeoutSeconds: timeoutSeconds, includePresence: includePresence,
-                     request: request)
+                     range: range, request: request)
     } onCancel: { request.cancel() }
   }
 
   private func send(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
                     body: Data?, contentType: String, accept: String, clientSendId: UUID?,
                     maxBodyBytes: Int, timeoutSeconds: TimeInterval, includePresence: Bool,
-                    request: RequestLifetime) async throws -> HTTPResponseData {
+                    range: String?, request: RequestLifetime) async throws -> HTTPResponseData {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
         do {
@@ -850,6 +852,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
             maxBodyBytes: maxBodyBytes,
             timeoutSeconds: timeoutSeconds,
             includePresence: includePresence,
+            range: range,
             request: request
           )
           continuation.resume(returning: result)
@@ -877,6 +880,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
     timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
     includePresence: Bool = false,
+    range: String? = nil,
     request: RequestLifetime = RequestLifetime()
   ) throws -> HTTPResponseData {
     guard request.isValid, endpoint.origin == "https://\(endpoint.authority)",
@@ -891,7 +895,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
     let requestData = encodeRequest(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
                                     body: body, contentType: contentType, accept: accept, cookieStore: cookieStore,
-                                    clientSendId: clientSendId, includePresence: includePresence)
+                                    clientSendId: clientSendId, includePresence: includePresence, range: range)
     guard request.isValid else { throw CancellationError() }
     try socket.writeAll(requestData)
     let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
@@ -917,7 +921,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   static func encodeRequest(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
                             body: Data?, contentType: String, accept: String, cookieStore: FleetCookieStore,
-                            clientSendId: UUID?, includePresence: Bool = false) -> Data {
+                            clientSendId: UUID?, includePresence: Bool = false, range: String? = nil) -> Data {
     var headerLines: [String] = [
       "\(method) \(path) HTTP/1.1",
       "Host: \(endpoint.authority)",
@@ -932,6 +936,9 @@ final class PinnedHTTPClient: @unchecked Sendable {
     }
     if let clientSendId {
       headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")
+    }
+    if let range {
+      headerLines.append("Range: \(range)")
     }
     if includeOrigin {
       headerLines.append("Origin: \(endpoint.origin)")

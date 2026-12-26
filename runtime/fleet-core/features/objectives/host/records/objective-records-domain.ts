@@ -322,6 +322,8 @@ export interface ObjectiveRecordsRouterDeps {
   readonly subscribeObjectiveSse?: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   readonly sensitiveFields?: readonly string[];
   readonly executionModeOf?: (objectiveId: string) => ExecutionMode | undefined;
+  /** 새로 만든 목표의 보드를 세운다 — 방식이 정해지지 않은 채 옛 목표로 읽히지 않게 한다. */
+  readonly onCreated?: (objectiveId: string) => void;
   readonly resolveLaunchCatalog?: () => Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }>;
 }
 
@@ -419,6 +421,7 @@ async function handleCollection(req: http.IncomingMessage, res: http.ServerRespo
       launchedBy: OBJECTIVES_LAUNCH_SOURCE,
     });
     deps.persist();
+    deps.onCreated?.(node.id);
     deps.broadcastObjectiveChanged?.(node);
     deps.writeJson(res, 201, { objectiveRecord: sanitizeObjectiveRecord(node, deps) });
   } catch (error) {

@@ -5,7 +5,7 @@ import { livePersonHold, type BoardObserver } from "@fleet-console/protocol/feat
 import { objectiveStallView, type StallNoticeSnapshot } from "./commodore-board.js";
 import { listSharedFolder } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionSealed, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews } from "./views.js";
 import { confirmBoardRead } from "./wake-changes.js";
 
@@ -24,7 +24,7 @@ const preview = (value: string, limit: number) => value.slice(0, splitsPair(valu
 
 /** 큰 행 하나도 읽을 수 있다. 생략 표시와 상세 입구를 남겨 다음 행으로의 진행을 막지 않는다. */
 function compactRow(row: Row): Row {
-  const keys = ["id", "commodoreId", "title", "requestSource", "executionMode", "objectiveRecord", "done", "awaitingHandoff", "awaitingReview", "dueDate", "today", "missions", "mode", "removed", "mergedInto", "criteriaCount", "criteriaMet", "failedMembers", "reasons", "awaits", "stall", "self"];
+  const keys = ["id", "commodoreId", "title", "requestSource", "executionMode", "objectiveRecord", "done", "awaitingHandoff", "awaitingReview", "dueDate", "today", "missions", "mode", "removed", "mergedInto", "criteriaCount", "criteriaMet", "criteriaSealed", "failedMembers", "reasons", "awaits", "stall", "self"];
   return { ...Object.fromEntries(keys.filter((key) => key in row).map((key) => [key, row[key]])), id: row.id, title: row.title, rowTruncated: true, detailSection: "objective" };
 }
 
@@ -56,7 +56,7 @@ export interface ConsoleBoardViewsOptions {
 export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, options?: string | ConsoleBoardViewsOptions) {
   const { reader, observe, stallNotice, now = Date.now } = typeof options === "string" ? { reader: options } : (options ?? {});
   const views = createBoardViews(ctx, store);
-  const counts = (objective: Objective) => ({ criteriaCount: objective.criteria.length, criteriaMet: objective.criteria.filter((criterion) => !!criterion.met).length,
+  const counts = (objective: Objective) => ({ criteriaCount: objective.criteria.length, ...(objective.executionMode === "voyage" ? { criteriaSealed: objective.criteria.filter(criterionSealed).length } : { criteriaMet: objective.criteria.filter((criterion) => !!criterion.met).length }),
     failedMembers: objective.members.filter((member) => member.outcome === "failed" || !!member.failure).length });
   const rowView = (objective: Objective): Row => {
     const { criteria: _criteria, brief: _brief, briefTruncated: _truncated, ...row } = views.rowView(objective);

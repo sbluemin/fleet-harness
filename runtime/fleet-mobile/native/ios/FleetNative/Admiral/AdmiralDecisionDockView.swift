@@ -751,7 +751,7 @@ private struct AdmiralDecisionDetailSheet: View {
                     } label: {
                       HStack(spacing: 4) {
                         Image(systemName: "flag")
-                        SwarmTitleView(
+                        ObjectiveTitleView(
                           item.objectiveTitle ?? strings.openObjective,
                           mode: item.objectiveExecutionMode,
                           referenceId: oid,

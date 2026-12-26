@@ -58,14 +58,58 @@ class SwarmObjectiveContractTest {
   )
 
   @Test
-  fun swarmVisibilityMatchesOnlyExactSwarmString() {
-    assertTrue(isSwarmExecutionMode("swarm"))
-    assertFalse(isSwarmExecutionMode("solo"))
-    assertFalse(isSwarmExecutionMode("members"))
-    assertFalse(isSwarmExecutionMode(null))
-    assertFalse(isSwarmExecutionMode(""))
-    assertFalse(isSwarmExecutionMode("SWARM"))
-    assertFalse(isSwarmExecutionMode("custom"))
+  fun onlySwarmAndVoyageCarryAGlyph() {
+    assertEquals(ObjectiveGlyph.SWARM, objectiveGlyph("swarm"))
+    assertEquals(ObjectiveGlyph.VOYAGE, objectiveGlyph("voyage"))
+    for (mode in listOf("solo", "members", null, "", "SWARM", "later")) assertNull(objectiveGlyph(mode))
+  }
+
+  /**
+   * `met` and `seal` both survive on a returned criterion, so only `seal` without `returned` counts as sealed.
+   * Kinds and fields a later console adds must not hide the objective.
+   */
+  @Test
+  fun voyageCountsOnlyStandingSealsAndKeepsReadableParts() {
+    val state = """
+      {"objectives": [{
+        "id": "o-voyage", "commodoreId": "cmd-1", "title": "Voyage", "executionMode": "voyage", "later": {"a": 1},
+        "commander": {"started": true}, "commenced": true, "createdAt": 1, "missions": [], "awaitingReview": true,
+        "results": [{"id": "r1", "kind": "hologram"}],
+        "criteria": [
+          {"id": "k1", "text": "Sealed", "met": "Seen", "evidence": {"type": "video", "what": "The flow"},
+            "seal": {"at": 5, "summary": "Seen", "resultIds": ["r1", 7],
+              "videos": [{"id": "v1", "name": "flow.webm", "mediaType": "video/webm", "bytes": 9}, {"name": "broken"}]}},
+          {"id": "k2", "text": "Returned", "met": "Old", "evidence": {"type": "hologram", "what": "Something new"},
+            "seal": {"at": 5, "summary": "Old", "resultIds": []},
+            "returned": {"at": 6, "by": {"kind": "commodore"}, "reason": "Too small"},
+            "revised": {"at": 3, "by": "human", "text": "Before", "reason": "Out of reach"}},
+          {"id": "k3", "text": "Waiting", "seal": null, "evidence": 3}
+        ]
+      }]}
+    """.trimIndent().toByteArray()
+    val voyage = ObjectivesResponseParser.parseStateResponse(state, "cmd-1").objectives.single()
+    assertEquals(
+      listOf(VoyageCriterionState.SEALED, VoyageCriterionState.RETURNED, VoyageCriterionState.WAITING),
+      voyage.criteria.map { it.voyageState },
+    )
+    assertEquals("1/3", voyage.progressLabel)
+    assertEquals("1/3", HomeActiveObjectivesCodec.decodeAll(state, "cmd-1", "Alpha").active.single().progressLabel)
+    assertEquals(listOf("r1"), voyage.criteria[0].seal?.resultIds)
+    assertEquals(listOf("v1"), voyage.criteria[0].seal?.videos?.map { it.id })
+    assertEquals("Something new", voyage.criteria[1].evidence?.what)
+    assertEquals("Too small", voyage.criteria[1].returnedReason)
+    assertEquals("Before", voyage.criteria[1].revised?.text)
+    val actions = voyage.allowedDetailActions()
+    assertFalse(actions.showPlan || actions.showHandOff || actions.showExtend)
+    assertTrue(actions.showSteer && actions.showComplete && actions.showStop)
+  }
+
+  /** A video is fetched over the pinned client: same result route, one range at a time. */
+  @Test
+  fun videoRangeUsesResultRouteAndRangeHeader() {
+    val route = ObjectiveFileRoute.VideoRange("o1", "v1", 1024, 512)
+    assertEquals("/api/v1/objectives/result/file?objectiveId=o1&resultId=v1", route.pathAndQuery)
+    assertEquals("bytes=1024-1535", route.range)
   }
 
   @Test
@@ -76,7 +120,7 @@ class SwarmObjectiveContractTest {
       awaitingReview = true,
     )
     val swarmActions = swarmReview.allowedDetailActions()
-    assertTrue(swarmReview.isSwarm)
+    assertTrue(swarmReview.runsWithoutMissions)
     assertFalse(swarmActions.showPlan)
     assertFalse(swarmActions.showHandOff)
     assertFalse(swarmActions.showExtend)
@@ -98,7 +142,7 @@ class SwarmObjectiveContractTest {
     // Live promotion from swarm -> solo / members restores Plan, Hand Off, and Extend immediately.
     val promotedSolo = swarmReview.copy(executionMode = "solo")
     val soloActions = promotedSolo.allowedDetailActions()
-    assertFalse(promotedSolo.isSwarm)
+    assertFalse(promotedSolo.runsWithoutMissions)
     assertTrue(soloActions.showPlan)
     assertTrue(soloActions.showHandOff)
     assertTrue(soloActions.showExtend)
@@ -134,7 +178,7 @@ class SwarmObjectiveContractTest {
     assertEquals("swarm", decodedHome.remoteControlBoards.single().executionMode)
 
     val parsedBoard = ObjectivesResponseParser.parseStateResponse(stateJson.toByteArray(), "cmd-1")
-    assertTrue(parsedBoard.objectives.single().isSwarm)
+    assertEquals("swarm", parsedBoard.objectives.single().executionMode)
 
     // BoardReview ask parsing
     val askJson = """

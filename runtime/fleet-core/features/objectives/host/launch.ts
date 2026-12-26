@@ -1,8 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import path from "node:path";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
-import { readSharedEvidence, type EvidenceBytes } from "./evidence.js";
 import { toolReferencePrompt, toolReferenceTitle } from "../../execution/host/composer-tools.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
@@ -14,15 +13,15 @@ import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { commanderRestFacts, livePersonHold, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
-import { commanderFreshTurnNotice, commanderRestTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, restartTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
+import { commanderFreshTurnNotice, commanderRestTurn, criteriaChangedTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, promotedTurn, restartTurn, returnedTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
 import { OBJECTIVES_LAUNCH_SOURCE } from "../shared/records/launch-source.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
 import { createModelCatalog } from "./catalog.js";
 import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, ROUTING_ASSIGN_MAX_PROMPT_SUM } from "./routing-prompt.js";
 import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER, MEMBER_TOOL_RENAMES, SWARM_COMMANDER_TOOL_RENAMES } from "./objective-tools.js";
-import { checkedCriteria, lacksReportTool, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
+import { checkedVoyageCriteria, lacksReportTool, newObjectiveMode, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
 import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
-import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMANDER_PRESET, MAX_CRITERIA, runsWithoutMissions, type VoyageCriteriaChange, type VoyageCriterionInput, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
 
 // Match the CLI's model-error result, not arbitrary assistant text or the quota state.
@@ -90,9 +89,13 @@ export interface LaunchService {
   /** 완료 기록과 Core 요청 의도를 저장한 뒤 지휘관 ID 하나로 보관을 요청한다. */
   complete(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
   reopen(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
-  extend(objectiveId: string, context: string, options?: LaunchOptions & { direct?: boolean }): Promise<{ readonly objective: Objective; readonly objectiveId: string }>;
-  /** Swarm 목표를 기존 목표 방식으로 승격하고 지휘관 프로세스를 교체한 뒤 구상 단계로 진입한다. */
-  promote(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string }>;
+  extend(objectiveId: string, context: string, options?: LaunchOptions & { direct?: boolean; readonly criteria?: readonly VoyageCriterionInput[] | undefined }): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly delivered?: boolean }>;
+  /** Swarm을 기준이 있는 항해로 승격한다. 세션·구성원·도구 연결은 그대로이고 지휘관은 하던 일을 잇는다. */
+  promote(objectiveId: string, options?: LaunchOptions & { readonly criteria?: readonly VoyageCriterionInput[] | undefined }): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string; readonly delivered?: boolean }>;
+  /** 모자란 기준의 봉인을 풀고 이유와 함께 지휘관을 다시 깨운다. */
+  criteriaReturn(objectiveId: string, returns: readonly { readonly criterionId: string; readonly reason: string }[], options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly delivered: boolean }>;
+  /** 항해의 기준을 더하거나 고치거나 뺀다. 할 일이 남으면 지휘관에게 알린다. */
+  criteriaChange(objectiveId: string, change: VoyageCriteriaChange, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly delivered: boolean }>;
   /**
    * Console 이 다시 선 뒤 진행 중이던 목표를 잇는다 — 지휘관에게 보드를 다시 읽고 이어 가라는 턴을 보낸다. 사람이 멈춘 목표, 구상·검토·
    * 결정·기준 대기는 건드리지 않는다. 잇지 못한 목표는 사령관이 알도록 남긴다(`takeResumeFailures`).
@@ -435,10 +438,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     }
     const lang = ctx.objectiveRecords.get(sessionId)?.objectiveLanguage === "ko" ? "ko" : "en";
     const current = store.find(sessionId);
-    const swarm = current?.executionMode === "swarm";
-    const memberNotice = current && !swarm ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
+    const mode = current?.executionMode;
+    const memberNotice = current && !runsWithoutMissions(mode) ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
     ctx.consoleControl?.consumeFreshNotice?.(sessionId);
-    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.members.length === 0, swarm)}${text}`;
+    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.members.length === 0, mode)}${text}`;
   };
   const withOpenUIFeedback = (sessionId: string, text: string): string => {
     if (isSlashCommand(text)) return text;
@@ -718,7 +721,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     && current.stoppedAt === null && !stopping.has(current.id) && !current.awaitingReview && !current.criteriaProposals.length
     && !current.personHolds.some((hold) => livePersonHold(current, hold.target));
   const resumable = (current: Objective): boolean => canAutoContinue(current)
-    && (current.executionMode === "swarm" || current.missions.some((mission) => !mission.done) || current.awaitingHandoff);
+    && (runsWithoutMissions(current.executionMode) || current.missions.some((mission) => !mission.done) || current.awaitingHandoff);
   const canRestart = (objectiveId: string): boolean => {
     const current = store.find(objectiveId);
     const observed = ctx.consoleControl?.observe(objectiveId);
@@ -1183,7 +1186,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       try {
         const existing = store.find(id);
         if (existing && (existing.origin?.objectiveId !== objectiveId || existing.origin.candidateId !== candidateId)) throw new ObjectiveStoreError("objective_id_taken");
-        // 후보·배치 스냅샷에 옛 criteria 가 남아 있어도 새 목표로 옮기지 않는다. 기준은 그 목표의 지휘관이 계획 때 제안한다.
+        // 후보·배치 스냅샷에 옛 criteria 가 남아 있어도 새 목표로 옮기지 않는다. 방식은 저장소의 기본인 Swarm이다.
         const created = existing ?? await service.create({
           commodoreId: source.commodoreId, cwd: ctx.paths.resolveObjectivePath?.(source.id) ?? store.pending(source.id)?.cwd, theaterId: source.theaterId, title: entry.snapshot.title,
           note: entry.snapshot.brief, addedBy: objectiveId,
@@ -1207,12 +1210,35 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (!(await deliver())) throw new ObjectiveStoreError("launch_failed");
   };
 
+  // ── 항해의 보드 변경 알림 ──
+  const criteriaLines = (current: Objective, criteria: readonly Objective["criteria"][number][], mark: string): readonly string[] =>
+    criteria.map((criterion) => `${mark} ${current.criteria.findIndex(({ id }) => id === criterion.id) + 1}. ${criterion.text}${criterion.evidence ? ` (${criterion.evidence.type}: ${criterion.evidence.what})` : ""}`);
+  const addedLines = (current: Objective, criteria: readonly Objective["criteria"][number][], reason: string) => [...criteriaLines(current, criteria, "+"), reason.trim()].join("\n");
+  /** 이미 저장한 보드 변경을 지휘관에게 보낸다. 닿지 않아도 저장은 남고, 사령관은 delivered로 안다. */
+  const deliverBoardTurn = async (current: Objective, text: string, words: string | undefined, options?: LaunchOptions): Promise<{ readonly delivered: boolean }> => {
+    const authored = authoredWords(words, "steer", options?.actor);
+    try {
+      await control().request({ kind: "send", objectiveId: current.id, text: withOpenUIFeedback(current.id, text), display: humanWords(words), displayFormat: "markdown", ...(authored ? { humanInput: authored } : {}) });
+    } catch (error) {
+      console.warn(`[objectives] Voyage board change not delivered: ${failureCode(error)}`);
+      return { delivered: false };
+    }
+    touchLive(current.id);
+    store.setStopped(current.id, false);
+    return { delivered: true };
+  };
+  const tellCriteria = async (current: Objective, words: string, turn: (objective: Objective, language: PromptLanguage, words: string) => string, options?: LaunchOptions) => {
+    const { delivered } = await deliverBoardTurn(current, turn(current, languageOf(options), words), words, options);
+    return { objective: delivered ? store.setEdited(current.id, null) : objective(current.id), delivered };
+  };
+
   /** `recordAs` 가 false 면 구상 요청 행위를 따로 남기지 않는다 — 확장이 같은 손의 `extend` 로 이미 남겼다. */
   const requestPlan = async (objectiveId: string, options?: LaunchOptions, recordAs = true) => {
     const language = languageOf(options);
     let current = objective(objectiveId);
     if (current.done) throw new ObjectiveStoreError("objective_done");
-    if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_plan", undefined, { hint: "Swarm objectives run without missions or criteria. Use commence to start, or promote to switch to a standard objective." });
+    if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_plan", undefined, { hint: "Use commence, or promote with Voyage criteria." });
+    if (current.executionMode === "voyage") throw new ObjectiveStoreError("voyage_no_plan", undefined, { hint: "Use commence for Voyage." });
     const notice = await openCommander(objectiveId, options);
     rememberLanguage(objectiveId, language);
     store.recordStage(objectiveId, "planned");
@@ -1632,7 +1658,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           // 라우팅이 모델을 주지 못한 구성원에게는 전달하지 않는다 — 조용히 미뤄 두지 않고 보낸 쪽에 그 사유를 돌려준다.
           const failure = mustered.find((entry) => entry.id === memberId && entry.state === "failed");
           if (failure?.error === "gateway_models_unavailable") throw routingUnavailable();
-          if (failure) throw new ObjectiveStoreError(failure.error ?? "launch_failed", undefined, { hint: "Message held. Consult the Commodore or reassign the mission." });
+          if (failure) throw new ObjectiveStoreError(failure.error ?? "launch_failed", undefined, { hint: "Message held. Consult the Commodore or reassign the work." });
         }
       } catch (error) {
         if (holdableDelivery(error)) return "held";
@@ -1647,16 +1673,16 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const told = store.channelTold(objectiveId, targetId) || messageChannelKnown(ctx.objectiveRecords.get(targetId));
     const body = message.text;
     const ownerBoard = store.find(objectiveId);
-    const swarm = ownerBoard?.executionMode === "swarm";
+    const mode = ownerBoard?.executionMode;
     const memberRole = memberId !== null ? ownerBoard?.members.find((m) => m.id === memberId)?.role ?? "member" : null;
     const isMemberFresh = !ctx.consoleControl?.handlesOpeningNotice && memberId !== null && memberRole !== null && ctx.consoleControl?.isNextOpenFresh?.(targetId) === true;
     const freshNotice = isMemberFresh && memberRole !== null
-      ? memberFreshTurnNotice(objectiveId, memberRole, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", swarm)
+      ? memberFreshTurnNotice(objectiveId, memberRole, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", mode)
       : "";
     if (isMemberFresh) ctx.consoleControl?.consumeFreshNotice?.(targetId);
-    // 받는 세션의 역할 서버 — 일반 지휘관은 fleet-commander, Swarm 지휘관은 fleet-swarm-commander, 구성원은 fleet-member.
+    // 받는 세션의 역할 서버 — 옛 목표의 지휘관은 fleet-commander, Swarm과 항해의 지휘관은 fleet-swarm-commander, 구성원은 fleet-member.
     const roleServer = memberId === null
-      ? (swarm ? FLEET_SWARM_COMMANDER_MCP_SERVER : FLEET_COMMANDER_MCP_SERVER)
+      ? (runsWithoutMissions(mode) ? FLEET_SWARM_COMMANDER_MCP_SERVER : FLEET_COMMANDER_MCP_SERVER)
       : FLEET_MEMBER_MCP_SERVER;
     const text = relayModelText(message.from, speaker.title, message.messageId, message.replyTo, body, told ? null : channelNotice(ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", roleServer), roleServer);
     try {
@@ -1779,12 +1805,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     quietTimer.unref?.();
   };
 
-  /** 기동·소집 중이거나 지휘관이 일하는 중인 목표(Swarm은 일하는 구성원 포함)의 완료를 거절한다. */
+  /** 기동·소집 중이거나 지휘관이 일하는 중인 목표(Swarm과 항해는 일하는 구성원 포함)의 완료를 거절한다. */
   const assertCompletable = (id: string) => {
     assertIdle(id);
     if (working(id)) throw new ObjectiveStoreError("objective_busy");
     const current = store.find(id);
-    if (current?.executionMode === "swarm" && current.members.some((member) => working(member.id))) {
+    if (runsWithoutMissions(current?.executionMode) && current!.members.some((member) => working(member.id))) {
       throw new ObjectiveStoreError("objective_busy");
     }
   };
@@ -1841,7 +1867,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     async create(input, options) {
       const { objectiveId, ...init } = input;
-      checkedCriteria(init);
+      newObjectiveMode(init);
       const id = objectiveId ?? randomUUID();
       if (store.recorded(id)) return objective(id);
       if (referenceNode(id)) throw new ObjectiveStoreError("objectiveRecord_id_taken");
@@ -1986,7 +2012,23 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     extend: (objectiveId, context, options) => orderedObjectiveRequest(objectiveId, async () => {
       const current = objective(objectiveId);
-      if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_extend", undefined, { hint: `${current.done ? "Reopen first, then" : "Use"} steer to continue in Swarm or promote for planning.` });
+      if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_extend", undefined, { hint: `${current.done ? "Reopen first, then" : "Use"} steer or promote with Voyage criteria.` });
+      if (current.executionMode === "voyage") {
+        const actor = options?.actor;
+        // 항해의 연장은 기준을 더하는 일이라 사령관이 한다. 기준 없는 화면의 연장은 받지 않는다.
+        if (!options?.criteria?.length || !actor || actor === "human" || actor === "commander") throw new ObjectiveStoreError("voyage_no_extend", undefined, { hint: "Extend a Voyage with new criteria." });
+        checkedVoyageCriteria(options.criteria);
+        if (!current.done && !current.awaitingReview) throw new ObjectiveStoreError("not_in_review", undefined, { hint: "Use criteria_edit to add criteria." });
+        // 다시 연 뒤에 거절하면 끝난 목표가 연장 없이 열린 채 남는다.
+        if (current.criteria.length + options.criteria.length > MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria", undefined, { limit: MAX_CRITERIA, hint: "Start a new objective." });
+        if (current.done) {
+          store.reopen(objectiveId, lifecycleIntent(objectiveId), actor);
+          await applyObjectiveIntent(objectiveId);
+        }
+        await accessObjective(objectiveId);
+        const extended = store.voyageExtend(objectiveId, options.criteria, context, actor);
+        return { objectiveId, ...await tellCriteria(extended, addedLines(extended, extended.criteria.slice(-options.criteria.length), context), criteriaChangedTurn, options) };
+      }
       if (service.busy(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       const intent = current.done ? lifecycleIntent(objectiveId) : undefined;
       return claim(objectiveId, async () => {
@@ -2001,33 +2043,48 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (current.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
       if (current.done) throw new ObjectiveStoreError("objective_done");
       if (current.archived || current.removed) throw new ObjectiveStoreError("objective_archived");
+      checkedVoyageCriteria(options?.criteria);
       assertIdle(objectiveId);
-      if (working(objectiveId) || current.members.some((member) => working(member.id))) {
-        throw new ObjectiveStoreError("objective_busy");
+      const actor = options?.actor === "commander" ? "human" : options?.actor ?? "human";
+      const language = languageOf(options);
+      // 도구 서버·세션·구성원이 그대로라 일하는 중에도 끊지 않는다. 도는 턴에는 스티어링으로 들어간다.
+      if (!current.commenced) {
+        store.promote(objectiveId, actor, options!.criteria!, options?.context);
+        const { failed: _failed, ...started } = await claim(objectiveId, () => commence(objectiveId, options), "start");
+        return started;
       }
-      return claim(objectiveId, async () => {
-        const actor = options?.actor ?? "human";
-        const reviewer = actor === "commander" ? "human" : actor;
-        const reportFiles: { file: EvidenceBytes; label: string }[] = [];
-        const sharedRoot = current.swarmReport?.files.length ? store.sharedPath(current.commodoreId, objectiveId) : null;
-        if (sharedRoot) {
-          const remaining = store.evidenceRemaining(objectiveId);
-          let bytes = remaining.bytes;
-          for (const label of current.swarmReport!.files) {
-            if (reportFiles.length >= remaining.files) break;
-            try {
-              const file = await readSharedEvidence(path.join(sharedRoot, label), sharedRoot);
-              if (file.bytes > bytes) continue;
-              bytes -= file.bytes;
-              reportFiles.push({ file, label });
-            } catch { /* 증거로 못 쓰는 파일은 공유 폴더에만 남기고 승격을 막지 않는다. */ }
-          }
-        }
-        store.promote(objectiveId, reviewer, options?.context, reportFiles);
-        // 지휘관 자식 프로세스만 교체해 다음 턴(requestPlan)이 fleet-commander(16도구)를 받게 한다. 대화 원장은 보존된다.
-        try { await ctx.consoleControl?.disposeChat?.(objectiveId); } catch { /* 세션이 아직 없으면 무시 */ }
-        return requestPlan(objectiveId, options, true);
-      }, "plan");
+      await accessObjective(objectiveId);
+      const promoted = store.promote(objectiveId, actor, options!.criteria!, options?.context);
+      rememberLanguage(objectiveId, language);
+      const delivered = await deliverBoardTurn(promoted, promotedTurn(promoted, language, options?.context), options?.context, options);
+      return { objective: store.setEdited(objectiveId, null), objectiveId, ...delivered };
+    }),
+
+    criteriaReturn: (objectiveId, returns, options) => orderedObjectiveRequest(objectiveId, async () => {
+      const actor = options?.actor === undefined || options.actor === "commander" ? "human" : options.actor;
+      await accessObjective(objectiveId);
+      const returned = store.criteriaReturn(objectiveId, returns, actor);
+      const lines = returned.criteria.flatMap((criterion, index) => {
+        const entry = returns.find(({ criterionId }) => criterionId === criterion.id);
+        return entry ? [`${index + 1}. ${criterion.text}: ${entry.reason.trim()}`] : [];
+      });
+      return tellCriteria(returned, lines.join("\n"), returnedTurn, options);
+    }),
+
+    criteriaChange: (objectiveId, change, options) => orderedObjectiveRequest(objectiveId, async () => {
+      const actor = options?.actor === undefined || options.actor === "commander" ? "human" : options.actor;
+      const before = objective(objectiveId);
+      if (before.commenced) await accessObjective(objectiveId);
+      const changed = store.criteriaChange(objectiveId, change, actor);
+      const old = new Map(before.criteria.map((criterion) => [criterion.id, criterion]));
+      const removed = before.criteria.filter((criterion) => !changed.criteria.some(({ id }) => id === criterion.id));
+      const moved = changed.criteria.filter((criterion) => old.has(criterion.id) && (old.get(criterion.id)!.text !== criterion.text || !isDeepStrictEqual(old.get(criterion.id)!.evidence, criterion.evidence)));
+      const added = changed.criteria.filter((criterion) => !old.has(criterion.id));
+      if (!removed.length && !moved.length && !added.length) return { objective: changed, delivered: false };
+      const lines = [...removed.map((criterion) => `- ${criterion.text}`), ...criteriaLines(changed, moved, "~"), ...criteriaLines(changed, added, "+"), change.reason.trim()].join("\n");
+      // 시작 전이면 첫 턴이 보드를 읽고, 남은 기준이 모두 봉인돼 있으면 지휘관이 할 일이 없다. 그때는 사령관이 바로 판정한다.
+      if (!changed.commenced || changed.awaitingReview) return { objective: changed, delivered: false };
+      return tellCriteria(changed, lines, criteriaChangedTurn, options);
     }),
 
     async resumeInProgress() {
@@ -2259,7 +2316,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const delivered = store.find(objectiveId);
       store.setStopped(objectiveId, false);
       if ((delivered?.edited?.at ?? null) === reportedEditAt) store.setEdited(objectiveId, null);
-      if (delivered && !delivered.done && !delivered.criteriaOpen && delivered.executionMode !== "swarm") store.setCriteriaOpen(objectiveId, true);
+      if (delivered && !delivered.done && !delivered.criteriaOpen && !runsWithoutMissions(delivered.executionMode)) store.setCriteriaOpen(objectiveId, true);
       // 지휘관이 다시 일하므로 앞선 충족 판단(곧 검토 대기)도 거둔다. 멈춘 뒤라면 보고 기대도 되살아난다.
       return store.clearMet(objectiveId, options?.actor ?? "human", options?.context);
     },

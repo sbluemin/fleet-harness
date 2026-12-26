@@ -62,6 +62,24 @@ export function deriveFailedOutcome(
     : undefined;
 }
 
+/** 사령관이 판정하는 항해 기준 하나. */
+function voyageCriterionView(objective: Objective, criterion: Objective["criteria"][number], n: number) {
+  const { id, text, evidence, seal, returned, revised } = criterion;
+  const items = seal ? [
+    ...seal.resultIds.flatMap((resultId) => {
+      const result = objective.results.find((entry) => entry.id === resultId);
+      if (!result) return [];
+      return [{ resultId, ...(result.label ? { label: result.label } : {}), ...(result.kind === "evidence" ? { type: result.mediaType, name: result.name }
+        : { type: result.kind, url: result.url, ...(result.kind === "pr" ? { pr: result.observation.state } : {}) }) }];
+    }),
+    ...(seal.videos ?? []).map((video) => ({ resultId: video.id, ...(video.label ? { label: video.label } : {}), type: video.mediaType, name: video.name })),
+  ] : [];
+  return { n, id, text, ...withoutEmpty({ evidence }), state: returned ? "returned" : seal ? "sealed" : "open",
+    ...(seal ? { summary: seal.summary, sealedAt: new Date(seal.at).toISOString(), items } : {}),
+    ...(returned ? { returned: { reason: returned.reason, at: new Date(returned.at).toISOString() } } : {}),
+    ...(revised ? { revised: { from: revised.text, reason: revised.reason } } : {}) };
+}
+
 export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore) {
   const observe = (objectiveId: string): { readonly objectiveId: string; readonly title: string | null; readonly state: string; readonly outcome?: "failed" } => {
     const reference = ctx.objectiveRecords.describe?.(objectiveId);
@@ -125,7 +143,8 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
       results: objective.results.map(resultView),
       dueDate: objective.dueDate, today: objective.today,
       // 달성 기준 — n 은 1부터, 기준을 가리키는 번호. met 은 지휘관이 충족으로 표시한 근거(없으면 미충족).
-      criteria: objective.criteria.map((criterion, index) => ({ n: index + 1, id: criterion.id, text: criterion.text, by: criterion.by, met: criterion.met ?? null, ...withoutEmpty({ extension: extensionOf(objective.extensions, criterion.id, "criterion") }) })),
+      // 항해의 기준은 필요한 증거와 봉인을 싣는다. 봉인은 판정 전이라 met이라고 부르지 않는다. items의 resultId로 증거를 연다.
+      criteria: objective.executionMode === "voyage" ? objective.criteria.map((criterion, index) => voyageCriterionView(objective, criterion, index + 1)) : objective.criteria.map((criterion, index) => ({ n: index + 1, id: criterion.id, text: criterion.text, by: criterion.by, met: criterion.met ?? null, ...withoutEmpty({ extension: extensionOf(objective.extensions, criterion.id, "criterion") }) })),
       criteriaOpen: objective.criteriaOpen,
       extensionActive: objective.extensionActive,
       criteriaProposals: objective.criteriaProposals.map((proposal, index) => ({ n: index + 1, id: proposal.id, kind: proposal.kind,
