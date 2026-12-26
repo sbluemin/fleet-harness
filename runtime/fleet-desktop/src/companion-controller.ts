@@ -17,6 +17,7 @@ import {
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
   enlargeCompanionBounds,
+  fitCompanionBounds,
   resizeCompanionBounds,
   type AdmiralWaysPlacement,
   type CompanionBounds,
@@ -118,6 +119,8 @@ const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 const QUICK_DEFAULT_HEIGHT = 92;
 /** 모니터를 넘긴 창이 그려졌다는 소식을 기다리는 한도. */
 const DISPLAY_DRAWN_TIMEOUT_MS = 250;
+/** Windows에서 배율이 바뀐 뒤 WM_DPICHANGED가 창 크기를 덮어쓰는지 다시 확인하는 시점(ms). */
+const WINDOWS_DISPLAY_SETTLE_DELAYS_MS = [150, 450] as const;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
 /** 전체 화면으로 드나드는 연출이 끝난 뒤의 창 배치를 한 번 더 확인한다. */
 const MACOS_FULLSCREEN_SETTLE_MS = 700;
@@ -536,6 +539,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
   let moveStart: CompanionBounds | null = null;
+  /** 사람이 끌어 옮긴 채팅 카드의 화면 좌표. 옮기지 않았거나 닫으면 `null`이다. */
+  let chatPlaced: { readonly x: number; readonly y: number } | null = null;
+  let windowsDisplaySettleTimers: ReturnType<typeof setTimeout>[] = [];
   let chatPassthrough = false;
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
   let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
@@ -809,7 +815,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 배율이 정수가 아니면 창이 알려 주는 크기는 반올림된다. 되먹이면 부를 때마다 창이 자라므로 정한 크기를 쓴다.
     const current = { ...chatWindow.getBounds(), ...roomSize };
     const room = fresh ? needed : containsBounds(current, needed) ? current : unionBounds(current, needed);
-    if (room !== current) chatWindow.setBounds(room);
+    if (room !== current) applyWindowBounds(chatWindow, room);
     roomSize = { width: room.width, height: room.height };
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
     applyChatHits();
@@ -1229,15 +1235,101 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  const fillWorkArea = (target: Pick<CompanionOverlayWindowLike, "setBounds" | "getBounds">): void => {
-    const { x, y, width, height } = workArea;
-    target.setBounds({ x, y, width, height });
+  const applyWindowBounds = (
+    target: Pick<CompanionOverlayWindowLike, "setBounds" | "getBounds">,
+    bounds: CompanionBounds,
+  ): void => {
+    target.setBounds(bounds);
     if (platform !== "win32") return;
-    // 배율이 다른 모니터로 옮기면 Windows가 옛 배율로 잰 크기를 다시 제안한다. 옮긴 뒤 한 번 더 맞춘다.
+    // 배율이 다른 모니터로 옮기거나 배율이 바뀌면 Windows가 옛 배율로 잰 크기를 다시 제안한다. 옮긴 뒤 한 번 더 맞춘다.
     const placed = target.getBounds?.();
-    if (placed && (placed.x !== x || placed.y !== y || placed.width !== width || placed.height !== height)) {
-      target.setBounds({ x, y, width, height });
+    if (
+      placed
+      && (placed.x !== bounds.x || placed.y !== bounds.y || placed.width !== bounds.width || placed.height !== bounds.height)
+    ) {
+      target.setBounds(bounds);
     }
+  };
+
+  const fillWorkArea = (target: Pick<CompanionOverlayWindowLike, "setBounds" | "getBounds">): void => {
+    applyWindowBounds(target, { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height });
+  };
+
+  const scaleAnchorToWorkArea = (
+    anchor: CompanionAnchor,
+    from: CompanionWorkArea,
+    to: CompanionWorkArea,
+  ): CompanionAnchor => {
+    const rx = from.width > 0 ? anchor.x / from.width : 0.8;
+    const ry = from.height > 0 ? anchor.y / from.height : 0.8;
+    const padX = Math.min(40, Math.floor(to.width / 2));
+    const padY = Math.min(40, Math.floor(to.height / 2));
+    return {
+      ...anchor,
+      x: Math.max(padX, Math.min(to.width - padX, Math.round(rx * to.width))),
+      y: Math.max(padY, Math.min(to.height - padY, Math.round(ry * to.height))),
+    };
+  };
+
+  const clearWindowsDisplaySettle = (): void => {
+    for (const timer of windowsDisplaySettleTimers) clearTimeout(timer);
+    windowsDisplaySettleTimers = [];
+  };
+
+  const reconcileWindowsDisplayBounds = (): void => {
+    if (platform !== "win32" || quitting || disposed || !sessionActive) return;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      const placed = overlayWindow.getBounds?.();
+      if (
+        !placed
+        || placed.x !== workArea.x
+        || placed.y !== workArea.y
+        || placed.width !== workArea.width
+        || placed.height !== workArea.height
+      ) {
+        fillWorkArea(overlayWindow);
+      }
+    }
+    if (chatOpen && chatWindow && !chatWindow.isDestroyed()) {
+      const placed = chatWindow.getBounds();
+      if (
+        placed.x !== workArea.x
+        || placed.y !== workArea.y
+        || placed.width !== workArea.width
+        || placed.height !== workArea.height
+      ) {
+        applyWindowBounds(chatWindow, { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height });
+        roomSize = { width: workArea.width, height: workArea.height };
+      }
+      // 배율이 낮아질 때 WM_DPICHANGED가 창 크기와 영역을 되돌린 뒤 새 배율 기준으로 다시 맞춘다.
+      applyChatHits();
+    }
+  };
+
+  const scheduleWindowsDisplaySettle = (): void => {
+    if (platform !== "win32") return;
+    clearWindowsDisplaySettle();
+    for (const delay of WINDOWS_DISPLAY_SETTLE_DELAYS_MS) {
+      const timer = setTimeout(() => {
+        windowsDisplaySettleTimers = windowsDisplaySettleTimers.filter((entry) => entry !== timer);
+        reconcileWindowsDisplayBounds();
+      }, delay);
+      windowsDisplaySettleTimers.push(timer);
+    }
+  };
+
+  const chatBoundsAfterDisplayChange = (sameDisplay: boolean): CompanionBounds => {
+    if (talk.form === "chat" && chatPlaced !== null && sameDisplay) {
+      const desired: CompanionBounds = {
+        x: chatPlaced.x,
+        y: chatPlaced.y,
+        width: preferredSize.width,
+        height: preferredSize.height,
+      };
+      return containsBounds(workArea, desired) ? desired : fitCompanionBounds(workArea, desired);
+    }
+    chatPlaced = null;
+    return chatBounds();
   };
 
   const placeOverlay = (): void => {
@@ -1252,19 +1344,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const handleDisplayMetricsChanged = (): void => {
+    const prevArea = workArea;
+    const prevDisplayId = activeDisplayId;
     const next = resolveActiveWorkArea(false);
-    const changed = !sameWorkArea(workArea, next);
+    const changed = !sameWorkArea(prevArea, next);
     const nextDisplaysSig = JSON.stringify(listDisplaysInternal());
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
       workArea = next;
+      if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, prevArea, next);
       placeOverlay();
       if (chatOpen) {
         chatHome = null;
         if (talk.form === "deck") placeDeck();
-        else placeCard(chatBounds(), true);
+        else placeCard(chatBoundsAfterDisplayChange(activeDisplayId === prevDisplayId), true);
         emitChatTargetChanged();
       }
+      scheduleWindowsDisplaySettle();
       emitDisplayChanged();
       if (overlayPointerTimer !== null) {
         lastEmittedPointer = null;
@@ -1290,6 +1386,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const stopDisplaySubscription = (): void => {
+    clearWindowsDisplaySettle();
     unsubscribeDisplays?.();
     unsubscribeDisplays = null;
     unsubscribeActiveSpace?.();
@@ -1382,6 +1479,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resizeStart = null;
     moveStart = null;
     chatHome = null;
+    chatPlaced = null;
   };
 
   const ensureOverlayWindow = (): void => {
@@ -2060,6 +2158,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const resumingClose = before.form === "away" && next.form === "chat" && chatFoldTimer !== null;
     setTalk(next);
     if (next.form !== "deck") chatPlanning = false;
+    if (next.form !== "chat") chatPlaced = null;
     chatMayHoldDraft = true;
     chatConnectionId = connectionId;
     if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
@@ -2091,6 +2190,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const keepBounds = wasOpen && !anchor && before.form === "chat" && chatWindow
       ? cardBounds()
       : null;
+    if (!keepBounds) chatPlaced = null;
     if (!wasOpen) {
       quickHeight = QUICK_DEFAULT_HEIGHT;
       chatOverflow = NO_CHAT_OVERFLOW;
@@ -2513,6 +2613,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (phase === "end") {
         const changed = next.width !== resizeStart.width || next.height !== resizeStart.height;
         resizeStart = null;
+        if (chatPlaced !== null) chatPlaced = { x: next.x, y: next.y };
         if (changed) {
           preferredSize = { width: next.width, height: next.height };
           savePrefs();
@@ -2554,20 +2655,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             crossed = true;
             const oldArea = workArea;
             crossToDisplay(target);
-            if (chatAnchor) {
-              const rx = oldArea.width > 0 ? chatAnchor.x / oldArea.width : 0.8;
-              const ry = oldArea.height > 0 ? chatAnchor.y / oldArea.height : 0.8;
-              chatAnchor = {
-                ...chatAnchor,
-                x: Math.max(40, Math.min(workArea.width - 40, Math.round(rx * workArea.width))),
-                y: Math.max(40, Math.min(workArea.height - 40, Math.round(ry * workArea.height))),
-              };
-            }
+            if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, oldArea, workArea);
           }
         }
       }
       const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - cur.width), workArea.x + x));
       const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - cur.height), workArea.y + y));
+      chatPlaced = { x: nextX, y: nextY };
       placeCard({ x: nextX, y: nextY, width: cur.width, height: cur.height }, crossed);
       if (phase === "end") {
         moveStart = null;
@@ -2703,6 +2797,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (anchor && chatOpen && talk.form !== "deck") {
         chatAnchor = anchor;
         chatHome = null;
+        chatPlaced = null;
         placeCard(chatBounds(), true);
         emitChatTargetChanged();
       }
@@ -2732,6 +2827,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const allDisplays = deps.displays.getAllDisplays?.() ?? [];
       const matched = allDisplays.find((d) => d.id === displayId);
       if (!matched) return { ok: true };
+      if (matched.id !== activeDisplayId) chatPlaced = null;
       pinnedDisplayId = matched.id;
       activeDisplayId = matched.id;
       savePrefs();

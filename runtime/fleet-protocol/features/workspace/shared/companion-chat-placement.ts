@@ -76,13 +76,13 @@ export function computeCompanionChatBounds(
 
   const rightCandidate = Math.round(screenAnchorX + clearanceX);
   const leftCandidate = Math.round(screenAnchorX - clearanceX - width);
-  const fitsRight = rightCandidate <= maxX;
-  const fitsLeft = leftCandidate >= minX;
+  const fitsRight = rightCandidate >= minX && rightCandidate <= maxX;
+  const fitsLeft = leftCandidate >= minX && leftCandidate <= maxX;
 
   const aboveCandidateY = Math.round(screenAnchorY - clearanceTop - height);
   const belowCandidateY = Math.round(screenAnchorY + clearanceBottom);
-  const fitsAbove = aboveCandidateY >= minY;
-  const fitsBelow = belowCandidateY <= maxY;
+  const fitsAbove = aboveCandidateY >= minY && aboveCandidateY <= maxY;
+  const fitsBelow = belowCandidateY >= minY && belowCandidateY <= maxY;
 
   if (fitsRight || fitsLeft) {
     return {
