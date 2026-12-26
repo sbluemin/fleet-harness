@@ -20,7 +20,7 @@ import type {
   RuntimeUiLocale,
 } from "./types.js";
 
-type ConfirmableAction = "takeover" | "update" | "unmanage";
+type ConfirmableAction = "takeover" | "update" | "unmanage" | "uninstall";
 
 const DISPLAY_STATE_KEYS: Record<ConsoleManagedDisplayState, RuntimeUiMessageKey> = {
   running: "managed.lifecycle.running",
@@ -40,6 +40,17 @@ const FAILURE_KEYS: Record<BridgeManagedFailure, RuntimeUiMessageKey> = {
   start: "managed.failure.start",
   "other-owner": "managed.failure.other-owner",
   stop: "managed.failure.stop",
+};
+
+const SSH_WORDING: Partial<Record<RuntimeUiMessageKey, RuntimeUiMessageKey>> = {
+  "managed.unmanage": "ssh.remove",
+  "managed.unmanageConfirm": "ssh.removeConfirm",
+  "managed.unmanaged.title": "ssh.removed.title",
+  "managed.unmanaged.body": "ssh.removed.body",
+  "managed.unmanageStopFirst": "ssh.busy",
+  "managed.failure.install": "ssh.failure.install",
+  "managed.failure.other-owner": "ssh.failure.other-owner",
+  "managed.failure.unverified": "ssh.failure.unverified",
 };
 
 const PERMISSION_STATUS_KEYS: Record<BridgeOsPermissionStatus, RuntimeUiMessageKey> = {
@@ -81,6 +92,8 @@ function isActionAllowed(
   if (!details) return false;
   if (action === "takeover") return details.takeover;
   if (action === "update") return details.maintenance !== null;
+  // Deleting needs the server to answer: it stops the Console there first.
+  if (action === "uninstall") return details.ssh?.connected === true && details.unmanage === "allowed";
   return details.unmanage === "allowed";
 }
 
@@ -121,10 +134,15 @@ export function ManagedDetailsDialog({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [unmanagedLabel, setUnmanagedLabel] = useState<string | null>(null);
+  const [gone, setGone] = useState<"unmanage" | "uninstall">("unmanage");
+  const [overSsh, setOverSsh] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const t = (key: RuntimeUiMessageKey, params?: Readonly<Record<string, string>>): string =>
-    tRuntimeUi(locale, key, params);
+  /** Sentences that name the place have a wording of their own for a server. */
+  const t = (key: RuntimeUiMessageKey, params?: Readonly<Record<string, string>>): string => {
+    const elsewhere = SSH_WORDING[key];
+    return tRuntimeUi(locale, overSsh && elsewhere ? elsewhere : key, params);
+  };
 
   usePopupDismiss({
     open: true,
@@ -170,6 +188,7 @@ export function ManagedDetailsDialog({
       latestRevisionRef.current = next.revision;
       latestHasFailureRef.current = next.failure !== null || managedDisplayState(next) === "failed";
       setDetails(next);
+      setOverSsh(next.ssh !== undefined);
       setActionError(null);
     };
 
@@ -259,6 +278,8 @@ export function ManagedDetailsDialog({
           ? await bridge.shell.managedMaintenance({ target: details.target, kind: details.maintenance.kind })
           : { ok: false };
         ok = res.ok;
+      } else if (action === "uninstall") {
+        ok = (await bridge.shell.managedUninstall({ target: details.target })).ok;
       } else if (action === "unmanage") {
         const res = bridge.shell.managedRemove
           ? await bridge.shell.managedRemove({ target: details.target })
@@ -268,7 +289,8 @@ export function ManagedDetailsDialog({
 
       setConfirming(null);
       if (ok) {
-        if (action === "unmanage") {
+        if (action === "unmanage" || action === "uninstall") {
+          setGone(action);
           setUnmanagedLabel(details.label);
         }
       } else if (!latestHasFailureRef.current) {
@@ -309,7 +331,9 @@ export function ManagedDetailsDialog({
       || details.permissions.accessibility !== "not-applicable");
 
   const pathTag = details
-    ? details.path === "wsl"
+    ? details.path === "ssh"
+      ? "SSH"
+      : details.path === "wsl"
       ? t("managed.platform.wsl")
       : bridge.bootstrap.platform === "win32"
         ? t("managed.platform.windows")
@@ -329,12 +353,14 @@ export function ManagedDetailsDialog({
     takeover: "managed.takeoverConfirm",
     update: "managed.updateConfirm",
     unmanage: "managed.unmanageConfirm",
+    uninstall: "ssh.uninstallConfirm",
   };
 
   const confirmLabelKey: Record<ConfirmableAction, RuntimeUiMessageKey> = {
     takeover: "managed.takeover",
     update: "managed.update",
     unmanage: "managed.unmanage",
+    uninstall: "ssh.uninstall",
   };
 
   const renderElapsed = () =>
@@ -471,6 +497,16 @@ export function ManagedDetailsDialog({
       );
     }
 
+    if (details.ssh && !details.ssh.connected) {
+      const link = details.ssh.link;
+      return (
+        <div className="rtui-callout rtui-callout--warn" data-testid="rtui-ssh-link">
+          <span className="rtui-callout-title">{t(link === null ? "ssh.link.connecting" : "ssh.link.title")}</span>
+          <p>{t(link === "auth" ? "ssh.link.auth" : link === "host-changed" || link === "host-unknown" ? "ssh.link.key" : "ssh.link.unreachable")}</p>
+        </div>
+      );
+    }
+
     if (details.maintenance) {
       return (
         <div className="rtui-callout rtui-callout--info" data-testid="rtui-managed-update-section">
@@ -500,7 +536,7 @@ export function ManagedDetailsDialog({
     if (!details) return null;
 
     if (confirming) {
-      const isDanger = confirming === "unmanage";
+      const isDanger = confirming === "unmanage" || confirming === "uninstall";
       return (
         <div
           className="rtui-inline-confirm"
@@ -650,8 +686,8 @@ export function ManagedDetailsDialog({
             {unmanagedLabel !== null ? (
               <>
                 <div className="rtui-callout rtui-callout--done" data-testid="rtui-managed-unmanaged">
-                  <span className="rtui-callout-title">{t("managed.unmanaged.title")}</span>
-                  <p>{t("managed.unmanaged.body", { label: unmanagedLabel })}</p>
+                  <span className="rtui-callout-title">{t(gone === "uninstall" ? "ssh.uninstalled.title" : "managed.unmanaged.title")}</span>
+                  <p>{t(gone === "uninstall" ? "ssh.uninstalled.body" : "managed.unmanaged.body", { label: unmanagedLabel })}</p>
                 </div>
                 <div className="rtui-actions" data-testid="rtui-managed-actions">
                   <button
@@ -726,6 +762,23 @@ export function ManagedDetailsDialog({
                   </div>
                 ) : null}
 
+                {details.ssh?.connected ? (
+                  details.ssh.autostart === null ? <p className="rtui-lede rtui-lede--sm">{t("ssh.noAutostart")}</p> : (
+                    <label className="rtui-check">
+                      <input type="checkbox" checked={details.ssh.autostart} disabled={busyAction !== null || isBusy} data-testid="rtui-ssh-autostart"
+                        onChange={(event) => {
+                          const on = event.target.checked;
+                          setBusyAction("autostart");
+                          setActionError(null);
+                          bridge.shell.managedSetAutostart({ target: details.target, on })
+                            .then((res) => { if (!res.ok) setActionError(t("managed.actionFailed")); }, () => setActionError(t("managed.actionFailed")))
+                            .finally(() => setBusyAction(null));
+                        }} />
+                      <span>{t("ssh.autostart")}</span>
+                    </label>
+                  )
+                ) : null}
+
                 {renderActions()}
               </>
             )}
@@ -751,6 +804,17 @@ export function ManagedDetailsDialog({
                     <span id={unmanageWhyId} className="rtui-more-why" data-testid="rtui-unmanage-why">
                       {t("managed.unmanageStopFirst")}
                     </span>
+                  ) : null}
+                  {details.ssh ? (
+                    <button
+                      type="button"
+                      className="rtui-btn rtui-btn--danger-text"
+                      disabled={!isActionAllowed(details, "uninstall") || confirming !== null || busyAction !== null}
+                      onClick={() => { setActionError(null); setConfirming("uninstall"); }}
+                      data-testid="rtui-action-uninstall"
+                    >
+                      {t("ssh.uninstall")}
+                    </button>
                   ) : null}
                   <button
                     type="button"

@@ -515,7 +515,7 @@ export interface FakeManagedConsoleControls extends ManagedConsoleControls {
   readonly runCalls: Array<{ readonly target: string; readonly action: "start" | "restart" | "stop" }>;
   readonly permissionCalls: Array<{ readonly target: string; readonly kind: "screen-recording" | "accessibility" }>;
   readonly openAddManagedCalls: number;
-  readonly openAddManagedOptions: Array<{ readonly onBack?: () => void } | undefined>;
+  readonly openAddManagedOptions: Array<{ readonly onBack?: () => void; readonly distro?: string } | undefined>;
   readonly openDetailsCalls: string[];
   readonly captureWindowCalls: Array<{ readonly target: string; readonly windowId: string }>;
 }
@@ -526,7 +526,7 @@ export function createFakeManagedConsoleControls(
   const targets = createFakeSlotValue<readonly string[]>(initialTargets);
   const runCalls: Array<{ readonly target: string; readonly action: "start" | "restart" | "stop" }> = [];
   const permissionCalls: Array<{ readonly target: string; readonly kind: "screen-recording" | "accessibility" }> = [];
-  const openAddManagedOptions: Array<{ readonly onBack?: () => void } | undefined> = [];
+  const openAddManagedOptions: Array<{ readonly onBack?: () => void; readonly distro?: string } | undefined> = [];
   const openDetailsCalls: string[] = [];
   const captureWindowCalls: Array<{ readonly target: string; readonly windowId: string }> = [];
 

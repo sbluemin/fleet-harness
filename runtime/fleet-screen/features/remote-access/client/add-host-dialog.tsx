@@ -1,31 +1,34 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
-import type { ServerAddResult } from "../../../slots/index.js";
+import type { ServerAddResult, ServerSetupCandidate, ServerSetupFailure, ServerSetupJob, ServerSetupStep } from "../../../slots/index.js";
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { addRemoteHost } from "./remote-hosts.js";
+import "./add-host-dialog.css";
 
 type AddHostError =
   | { readonly kind: "empty" }
+  | { readonly kind: "notAddress" }
   | { readonly kind: "slot"; readonly result: Extract<ServerAddResult, { readonly ok: false }>; readonly submitted: string }
   | { readonly kind: "slotGeneric" }
   | { readonly kind: "legacy"; readonly code: string; readonly submitted: string };
+
+const LINK_SCHEME = /^fleet:/iu;
+const STEPS: readonly ServerSetupStep[] = ["check", "install", "start", "tunnel"];
+const CLAUDE_INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash";
+const NO_JOBS: readonly ServerSetupJob[] = [];
 
 /**
  * 액세스 링크 초안은 비밀 코드를 포함하므로 모듈 범위 메모리에만 둔다.
  * 저장소·로그·텔레메트리로 내보내지 않으며, 콘솔 추가가 성공하면 비운다.
  */
-let draftAccessLink = "";
+let draft = "";
 
 /** 테스트 격리 전용: 모듈 메모리 초안을 비운다. */
 export function resetAddHostDraftForTest(): void {
-  draftAccessLink = "";
-}
-
-function stripLineBreaks(value: string): string {
-  return value.replace(/[\r\n]+/g, "");
+  draft = "";
 }
 
 function invalidLinkErrorKey(submitted: string): CoreMessageKey {
@@ -34,88 +37,43 @@ function invalidLinkErrorKey(submitted: string): CoreMessageKey {
     : "screen.addError.notAccessLink";
 }
 
-function BackIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10 3.5L5.5 8l4.5 4.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
-  );
-}
-
-function TerminalIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="4" width="15" height="11" rx="2" />
-      <path d="M6 8.5l2 1.5-2 1.5M10 12h4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function LinkIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-      <path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1" />
-      <path d="M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1" />
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 3.5L10.5 8 6 12.5" />
-    </svg>
-  );
-}
-
 export interface AddHostDialogProps {
   readonly onClose: () => void;
   /** 닫힌 뒤 포커스가 돌아갈 자리. 되돌리기는 이 컴포넌트가 하고, 호출자는 자리만 알려 준다. */
   readonly openerRef?: RefObject<HTMLElement | null>;
-  /** 경로 선택 없이 바로 액세스 링크 화면으로 연다(재페어링 등). */
-  readonly initialStep?: "choose" | "link";
-  /** 관리 콘솔 흐름에서 뒤로 돌아왔을 때 포커스를 둘 선택 행. */
-  readonly initialFocusTarget?: "wsl" | "link";
-  /** WSL 흐름에서 뒤로 가기를 눌렀을 때 이 팝업을 경로 선택으로 다시 여는 콜백. */
+  /** 서버 목록과 SSH 없이 액세스 링크만 받는다(재페어링 등). */
+  readonly linkOnly?: boolean;
+  /** 처음 보여 줄 설치 일감의 서버. 없으면 가장 최근 일감이다. */
+  readonly jobAddress?: string | null;
+  /** WSL 흐름에서 뒤로 가기를 눌렀을 때 이 창을 다시 여는 콜백. */
   readonly onReopenFromManaged?: () => void;
 }
 
 /**
- * 다른 콘솔을 추가하는 팝업.
+ * 다른 콘솔을 추가하는 창. 입력칸 하나가 SSH 주소와 액세스 링크를 함께 받고, 무엇을 넣었는지는 글자로 가린다.
  *
- * 호스트 스위처와 설정이 같은 창을 연다 — 관리 콘솔 추가(`slots.shell.managed.openAddManaged`)가
- * 있으면 경로 선택 화면으로 시작하고, 없으면 바로 액세스 링크 입력 화면을 연다.
- *
- * 링크는 여기서 풀지 않는다. `slots.connections.manage.add`가 있으면 런타임 슬롯에 그대로 넘기고,
- * 없으면 서버에 문자열 그대로 넘겨 서버가 인증서를 대조한 뒤에야 목록에 넣는다.
+ * - SSH: 런타임이 `slots.shell.managed.servers`를 줄 때만 받는다. 설치와 연결은 런타임의 일감이라 창을 닫아도 이어지고,
+ *   창은 그 일감을 그리기만 한다. 끝난 일감은 사람이 본 뒤에 지운다.
+ * - 링크: 여기서 풀지 않는다. `slots.connections.manage.add`가 있으면 그대로 넘기고, 없으면 서버가 인증서를 대조한 뒤에
+ *   목록에 넣는다.
+ * - WSL 배포판을 고르면 런타임의 WSL 흐름으로 넘긴다. 배포판을 깨우는 확인은 그 흐름이 받는다.
  */
-export function AddHostDialog({
-  onClose,
-  openerRef,
-  initialStep = "choose",
-  initialFocusTarget,
-  onReopenFromManaged,
-}: AddHostDialogProps) {
+export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress = null, onReopenFromManaged }: AddHostDialogProps) {
   const t = useT();
   const layerId = usePopupLayerId();
-  const linkInputId = useId();
-  const linkFormId = useId();
+  const formId = useId();
   const runtime = useOptionalScreenRuntime();
   const manage = runtime?.slots.connections.manage ?? null;
   const managed = runtime?.slots.shell.managed ?? null;
-  const hasManagedPath = Boolean(managed?.openAddManaged);
-  const canChoose = hasManagedPath && initialStep !== "link";
+  const setup = linkOnly ? null : managed?.servers ?? null;
+  const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
 
-  const [step, setStep] = useState<"choose" | "link">(() => (canChoose ? "choose" : "link"));
-  const [link, setLink] = useState(() => draftAccessLink);
+  const [text, setText] = useState(() => draft);
+  // 목록에서 고른 항목. SSH 별칭과 WSL 배포판은 이름이 같을 수 있어 글자만으로는 되찾지 못한다.
+  const [chosen, setChosen] = useState<ServerSetupCandidate | null>(null);
+  const [candidates, setCandidates] = useState<readonly ServerSetupCandidate[]>([]);
+  // 창이 열릴 때 돌고 있거나 아직 보지 않은 일감이 있으면 그것부터 보여 준다.
+  const [address, setAddress] = useState<string | null>(() => jobAddress ?? setup?.jobs.get()[0]?.address ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AddHostError | null>(null);
   // 같은 링크로 다시 눌러 같은 코드가 돌아와도 포커스는 되돌려야 하므로, 실패는 코드가
@@ -123,16 +81,18 @@ export function AddHostDialog({
   const [failures, setFailures] = useState(0);
 
   const cardRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const wslChoiceRef = useRef<HTMLButtonElement>(null);
-  const linkChoiceRef = useRef<HTMLButtonElement>(null);
-  const prevStepRef = useRef(step);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   // 응답을 기다리는 동안에도 닫을 수 있다(닿지 않는 주소의 탐침은 몇 초를 끈다) — 닫힌 뒤
   // 도착한 결과로 사라진 화면을 되살리지 않기 위해 살아 있는지부터 본다.
   const aliveRef = useRef(true);
-  // 그리고 닫기는 화면만 걷는 것이 아니라 요청도 끊는다 — 취소가 붙은 창이 요청을 계속
+  // 그리고 닫기는 화면만 걷는 것이 아니라 링크 요청도 끊는다 — 취소가 붙은 창이 요청을 계속
   // 보내면 취소했다고 믿은 콘솔이 목록에 남는다. 서버는 끊긴 요청의 링크를 기억하지 않는다.
   const abortRef = useRef<AbortController | null>(null);
+
+  const job = address === null ? null : jobs.find((entry) => entry.address === address) ?? null;
+  const view = job === null ? "pick" : job.result === null ? "run" : job.result.ok ? "done" : job.result.failure.reason === "host-unknown" && job.result.failure.fingerprint ? "key" : "failed";
 
   useEffect(() => {
     // 개발 채널은 StrictMode로 렌더하므로 이 effect가 setup→cleanup→setup으로 돈다.
@@ -146,6 +106,16 @@ export function AddHostDialog({
     };
   }, []);
 
+  useEffect(() => {
+    if (!setup) return;
+    void setup.candidates().then((found) => {
+      if (!aliveRef.current) return;
+      setCandidates(found);
+      // 창이 막 뜬 화면은 일감을 아직 받지 못했을 수 있다. 사람이 쓰기 시작하기 전에만 옮긴다.
+      setAddress((current) => current ?? (inputRef.current?.value ? null : setup.jobs.get()[0]?.address ?? null));
+    }).catch(() => undefined);
+  }, [setup]);
+
   // 순서가 계약이다 — inert 해제를 `usePopupFocus`보다 앞선 layout effect에 두어
   // 닫힐 때 `.console-shell.inert`를 먼저 푼 뒤 `openerRef` 포커스 복원이 실행되게 한다.
   useLayoutEffect(() => {
@@ -157,284 +127,330 @@ export function AddHostDialog({
     };
   }, []);
 
-  usePopupDismiss({
-    open: true,
-    layerId,
-    surfaceRef: cardRef,
-    outsidePolicy: "topmost",
-    onDismiss: onClose,
-  });
+  /** 끝난 일감은 결과를 본 뒤 창을 떠날 때 지운다. 도는 일감은 그대로 둔다. */
+  const leaveJob = () => { if (job && job.result !== null) setup?.dismiss(job.address); };
+  const close = () => { leaveJob(); onClose(); };
+  const pickAgain = () => { leaveJob(); setAddress(null); setError(null); };
 
-  const initialFocusRef: RefObject<HTMLElement | null> = step === "choose"
-    ? (initialFocusTarget === "link" ? linkChoiceRef : wslChoiceRef)
-    : inputRef;
+  usePopupDismiss({ open: true, layerId, surfaceRef: cardRef, outsidePolicy: "topmost", onDismiss: close });
+  usePopupFocus({ open: true, layerId, containerRef: cardRef, initialFocusRef: view === "pick" ? inputRef : closeRef, returnFocusRef: openerRef, trapTab: true, restoreFocus: true });
 
-  usePopupFocus({
-    open: true,
-    layerId,
-    containerRef: cardRef,
-    initialFocusRef,
-    returnFocusRef: openerRef,
-    trapTab: true,
-    restoreFocus: true,
-  });
-
-  // 카드 안에서 경로 선택 ↔ 링크 화면을 오갈 때 포커스를 옮긴다.
   useEffect(() => {
-    if (prevStepRef.current === step) return;
-    prevStepRef.current = step;
-    if (step === "link") {
-      inputRef.current?.focus();
-    } else {
-      linkChoiceRef.current?.focus();
-    }
-  }, [step]);
+    if (view === "pick") inputRef.current?.focus();
+    else (actionRef.current ?? closeRef.current)?.focus();
+  }, [view]);
 
   // 실패 후 포커스는 렌더가 끝난 뒤에야 돌려줄 수 있다 — 비활성 입력은 포커스를 받지 않으므로
   // 같은 호출 안에서 focus()를 불러도 아무 일이 일어나지 않는다.
   useEffect(() => {
     if (failures === 0) return;
     inputRef.current?.focus();
-    if (error?.kind !== "empty") {
-      inputRef.current?.select();
-    }
+    if (error?.kind !== "empty") inputRef.current?.select();
   }, [failures, error]);
 
-  // `field-sizing: content` 미지원 브라우저(Safari·Firefox 등)에서는 입력 길이에 맞춰 높이를 보정한다.
-  // CSS min-height(3줄)~max-height(8줄)가 상하한을 지킨다.
-  useLayoutEffect(() => {
-    if (step !== "link") return;
-    const el = inputRef.current;
-    if (!el) return;
-    if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content")) {
-      return;
-    }
-    el.style.height = "auto";
-    if (el.scrollHeight > 0) {
-      const borderY = Math.max(0, el.offsetHeight - el.clientHeight);
-      el.style.height = `${el.scrollHeight + borderY}px`;
-    }
-  }, [link, step]);
+  const value = text.trim();
+  const isLink = setup === null || LINK_SCHEME.test(value);
+  const picked = isLink ? null : chosen ?? candidates.find((entry) => entry.address === value) ?? null;
+  const listed = setup === null || isLink || picked ? [] : candidates.filter((entry) => `${entry.address} ${entry.detail ?? ""}`.toLowerCase().includes(value.toLowerCase()));
 
-  const updateLink = (next: string) => {
-    const sanitized = stripLineBreaks(next);
-    draftAccessLink = sanitized;
-    setLink(sanitized);
+  const update = (next: string) => {
+    const line = next.replace(/[\r\n]+/gu, "");
+    // 서버 주소는 비밀이 아니지만 다음에 열 때 옛 주소가 남아 있을 까닭도 없다. 링크만 되살린다.
+    draft = LINK_SCHEME.test(line.trim()) || setup === null ? line : "";
+    setText(line);
+    setChosen(null);
+    setError(null);
+  };
+  const fail = (cause: AddHostError) => {
+    setBusy(false);
+    setError(cause);
+    setFailures((count) => count + 1);
   };
 
-  const submitValue = (raw: string) => {
-    if (busy) return;
-    const value = stripLineBreaks(raw).trim();
-    if (value.length === 0) {
-      setError({ kind: "empty" });
-      setFailures((count) => count + 1);
-      return;
-    }
+  const connect = (target: string) => {
+    if (!setup || busy) return;
     setBusy(true);
     setError(null);
-    if (manage !== null) {
-      void manage.add(value)
-        .then((result) => {
+    void setup.connect(target).then((started) => {
+      if (!aliveRef.current) return;
+      if (started === null) { fail({ kind: "notAddress" }); return; }
+      setBusy(false);
+      setAddress(started.address);
+    }).catch(() => { if (aliveRef.current) fail({ kind: "slotGeneric" }); });
+  };
+
+  const submitLink = () => {
+    setBusy(true);
+    setError(null);
+    if (manage === null) {
+      void addRemoteHost(value, abortRef.current?.signal)
+        .then(() => {
           if (!aliveRef.current) return;
-          const outcome = describeServerAddResult(result, t);
-          if (outcome.kind === "added") {
-            draftAccessLink = "";
-            const home = runtime?.slots.connections.home ?? null;
-            if (home === null) {
-              runtime?.servers.select(outcome.id);
-            } else {
-              const added = runtime?.servers.get(outcome.id);
-              if (added?.connection.status.get() === "open") {
-                runtime?.servers.select(outcome.id);
-              }
-            }
-            onClose();
-            return;
-          }
-          if (outcome.kind === "canceled") {
-            setBusy(false);
-            return;
-          }
-          if (outcome.kind === "self") {
-            if (runtime?.slots.connections.home) {
-              runtime.servers.select(runtime.slots.connections.home.id);
-            }
-          }
-          if (!result.ok) {
-            setError({ kind: "slot", result, submitted: value });
-          } else {
-            setError({ kind: "slotGeneric" });
-          }
-          setBusy(false);
-          setFailures((count) => count + 1);
+          draft = "";
+          onClose();
         })
-        .catch(() => {
-          if (!aliveRef.current) return;
-          setError({ kind: "slotGeneric" });
-          setBusy(false);
-          setFailures((count) => count + 1);
+        .catch((cause: unknown) => {
+          if (aliveRef.current) fail({ kind: "legacy", code: cause instanceof Error ? cause.message : String(cause), submitted: value });
         });
       return;
     }
-    void addRemoteHost(value, abortRef.current?.signal)
-      .then(() => {
+    void manage.add(value)
+      .then((result) => {
         if (!aliveRef.current) return;
-        draftAccessLink = "";
-        onClose();
+        const outcome = describeServerAddResult(result, t);
+        if (outcome.kind === "added") {
+          draft = "";
+          const home = runtime?.slots.connections.home ?? null;
+          if (home === null || runtime?.servers.get(outcome.id)?.connection.status.get() === "open") runtime?.servers.select(outcome.id);
+          onClose();
+          return;
+        }
+        if (outcome.kind === "canceled") {
+          setBusy(false);
+          return;
+        }
+        if (outcome.kind === "self" && runtime?.slots.connections.home) runtime.servers.select(runtime.slots.connections.home.id);
+        fail(result.ok ? { kind: "slotGeneric" } : { kind: "slot", result, submitted: value });
       })
-      .catch((cause: unknown) => {
-        if (!aliveRef.current) return;
-        setError({ kind: "legacy", code: cause instanceof Error ? cause.message : String(cause), submitted: value });
-        setBusy(false);
-        setFailures((count) => count + 1);
-      });
+      .catch(() => { if (aliveRef.current) fail({ kind: "slotGeneric" }); });
   };
 
-  const openManagedFlow = () => {
-    if (!managed?.openAddManaged || busy) return;
-    const onBack = onReopenFromManaged;
-    managed.openAddManaged(onBack ? { onBack } : undefined);
-    onClose();
+  const submit = () => {
+    if (busy) return;
+    if (value === "") { fail({ kind: "empty" }); return; }
+    if (picked?.via === "wsl") {
+      managed?.openAddManaged?.({ distro: picked.address, ...(onReopenFromManaged ? { onBack: onReopenFromManaged } : {}) });
+      onClose();
+      return;
+    }
+    if (isLink) submitLink();
+    else connect(value);
   };
 
   const errorMessage = (() => {
     if (error === null) return null;
-    if (error.kind === "empty") return t("screen.addError.empty");
+    if (error.kind === "empty") return t(setup ? "screen.addDialog.empty" : "screen.addError.empty");
+    if (error.kind === "notAddress") return t("screen.addDialog.notAddress");
     if (error.kind === "slotGeneric") return t("screen.addError.generic");
     if (error.kind === "legacy") {
-      if (error.code === "pairing_target_invalid") {
-        return t(invalidLinkErrorKey(error.submitted));
-      }
-      return t(remoteHostErrorKey(error.code, error.submitted));
+      return t(error.code === "pairing_target_invalid" ? invalidLinkErrorKey(error.submitted) : remoteHostErrorKey(error.code, error.submitted));
     }
-    if (error.result.reason === "pairing_target_invalid") {
-      return t(invalidLinkErrorKey(error.submitted));
-    }
+    if (error.result.reason === "pairing_target_invalid") return t(invalidLinkErrorKey(error.submitted));
     const outcome = describeServerAddResult(error.result, t);
     return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
   })();
 
-  const showBack = step === "link" && canChoose;
-  const heading = showBack ? t("screen.addDialog.choiceLinkTitle") : t("chrome.hosts.addTitle");
+  const failure = job?.result && !job.result.ok ? job.result.failure : null;
+  const title = view === "pick" ? t("chrome.hosts.addTitle")
+    : view === "key" ? t("screen.addDialog.key.title")
+    : view === "run" ? t("screen.addDialog.run.title", { name: job!.address })
+    : view === "done" ? t("screen.addDialog.done.title", { name: job!.address })
+    : t(failureKey(failure!, "title"), { name: job!.address });
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className="add-host-overlay" role="presentation">
         <div className="add-host-scrim" role="presentation" aria-hidden="true" />
-        <div
-          ref={cardRef}
-          className="add-host-card"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("chrome.hosts.addTitle")}
-        >
+        <div ref={cardRef} className="add-host-card" role="dialog" aria-modal="true" aria-label={title} data-view={view}>
           <div className="add-host-head">
-            {showBack ? (
-              <button
-                type="button"
-                className="add-host-back"
-                disabled={busy}
-                onClick={() => { setError(null); setStep("choose"); }}
-                aria-label={t("screen.addDialog.back")}
-              >
-                <BackIcon />
-              </button>
-            ) : null}
-            <h2 className="add-host-title">{heading}</h2>
-            <button type="button" className="add-host-close" onClick={onClose} aria-label={t("common.close")}>
-              <CloseIcon />
+            <h2 className="add-host-title" aria-live="polite">{title}</h2>
+            <button ref={closeRef} type="button" className="add-host-close" onClick={close} aria-label={t("common.close")}>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
             </button>
           </div>
 
-          {step === "choose" ? (
+          {view === "pick" ? (
+            <form id={formId} className="add-host-body" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+              <input
+                ref={inputRef}
+                className="add-host-input"
+                value={text}
+                placeholder={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
+                aria-label={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={4096}
+                disabled={busy}
+                onChange={(event) => update(event.target.value)}
+              />
+              {listed.length > 0 ? (
+                <ul className="add-host-known" aria-label={t("screen.addDialog.known")}>
+                  {listed.map((entry) => (
+                    <li key={`${entry.via}:${entry.address}`}>
+                      <button type="button" disabled={busy} onClick={() => { update(entry.address); setChosen(entry); inputRef.current?.focus(); }}>
+                        <span>{entry.address}</span>
+                        <small>{entry.via === "wsl" ? t("screen.addDialog.wslDetail") : entry.detail}</small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {errorMessage !== null ? <p className="add-host-error" role="alert">{errorMessage}</p>
+                : setup === null ? <p className="add-host-note">{t(manage === null ? "chrome.hosts.addLede" : "screen.addDialog.linkHint")}</p>
+                : value === "" ? <p className="add-host-note">{t("screen.addDialog.linkAlso")}</p>
+                : isLink ? <p className="add-host-lede">{t("screen.addDialog.planLink")}</p>
+                : picked || listed.length === 0 ? <p className="add-host-lede">{t(picked?.via === "wsl" ? "screen.addDialog.planWsl" : "screen.addDialog.planSsh")}</p>
+                : null}
+            </form>
+          ) : null}
+
+          {view === "run" ? (
             <div className="add-host-body">
-              <p className="add-host-lede">{t("screen.addDialog.chooseLede")}</p>
-              <ul className="add-host-choices">
-                <li>
-                  <button
-                    ref={wslChoiceRef}
-                    type="button"
-                    className="add-host-choice"
-                    data-choice="wsl"
-                    onClick={openManagedFlow}
-                  >
-                    <span className="add-host-choice-icon"><TerminalIcon /></span>
-                    <span className="add-host-choice-copy">
-                      <strong>{t("screen.addDialog.choiceWslTitle")}</strong>
-                      <small>{t("screen.addDialog.choiceWslDesc")}</small>
-                    </span>
-                    <span className="add-host-choice-chevron"><ChevronIcon /></span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    ref={linkChoiceRef}
-                    type="button"
-                    className="add-host-choice"
-                    data-choice="link"
-                    onClick={() => { setError(null); setStep("link"); }}
-                  >
-                    <span className="add-host-choice-icon"><LinkIcon /></span>
-                    <span className="add-host-choice-copy">
-                      <strong>{t("screen.addDialog.choiceLinkTitle")}</strong>
-                      <small>{t("screen.addDialog.choiceLinkDesc")}</small>
-                    </span>
-                    <span className="add-host-choice-chevron"><ChevronIcon /></span>
-                  </button>
-                </li>
-              </ul>
+              <SetupSteps job={job!} />
+              <p className="add-host-note">{t("screen.addDialog.run.note")}</p>
             </div>
-          ) : (
-            <>
-              <form
-                id={linkFormId}
-                className="add-host-body add-host-field"
-                onSubmit={(event) => { event.preventDefault(); submitValue(link); }}
-              >
-                {manage === null ? (
-                  <p className="add-host-lede">{t("chrome.hosts.addLede")}</p>
-                ) : null}
-                <label className="add-host-label" htmlFor={linkInputId}>
-                  {t("settings.remote.hosts.addLabel")}
-                </label>
-                <textarea
-                  id={linkInputId}
-                  ref={inputRef}
-                  rows={3}
-                  value={link}
-                  placeholder={t("settings.remote.hosts.addPlaceholder")}
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={4096}
-                  disabled={busy}
-                  onChange={(event) => updateLink(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      submitValue(link);
-                    }
-                  }}
-                />
-                <p className="add-host-error" role="alert">
-                  {errorMessage ?? ""}
-                </p>
-                <p className="add-host-note">{t("screen.addDialog.linkHint")}</p>
-              </form>
-              <div className="add-host-foot">
-                <button type="button" className="add-host-cancel" onClick={onClose}>
-                  {t("common.cancel")}
+          ) : null}
+
+          {view === "key" ? (
+            <div className="add-host-body">
+              <p className="add-host-lede">{t("screen.addDialog.key.body")}</p>
+              <code className="add-host-code">{failure!.fingerprint}</code>
+            </div>
+          ) : null}
+
+          {view === "failed" ? (
+            <div className="add-host-body">
+              <p className="add-host-lede">{t(failureKey(failure!, "body"), { detail: failure!.detail ?? "" })}</p>
+              {failure!.command ? <code className="add-host-code">{failure!.command}</code> : null}
+            </div>
+          ) : null}
+
+          {view === "done" && job?.result?.ok ? (
+            <div className="add-host-body">
+              <p className="add-host-lede">{t("screen.addDialog.done.body")}</p>
+              <SetupAutostart target={job.result.target} initial={job.result.autostart} />
+              {job.result.claudeMissing ? (
+                <>
+                  <p className="add-host-lede">{t("screen.addDialog.done.claudeMissing")}</p>
+                  <code className="add-host-code">{CLAUDE_INSTALL_COMMAND}</code>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="add-host-foot">
+            {view === "pick" ? (
+              <>
+                <button type="button" className="add-host-cancel" onClick={close}>{t("common.cancel")}</button>
+                <button type="submit" form={formId} className="add-host-submit" disabled={busy || (setup !== null && value === "")}>
+                  {busy ? t("settings.remote.hosts.adding") : t(setup === null ? "settings.remote.hosts.add" : isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
                 </button>
-                <button type="submit" form={linkFormId} className="add-host-submit" disabled={busy}>
-                  {busy ? t("settings.remote.hosts.adding") : t("settings.remote.hosts.add")}
-                </button>
-              </div>
-            </>
-          )}
+              </>
+            ) : view === "run" ? (
+              <>
+                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("screen.addDialog.another")}</button>
+                <button type="button" className="add-host-cancel" onClick={close}>{t("common.close")}</button>
+              </>
+            ) : view === "key" ? (
+              <>
+                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("common.cancel")}</button>
+                <button ref={actionRef} type="button" className="add-host-submit" disabled={busy} onClick={() => {
+                  setBusy(true);
+                  void setup!.trust(job!.address, failure!.fingerprint!).then((trusted) => {
+                    if (!aliveRef.current) return;
+                    setBusy(false);
+                    // 그사이 다른 지문이 보였다면 다시 확인받는다. 두 경우 모두 처음부터 다시 연결해 본다.
+                    if (trusted) connect(job!.address); else retry();
+                  }).catch(() => { if (aliveRef.current) setBusy(false); });
+                }}>{t("screen.addDialog.key.confirm")}</button>
+              </>
+            ) : view === "done" ? (
+              <>
+                <button type="button" className="add-host-cancel" onClick={close}>{t("common.close")}</button>
+                <button ref={actionRef} type="button" className="add-host-submit" onClick={() => {
+                  if (job?.result?.ok) runtime?.servers.select(job.result.target);
+                  close();
+                }}>{t("screen.addDialog.done.open")}</button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("screen.addDialog.changeAddress")}</button>
+                {isRetryable(failure!) ? <button ref={actionRef} type="button" className="add-host-submit" disabled={busy} onClick={retry}>{t("screen.addDialog.retry")}</button> : null}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </PopupPortal>
   );
+
+  function retry() { connect(job!.address); }
 }
+
+function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
+  const t = useT();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [job.step]);
+  const at = STEPS.indexOf(job.step);
+  const seconds = Math.max(0, Math.floor((now - job.stepStartedAt) / 1000));
+  return (
+    <ol className="add-host-steps">
+      {STEPS.map((step, index) => {
+        const state = index < at ? "done" : index === at ? "on" : "todo";
+        return (
+          <li key={step} data-state={state} aria-current={state === "on" ? "step" : undefined}>
+            <span className="add-host-mark" aria-hidden="true">
+              {state === "done" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5l3 3 6-7" /></svg> : <i />}
+            </span>
+            <span>{t(`screen.addDialog.step.${step}${state === "on" ? ".on" : ""}` as CoreMessageKey)}</span>
+            {state === "on" ? <time>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</time> : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** 서버가 할 수 없으면(systemd가 없거나 로그인 없이 켜 두는 것을 막은 서버) 할 수 없다고만 적는다. */
+function SetupAutostart({ target, initial }: { readonly target: string; readonly initial: boolean | null }) {
+  const t = useT();
+  const setup = useOptionalScreenRuntime()?.slots.shell.managed?.servers ?? null;
+  const [on, setOn] = useState(initial === true);
+  const [busy, setBusy] = useState(false);
+  if (initial === null || !setup) return <p className="add-host-note">{t("screen.addDialog.done.noAutostart")}</p>;
+  return (
+    <label className="add-host-check">
+      <input type="checkbox" checked={on} disabled={busy} onChange={(event) => {
+        const next = event.target.checked;
+        setOn(next);
+        setBusy(true);
+        void setup.setAutostart(target, next).then((ok) => { if (!ok) setOn(!next); }, () => setOn(!next)).finally(() => setBusy(false));
+      }} />
+      <span>{t("screen.addDialog.done.autostart")}</span>
+    </label>
+  );
+}
+
+/** 창을 닫은 뒤 끝난 실패를 알린다. 성공은 사이드바에 콘솔이 나타나는 것으로 충분하다. */
+export function ServerSetupNotice({ onOpen }: { readonly onOpen: (address: string) => void }) {
+  const t = useT();
+  const setup = useOptionalScreenRuntime()?.slots.shell.managed?.servers ?? null;
+  const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
+  const failed = jobs.find((job) => job.result?.ok === false);
+  if (!setup || !failed) return null;
+  return (
+    <div className="screen-add-notice" role="alert">
+      <span>{t("screen.addDialog.notice", { name: failed.address })}</span>
+      <button type="button" className="add-host-notice-open" onClick={() => onOpen(failed.address)}>{t("screen.addDialog.noticeOpen")}</button>
+      <button type="button" onClick={() => setup.dismiss(failed.address)} aria-label={t("common.dismiss")}>×</button>
+    </div>
+  );
+}
+
+function failureKey(failure: ServerSetupFailure, part: "title" | "body"): CoreMessageKey {
+  return `screen.addDialog.failed.${failure.reason}.${part}` as CoreMessageKey;
+}
+function isRetryable(failure: ServerSetupFailure): boolean {
+  return !["os", "arch", "libc", "occupied-desktop"].includes(failure.reason);
+}
+const noSubscription = () => () => undefined;
 
 /** 서버가 준 코드만 문장으로 바꾼다 — 모르는 코드는 지어내지 않고 가장 흔한 원인으로 되돌린다. */
 function remoteHostErrorKey(code: string, submitted: string): CoreMessageKey {

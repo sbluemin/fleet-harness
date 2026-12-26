@@ -1405,17 +1405,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
-    expect(menu.querySelector('[data-action="add-wsl-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
 
     // Clicking Manage this console on local opens details for "home".
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
     expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe("home");
-
-    // Clicking Add WSL console... invokes shell.managed.openAddManaged().
-    menu = openConsoleMenu(root);
-    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="add-wsl-console"]')!.click(); });
-    expect(bundle.managed!.openAddManagedCalls).toBe(1);
 
     // Clicking Add console... opens the AddHostDialog modal.
     menu = openConsoleMenu(root);
@@ -1466,7 +1460,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
-    expect(menu.querySelector('[data-action="add-wsl-console"]')).not.toBeNull();
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
     expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
 
@@ -1514,7 +1507,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     menu = openConsoleMenu(root);
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
-    expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
 
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     const browserBundle = createFakeScreenSlots({
@@ -1534,7 +1526,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).toBeNull();
-    expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
   });
 
   it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {

@@ -96,7 +96,7 @@ export function UpdateNoticeBubble({ store, onRetry, ...props }: NoticeProps & {
   const controls = runtime?.slots.shell.managed;
   const offerId = policy?.offerId;
   const localWsl = active && runtime?.slots.shell.screenSource === "bundled" && controls && managed.isManaged
-    && store.connection.accessPath === "wsl" && policy?.installation === "desktop-wsl";
+    && (store.connection.accessPath === "wsl" && policy?.installation === "desktop-wsl" || store.connection.accessPath === "ssh" && policy?.installation === "desktop-unknown");
   // 후보를 미리 보여 주되, 클릭 전에는 확인 요청도 보내지 않는다.
   if (localWsl && !block && !action.busy && !update.error && !update.outcome
     && managed.state?.management === "this-desktop" && managed.lifecycle === "running" && !managed.state.unverified

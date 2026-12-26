@@ -252,7 +252,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
   const activeStore = useOptionalActiveServerStore();
   const manage = runtime?.slots.connections.manage ?? null;
   const useSlotServers = runtime !== null && (manage !== null || serverStores.length > 1);
-  const [addModal, setAddModal] = useState<{ readonly open: boolean; readonly initialFocusTarget?: "wsl" | "link" }>({ open: false });
+  const [addModal, setAddModal] = useState(false);
   const [reach, setReach] = useState<Readonly<Record<string, RemoteHostReach | "checking">>>({});
   const addRef = useRef<HTMLButtonElement>(null);
 
@@ -284,7 +284,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
           </SettingsHelp>
         </p>
         {showAddButton ? (
-          <button ref={addRef} type="button" className="remote-create is-primary" onClick={() => setAddModal({ open: true })}>
+          <button ref={addRef} type="button" className="remote-create is-primary" onClick={() => setAddModal(true)}>
             {t("chrome.hosts.add")}
           </button>
         ) : null}
@@ -313,12 +313,11 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
       </div>
 
       <p className="remote-card-help">{t("settings.remote.hosts.pinned")}</p>
-      {addModal.open ? (
+      {addModal ? (
         <AddHostDialog
           openerRef={addRef}
-          initialFocusTarget={addModal.initialFocusTarget}
-          onReopenFromManaged={() => setAddModal({ open: true, initialFocusTarget: "wsl" })}
-          onClose={() => setAddModal({ open: false })}
+          onReopenFromManaged={() => setAddModal(true)}
+          onClose={() => setAddModal(false)}
         />
       ) : null}
     </div>

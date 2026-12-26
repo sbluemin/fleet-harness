@@ -354,6 +354,41 @@ export interface ManagedRemoteStreamSender {
   syncComputerTargets(connectionId: string, targets: readonly ManagedComputerStreamTarget[]): void;
 }
 
+/** A place the add window can offer by name: a server in the person's SSH configuration, or a WSL distribution here. */
+export interface ServerSetupCandidate { readonly address: string; readonly detail: string | null; readonly via: "ssh" | "wsl"; }
+export type ServerSetupStep = "check" | "install" | "start" | "tunnel";
+export interface ServerSetupFailure {
+  readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
+    | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+  /** What the server is, where the reason is about that. */
+  readonly detail?: string;
+  /** The key the person compares before trusting the server. */
+  readonly fingerprint?: string;
+  /** One line for the person to run in a terminal. Shown, never executed. */
+  readonly command?: string;
+}
+export interface ServerSetupJob {
+  readonly address: string;
+  readonly step: ServerSetupStep;
+  readonly stepStartedAt: number;
+  readonly result: null
+    | { readonly ok: true; readonly target: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
+    | { readonly ok: false; readonly failure: ServerSetupFailure };
+}
+
+/** Installing and connecting a Console on another computer over SSH. A job goes on after the window that started it closes. */
+export interface ServerSetupControls {
+  /** Reads names only. Contacts no server and wakes no distribution. */
+  candidates(): Promise<readonly ServerSetupCandidate[]>;
+  readonly jobs: SlotValue<readonly ServerSetupJob[]>;
+  /** Null when the text is not an SSH address. */
+  connect(address: string): Promise<ServerSetupJob | null>;
+  trust(address: string, fingerprint: string): Promise<boolean>;
+  /** Drops a finished job once the person has read it. */
+  dismiss(address: string): void;
+  setAutostart(target: string, on: boolean): Promise<boolean>;
+}
+
 export interface ManagedConsoleControls {
   readonly states: SlotValue<ReadonlyMap<string, ManagedServerState>>;
   /** Connection ids this runtime manages (home, registered WSL). */
@@ -364,7 +399,9 @@ export interface ManagedConsoleControls {
   /** Open the runtime's own flow for adding a managed server. Null where there is none. */
   /** Open the runtime's startup chooser and return the selected local connection. */
   readonly chooseStartup?: (() => Promise<string | null>) | null;
-  readonly openAddManaged: ((options?: { readonly onBack?: () => void }) => void) | null;
+  readonly openAddManaged: ((options?: { readonly onBack?: () => void; readonly distro?: string }) => void) | null;
+  /** Null where this runtime cannot install Consoles on other computers. */
+  readonly servers?: ServerSetupControls | null;
   /** Open the runtime's own details view of a managed server. Null where there is none. */
   readonly openDetails: ((target: string) => void) | null;
   /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */

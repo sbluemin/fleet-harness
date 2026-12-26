@@ -26,23 +26,23 @@ let pendingJump: PendingServerJump | null = null;
 const jumpListeners = createListenerSet();
 
 export type AddServerModalStep = "choose" | "link";
-export type AddServerModalFocusTarget = "wsl" | "link";
 
 export interface OpenAddServerModalOptions {
   readonly initialStep?: AddServerModalStep;
-  readonly initialFocusTarget?: AddServerModalFocusTarget;
+  /** 이 서버의 설치 일감부터 보여 준다. 생략하면 가장 최근 일감이다. */
+  readonly jobAddress?: string;
 }
 
 export interface AddServerModalState {
   readonly open: boolean;
   readonly initialStep: AddServerModalStep;
-  readonly initialFocusTarget: AddServerModalFocusTarget | null;
+  readonly jobAddress: string | null;
 }
 
 const CLOSED_ADD_SERVER_MODAL: AddServerModalState = {
   open: false,
   initialStep: "choose",
-  initialFocusTarget: null,
+  jobAddress: null,
 };
 
 let addServerModalState: AddServerModalState = CLOSED_ADD_SERVER_MODAL;
@@ -142,18 +142,17 @@ export function usePendingServerJump(serverId: string | null): PendingServerJump
 
 export function openAddServerModal(options?: OpenAddServerModalOptions): void {
   const nextStep: AddServerModalStep = options?.initialStep ?? "choose";
-  const nextFocus: AddServerModalFocusTarget | null = options?.initialFocusTarget ?? null;
   if (
     addServerModalState.open
     && addServerModalState.initialStep === nextStep
-    && addServerModalState.initialFocusTarget === nextFocus
+    && addServerModalState.jobAddress === (options?.jobAddress ?? null)
   ) {
     return;
   }
   addServerModalState = {
     open: true,
+    jobAddress: options?.jobAddress ?? null,
     initialStep: nextStep,
-    initialFocusTarget: nextFocus,
   };
   addServerModalListeners.emit();
 }

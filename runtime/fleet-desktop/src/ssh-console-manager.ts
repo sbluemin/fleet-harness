@@ -31,6 +31,8 @@ export interface SshConsoleManagerOptions extends Omit<WslConsoleManagerOptions,
   readonly bundle: (tarball: string, arch: "x64" | "arm64") => Promise<string>;
 }
 
+/** The first line of the unit Desktop writes. A unit without it belongs to someone else. */
+const UNIT_MARK = "# Written by Fleet Console Desktop";
 const MINIMUM_GLIBC = [2, 28] as const;
 /** The Node and package archives, what they unpack to, and a second copy while an update is staged. */
 const MINIMUM_FREE_KIB = 1_000_000;
@@ -314,8 +316,10 @@ echo launched
     const result = await this.ssh.sh(record.distro, record.user, on ? `
 command -v systemctl >/dev/null 2>&1 && command -v loginctl >/dev/null 2>&1 || { echo autostart=unavailable; exit 0; }
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+${this.foreignUnit()} && { echo autostart=unavailable; exit 0; }
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/${unit}" <<'FLEET_UNIT'
+${UNIT_MARK}
 [Unit]
 Description=Fleet Console
 
@@ -337,14 +341,24 @@ else rm -f "$HOME/.config/systemd/user/${unit}"; echo autostart=unavailable; fi
     this.save();
     return value;
   }
+  /**
+   * True when the account already has a unit of this name that Desktop did not write, wherever systemd finds it. A person
+   * who runs a Console as a service would pick the same name, so theirs is neither replaced nor disabled.
+   */
+  private foreignUnit(): string {
+    const file = `"$HOME/.config/systemd/user/${this.unit()}"`;
+    return `{ if [ -e ${file} ] || [ -L ${file} ]; then [ -L ${file} ] || ! grep -qxF '${UNIT_MARK}' ${file}; else [ -n "$(systemctl --user show -p FragmentPath --value "${this.unit()}" 2>/dev/null)" ]; fi; }`;
+  }
   /** Lingering stays as it is: the account may use it for something else. */
   private disableAutostart(): string {
     return `
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if ${this.foreignUnit()}; then echo autostart=unavailable; else
 if command -v systemctl >/dev/null 2>&1; then systemctl --user disable "${this.unit()}" >/dev/null 2>&1; fi
 rm -f "$HOME/.config/systemd/user/${this.unit()}"
 if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1; fi
 echo autostart=off
+fi
 `;
   }
 

@@ -21,7 +21,7 @@ import { openModelsPage } from "../../../../features/models/client/models-page-n
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
-import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
+import { AddHostDialog, ServerSetupNotice } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
@@ -748,12 +748,12 @@ function MountedScreenRoot({
       <div className="screen-root-body">{content}</div>
       {addServerModal.open ? (
         <AddHostDialog
-          initialStep={addServerModal.initialStep}
-          initialFocusTarget={addServerModal.initialFocusTarget ?? undefined}
-          onReopenFromManaged={() => openAddServerModal({ initialStep: "choose", initialFocusTarget: "wsl" })}
+          linkOnly={addServerModal.initialStep === "link"}
+          jobAddress={addServerModal.jobAddress}
+          onReopenFromManaged={openAddServerModal}
           onClose={closeAddServerModal}
         />
-      ) : null}
+      ) : <ServerSetupNotice onOpen={(jobAddress) => openAddServerModal({ jobAddress })} />}
     </div>
   );
 

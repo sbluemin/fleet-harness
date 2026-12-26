@@ -24,10 +24,12 @@ export type RuntimeUiLocale = "en" | "ko";
 
 export interface OpenAddManagedOptions {
   readonly onBack?: () => void;
+  /** The distribution the person already picked elsewhere. */
+  readonly distro?: string;
 }
 
 export type RuntimeUiDialog =
-  | { readonly kind: "add-managed"; readonly onBack?: () => void }
+  | { readonly kind: "add-managed"; readonly onBack?: () => void; readonly distro?: string }
   | { readonly kind: "managed-details"; readonly target: string };
 
 export interface RuntimeUiState {

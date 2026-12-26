@@ -22,8 +22,8 @@ function fakeServer(root: string): { readonly ssh: string; readonly home: string
   const script = (name: string, body: string): string => { const file = path.join(bin, name); fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return file; };
   script("uname", `case "$1" in -m) echo x86_64;; *) cat "${answers}/system" 2>/dev/null || echo Linux;; esac`);
   script("getconf", `echo "glibc 2.39"`);
-  script("systemctl", "exit 1");
-  script("loginctl", "exit 1");
+  script("systemctl", `[ -f "${answers}/systemd" ]`);
+  script("loginctl", `[ -f "${answers}/systemd" ] && echo yes`);
   if (process.platform === "darwin") script("stat", `[ "$1" = -c ] && exec /usr/bin/stat -f %Lp "$3"; exec /usr/bin/stat "$@"`);
   const ssh = script("ssh", `
 echo "$*" >> "${root}/calls"
@@ -175,6 +175,22 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(fs.existsSync(runtime())).toBe(false);
     expect(fs.existsSync(path.join(slot(), "history.json"))).toBe(true);
     expect(manager.registered()).toEqual([]);
+  });
+
+  it("writes and removes its own start-up unit, and leaves one of the same name that is not its own", async () => {
+    const units = path.join(server.home, ".config", "systemd", "user");
+    server.say("systemd", "");
+    await expect(manager.setAutostart("one", true)).resolves.toBe(true);
+    const [name] = fs.readdirSync(units);
+    await expect(manager.setAutostart("one", false)).resolves.toBe(false);
+    expect(fs.readdirSync(units)).toEqual([]);
+
+    fs.writeFileSync(path.join(units, name!), "[Service]\nExecStart=/usr/bin/true\n");
+    await expect(manager.setAutostart("one", true)).resolves.toBeNull();
+    await expect(manager.setAutostart("one", false)).resolves.toBeNull();
+    publish();
+    await manager.uninstall("one");
+    expect(fs.readFileSync(path.join(units, name!), "utf8")).toBe("[Service]\nExecStart=/usr/bin/true\n");
   });
 
   it("deletes nothing through a link that leads out of the Fleet directory", async () => {
