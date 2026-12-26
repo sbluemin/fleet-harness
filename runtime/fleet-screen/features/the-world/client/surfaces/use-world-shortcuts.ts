@@ -67,6 +67,8 @@ export interface WorldInteractCandidateInput {
   readonly nearTrophyStatue?: boolean | undefined;
   readonly nearCampfire: boolean;
   readonly nearPond: boolean;
+  readonly nearActivity?: boolean | undefined;
+  readonly activityPriority?: "facility" | "ambient" | undefined;
   readonly nearActor: boolean;
   readonly nearFishingWater: boolean;
   readonly mailboxDist: number;
@@ -77,6 +79,7 @@ export interface WorldInteractCandidateInput {
   readonly trophyStatueDist?: number | undefined;
   readonly campfireDist: number;
   readonly pondEdgeDist: number;
+  readonly activityDist?: number | undefined;
   readonly actorDist: number;
   readonly brookEdgeDist: number;
   readonly preferredTarget?: WorldLandmarkInteractTarget | null | undefined;
@@ -113,6 +116,7 @@ export function resolveActiveInteractTarget(
   if (pref === "trophyStatue" && input.nearTrophyStatue === true) return "trophyStatue";
   if (pref === "campfire" && input.nearCampfire) return "campfire";
   if (pref === "pond" && input.nearPond) return "pond";
+  if (pref === "activity" && input.nearActivity === true) return "activity";
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
   if (pref === "actor" && input.nearActor) return "actor";
 
@@ -145,6 +149,11 @@ export function resolveActiveInteractTarget(
     return bestFacility;
   }
 
+  // 명소·광장 공용 활동(facility 우선순위)은 기존 고정 시설물에 양보하고, 지나가는 사령관보다 우선한다.
+  if (input.nearActivity === true && (input.activityPriority ?? "facility") === "facility") {
+    return "activity";
+  }
+
   let bestTarget: WorldActiveInteractTarget = null;
   let bestDist = Number.POSITIVE_INFINITY;
 
@@ -164,7 +173,15 @@ export function resolveActiveInteractTarget(
   consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
   consider(input.nearActor, "actor", input.actorDist);
 
-  return bestTarget;
+  if (bestTarget !== null) {
+    return bestTarget;
+  }
+
+  if (input.nearActivity === true) {
+    return "activity";
+  }
+
+  return null;
 }
 
 export interface UseWorldShortcutsOptions {
@@ -174,6 +191,10 @@ export interface UseWorldShortcutsOptions {
   readonly controlsGuideOpenRef: RefObject<boolean>;
   readonly pondViewOpenRef: RefObject<boolean>;
   readonly activeInteractTargetRef: RefObject<WorldActiveInteractTarget>;
+  readonly activityOverlayOpenRef?: RefObject<boolean> | undefined;
+  readonly activitySeatActiveRef?: RefObject<boolean> | undefined;
+  readonly activityRideActiveRef?: RefObject<boolean> | undefined;
+  readonly activityCameraOverrideActiveRef?: RefObject<boolean> | undefined;
   readonly onToggleControlsGuide: () => void;
   readonly onCloseControlsGuide: () => void;
   readonly onToggleMinimap?: (() => void) | undefined;
@@ -188,6 +209,11 @@ export interface UseWorldShortcutsOptions {
   readonly onOpenWindmill?: (() => void) | undefined;
   readonly onOpenTrophyStatue?: (() => void) | undefined;
   readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
+  readonly onInteractActivity?: (() => void) | undefined;
+  readonly onCloseActivityOverlay?: (() => void) | undefined;
+  readonly onStandUpActivitySeat?: (() => void) | undefined;
+  readonly onStopActivityRide?: (() => void) | undefined;
+  readonly onClearActivityCameraOverride?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -273,6 +299,10 @@ export function useWorldShortcuts({
   controlsGuideOpenRef,
   pondViewOpenRef,
   activeInteractTargetRef,
+  activityOverlayOpenRef,
+  activitySeatActiveRef,
+  activityRideActiveRef,
+  activityCameraOverrideActiveRef,
   onToggleControlsGuide,
   onCloseControlsGuide,
   onToggleMinimap,
@@ -287,6 +317,11 @@ export function useWorldShortcuts({
   onOpenWindmill,
   onOpenTrophyStatue,
   onOpenAdmiralCommandRoom,
+  onInteractActivity,
+  onCloseActivityOverlay,
+  onStandUpActivitySeat,
+  onStopActivityRide,
+  onClearActivityCameraOverride,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -322,7 +357,9 @@ export function useWorldShortcuts({
                 return;
               }
               const current = getWorldStoreSnapshot();
-              if (current.fishingPhase !== "idle") {
+              if (activityOverlayOpenRef?.current === true && onCloseActivityOverlay) {
+                onCloseActivityOverlay();
+              } else if (current.fishingPhase !== "idle") {
                 onCancelFishing();
               } else if (pondViewOpenRef.current) {
                 onClosePondView();
@@ -347,6 +384,7 @@ export function useWorldShortcuts({
       if ((event.isComposing || event.keyCode === 229) && event.key !== "Escape") return;
 
       const guideOpen = controlsGuideOpenRef.current;
+      const activityOverlayOpen = activityOverlayOpenRef?.current === true;
       const anyModalOpen = snap.questBoardOpen
         || snap.mailboxOpen
         || snap.roundtableOpen
@@ -354,7 +392,8 @@ export function useWorldShortcuts({
         || snap.admiralCustomizerOpen
         || snap.gazetteOpen
         || snap.stampBookOpen
-        || guideOpen;
+        || guideOpen
+        || activityOverlayOpen;
 
       // Tab: 긴급 확인 필요 사령관 즉시 이동 · 대화창 오픈 (순환)
       // 드로어·방사형 메뉴·구역 인스펙터·HUD 팝오버가 열려 있을 때는 네이티브 키보드 Tab 탐색을 방해하지 않는다.
@@ -569,7 +608,31 @@ export function useWorldShortcuts({
       ) {
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
-          if (pondViewOpenRef.current) {
+          if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
+          onCloseActivityOverlay();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
+          onClearActivityCameraOverride();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
+          onStopActivityRide();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
+          onStandUpActivitySeat();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (pondViewOpenRef.current) {
             onClosePondView();
           }
           if (snap.fishingPhase !== "idle") {
@@ -617,6 +680,30 @@ export function useWorldShortcuts({
         && !snap.cinemaMode
         && !snap.overviewMode
       ) {
+        if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
+          onCloseActivityOverlay();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
+          onClearActivityCameraOverride();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
+          onStopActivityRide();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
+          onStandUpActivitySeat();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
         if (pondViewOpenRef.current) {
           event.preventDefault();
           onClosePondView();
@@ -635,9 +722,19 @@ export function useWorldShortcuts({
           return;
         }
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !snap.chatActive) {
+          if (activityRideActiveRef?.current === true && onStopActivityRide) {
+            event.preventDefault();
+            onStopActivityRide();
+            return;
+          }
           if (snap.sittingAtCampfire) {
             event.preventDefault();
             setSittingAtCampfire(false);
+            return;
+          }
+          if (activitySeatActiveRef?.current === true && onStandUpActivitySeat) {
+            event.preventDefault();
+            onStandUpActivitySeat();
             return;
           }
           const target = activeInteractTargetRef.current;
@@ -682,6 +779,11 @@ export function useWorldShortcuts({
             onTogglePondView();
             return;
           }
+          if (target === "activity" && onInteractActivity) {
+            event.preventDefault();
+            onInteractActivity();
+            return;
+          }
           if (target === "actor" && snap.nearActorId) {
             event.preventDefault();
             playMongleChirp();
@@ -708,6 +810,30 @@ export function useWorldShortcuts({
         if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
         event.preventDefault();
         event.stopPropagation();
+        if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
+          onCloseActivityOverlay();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
+          onClearActivityCameraOverride();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
+          onStopActivityRide();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
+        if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
+          onStandUpActivitySeat();
+          blurStrandedHudControl(rootRef.current);
+          return;
+        }
         if (pondViewOpenRef.current) {
           onClosePondView();
           blurStrandedHudControl(rootRef.current);
@@ -782,11 +908,18 @@ export function useWorldShortcuts({
   }, [
     enabled,
     activeInteractTargetRef,
+    activityOverlayOpenRef,
+    activitySeatActiveRef,
+    activityRideActiveRef,
+    activityCameraOverrideActiveRef,
     controlsGuideOpenRef,
     onCancelFishing,
+    onClearActivityCameraOverride,
+    onCloseActivityOverlay,
     onCloseControlsGuide,
     onClosePondView,
     onFocusNextUrgentActor,
+    onInteractActivity,
     onOpenGuildHall,
     onOpenMailbox,
     onOpenRoundtable,
@@ -795,8 +928,10 @@ export function useWorldShortcuts({
     onOpenAdmiralCommandRoom,
     onReelFishing,
     onRingParadeBell,
+    onStandUpActivitySeat,
     onStartFishing,
     onStepCinemaSpotlight,
+    onStopActivityRide,
     onToggleCinemaPaused,
     onToggleControlsGuide,
     onToggleDebugPanel,

@@ -65,6 +65,17 @@ export const MAX_PINNED_DESTINATIONS = 24 as const;
 export const MAX_PINNED_DESTINATION_LEN = 160 as const;
 export const MAX_FOCUS_DAILY_SESSIONS = 99 as const;
 
+export const MAX_ACTIVITY_ITEM_TYPES = 64 as const;
+export const MAX_ACTIVITY_ITEM_STACK = 99 as const;
+export const MAX_ACTIVITY_RECORD_ENTRIES = 256 as const;
+export const MAX_ACTIVITY_RECORD_VALUE = 999_999 as const;
+export const MAX_ACTIVITY_NOTE_ENTRIES = 64 as const;
+export const MAX_ACTIVITY_NOTE_LEN = 240 as const;
+export const MAX_ACTIVITY_ID_LEN = 64 as const;
+export const MAX_ACTIVITY_MUTATION_OPS = 16 as const;
+/** `접두사:이름` 형식만 허용(최대 64자, `constructor` 등 단일 예약어 원천 차단). */
+export const WORLD_ACTIVITY_ID_PATTERN = /^[a-z][a-z0-9_-]{0,23}:[a-z0-9][a-z0-9:_-]{0,39}$/;
+
 /** 사령관 마을 분위기(바이옴) 테마. */
 export const WORLD_VILLAGE_BIOMES = ["meadow", "sakura", "citadel", "autumn", "snow"] as const;
 export type WorldVillageBiome = (typeof WORLD_VILLAGE_BIOMES)[number];
@@ -120,6 +131,47 @@ export interface WorldFocusDailySessions {
   readonly count: number;
 }
 
+export interface WorldActivityItemDelta {
+  readonly id: string;
+  /** 양수: 획득(더하기), 음수: 소비(쓰기). 0은 무시. */
+  readonly delta: number;
+}
+
+export type WorldActivityRecordMode = "set" | "max" | "add";
+
+export interface WorldActivityRecordOp {
+  readonly id: string;
+  readonly mode: WorldActivityRecordMode;
+  readonly value: number;
+}
+
+export interface WorldActivityNoteOp {
+  readonly id: string;
+  /** null 또는 빈 문자열이면 삭제, 아니면 트림 후 최대 MAX_ACTIVITY_NOTE_LEN 저장. */
+  readonly value: string | null;
+}
+
+export interface WorldActivityMutation {
+  readonly itemDeltas?: readonly WorldActivityItemDelta[] | undefined;
+  readonly recordOps?: readonly WorldActivityRecordOp[] | undefined;
+  readonly noteOps?: readonly WorldActivityNoteOp[] | undefined;
+}
+
+export type WorldActivityMutationRejectionReason =
+  | "item_type_cap"
+  | "item_stack_cap"
+  | "record_entry_cap"
+  | "record_value_cap"
+  | "note_entry_cap"
+  | "note_too_long"
+  | "insufficient_items"
+  | "unsupported_host"
+  | "request_failed";
+
+export type WorldActivityMutationResult =
+  | { readonly applied: true }
+  | { readonly applied: false; readonly reason: WorldActivityMutationRejectionReason };
+
 export const THE_WORLD_PERSISTED_FIELDS = [
   "weatherMode",
   "auroraEnabled",
@@ -130,6 +182,9 @@ export const THE_WORLD_PERSISTED_FIELDS = [
   "pinnedDestinations",
   "mailboxReadKeys",
   "focusDailySessions",
+  "activityItems",
+  "activityRecords",
+  "activityNotes",
 ] as const;
 
 export type TheWorldPersistedField = (typeof THE_WORLD_PERSISTED_FIELDS)[number];
@@ -336,6 +391,229 @@ export function sanitizeWorldFocusDailySessions(raw: unknown): WorldFocusDailySe
   };
 }
 
+export function isValidWorldActivityId(value: unknown): value is string {
+  return (
+    typeof value === "string"
+    && value.length > 0
+    && value.length <= MAX_ACTIVITY_ID_LEN
+    && WORLD_ACTIVITY_ID_PATTERN.test(value)
+  );
+}
+
+export function normalizeWorldActivityNoteText(raw: string): string {
+  // 제어 문자(CR/LF/NUL 등)를 공백으로 정규화하고 앞뒤 공백만 정리한다(길이 초과 시 자르지 않는다).
+  let cleaned = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      cleaned += " ";
+    } else {
+      cleaned += raw[i]!;
+    }
+  }
+  return cleaned.trim();
+}
+
+/**
+ * 모르는 활동 물건 ID는 지우지 않고, 읽을 때는 기존에 저장된 개수·수량 상한 초과값도 자르지 않고 보존한다.
+ */
+export function sanitizeWorldActivityItems(raw: unknown): Record<string, number> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (isValidWorldActivityId(key) && typeof val === "number" && Number.isFinite(val) && val >= 1) {
+      out[key] = Math.floor(val);
+    }
+  }
+  return out;
+}
+
+/**
+ * 모르는 활동 숫자 기록 ID는 지우지 않고, 읽을 때는 기존에 저장된 개수·값 상한 초과값도 자르지 않고 보존한다.
+ */
+export function sanitizeWorldActivityRecords(raw: unknown): Record<string, number> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (isValidWorldActivityId(key) && typeof val === "number" && Number.isFinite(val) && val >= 1) {
+      out[key] = Math.floor(val);
+    }
+  }
+  return out;
+}
+
+/**
+ * 모르는 활동 짧은 글 ID는 지우지 않고, 읽을 때는 기존에 저장된 개수·길이 초과값도 자르지 않고 보존한다.
+ */
+export function sanitizeWorldActivityNotes(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (isValidWorldActivityId(key) && typeof val === "string") {
+      const cleaned = normalizeWorldActivityNoteText(val);
+      if (cleaned.length > 0) {
+        out[key] = cleaned;
+      }
+    }
+  }
+  return out;
+}
+
+export type WorldActivityMutationOutcome =
+  | {
+      readonly ok: true;
+      readonly items: Record<string, number>;
+      readonly records: Record<string, number>;
+      readonly notes: Record<string, string>;
+      readonly itemsChanged: boolean;
+      readonly recordsChanged: boolean;
+      readonly notesChanged: boolean;
+      readonly changed: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: WorldActivityMutationRejectionReason;
+    };
+
+/**
+ * 활동 물건·기록·글 델타 요청을 현재 상태와 원자적으로 합친다.
+ * - 상한은 새로 더할 때만 적용하며 기존 보유값(상한을 이미 넘긴 옛/외부 값 포함)은 자르지 않고 보존한다.
+ * - 음수 소비가 보유량보다 많거나, 상한·글 길이 초과 시 기존 상태를 유지한 채 전체 요청을 거부한다.
+ */
+export function applyWorldActivityMutation(
+  currentItems: Readonly<Record<string, number>>,
+  currentRecords: Readonly<Record<string, number>>,
+  currentNotes: Readonly<Record<string, string>>,
+  mutation: WorldActivityMutation,
+): WorldActivityMutationOutcome {
+  const nextItems: Record<string, number> = { ...currentItems };
+  const nextRecords: Record<string, number> = { ...currentRecords };
+  const nextNotes: Record<string, string> = { ...currentNotes };
+  let itemsChanged = false;
+  let recordsChanged = false;
+  let notesChanged = false;
+
+  if (mutation.itemDeltas) {
+    for (const op of mutation.itemDeltas) {
+      if (!isValidWorldActivityId(op.id) || !Number.isInteger(op.delta) || op.delta === 0) continue;
+      const hasCur = Object.hasOwn(nextItems, op.id);
+      const cur = hasCur ? nextItems[op.id]! : 0;
+      const nextVal = cur + op.delta;
+      if (nextVal < 0) {
+        return { ok: false, reason: "insufficient_items" };
+      }
+      if (nextVal === 0) {
+        if (hasCur) {
+          delete nextItems[op.id];
+          itemsChanged = true;
+        }
+        continue;
+      }
+      if (op.delta > 0) {
+        if (!hasCur && Object.keys(nextItems).length >= MAX_ACTIVITY_ITEM_TYPES) {
+          return { ok: false, reason: "item_type_cap" };
+        }
+        if (nextVal > MAX_ACTIVITY_ITEM_STACK) {
+          return { ok: false, reason: "item_stack_cap" };
+        }
+      }
+      if (nextVal !== cur) {
+        nextItems[op.id] = nextVal;
+        itemsChanged = true;
+      }
+    }
+  }
+
+  if (mutation.recordOps) {
+    for (const op of mutation.recordOps) {
+      if (!isValidWorldActivityId(op.id) || !Number.isFinite(op.value) || op.value < 0) continue;
+      const val = Math.floor(op.value);
+      const hasCur = Object.hasOwn(nextRecords, op.id);
+      const cur = hasCur ? nextRecords[op.id]! : 0;
+      if (op.mode === "set") {
+        if (val === 0) {
+          if (hasCur) {
+            delete nextRecords[op.id];
+            recordsChanged = true;
+          }
+          continue;
+        }
+        if (!hasCur && Object.keys(nextRecords).length >= MAX_ACTIVITY_RECORD_ENTRIES) {
+          return { ok: false, reason: "record_entry_cap" };
+        }
+        if (val > MAX_ACTIVITY_RECORD_VALUE) {
+          return { ok: false, reason: "record_value_cap" };
+        }
+        if (val !== cur) {
+          nextRecords[op.id] = val;
+          recordsChanged = true;
+        }
+      } else if (op.mode === "max") {
+        if (val <= 0) continue;
+        if (!hasCur && Object.keys(nextRecords).length >= MAX_ACTIVITY_RECORD_ENTRIES) {
+          return { ok: false, reason: "record_entry_cap" };
+        }
+        if (val > MAX_ACTIVITY_RECORD_VALUE) {
+          return { ok: false, reason: "record_value_cap" };
+        }
+        if (val > cur) {
+          nextRecords[op.id] = val;
+          recordsChanged = true;
+        }
+      } else if (op.mode === "add") {
+        if (val <= 0) continue;
+        if (!hasCur && Object.keys(nextRecords).length >= MAX_ACTIVITY_RECORD_ENTRIES) {
+          return { ok: false, reason: "record_entry_cap" };
+        }
+        const nextVal = cur + val;
+        if (nextVal > MAX_ACTIVITY_RECORD_VALUE) {
+          return { ok: false, reason: "record_value_cap" };
+        }
+        if (nextVal !== cur) {
+          nextRecords[op.id] = nextVal;
+          recordsChanged = true;
+        }
+      }
+    }
+  }
+
+  if (mutation.noteOps) {
+    for (const op of mutation.noteOps) {
+      if (!isValidWorldActivityId(op.id)) continue;
+      const hasCur = Object.hasOwn(nextNotes, op.id);
+      const cleaned = op.value === null ? "" : normalizeWorldActivityNoteText(op.value);
+      if (cleaned.length === 0) {
+        if (hasCur) {
+          delete nextNotes[op.id];
+          notesChanged = true;
+        }
+        continue;
+      }
+      if (cleaned.length > MAX_ACTIVITY_NOTE_LEN) {
+        return { ok: false, reason: "note_too_long" };
+      }
+      if (!hasCur && Object.keys(nextNotes).length >= MAX_ACTIVITY_NOTE_ENTRIES) {
+        return { ok: false, reason: "note_entry_cap" };
+      }
+      if (!hasCur || nextNotes[op.id] !== cleaned) {
+        nextNotes[op.id] = cleaned;
+        notesChanged = true;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    items: nextItems,
+    records: nextRecords,
+    notes: nextNotes,
+    itemsChanged,
+    recordsChanged,
+    notesChanged,
+    changed: itemsChanged || recordsChanged || notesChanged,
+  };
+}
+
 export function sanitizeCommodoreDistrictStyles(
   raw: unknown,
 ): Record<string, WorldDistrictStyleVariant> | undefined {
@@ -403,6 +681,9 @@ export interface TheWorldPersistedState {
   readonly pinnedDestinations: readonly string[];
   readonly mailboxReadKeys: readonly string[];
   readonly focusDailySessions: WorldFocusDailySessions | null;
+  readonly activityItems: Readonly<Record<string, number>>;
+  readonly activityRecords: Readonly<Record<string, number>>;
+  readonly activityNotes: Readonly<Record<string, string>>;
   readonly updatedAt: number;
 }
 
@@ -418,6 +699,9 @@ export function createDefaultTheWorldPersistedState(updatedAt: number): TheWorld
     pinnedDestinations: [],
     mailboxReadKeys: [],
     focusDailySessions: null,
+    activityItems: {},
+    activityRecords: {},
+    activityNotes: {},
     updatedAt,
   };
 }
@@ -432,6 +716,8 @@ export interface TheWorldStatePatch {
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly mailboxReadKeys?: readonly string[] | undefined;
   readonly focusDailySessions?: WorldFocusDailySessions | null | undefined;
+  /** 활동 물건·기록·글은 통째 덮어쓰기 대신 호스트가 합치는 델타 요청으로만 갱신한다. */
+  readonly activityMutation?: WorldActivityMutation | undefined;
 }
 
 export interface TheWorldStateResponse {
@@ -441,6 +727,8 @@ export interface TheWorldStateResponse {
   /** `the-world/state.json`에 명시적으로 저장된 필드 목록(필드별 1회 `ifUnset` 이관 판별용). */
   readonly persistedFields: readonly TheWorldPersistedField[];
   readonly updatedAt: number;
+  /** `activityMutation` 요청 시 원자 적용 결과(상한·부족 거부 사유 포함). */
+  readonly activityMutationResult?: WorldActivityMutationResult | undefined;
 }
 
 export type TheWorldEvent = {

@@ -8,7 +8,12 @@ import {
   type WorldMetricsResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
+  isValidWorldActivityId,
   isWorldFishId,
+  MAX_ACTIVITY_ITEM_STACK,
+  MAX_ACTIVITY_MUTATION_OPS,
+  MAX_ACTIVITY_NOTE_LEN,
+  MAX_ACTIVITY_RECORD_VALUE,
   MAX_CAUGHT_FISH_COUNT,
   MAX_FOCUS_DAILY_SESSIONS,
   MAX_MAILBOX_READ_KEY_LEN,
@@ -16,8 +21,8 @@ import {
   MAX_PINNED_DESTINATION_LEN,
   MAX_PINNED_DESTINATIONS,
   MAX_RELEASED_FISH_COUNT,
+  normalizeWorldActivityNoteText,
   THE_WORLD_CHANNEL,
-  THE_WORLD_PERSISTED_FIELDS,
   THE_WORLD_STATE_PATH,
   WORLD_FISH_IDS,
   WORLD_STAMP_IDS,
@@ -108,6 +113,42 @@ const focusDailySessionsSchema = z.object({
   count: z.number().int().min(0).max(MAX_FOCUS_DAILY_SESSIONS),
 }).strict();
 
+const activityIdSchema = z.string().refine(isValidWorldActivityId, "invalid_activity_id");
+
+const activityMutationSchema = z.object({
+  itemDeltas: z.array(z.object({
+    id: activityIdSchema,
+    delta: z.number().int().min(-MAX_ACTIVITY_ITEM_STACK).max(MAX_ACTIVITY_ITEM_STACK),
+  }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
+  recordOps: z.array(z.object({
+    id: activityIdSchema,
+    mode: z.enum(["set", "max", "add"]),
+    value: z.number().int().min(0).max(MAX_ACTIVITY_RECORD_VALUE),
+  }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
+  noteOps: z.array(z.object({
+    id: activityIdSchema,
+    value: z.string().refine(
+      (val) => normalizeWorldActivityNoteText(val).length <= MAX_ACTIVITY_NOTE_LEN,
+      "activity_note_too_long",
+    ).nullable(),
+  }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
+}).strict().refine((m) => {
+  const total = (m.itemDeltas?.length ?? 0) + (m.recordOps?.length ?? 0) + (m.noteOps?.length ?? 0);
+  return total >= 1 && total <= MAX_ACTIVITY_MUTATION_OPS;
+}, "invalid_activity_mutation_ops");
+
+const DIRECT_PATCH_FIELDS = [
+  "weatherMode",
+  "auroraEnabled",
+  "unlockedStamps",
+  "caughtFishCounts",
+  "releasedFishIds",
+  "operationFlag",
+  "pinnedDestinations",
+  "mailboxReadKeys",
+  "focusDailySessions",
+] as const;
+
 const stateUpdateSchema = z.object({
   weatherMode: z.enum(WORLD_WEATHER_MODES).optional(),
   auroraEnabled: z.boolean().optional(),
@@ -124,10 +165,18 @@ const stateUpdateSchema = z.object({
   pinnedDestinations: z.array(z.string().trim().min(1).max(MAX_PINNED_DESTINATION_LEN)).max(MAX_PINNED_DESTINATIONS).optional(),
   mailboxReadKeys: z.array(z.string().min(1).max(MAX_MAILBOX_READ_KEY_LEN)).max(MAX_MAILBOX_READ_KEYS).optional(),
   focusDailySessions: focusDailySessionsSchema.nullable().optional(),
+  activityMutation: activityMutationSchema.optional(),
   ifUnset: z.boolean().optional(),
 }).strict().refine(
-  (data) => THE_WORLD_PERSISTED_FIELDS.some((field) => data[field] !== undefined),
-  "empty_world_state_patch",
+  (data) => {
+    const hasDirect = DIRECT_PATCH_FIELDS.some((field) => data[field] !== undefined);
+    if (data.activityMutation !== undefined) {
+      // activityMutation은 단독으로만 허용(다른 필드나 ifUnset과 혼합 금지).
+      return !hasDirect && data.ifUnset === undefined;
+    }
+    return hasDirect;
+  },
+  "invalid_world_state_patch",
 );
 
 export function createTheWorldFeature(deps: TheWorldFeatureDeps) {

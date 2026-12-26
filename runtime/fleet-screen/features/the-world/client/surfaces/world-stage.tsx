@@ -54,8 +54,29 @@ import {
   type WorldPresencePanel,
 } from "../world-presence.js";
 import { WORLD_REGION_SITES, type WorldRegionSite } from "../engine/world-layout.js";
+import {
+  CAMPFIRE_SEAT_ID,
+  CAMPFIRE_SEAT_SPEC,
+  createActivityStorageReader,
+  pickActivityText,
+  resolveWorldSeason,
+  selectRestingWorldMonggles,
+  type ActivityLocalizedText,
+  type ResolvedWorldActivitySpot,
+  type WorldActivityActionContext,
+  type WorldActivityOverlaySession,
+  type WorldActivityQueryContext,
+  type WorldActivityStorage,
+  type WorldCameraOverrideSpec,
+  type WorldRideHandle,
+  type WorldSeatSpec,
+} from "../activities/activity-contract.js";
+import { WorldActivityHost } from "../activities/activity-host.js";
+import type { ResolvedActivitySeatAction } from "../activities/activity-registry.js";
+import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "../engine/meadow-scene.js";
 import {
+  playActivitySfx,
   playCompanionCall,
   playDistrictHover,
   playDistrictSelect,
@@ -67,6 +88,7 @@ import {
   playPondSplash,
   playStampUnlock,
   playWarp,
+  setActivityAmbientSound,
   setBgmEnabled,
   setWorldAudioMuted,
   setWorldAudioSuspended,
@@ -100,6 +122,7 @@ import {
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
   markMailboxRead,
+  mutateWorldActivityState,
   preserveQuestBoardReturnContext,
   reportWorldEntryProgress,
   setWorldDocumentSkyClaim,
@@ -796,6 +819,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearCampfire, setNearCampfire] = useState(false);
   const [nearPond, setNearPond] = useState(false);
   const [nearFishingWater, setNearFishingWater] = useState(false);
+  const [nearActivitySpot, setNearActivitySpot] = useState<ResolvedWorldActivitySpot | null>(null);
+  const [activeActivitySession, setActiveActivitySession] = useState<WorldActivityOverlaySession | null>(null);
+  const [activeActivitySeat, setActiveActivitySeat] = useState<WorldSeatSpec | null>(null);
+  const [activeActivityRideId, setActiveActivityRideId] = useState<string | null>(null);
+  const [activityRideBannerText, setActivityRideBannerText] = useState<ActivityLocalizedText | null>(null);
+  const [activeCameraOverrideId, setActiveCameraOverrideId] = useState<string | null>(null);
+  const [activeAmbientSoundId, setActiveAmbientSoundId] = useState<string | null>(null);
   const [pondViewOpen, setPondViewOpen] = useState(false);
   const subscribeApprovalsOpen = deps.subscribeApprovalsOpen ?? noopApprovalsSubscribe;
   const readApprovalsOpen = deps.isApprovalsOpen ?? readApprovalsClosed;
@@ -852,6 +882,39 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearPondRef.current = nearPond;
   const nearFishingWaterRef = useRef(nearFishingWater);
   nearFishingWaterRef.current = nearFishingWater;
+  const nearActivitySpotRef = useRef<ResolvedWorldActivitySpot | null>(nearActivitySpot);
+  nearActivitySpotRef.current = nearActivitySpot;
+  const nearActivityDistRef = useRef<number>(Number.POSITIVE_INFINITY);
+  const activeActivitySessionRef = useRef<WorldActivityOverlaySession | null>(activeActivitySession);
+  activeActivitySessionRef.current = activeActivitySession;
+  const activityOverlayOpenRef = useRef(false);
+  activityOverlayOpenRef.current = activeActivitySession !== null;
+  const activeActivitySeatRef = useRef<WorldSeatSpec | null>(activeActivitySeat);
+  activeActivitySeatRef.current = activeActivitySeat;
+  const activitySeatActiveRef = useRef(false);
+  activitySeatActiveRef.current = activeActivitySeat !== null;
+  const activeActivityRideIdRef = useRef<string | null>(activeActivityRideId);
+  activeActivityRideIdRef.current = activeActivityRideId;
+  const activityRideActiveRef = useRef(false);
+  activityRideActiveRef.current = activeActivityRideId !== null;
+  const activityCameraOverrideActiveRef = useRef(false);
+  activityCameraOverrideActiveRef.current = activeCameraOverrideId !== null;
+  const weatherHistoryRef = useRef<{
+    current: typeof store.weatherMode;
+    previous: typeof store.weatherMode | null;
+    changedAt: number;
+  }>({
+    current: store.weatherMode,
+    previous: null,
+    changedAt: 0,
+  });
+  if (weatherHistoryRef.current.current !== store.weatherMode) {
+    weatherHistoryRef.current = {
+      current: store.weatherMode,
+      previous: weatherHistoryRef.current.current,
+      changedAt: Date.now(),
+    };
+  }
   const nearActorIdRef = useRef<string | null>(store.nearActorId);
   nearActorIdRef.current = store.nearActorId;
   const preferredInteractRef = useRef<{
@@ -927,6 +990,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearTrophyStatue: Boolean(nearTrophyVillageIdRef.current),
       nearCampfire: nearCampfireRef.current,
       nearPond: nearPondRef.current,
+      nearActivity: nearActivitySpotRef.current !== null,
+      activityPriority: nearActivitySpotRef.current?.priority,
       nearActor: Boolean(nearActorIdRef.current),
       nearFishingWater: nearFishingWaterRef.current,
       mailboxDist: validPos ? Math.hypot(px - MAILBOX_POS.x, pz - MAILBOX_POS.z) : Number.POSITIVE_INFINITY,
@@ -945,6 +1010,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       pondEdgeDist: validPos
         ? Math.max(0, Math.hypot(px - STARLIGHT_POND_POS.x, pz - STARLIGHT_POND_POS.z) - 1.82)
         : Number.POSITIVE_INFINITY,
+      activityDist: nearActivityDistRef.current,
       actorDist: nearActorDist,
       brookEdgeDist,
       preferredTarget: preferredInteractRef.current?.target ?? null,
@@ -960,6 +1026,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const dists = lastProximityDistRef.current;
     syncResolvedInteractTarget(pose.x, pose.z, dists.nearActorDist, dists.brookEdgeDist);
   }, [
+    nearActivitySpot,
     nearCampfire,
     nearFishingWater,
     nearGuildHall,
@@ -1103,6 +1170,33 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (bestTrophyId !== nearTrophyVillageIdRef.current) {
       nearTrophyVillageIdRef.current = bestTrophyId;
       setNearTrophyVillageId(bestTrophyId);
+    }
+    const snapNow = getWorldStoreSnapshot();
+    const activityQueryCtx: WorldActivityQueryContext = {
+      playerX: px,
+      playerZ: pz,
+      currentRegionId: runtimeRef.current?.getCurrentRegionId() ?? null,
+      timeMode: snapNow.timeMode,
+      nightFactor: runtimeRef.current?.getNightFactor() ?? 0,
+      weatherMode: snapNow.weatherMode,
+      previousWeatherMode: weatherHistoryRef.current.previous,
+      weatherChangedAt: weatherHistoryRef.current.changedAt,
+      season: resolveWorldSeason(),
+      rainbowActive: runtimeRef.current?.isRainbowActive() ?? false,
+      companionActorIds: snapNow.companionActorIds,
+      restingMonggleCount: selectRestingWorldMonggles(actorsRef.current).length,
+      storage: createActivityStorageReader(
+        snapNow.activityItems,
+        snapNow.activityRecords,
+        snapNow.activityNotes,
+      ),
+    };
+    const nearestActivityMatch = WORLD_ACTIVITY_REGISTRY.findNearestSpot(px, pz, activityQueryCtx);
+    nearActivityDistRef.current = nearestActivityMatch?.dist ?? Number.POSITIVE_INFINITY;
+    const nextActivitySpot = nearestActivityMatch?.spot ?? null;
+    if ((nextActivitySpot?.key ?? null) !== (nearActivitySpotRef.current?.key ?? null)) {
+      nearActivitySpotRef.current = nextActivitySpot;
+      setNearActivitySpot(nextActivitySpot);
     }
     syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist, true);
 
@@ -2013,6 +2107,33 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onNearActorChanged: (id) => setNearWorldActor(id),
         onOverviewAutoExit: () => setOverviewMode(false),
         onCampfireStandUp: () => setSittingAtCampfire(false),
+        onActivitySeatChange: (seat) => {
+          setActiveActivitySeat(seat);
+          if (seat === null && getWorldStoreSnapshot().sittingAtCampfire) {
+            setSittingAtCampfire(false);
+          }
+        },
+        onActivityRideChange: (rideId) => {
+          setActiveActivityRideId(rideId);
+          if (rideId === null) {
+            setActivityRideBannerText(null);
+          }
+        },
+        onActivityRideBannerChange: (text) => {
+          setActivityRideBannerText(text);
+        },
+        getActivityStorage: (): WorldActivityStorage => {
+          const cur = getWorldStoreSnapshot();
+          return {
+            ...createActivityStorageReader(cur.activityItems, cur.activityRecords, cur.activityNotes),
+            mutate: (mutation) => mutateWorldActivityState(mutation),
+          };
+        },
+        getActivityLocale: () => deps.commodore.language(),
+        onActivityToast: (msg) => {
+          const text = typeof msg === "string" ? msg : pickActivityText(msg, deps.commodore.language());
+          pushToast(text);
+        },
         onCinemaSpotlight: (info) => setCinemaSpotlight(info),
         onCompanionDutyReturn: (actorId, actorName) => {
           removeCompanionActorId(actorId);
@@ -2286,7 +2407,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.weatherPopoverOpen
     || store.debugPopoverOpen
     || store.selectedDistrictId !== null
-    || pondViewOpen;
+    || pondViewOpen
+    || activeActivitySession !== null;
 
   const standupChatActive = store.standupOpen && store.interactionMode !== "closed";
   useEffect(() => {
@@ -3747,6 +3869,264 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openRoundtableMeetingFromAdmiral(taskforceId);
   }, []);
 
+  const activityStorage = useMemo<WorldActivityStorage>(
+    () => ({
+      ...createActivityStorageReader(store.activityItems, store.activityRecords, store.activityNotes),
+      mutate: (mutation) => mutateWorldActivityState(mutation),
+    }),
+    [store.activityItems, store.activityNotes, store.activityRecords],
+  );
+
+  const unlockedAmbientSounds = useMemo(
+    () => WORLD_ACTIVITY_REGISTRY.getUnlockedAmbientSounds(activityStorage),
+    [activityStorage],
+  );
+
+  const handleSelectActivityAmbientSound = useCallback((soundId: string | null) => {
+    if (!soundId) {
+      setActivityAmbientSound(null);
+      setActiveAmbientSoundId(null);
+      return;
+    }
+    const sound = WORLD_ACTIVITY_REGISTRY.getAmbientSoundById(soundId);
+    if (!sound) return;
+    setActivityAmbientSound(sound);
+    setActiveAmbientSoundId(sound.id);
+  }, []);
+
+  const handleSetActivitySeat = useCallback((seat: WorldSeatSpec | null) => {
+    if (seat?.id === CAMPFIRE_SEAT_ID) {
+      setSittingAtCampfire(true);
+      return;
+    }
+    if (seat === null && getWorldStoreSnapshot().sittingAtCampfire) {
+      setSittingAtCampfire(false);
+    }
+    runtimeRef.current?.setSeat(seat);
+  }, []);
+
+  const handleStandUpActivitySeat = useCallback(() => {
+    if (getWorldStoreSnapshot().sittingAtCampfire) {
+      setSittingAtCampfire(false);
+    }
+    runtimeRef.current?.setSeat(null);
+  }, []);
+
+  const handleStartActivityRide = useCallback((ride: WorldRideHandle): boolean => {
+    if (getWorldStoreSnapshot().sittingAtCampfire) {
+      setSittingAtCampfire(false);
+    }
+    return runtimeRef.current?.startRide(ride) ?? false;
+  }, []);
+
+  const handleStopActivityRide = useCallback(() => {
+    runtimeRef.current?.stopRide();
+  }, []);
+
+  const handleSetActivityCameraOverride = useCallback((spec: WorldCameraOverrideSpec | null) => {
+    runtimeRef.current?.setCameraOverride(spec);
+    setActiveCameraOverrideId(spec?.id ?? null);
+  }, []);
+
+  const handleCloseActivityOverlay = useCallback(() => {
+    setActiveActivitySession(null);
+    if (runtimeRef.current?.getCameraOverride()) {
+      runtimeRef.current.setCameraOverride(null);
+      setActiveCameraOverrideId(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (store.lifecycle !== "open") {
+      setActiveActivitySession(null);
+      setActiveActivitySeat(null);
+      setActiveActivityRideId(null);
+      setActivityRideBannerText(null);
+      setActiveCameraOverrideId(null);
+      if (store.lifecycle === "closed" || store.lifecycle === "suspended") {
+        setActivityAmbientSound(null);
+        setActiveAmbientSoundId(null);
+      }
+    }
+  }, [store.lifecycle]);
+
+  const effectiveSeat = useMemo<WorldSeatSpec | null>(
+    () => (store.sittingAtCampfire ? CAMPFIRE_SEAT_SPEC : activeActivitySeat),
+    [activeActivitySeat, store.sittingAtCampfire],
+  );
+
+  const buildActivityActionContext = useCallback(
+    (activityId: string, spotId: string): WorldActivityActionContext => {
+      const snapNow = getWorldStoreSnapshot();
+      const rt = runtimeRef.current;
+      const curPos = playerWorldPosRef.current;
+      const storageNow: WorldActivityStorage = {
+        get items() {
+          return getWorldStoreSnapshot().activityItems;
+        },
+        get records() {
+          return getWorldStoreSnapshot().activityRecords;
+        },
+        get notes() {
+          return getWorldStoreSnapshot().activityNotes;
+        },
+        getItemCount(id) {
+          const items = getWorldStoreSnapshot().activityItems;
+          return Object.hasOwn(items, id) ? (items[id] ?? 0) : 0;
+        },
+        getRecord(id) {
+          const records = getWorldStoreSnapshot().activityRecords;
+          return Object.hasOwn(records, id) ? (records[id] ?? 0) : 0;
+        },
+        getNote(id) {
+          const notes = getWorldStoreSnapshot().activityNotes;
+          return Object.hasOwn(notes, id) ? (notes[id] ?? null) : null;
+        },
+        mutate: (mutation) => mutateWorldActivityState(mutation),
+      };
+      const restingMonggles = rt?.getRestingMonggles() ?? [];
+      const activeLocale = deps.commodore.language();
+      return {
+        playerX: curPos.x,
+        playerZ: curPos.z,
+        currentRegionId: rt?.getCurrentRegionId() ?? null,
+        timeMode: snapNow.timeMode,
+        nightFactor: rt?.getNightFactor() ?? 0,
+        weatherMode: snapNow.weatherMode,
+        previousWeatherMode: weatherHistoryRef.current.previous,
+        weatherChangedAt: weatherHistoryRef.current.changedAt,
+        season: resolveWorldSeason(),
+        rainbowActive: rt?.isRainbowActive() ?? false,
+        companionActorIds: snapNow.companionActorIds,
+        restingMonggleCount: restingMonggles.length,
+        locale: activeLocale,
+        storage: storageNow,
+        activeSeat: snapNow.sittingAtCampfire ? CAMPFIRE_SEAT_SPEC : (rt?.getActiveSeat() ?? activeActivitySeatRef.current),
+        activeRideId: rt?.getActiveRideId() ?? activeActivityRideIdRef.current,
+        activeCameraOverrideId: rt?.getCameraOverride()?.id ?? null,
+        restingMonggles,
+        activeAmbientSoundId,
+        unlockedAmbientSounds: WORLD_ACTIVITY_REGISTRY.getUnlockedAmbientSounds(storageNow),
+        openOverlay: (payload?: unknown) => {
+          setActiveActivitySession({ activityId, spotId, payload });
+        },
+        closeOverlay: handleCloseActivityOverlay,
+        setSeat: handleSetActivitySeat,
+        startRide: handleStartActivityRide,
+        stopRide: handleStopActivityRide,
+        setCameraOverride: handleSetActivityCameraOverride,
+        setAmbientSound: handleSelectActivityAmbientSound,
+        sendEngineCommand: (command, payload) => {
+          runtimeRef.current?.sendActivityCommand(activityId, command, payload);
+        },
+        playSfx: playActivitySfx,
+        pushToast: (msg) => {
+          const text = typeof msg === "string" ? msg : pickActivityText(msg, activeLocale);
+          pushToast(text);
+        },
+      };
+    },
+    [
+      activeAmbientSoundId,
+      deps,
+      handleCloseActivityOverlay,
+      handleSelectActivityAmbientSound,
+      handleSetActivityCameraOverride,
+      handleSetActivitySeat,
+      handleStartActivityRide,
+      handleStopActivityRide,
+      pushToast,
+    ],
+  );
+
+  const handleInteractActivity = useCallback(() => {
+    const resolved = nearActivitySpotRef.current;
+    if (!resolved) return;
+    const def = WORLD_ACTIVITY_REGISTRY.byId.get(resolved.activityId);
+    if (!def) return;
+    const ctx = buildActivityActionContext(resolved.activityId, resolved.spot.id);
+    def.onInteract(resolved, ctx);
+  }, [buildActivityActionContext]);
+
+  const activeSeatActions = useMemo<readonly ResolvedActivitySeatAction[]>(() => {
+    if (!effectiveSeat) return [];
+    const curPos = playerWorldPosRef.current;
+    const queryCtx: WorldActivityQueryContext = {
+      playerX: curPos.x,
+      playerZ: curPos.z,
+      currentRegionId: runtimeRef.current?.getCurrentRegionId() ?? null,
+      timeMode: store.timeMode,
+      nightFactor: runtimeRef.current?.getNightFactor() ?? 0,
+      weatherMode: store.weatherMode,
+      previousWeatherMode: weatherHistoryRef.current.previous,
+      weatherChangedAt: weatherHistoryRef.current.changedAt,
+      season: resolveWorldSeason(),
+      rainbowActive: runtimeRef.current?.isRainbowActive() ?? false,
+      companionActorIds: store.companionActorIds,
+      restingMonggleCount: selectRestingWorldMonggles(snapshot.actors).length,
+      storage: activityStorage,
+    };
+    return WORLD_ACTIVITY_REGISTRY.getSeatActions(effectiveSeat, queryCtx);
+  }, [
+    activityStorage,
+    effectiveSeat,
+    snapshot.actors,
+    store.companionActorIds,
+    store.timeMode,
+    store.weatherMode,
+  ]);
+
+  const handleTriggerSeatAction = useCallback(
+    (entry: ResolvedActivitySeatAction) => {
+      if (!effectiveSeat) return;
+      const ctx = buildActivityActionContext(entry.activityId, effectiveSeat.id);
+      entry.action.onTrigger(effectiveSeat, ctx);
+    },
+    [buildActivityActionContext, effectiveSeat],
+  );
+
+  const activeOverlayActivity = activeActivitySession
+    ? (WORLD_ACTIVITY_REGISTRY.byId.get(activeActivitySession.activityId) ?? null)
+    : null;
+
+  const restingActorsSig = useMemo(
+    () => selectRestingWorldMonggles(snapshot.actors).map((a) => a.id).join(","),
+    [snapshot.actors],
+  );
+
+  const activeOverlayActionCtx = useMemo<WorldActivityActionContext | null>(() => {
+    if (!activeActivitySession) return null;
+    const base = buildActivityActionContext(
+      activeActivitySession.activityId,
+      activeActivitySession.spotId,
+    );
+    const restingCount = restingActorsSig.length > 0 ? restingActorsSig.split(",").length : 0;
+    return {
+      ...base,
+      timeMode: store.timeMode,
+      weatherMode: store.weatherMode,
+      companionActorIds: store.companionActorIds,
+      restingMonggleCount: base.restingMonggles.length > 0 ? base.restingMonggles.length : restingCount,
+      activeSeat: effectiveSeat,
+      activeRideId: activeActivityRideId,
+      activeCameraOverrideId,
+      storage: activityStorage,
+      unlockedAmbientSounds,
+    };
+  }, [
+    activeActivityRideId,
+    activeActivitySession,
+    activeCameraOverrideId,
+    activityStorage,
+    buildActivityActionContext,
+    effectiveSeat,
+    restingActorsSig,
+    store.companionActorIds,
+    store.timeMode,
+    store.weatherMode,
+    unlockedAmbientSounds,
+  ]);
+
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
     enabled: isForeground,
@@ -3754,6 +4134,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     controlsGuideOpenRef,
     pondViewOpenRef,
     activeInteractTargetRef,
+    activityOverlayOpenRef,
+    activitySeatActiveRef,
+    activityRideActiveRef,
+    activityCameraOverrideActiveRef,
     onToggleControlsGuide: handleToggleControlsGuide,
     onCloseControlsGuide: handleCloseControlsGuide,
     onToggleMinimap: handleToggleMinimap,
@@ -3768,6 +4152,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onOpenWindmill: handleOpenWindmillRoutineBoard,
     onOpenTrophyStatue: handleOpenTrophyStatue,
     onOpenAdmiralCommandRoom: admiralLive.enabled ? handleOpenAdmiralCommandRoom : undefined,
+    onInteractActivity: handleInteractActivity,
+    onCloseActivityOverlay: handleCloseActivityOverlay,
+    onStandUpActivitySeat: handleStandUpActivitySeat,
+    onStopActivityRide: handleStopActivityRide,
+    onClearActivityCameraOverride: () => handleSetActivityCameraOverride(null),
     onStartFishing: handleStartFishing,
     onReelFishing: handleReelFishing,
     onCancelFishing: handleCancelFishing,
@@ -5990,6 +6379,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || store.interactionMode !== "closed"
       || store.chatActive
       || store.sittingAtCampfire
+      || activeActivitySeat !== null
+      || activeActivityRideId !== null
+      || activeActivitySession !== null
       || store.fishingPhase !== "idle"
       || pondViewOpen
     ) {
@@ -5997,6 +6389,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     return resolvedInteractTarget;
   }, [
+    activeActivityRideId,
+    activeActivitySeat,
+    activeActivitySession,
     anyModalOpen,
     pondViewOpen,
     resolvedInteractTarget,
@@ -6020,6 +6415,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || activeInteractTarget === "trophyStatue"
     || activeInteractTarget === "campfire"
     || activeInteractTarget === "pond"
+    || activeInteractTarget === "activity"
     || activeInteractTarget === "fishing";
 
   const nearWindmillVillage = nearWindmillVillageId
@@ -6805,6 +7201,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="sparkle" size={12} tone="teal" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.pond.prompt")}</span>
                 </button>
+              ) : activeInteractTarget === "activity" && nearActivitySpot ? (
+                <button
+                  type="button"
+                  className="the-world-field-review-chip is-review"
+                  data-interact-prompt="activity"
+                  data-activity-id={nearActivitySpot.activityId}
+                  data-activity-spot-id={nearActivitySpot.spot.id}
+                  aria-label={pickActivityText(nearActivitySpot.spot.prompt, locale)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={handleInteractActivity}
+                >
+                  <WorldIcon
+                    name={nearActivitySpot.spot.icon ?? "sparkle"}
+                    size={12}
+                    tone={nearActivitySpot.spot.tone ?? "teal"}
+                  />
+                  <span className="the-world-field-review-chip-label">
+                    {pickActivityText(nearActivitySpot.spot.prompt, locale)}
+                  </span>
+                </button>
               ) : activeInteractTarget === "fishing" ? (
                 <button
                   type="button"
@@ -6928,31 +7344,54 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenCodex={handleOpenCodexFromPond}
             onClose={handleClosePondView}
           />
-          {store.sittingAtCampfire && !store.photoMode && !anyModalOpen ? (
-            <button
-              type="button"
-              className="the-world-campfire-banner"
-              aria-label={t("theWorld.campfire.standAria")}
-              onClick={() => setSittingAtCampfire(false)}
-            >
-              <WorldIcon name="fire" size={14} tone="amber" />
-              <span>{t("theWorld.campfire.sittingBanner")}</span>
-              <kbd className="the-world-keycap">Esc</kbd>
-            </button>
-          ) : null}
-          <WorldFocusTimer
-            visible={store.sittingAtCampfire || store.cinemaMode || store.focusTimerOpen}
-            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen || worldDrawerOpen}
-            cinemaMode={store.cinemaMode && !store.sittingAtCampfire}
-            sittingAtCampfire={store.sittingAtCampfire}
-            belowOnboardingHint={onboardingHintVisible}
-            dismissible={store.focusTimerOpen && !store.sittingAtCampfire && !store.cinemaMode}
-            todaySessions={store.focusTodaySessions}
-            startRequest={focusTimerStartRequest}
+          <WorldActivityHost
             locale={locale}
-            onComplete={handleFocusTimerComplete}
-            onDismiss={handleDismissFocusTimer}
-            onDockedVisibleChange={setFocusTimerDocked}
+            suppressed={store.photoMode || anyModalOpen}
+            activeSession={activeActivitySession}
+            activeActivity={activeOverlayActivity}
+            actionCtx={activeOverlayActionCtx}
+            activeSeat={effectiveSeat}
+            seatActions={activeSeatActions}
+            activeRideId={activeActivityRideId}
+            rideBannerText={activityRideBannerText}
+            campfireBanner={
+              store.sittingAtCampfire ? (
+                <button
+                  type="button"
+                  className="the-world-campfire-banner"
+                  aria-label={t("theWorld.campfire.standAria")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setSittingAtCampfire(false)}
+                >
+                  <WorldIcon name="fire" size={14} tone="amber" />
+                  <span>{t("theWorld.campfire.sittingBanner")}</span>
+                  <kbd className="the-world-keycap">Esc</kbd>
+                </button>
+              ) : null
+            }
+            focusTimer={
+              <WorldFocusTimer
+                visible={store.sittingAtCampfire || effectiveSeat?.showFocusTimer === true || store.cinemaMode || store.focusTimerOpen}
+                suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen || worldDrawerOpen}
+                cinemaMode={store.cinemaMode && !store.sittingAtCampfire && !effectiveSeat}
+                sittingAtCampfire={store.sittingAtCampfire || effectiveSeat !== null}
+                belowOnboardingHint={onboardingHintVisible}
+                dismissible={store.focusTimerOpen && !store.sittingAtCampfire && !effectiveSeat && !store.cinemaMode}
+                todaySessions={store.focusTodaySessions}
+                startRequest={focusTimerStartRequest}
+                locale={locale}
+                ambientSounds={unlockedAmbientSounds}
+                activeAmbientSoundId={activeAmbientSoundId}
+                onSelectAmbientSound={handleSelectActivityAmbientSound}
+                onComplete={handleFocusTimerComplete}
+                onDismiss={handleDismissFocusTimer}
+                onDockedVisibleChange={setFocusTimerDocked}
+              />
+            }
+            onStandUpSeat={handleStandUpActivitySeat}
+            onStopRide={handleStopActivityRide}
+            onCloseOverlay={handleCloseActivityOverlay}
+            onTriggerSeatAction={handleTriggerSeatAction}
           />
           {operationFlag
             && !store.photoMode

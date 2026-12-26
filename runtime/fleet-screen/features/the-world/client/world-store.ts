@@ -44,6 +44,9 @@ import {
   resolveEffectiveCommodoreHat,
   sanitizeCommodoreDistrictNotes,
   sanitizeCommodoreDistrictStyles,
+  sanitizeWorldActivityItems,
+  sanitizeWorldActivityNotes,
+  sanitizeWorldActivityRecords,
   sanitizeWorldCaughtFishCounts,
   sanitizeWorldFocusDailySessions,
   sanitizeWorldMailboxReadKeys,
@@ -58,6 +61,8 @@ import {
   type TheWorldPersistedState,
   type TheWorldStatePatch,
   type TheWorldStateResponse,
+  type WorldActivityMutation,
+  type WorldActivityMutationResult,
   type WorldDistrictStyleVariant,
   type WorldFishId,
   type WorldFocusDailySessions,
@@ -932,6 +937,9 @@ export interface WorldStoreSnapshot {
   readonly releasedFishIds: readonly WorldFishId[];
   readonly mailboxReadKeys: readonly string[];
   readonly pinnedDestinations: readonly string[];
+  readonly activityItems: Readonly<Record<string, number>>;
+  readonly activityRecords: Readonly<Record<string, number>>;
+  readonly activityNotes: Readonly<Record<string, string>>;
   readonly soundMuted: boolean;
   readonly graphicsQuality: WorldGraphicsQuality;
   readonly displayScale: WorldDisplayScale;
@@ -1161,6 +1169,9 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     releasedFishIds: readInitialReleasedFishIds(serverStore),
     mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
+    activityItems: {},
+    activityRecords: {},
+    activityNotes: {},
     soundMuted: prefs.soundMuted,
     graphicsQuality: prefs.graphicsQuality,
     displayScale: prefs.displayScale,
@@ -1239,6 +1250,9 @@ function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
     pinnedDestinations: 0,
     mailboxReadKeys: 0,
     focusDailySessions: 0,
+    activityItems: 0,
+    activityRecords: 0,
+    activityNotes: 0,
   };
 }
 
@@ -1326,7 +1340,7 @@ function areNumberRecordsEqual(a: Readonly<Record<string, number>>, b: Readonly<
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (a[key] !== b[key]) return false;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
   }
   return true;
 }
@@ -1336,7 +1350,7 @@ function areStringRecordsEqual(a: Readonly<Record<string, string>>, b: Readonly<
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (a[key] !== b[key]) return false;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
   }
   return true;
 }
@@ -1408,6 +1422,10 @@ function clearLegacyTheWorldField(server: ServerStore, field: TheWorldPersistedF
       break;
     case "focusDailySessions":
       clearLegacyServerKey(server, FOCUS_DAILY_SESSIONS_STORAGE_KEY);
+      break;
+    case "activityItems":
+    case "activityRecords":
+    case "activityNotes":
       break;
   }
 }
@@ -1684,6 +1702,30 @@ function applyTheWorldFieldsToBucket(
         }
         break;
       }
+      case "activityItems": {
+        const val = sanitizeWorldActivityItems(serverState.activityItems) ?? {};
+        if (!areNumberRecordsEqual(cur.activityItems, val)) {
+          next.activityItems = val;
+          changed = true;
+        }
+        break;
+      }
+      case "activityRecords": {
+        const val = sanitizeWorldActivityRecords(serverState.activityRecords) ?? {};
+        if (!areNumberRecordsEqual(cur.activityRecords, val)) {
+          next.activityRecords = val;
+          changed = true;
+        }
+        break;
+      }
+      case "activityNotes": {
+        const val = sanitizeWorldActivityNotes(serverState.activityNotes) ?? {};
+        if (!areStringRecordsEqual(cur.activityNotes, val)) {
+          next.activityNotes = val;
+          changed = true;
+        }
+        break;
+      }
     }
   }
 
@@ -1733,8 +1775,9 @@ async function persistWorldStatePatchToServer(
   if (bucket.disposed || !server.isOpen() || server.isReadOnly()) {
     return { response: null, status: 0 };
   }
+  const patchRecord = patch as Partial<Record<TheWorldPersistedField, unknown>>;
   const touchedFields = THE_WORLD_PERSISTED_FIELDS.filter(
-    (field) => Object.hasOwn(patch, field) && patch[field] !== undefined,
+    (field) => Object.hasOwn(patchRecord, field) && patchRecord[field] !== undefined,
   );
   if (touchedFields.length === 0) return { response: null, status: 0 };
 
@@ -2076,8 +2119,9 @@ async function loadWorldServerState(
         persistedSet,
         bucket.migratedWorldFields,
       );
+      const legacyRecord = legacyPatch as Partial<Record<TheWorldPersistedField, unknown>>;
       const legacyFields = THE_WORLD_PERSISTED_FIELDS.filter(
-        (field) => Object.hasOwn(legacyPatch, field) && legacyPatch[field] !== undefined,
+        (field) => Object.hasOwn(legacyRecord, field) && legacyRecord[field] !== undefined,
       );
       const legacyFieldSet = new Set<TheWorldPersistedField>(legacyFields);
 
@@ -2095,7 +2139,7 @@ async function loadWorldServerState(
         const eligibleFields: TheWorldPersistedField[] = [];
         for (const field of legacyFields) {
           if (seqBefore[field] !== bucket.worldFieldSeq[field]) continue;
-          eligiblePatch[field] = legacyPatch[field];
+          eligiblePatch[field] = legacyRecord[field];
           eligibleFields.push(field);
           bucket.migratedWorldFields.add(field);
         }
@@ -2265,8 +2309,9 @@ function handleTheWorldSseEvent(server: ServerStore, bucket: WorldBucket, payloa
     persistedSet,
     bucket.migratedWorldFields,
   );
+  const legacyRecord = legacyPatch as Partial<Record<TheWorldPersistedField, unknown>>;
   const fieldsToApply = THE_WORLD_PERSISTED_FIELDS.filter(
-    (field) => persistedSet.has(field) || !(Object.hasOwn(legacyPatch, field) && legacyPatch[field] !== undefined),
+    (field) => persistedSet.has(field) || !(Object.hasOwn(legacyRecord, field) && legacyRecord[field] !== undefined),
   );
   const deferredFields = new Set<TheWorldPersistedField>(bucket.pendingSseWorldState?.deferredFields ?? []);
   const seqAtReceive: Partial<Record<TheWorldPersistedField, number>> = {
@@ -5384,6 +5429,68 @@ export function togglePinnedDestination(key: string): boolean {
     void persistWorldStatePatchToServer(server, bucket, { pinnedDestinations: next });
   }
   return !exists;
+}
+
+/**
+ * 활동 물건·기록·글 델타 변경을 서버에 단독 전송한다.
+ * - 자동 재전송이나 낙관적 반영을 하지 않아, 옛 호스트(400)나 네트워크 실패 시 주운 것처럼 보이지 않는다.
+ * - 실패 시 최신 서버 상태를 다시 읽어 맞춘다.
+ */
+export async function mutateWorldActivityState(
+  mutation: WorldActivityMutation,
+  explicitServer?: ServerStore | null,
+): Promise<WorldActivityMutationResult> {
+  const { bucket, server } = resolveBucket(explicitServer);
+  if (!server || bucket.disposed || !server.isOpen() || server.isReadOnly()) {
+    return { applied: false, reason: "request_failed" };
+  }
+  const activityFields: readonly TheWorldPersistedField[] = [
+    "activityItems",
+    "activityRecords",
+    "activityNotes",
+  ];
+  for (const field of activityFields) {
+    bucket.worldFieldInflight[field] += 1;
+  }
+  let resStatus = 0;
+  try {
+    const res = await server.request(THE_WORLD_STATE_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ activityMutation: mutation }),
+    });
+    resStatus = res.status;
+    if (!res.ok || bucket.disposed) {
+      if (!bucket.disposed) {
+        void loadWorldServerState(server, bucket, { force: true });
+      }
+      if (resStatus === 400 || resStatus === 404 || resStatus === 405) {
+        return { applied: false, reason: "unsupported_host" };
+      }
+      return { applied: false, reason: "request_failed" };
+    }
+    const data = await res.json() as TheWorldStateResponse;
+    if (bucket.disposed || !data?.state) {
+      return { applied: false, reason: "request_failed" };
+    }
+    bucket.worldStateServerAvailable = true;
+    bucket.worldStateLoaded = true;
+    const persistedFields = resolvePersistedFieldsFromResponse(data);
+    applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
+      fieldsToApply: activityFields,
+    });
+    return data.activityMutationResult ?? { applied: false, reason: "unsupported_host" };
+  } catch {
+    if (!bucket.disposed) {
+      void loadWorldServerState(server, bucket, { force: true });
+    }
+    return { applied: false, reason: "request_failed" };
+  } finally {
+    for (const field of activityFields) {
+      bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
+    }
+    reconcilePendingSseWorldState(server, bucket);
+  }
 }
 
 const PROGRESS_RESET_SERVER_STORAGE_KEYS: readonly string[] = [

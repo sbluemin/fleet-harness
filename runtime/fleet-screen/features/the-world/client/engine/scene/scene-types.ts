@@ -12,6 +12,8 @@ import type {
   WorldWeatherMode,
   WorldZoneSpec,
 } from "../../../shared/world-types.js";
+import type { WorldRegionId } from "../regions/region-contract.js";
+import type { WorldAssetRegistry } from "../world-asset-registry.js";
 import type { WindowGroundGlowAnchor } from "../sky-and-lighting.js";
 import type { WorldNavGrid } from "../world-nav-grid.js";
 import { WORLD_OUTER_GAZEBO_POS, WORLD_OUTER_LIGHTHOUSE_POS } from "../world-scale.js";
@@ -132,6 +134,12 @@ export interface MeadowSceneHandle {
   /** 마을별 바이옴(벚꽃/단풍/설원·성채/초원) 국지 낙화·낙엽·눈송이·민들레 파티클을 동기화한다. */
   syncVillageBiomeParticles(villages: readonly VillageBiomeParticleTarget[]): void;
   getGroundHeight(x: number, z: number): number;
+  /** 좌표가 수면 위(지역 연못·습지·온천·바다·시냇물)이면 수면 높이 y를, 아니면 `null`을 반환한다. */
+  getWaterLevel(x: number, z: number): number | null;
+  /** 좌표가 속한 명소 지역 ID(초원이면 `null`). */
+  getRegionAt(x: number, z: number): WorldRegionId | null;
+  /** 공용 3D 에셋 레지스트리(활동 스테이지 공유용). */
+  getAssetRegistry(): WorldAssetRegistry;
   /** 마을 3D 전과 기념비(`trophy-statue.glb`)의 실제 배치 월드 좌표를 반환한다. */
   getVillageTrophyStatuePos(villageId: string): { readonly x: number; readonly y: number; readonly z: number } | null;
   isWalkable(x: number, z: number, actorRadius?: number): boolean;

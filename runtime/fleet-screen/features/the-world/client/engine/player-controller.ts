@@ -16,6 +16,17 @@ import {
   type WorldCameraMode,
   type WorldLifecycleState,
 } from "../../shared/world-types.js";
+import {
+  CAMPFIRE_SEAT_ID,
+  CAMPFIRE_SEAT_SPEC,
+  type ActivityLocalizedText,
+  type WorldCameraOverrideSpec,
+  type WorldRideEnvironment,
+  type WorldRideHandle,
+  type WorldRideInput,
+  type WorldRidePose,
+  type WorldSeatSpec,
+} from "../activities/activity-contract.js";
 import { WORLD_FLIGHT_CLAMP, WORLD_ORBIT_CLAMP } from "./world-scale.js";
 
 /**
@@ -178,6 +189,8 @@ export interface PlayerAndCameraController {
     readonly camera: PerspectiveCamera;
     readonly getGroundHeight: (x: number, z: number) => number;
     readonly resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number };
+    readonly isWalkable?: ((x: number, z: number, radius?: number) => boolean) | undefined;
+    readonly getWaterLevel?: ((x: number, z: number) => number | null) | undefined;
     readonly getCameraOccluders?: (() => readonly CameraOccluder[]) | undefined;
     readonly queryCameraOccludersInBox?: ((minX: number, minZ: number, maxX: number, maxZ: number, out: CameraOccluder[]) => number) | undefined;
     readonly onDustParticle: (x: number, y: number, z: number) => void;
@@ -185,6 +198,9 @@ export interface PlayerAndCameraController {
     readonly onJump?: (() => void) | undefined;
     readonly onLand?: (() => void) | undefined;
     readonly onStandUp?: (() => void) | undefined;
+    readonly onSeatChange?: ((seat: WorldSeatSpec | null) => void) | undefined;
+    readonly onRideExit?: ((rideId: string) => void) | undefined;
+    readonly onRideBannerTextChange?: ((text: ActivityLocalizedText | null) => void) | undefined;
     readonly onStarTakeoff?: (() => void) | undefined;
     readonly onStarTakeoffCharge?: (() => void) | undefined;
     readonly onStarTakeoffAscend?: (() => void) | undefined;
@@ -243,6 +259,33 @@ export interface PlayerAndCameraController {
   /** 광장 모닥불 벤치 불멍 모드 — `WORLD_CAMPFIRE_BENCH_POS`에 앉아 모닥불을 바라보는 슬로우 오빗 카메라 가동. */
   setCampfireSit(sitting: boolean): void;
   isSittingAtCampfire(): boolean;
+  /** 임의 자리(모닥불·명당·온천 등) 앉기·쉬기. 해제 시 `exitX`/`exitZ` 또는 직전 걸을 수 있던 자리로 복귀한다. */
+  setSeat(
+    seat: WorldSeatSpec | null,
+    options?: {
+      readonly isWalkable?: ((x: number, z: number, radius?: number) => boolean) | undefined;
+      readonly getGroundHeight?: ((x: number, z: number) => number) | undefined;
+    },
+  ): void;
+  getActiveSeat(): WorldSeatSpec | null;
+  isSitting(): boolean;
+  /** 탈것(눈썰매·나룻배 등) 탑승·하차. */
+  startRide(
+    ride: WorldRideHandle,
+    options?: {
+      readonly isWalkable?: ((x: number, z: number, radius?: number) => boolean) | undefined;
+      readonly getGroundHeight?: ((x: number, z: number) => number) | undefined;
+    },
+  ): boolean;
+  stopRide(options?: {
+    readonly isWalkable?: ((x: number, z: number, radius?: number) => boolean) | undefined;
+    readonly getGroundHeight?: ((x: number, z: number) => number) | undefined;
+  }): void;
+  getActiveRide(): WorldRideHandle | null;
+  getActiveRidePose(): WorldRidePose | null;
+  /** 망원경 시점 등 단독 카메라 위임(`null` 전달 시 원래 3인칭 시점으로 복귀). */
+  setCameraOverride(spec: WorldCameraOverrideSpec | null): void;
+  getCameraOverride(): WorldCameraOverrideSpec | null;
   /** 광장 「별빛 연못 구경하기」 감성 클로즈업 카메라 모드 (`null` 전달 시 원래 지상 카메라로 부드럽게 복귀). */
   setPondFraming(target: PondCameraTarget | null): void;
   isPondFraming(): boolean;
@@ -760,6 +803,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     snapOnClear: boolean;
   } | null = null;
   let sittingAtCampfire = false;
+  let activeSeat: WorldSeatSpec | null = null;
+  let seatReturnPos: { x: number; z: number } | null = null;
+  let activeRide: WorldRideHandle | null = null;
+  let activeRidePose: WorldRidePose | null = null;
+  let rideReturnPos: { x: number; z: number } | null = null;
+  let rideElapsed = 0;
+  let activeCameraOverride: WorldCameraOverrideSpec | null = null;
+  let lastIsWalkableFn: ((x: number, z: number, radius?: number) => boolean) | null = null;
+  let lastGetGroundHeightFn: ((x: number, z: number) => number) | null = null;
+  let lastGetWaterLevelFn: ((x: number, z: number) => number | null) | null = null;
+  let lastOnSeatChangeFn: ((seat: WorldSeatSpec | null) => void) | null = null;
+  let lastOnRideExitFn: ((rideId: string) => void) | null = null;
+  let lastOnRideBannerTextChangeFn: ((text: ActivityLocalizedText | null) => void) | null = null;
+  let lastRideBannerKo: string | null = null;
+  let lastRideBannerEn: string | null = null;
   let jumpedFromGround = false;
   // 최초 스폰·리셋 직후 첫 프레임에서 cameraTarget을 보간 지연·이상치 없이 즉시 스냅한다.
   let snapCameraTargetOnNextFrame = true;
@@ -2227,7 +2285,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
     districtFocus = null;
     overviewMode = false;
-    sittingAtCampfire = false;
+    clearActiveSeatInternal(false);
+    clearActiveRideInternal(false);
+    activeCameraOverride = null;
     pendingLandDive = false;
     autoLandingCamYaw = null;
     pendingApproachClear = null;
@@ -2264,6 +2324,167 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       ...(clearCheckTarget ? { clearCheckTarget, clearChecked: false } : {}),
     };
     pendingDiveCue = true;
+  }
+
+  function clearActiveSeatInternal(
+    restorePos: boolean,
+    walkableOverride?: (x: number, z: number, radius?: number) => boolean,
+    groundHeightOverride?: (x: number, z: number) => number,
+  ): boolean {
+    const prevSeat = activeSeat;
+    const prevReturn = seatReturnPos;
+    if (!prevSeat && !sittingAtCampfire) return false;
+    activeSeat = null;
+    seatReturnPos = null;
+    sittingAtCampfire = false;
+    player.campfireSitSec = 0;
+
+    if (restorePos && prevSeat) {
+      const checkWalkable = walkableOverride ?? lastIsWalkableFn;
+      const sampleGround = groundHeightOverride ?? lastGetGroundHeightFn;
+      const hasExplicitExit =
+        prevSeat.exitX !== undefined
+        && prevSeat.exitZ !== undefined
+        && Number.isFinite(prevSeat.exitX)
+        && Number.isFinite(prevSeat.exitZ);
+      const explicitWalkable =
+        hasExplicitExit && (!checkWalkable || checkWalkable(prevSeat.exitX!, prevSeat.exitZ!));
+      if (explicitWalkable) {
+        player.x = prevSeat.exitX!;
+        player.z = prevSeat.exitZ!;
+      } else if (prevReturn !== null && (!checkWalkable || checkWalkable(prevReturn.x, prevReturn.z))) {
+        player.x = prevReturn.x;
+        player.z = prevReturn.z;
+      } else if (prevReturn !== null && checkWalkable && !checkWalkable(player.x, player.z)) {
+        player.x = prevReturn.x;
+        player.z = prevReturn.z;
+      }
+      if (sampleGround) {
+        player.y = Math.max(-0.05, sampleGround(player.x, player.z));
+      }
+      player.vx = 0;
+      player.vz = 0;
+      player.vy = 0;
+      player.moveSpeed = 0;
+      player.onGround = true;
+    }
+
+    lastOnSeatChangeFn?.(null);
+    return true;
+  }
+
+  function clearActiveRideInternal(
+    restorePos: boolean,
+    walkableOverride?: (x: number, z: number, radius?: number) => boolean,
+    groundHeightOverride?: (x: number, z: number) => number,
+  ): string | null {
+    const prevRide = activeRide;
+    const prevReturn = rideReturnPos;
+    if (!prevRide) return null;
+    activeRide = null;
+    activeRidePose = null;
+    rideReturnPos = null;
+    rideElapsed = 0;
+    if (lastRideBannerKo !== null || lastRideBannerEn !== null) {
+      lastRideBannerKo = null;
+      lastRideBannerEn = null;
+      lastOnRideBannerTextChangeFn?.(null);
+    }
+    player.flightRoll = 0;
+    player.flightPitch = 0;
+
+    const dismount = prevRide.onDismount?.() ?? null;
+    if (restorePos) {
+      const checkWalkable = walkableOverride ?? lastIsWalkableFn;
+      const sampleGround = groundHeightOverride ?? lastGetGroundHeightFn;
+      const dismountWalkable =
+        dismount !== null
+        && Number.isFinite(dismount.x)
+        && Number.isFinite(dismount.z)
+        && (!checkWalkable || checkWalkable(dismount.x, dismount.z));
+      if (dismountWalkable) {
+        player.x = dismount!.x;
+        player.z = dismount!.z;
+        if (dismount!.yaw !== undefined && Number.isFinite(dismount!.yaw)) {
+          player.yaw = dismount!.yaw;
+        }
+      } else if (prevReturn !== null) {
+        player.x = prevReturn.x;
+        player.z = prevReturn.z;
+      }
+      if (sampleGround) {
+        player.y = Math.max(-0.05, sampleGround(player.x, player.z));
+      }
+      player.vx = 0;
+      player.vz = 0;
+      player.vy = 0;
+      player.moveSpeed = 0;
+      player.walking = false;
+      player.sprinting = false;
+      player.flying = false;
+      player.onGround = true;
+    }
+
+    lastOnRideExitFn?.(prevRide.id);
+    return prevRide.id;
+  }
+
+  function enterSeatInternal(
+    seat: WorldSeatSpec,
+    walkableOverride?: (x: number, z: number, radius?: number) => boolean,
+    groundHeightOverride?: (x: number, z: number) => number,
+  ): void {
+    if (walkableOverride) lastIsWalkableFn = walkableOverride;
+    if (groundHeightOverride) lastGetGroundHeightFn = groundHeightOverride;
+    clearActiveRideInternal(true, walkableOverride, groundHeightOverride);
+    const checkWalkable = walkableOverride ?? lastIsWalkableFn;
+    if (activeSeat === null) {
+      if (!checkWalkable || checkWalkable(player.x, player.z)) {
+        seatReturnPos = { x: player.x, z: player.z };
+      }
+    }
+    activeSeat = seat;
+    sittingAtCampfire = seat.id === CAMPFIRE_SEAT_ID;
+    player.campfireSitSec = 0;
+    districtFocus = null;
+    pondFocus = null;
+    overviewMode = false;
+    diveState = null;
+    pendingLandDive = false;
+    autoLandingCamYaw = null;
+    autoWarpCam = null;
+    spawnViewGuard = null;
+    panelCamSnapshot = null;
+    panelCamRestore = null;
+    skyBoostBurstTimer = 0;
+    player.flying = false;
+    player.diving = false;
+    player.boosting = false;
+    player.flightAlt = 0;
+    player.flightRoll = 0;
+    player.flightPitch = 0;
+    player.x = seat.x;
+    player.z = seat.z;
+    const sampleGround = groundHeightOverride ?? lastGetGroundHeightFn;
+    if (sampleGround) {
+      player.y = sampleGround(seat.x, seat.z) + (seat.yOffset ?? 0);
+    }
+    player.vx = 0;
+    player.vz = 0;
+    player.vy = 0;
+    player.playerJumpY = 0;
+    player.jumpVel = 0;
+    player.landSquash = 0;
+    player.moveSpeed = 0;
+    player.walking = false;
+    player.sprinting = false;
+    player.onGround = true;
+    jumpedFromGround = false;
+    player.yaw = Math.atan2(seat.faceX - seat.x, seat.faceZ - seat.z);
+    if (seat.camera?.initialYaw !== undefined && Number.isFinite(seat.camera.initialYaw)) {
+      camYaw = seat.camera.initialYaw;
+    }
+    lastOnSeatChangeFn?.(seat);
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -2319,6 +2540,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       inputSuspended = suspended;
       if (suspended) {
         keys.clear();
+        clearActiveSeatInternal(true);
+        clearActiveRideInternal(true);
+        activeCameraOverride = null;
       }
     },
     setCameraOccluders(objects) {
@@ -2455,7 +2679,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       } else {
         districtFocus = null;
         overviewMode = false;
-        sittingAtCampfire = false;
+        clearActiveSeatInternal(false);
+        clearActiveRideInternal(false);
+        activeCameraOverride = null;
         diveState = null;
         pendingLandDive = false;
         skyBoostBurstTimer = 0;
@@ -2591,7 +2817,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
       districtFocus = null;
       overviewMode = false;
-      sittingAtCampfire = false;
+      clearActiveSeatInternal(false);
+      clearActiveRideInternal(false);
+      activeCameraOverride = null;
       diveState = null;
       pendingLandDive = false;
       autoLandingCamYaw = null;
@@ -2654,7 +2882,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         diveState = null;
       }
       overviewMode = false;
-      sittingAtCampfire = false;
+      clearActiveSeatInternal(true);
+      clearActiveRideInternal(true);
       pondFocus = null;
       pendingLandDive = false;
       autoLandingCamYaw = null;
@@ -2712,7 +2941,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const reduceMotion = options?.reducedMotion === true || mediaReducedMotion || lastReducedMotion;
         districtFocus = null;
         pondFocus = null;
-        sittingAtCampfire = false;
+        clearActiveSeatInternal(true);
+        clearActiveRideInternal(true);
+        activeCameraOverride = null;
         diveState = null;
         pendingLandDive = false;
         autoLandingCamYaw = null;
@@ -2806,45 +3037,81 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       );
     },
     setCampfireSit(sitting) {
-      if (sitting === sittingAtCampfire) return;
-      sittingAtCampfire = sitting;
-      player.campfireSitSec = 0;
       if (sitting) {
-        districtFocus = null;
-        pondFocus = null;
-        overviewMode = false;
-        diveState = null;
-        pendingLandDive = false;
-        autoLandingCamYaw = null;
-        autoWarpCam = null;
-        spawnViewGuard = null;
-        panelCamSnapshot = null;
-        panelCamRestore = null;
-        skyBoostBurstTimer = 0;
-        player.flying = false;
-        player.diving = false;
-        player.boosting = false;
-        player.flightAlt = 0;
-        player.flightRoll = 0;
-        player.flightPitch = 0;
-        player.x = CAMPFIRE_BENCH_X;
-        player.z = CAMPFIRE_BENCH_Z;
-        player.vx = 0;
-        player.vz = 0;
-        player.vy = 0;
-        player.playerJumpY = 0;
-        player.jumpVel = 0;
-        player.landSquash = 0;
-        player.moveSpeed = 0;
-        player.walking = false;
-        player.sprinting = false;
-        player.onGround = true;
-        jumpedFromGround = false;
-        player.yaw = Math.atan2(CAMPFIRE_FIRE_X - CAMPFIRE_BENCH_X, CAMPFIRE_FIRE_Z - CAMPFIRE_BENCH_Z);
+        if (activeSeat?.id === CAMPFIRE_SEAT_ID) return;
+        enterSeatInternal(CAMPFIRE_SEAT_SPEC);
+      } else if (activeSeat?.id === CAMPFIRE_SEAT_ID || sittingAtCampfire) {
+        clearActiveSeatInternal(true);
       }
     },
     isSittingAtCampfire() {
       return sittingAtCampfire;
+    },
+    setSeat(seat, options) {
+      if (!seat) {
+        clearActiveSeatInternal(true, options?.isWalkable, options?.getGroundHeight);
+        return;
+      }
+      enterSeatInternal(seat, options?.isWalkable, options?.getGroundHeight);
+    },
+    getActiveSeat() {
+      return activeSeat;
+    },
+    isSitting() {
+      return activeSeat !== null || sittingAtCampfire;
+    },
+    startRide(ride, options) {
+      if (options?.isWalkable) lastIsWalkableFn = options.isWalkable;
+      if (options?.getGroundHeight) lastGetGroundHeightFn = options.getGroundHeight;
+      clearActiveSeatInternal(true, options?.isWalkable, options?.getGroundHeight);
+      if (activeRide) {
+        clearActiveRideInternal(true, options?.isWalkable, options?.getGroundHeight);
+      }
+      const checkWalkable = options?.isWalkable ?? lastIsWalkableFn;
+      if (!checkWalkable || checkWalkable(player.x, player.z)) {
+        rideReturnPos = { x: player.x, z: player.z };
+      } else {
+        rideReturnPos = { x: player.x, z: player.z };
+      }
+      activeRide = ride;
+      activeRidePose = null;
+      rideElapsed = 0;
+      districtFocus = null;
+      pondFocus = null;
+      overviewMode = false;
+      diveState = null;
+      pendingLandDive = false;
+      autoLandingCamYaw = null;
+      autoWarpCam = null;
+      spawnViewGuard = null;
+      panelCamSnapshot = null;
+      panelCamRestore = null;
+      skyBoostBurstTimer = 0;
+      player.flying = false;
+      player.diving = false;
+      player.boosting = false;
+      player.flightAlt = 0;
+      player.playerJumpY = 0;
+      player.jumpVel = 0;
+      player.walking = false;
+      player.sprinting = false;
+      player.onGround = true;
+      return true;
+    },
+    stopRide(options) {
+      clearActiveRideInternal(true, options?.isWalkable, options?.getGroundHeight);
+    },
+    getActiveRide() {
+      return activeRide;
+    },
+    getActiveRidePose() {
+      return activeRidePose;
+    },
+    setCameraOverride(spec) {
+      activeCameraOverride = spec;
+    },
+    getCameraOverride() {
+      return activeCameraOverride;
     },
     setPondFraming(target) {
       if (!target) {
@@ -2852,7 +3119,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return;
       }
       districtFocus = null;
-      sittingAtCampfire = false;
+      clearActiveSeatInternal(true);
+      clearActiveRideInternal(true);
       autoWarpCam = null;
       autoLandingCamYaw = null;
       panelCamSnapshot = null;
@@ -2930,14 +3198,28 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const safeDt = Number.isFinite(rawOpts.dt) ? Math.max(0, Math.min(0.1, rawOpts.dt)) : 0;
       const opts = safeDt === rawOpts.dt ? rawOpts : { ...rawOpts, dt: safeDt };
       curUpdateOpts = opts;
+      lastGetGroundHeightFn = opts.getGroundHeight;
+      if (opts.isWalkable) lastIsWalkableFn = opts.isWalkable;
+      if (opts.getWaterLevel) lastGetWaterLevelFn = opts.getWaterLevel;
+      lastOnSeatChangeFn = opts.onSeatChange ?? null;
+      lastOnRideExitFn = opts.onRideExit ?? null;
+      lastOnRideBannerTextChangeFn = opts.onRideBannerTextChange ?? null;
       if (opts.lifecycle === "suspended") {
         keys.clear();
+        clearActiveSeatInternal(true);
+        clearActiveRideInternal(true);
+        activeCameraOverride = null;
         prevLifecycle = "suspended";
         return;
       }
       if (opts.lifecycle !== prevLifecycle) {
         if (opts.lifecycle === "diving" || opts.lifecycle === "escaping") {
           cineProgress = 0;
+        }
+        if (opts.lifecycle === "escaping" || opts.lifecycle === "closed") {
+          clearActiveSeatInternal(true);
+          clearActiveRideInternal(true);
+          activeCameraOverride = null;
         }
         if (opts.lifecycle === "closed") {
           snapCameraTargetOnNextFrame = true;
@@ -3191,11 +3473,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         prevSpacePressed = spacePressed;
         player.sprinting = keys.has("ShiftLeft") || keys.has("ShiftRight");
 
-        // 불멍 중 WASD/방향키 또는 Space 입력 시 자동 기상!
-        if (sittingAtCampfire && (ix !== 0 || iz !== 0 || spacePressed)) {
-          sittingAtCampfire = false;
-          player.campfireSitSec = 0;
-          opts.onStandUp?.();
+        // 착석 중 WASD/방향키 또는 Space 입력 시 자동 기상(안전 출구로 복귀)
+        if ((activeSeat !== null || sittingAtCampfire) && (ix !== 0 || iz !== 0 || spacePressed)) {
+          const wasCampfire = sittingAtCampfire;
+          clearActiveSeatInternal(true);
+          if (wasCampfire) {
+            opts.onStandUp?.();
+          }
         }
 
         if (ix !== 0 || iz !== 0) {
@@ -3211,11 +3495,66 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const cy = Math.cos(camYaw);
         const sy = Math.sin(camYaw);
 
-        if (sittingAtCampfire) {
-          // 모닥불 벤치 불멍 상태: 벤치에 앉아 모닥불을 바라보며 천천히 시네마틱 오빗
+        if (activeRide !== null) {
+          rideElapsed += opts.dt;
+          const rideInput: WorldRideInput = {
+            forward: -iz,
+            turn: ix,
+            boost: player.sprinting,
+            action: spacePressed,
+            actionEdge: spaceEdge,
+            dt: opts.dt,
+            elapsed: rideElapsed,
+          };
+          const rideEnv: WorldRideEnvironment = {
+            getGroundHeight: opts.getGroundHeight,
+            resolveMovement: opts.resolveMovement,
+            isWalkable: opts.isWalkable ?? (() => true),
+            getWaterLevel: opts.getWaterLevel ?? lastGetWaterLevelFn ?? (() => null),
+          };
+          const pose = activeRide.step(rideInput, rideEnv);
+          if (pose === null) {
+            clearActiveRideInternal(true);
+          } else {
+            activeRidePose = pose;
+            player.x = pose.x;
+            player.y = pose.y + (pose.seatHeight ?? 0);
+            player.z = pose.z;
+            player.yaw = pose.yaw;
+            player.moveSpeed = pose.speed;
+            player.flightRoll = pose.roll ?? 0;
+            player.flightPitch = pose.pitch ?? 0;
+            player.vx = Math.sin(pose.yaw) * pose.speed;
+            player.vz = Math.cos(pose.yaw) * pose.speed;
+            player.vy = 0;
+            player.walking = false;
+            player.flying = false;
+            player.diving = false;
+            player.boosting = false;
+            player.flightAlt = 0;
+            player.onGround = true;
+            if (activeRide.getBannerText) {
+              const nextBanner = activeRide.getBannerText();
+              const nextKo = nextBanner?.ko ?? null;
+              const nextEn = nextBanner?.en ?? null;
+              if (nextKo !== lastRideBannerKo || nextEn !== lastRideBannerEn) {
+                lastRideBannerKo = nextKo;
+                lastRideBannerEn = nextEn;
+                lastOnRideBannerTextChangeFn?.(nextBanner);
+              }
+            }
+            const followStrength = pose.camera?.followYawStrength ?? 0;
+            if (followStrength > 0 && focusManualOrbitTimer <= 0) {
+              const targetBehindYaw = normalizeAngle(pose.yaw + Math.PI);
+              const diffYaw = normalizeAngle(targetBehindYaw - camYaw);
+              camYaw = normalizeAngle(camYaw + diffYaw * (1 - Math.exp(-opts.dt * followStrength)));
+            }
+          }
+        } else if (activeSeat !== null || sittingAtCampfire) {
+          const seat = activeSeat ?? CAMPFIRE_SEAT_SPEC;
           player.campfireSitSec += opts.dt;
-          player.x = CAMPFIRE_BENCH_X;
-          player.z = CAMPFIRE_BENCH_Z;
+          player.x = seat.x;
+          player.z = seat.z;
           player.vx = 0;
           player.vz = 0;
           player.moveSpeed = 0;
@@ -3226,9 +3565,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           player.flightAlt = 0;
           player.flightRoll = 0;
           player.flightPitch = 0;
-          player.yaw = Math.atan2(CAMPFIRE_FIRE_X - CAMPFIRE_BENCH_X, CAMPFIRE_FIRE_Z - CAMPFIRE_BENCH_Z);
-          if (!opts.reducedMotion) {
-            camYaw += opts.dt * 0.14;
+          player.yaw = Math.atan2(seat.faceX - seat.x, seat.faceZ - seat.z);
+          const orbitSpeed = seat.camera?.orbitSpeed ?? 0.14;
+          if (!opts.reducedMotion && orbitSpeed !== 0) {
+            camYaw += opts.dt * orbitSpeed;
           }
         } else if (overviewMode) {
           // 🌠 별빛 상공 자유 비행 (`18.0m`, 에이스 추격 시점 단일화, `WASD` 24m/s ↔ 정지 호버, `Shift` 44m/s, 링 통과 +14m/s, `Space` 배럴롤)
@@ -3547,12 +3887,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
 
       const gy = Math.max(-0.05, opts.getGroundHeight(player.x, player.z));
-      if (!player.flying && !player.diving) {
+      if (!player.flying && !player.diving && activeRidePose === null) {
+        const effectiveFloorY = activeSeat ? opts.getGroundHeight(player.x, player.z) + (activeSeat.yOffset ?? 0) : gy;
         const wasOnGround = player.onGround;
         player.vy -= 17.8 * opts.dt;
         player.y += player.vy * opts.dt;
-        if (player.y <= gy) {
-          player.y = gy;
+        if (player.y <= effectiveFloorY) {
+          player.y = effectiveFloorY;
           player.vy = 0;
           player.onGround = true;
           if (!wasOnGround && jumpedFromGround) {
@@ -4177,6 +4518,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         && !aceChaseFraming
         && !overviewMode
         && !drawerFraming;
+      const isSeatedNow = activeSeat !== null || sittingAtCampfire;
+      const isRidingNow = activeRide !== null && activeRidePose !== null;
       const campfireWithCompanions = sittingAtCampfire && !opts.inputLocked && (opts.companionCount ?? 0) > 0;
       if (customizerFraming) {
         // 실시간 3D 제독 드레스업 / 사령관 선물 클로즈업: 타깃을 카메라 우측 벡터(+cos(camYaw)*0.82, -sin(camYaw)*0.82)로 밀고
@@ -4259,12 +4602,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredTargetX = baseX + Math.cos(camYaw) * drawerLatShift;
         desiredTargetY = baseGy + 1.05;
         desiredTargetZ = baseZ - Math.sin(camYaw) * drawerLatShift;
-      } else if (sittingAtCampfire && !opts.inputLocked) {
-        desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
-        desiredTargetY = gy + (campfireWithCompanions ? 0.85 : 0.92);
-        desiredTargetZ = campfireWithCompanions
-          ? CAMPFIRE_BENCH_Z * 0.35 + CAMPFIRE_FIRE_Z * 0.65
-          : (CAMPFIRE_BENCH_Z + CAMPFIRE_FIRE_Z) * 0.5;
+      } else if (isRidingNow && activeRidePose) {
+        desiredTargetX = activeRidePose.x;
+        desiredTargetY = activeRidePose.y + (activeRidePose.seatHeight ?? 0) + (activeRidePose.camera?.targetHeight ?? 1.0);
+        desiredTargetZ = activeRidePose.z;
+      } else if (isSeatedNow && !opts.inputLocked) {
+        const seat = activeSeat ?? CAMPFIRE_SEAT_SPEC;
+        if (seat.id === CAMPFIRE_SEAT_ID) {
+          desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
+          desiredTargetY = gy + (campfireWithCompanions ? 0.85 : 0.92);
+          desiredTargetZ = campfireWithCompanions
+            ? CAMPFIRE_BENCH_Z * 0.35 + CAMPFIRE_FIRE_Z * 0.65
+            : (CAMPFIRE_BENCH_Z + CAMPFIRE_FIRE_Z) * 0.5;
+        } else {
+          desiredTargetX = seat.x + (seat.faceX - seat.x) * 0.18;
+          desiredTargetY = gy + (seat.yOffset ?? 0) + (seat.camera?.lookHeight ?? 0.9);
+          desiredTargetZ = seat.z + (seat.faceZ - seat.z) * 0.18;
+        }
       } else if (interactingClose && opts.focusActorPos) {
         desiredTargetX = player.x + (opts.focusActorPos.x - player.x) * 0.42;
         desiredTargetZ = player.z + (opts.focusActorPos.z - player.z) * 0.42;
@@ -4341,8 +4695,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                         ? districtFocus.dist
                         : drawerFraming
                           ? drawerResolvedDist
-                          : sittingAtCampfire && !opts.inputLocked
-                              ? (campfireWithCompanions ? 4.9 + Math.min(3.3, (opts.companionCount ?? 0) * 0.44) : 4.45)
+                          : isRidingNow && activeRidePose?.camera?.dist !== undefined
+                            ? activeRidePose.camera.dist
+                            : isSeatedNow && !opts.inputLocked
+                              ? (activeSeat && activeSeat.id !== CAMPFIRE_SEAT_ID
+                                  ? (activeSeat.camera?.dist ?? 4.6)
+                                  : (campfireWithCompanions ? 4.9 + Math.min(3.3, (opts.companionCount ?? 0) * 0.44) : 4.45))
                               : opts.cameraMode === "orbit"
                                 ? Math.max(28, camDist * 2.65)
                                 : focusDist;
@@ -4365,14 +4723,18 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                         ? districtFocus.pitch
                         : drawerFraming
                           ? drawerResolvedPitch
-                          : sittingAtCampfire && !opts.inputLocked
-                              ? (campfireWithCompanions ? 0.37 : 0.26)
+                          : isRidingNow && activeRidePose?.camera?.pitch !== undefined
+                            ? activeRidePose.camera.pitch
+                            : isSeatedNow && !opts.inputLocked
+                              ? (activeSeat && activeSeat.id !== CAMPFIRE_SEAT_ID
+                                  ? (activeSeat.camera?.pitch ?? 0.25)
+                                  : (campfireWithCompanions ? 0.37 : 0.26))
                               : opts.cameraMode === "orbit"
                                 ? Math.max(0.54, camPitch)
                                 : camPitch;
       const modeLerp = reduceMotion
         ? 1
-        : 1 - Math.exp(-opts.dt * (takeoffCharging ? 12.5 : takeoffAscending ? 13.5 : player.diving ? 6.8 : aceChaseFraming || overviewMode ? 7.5 : cinemaFraming ? 2.2 : sittingAtCampfire ? 4.5 : inFocusFraming ? 7.2 : 9.0));
+        : 1 - Math.exp(-opts.dt * (takeoffCharging ? 12.5 : takeoffAscending ? 13.5 : player.diving ? 6.8 : aceChaseFraming || overviewMode ? 7.5 : cinemaFraming ? 2.2 : isSeatedNow ? 4.5 : inFocusFraming ? 7.2 : 9.0));
       smoothedEffDist += (desiredEffDist - smoothedEffDist) * modeLerp;
       smoothedEffPitch += (desiredEffPitch - smoothedEffPitch) * modeLerp;
 
@@ -4391,11 +4753,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                   ? (player.sprinting && player.moveSpeed > 2 ? 60 : 52) + ringBurstFov
                   : drawerFraming && opts.focusActorPos
                     ? drawerFitFov
-                    : sittingAtCampfire && !opts.inputLocked
-                      ? 42
-                      : player.sprinting && player.walking
-                        ? 49
-                        : 44;
+                    : isRidingNow && activeRidePose?.camera?.fov !== undefined
+                      ? activeRidePose.camera.fov
+                      : isSeatedNow && !opts.inputLocked
+                        ? (activeSeat?.camera?.fov ?? 42)
+                        : player.sprinting && player.walking
+                          ? 49
+                          : 44;
       // (#10) 저모션 모드에서는 급격한 FOV 변화폭을 25% 수준으로 부드럽게 완화 (포토 모드 수동 FOV는 즉시 반영)
       // 드로어 2샷 투영 맞춤 FOV는 연출이 아니라 가시 영역 보장값이라 저모션 완화 없이 그대로 쓴다.
       const desiredFov = photoFovOverride !== null
@@ -5200,8 +5564,25 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const rawSkyLookLift = Math.min(pitchDip, Math.max(0, baseCyPos - rawCyPos));
       const skyLookLift = Math.max(0, rawSkyLookLift - terrainSightLift * 0.85);
 
-      opts.camera.position.set(cxPos, cyPos, czPos);
-      opts.camera.lookAt(lookX, lookY + skyLookLift, lookZ);
+      if (activeCameraOverride !== null && opts.lifecycle === "open") {
+        const overrideFov = activeCameraOverride.fov ?? 42;
+        if (Math.abs(opts.camera.fov - overrideFov) > 0.05) {
+          opts.camera.fov += (overrideFov - opts.camera.fov) * (reduceMotion ? 1 : Math.min(1, opts.dt * 8));
+          opts.camera.updateProjectionMatrix();
+        }
+        const lerpK = reduceMotion ? 1 : 1 - Math.exp(-opts.dt * 8.0);
+        opts.camera.position.x += (activeCameraOverride.posX - opts.camera.position.x) * lerpK;
+        opts.camera.position.y += (activeCameraOverride.posY - opts.camera.position.y) * lerpK;
+        opts.camera.position.z += (activeCameraOverride.posZ - opts.camera.position.z) * lerpK;
+        opts.camera.lookAt(
+          activeCameraOverride.lookAtX,
+          activeCameraOverride.lookAtY,
+          activeCameraOverride.lookAtZ,
+        );
+      } else {
+        opts.camera.position.set(cxPos, cyPos, czPos);
+        opts.camera.lookAt(lookX, lookY + skyLookLift, lookZ);
+      }
     },
     dispose() {
       window.removeEventListener("keydown", onKeyDown);

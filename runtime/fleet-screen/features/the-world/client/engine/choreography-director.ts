@@ -373,6 +373,26 @@ export interface ChoreographyDirector {
   /** 함께 산책 · 모닥불 합석 · 하늘 순찰 V자 편대 동행 사령관 목록 지정 (빈 배열이면 전원 해산). */
   setCompanionActors(actorIds: readonly string[]): void;
   getCompanionActorIds(): readonly string[];
+  /** 공용 활동 틀의 쉬는 몽글 대여 이동 목표 지정(`null`이면 해제해 원래 배회·동행으로 복귀). */
+  setActivityLeaseTarget(
+    actorId: string,
+    target: { readonly tx: number; readonly tz: number; readonly faceX?: number | undefined; readonly faceZ?: number | undefined } | null,
+  ): void;
+  /** 대여 중인 쉬는 몽글을 걸을 수 있는 자리로 즉시 배치한다. */
+  placeActivityActor(
+    actorId: string,
+    x: number,
+    z: number,
+    faceX?: number,
+    faceZ?: number,
+  ): boolean;
+  /** 대여 중인 쉬는 몽글의 공용 이모트(`ActorEmoteKind`) 재생. */
+  playActivityActorEmote(actorId: string, kind: ActorEmoteKind, durationSec?: number): boolean;
+  /** 대여 중인 쉬는 몽글의 짧은 말풍선 표시. */
+  setActivityActorSpeech(actorId: string, text: string, durationSec?: number): boolean;
+  /** 숨바꼭질 등 활동 중 이름표 숨김 상태 설정·조회. */
+  setActorLabelHidden(actorId: string, hidden: boolean): void;
+  isActorLabelHidden(actorId: string): boolean;
   /** 단체 포토 스튜디오 포즈: 반경 18m 이내 사령관/NPC가 카메라를 바라보며 2.8초간 `cheer` 포즈. */
   triggerPhotoGroupPose(cameraX: number, cameraZ: number): number;
   /** 제독 이모트 휠 떼창 리액션: 반경 11m 이내 사령관들이 이모트에 맞춰 함께 환호/손흔들기/회전 리액션. */
@@ -688,6 +708,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const pendingTimers = new Set<number>();
   let currentWeather: WorldWeatherMode = "clear";
   let companionActorIds: string[] = [];
+  const activityLeasedTargets = new Map<
+    string,
+    { tx: number; tz: number; faceX?: number | undefined; faceZ?: number | undefined }
+  >();
+  const activityHiddenLabels = new Set<string>();
   let lastCompanionGroundHeight: ((x: number, z: number) => number) | null = null;
   const companionStates = new Map<string, {
     barrelDelay: number;
@@ -3369,6 +3394,66 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     spawnCourierArc,
     setCompanionActors,
     getCompanionActorIds,
+    setActivityLeaseTarget(actorId, target) {
+      if (!target) {
+        activityLeasedTargets.delete(actorId);
+        return;
+      }
+      activityLeasedTargets.set(actorId, {
+        tx: target.tx,
+        tz: target.tz,
+        faceX: target.faceX,
+        faceZ: target.faceZ,
+      });
+    },
+    placeActivityActor(actorId, x, z, faceX, faceZ) {
+      const m = motions.get(actorId);
+      if (!m) return false;
+      m.x = x;
+      m.z = z;
+      m.tx = x;
+      m.tz = z;
+      m.flightAlt = 0;
+      m.flightRoll = 0;
+      m.flightPitch = 0;
+      m.moving = false;
+      m.moveSpeed = 0;
+      if (faceX !== undefined && faceZ !== undefined) {
+        m.yaw = Math.atan2(faceX - x, faceZ - z);
+      }
+      const ps = patrolStates.get(actorId);
+      if (ps) {
+        ps.route.length = 0;
+        ps.waitTimer = 0.5;
+      }
+      activityLeasedTargets.set(actorId, { tx: x, tz: z, faceX, faceZ });
+      return true;
+    },
+    playActivityActorEmote(actorId, kind, durationSec = 1.8) {
+      const m = motions.get(actorId);
+      if (!m) return false;
+      triggerActorEmote(actorId, kind, Math.max(0.2, Math.min(8, durationSec)));
+      if (kind === "cheer" || kind === "star_hop" || kind === "spin" || kind === "twirl") {
+        m.hopBoost = Math.max(m.hopBoost, 0.85);
+      }
+      return true;
+    },
+    setActivityActorSpeech(actorId, text, durationSec = 3.5) {
+      const m = motions.get(actorId);
+      if (!m) return false;
+      if (m.speechTimer < 900) {
+        m.speech = text;
+        m.speechTimer = Math.max(0.5, Math.min(12, durationSec));
+      }
+      return true;
+    },
+    setActorLabelHidden(actorId, hidden) {
+      if (hidden) activityHiddenLabels.add(actorId);
+      else activityHiddenLabels.delete(actorId);
+    },
+    isActorLabelHidden(actorId) {
+      return activityHiddenLabels.has(actorId);
+    },
     triggerPhotoGroupPose,
     triggerAdmiralEmoteReaction,
     triggerWelcomeBriefing,
@@ -3656,6 +3741,66 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           // 대화/상호작용 포커스 대상은 기존 길거리 잡담 말풍선을 즉시 정리해 3D 얼굴·이름표 가림을 방지한다
           m.speech = "";
           m.speechTimer = 0;
+        }
+
+        // 공용 활동 틀이 대여한 쉬는 몽글의 이동·표정 처리(대화 포커스나 점호·원탁 시 양보)
+        const leaseTarget = !isFocused ? activityLeasedTargets.get(m.spec.id) : undefined;
+        if (leaseTarget) {
+          const anim = getOrCreateAnimState(m.spec.id);
+          advanceActorReactionTimers(anim, dt);
+          const dx = leaseTarget.tx - m.x;
+          const dz = leaseTarget.tz - m.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.22) {
+            const speed = Math.min(3.2, Math.max(1.4, dist * 1.4));
+            const step = Math.min(dist, speed * dt);
+            const next = resolveMovement(m.x, m.z, m.x + (dx / dist) * step, m.z + (dz / dist) * step, 0.44);
+            m.x = next.x;
+            m.z = next.z;
+            m.tx = leaseTarget.tx;
+            m.tz = leaseTarget.tz;
+            m.moving = true;
+            m.moveSpeed = speed;
+            const targetYaw = Math.atan2(dx, dz);
+            let dyaw = targetYaw - m.yaw;
+            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+            m.yaw += dyaw * Math.min(1, dt * 8.5);
+          } else {
+            m.tx = m.x;
+            m.tz = m.z;
+            m.moving = false;
+            m.moveSpeed = 0;
+            if (leaseTarget.faceX !== undefined && leaseTarget.faceZ !== undefined) {
+              const targetYaw = Math.atan2(leaseTarget.faceX - m.x, leaseTarget.faceZ - m.z);
+              let dyaw = targetYaw - m.yaw;
+              while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+              while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+              m.yaw += dyaw * Math.min(1, dt * 7.5);
+            }
+          }
+          m.flightAlt = 0;
+          m.flightRoll = 0;
+          m.flightPitch = 0;
+          if (anim.emoteTimer > 0 && anim.emoteKind) {
+            m.worldAnim = anim.emoteKind;
+            m.animPhase = anim.emoteElapsed;
+            m.expression = anim.emoteKind === "doze" ? "sleepy" : "happy";
+            m.blush = anim.emoteKind === "doze" ? 0.2 : 0.45;
+          } else if (m.moving) {
+            m.worldAnim = "walk";
+            m.animPhase = 0;
+            m.expression = "happy";
+            m.blush = 0.2;
+          } else {
+            m.worldAnim = "idle";
+            m.animPhase = 0;
+            m.expression = "happy";
+            m.blush = 0.2;
+          }
+          m.gazeTargetX = leaseTarget.faceX ?? null;
+          m.gazeTargetZ = leaseTarget.faceZ ?? null;
+          continue;
         }
 
         // 동행 사령관 편대(함께 산책 V자 행렬 · 모닥불 합석 · 하늘 순찰 V자 편대 비행 · 작업 시 개별 자동 복귀)
@@ -5945,6 +6090,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       navGrid = null;
       companionActorIds.length = 0;
       companionStates.clear();
+      activityLeasedTargets.clear();
+      activityHiddenLabels.clear();
       welcomeBriefing = null;
       projectiles.length = 0;
       particles.length = 0;

@@ -26,6 +26,7 @@ export interface RegionField {
   regionAt(x: number, z: number): WorldRegionId | null;
   height(x: number, z: number, baseY: number): number;
   deckHeight(x: number, z: number): number | null;
+  waterLevel(x: number, z: number): number | null;
   isBlocked(x: number, z: number, groundY: GroundSampler): boolean;
   surface(x: number, z: number): RegionSurface | null;
   /** 초원의 풀·들꽃을 남길 비율. 지역 밖은 1. */
@@ -78,6 +79,18 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       const region = find(x, z);
       if (!region) return null;
       return region.definition.ground.deckHeight?.(x - region.placement.x, z - region.placement.z) ?? null;
+    },
+    waterLevel(x, z) {
+      const region = find(x, z);
+      if (region) {
+        return region.definition.ground.waterLevel?.(x - region.placement.x, z - region.placement.z) ?? null;
+      }
+      for (let i = 0; i < outerRegions.length; i += 1) {
+        const { definition, placement } = outerRegions[i]!;
+        const level = definition.ground.outer!.waterLevel(x - placement.x, z - placement.z);
+        if (level !== null) return level;
+      }
+      return null;
     },
     isBlocked(x, z, groundY) {
       const region = find(x, z);

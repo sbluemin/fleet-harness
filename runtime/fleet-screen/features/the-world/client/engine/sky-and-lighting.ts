@@ -557,6 +557,10 @@ export interface SkyAndLightingRig {
   snap(timeMode: WorldTimeMode, elapsed: number): void;
   /** 길드 회관 너머 하늘에 반투명 7색 파스텔 무지개 아치를 띄운다 (1 draw call). */
   triggerRainbow(durationSec?: number): void;
+  /** 비 갠 뒤 자동 원경 무지개 또는 축하 무지개가 현재 활성 상태인지 반환한다. */
+  isRainbowActive(): boolean;
+  /** 비 갠 뒤 자동 원경 무지개의 시각 표시만 억제한다(축하용 `triggerRainbow`는 유지). */
+  setAutoRainbowSuppressed(suppressed: boolean): void;
   update(
     dt: number,
     elapsed: number,
@@ -1213,6 +1217,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: RAINBOW_FRAGMENT,
   });
   const rainbowMesh = new Mesh(rainbowGeo, rainbowMat);
+  rainbowMesh.name = "world-sky-rainbow";
   rainbowMesh.position.set(0, -6.0, WORLD_RAINBOW_Z);
   rainbowMesh.scale.setScalar(2.1);
   rainbowMesh.rotation.y = 0.06;
@@ -1223,6 +1228,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
   let rainbowAge = 0;
   let rainbowDuration = 0;
+  let rainbowSource: "none" | "auto" | "manual" = "none";
+  let autoRainbowSuppressed = false;
 
   // 밤하늘 북쪽~동서 넓은 방위각 상공(반경 415..465m) 물결치는 GLSL3 다중 커튼 오로라 리본 (176m 전역 어디서나 원경 감상)
   const auroraGeo = new CylinderGeometry(WORLD_AURORA_TOP_RADIUS, WORLD_AURORA_BOTTOM_RADIUS, 156, 128, 12, true, Math.PI * 0.22, Math.PI * 1.56);
@@ -1416,6 +1423,10 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         // 비가 맑게 개면 하늘에 깜짝 파스텔 무지개 선물!
         rainbowAge = 0;
         rainbowDuration = 18;
+        rainbowSource = "auto";
+        if (autoRainbowSuppressed) {
+          rainbowMesh.visible = false;
+        }
       }
     },
     snap(timeMode, elapsed) {
@@ -1437,6 +1448,16 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     triggerRainbow(durationSec = 16) {
       rainbowAge = 0;
       rainbowDuration = Math.max(4, durationSec);
+      rainbowSource = "manual";
+    },
+    isRainbowActive() {
+      return rainbowDuration > 0 && rainbowAge < rainbowDuration;
+    },
+    setAutoRainbowSuppressed(suppressed) {
+      autoRainbowSuppressed = suppressed;
+      if (suppressed && rainbowSource === "auto") {
+        rainbowMesh.visible = false;
+      }
     },
     update(dt, elapsed, timeMode, playerPos, commanderPositions, cameraQuat, cameraPos) {
       const target = resolveTargetBlend(timeMode, elapsed);
@@ -1867,14 +1888,16 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         rainbowAge += dt;
         if (rainbowAge >= rainbowDuration) {
           rainbowDuration = 0;
+          rainbowSource = "none";
           rainbowMesh.visible = false;
           rainbowMat.uniforms["uAlpha"]!.value = 0;
         } else {
           const fadeIn = Math.min(1, rainbowAge / 1.4);
           const fadeOut = Math.min(1, (rainbowDuration - rainbowAge) / 2.2);
           const alpha = Math.min(fadeIn, fadeOut) * (1.0 - night * 0.45);
-          rainbowMesh.visible = alpha > 0.01;
-          rainbowMat.uniforms["uAlpha"]!.value = alpha;
+          const suppressVisual = autoRainbowSuppressed && rainbowSource === "auto";
+          rainbowMesh.visible = !suppressVisual && alpha > 0.01;
+          rainbowMat.uniforms["uAlpha"]!.value = suppressVisual ? 0 : alpha;
           rainbowMat.uniforms["uTime"]!.value = elapsed;
         }
       }

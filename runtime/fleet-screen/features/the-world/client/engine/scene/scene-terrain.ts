@@ -324,6 +324,22 @@ export function getGroundHeight(ctx: SceneContext, x: number, z: number): number
   return bridgeY !== null ? Math.max(terrainY, bridgeY) : terrainY;
 }
 
+export function getWaterLevel(ctx: SceneContext, x: number, z: number): number | null {
+  const { brookScratchWater } = ctx.terrain;
+  const { regionField } = ctx.regions;
+  const regionWater = regionField.waterLevel(x, z);
+  if (regionWater !== null) {
+    return getTerrainBaseHeight(ctx, x, z) < regionWater ? regionWater : null;
+  }
+  if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5 && z > BROOK_REACH_MIN_Z && z < BROOK_REACH_MAX_Z) {
+    const bp = brookProfileInto(x, brookScratchWater);
+    if (Math.abs(z - bp.centerZ) < bp.halfWidth * 1.48 + 0.35 && getTerrainBaseHeight(ctx, x, z) < -0.02) {
+      return -0.045;
+    }
+  }
+  return null;
+}
+
 export function isOnDeck(ctx: SceneContext, x: number, z: number): boolean {
   const { regionField } = ctx.regions;
   return getBridgeDeckHeight(x, z) !== null || regionField.deckHeight(x, z) !== null;
