@@ -161,7 +161,12 @@ export function createCompanionNoticeCollector(
         if (item?.status !== "completed" || item.excludedAt !== undefined) continue;
         if (!last || (item.completedAt ?? item.updatedAt) > (last.completedAt ?? last.updatedAt)) last = item;
       }
-      if (last) onTaskCompleted(task, last.id);
+      // 작전 목록이 위임 갱신보다 앞서도 소속 위임의 id로 같은 작전을 열 수 있다.
+      const target = last?.id ?? task.delegationIds?.findLast((id) => {
+        const item = items.get(id);
+        return item?.excludedAt === undefined && item?.status !== "failed" && item?.status !== "cancelled";
+      });
+      if (target) onTaskCompleted(task, target);
     }
   };
 
