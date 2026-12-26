@@ -1700,18 +1700,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatIdleTimer = null;
   };
 
+  // Windows에서는 새로 만든 창이 로드되는 동안 단축키 직후 친 앞 글자가 사라진다.
+  // 단축키가 켜져 있는 동안은 미리 만든 창을 유지하고, macOS와 단축키를 끈 경우는 20초 뒤 거둔다.
+  const keepsPreparedChat = (): boolean => platform === "win32" && shortcutEnabled;
+
   /**
    * 제독에 커서가 오면 숨긴 창을 미리 만든다. 누르자마자 친 첫 글자가 사라지지 않게 한다.
-   * 누르지 않으면 곧 거두어, 쓰지 않는 동안에는 메모리를 쥐지 않는다.
+   * macOS와 단축키를 끈 경우는 누르지 않으면 곧 거두어, 쓰지 않는 동안에는 메모리를 쥐지 않는다.
    */
   const prepareChat = (): void => {
     if (chatOpen || quitting || disposed || !sessionActive) return;
     if (!chatWindow || chatWindow.isDestroyed()) createChat(computeCompanionChatBounds(workArea, null, preferredSize));
     else if (chatMayHoldDraft) return;
     stopIdleChat();
+    if (keepsPreparedChat()) return;
     chatIdleTimer = setTimeout(() => {
       chatIdleTimer = null;
-      if (!chatOpen && !chatMayHoldDraft) destroyChatWindow();
+      if (!chatOpen && !chatMayHoldDraft && !keepsPreparedChat()) destroyChatWindow();
     }, CHAT_IDLE_MS);
   };
 
@@ -2224,6 +2229,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (changed) {
         savePrefs();
         syncGlobalShortcut();
+        if (platform === "win32" && sessionActive && !chatOpen && !chatMayHoldDraft) {
+          if (keepsPreparedChat() || (chatWindow && !chatWindow.isDestroyed())) prepareChat();
+        }
         emitStateChanged();
       }
       return currentState();
