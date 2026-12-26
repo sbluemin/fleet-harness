@@ -215,7 +215,7 @@ internal class RemoteConnection(
     val uri = try { URI(value) } catch (_: Exception) { throw ConnectionFailure("remote_link_unverified") }
     val port = if (uri.port == -1) 443 else uri.port
     if (uri.scheme != "https" || uri.rawUserInfo != null || uri.rawFragment != null ||
-      !uri.host.equals(target.hostname, ignoreCase = true) || port != target.port) {
+      !uri.host?.unbracketHost().equals(target.hostname, ignoreCase = true) || port != target.port) {
       throw ConnectionFailure("remote_link_host_mismatch")
     }
     val renderedHost = if (target.hostname.contains(':')) "[${target.hostname}]" else target.hostname
@@ -290,7 +290,7 @@ internal class RemoteConnection(
 
   private class StrictHostnameVerifier(private val target: PersistedTarget) : HostnameVerifier {
     override fun verify(hostname: String?, session: SSLSession?): Boolean {
-      if (hostname == null || session == null || !hostname.equals(target.hostname, ignoreCase = true)) return false
+      if (hostname == null || session == null || !hostname.unbracketHost().equals(target.hostname, ignoreCase = true)) return false
       val leaf = session.peerCertificates.firstOrNull() as? X509Certificate ?: return false
       return try {
         CertificatePolicy.verifyLeaf(leaf, target)

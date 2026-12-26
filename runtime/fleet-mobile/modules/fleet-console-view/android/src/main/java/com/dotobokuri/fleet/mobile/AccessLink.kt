@@ -7,6 +7,9 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
+// URI and TLS APIs can return the same IPv6 literal with or without brackets.
+internal fun String.unbracketHost(): String = removeSurrounding("[", "]")
+
 internal data class AccessTarget(
   val origin: String,
   val hostname: String,
@@ -103,7 +106,7 @@ internal object AccessLink {
     invalidUnless(uri.scheme == "https" && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
     invalidUnless(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
     val rawHost = uri.host?.lowercase() ?: invalid()
-    val host = if (rawHost.startsWith("[") && rawHost.endsWith("]")) rawHost.slice(1 until rawHost.lastIndex) else rawHost
+    val host = rawHost.unbracketHost()
     val port = if (uri.port == -1) 443 else uri.port
     invalidUnless(port in 1..65535)
     val renderedHost = if (host.contains(':')) "[$host]" else host

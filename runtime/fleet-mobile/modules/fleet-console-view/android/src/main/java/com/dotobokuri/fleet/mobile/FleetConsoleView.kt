@@ -349,7 +349,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       }
       if (hostStartInFlight) return@post
       val assets = embeddedAssets ?: FleetMobileWarmup.takeOrLoadAssets(context.assets).also { embeddedAssets = it }
-      if (assets != null) {
+      if (assets != null && pendingLinks.beginRetry()) {
         startHost(assets)
       } else {
         emit("error", code = "remote_host_unavailable")

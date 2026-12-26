@@ -700,7 +700,11 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
 
   public func retry() {
     main {
-      guard !self.detached, let gw = self.gateway else { return }
+      guard !self.detached else { return }
+      guard let gw = self.gateway else {
+        if self.pendingLinks.beginRetry() { self.startGatewayAndMount() }
+        return
+      }
       guard let view = self.webView else {
         self.mountWebView(gateway: gw, recovered: false)
         return

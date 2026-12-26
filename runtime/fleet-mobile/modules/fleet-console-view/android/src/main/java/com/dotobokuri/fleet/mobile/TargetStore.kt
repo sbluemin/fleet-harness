@@ -507,7 +507,7 @@ internal class TargetStore(
     val port = if (uri.port == -1) 443 else uri.port
     return uri.scheme == "https" && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
       (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
-      uri.host.equals(target.hostname, ignoreCase = true) && port == target.port &&
+      uri.host?.unbracketHost().equals(target.hostname, ignoreCase = true) && port == target.port &&
       target.port in 1..65535 && target.fingerprint.matches(Regex("^[0-9A-F]{64}$")) &&
       target.label.isNotBlank() && target.label.length <= 48 &&
       ServersBridge.validId(target.id)

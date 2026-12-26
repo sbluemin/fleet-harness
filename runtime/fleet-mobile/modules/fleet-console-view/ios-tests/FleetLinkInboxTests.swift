@@ -154,6 +154,7 @@ final class FleetLinkInboxTests: XCTestCase {
     XCTAssertEqual(queue.pendingCount(), 2)
 
     XCTAssertNil(queue.onDetached())
+    XCTAssertFalse(queue.beginRetry())
     XCTAssertEqual(queue.pendingCount(), 0)
     XCTAssertNil(queue.enqueueOrTarget("fleet://join?code=tok3"))
     XCTAssertEqual(queue.pendingCount(), 0)
@@ -173,5 +174,8 @@ final class FleetLinkInboxTests: XCTestCase {
     XCTAssertEqual(queue.pendingCount(), 0)
     XCTAssertNil(queue.activate(FakeGateway("gw-late")))
     XCTAssertEqual(queue.pendingCount(), 0)
+    XCTAssertTrue(queue.beginRetry())
+    XCTAssertFalse(queue.beginRetry())
+    XCTAssertEqual(queue.activate(FakeGateway("retry")), [])
   }
 }

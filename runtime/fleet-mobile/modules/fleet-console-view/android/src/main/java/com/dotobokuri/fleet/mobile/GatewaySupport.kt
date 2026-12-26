@@ -289,7 +289,7 @@ internal object GatewayPolicy {
   private fun originOf(uri: URI): String {
     if (uri.scheme != "https" || uri.rawUserInfo != null || uri.host == null) throw IllegalArgumentException("invalid_location")
     val port = if (uri.port == -1) 443 else uri.port
-    val host = if (uri.host.contains(':')) "[${uri.host}]" else uri.host
+    val host = if (uri.host.contains(':')) "[${uri.host.unbracketHost()}]" else uri.host
     return if (port == 443) "https://$host" else "https://$host:$port"
   }
 }

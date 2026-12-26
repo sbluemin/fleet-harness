@@ -83,6 +83,7 @@ class FleetLinkActivityTest {
     assertEquals(2, queue.pendingCount())
 
     assertNull(queue.onDetached())
+    assertEquals(false, queue.beginRetry())
     assertEquals(0, queue.pendingCount())
     assertNull(queue.enqueueOrTarget("fleet://join?code=tok3"))
     assertEquals(0, queue.pendingCount())
@@ -102,6 +103,9 @@ class FleetLinkActivityTest {
     assertNull(queue.enqueueOrTarget("fleet://join?code=tok3"))
     assertEquals(0, queue.pendingCount())
     assertNull(queue.activate("gw-late"))
+    assertEquals(true, queue.beginRetry())
+    assertEquals(false, queue.beginRetry())
+    assertEquals(emptyList<String>(), queue.activate("retry"))
     assertEquals(0, queue.pendingCount())
   }
 

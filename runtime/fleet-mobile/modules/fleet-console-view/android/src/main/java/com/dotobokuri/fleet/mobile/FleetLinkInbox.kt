@@ -59,6 +59,14 @@ internal class PendingLinkQueue<T : Any>(
   private val queue = ArrayDeque<String>()
   private var target: T? = null
   private var closed = false
+  private var detached = false
+
+  @Synchronized
+  fun beginRetry(): Boolean {
+    if (!closed || detached) return false
+    closed = false
+    return true
+  }
 
   /**
    * Returns the active gateway if already started; otherwise buffers [link] up to [maxEntries]
@@ -103,6 +111,7 @@ internal class PendingLinkQueue<T : Any>(
   @Synchronized
   fun onDetached(): T? {
     val previous = target
+    detached = true
     closed = true
     target = null
     queue.clear()

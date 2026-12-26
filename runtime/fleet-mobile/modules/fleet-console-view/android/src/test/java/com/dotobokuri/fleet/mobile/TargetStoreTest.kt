@@ -25,6 +25,15 @@ class TargetStoreTest {
     if (logs == null) TargetStore(context) else TargetStore(context) { logs.add(it) }
 
   @Test
+  fun pairsIpv6LiteralWithoutAcceptingAnotherHost() {
+    preferences().edit().clear().commit()
+    val ipv6 = target("https://[fd00::1]:4310", "fd00::1", 4310)
+    assertNull(store().upsertServer(ipv6.copy(hostname = "fd00::2")))
+    assertEquals(ipv6.id, store().upsertServer(ipv6)?.id)
+    assertEquals(ipv6.hostname, store().findById(ipv6.id)?.hostname)
+  }
+
+  @Test
   fun migratesLegacySingleTargetIntoDeckAndDropsOldKey() {
     preferences().edit().clear().commit()
     val legacy = JSONObject()

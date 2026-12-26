@@ -233,7 +233,7 @@ internal object ConsoleWebViewConfig {
   }
 
   fun sameRemoteOrigin(uri: Uri, target: PersistedTarget): Boolean {
-    if (uri.scheme != "https" || !uri.host.equals(target.hostname, ignoreCase = true)) return false
+    if (uri.scheme != "https" || !uri.host?.unbracketHost().equals(target.hostname, ignoreCase = true)) return false
     val port = if (uri.port == -1) 443 else uri.port
     return port == target.port && uri.encodedUserInfo == null
   }

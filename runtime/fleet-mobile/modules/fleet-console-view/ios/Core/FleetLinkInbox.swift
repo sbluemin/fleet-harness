@@ -96,6 +96,15 @@ public final class PendingLinkQueue<Target: AnyObject>: @unchecked Sendable {
   private var queue: [String] = []
   private var target: Target?
   private var closed = false
+  private var detached = false
+
+  /// 이전 시도의 링크를 되살리지 않고 실패한 부팅만 다시 시작한다.
+  public func beginRetry() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard closed, !detached else { return false }
+    closed = false
+    return true
+  }
 
   public init(maxEntries: Int = PendingLinkQueue.defaultMaxEntries) {
     precondition(maxEntries > 0, "maxEntries must be positive")
@@ -142,6 +151,7 @@ public final class PendingLinkQueue<Target: AnyObject>: @unchecked Sendable {
   public func onDetached() -> Target? {
     lock.lock(); defer { lock.unlock() }
     let previous = target
+    detached = true
     closed = true
     target = nil
     queue.removeAll()
