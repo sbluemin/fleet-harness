@@ -582,10 +582,11 @@ describe("companion controller: default off, overlay visibility, click-through, 
     chat.webContents.emit("did-finish-load");
 
     const targetPush = chat.webContents.sent.find((m) => m.envelope.topic === "companion.chatTargetChanged");
-    expect(targetPush?.envelope.payload).toEqual({
+    expect(targetPush?.envelope.payload).toMatchObject({
       talk: { ...ADMIRAL_TALK_AWAY, form: "chat", notice: { kind: "ask", id: "branch:ask" }, selectionNonce: 2 },
       connectionId: "home",
       card: controller.getChatBootstrapData().card,
+      hop: { phase: "open", anchor: { x: 200, y: 200 } },
     });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and leaves the Admiral reachable.
@@ -604,7 +605,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.talk({ event: { type: "chat" }, anchor: { x: 300, y: 300 } });
     expect(chat.win.isVisible()).toBe(true);
     expect(chat.webContents.sent.findLast((m) => m.envelope.topic === "companion.chatTargetChanged")?.envelope.payload)
-      .toEqual({ talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 }, connectionId: "home", card: controller.getChatBootstrapData().card });
+      .toMatchObject({
+        talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 },
+        connectionId: "home",
+        card: controller.getChatBootstrapData().card,
+        hop: { phase: "open", anchor: { x: 300, y: 300 } },
+      });
     chat.emit("blur");
     expect(chat.win.isVisible()).toBe(true);
     expect(controller.getState().chatOpen).toBe(true);
@@ -1003,6 +1009,114 @@ describe("companion controller: default off, overlay visibility, click-through, 
     }
   });
 
+  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", () => {
+    vi.useFakeTimers();
+    try {
+      const areas = [
+        { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 },
+        { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 2 },
+      ];
+      let cursor = { x: 400, y: 300 };
+      const displays: CompanionDisplaySource = {
+        getPrimaryWorkArea: () => areas[0]!,
+        getAllDisplays: () => [
+          { id: 1, primary: true, workArea: areas[0]!, bounds: areas[0]! },
+          { id: 2, primary: false, workArea: areas[1]!, bounds: areas[1]! },
+        ],
+        getDisplayMatching: (bounds) => {
+          const hit = bounds.x >= 1440 ? 1 : 0;
+          return { id: hit + 1, primary: hit === 0, workArea: areas[hit]!, bounds: areas[hit]! };
+        },
+        getCursorScreenPoint: () => cursor,
+        subscribe: () => () => undefined,
+      };
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const targets: Array<{ talk: AdmiralTalk; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
+      let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
+      const controller = createCompanionController({
+        platform: "win32",
+        store: { load: () => saved, save: (next) => { saved = next; } },
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays,
+        createOverlayWindow: (workArea) => {
+          const fake = createFakeOverlayWindow(workArea);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => {
+          const fake = createFakeChatWindow(bounds);
+          fake.focusCalls.mockImplementation(() => fake.emit("focus"));
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: vi.fn(),
+        getBridge: () => ({
+          attach: () => () => undefined,
+          emit: (topic: string, payload: unknown) => {
+            if (topic === "companion.chatTargetChanged") targets.push(payload as typeof targets[number]);
+          },
+        }) as unknown as ScreenBridge,
+      });
+      const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
+      controller.enter();
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: near });
+      const chat = chats[0]!;
+      const openSeq = targets.at(-1)!.hop!.seq;
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      const lastShape = () => vi.mocked(chat.win.setShape!).mock.calls.at(-1)?.[0];
+      expect(lastShape()).toEqual([{ x: 0, y: 0, width: 1440, height: 900 }]);
+
+      // Stale seq is ignored; drawn hides the overlay Admiral; landed clips Windows shape back to card.
+      controller.chatHop({ phase: "drawn", seq: openSeq + 99 });
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.chatHop({ phase: "drawn", seq: openSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      controller.chatHop({ phase: "landed", seq: openSeq });
+      expect(lastShape()?.[0]?.width).toBeLessThan(1440);
+
+      // Dragging the chat card onto the second display moves both windows and keeps the anchor inside it.
+      controller.moveChat({ x: 100, y: 100, phase: "start" });
+      cursor = { x: 1600, y: 200 };
+      controller.moveChat({ x: 1500, y: 120, phase: "move", dragging: true });
+      controller.moveChat({ x: 200, y: 120, phase: "end" });
+      expect(chat.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+      expect(overlays[0]!.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+
+      // Closing holds the overlay Admiral hidden until gone + DRAWN_MS * 2; rapid reopen cancels hide.
+      const hidesBefore = chat.hideCalls.mock.calls.length;
+      controller.talk({ event: { type: "close" } });
+      expect(targets.at(-1)!.hop?.phase).toBe("close");
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      controller.talk({ event: { type: "chat" } });
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      vi.advanceTimersByTime(1_000);
+      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore);
+
+      // Final close finishes cleanly after gone and DRAWN_MS * 2.
+      controller.talk({ event: { type: "close" } });
+      const finalCloseSeq = targets.at(-1)!.hop!.seq;
+      controller.chatHop({ phase: "gone", seq: finalCloseSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore);
+      vi.advanceTimersByTime(100);
+      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 1);
+
+      // Closing before drawn skips the close flight and hides immediately.
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.talk({ event: { type: "close" } });
+      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 2);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("unlocks clicks only over the Admiral on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
     vi.useFakeTimers();
     try {
@@ -1265,8 +1379,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in chatApi.connections!).toBe(false);
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
+      "chatHop",
       "chatReady",
       "getState",
+      "moveChat",
       "openExternal",
       "openMainWindow",
       "pickImages",

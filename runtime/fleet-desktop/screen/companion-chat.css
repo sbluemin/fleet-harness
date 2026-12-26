@@ -9,9 +9,9 @@ body,
   color: var(--text-primary);
 }
 
-/* 별도 창에는 제목 줄이 없어 대화창 머리로 창을 옮긴다. */
+/* 별도 창은 작업 영역을 덮고 카드 손잡이로 안쪽 자리만 옮긴다. */
 :root {
-  --companion-chat-drag: drag;
+  --companion-chat-drag: no-drag;
 }
 
 html[data-theme="dark"] {

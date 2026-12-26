@@ -58,6 +58,7 @@ export interface CompanionOverlayBootstrapData {
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly chatPlanning?: boolean | undefined;
+  readonly chatAvatarHeld?: boolean | undefined;
   readonly chatInFront?: boolean | undefined;
   readonly talk?: AdmiralTalk | undefined;
   readonly overlayVisible?: boolean | undefined;
@@ -79,6 +80,7 @@ export interface CompanionStateChangedPayload {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
   readonly chatPlanning?: boolean | undefined;
+  readonly chatAvatarHeld?: boolean | undefined;
   readonly chatInFront?: boolean | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -336,7 +338,7 @@ export function mountCompanionOverlayDocument(
       displays: bootstrap.displays,
       workArea,
       visible: initialVisible,
-      onDeck: isAdmiralOnDeck(bootstrap),
+      onDeck: isAdmiralOnDeck(bootstrap) || bootstrap.chatAvatarHeld === true,
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
@@ -407,7 +409,7 @@ export function mountCompanionOverlayDocument(
         chatBehind = isChatBehind(payload);
         mount.update({
           visible: showsAdmiral(payload),
-          onDeck: isAdmiralOnDeck(payload),
+          onDeck: isAdmiralOnDeck(payload) || payload.chatAvatarHeld === true,
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           serverConnectionId: payload.serverConnectionId,

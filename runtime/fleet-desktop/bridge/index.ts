@@ -289,6 +289,8 @@ type NonMainActionName =
   | "companion.pointerPressed"
   | "companion.wordsShown"
   | "companion.resizeChat"
+  | "companion.moveChat"
+  | "companion.chatHop"
   | "companion.savePosition"
   | "companion.chatReady"
   | "companion.setSnoozed"
