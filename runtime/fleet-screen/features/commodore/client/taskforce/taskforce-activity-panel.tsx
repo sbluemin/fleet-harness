@@ -5,8 +5,8 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
-import { getIdleArrivalIds, subscribeIdleArrival } from "../../../execution/client/objective-marks.js";
+import { useLiveObjectiveRows } from "../use-live-objective-rows.js";
+import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import {
   ensureFinishedObjectives,
   finishedObjectives,
@@ -19,12 +19,10 @@ import {
 import { CommandBoardCardSheet } from "../../../workspace/client/command-board/command-board-card-sheet.js";
 import { classifyObjectiveColumn, type CommandBoardColumnId } from "../../../workspace/client/command-board/command-board-data.js";
 import { openCommanderConversation } from "../../../workspace/client/commander-tab/commander-navigation.js";
-import { commanderObjectiveId, useClusterIndex } from "../../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
   CompactObjectiveStatusChip,
   SideBarClusterRow,
-  type SideBarEntry,
   type SideBarRowItem,
 } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone, type CompactObjectiveTone } from "../../../objectives/client/objective-status-chip.js";
@@ -149,8 +147,7 @@ export function useTaskforceActivitySummary(
   const commodoreList = useCommodoreList();
   const allLiveObjectives = useAllObjectives();
   const consoleState = useConsoleState();
-  const clusterIndex = useClusterIndex();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const liveObjectiveRowsById = useLiveObjectiveRows(consoleState);
   const readFinishedRev = useCallback(
     () => finishedObjectivesRevision(activeServer ?? undefined),
     [activeServer],
@@ -178,40 +175,6 @@ export function useTaskforceActivitySummary(
       ensureFinishedObjectives(commodoreId, activeServer ?? undefined);
     }
   }, [activeServer, memberKey, taskforceId]);
-
-  const liveObjectiveRowsById = useMemo(() => {
-    const entryById = new Map<string, SideBarEntry>();
-    for (const objectiveRecord of consoleState.objectiveRecords) {
-      const activity = resolveObjectiveActivity(objectiveRecord, consoleState.objectiveRecordRuntime);
-      entryById.set(objectiveRecord.id, {
-        objectiveRecord,
-        active: false,
-        notificationCount: consoleState.objectiveRecordNotifications[objectiveRecord.id] ? 1 : 0,
-        status: activity,
-        mark: resolveObjectiveMarkVisual({ activity, objectiveId: objectiveRecord.id, idleArrivalIds }),
-      });
-    }
-    const map = new Map<string, SideBarRowItem>();
-    for (const layout of clusterIndex.rows) {
-      const row = layout.cluster.row;
-      if (!row || row.commodore) continue;
-      const objectiveId = commanderObjectiveId(layout.cluster);
-      if (!objectiveId || map.has(objectiveId)) continue;
-      const fold = row.fold.flatMap((id) => {
-        const entry = entryById.get(id);
-        return entry ? [entry] : [];
-      });
-      const anchor = (layout.cluster.root !== undefined ? entryById.get(layout.cluster.root) : undefined) ?? fold[0] ?? null;
-      map.set(objectiveId, { layout, row, anchor, fold });
-    }
-    return map;
-  }, [
-    clusterIndex,
-    consoleState.objectiveRecords,
-    consoleState.objectiveRecordNotifications,
-    consoleState.objectiveRecordRuntime,
-    idleArrivalIds,
-  ]);
 
   const recordById = useMemo(
     () => new Map(consoleState.objectiveRecords.map((record) => [record.id, record] as const)),

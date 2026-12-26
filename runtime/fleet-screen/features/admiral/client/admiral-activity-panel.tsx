@@ -11,7 +11,6 @@ import {
   type AdmiralDelegationStatus,
   type AdmiralOpenAsk,
   type AdmiralPlanShip,
-  type AdmiralStarStatus,
   type AdmiralTask,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -23,8 +22,7 @@ import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
 import { OpenUIEntityAvatarContext, OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
 import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
-import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
-import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
+import { useLiveObjectiveRows } from "../../commodore/client/use-live-objective-rows.js";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { afterPanelFade, movePanelTitle, PanelFadeSwitch, panelSheetTitle } from "../../commodore/client/panel-fade.js";
 import {
@@ -36,12 +34,10 @@ import {
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../workspace/client/avatars.js";
 import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
-import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
   CompactObjectiveStatusChip,
   SideBarClusterRow,
-  type SideBarEntry,
   type SideBarRowItem,
 } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -92,31 +88,6 @@ export interface AdmiralActivityPanelProps {
 
 type ActivityFilter = "all" | "attention" | "active" | "recent";
 type ActivitySectionKey = AdmiralActivitySectionKey;
-
-export function resolveStarStatusPhrase(
-  star: AdmiralStarStatus | undefined,
-  runPhase: string | undefined,
-  language: AdmiralLanguage,
-): string {
-  const t = getAdmiralT(language);
-  const state = star?.state ?? "idle";
-  if (state === "attention") {
-    if (star?.reason === "admiral_turn_error") return t("admiral.star.attentionError");
-    const count = Math.max(1, star?.attentionCount ?? 1);
-    return t("admiral.star.attention", { n: count });
-  }
-  if (state === "working") {
-    const active = star?.activeTasks ?? 0;
-    if (active > 1) return t("admiral.star.workingTasks", { n: active });
-    if (active === 1) return t("admiral.star.workingSingle");
-    if (runPhase === "turn") return t("admiral.star.working");
-    return t("admiral.star.workingSynthesizing");
-  }
-  if (state === "complete") {
-    return t("admiral.star.complete");
-  }
-  return t("admiral.star.idle");
-}
 
 function delegationStatusLabel(status: AdmiralDelegationStatus, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
@@ -665,8 +636,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const snap = useAdmiralSnapshot();
   const state = snap.state;
   const consoleState = useConsoleState();
-  const clusterIndex = useClusterIndex();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const liveObjectiveRowsById = useLiveObjectiveRows(consoleState);
   const liveTaskforces = useTaskforces();
   const taskforceMembersById = useMemo(
     () => new Map(liveTaskforces.map((tf) => [tf.id, tf.members] as const)),
@@ -882,40 +852,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       setRecallingTaskId(null);
     }
   }, [recallingTaskId]);
-
-  const liveObjectiveRowsById = useMemo(() => {
-    const entryById = new Map<string, SideBarEntry>();
-    for (const objectiveRecord of consoleState.objectiveRecords) {
-      const activity = resolveObjectiveActivity(objectiveRecord, consoleState.objectiveRecordRuntime);
-      entryById.set(objectiveRecord.id, {
-        objectiveRecord,
-        active: false,
-        notificationCount: consoleState.objectiveRecordNotifications[objectiveRecord.id] ? 1 : 0,
-        status: activity,
-        mark: resolveObjectiveMarkVisual({ activity, objectiveId: objectiveRecord.id, idleArrivalIds }),
-      });
-    }
-    const map = new Map<string, SideBarRowItem>();
-    for (const layout of clusterIndex.rows) {
-      const row = layout.cluster.row;
-      if (!row || row.commodore) continue;
-      const objectiveId = commanderObjectiveId(layout.cluster);
-      if (!objectiveId || map.has(objectiveId)) continue;
-      const fold = row.fold.flatMap((id) => {
-        const entry = entryById.get(id);
-        return entry ? [entry] : [];
-      });
-      const anchor = (layout.cluster.root !== undefined ? entryById.get(layout.cluster.root) : undefined) ?? fold[0] ?? null;
-      map.set(objectiveId, { layout, row, anchor, fold });
-    }
-    return map;
-  }, [
-    clusterIndex,
-    consoleState.objectiveRecords,
-    consoleState.objectiveRecordNotifications,
-    consoleState.objectiveRecordRuntime,
-    idleArrivalIds,
-  ]);
 
   const buildRow = useCallback((task: AdmiralTask, visibleByDefault: boolean) => {
     const branches = buildTaskCommodoreBranches(

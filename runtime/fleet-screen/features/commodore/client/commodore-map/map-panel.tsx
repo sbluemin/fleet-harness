@@ -192,6 +192,27 @@ function EntryRow({ t, objectiveId, title, sub, branch, shape, status, onOpen }:
   );
 }
 
+function MemoryEntryList({ entries, t, statusFilter, now, onSelect, branchName }: Pick<MapPanelProps, "entries" | "t" | "statusFilter" | "onSelect"> & {
+  readonly now: number;
+  readonly branchName?: MapPanelProps["branchName"];
+}) {
+  return (
+    <ul className="commodore-map-lst">
+      {entries.map((item) => (
+        <EntryRow
+          key={item.ref}
+          t={t}
+          title={item.title}
+          sub={branchName ? branchName(item.branch) : memoryDay(item.updated)}
+          branch={item.branch}
+          status={rowStatusOf(item, statusFilter, now)}
+          onOpen={() => onSelect(`mem:${item.ref}`)}
+        />
+      ))}
+    </ul>
+  );
+}
+
 function StatusFilterBanner({ t, statusFilter, onStatusFilter }: {
   readonly t: T;
   readonly statusFilter: MapStatusFilter;
@@ -309,19 +330,7 @@ function CommanderSummary({
           {filteredEntries.length === 0 ? (
             <p className="commodore-map-panel-note">{t("commodore.map.filter.empty")}</p>
           ) : (
-            <ul className="commodore-map-lst">
-              {filteredEntries.map((item) => (
-                <EntryRow
-                  key={item.ref}
-                  t={t}
-                  title={item.title}
-                  sub={memoryDay(item.updated)}
-                  branch={item.branch}
-                  status={rowStatusOf(item, statusFilter, now)}
-                  onOpen={() => onSelect(`mem:${item.ref}`)}
-                />
-              ))}
-            </ul>
+            <MemoryEntryList entries={filteredEntries} t={t} statusFilter={statusFilter} now={now} onSelect={onSelect} />
           )}
           {onStatusFilter ? (
             <button type="button" className="commodore-map-more-btn" onClick={() => onStatusFilter(null)}>
@@ -738,19 +747,7 @@ export function MapPanel({
           return (
             <section key={topic} className="commodore-map-sec" aria-label={topic}>
               <h3>{topic} · {inTopic.length}</h3>
-              <ul className="commodore-map-lst">
-                {inTopic.map((item) => (
-                  <EntryRow
-                    key={item.ref}
-                    t={t}
-                    title={item.title}
-                    sub={memoryDay(item.updated)}
-                    branch={item.branch}
-                    status={rowStatusOf(item, statusFilter, now)}
-                    onOpen={() => onSelect(`mem:${item.ref}`)}
-                  />
-                ))}
-              </ul>
+              <MemoryEntryList entries={inTopic} t={t} statusFilter={statusFilter} now={now} onSelect={onSelect} />
             </section>
           );
         })}
@@ -770,19 +767,7 @@ export function MapPanel({
           {inTopic.length === 0 ? (
             <p className="commodore-map-panel-note">{t(statusFilter ? "commodore.map.filter.empty" : "commodore.memory.empty")}</p>
           ) : (
-            <ul className="commodore-map-lst">
-              {inTopic.map((item) => (
-                <EntryRow
-                  key={item.ref}
-                  t={t}
-                  title={item.title}
-                  sub={memoryDay(item.updated)}
-                  branch={item.branch}
-                  status={rowStatusOf(item, statusFilter, now)}
-                  onOpen={() => onSelect(`mem:${item.ref}`)}
-                />
-              ))}
-            </ul>
+            <MemoryEntryList entries={inTopic} t={t} statusFilter={statusFilter} now={now} onSelect={onSelect} />
           )}
         </section>
       </>
@@ -830,19 +815,7 @@ export function MapPanel({
           </div>
         ) : null}
         <section className="commodore-map-sec" aria-label={t("commodore.map.objectiveMemories")}>
-          <ul className="commodore-map-lst">
-            {linked.map((item) => (
-              <EntryRow
-                key={item.ref}
-                t={t}
-                title={item.title}
-                sub={branchName(item.branch)}
-                branch={item.branch}
-                status={rowStatusOf(item, statusFilter, now)}
-                onOpen={() => onSelect(`mem:${item.ref}`)}
-              />
-            ))}
-          </ul>
+          <MemoryEntryList entries={linked} t={t} statusFilter={statusFilter} now={now} onSelect={onSelect} branchName={branchName} />
         </section>
       </>
     );

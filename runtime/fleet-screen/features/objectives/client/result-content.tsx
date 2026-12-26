@@ -204,45 +204,23 @@ function fencedJson(text: string): string {
   return `${fence}json\n${text}\n${fence}`;
 }
 
-/** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
-export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
-  const activeServer = useOptionalActiveServerStore();
+function useResultText(source: string | { readonly text: string } | null, name: string, plain: boolean, t: T) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
-    setLoaded(null);
-    requestServer(src, { signal: controller.signal }, originStore)
-      .then(async (response) => {
-        if (controller.signal.aborted || originStore !== getActiveServer()) return;
-        if (!response.ok) {
-          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          if (controller.signal.aborted || originStore !== getActiveServer()) return;
-          setLoaded({ error: code });
-          return;
-        }
-        const text = await response.text();
-        if (controller.signal.aborted || originStore !== getActiveServer()) return;
-        setLoaded({ text });
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
-          setLoaded({ error: "network" });
-        }
-      });
-    return () => controller.abort();
-  }, [src, activeServer]);
   const mode = plain ? "plain" : textMode(name);
   const html = useMemo(() => {
-    if (!loaded || !("text" in loaded) || mode === "plain") return "";
-    const rendered = renderMarkdown(mode === "json" ? fencedJson(loaded.text) : loaded.text, { copyLabel: t("objectives.results.copy"), copyAriaLabel: (language) => t("objectives.results.copyCode", { language }) }).html;
+    if (source === null || mode === "plain") return "";
+    const text = typeof source === "string" ? source : source.text;
+    const rendered = renderMarkdown(mode === "json" ? fencedJson(text) : text, {
+      copyLabel: t("objectives.results.copy"),
+      copyAriaLabel: (language) => t("objectives.results.copyCode", { language }),
+    }).html;
     const doc = new DOMParser().parseFromString(rendered, "text/html");
     neutralizeUntrustedDom(doc.body);
     return doc.body.innerHTML;
-  }, [loaded, mode, t]);
+  }, [source, mode, t]);
   // React는 이 객체의 참조로 innerHTML 갱신을 판단한다. 본문이 같으면 하이드레이터가 만든 SVG·클릭 대상을 보존한다.
   const markup = useMemo(() => ({ __html: html }), [html]);
+
   useEffect(() => {
     const root = bodyRef.current;
     if (!root || !html) return;
@@ -268,7 +246,8 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
       releaseDiagramHydrator(root);
     };
   }, [html, t]);
-  const onCopy = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+
+  const onCopyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="copy-code"]');
     const code = button?.closest("pre")?.getAttribute("data-code");
     if (!button || !code) return;
@@ -278,10 +257,43 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
       window.setTimeout(() => { button.textContent = original; }, 1200);
     }, () => undefined);
   }, [t]);
+
+  return { mode, bodyRef, markup, onCopyCode };
+}
+
+/** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
+export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
+  const activeServer = useOptionalActiveServerStore();
+  const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
+    setLoaded(null);
+    requestServer(src, { signal: controller.signal }, originStore)
+      .then(async (response) => {
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        if (!response.ok) {
+          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
+          setLoaded({ error: code });
+          return;
+        }
+        const text = await response.text();
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        setLoaded({ text });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+          setLoaded({ error: "network" });
+        }
+      });
+    return () => controller.abort();
+  }, [src, activeServer]);
+  const { mode, bodyRef, markup, onCopyCode } = useResultText(loaded && "text" in loaded ? loaded : null, name, plain, t);
   return loaded === null ? <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>
     : "error" in loaded ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: loaded.error })}</div>
     : mode === "plain" ? <div className="markdown-body objectives-result-markdown" tabIndex={0}><pre className="objectives-result-plain"><code>{loaded.text}</code></pre></div>
-    : <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopy} dangerouslySetInnerHTML={markup} />;
+    : <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopyCode} dangerouslySetInnerHTML={markup} />;
 }
 
 const SHARED_CHUNK_THRESHOLD_BYTES = 768 * 1024;
@@ -317,7 +329,6 @@ export function SharedFileTextContent({
   readonly loadMoreLabel?: string;
 }) {
   const activeServer = useOptionalActiveServerStore();
-  const bodyRef = useRef<HTMLDivElement | null>(null);
   const decoderRef = useRef<TextDecoder | null>(null);
   const loadGenRef = useRef(0);
   const [text, setText] = useState<string | null>(null);
@@ -438,55 +449,7 @@ export function SharedFileTextContent({
       });
   }, [loadingMore, nextOffset, activeServer, objectiveId, entry.path, version]);
 
-  const mode = plain ? "plain" : textMode(name);
-  const html = useMemo(() => {
-    if (text === null || mode === "plain") return "";
-    const rendered = renderMarkdown(mode === "json" ? fencedJson(text) : text, {
-      copyLabel: t("objectives.results.copy"),
-      copyAriaLabel: (language) => t("objectives.results.copyCode", { language }),
-    }).html;
-    const doc = new DOMParser().parseFromString(rendered, "text/html");
-    neutralizeUntrustedDom(doc.body);
-    return doc.body.innerHTML;
-  }, [text, mode, t]);
-  const markup = useMemo(() => ({ __html: html }), [html]);
-
-  useEffect(() => {
-    const root = bodyRef.current;
-    if (!root || !html) return;
-    neutralizeUntrustedDom(root);
-    const observer = new MutationObserver(() => neutralizeUntrustedDom(root));
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "src", "srcset"] });
-    installDiagramHydrator(root, {
-      renderFailed: (message) => t("objectives.results.diagram.failed", { message }),
-      openExpandedAria: t("objectives.results.diagram.open"),
-      lightboxTitle: t("objectives.results.diagram.title"),
-      close: t("objectives.detail.close"),
-      closeExpandedAria: t("objectives.results.diagram.close"),
-      zoomControlsAria: t("objectives.results.diagram.zoomControls"),
-      zoomOutAria: t("objectives.results.diagram.zoomOut"),
-      zoomInAria: t("objectives.results.diagram.zoomIn"),
-      fit: t("objectives.results.diagram.fit"),
-      fitAria: t("objectives.results.diagram.fitAria"),
-      reset: t("objectives.results.diagram.reset"),
-      resetAria: t("objectives.results.diagram.resetAria"),
-    });
-    return () => {
-      observer.disconnect();
-      releaseDiagramHydrator(root);
-    };
-  }, [html, t]);
-
-  const onCopyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="copy-code"]');
-    const code = button?.closest("pre")?.getAttribute("data-code");
-    if (!button || !code) return;
-    void navigator.clipboard?.writeText(code).then(() => {
-      const original = button.textContent;
-      button.textContent = t("objectives.results.copied");
-      window.setTimeout(() => { button.textContent = original; }, 1200);
-    }, () => undefined);
-  }, [t]);
+  const { mode, bodyRef, markup, onCopyCode } = useResultText(text, name, plain, t);
 
   const onCopyAll = useCallback(() => {
     if (text === null) return;

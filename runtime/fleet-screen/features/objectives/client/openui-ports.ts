@@ -1,17 +1,10 @@
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
-import { objectiveProgress, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { cleanLabel, objectiveHeading } from "./openui-labels.js";
+import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
 import { findAnyObjective, findFinishedObjective, viewedCommodoreId } from "./objectives-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "./objective-status-chip.js";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function cleanLabel(value?: string | null): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 && !UUID_RE.test(trimmed) ? trimmed : null;
-}
 
 /** 기록 토큰과 같은 착지 — 완료로 보관된 목표는 읽어 둔 끝난 목표에서 완료를 읽는다. */
 function openListedObjective(theaterId: string, objectiveId: string): void {
@@ -38,13 +31,7 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
     if (target.kind === "objective") {
       const obj = resolveObjective(target.id);
       if (!obj) return null;
-      const defaultTitle = ko ? "목표" : "Objective";
-      const title = cleanLabel(obj.title) ?? defaultTitle;
-      const progress = objectiveProgress(obj);
-      const countWord = obj.executionMode === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
-      const subtitle = progress.total > 0
-        ? (ko ? `목표 · ${countWord} ${progress.done}/${progress.total}` : `Objective · ${progress.done}/${progress.total} ${countWord}`)
-        : (title === defaultTitle ? "" : defaultTitle);
+      const { title, subtitle } = objectiveHeading(obj, ko);
       const { badge, badgeTone } = objectiveEntityBadge(obj, liveObjectiveEntityState(obj), ko ? "ko" : "en");
       return {
         title,

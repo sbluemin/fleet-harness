@@ -7,7 +7,6 @@ import {
   ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
   ADMIRAL_TASK_RECENT_MS,
   DEFAULT_ADMIRAL_STYLE,
-  EMPTY_ADMIRAL_RUN_TOTALS,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
   areAdmiralStylesEqual,
   isTaskVisibleByDefault,
@@ -339,12 +338,6 @@ export function setAdmiralActivitySectionCollapsed(
 export function toggleAdmiralActivitySectionCollapsed(section: AdmiralActivitySectionKey): void {
   hydrateActivitySectionsIfNeeded(false);
   setAdmiralActivitySectionCollapsed(section, !snapshot.activitySectionCollapsed[section]);
-}
-
-export function setAdmiralTaskExpanded(taskId: string, expanded: boolean): void {
-  const taskFoldOverrides = new Map(snapshot.taskFoldOverrides);
-  taskFoldOverrides.set(taskId, expanded);
-  update({ taskFoldOverrides });
 }
 
 export function hasUnacknowledgedTasks(state: AdmiralStateView): boolean {
@@ -1611,10 +1604,6 @@ export function openAdmiralConversation(request: AdmiralChatRequest = {}): boole
 /** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. 콘솔과 더 월드가 함께 쓴다. 숨긴 제독은 다시 보인다. */
 export function openAdmiralPlanning(): boolean {
   return openAdmiralConversation({ openMode: "deck" });
-}
-
-export function getFallbackAdmiralRun() {
-  return { phase: "idle" as const, totals: EMPTY_ADMIRAL_RUN_TOTALS };
 }
 
 // 글과 함께 남긴 '작전 입안' 선택을 되살린다.
