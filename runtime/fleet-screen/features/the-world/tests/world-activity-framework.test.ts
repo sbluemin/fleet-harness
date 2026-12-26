@@ -669,7 +669,8 @@ describe("world activity framework contracts", () => {
       id: "onsen-bath",
       x: 10,
       z: 20,
-      yaw: 0,
+      faceX: 10,
+      faceZ: 21,
       bannerLabel: { ko: "온천욕 중", en: "Soaking" },
     };
     const seatActions = [
