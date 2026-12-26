@@ -37,7 +37,24 @@ const OPEN_MENU_SELECTOR = ".console-shell [role='menu'], .the-world-debug-popov
 /** 사람이 놓은 자리여도 비켜서는 것. */
 const FIRM_SELECTOR = `${UPDATE_NOTICE_SELECTOR}, ${OPEN_MENU_SELECTOR}`;
 /** 제독이 스스로는 가리지 않는 것. 입력창과 보내기 단추, 목표 흐름, 알림, 월드의 지도와 도구 줄이다. */
+const CONTENT_SELECTOR = ".group-chat-column, .command-board-sheet-preview-stage, .objectives-shared-text-viewer, .objectives-result-markdown";
 const KEEP_OUT_SELECTOR = [
+  CONTENT_SELECTOR,
+  ".group-chat-dock",
+  ".commodore-decision-shell",
+  ".commodore-decision-line",
+  ".context-rail-stack",
+  ".context-rail-fly",
+  ".right-rail-tabs",
+  ".right-rail-ico-badge",
+  ".command-board-sheet-hold-banner",
+  "[data-sheet-decision]",
+  ".objectives-handed-actions",
+  ".objectives-packet-action-sec",
+  ".objectives-packet-ask-foot",
+  ".objectives-packet-done-actions",
+  ".objectives-packet-bar",
+  ".objectives-packet-evidence-list",
   ".fc-composer-capsule",
   ".command-board-sheet-footer",
   FIRM_SELECTOR,
@@ -227,11 +244,23 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       if (!layer || !area) return [];
       const origin = layer.getBoundingClientRect();
       const rects: CompanionKeepOutRect[] = [];
+      // 가장자리에서는 배지가 몸의 한쪽으로 정렬되며 위쪽에서는 발 아래로 내려온다.
+      const badges = layer.querySelector(".companion-notice-badges")?.getBoundingClientRect();
+      const extraX = Math.max(0, (badges?.width ?? 0) - 22); // 가장 작은 몸도 반경 22px를 비운다.
+      const extraY = badges ? badges.height + 6 : 0;
       for (const element of area.querySelectorAll(KEEP_OUT_SELECTOR)) {
-        if (layer.contains(element)) continue;
+        if (layer.contains(element) || element.closest("[inert]")) continue;
         const box = element.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) continue;
-        rects.push({ left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left, bottom: box.bottom - origin.top, firm: element.matches(FIRM_SELECTOR) });
+        if (!box.width || !box.height) continue;
+        const log = element.matches(".group-chat-column") ? element.closest(".group-chat-log")?.getBoundingClientRect() : null;
+        const top = Math.max(box.top, log?.top ?? origin.top, origin.top);
+        const bottom = Math.min(box.bottom, log?.bottom ?? origin.bottom, origin.bottom);
+        if (top >= bottom || box.right <= origin.left || box.left >= origin.right) continue;
+        rects.push({
+          left: box.left - origin.left - extraX, right: box.right - origin.left + extraX,
+          top: top - origin.top - extraY, bottom: bottom - origin.top + extraY,
+          firm: element.matches(FIRM_SELECTOR), content: element.matches(CONTENT_SELECTOR),
+        });
       }
       return rects;
     },
@@ -271,6 +300,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const still = ui.hidden || filming || decked ? null : (
     <StillAdmiral
       area={workArea}
+      keepOut={roamConfig.keepOut}
       initialPosition={memory.position}
       chatOpen={shown}
       language={language}
