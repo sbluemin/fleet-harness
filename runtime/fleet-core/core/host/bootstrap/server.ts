@@ -470,6 +470,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   desktopRelayPost(DESKTOP_BROWSER_RELAY_PATH, "Return CDP results, events, and view sizes from the managing Desktop's native browser views."),
   desktopLockedStream(FLEET_CHROME_PATH, "Stream Chrome commands to the managing Desktop."),
   desktopRelayPost(FLEET_CHROME_PATH, "Receive Chrome status and responses from the managing Desktop."),
+  executionGet("/api/v1/browser/chrome/shared-notice", "Check shared group availability after a Chrome claim conflict on the managing Desktop."),
   executionGet("/api/v1/browser/chrome/status", "Read the Chrome extension connection status."),
   executionGet(CHROME_PREVIEW_PATH, "Read the controlled Chrome tab preview on the managing Desktop."),
   executionStrictPost("/api/v1/browser/chrome/setup", "Prepare the Chrome extension on the managing Desktop."),
@@ -2201,7 +2202,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * Desktop 이 원격에서 건너와 이 콘솔의 탭을 자기 창에 그리는 길이 바로 이 경로다. 쓰기는 Origin 을 요구한다.
    */
   routeRegistry.register("/api/v1/browser", createBrowserRouter({
-    browserService, desktopEngine, browserMcp, chrome, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
+    browserService, desktopEngine, browserMcp, chrome, sharedNotice: chromeMcp.sharedNotice, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),

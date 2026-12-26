@@ -1,3 +1,4 @@
+import { ChromeContention, isChromeContention } from "../../browser/client/chrome-contention.js";
 import { createElement } from "react";
 import type { AgentChatTranscriptAttachment, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
@@ -166,6 +167,12 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       case "tool":
         if (isPureArchivedTool(entry)) pendingArchiveTools.push(entry);
         // 플릿 크롬이 끊겨 거절된 도구는 그 턴에 한 줄만 세우고, 그 줄이 설정 → 브라우저 바로가기를 단다.
+        if (entry.ok === false && isChromeContention(entry.error)) {
+          out.push({ kind: "note", id: "chrome:" + entry.seq, at: entry.at, text: "",
+            render: createElement(ChromeContention, { code: entry.error, scope: "commodore:" + theaterId, at: entry.at, language: commodoreLanguage() }),
+          });
+          break;
+        }
         if (entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE && chromeNoteTurn !== (entry.turnId ?? `seq:${entry.seq}`)) {
           chromeNoteTurn = entry.turnId ?? `seq:${entry.seq}`;
           out.push({

@@ -447,7 +447,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
 ];
 
-type ChromeRefusal = "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
+type ChromeRefusal = "tab_in_use" | "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
@@ -457,10 +457,11 @@ const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   chrome_restricted_url: "Chrome blocks access to this page. Ask the user to check the relevant information directly. Do not retry or bypass the restriction.",
   chrome_dialog_closed: "The dialog is already closed. Check the page for the outcome. Do not repeat the click.",
   chrome_disconnected: "Fleet Chrome is not connected. Do NOT switch to fleet-browser or retry automatically; show the user the setup or reconnection instructions in message.",
+  tab_in_use: "Another participant is using this tab. Wait until tabs_context shows busy:false for that tab, then retry tabs_select. Do not repeat earlier actions.",
   tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
   tab_not_found: "Fleet Chrome does not recognize this tabId; Chrome is still connected. Call tabs_context and confirm the intended tab before acting. Do not substitute another tab.",
   tab_required: "No tab is selected; Chrome is still connected. Selection resets each turn and when the selected tab closes. Call tabs_context, confirm the intended target and any earlier result, then pass its id as tabId or call tabs_select. Do not repeat an action already done.",
-  chrome_shared_in_use: "Your mode is unchanged. Do not open a competing session elsewhere. Coordinate with the participant named in holder or wait before retrying tabs_context with shared:true. There is no queue. retryAfterSeconds is the minimum wait for takeover due to inactivity. Each call by the holder restarts the 10-minute timer. Release or session end can allow an earlier claim.",
+  chrome_shared_in_use: "Your mode is unchanged. Do not open a competing session elsewhere. Coordinate with the participant named in holder or wait before retrying tabs_context with shared:true. There is no queue. retryAfterSeconds is only the minimum wait for takeover due to inactivity. Each call by the holder restarts the 10-minute timer. A turn ending does not release the claim. Ask the holder to call tabs_context with shared:false when done. Release or session end can allow an earlier claim. A notice does not reserve the group; recheck with shared:true.",
   chrome_shared_lost: "To unblock fleet-chrome, call tabs_context with shared:true to reclaim the shared group or shared:false to return to your default group if you no longer need the shared session. Check the returned tabs and current page state before acting.",
 };
 
@@ -470,7 +471,7 @@ const DISCONNECT_CODES: ReadonlySet<string> = new Set(["chrome_disconnected", "d
 function refusalForError(error: string): ChromeRefusal | null {
   if (DISCONNECT_CODES.has(error)) return "chrome_disconnected";
   if (error === "tab_discarded" || error === "chrome_restricted_url" || error === "chrome_dialog_closed") return error;
-  return error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
+  return error === "tab_in_use" || error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
 }
 
 const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
@@ -493,6 +494,10 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
   chrome_dialog_closed: {
     en: "The dialog has already closed. Check the page for the result before continuing.",
     ko: "대화 상자가 이미 닫혔습니다. 다시 누르지 말고 페이지에서 결과를 확인하세요.",
+  },
+  tab_in_use: {
+    en: "Another participant is using this tab. Select it again when the busy indicator clears in the tab list.",
+    ko: "다른 참여자가 사용 중입니다. 탭 목록에서 사용 중 표시가 사라지면 다시 선택하세요.",
   },
   tab_closed: {
     en: "The tab closed while Fleet Chrome was working. Check the open tabs and what was already done.",
@@ -525,7 +530,7 @@ function refuse(reason: ChromeRefusal, language: "en" | "ko", details?: { readon
       text: JSON.stringify({
         error: reason,
         reason,
-        retryable: details !== undefined,
+        retryable: reason === "tab_in_use" || details !== undefined,
         ...details,
         agentInstruction: REFUSAL_INSTRUCTION[reason],
         message: REFUSAL_MESSAGE[reason][language],
@@ -1138,6 +1143,15 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     endAgentSession(objectiveId: string): void {
       const scope = scopeOf(deps, objectiveId);
       fireRelease(scope.contextId, scope.participantId, "turn");
+    },
+
+    sharedNotice(scope: string, at: number) {
+      if (disposed || !deps.chrome.connected()) return null;
+      if (scope === "admiral") return sharedGroup.notice(`admiral-session:${ADMIRAL_BROWSER_SCOPE_ID}`, at);
+      if (scope.startsWith("commodore:")) return sharedGroup.notice(`commodore-session:${scope}`, at);
+      if (!scope.startsWith("objective:")) return null;
+      const caller = resolveObjectiveCaller(deps, `chat:${scope.slice("objective:".length)}`);
+      return caller ? sharedGroup.notice(caller.participant, at) : null;
     },
 
     toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),

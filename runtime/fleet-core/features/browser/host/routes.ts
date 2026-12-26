@@ -11,6 +11,7 @@ import type { BrowserPasswordShellCommand } from "@fleet-console/protocol/deskto
 import { browserPasswordHttpError, browserPasswordId, browserPasswordOrigin, browserPasswordSecret, browserPasswordUsername } from "./passwords.js";
 
 interface BrowserRouteDeps {
+  readonly sharedNotice?: import("./chrome-mcp.js").ChromeMcpHost["sharedNotice"];
   readonly chrome?: Pick<ReturnType<typeof import("./chrome-relay.js").createChromeRelay>, "status" | "run" | "previewFrame">;
   readonly browserService: BrowserService;
   readonly desktopEngine: DesktopEngine;
@@ -146,6 +147,25 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       res.once("finish", done);
       res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store" }));
       res.end(frame);
+      return true;
+    }
+    if (pathname === "/api/v1/browser/chrome/shared-notice") {
+      res.setHeader("Cache-Control", "no-store");
+      if (!isLoopbackListener(req) || !isSameOriginConsoleRead(req) || !isNativeBrowserWrite(req)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      const query = readUrl(req).searchParams;
+      const scope = query.get("scope");
+      const at = Number(query.get("at"));
+      if (!scope || scope.length > 256 || !Number.isSafeInteger(at) || at <= 0 || at > Date.now()) {
+        writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const available = deps.sharedNotice?.(scope, at);
+      if (available == null) res.writeHead(410).end();
+      else writeJson(res, 200, { available });
       return true;
     }
     if (pathname === "/api/v1/browser/chrome/status" || pathname === "/api/v1/browser/chrome/setup" || pathname === "/api/v1/browser/chrome/copy") {

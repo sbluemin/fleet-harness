@@ -264,6 +264,14 @@ describe("fleet-chrome MCP host", () => {
       expect(calls.at(-1)).toMatchObject({ ...shared, action: "tabs_context", input: {}, participant: a.participant });
       expect(calls).toContainEqual({ action: "release", input: { reason: "shared" }, owner: "commodore:cmd-1", participant: a.participant });
       expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use", holder: "크롬 · Agent", retryAfterSeconds: 600 });
+      const refusedAt = Date.now();
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBe(false);
+      expect(host.sharedNotice("commodore:cmd-1", refusedAt)).toBeNull();
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt - 1)).toBeNull();
+      await a.call("tabs_context", { shared: false });
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBe(true);
+      await a.call("tabs_context", { shared: true });
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBeNull();
       await b.call("navigate", { url: "https://b.example" });
       expect(calls.at(-1)).toMatchObject({ owner: "commodore:cmd-2", groupKey: "commodore:cmd-2", restrictToGroup: false });
 
