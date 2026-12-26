@@ -362,13 +362,22 @@ export function CompanionChatHop({
   };
   const flyInsideRef = useRef(flyInside);
   flyInsideRef.current = flyInside;
+  const [pilot] = useState(() => (flight: ChatSeatFlight): boolean => flyInsideRef.current(flight));
+  const pilotedRef = useRef<HTMLElement | null>(null);
+  // 처음 붙을 때는 창의 껍데기가 아직 없을 수 있어 그릴 때마다 본다. 한 번 맡은 창을 다른 층이 이어받았으면 되찾지 않는다.
   useLayoutEffect(() => {
     const shell = shellRef.current;
-    if (shell && !seatPilots.has(shell)) seatPilots.set(shell, (flight) => flyInsideRef.current(flight));
+    if (!shell || pilotedRef.current === shell) return;
+    pilotedRef.current = shell;
+    seatPilots.set(shell, pilot);
   });
 
   useLayoutEffect(() => {
     return () => {
+      // 컴패니언은 채팅을 닫으면 이 층만 내린다. 남겨 두면 다시 연 창이 내려간 층에 묻는다.
+      const shell = pilotedRef.current;
+      pilotedRef.current = null;
+      if (shell && seatPilots.get(shell) === pilot) seatPilots.delete(shell);
       insideRef.current = null;
       clearTimers();
       releaseOpenFlag();
@@ -376,7 +385,7 @@ export function CompanionChatHop({
       hopRef.current = null;
       setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
     };
-  }, [shellRef]);
+  }, [pilot, shellRef]);
 
   useLayoutEffect(() => {
     const layer = layerRef.current;
