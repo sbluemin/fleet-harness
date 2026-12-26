@@ -387,12 +387,14 @@ export function CompanionChatHop({
                 armCalmHiddenWait();
                 return;
               }
-              // 도착 아바타가 첫 장을 합성한 직후 바탕화면 제독을 내리는 신호와 표시 해제를 한 턴에 맞춘다.
-              clearTimers();
+              // 바탕화면 제독을 내리는 신호를 먼저 보내고 한 프레임 뒤 대상 아바타를 드러내 콘솔의 두 프레임 겹침을 막는다.
               releaseOpenFlag();
               notifyDrawnOnce();
-              hideHop();
-              callbacksRef.current.onLanded?.();
+              waitFramesThen(1, () => {
+                if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+                hideHop();
+                callbacksRef.current.onLanded?.();
+              });
             },
             TARGET_WAIT_MS,
           );

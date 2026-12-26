@@ -539,6 +539,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatHopDrawn = false;
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatHoldTimer: ReturnType<typeof setTimeout> | null = null;
   let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
   let closeReleases = false;
@@ -950,6 +951,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const clearChatHopTimers = (): void => {
     if (chatHopTimer !== null) clearTimeout(chatHopTimer);
     chatHopTimer = null;
+    if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
+    chatHoldTimer = null;
     if (chatFoldTimer !== null) clearTimeout(chatFoldTimer);
     chatFoldTimer = null;
     if (chatHideTimer !== null) clearTimeout(chatHideTimer);
@@ -1513,6 +1516,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) return;
     setChatBackgroundThrottling(chatWindow, true);
     try {
+      // macOS 패널은 내용물이 보인 채 숨기면 blur 페이드가 남아 먼저 투명하게 내린다.
+      // showChatInactive 모드는 재오픈 시 veilChat을 건너뛰므로 투명 상태로 남지 않게 제외한다.
+      if (platform === "darwin" && !deps.showChatInactive) chatWindow.setOpacity?.(0);
       chatWindow.hide();
     } catch {
       // 이미 숨겨졌을 수 있다.
@@ -1639,7 +1645,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const prevForm = talk.form;
     const prevAnchor = chatAnchor;
     const lowersDeck = emit && wasOpen && prevForm === "deck" && overlayVisible;
-    const lowersChat = emit && wasOpen && prevForm === "chat" && overlayVisible && !snoozed && prevAnchor !== null && chatHopDrawn;
+    const lowersChat = emit && wasOpen && prevForm === "chat" && overlayVisible && !snoozed && prevAnchor !== null && chatHopDrawn && chatAvatarHeld;
     resetChatSelection(next);
     if (chatWindow && !chatWindow.isDestroyed()) {
       const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && overlayVisible;
@@ -1663,6 +1669,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } else if (lowersChat) {
         if (chatHopTimer !== null) clearTimeout(chatHopTimer);
         chatHopTimer = null;
+        if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
+        chatHoldTimer = null;
         chatAnchor = prevAnchor;
         chatHopSeq += 1;
         chatHopPhase = "close";
@@ -1861,6 +1869,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
     if (!skipVeil && !deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
+    else if (platform === "darwin" && !chatWindow.isVisible() && chatVeilTimer === null && deckVeilTimer === null) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") placeDeck();
     else placeCard(bounds, !chatWindow.isVisible());
 
@@ -2537,10 +2546,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       if (phase === "drawn") {
         if (talk.form === "chat" && !chatHopDrawn && chatVisible) {
-          if (chatVeilTimer !== null) unveilChat();
+          const wasVeiled = chatVeilTimer !== null;
+          if (wasVeiled) unveilChat();
           chatHopDrawn = true;
-          chatAvatarHeld = overlayVisible && !snoozed;
-          emitStateChanged();
+          // macOS에서 투명했던 창을 드러낸 직후 바로 오버레이를 숨기면 창 합성 전에 빈 구간이 생긴다.
+          if (wasVeiled && platform === "darwin") {
+            if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
+            const holdSeq = seq;
+            chatHoldTimer = setTimeout(() => {
+              chatHoldTimer = null;
+              if (holdSeq !== chatHopSeq || !chatOpen || talk.form !== "chat") return;
+              chatAvatarHeld = overlayVisible && !snoozed;
+              emitStateChanged();
+            }, DRAWN_MS);
+          } else {
+            chatAvatarHeld = overlayVisible && !snoozed;
+            emitStateChanged();
+          }
         }
         return { ok: true };
       }
@@ -2551,7 +2573,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           if (chatVisible && chatVeilTimer !== null) unveilChat();
           chatHopPhase = "idle";
           chatHopDrawn = chatVisible;
-          chatAvatarHeld = chatVisible && talk.form === "chat" && overlayVisible && !snoozed;
+          if (chatHoldTimer === null) {
+            chatAvatarHeld = chatVisible && talk.form === "chat" && overlayVisible && !snoozed;
+          }
           if (platform === "win32") stopChatHits();
           applyChatHits();
           emitChatTargetChanged();
