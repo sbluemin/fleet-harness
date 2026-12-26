@@ -30,6 +30,8 @@ interface SettingsModalState {
 
 /** 연 쪽이 함께 말한 의도 — 모달 상태(열림·섹션)와 따로 진다. 닫힌 모달을 새로 열면 비운다. */
 export interface SettingsSurfaceIntent {
+  readonly searchQuery?: string;
+  readonly archiveTarget?: { readonly id: string; readonly title: string };
   /** 열면서 펼쳐 강조할 항목(`data-settings-item`). `seq` 가 바뀔 때마다 한 번만 펼친다. */
   readonly reveal: { readonly itemId: string; readonly seq: number } | null;
   /** 이 모달을 연 대화의 정규 키 — 닫으면 그 대화 입력창으로 돌아간다. 연 쪽이 말하지 않았으면 null. */
@@ -94,12 +96,16 @@ export function openSettingsSurface(section?: string, options?: SettingsSurfaceO
   }
   const base = modal.open ? intent : NO_INTENT;
   emit({ open: true, section: section ?? null }, {
+    ...(options.searchQuery !== undefined ? { searchQuery: options.searchQuery } : {}),
+    ...(options.archiveTarget ? { archiveTarget: options.archiveTarget } : {}),
     reveal: options.itemId ? { itemId: options.itemId, seq: ++revealSeq } : base.reveal,
     returnConversationId: options.returnConversationId !== undefined ? options.returnConversationId : base.returnConversationId,
   });
 }
 
 export interface SettingsSurfaceOptions {
+  readonly searchQuery?: string;
+  readonly archiveTarget?: { readonly id: string; readonly title: string };
   /** 섹션 안에서 펼쳐 강조할 항목 id(`data-settings-item`). */
   readonly itemId?: string;
   /** 설정을 닫을 때 입력창 포커스를 돌려줄 대화의 정규 키(`ConversationStageComposerContext`). */

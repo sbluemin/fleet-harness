@@ -1,3 +1,7 @@
+import { openObjectiveSearch } from "../../../core/client/src/integration/store.js";
+import { shortcutCommandLabel } from "../../../core/client/src/integration/shortcut-bindings.js";
+import { useCommodoreList } from "../../commodore/client/commodore-list.js";
+import { searchDestinations } from "./search-destinations.js";
 import { ArchiveGlyph } from "../../workspace/client/components/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -123,7 +127,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const displaySettings = useDeviceDisplaySettingsStore();
   const state = serverSettings.state;
   const saving = serverSettings.savingFields;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => getSettingsSurfaceIntent().searchQuery ?? "");
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
   const [headerAction, setHeaderAction] = useState<{ readonly sectionId: SettingsSectionId; readonly node: ReactNode } | null>(null);
   const [revealRequest, setRevealRequest] = useState<SettingsRevealRequest | null>(null);
@@ -161,7 +165,8 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     const returnTo = active instanceof HTMLElement ? active : null;
     const engaged = getEngagedStageComposerConversationId(activeServer);
     setEngagedConversationId(engaged);
-    navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
+    if (getSettingsSurfaceIntent().searchQuery !== undefined) searchInputRef.current?.focus();
+    else navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
       // 연 쪽이 대화를 말했으면(복구 바로가기) 그 대화가 우선이다 — 버튼이 입력창 포커스를 가져간 뒤에 열렸을 수 있다.
       const returnComposerConversationId = getSettingsSurfaceIntent().returnConversationId ?? engaged;
@@ -196,8 +201,10 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const hasRemoteAccess = state === null || state.remoteAccess !== undefined;
   const hasCompanion = slots?.shell.companion != null;
 
+  const owners = useCommodoreList();
+  const destinations = useMemo(() => searchDestinations(locale, owners), [locale, owners]);
   const searchItems = useMemo(
-    () => buildSettingsSearchItems({
+    () => [...destinations, ...buildSettingsSearchItems({
       t,
       locale,
       available,
@@ -206,8 +213,8 @@ function SettingsModal({ section, reveal, returnConversationId }: {
       objectiveRecordKinds: registry.objectiveRecordKinds,
       hasRemoteAccess,
       hasCompanion,
-    }),
-    [t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion],
+    })],
+    [destinations, t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion],
   );
 
   const trimmed = query.trim();
@@ -247,6 +254,12 @@ function SettingsModal({ section, reveal, returnConversationId }: {
 
   const jumpToItem = useCallback((item: SettingsSearchItem) => {
     suppressSettingsHelpHover();
+    const destination = destinations.find((entry) => entry.id === item.id);
+    if (destination) {
+      closeSettingsModal();
+      destination.open();
+      return;
+    }
     revealSeqRef.current += 1;
     setRevealRequest({
       seq: revealSeqRef.current,
@@ -260,7 +273,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     if (item.sectionId !== activeId) {
       setSettingsModalSection(item.sectionId);
     }
-  }, [activeId]);
+  }, [activeId, destinations]);
 
   // 바깥 입구(복구 바로가기)가 항목을 말하며 열면 검색 점프와 같은 길로 그 항목을 펼쳐 강조한다.
   useEffect(() => {
@@ -418,7 +431,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!isSearching) return;
+    if (!isSearching || event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown" && matchedItems.length > 0) {
       event.preventDefault();
       setSearchActiveIdx((prev) => (prev + 1) % matchedItems.length);
@@ -475,6 +488,10 @@ function SettingsModal({ section, reveal, returnConversationId }: {
                 ×
               </button>
             </div>
+            <button type="button" className="settings-modal-find" onClick={() => {
+              closeSettingsModal();
+              openObjectiveSearch(query);
+            }}>{shortcutCommandLabel("console.search-objectiveRecords")} {locale === "ko" ? "찾기" : "Find"}</button>
             <div
               ref={navRef}
               className="settings-modal-tabs"

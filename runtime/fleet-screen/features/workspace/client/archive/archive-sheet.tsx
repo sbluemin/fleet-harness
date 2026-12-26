@@ -9,7 +9,7 @@ import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePend
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { ARCHIVE_RETENTION_MAX_DAYS, ARCHIVE_RETENTION_MIN_DAYS, type ArchiveRetentionDays } from "../../../../core/client/src/integration/types.js";
 
-import { closeSettingsModal, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
+import { closeSettingsModal, getSettingsSurfaceIntent, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
 import { useSettingsRevealKey } from "../../../settings/client/settings-search-index.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
@@ -476,7 +476,8 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const settings = useGlobalSettingsStore();
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [target, setTarget] = useState(() => getSettingsSurfaceIntent().archiveTarget);
+  const [query, setQuery] = useState(target?.title ?? "");
   const [scope, setScope] = useState("");
   const batchRestoreRef = useRef<HTMLButtonElement>(null);
   const [ageFilter, setAgeFilter] = useState<AgeFilter>("all");
@@ -522,6 +523,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
 
   const matchesText = (cluster: ArchiveCluster) => {
     const node = cluster.root.objectiveRecord;
+    if (target) return node.id === target.id;
     const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), ...cluster.members].filter(Boolean).join(" ");
     return haystack.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   };
@@ -591,7 +593,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     focusRequest.current = null;
   });
   const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setBatchArmed(false); };
-  const changeQuery = (value: string) => { setQuery(value); clearSelection(); };
+  const changeQuery = (value: string) => { setTarget(undefined); setQuery(value); clearSelection(); };
   const changeScope = (value: string) => {
     setScope(value);
     if (value === "other") setAgeFilter("all");

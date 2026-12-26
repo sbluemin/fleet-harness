@@ -1,3 +1,5 @@
+import { usePaletteResults } from "../../integration/use-palette-results.js";
+import "./palette-search.css";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import {
   PopupPortal,
@@ -166,7 +168,7 @@ export function ObjectiveSearch({
   const searchGenerationRef = useRef(0);
   // 사이드바·커맨드 밴드와 같은 마크 축 — 안 본 채 끝난 Objective이 팔레트에서만 침묵하지 않게 한다.
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  // 보관된 Objective은 결과에서 뺀다. 보관함은 명령(open-archive)으로만 연다.
+  // 보관한 목표는 복원 동작이 있는 보관함 결과로 따로 표시한다.
   const entries = useMemo(() => objectiveRecordSearchEntries(state), [state]);
   // 팔레트가 포인터 아래에 그려지거나 스크롤돼도, 포인터가 실제로 움직이기 전의 좌표는 선택을 옮기지 않는다.
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -175,6 +177,12 @@ export function ObjectiveSearch({
   const commodores = useCommodoreList();
   // 지휘관 기록이 없는 시작 전 목표는 플로우와 같은 보드에서 읽는다. 현재 Theater나 비동기 패널 검색을 기다리지 않는다.
   const objectives = useAllObjectives();
+  const extra = usePaletteResults(state.objectiveRecordSearchOpen ? text : "", getAdmiralT(language)("admiral.name"));
+  const preview = extra.preview;
+  const back = () => {
+    extra.back();
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
   const railSearchGroups = useMemo<readonly RailSearchGroup[]>(() => {
     if (!state.objectiveRecordSearchOpen) return providerSearchGroups;
     const query = text.trim();
@@ -191,9 +199,10 @@ export function ObjectiveSearch({
         activate: () => openCommanderConversation(commodoreId, id),
       });
     }
-    if (!results.length) return providerSearchGroups;
-    return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...providerSearchGroups];
-  }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups]);
+    const groups = [...extra.groups, ...providerSearchGroups];
+    if (!results.length) return groups;
+    return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...groups];
+  }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups, extra.groups]);
   const admiralSnapshot = useAdmiralSnapshot();
   const admiralT = useMemo(() => getAdmiralT(language), [language]);
   const admiralLabel = admiralT("admiral.name");
@@ -456,6 +465,7 @@ export function ObjectiveSearch({
     surfaceRef: cardRef,
     outsidePolicy: "topmost",
     onDismiss: (reason: PopupDismissReason) => {
+      if (reason === "escape" && preview) { back(); return; }
       // 이름 편집 중 첫 Esc는 편집만 취소하고 팔레트 검색칸으로 돌아간다(LIFO).
       if (reason === "escape" && renameTarget !== null) {
         cancelPaletteRename();
@@ -570,6 +580,10 @@ export function ObjectiveSearch({
   };
 
   const selectRailResult = async (panelId: string, result: PaneSearchResult) => {
+    if (panelId === "palette-history") {
+      void result.activate();
+      return;
+    }
     // activate가 plugin-local 논리 타깃을 먼저 기록한 뒤에만 host route/rail을 연다.
     let target: PaneTarget | void;
     try {
@@ -831,7 +845,7 @@ export function ObjectiveSearch({
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (renameTarget !== null) return;
+    if (renameTarget !== null || preview || event.nativeEvent.isComposing || event.target instanceof HTMLButtonElement && event.target.classList.contains("palette-switch")) return;
     setNavigation("keyboard");
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -966,6 +980,23 @@ export function ObjectiveSearch({
         onKeyDown={handleKeyDown}
         onPointerMove={onPalettePointerMove}
       >
+        {preview ? <div className="palette-preview">
+          <button type="button" autoFocus onClick={back}>‹ {language === "ko" ? "찾기" : "Find"} {shortcutCommandLabel("console.search-objectiveRecords")}</button>
+          <h3>{preview.label}</h3>
+          {preview.at ? <small>{new Date(preview.at).toLocaleString(language)}</small> : null}
+          {preview.previous ? <p>{preview.previous}</p> : null}
+          <p className={preview.person ? "is-person" : "is-reply"}>{highlightText(preview.text, tokens)}</p>
+          {preview.next ? <p>{preview.next}</p> : null}
+          <button type="button" onClick={() => {
+            if (preview.kind === "admiral") selectAdmiral();
+            else if (preview.kind === "commodore") selectCommodore(preview.id);
+            else if (preview.kind === "taskforce") selectTaskforce(preview.id);
+            else {
+              const row = [...state.objectiveRecords, ...state.nestedObjectiveRecords].find((record) => record.id === preview.id);
+              if (row) selectEntry(row.commodoreId, row.id, row.parentObjectiveId ?? row.id);
+            }
+          }}>{language === "ko" ? "대화 열기" : "Open conversation"} ›</button>
+        </div> : <>
         <div className="objective-search-field">
           <SearchIcon />
           <input
@@ -983,6 +1014,15 @@ export function ObjectiveSearch({
             aria-autocomplete="list"
             spellCheck={false}
           />
+        </div>
+        <div className="palette-scope">
+          <span>{language === "ko" ? "사령관 · 목표 · 파일 · 명령 · 대화 내용 · 보관함" : "Commodores · Objectives · Files · Commands · Chats · Archive"}</span>
+          <button type="button" className="palette-switch" onClick={() => {
+            previousFocusRef.current = null;
+            closeObjectiveSearch();
+            navigate({ pathname: "/objectives", search: window.location.search });
+            openSettingsSurface(undefined, { searchQuery: text });
+          }}>{language === "ko" ? "설정 검색" : "Search settings"}</button>
         </div>
         <div id={LISTBOX_ID} className="objective-search-results" data-nav={navigation} role="listbox" aria-label={t("chrome.objectiveRecordSearch.objectiveRecordResults")}>
           {!hasResults ? (
@@ -1334,6 +1374,7 @@ export function ObjectiveSearch({
             </>
           )}
         </div>
+        </>}
         {/* 단축키 안내 줄은 그리지 않는다 — 키보드 조작 문구는 보조기기에만 남긴다. */}
         <p className="objective-search-sr-only">{t("chrome.objectiveRecordSearch.legendMove")} ↑↓ · {t("chrome.objectiveRecordSearch.legendOpen")} Enter · {t("chrome.objectiveRecordSearch.legendActions")} → · {t("chrome.objectiveRecordSearch.legendClose")} Esc</p>
         </section>
