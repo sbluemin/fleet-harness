@@ -2,7 +2,7 @@ import { objectiveProgress } from "@fleet-console/protocol/features/objectives/s
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { forwardRef, useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 
 import type { AgentChatReferenceHost } from "../../execution/shared/chat-renderer.js";
 import {
@@ -65,6 +65,7 @@ import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useMentionableCommodores, useReferenceGroups, type ReferenceOwner } from "./commodore-reference-groups.js";
 import { useOperationMentions, type OperationMentionSource } from "./operation-mentions.js";
+import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { useTaskforces } from "./taskforce/state.js";
 import { TaskforceStack } from "./taskforce/taskforce-stack.js";
@@ -1209,17 +1210,19 @@ export function openReferencedObjective(commodoreId: string, objectiveId: string
  * 기록 말풍선의 참조 토큰 — 표식은 지휘관 얼굴·플러그인 아이콘·파일 아이콘이고, 목표·사령관 토큰은 누르면 연다.
  */
 export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatReferenceHost {
+  const navigation = useContext(CommodoreLinkNavigation);
   useEffect(() => { if (!finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
   return useMemo(() => ({
     open: (id: string) => {
       if (id.startsWith("plugin:") || id.startsWith("file:")) return;
       if (id.startsWith("commodore:")) {
-        openCommodoreConversation(id.slice("commodore:".length));
+        (navigation?.openCommodore ?? openCommodoreConversation)(id.slice("commodore:".length));
         return;
       }
-      openReferencedObjective(theaterId, id);
+      if (navigation) navigation.openObjective(id);
+      else openReferencedObjective(theaterId, id);
     },
     mark: (id: string, owner = theaterId) => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
     describe: (reference: { readonly label: string }) => t("commodore.reference.open", { title: reference.label }),
-  }), [t, theaterId]);
+  }), [t, theaterId, navigation]);
 }

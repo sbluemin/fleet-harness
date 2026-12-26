@@ -1,5 +1,5 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -10,6 +10,7 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { loadCommodore, loadTranscript, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
 import { useCommodoreOpenUIPort } from "../../../commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../execution/client/agent/openui-boundary.js";
@@ -87,7 +88,8 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const { open, seen, decisionsOnly, expanded } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
   const { view, entries, live, transcriptLoaded, transcriptError, hasMore } = useCommodore(commodoreId);
   const name = useCommodoreName(commodoreId, ct);
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
+  const navigation = useContext(CommodoreLinkNavigation);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective, navigation?.openCommodore ?? openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [activated, setActivated] = useState(false);

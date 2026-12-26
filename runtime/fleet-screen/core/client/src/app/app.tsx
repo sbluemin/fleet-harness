@@ -1,6 +1,6 @@
 import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
 import { ConsoleAdmiralHost } from "./console-admiral.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
@@ -126,6 +126,8 @@ export const SCREEN_ROUTE_PATHS = {
 export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_ROUTE_PATHS);
 
 
+const MobileConsole = lazy(() => import("../chrome/mobile/mobile-console.js"));
+
 export interface AppProps {
   readonly managed?: ManagedConsoleControls | null;
   readonly connectionId?: string | null;
@@ -177,6 +179,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const globalSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const slots = useOptionalScreenSlots();
+  const mobile = slots?.shell.mobile === true;
   const companion = slots?.shell.companion ?? null;
   const companionEnabled = useOptionalSlotValue(companion?.enabled ?? null, false);
   const homeConnectionId = slots?.connections.home?.id ?? null;
@@ -795,14 +798,16 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             {/* 상단 크롬은 없다 — 대화 중심 화면이 찾기·새 Objective·호스트·사용량·도움말·설정을 사이드바 위·아래 줄로,
                 도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation).
                 `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
-            <FloatingWidgetLayer />
+            {!mobile && <FloatingWidgetLayer />}
             {activeServer && <UpdateCurtain key={activeServer.id} store={activeServer} />}
             {/* 흐름 바(연결·저하 배너)는 전부 이 한 자리에 모은다. 상자는 만들지 않는다(display: contents). */}
             {shellBars}
             <main className="console-route-content">
               <Routes>
                 <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
+                <Route path={SCREEN_ROUTE_PATHS.objectives} element={mobile ? (
+                  <Suspense fallback={null}><MobileConsole key={activeServerKey} /></Suspense>
+                ) : <ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
                 <Route path={SCREEN_ROUTE_PATHS.settings} element={<SettingsRouteAdapter />} />
                 <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
               </Routes>
@@ -825,10 +830,14 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             <SettingsModalHost visible={objectiveRecordsViewVisible} />
             <TheaterInboxHost key={`inbox:${activeServerKey}`} />
             <WhatsNewModal state={state} />
-            <CommissioningOverlay state={state} />
-            <ConsoleAdmiralHost />
-            <FleetAtAGlanceHost />
-            <FeatureCardsHost />
+            {!mobile && (
+              <>
+                <CommissioningOverlay state={state} />
+                <ConsoleAdmiralHost />
+                <FleetAtAGlanceHost />
+                <FeatureCardsHost />
+              </>
+            )}
             {stopOverlayOpen ? null : (
               <ToastHost>
                 <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />

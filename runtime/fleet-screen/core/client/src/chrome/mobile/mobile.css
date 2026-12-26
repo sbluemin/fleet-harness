@@ -1,0 +1,145 @@
+.mobile-console {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  --mobile-ease: cubic-bezier(.22, 1, .36, 1);
+}
+.mobile-list {
+  z-index: 2;
+  scrollbar-width: none;
+  background: var(--canvas-side);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+  box-sizing: border-box;
+  width: clamp(184px, 34vw, 260px);
+  flex: none;
+}
+.mobile-console[data-split="false"] .mobile-list {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(83vw, 336px);
+  transition: transform 270ms var(--mobile-ease);
+}
+.mobile-console[data-split="false"][data-menu="false"] .mobile-list { transform: translateX(-100%); }
+.mobile-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 38%);
+  transition: opacity 210ms ease;
+}
+.mobile-console[data-menu="true"] .mobile-shade { opacity: 1; pointer-events: auto; }
+.mobile-brand { font-weight: var(--weight-bold); font-size: var(--t-xl); letter-spacing: -.04em; padding: 18px 12px 22px; }
+.mobile-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  margin: 22px 0 4px 12px;
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+}
+.mobile-row, .mobile-icon {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-owner { margin-bottom: 10px; }
+.mobile-row {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  gap: 10px;
+  min-height: 48px;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
+}
+.mobile-row > span { overflow-wrap: anywhere; }
+.mobile-icon { width: 44px; height: 44px; justify-content: center; flex: none; }
+.mobile-icon svg { width: 20px; height: 20px; }
+.mobile-goal { padding-left: 20px; font-size: var(--t-base); font-weight: var(--weight-regular); line-height: 1.45; word-break: keep-all; }
+.mobile-goal small { display: block; font-size: var(--t-sm); color: var(--text-tertiary); margin-top: 3px; }
+.mobile-goal small[data-status="running"] { color: var(--aurora-ink); }
+.mobile-goal small:is([data-status="waiting"], [data-status="review"], [data-status="handoff"]) { color: var(--warn-ink); }
+.mobile-row[aria-current="true"] { background: var(--wash-selected); }
+.mobile-console :is(.mobile-row,.mobile-icon):is(:hover,:focus-visible,:active) { background: var(--wash-hover); }
+.mobile-pane, .mobile-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  --sheet-entrance: none;
+}
+.mobile-pane { isolation: isolate; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.mobile-top { display: flex; align-items: center; padding: 6px; min-height: 44px; }
+.mobile-top h1 { display: flex; align-items: center; gap: 9px; font-size: var(--t-lg); font-weight: var(--weight-bold); margin: 0 10px; flex: 1; min-width: 0; }
+.mobile-content > .objectives-commodore-conversation { min-height: 0; flex: 1; }
+@keyframes mobile-enter {
+  from { opacity: .3; transform: translateX(var(--mobile-offset, 24px)); }
+}
+.mobile-content[data-back="true"] { --mobile-offset: -18px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .mobile-content { animation: mobile-enter 260ms var(--mobile-ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-console[data-split="false"] .mobile-list, .mobile-console .mobile-shade { transition: none; }
+}
+:root[data-reduce-motion="on"] .mobile-console :is(.mobile-list,.mobile-shade) { transition: none; }
+
+.mobile-top > .mobile-icon + .mobile-menu { order: 1; }
+.mobile-top h1 > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mobile-console .mobile-row:focus-visible, .mobile-console .mobile-icon:focus-visible { box-shadow: var(--focus-face); }
+.mobile-console .group-chat-log { scrollbar-gutter: auto; }
+.mobile-console .group-chat-agent.is-solo,
+.mobile-console .group-chat-agent.is-solo .group-chat-bubble.is-agent {
+  max-width: 100%;
+}
+.mobile-console .group-chat-agent.is-solo .group-chat-bubble.is-agent {
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+}
+.mobile-console .fc-composer-circle { min-width: 40px; min-height: 40px; }
+.mobile-console .fc-composer-input, .mobile-console .command-board-sheet-input { font-size: var(--t-lg); }
+/* Only the hint stays on one line. Typed messages still wrap and grow. */
+.mobile-console .admiral-composer-input-row .fc-rich-editor.is-empty { position: relative; }
+.mobile-console .admiral-composer-input-row .fc-rich-editor.is-empty::before {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--fc-composer-line-pad, 4px);
+  height: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mobile-console .command-board-sheet-topbar { padding: 6px 10px; border: 0; }
+.mobile-console .command-board-sheet-back { min-height: 44px; font-size: var(--t-lg); }
+.mobile-console .command-board-sheet-sec-toggle { min-height: 40px; }
+.mobile-console .command-board-chat-toggle { min-width: 42px; min-height: 42px; }
+.mobile-console .command-board-sheet-sec.is-empty:not(:has(button, a)) { display: none; }
+.mobile-console .command-board-sheet-main { gap: 12px; }
+.mobile-console .command-board-sheet-brief { font-size: var(--t-base); }
+.mobile-console .command-board-sheet-summary { padding-top: 2px; }
+.mobile-console .command-board-sheet-context-meta { font-size: var(--t-md); }
+@media (min-height: 580px) {
+  .mobile-console .admiral-welcome-avatar-slot { zoom: 1.1; margin-block: 6px; }
+  .mobile-console .admiral-welcome-title { font-size: var(--t-xl); }
+  .mobile-console .admiral-welcome-body { font-size: var(--t-base); }
+  .mobile-console .admiral-thought-bubble { font-size: var(--t-md); }
+}

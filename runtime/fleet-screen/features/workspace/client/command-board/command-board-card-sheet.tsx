@@ -327,6 +327,7 @@ export interface CommandBoardCardSheetProps {
   readonly hideWorldShortcut?: boolean;
   /** `true`면 `timeline` prop 없이도 사령관 기록에서 메인 언급·보드 흐름을 직접 구독한다. */
   readonly resolveTimeline?: boolean;
+  readonly expandBrief?: boolean;
   readonly headerAction?: ReactNode;
   /** 우측 패널(태스크포스 등)이 상세 시트의 강조 채널을 방 시그니처 색으로 통일할 때 전달한다. */
   readonly accent?: CSSProperties | undefined;
@@ -645,7 +646,7 @@ function BriefRequestLink({ taskforceId, seq, fromBoard }: { taskforceId: string
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -810,6 +811,7 @@ function ObjectiveDetailBody({
     forcedKeys = next.keys;
   }
   const sectionDefault = (key: DetailFoldSection): boolean => {
+    if (key === "brief" && expandBrief) return true;
     if (key === "criteria" && (voyage || criteriaProposals.length > 0 || criteriaHold)) return true;
     if (key === "followup" && followupHold) return true;
     return sectionFoldDefault(column, key);

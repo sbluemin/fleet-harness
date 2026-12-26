@@ -44,6 +44,7 @@ export interface WebFontsWindow extends WebWakeWindow {
 }
 
 export interface CreateWebSlotsOptions {
+  readonly mobile?: boolean;
   readonly connection?: CreateWebConnectionOptions;
   readonly document?: Document | null;
   readonly window?: WebFontsWindow | null;
@@ -401,6 +402,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   let readySignaled = false;
 
   const shell: ShellSlot = {
+    mobile: options.mobile ?? false,
     appVersion: null,
     screenSource: "served",
     routeBase: "/console",

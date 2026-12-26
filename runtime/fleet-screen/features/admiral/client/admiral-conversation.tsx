@@ -89,6 +89,7 @@ export interface AdmiralConversationBodyProps {
   readonly language: AdmiralLanguage;
   /** 대화 기록 없이 입력창만 쓴다. 기록을 지우거나 대화 폭을 바꾸는 것은 두지 않는다. */
   readonly composerOnly?: boolean | undefined;
+  readonly compact?: boolean;
   /** 보낸 말을 서버가 받았다. */
   readonly onSent?: (() => void) | undefined;
 }
@@ -651,7 +652,7 @@ function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof ad
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널과 입안 무대만 여기서 더한다.
  */
-export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, onSent }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();
@@ -1234,7 +1235,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         language={language}
         slashCommands={composerOnly ? undefined : slashCommands}
         onSent={onSent}
-        actions={composerOnly ? undefined : (
+        actions={composerOnly || compact ? undefined : (
           <>
             <AdmiralClearButton
               language={language}
@@ -1340,7 +1341,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
                 composer={composerNode}
                 inlineWorking="persistent"
                 workingCapsule="commodore"
-                composerTopEntries
+                composerTopEntries={!compact}
               />
             ) : (
               composerNode
