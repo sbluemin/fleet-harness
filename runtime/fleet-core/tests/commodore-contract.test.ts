@@ -6340,6 +6340,56 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(JSON.stringify(h.store.transcriptRead("t1").entries)).not.toContain("SHOULD_NOT_RECORD");
       expect(supervisor.status("t1")?.phase).toBe("idle");
+
+      // 4. 정식 턴 안에서 이미 끝난 d5의 묵은 출처가 다음 턴 d6의 자동 턴에 섞이지 않는다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Run d5", admiralDelegationId: "d5" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      sessions[0]!.emit({ kind: "task", phase: "started", taskId: "bg-d5" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d5", outcome: "success" });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await startDelegationTurn("d6", "bg-d6");
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d6", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      const d6Res = await runReport({ status: "completed", summary: "D6_OK" }, "rep-d6");
+      expect(d6Res).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result"))
+        .toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d6", delegationReport: { status: "completed", summary: "D6_OK" } });
+
+      // 5. 턴 끝 직전에 끝나 곧바로 자동 턴을 여는 작업(d7)은 출처가 보존된다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Run d7", admiralDelegationId: "d7" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      sessions[0]!.emit({ kind: "task", phase: "started", taskId: "bg-d7" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d7", outcome: "success" });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      const d7Res = await runReport({ status: "completed", summary: "D7_IMMEDIATE_OK" }, "rep-d7");
+      expect(d7Res).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result"))
+        .toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d7", delegationReport: { status: "completed", summary: "D7_IMMEDIATE_OK" } });
+
+      // 6. 거둔 위임(d8)이 섞인 자동 턴(d8+d9)은 위임 id만 빼지 않고 턴·도구를 함께 막는다.
+      await startDelegationTurn("d8", "bg-d8");
+      await startDelegationTurn("d9", "bg-d9");
+      supervisor.recallDelegation("t1", "d8");
+      const cancelledBeforeMixed = sessions[0]!.cancelled;
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d8", outcome: "success" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d9", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      expect(sessions[0]!.cancelled).toBe(cancelledBeforeMixed + 1);
+      const mixedRecalledRes = await runReport({ status: "completed", summary: "MIXED_RECALLED_NOPE" }, "rep-d8-d9");
+      expect(mixedRecalledRes).toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(JSON.stringify(h.store.transcriptRead("t1").entries)).not.toContain("MIXED_RECALLED_NOPE");
+      expect(supervisor.status("t1")?.phase).toBe("idle");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
 });

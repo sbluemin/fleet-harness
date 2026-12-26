@@ -338,6 +338,31 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
       await flush();
       expect(received.find((event) => event.kind === "turn-ended" && event.turnId === a3Started.at(-1)!.turnId))
         .toMatchObject({ result: { status: "success", answer: "a3-done" } });
+
+      // 4. Burst: result immediately followed in the same chunk by init / idle-running-init still opens a runtime turn.
+      for (const lead of ["init", "idle-running-init"] as const) {
+        const startedBeforeBurst = received.filter((event) => event.kind === "turn-started").length;
+        const burstId = `burst-${lead}`;
+        await runtime.send({ id: burstId, content: `Burst ${lead}` });
+        await flush();
+        push(resultMessage("host"));
+        if (lead === "idle-running-init") {
+          push({ type: "system", subtype: "session_state_changed", state: "idle" });
+          push({ type: "system", subtype: "session_state_changed", state: "running" });
+        }
+        push({ type: "system", subtype: "init", session_id: id });
+        push({ type: "stream_event", event: { type: "message_start" } });
+        push(textDelta("AUTO"));
+        push(resultMessage("auto-burst"));
+        await flush();
+        const burstStarts = received.filter((event) => event.kind === "turn-started");
+        expect(burstStarts).toHaveLength(startedBeforeBurst + 1);
+        expect(received.find((event) => event.kind === "turn-ended" && event.turnId === burstId))
+          .toMatchObject({ result: { status: "success", answer: "host" } });
+        expect(received.find((event) => event.kind === "turn-ended" && event.turnId === burstStarts.at(-1)!.turnId))
+          .toMatchObject({ result: { status: "success", answer: "auto-burst" } });
+        expect(received.some((event) => event.kind === "text" && event.turnId === burstStarts.at(-1)!.turnId && event.text === "AUTO")).toBe(true);
+      }
     } finally {
       await runtime.close();
       await reader;

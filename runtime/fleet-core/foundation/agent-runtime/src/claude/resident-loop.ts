@@ -386,7 +386,6 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     let rejectTurn!: (error: unknown) => void;
     const done = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
     const primaryMessageId = randomUUID();
-    let pending: ResultEvent | null = null;
     let settled = false;
     const turn: Turn = {
       owner,
@@ -405,7 +404,8 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
         if (current === turn) current = null;
         if (waitingPrimary === turn) waitingPrimary = null;
         if (failure !== undefined) { rejectTurn(failure); return; }
-        pending = result;
+        // 연속 도착(result 직후 init)에서 result가 다음 turn-started보다 먼저 닿도록 정산 직후 내보낸다.
+        if (result !== null && !disposed) emit(result);
         resolveTurn();
       },
     };
@@ -413,8 +413,6 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     try { owner.session.send(prompt, { messageId: primaryMessageId }); }
     catch (error) { turn.settle(null, error); }
     await done;
-    // 결말 관찰자는 정산 뒤에 부른다 — 관찰자가 던져도 다음 턴이 이 턴의 상태를 물려받지 않는다.
-    if (pending !== null && !disposed) options.onEvent?.(pending);
   }
 
   function steer(prompt: ClaudeInput, id: string): boolean {

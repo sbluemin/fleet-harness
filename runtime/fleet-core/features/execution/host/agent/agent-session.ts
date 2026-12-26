@@ -132,6 +132,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const catalogWindow = catalogModelWindow(options.model);
     let runtimeTurnId: string | null = null;
     let finishRuntimeTurn: (() => void) | null = null;
+    let primaryTurnDone: Promise<void> | null = null;
+    let awaitingSendCount = 0;
+    let pendingRuntimeTurn = false;
+    let queuedRuntimeTurnId: string | null = null;
     const emit = (event: AgentEvent) => {
       // 건넨 말의 행방·백그라운드 작업 활성·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
       if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "turn-ended")) return;
@@ -174,19 +178,36 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       finishRuntimeTurn = null;
       finish?.();
     };
+    const openRuntimeTurn = (turnId: string) => {
+      if (active || closed) return;
+      active = true;
+      cancelled = false;
+      runtimeTurnId = turnId;
+      turnController = new AbortController();
+      const runtimeDone = new Promise<void>((resolve) => { finishRuntimeTurn = resolve; });
+      const previousTail = tail;
+      tail = previousTail.then(() => runtimeDone);
+      emit({ kind: "turn-started", by: "runtime" });
+    };
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
         switch (event.kind) {
           case "turn-started":
-            if (event.by === "runtime" && resources.resident && !active && !closed) {
-              active = true;
-              cancelled = false;
-              runtimeTurnId = event.turnId;
-              turnController = new AbortController();
-              const runtimeDone = new Promise<void>((resolve) => { finishRuntimeTurn = resolve; });
-              const previousTail = tail;
-              tail = previousTail.then(() => runtimeDone);
-              emit({ kind: "turn-started", by: "runtime" });
+            if (event.by === "runtime" && resources.resident && !closed) {
+              if (!active && queuedRuntimeTurnId === null) {
+                openRuntimeTurn(event.turnId);
+              } else if (runtimeTurnId === null && primaryTurnDone !== null) {
+                if (primaryTurns.size === awaitingSendCount) {
+                  pendingRuntimeTurn = true;
+                  await primaryTurnDone;
+                  pendingRuntimeTurn = false;
+                  if (!active && !closed) openRuntimeTurn(event.turnId);
+                  else if (!closed && runtimeTurnId === null) queuedRuntimeTurnId = event.turnId;
+                } else {
+                  queuedRuntimeTurnId = event.turnId;
+                  pendingRuntimeTurn = true;
+                }
+              }
             }
             break;
           case "text": case "thinking":
@@ -267,8 +288,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       const settled = new Promise<RuntimeTurnResult>((resolve) => { turnWaiters.set(id, resolve); });
       const limits = options.maxTurns === undefined && options.maxBudgetUsd === undefined ? undefined
         : { ...(options.maxTurns === undefined ? {} : { modelTurns: options.maxTurns }), ...(options.maxBudgetUsd === undefined ? {} : { budgetUsd: options.maxBudgetUsd }) };
+      awaitingSendCount += 1;
       try { await session.send({ id, content, ...(limits ? { limits } : {}) }); }
       catch (error) { primaryTurns.delete(id); turnWaiters.delete(id); throw error; }
+      finally { awaitingSendCount -= 1; }
       onAdmitted?.();
       const result = await settled;
       if (result.status === "failed" && (result.failure.reason === "error" || result.failure.code === "disconnected")) {
@@ -296,8 +319,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (closed) throw new Error("Session disposed");
           if (pendingCancel === cancelQueued) pendingCancel = null;
           if (skipped) return;
+          if (pendingRuntimeTurn || queuedRuntimeTurnId !== null) throw new Error("runtime_turn_active");
           active = true;
           cancelled = false;
+          let releasePrimary!: () => void;
+          primaryTurnDone = new Promise<void>((resolve) => { releasePrimary = resolve; });
           // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
           turnController = new AbortController();
           try {
@@ -313,6 +339,14 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             computerConnection?.revoke();
             turnController?.abort();
             turnController = null;
+            primaryTurnDone = null;
+            const queued = queuedRuntimeTurnId;
+            queuedRuntimeTurnId = null;
+            if (queued !== null && resources.resident && !closed) {
+              pendingRuntimeTurn = false;
+              openRuntimeTurn(queued);
+            }
+            releasePrimary();
           }
         });
         tail = work.catch(() => undefined);

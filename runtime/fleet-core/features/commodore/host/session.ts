@@ -73,9 +73,11 @@ export interface CommodoreSessionOptions {
   /** 런타임이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer)의 시작과 끝. `blocked: true`를 돌려주면 도구와 기록을 막고 즉시 중단한다. */
   readonly onRuntimeTurn?: (
     event:
-      | { readonly phase: "started"; readonly turnId: string; readonly admiralDelegationId?: string; readonly source: CommodoreTurnSource }
+      | { readonly phase: "started"; readonly turnId: string; readonly admiralDelegationId?: string; readonly recalled?: true; readonly source: CommodoreTurnSource }
       | { readonly phase: "ended"; readonly turnId: string; readonly outcome: CommodoreTurnOutcome; readonly blocked?: true },
   ) => { readonly blocked?: true } | void;
+  /** 거둔 제독 위임인지 확인 — 출처가 섞인 자동 턴에 거둔 위임이 끼어 있어도 도구·보고를 막는다. */
+  readonly isDelegationRecalled?: (delegationId: string) => boolean;
   /** 런타임 세션이 종료·폐기됐다 — 이후 턴이 죽은 세션을 재사용하지 않게 알린다. */
   readonly onSessionEnded?: () => void;
   readonly now?: () => number;
@@ -202,6 +204,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let runtimeTurnBlocked = false;
   let runtimeTurnId: string | null = null;
   let runtimeTurnOutcome: CommodoreTurnOutcome | null = null;
+  let pendingRuntimeStart = false;
+  const pendingRuntimeEvents: AgentEvent[] = [];
   let pendingWakeRecord: (() => void) | null = null;
   let backgroundTasksActive = false;
   interface TaskOrigin {
@@ -209,6 +213,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     readonly taskforceId?: string;
     readonly quietText: boolean;
     readonly unknown?: true;
+    /** 정식 턴 안에서 끝난 작업 — 바로 이어 열린 자동 턴은 그대로 잇고, 다음 정식 턴이 수락되면 묵은 출처로 지운다. */
+    readonly endedInTurnId?: string;
   }
   const liveTaskOrigins = new Map<string, TaskOrigin>();
   const pendingTaskOrigins: TaskOrigin[] = [];
@@ -595,14 +601,27 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (active.taskforceId !== next.taskforceId) return true;
     return false;
   };
+  const pruneStaleTaskOrigins = (admittedTurnId: string | undefined) => {
+    for (let i = pendingTaskOrigins.length - 1; i >= 0; i -= 1) {
+      const origin = pendingTaskOrigins[i]!;
+      if (origin.endedInTurnId !== undefined && origin.endedInTurnId !== admittedTurnId) {
+        pendingTaskOrigins.splice(i, 1);
+      }
+    }
+  };
   const startRuntimeTurn = () => {
-    if (runtimeTurnActive || turnActive || queryEvents) return;
+    if (runtimeTurnActive || queryEvents) return;
+    if (turnActive) {
+      pendingRuntimeStart = true;
+      return;
+    }
     const claimed = pendingTaskOrigins.splice(0);
     const allKnown = claimed.length > 0 && claimed.every((origin) => !origin.unknown);
     const delegationIds = new Set(claimed.map((origin) => origin.admiralDelegationId));
     const unambiguousDelegation = allKnown && claimed.every((origin) => !!origin.admiralDelegationId && !origin.quietText) && delegationIds.size === 1
       ? claimed[0]!.admiralDelegationId
       : undefined;
+    const recalledOrigin = claimed.some((origin) => !!origin.admiralDelegationId && options.isDelegationRecalled?.(origin.admiralDelegationId) === true);
     const taskforceIds = new Set(claimed.map((origin) => origin.taskforceId));
     const unambiguousTaskforce = allKnown && claimed.every((origin) => !!origin.taskforceId) && taskforceIds.size === 1
       ? claimed[0]!.taskforceId
@@ -621,6 +640,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       phase: "started",
       turnId,
       ...(unambiguousDelegation ? { admiralDelegationId: unambiguousDelegation } : {}),
+      ...(recalledOrigin ? { recalled: true as const } : {}),
       source: "wake",
     });
     if (decision?.blocked) {
@@ -631,6 +651,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       delegationReport = undefined;
       delegationReportTarget = undefined;
       session?.cancel();
+      for (const buffered of pendingRuntimeEvents.splice(0)) onEvent(buffered);
       return;
     }
     resetTurnState(runtimeQuiet, new ReportLine(new Set(), options.objective));
@@ -645,6 +666,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     runtimeTurnBlocked = false;
     stepReporter?.turnOpened();
     record({ kind: "wake", ...turnMeta(), reasons: ["background-task"] });
+    for (const buffered of pendingRuntimeEvents.splice(0)) onEvent(buffered);
   };
   const finishRuntimeTurn = () => {
     if (!runtimeTurnActive) return;
@@ -677,6 +699,10 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       queryEvents.observe(event);
       return;
     }
+    if (pendingRuntimeStart && event.kind !== "background-tasks" && event.kind !== "session-ended" && event.kind !== "task" && event.kind !== "turn-started") {
+      pendingRuntimeEvents.push(event);
+      return;
+    }
     if (event.kind !== "background-tasks" && event.kind !== "session-ended" && event.kind !== "task" && event.kind !== "turn-started" && event.kind !== "turn-ended") {
       ensureWakeRecorded();
     }
@@ -697,7 +723,17 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
           if (origin) {
             liveTaskOrigins.delete(event.taskId);
             if (runtimeTurnActive && activeRuntimeOrigin) {
-              if (conflictsRuntimeOrigin(activeRuntimeOrigin, origin)) {
+              if (origin.admiralDelegationId && options.isDelegationRecalled?.(origin.admiralDelegationId) === true && !runtimeTurnBlocked) {
+                if (currentTurnMeta.admiralDelegationId) {
+                  const { admiralDelegationId: _drop, ...rest } = currentTurnMeta;
+                  currentTurnMeta = rest;
+                }
+                runtimeTurnBlocked = true;
+                turnActive = false;
+                delegationReport = undefined;
+                delegationReportTarget = undefined;
+                session?.cancel();
+              } else if (conflictsRuntimeOrigin(activeRuntimeOrigin, origin)) {
                 if (currentTurnMeta.admiralDelegationId) {
                   const { admiralDelegationId: _drop, ...rest } = currentTurnMeta;
                   currentTurnMeta = rest;
@@ -710,7 +746,11 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
                 if (activeRuntimeOrigin.quietText) quietText = true;
               }
             } else {
-              pendingTaskOrigins.push(origin);
+              pendingTaskOrigins.push(
+                turnActive && currentTurnMeta.turnId
+                  ? { ...origin, endedInTurnId: currentTurnMeta.turnId }
+                  : origin,
+              );
             }
           }
         }
@@ -772,6 +812,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       case "session-ended":
         liveTaskOrigins.clear();
         pendingTaskOrigins.length = 0;
+        pendingRuntimeStart = false;
+        pendingRuntimeEvents.length = 0;
         if (runtimeTurnActive) finishRuntimeTurn();
         if (!ended) {
           ended = true;
@@ -958,10 +1000,14 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ] : [note, ...(input.messages?.length ? [bodyNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
       turnActive = true;
       stepReporter?.turnOpened();
+      const handleTurnAdmitted = () => {
+        pruneStaleTaskOrigins(turnId);
+        ensureWakeRecorded();
+      };
       let deferred = false;
       try {
-        if (!session.reportsAdmission) ensureWakeRecorded();
-        await session.send(prompt, { onAdmitted: ensureWakeRecorded });
+        if (!session.reportsAdmission) handleTurnAdmitted();
+        await session.send(prompt, { onAdmitted: handleTurnAdmitted });
       } catch (error) {
         if (error instanceof Error && error.message === "runtime_turn_active") {
           deferred = true;
@@ -987,6 +1033,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         steeredMeta.clear();
         delegationReport = undefined;
         delegationReportTarget = undefined;
+        if (pendingRuntimeStart) { pendingRuntimeStart = false; startRuntimeTurn(); }
         return { outcome: "error", error: "runtime_turn_active", actions: 0 };
       }
       const result: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
@@ -998,6 +1045,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       addRunTotals(result.usage?.costUsd, result.actions);
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.
       if (!input.admiralDelegationId) options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
+      if (pendingRuntimeStart) { pendingRuntimeStart = false; startRuntimeTurn(); }
       return result;
     },
     async query(prompt, onTool, { readOnly = false } = {}) {
@@ -1027,6 +1075,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       backgroundTasksActive = false;
       liveTaskOrigins.clear();
       pendingTaskOrigins.length = 0;
+      pendingRuntimeStart = false;
+      pendingRuntimeEvents.length = 0;
       if (runtimeTurnActive) finishRuntimeTurn();
       stepReporter?.dispose();
       options.taskforceRefs?.dispose();

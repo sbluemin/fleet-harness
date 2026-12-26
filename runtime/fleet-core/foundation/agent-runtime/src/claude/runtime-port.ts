@@ -711,6 +711,13 @@ async function openLoop(
       return;
     }
     if (event.kind === "turn-started") {
+      if (active && !active.runtime && (active.result !== undefined || active.cancelled)) {
+        settle(active, active.cancelled ? CANCELLED : active.result!);
+      }
+      if (active && !active.runtime) {
+        queuedPrimary = active;
+        active = null;
+      }
       if (!active) {
         const silent = queuedPrimary !== null;
         const runtimeTurn: Turn = { id: randomUUID(), started: true, cancelled: false, runtime: true, ...(silent ? { silent: true } : {}), tools: new Map() };
@@ -723,7 +730,8 @@ async function openLoop(
       const runtimeTurn = active?.runtime ? active : null;
       if (runtimeTurn) {
         if (runtimeTurn.silent) {
-          active = null;
+          active = queuedPrimary;
+          queuedPrimary = null;
           return;
         }
         const result = event.result ? toTurnResult(event.result) : { status: "failed" as const, failure: { code: "incomplete" as const } };

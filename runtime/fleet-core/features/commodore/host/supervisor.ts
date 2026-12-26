@@ -888,6 +888,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (active) runner.resident.cancelIdle();
         else scheduleIdleReclaim(runner);
       },
+      isDelegationRecalled: (delegationId) => runner.recalledDelegations.has(delegationId),
       onRuntimeTurn: (runtimeEvent) => {
         if (runtimeEvent.phase === "ended") {
           if (runner.runtimeTurnSession !== session) return;
@@ -916,7 +917,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           return;
         }
         if (runner.resident.session !== session || disposed) return { blocked: true as const };
-        const blocked = runner.stopping || (!!runtimeEvent.admiralDelegationId && runner.recalledDelegations.has(runtimeEvent.admiralDelegationId));
+        const blocked = runner.stopping || runtimeEvent.recalled === true || (!!runtimeEvent.admiralDelegationId && runner.recalledDelegations.has(runtimeEvent.admiralDelegationId));
         consolidator.cancel(runner.commodoreId);
         runner.resident.cancelIdle();
         runner.resident.cancelRetry();
@@ -1918,8 +1919,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             runner.resident.rotateNext ??= "replaced";
           }
           runner.resident.resetRetry();
-          setPhase(runner, "idle");
-          scheduleRoutines(runner);
+          if (!runner.runtimeTurnActive) {
+            setPhase(runner, "idle");
+            scheduleRoutines(runner);
+          }
           return;
         }
         if (outcome.outcome === "error") {
@@ -1945,8 +1948,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (tfWakeable(runner.commodoreId)) wake(runner, "taskforce");
       runner.resident.resetRetry();
       turnSucceeded = true;
-      setPhase(runner, "idle");
-      scheduleRoutines(runner);
+      if (!runner.runtimeTurnActive) {
+        setPhase(runner, "idle");
+        scheduleRoutines(runner);
+      }
     }, () => {
       if (runner.runtimeTurnDone) {
         const nextDone = runner.runtimeTurnDone;
