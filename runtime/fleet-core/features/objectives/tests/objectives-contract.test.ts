@@ -313,7 +313,7 @@ title: input.title});
     ownedTheaterIds: (commodoreId: string) => commodoreId === "c1" ? ["t1"] : [],
     security: { isTerminalAuthorized: () => authorized },
     http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
-    server: { origin: () => routingOrigin() ?? "http://console.invalid" },
+    server: { origin: () => routingOrigin() ?? "http://console.invalid", selfHeaders: () => ({}) },
     objectiveRecords: objectiveRecordsHost,
     consoleControl: {
       request: async (input: ConsoleActionInput, canDeliver?: () => boolean) => {
@@ -4575,7 +4575,7 @@ describe("Objectives contract", () => {
         describe: () => null,
         list: () => [],
       },
-      server: { origin: () => "http://127.0.0.1:0" },
+      server: { origin: () => "http://127.0.0.1:0", selfHeaders: () => ({}) },
       http: { writeJson: () => undefined },
       security: { verifyOrigin: () => true },
       events: { registerSseChannel: noop, subscribe: noop, publish: () => undefined },

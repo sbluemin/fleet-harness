@@ -83,7 +83,7 @@ import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
-import { FLEET_CHROME_PATH } from "@fleet-console/protocol/desktop";
+import { FLEET_CHROME_PATH, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { createChromeRelay } from "../../../features/browser/host/chrome-relay.js";
 import { createChromeMcpHost } from "../../../features/browser/host/chrome-mcp.js";
@@ -590,6 +590,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const release = deps.release ?? readFleetConsoleRelease();
   // Validated provenance protects managed installs. It never grants an update lease.
   const desktop = readDesktopProtocolEnvironment();
+  const localKeyRequired = desktop?.localKeyRequired === true;
   // 버전은 런타임에 package.json을 읽는 release.ts SSoT에서 해석한다(channel과 동일 경로).
   // 과거 빌드타임 상수(__PKG_VERSION__)는 tsup define에 주입된 적이 없어 항상 "0.0.0-dev"로
   // 폴백되는 죽은 경로였다. deps.version은 테스트 오버라이드용으로 유지한다.
@@ -1588,6 +1589,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         const activePort = lockHandle?.payload.port ?? port;
         return activePort ? `http://127.0.0.1:${activePort}` : null;
       },
+      selfHeaders: (): Record<string, string> => localKeyRequired && lockHandle ? { [LOCAL_KEY_HEADER]: lockHandle.payload.token } : {},
     },
     paths: workspacePaths,
     // 플러그인은 공급자 로그인 상태를 반영한 로스터로 모델 좌표를 해석한다.
@@ -2336,7 +2338,19 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   /** 요청이 도착한 리스너. 등록되지 않은 소켓에서 온 요청은 어떤 게이트도 통과하지 못한다. */
   function listenerForRequest(req: http.IncomingMessage): ListenerIdentity | null {
-    return resolveListenerIdentity(listeners, req.socket);
+    const listener = resolveListenerIdentity(listeners, req.socket);
+    return localKeyRequired && listener?.audience === "local" ? forwardedIdentity(listener, req) : listener;
+  }
+
+  /**
+   * 토큰을 요구하는 Console에는 관리 Desktop의 터널로 들어오고, 그 로컬 포트는 이 리스너의 포트와 다를 수 있다. 그래서
+   * 루프백의 다른 포트를 가리키는 Host를 그 요청의 주소로 받는다. Host 검사가 막던 브라우저 발 요청은 토큰을 실을 수
+   * 없어 어차피 거절되고, Origin은 이 주소와 그대로 대조한다.
+   */
+  function forwardedIdentity(listener: ListenerIdentity, req: http.IncomingMessage): ListenerIdentity {
+    const port = Number(/^127\.0\.0\.1:([1-9]\d{0,4})$/u.exec(req.headers.host ?? "")?.[1]);
+    if (!(port <= 65535) || port === listener.port) return listener;
+    return { ...listener, host: "127.0.0.1", port, origin: listenerOrigin("127.0.0.1", port, false) };
   }
 
   /**
@@ -2454,6 +2468,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (!isRequestHostAllowed(req)) {
       writeJson(res, 403, { error: "host_mismatch" });
+      return;
+    }
+    if (listener?.audience === "local" && !isLocalKeyAdmitted(req, pathname)) {
+      writeJson(res, 401, { error: "local_key_required" });
       return;
     }
     // bind는 lock의 실제 endpoint를 정할 뿐이다. 소유권·복원·활성화가 끝나기 전에는 요청을 실행하지 않는다.
@@ -2788,6 +2806,23 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function isLockAuthorized(req: http.IncomingMessage): boolean {
     const token = lockHandle?.payload.token;
     return !!token && req.headers.authorization === `Bearer ${token}`;
+  }
+
+  /**
+   * 여러 계정이 함께 쓰는 서버에서는 루프백이 경계가 아니다. 관리 Desktop이 켤 때 요구한 Console만 모든 루프백 요청에
+   * 락 토큰을 요구한다. 이 헤더는 입장만 허락하고 관리 권한(`isLockAuthorized`)은 주지 않는다.
+   * health와 정지는 자기 자리에서 락 토큰을, `/mcp/`는 세션마다 따로 발급한 자격을 이미 요구한다.
+   */
+  function isLocalKeyAdmitted(req: http.IncomingMessage, pathname: string): boolean {
+    if (!localKeyRequired) return true;
+    if (pathname === "/api/v1/health" || pathname === CONSOLE_STOP_REQUEST_PATH || pathname.startsWith("/mcp/")) return true;
+    if (isLockAuthorized(req)) return true;
+    const token = lockHandle?.payload.token;
+    const given = req.headers[LOCAL_KEY_HEADER];
+    if (!token || typeof given !== "string") return false;
+    const expected = Buffer.from(token);
+    const actual = Buffer.from(given);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
   }
 
   // 카탈로그 gate 레이블은 "origin-strict"로 개명됐지만 이 함수 이름은 별도 정리 범위.
@@ -3800,7 +3835,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         dataDir: durablePaths.dir,
         recordFailure,
         agentOptions,
-        spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+        spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
       }), consoleActions, {
         readAntigravityQuota: quotaFeature.readAntigravityQuota,
@@ -3995,7 +4030,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           computerUseMcp,
           recordMcp,
           ...(browserHosts ? residentBrowserBindings("commodore", browserHosts) : {}),
-          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();
             if (!executable) throw new Error("agent_cli_unavailable");
@@ -4003,7 +4038,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           },
           compactCeiling: () => readModelCompactCeiling?.(),
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
-          runtimes: consoleRuntimeHosts({ mcpRelay: () => commodore?.mcpRelay, pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
+          runtimes: consoleRuntimeHosts({ mcpRelay: () => commodore?.mcpRelay, pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }), host: { mcpTransport: mcpHttp.transport } }),
         },
       });
       consoleAgentOwners.add("commodore");
@@ -4136,7 +4171,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           computerUseMcp,
           recordMcp,
           ...(browserHosts ? residentBrowserBindings("admiral", browserHosts) : {}),
-          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();
             if (!executable) throw new Error("agent_cli_unavailable");
@@ -4150,7 +4185,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             recordAnthropicCost: execution.recordAnthropicCost,
             modelSpeed: execution.modelSpeed,
             dataDir: durablePaths.dir,
-            spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+            spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
             host: { mcpTransport: mcpHttp.transport },
           }),
         },
@@ -4433,7 +4468,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   async function startConfiguredRemoteListener(configured: ConsoleRemoteAccessSettings, identity: { readonly certificatePem: string; readonly privateKeyPem: string }, published: boolean): Promise<{ readonly server: http2.Http2SecureServer; readonly address: string; readonly port: number }> {
     if (configured.listenPort.mode === "custom") {
       try {
-        return await startRemoteListener({ identity, bindHost: configured.listenAddress, port: configured.listenPort.value, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: remoteAdmission });
+        return await startRemoteListener({ identity, bindHost: configured.listenAddress, port: configured.listenPort.value, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: upgradeAdmission });
       } catch (error) {
         if (errorCodeOf(error) === "EADDRINUSE") throw codedRemoteError("FLEET_CUSTOM_PORT_UNAVAILABLE", error);
         throw error;
@@ -4444,7 +4479,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const candidate = attempted.size === 0 ? configured.listenPort.value : nextRemoteAutoPort(attempted);
       attempted.add(candidate);
       try {
-        const started = await startRemoteListener({ identity, bindHost: configured.listenAddress, port: candidate, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: remoteAdmission });
+        const started = await startRemoteListener({ identity, bindHost: configured.listenAddress, port: candidate, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: upgradeAdmission });
         if (candidate === configured.listenPort.value) return started;
         if (published) {
           // 여기까지 왔다면 공표한 포트가 막혀 다른 후보가 열린 것이다. 그 주소를 취하면
@@ -4481,10 +4516,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   /** 업그레이드도 요청과 같은 판정을 거치고, 입장시킨 세션에 소켓을 묶는다 — 세션이 끝나면 WebSocket도 닫힌다. */
-  function remoteAdmission(req: http.IncomingMessage): boolean {
+  function upgradeAdmission(req: http.IncomingMessage): boolean {
     if (!isReady()) return false;
     const resolved = listenerForRequest(req);
-    if (resolved === null || resolved.audience === "local") return true;
+    if (resolved === null || resolved.audience === "local") return isLocalKeyAdmitted(req, getPathname(req));
     const admission = remoteRequestAdmission(resolved, req, getPathname(req));
     if (!admission.admitted) return false;
     if (admission.sessionHandle !== null) {
@@ -4524,7 +4559,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   function listenOnce(portToBind: number, statePatch: Omit<ConsolePortRuntimeState, "effectivePort">): Promise<ConsolePortListenResult> {
     return new Promise((resolve, reject) => {
-      const srv = createHttpServer(handleRequest, upgradeRegistry, isRequestHostAllowed, isReady);
+      const srv = createHttpServer(handleRequest, upgradeRegistry, isRequestHostAllowed, upgradeAdmission);
       const onError = (error: Error) => {
         reject(error);
       };
@@ -4538,7 +4573,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         listeners = [createLoopbackListenerIdentity(actualPort)];
         boundPort = actualPort;
         try {
-          const localLoopbackServer = await maybeStartLoopbackServer(host, actualPort, handleRequest, upgradeRegistry, isRequestHostAllowed, isReady);
+          const localLoopbackServer = await maybeStartLoopbackServer(host, actualPort, handleRequest, upgradeRegistry, isRequestHostAllowed, upgradeAdmission);
           resolve({
             srv,
             localLoopbackServer,

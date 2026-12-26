@@ -87,6 +87,8 @@ export interface RegisteredConnection {
 export interface RequestCredentialsSnapshot {
   readonly cookieGeneration: number;
   readonly cookieHeader: string | null;
+  /** 토큰을 요구하는 관리 루프백 Console에만 있다. 중계가 `LOCAL_KEY_HEADER`로 싣고 문서에는 주지 않는다. */
+  readonly localKey: string | null;
 }
 
 export interface ConnectionCookieCipher {
@@ -168,6 +170,8 @@ export interface RegisterManagedTargetInput {
   readonly managedKey: string;
   readonly label: string;
   readonly origin: string | null;
+  /** 모든 루프백 요청에 락 토큰을 요구하는 Console의 토큰. 메모리에만 두고 저장하지 않는다. */
+  readonly localKey?: string | null;
 }
 
 export interface RegisterRemoteInput {
@@ -361,6 +365,7 @@ interface InternalEntry {
   requiresJoin: boolean;
   managedKey: string | null;
   knownHostId: string | null;
+  localKey?: string | null;
   cookieGeneration: number;
   cookies: Map<string, StoredConnectionCookie>;
 }
@@ -1102,7 +1107,9 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           : null;
         const origin = parsed ? target.origin : null;
         const existing = [...entries.values()].find((e) => e.managedKey === target.managedKey);
+        const localKey = origin === null ? null : target.localKey ?? null;
         if (existing) {
+          existing.localKey = localKey;
           const nextLabel = sanitizeLabel(target.label, existing.label);
           if (existing.label !== nextLabel || existing.origin !== origin) {
             existing.label = nextLabel;
@@ -1127,6 +1134,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           requiresJoin: false,
           managedKey: target.managedKey,
           knownHostId: null,
+          localKey,
           cookieGeneration: 0,
           cookies: new Map(),
         });
@@ -1461,6 +1469,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       return {
         cookieGeneration: entry.cookieGeneration,
         cookieHeader: pairs.length > 0 ? pairs.join("; ") : null,
+        localKey: entry.requiresJoin ? null : entry.localKey ?? null,
       };
     },
 

@@ -5,6 +5,8 @@ export interface ServerOriginPort {
    * 자식 프로세스에 Console 주소를 넘겨야 하는 플러그인이 포트를 추측하지 않도록 한다.
    */
   origin(): string | null;
+  /** Console이 자기 loopback을 다시 부를 때 싣는 헤더. 토큰을 요구하는 Console에서만 값이 있고, `origin()` 밖으로 보내지 않는다. */
+  selfHeaders(): Readonly<Record<string, string>>;
 }
 
 

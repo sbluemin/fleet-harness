@@ -16,7 +16,7 @@ import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import { DESKTOP_SHELL_PATH, DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "../core/host/shell/desktop-protocol.js";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, LOCAL_KEY_HEADER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
 import { retireConsoleData } from "../core/host/bootstrap/retired-data.js";
@@ -247,6 +247,52 @@ describe("console agent observability", () => {
     // Objective 브라우저는 Desktop 앱의 것이다 — 창을 든 Desktop 이 붙어 있지 않으면 열리지 않고, 그 까닭을 말한다.
     const status = await fetch(new URL("api/v1/browser", fixture.endpoint));
     expect(await status.json()).toMatchObject({ available: false, reason: "desktop_required", executionHost: { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null }, surfaceMode: "viewer" });
+  });
+
+  it("requires the lock token on every loopback request only when the managing Desktop asked for it", async () => {
+    const ownerId = "desktop-ssh-owner-1";
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, ownerId);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, CONSOLE_PACKAGE_ROOT);
+    vi.stubEnv(DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED);
+    const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } });
+    const origin = fixture.endpoint.slice(0, -1);
+    const key = { [LOCAL_KEY_HEADER]: fixture.lock.token };
+    const upgrade = (headers: Record<string, string>) => new Promise<boolean>((resolve) => {
+      void fetch(`${origin}/api/v1/events/ticket`, { method: "POST", headers: { ...key, Origin: origin, "Content-Type": "application/json" }, body: "{}" })
+        .then(async (response) => await response.json() as { ticket: string })
+        .then(({ ticket }) => {
+          const socket = new WebSocket(`${origin.replace("http", "ws")}/api/v1/events/ws?ticket=${encodeURIComponent(ticket)}`, { headers: { ...headers, Origin: origin } });
+          socket.once("open", () => { socket.close(); resolve(true); });
+          socket.once("error", () => resolve(false));
+        });
+    });
+
+    // 다른 계정이 보낼 수 있는 요청: 토큰이 없거나 틀리면 출처를 맞춰도 읽기, 쓰기, 화면, 스트림이 모두 막힌다.
+    for (const headers of [{}, { [LOCAL_KEY_HEADER]: "wrong" }, { Authorization: "Bearer wrong" }]) {
+      for (const [method, pathname] of [["GET", "/console/"], ["GET", "/api/v1/browser"], ["GET", "/api/v1/objectives/events"], ["POST", "/api/v1/events/ticket"]] as const) {
+        expect((await fetch(`${origin}${pathname}`, { method, headers: { ...headers, Origin: origin } })).status, `${method} ${pathname}`).toBe(401);
+      }
+    }
+    expect(await upgrade({})).toBe(false);
+
+    // 토큰을 실은 화면 요청은 입장하지만 관리 Desktop의 권한은 얻지 못한다.
+    expect((await fetch(`${origin}/api/v1/browser`, { headers: key })).status).toBe(200);
+    expect(await upgrade(key)).toBe(true);
+    expect((await fetch(`${origin}${DESKTOP_BROWSER_EVENTS_PATH}`, { headers: { ...key, [DESKTOP_BROWSER_OWNER_HEADER]: ownerId } })).status).toBeGreaterThanOrEqual(400);
+    // 터널의 로컬 포트가 달라도 그 주소로 온 요청은 통과한다. 토큰이나 출처가 어긋나면 그대로 막힌다.
+    const tunneled = (headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+      http.request(`${origin}/api/v1/events/ticket`, { method: "POST", headers: { Host: "127.0.0.1:1", "Content-Type": "application/json", ...headers } }, (response) => { response.resume(); resolve(response.statusCode ?? 0); })
+        .on("error", reject).end("{}");
+    });
+    expect(await tunneled({ ...key, Origin: "http://127.0.0.1:1" })).toBe(200);
+    expect(await tunneled({ Origin: "http://127.0.0.1:1" })).toBe(401);
+    expect(await tunneled({ ...key, Origin: "http://127.0.0.1:2" })).toBeGreaterThanOrEqual(400);
+    expect(await tunneled({ ...key, Host: "attacker.test:1", Origin: "http://attacker.test:1" })).toBe(403);
+    // Console이 자기를 부르는 요청도 같은 문을 지난다.
+    expect((await fetch(`${origin}/api/v1/quota/summary`, { headers: { ...key, Origin: origin } })).status).toBe(200);
   });
 
   it("rebroadcasts native browserPreviews to open Desktop SSE streams when a WSL-identified managed Console receives PUT /api/v1/desktop/shell", async () => {

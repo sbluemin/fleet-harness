@@ -59,6 +59,8 @@ export interface ConsoleOwnerMetadata {
 export interface DesktopProtocolEnvironment {
   readonly owner: ConsoleOwnerMetadata;
   readonly resourceRoot: string;
+  /** The managing Desktop asked for the lock token on every loopback request. */
+  readonly localKeyRequired: boolean;
 }
 
 export interface CanonicalConsolePaths {
@@ -86,6 +88,18 @@ export const DESKTOP_RESOURCE_ROOT_ENV = "FLEET_CONSOLE_RESOURCE_ROOT";
 export const DESKTOP_OWNER_ID_ENV = "FLEET_CONSOLE_OWNER_ID";
 export const DESKTOP_OWNER_KIND_ENV = "FLEET_CONSOLE_OWNER_KIND";
 export const DESKTOP_PROTOCOL_VERSION_ENV = "FLEET_CONSOLE_PROTOCOL_VERSION";
+/**
+ * Set to `required` by a Desktop whose managed Console runs on a machine other people also use, where loopback alone
+ * admits their accounts too. The Console then refuses every loopback request that does not prove the lock token. Unset
+ * keeps the loopback listener open to local browsers and tools. Consoles older than this setting ignore it.
+ */
+export const DESKTOP_LOCAL_KEY_ENV = "FLEET_CONSOLE_LOCAL_KEY";
+export const DESKTOP_LOCAL_KEY_REQUIRED = "required";
+/**
+ * Carries the lock token as proof of entry only. Requests a screen document started use this header, never
+ * `Authorization`, so relaying them does not give the document the managing Desktop's own rights.
+ */
+export const LOCAL_KEY_HEADER = "x-fleet-local-key";
 export const DESKTOP_RESOURCE_ROOT_MARKER = ".fleet-console-resource-root";
 export const DESKTOP_DEVELOPMENT_ENV = "FLEET_CONSOLE_DESKTOP_DEVELOPMENT";
 /**

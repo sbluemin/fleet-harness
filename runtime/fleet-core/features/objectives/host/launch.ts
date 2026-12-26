@@ -274,7 +274,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     try {
       await fetch(`${origin}/api/v1/models/routing-session/dispose`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin, accept: "application/json" },
+        headers: { ...ctx.server.selfHeaders(), "content-type": "application/json", origin, accept: "application/json" },
         body: JSON.stringify({ objectiveId }),
         redirect: "error",
         signal: timeout,
@@ -287,7 +287,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     try {
       const response = await fetch(`${origin}${ROUTING_ASSIGN_PATH}`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin, accept: "application/json" },
+        headers: { ...ctx.server.selfHeaders(), "content-type": "application/json", origin, accept: "application/json" },
         body: JSON.stringify({
           objectiveId, target,
           judge: { model: judge.model, ...(judge.effort ? { effort: judge.effort } : {}) },
