@@ -736,7 +736,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
       setModalOpenRef = setModalOpen;
       return (
         <>
-          <CommandBoardStage />
+          <CommandBoardStage navigation={{ openCommodore: () => undefined, openObjective: () => undefined, openArchive: () => undefined }} />
           <ExternalModal open={modalOpen} onClose={() => setModalOpen(false)} />
         </>
       );

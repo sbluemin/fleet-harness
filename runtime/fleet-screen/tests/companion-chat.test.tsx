@@ -443,6 +443,15 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     // A notice opens the chat it names. The words being written and the way back to the plan are both there.
     act(() => tell({ type: "chat", mode: "chat" }));
     await flushUi();
+    // The same shortcut as the Console turns this window into Flow and back.
+    const flow = () => root.querySelector('[data-testid="companion-flow"]');
+    const boardKey = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true, cancelable: true })); });
+    boardKey();
+    await flushUi();
+    expect(flow()).not.toBeNull();
+    boardKey();
+    await flushUi();
+    expect(flow()).toBeNull();
     expect(deck()).toBeNull();
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("입안하며 쓰던 글");
     expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();

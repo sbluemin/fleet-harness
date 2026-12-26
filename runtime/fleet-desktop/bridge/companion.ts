@@ -170,6 +170,8 @@ export interface CompanionChatTarget {
   readonly deck?: CompanionDeckTarget;
   /** 채팅 여닫기 아바타 이동 정보. */
   readonly hop?: CompanionChatHopTarget;
+  /** 카드를 잠시 크게 펼칠 수 있거나(`can`) 펼쳐 두었다(`on`). 키울 자리가 없으면 없다. */
+  readonly enlarge?: "can" | "on";
 }
 
 export type CompanionChatHopPhase = "idle" | "open" | "close";
@@ -242,15 +244,22 @@ export interface CompanionResizeChatInput {
   readonly phase: "start" | "move" | "end";
 }
 
+/** 플로우를 보는 동안만 카드를 키운다. 사람이 고른 크기와 자리는 바꾸지 않는다. */
+export interface CompanionEnlargeChatInput {
+  readonly on: boolean;
+}
+
 export interface CompanionTalkInput {
   readonly event: AdmiralTalkEvent;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
 }
 
-/** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
-/** `flow`는 모든 사령관의 목표를 보는 플로우다. */
-export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce" | "flow";
+/**
+ * 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다.
+ * `flow`는 모든 사령관의 목표를 보는 플로우다. 이제 채팅창 안에 서므로 여기서 보내지 않고, 받는 쪽만 남긴다. `archive`는 설정의 보관함이다.
+ */
+export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce" | "flow" | "archive";
 export type CompanionModelsSection = "pool" | "providers";
 
 export interface CompanionOpenMainWindowInput {
@@ -523,6 +532,10 @@ function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
   return { phase, seq };
 }
 
+function validateEnlargeChatArgs(raw: unknown): CompanionEnlargeChatInput | null {
+  return isPlainRecord(raw) && typeof raw.on === "boolean" ? { on: raw.on } : null;
+}
+
 function validateMoveChatArgs(raw: unknown): CompanionMoveChatInput | null {
   if (!isPlainRecord(raw)) return null;
   const { x, y, phase, dragging } = raw;
@@ -661,7 +674,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       askId = raw.askId;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
-      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce" && raw.surface !== "flow") return null;
+      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce" && raw.surface !== "flow" && raw.surface !== "archive") return null;
       surface = raw.surface;
     } else if (key === "section") {
       if (raw.section === undefined) continue;
@@ -677,7 +690,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   }
   if (section !== undefined && surface !== "models") return null;
   if ((surface === "taskforce") !== (taskforceId !== undefined)) return null;
-  if ((surface === "admiral" || surface === "taskforce" || surface === "flow") && (commodoreId || objectiveId)) return null;
+  if ((surface === "admiral" || surface === "taskforce" || surface === "flow" || surface === "archive") && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
     ...(askId ? { askId } : {}),
@@ -768,6 +781,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validateMoveChatArgs,
+  }),
+  /** 채팅 카드를 잠시 크게 펼치거나 되돌린다. */
+  enlargeChat: defineCompanionAction<"companion.enlargeChat", CompanionEnlargeChatInput, { readonly ok: true }>({
+    name: "companion.enlargeChat",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateEnlargeChatArgs,
   }),
   /** 채팅 여닫기 아바타 이동의 단계(그림·도착·복귀 완료)를 알린다. */
   chatHop: defineCompanionAction<"companion.chatHop", CompanionChatHopInput, { readonly ok: true }>({

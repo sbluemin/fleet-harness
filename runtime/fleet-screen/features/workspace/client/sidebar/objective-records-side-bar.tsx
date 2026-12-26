@@ -68,18 +68,8 @@ import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
 import { clusterHasPersonDecision } from "../../../objectives/shared/objective-clusters.js";
 import { useClusterIndex } from "../objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
-import { CommandBoardGlyph } from "../command-board/command-board.js";
-import { useCommandBoardCounts, type CommandBoardCounts } from "../command-board/command-board-data.js";
-import {
-  clearCommandBoardWorldReturn,
-  closeCommandBoard,
-  openCommandBoard,
-  toggleCommandBoard,
-  useCommandBoardOpen,
-} from "../command-board/command-board-store.js";
+import { clearCommandBoardWorldReturn } from "../command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
-import { ArchiveInlineButton } from "../archive/archive-entry.js";
-import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { SideBarOverlayContext, useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
@@ -146,21 +136,6 @@ const DRAG_THRESHOLD_PX = 6;
 const AUTO_SCROLL_EDGE_PX = 34;
 const AUTO_SCROLL_STEP_PX = 18;
 
-/** 목표 행 툴팁·콤팩트 aria-label — 기본 단축키 문구 뒤에 0보다 큰 세부 항목만 ` · `로 이어 붙인다. */
-export function formatCommandBoardSidebarTooltip(
-  t: ReturnType<typeof useT>,
-  counts: Pick<CommandBoardCounts, "review" | "overdue" | "asks" | "fresh">,
-  shortcut: string,
-): string {
-  const base = t("commandBoard.sidebarTooltip", { shortcut });
-  const details: string[] = [];
-  if (counts.review > 0) details.push(t("commandBoard.sidebarTooltip.review", { n: counts.review }));
-  if (counts.overdue > 0) details.push(t("commandBoard.sidebarTooltip.overdue", { n: counts.overdue }));
-  if (counts.asks > 0) details.push(t("commandBoard.sidebarTooltip.asks", { n: counts.asks }));
-  if (counts.fresh > 0) details.push(t("commandBoard.sidebarTooltip.fresh", { n: counts.fresh }));
-  return details.length > 0 ? `${base} · ${details.join(" · ")}` : base;
-}
-
 export function ObjectiveRecordsSideBar({
   objectiveRecords,
   clampAlias,
@@ -170,11 +145,6 @@ export function ObjectiveRecordsSideBar({
   navTrailing,
 }: ObjectiveRecordsSideBarProps) {
   const t = useT();
-  useShortcutOverrides();
-  const commandBoardOpen = useCommandBoardOpen();
-  const commandBoardCounts = useCommandBoardCounts();
-  const commandBoardShortcut = shortcutCommandLabel("console.command-board");
-  const commandBoardTooltip = formatCommandBoardSidebarTooltip(t, commandBoardCounts, commandBoardShortcut);
   const rootRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
@@ -244,7 +214,7 @@ export function ObjectiveRecordsSideBar({
   );
   const activeStageViewId = useActiveStageViewId();
   const stageViewOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
-  const stageOverlayOpen = commandBoardOpen || stageViewOpen;
+  const stageOverlayOpen = stageViewOpen;
   const panel = useObjectivePanelState(surfaceOwner);
   const selectedObjectiveFor = (owner: string) => {
     if (stageOverlayOpen) return null;
@@ -516,7 +486,6 @@ export function ObjectiveRecordsSideBar({
   const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
     const wasOverlayOpen = stageOverlayOpen;
-    closeCommandBoard();
     closeStageView();
     sidebarNav.openCommodore(theater.id, returnFocus, wasOverlayOpen);
   };
@@ -653,7 +622,6 @@ export function ObjectiveRecordsSideBar({
     if (!consumed) return;
     clearCommandBoardWorldReturn(activeServerStore);
     registry.theWorld.unload();
-    if (commandBoardOpen) closeCommandBoard();
     if (stageViewOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
@@ -670,7 +638,7 @@ export function ObjectiveRecordsSideBar({
     if (targetCommodore) {
       openCommodoreConversation(targetCommodore.commodoreId);
     }
-  }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
+  }, [activeServerStore, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
@@ -710,33 +678,6 @@ export function ObjectiveRecordsSideBar({
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
         {topEntries}
-        {compact ? (
-          <button
-            type="button"
-            className={`side-bar-command-board-compact${commandBoardOpen ? " is-active" : ""}`}
-            aria-pressed={commandBoardOpen}
-            aria-label={commandBoardTooltip}
-            title={commandBoardTooltip}
-            onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
-          >
-            <CommandBoardGlyph size={16} />
-          </button>
-        ) : (
-          <div className="side-bar-command-board-line">
-          <button
-            type="button"
-            className={`side-bar-command-board-row${commandBoardOpen ? " is-active" : ""}`}
-            aria-pressed={commandBoardOpen}
-            title={commandBoardTooltip}
-            onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
-          >
-            <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
-            <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
-          </button>
-          {/* 목표를 보는 자리에서 바로 보관함을 연다 — 하단 메뉴의 보관함과 같은 시트다. */}
-          <ArchiveInlineButton />
-          </div>
-        )}
         {lastTopEntries}
         {navTrailing}
       </div>

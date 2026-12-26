@@ -82,13 +82,6 @@ import { ContextRailHost } from "./context-rail/rail.js";
 import { setContextFlyout, useContextFlyout } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
 import { setSideBarConversationCompact, useSideBarContentCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
-import { CommandBoardStage } from "../command-board/command-board.js";
-import {
-  clearCommandBoardReturnOrigin,
-  openCommandBoard,
-  useCommandBoardOpen,
-  useCommandBoardReturnTarget,
-} from "../command-board/command-board-store.js";
 import { onStageViewOpen, useActiveStageViewId } from "./stage-view-store.js";
 import {
   armStageComposerReturn,
@@ -722,13 +715,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const stageViewOpen = activeStageView !== null;
   useEffect(() => onStageViewOpen(() => { theWorld.suspend(); }), [theWorld]);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
-  const commandBoardOpen = useCommandBoardOpen();
   const origin = useTaskforceOrigin();
   useEffect(() => {
     if (origin && !surface && stageSubject && stageSubject.id !== origin.objectiveId) setTaskforceOrigin(null);
   }, [origin, surface, stageSubject]);
-  const commandBoardReturnTarget = useCommandBoardReturnTarget();
-  const stageCovered = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen;
+  const stageCovered = stageConnectionStopped || worldActive || stageViewOpen;
   const activeStageConversationId = useMemo<string | null>(() => {
     if (surfaceDescriptor && surface) {
       if (surface.surfaceId === "commodore" && typeof surface.params.commodoreId === "string" && surface.params.readOnly !== true) {
@@ -794,7 +785,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     ? objectiveRecordClusters.find((candidate) => candidate.conversation?.objectiveId === subject.id || candidate.root === subject.id) ?? null
     : null;
   const isCommanderObjectiveStage = !stageConnectionStopped
-    && !commandBoardOpen
     && !worldActive
     && !stageViewOpen
     && surfaceDescriptor === null
@@ -809,7 +799,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     return () => { setActiveCommanderPanelHost(null); };
   }, [commanderPanelObjectiveId]);
   let surfaceSidePanelOpen = false;
-  if (!commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
+  if (!worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
     try {
       surfaceSidePanelOpen = surfaceDescriptor.sidePanelOpen({
         params: surface.params,
@@ -822,19 +812,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     }
   }
   const commanderSidePanelOpen = isCommanderObjectiveStage && (commanderPanelState.dockedOpen ?? true);
-  const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
-  const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
-  const hasSurfaceSidePanel = !commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
+  const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
+  const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
+  const hasSurfaceSidePanel = !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
   const hasSidePanel = hasSurfaceSidePanel || isCommanderObjectiveStage;
   useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || commanderSidePanelOpen);
-  // 보드에서 지휘관 대화로 들어온 뒤 사이드바 등 다른 경로로 다른 목표로 전환하면 복귀 표식을 즉시 걷는다.
-  useEffect(() => {
-    if (commandBoardReturnTarget?.kind !== "objective") return;
-    if (surfaceDescriptor !== null) return;
-    if (stageSubject !== null && stageSubject.id !== commandBoardReturnTarget.objectiveId) {
-      clearCommandBoardReturnOrigin();
-    }
-  }, [commandBoardReturnTarget, stageSubject, surfaceDescriptor]);
   const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
   if (stageConnectionStopped && activeServer !== null) {
@@ -886,8 +868,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
           <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
         </div>
-      ) : commandBoardOpen ? (
-        <CommandBoardStage />
       ) : surfaceDescriptor && surface ? (
         <ConversationSurfaceColumn
           descriptor={surfaceDescriptor}
@@ -895,9 +875,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           language={language}
           theme={state.activeTheme}
           suppressContextRail={worldActive}
-          showBoardReturn={commandBoardReturnTarget?.kind === "surface"
-            && commandBoardReturnTarget.surfaceId === surface.surfaceId
-            && commandBoardReturnTarget.nonce === surface.nonce}
           tools={tools}
         />
       ) : subject ? (
@@ -911,8 +888,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
             onClose={onClose}
             browserSurfaceOpen={browserOpen}
             suppressContextRail={worldActive}
-            showBoardReturn={commandBoardReturnTarget?.kind === "objective"
-              && commandBoardReturnTarget.objectiveId === subject.id}
             tools={tools}
           />
           {commanderPanelObjectiveId ? (
@@ -947,7 +922,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       </ConversationStageComposerContext.Provider>
       </ConversationDockHost.Provider>
     </section>
-    {!commandBoardOpen && !worldActive && !stageViewOpen ? (
+    {!worldActive && !stageViewOpen ? (
       <ConversationWorkbench
         layerRef={workbenchLayerRef}
         insets={insets}
@@ -1423,15 +1398,12 @@ function ConversationProfilePopover({ title, avatar, mark, onRename, subject = "
   );
 }
 
-function ConversationReturnChip({ board }: { readonly board: boolean }) {
+function ConversationReturnChip() {
   const t = useT();
   const origin = useTaskforceOrigin();
   const [failed, setFailed] = useState<typeof origin>(null);
-  const label = board ? t("commandBoard.returnToBoard")
-    : origin && failed === origin ? t("commandBoard.sheet.requestUnavailable") : t("commandBoard.sheet.requestSource");
-  const aria = board ? t("commandBoard.returnToBoardAria") : label;
+  const label = origin && failed === origin ? t("commandBoard.sheet.requestUnavailable") : t("commandBoard.sheet.requestSource");
   const goBack = async () => {
-    if (board) return openCommandBoard();
     if (!origin) return;
     const current = () => getTaskforceOrigin() === origin;
     if (!await openTaskforceRequest(origin.taskforceId, origin.seq, current) && current()) setFailed(origin);
@@ -1440,9 +1412,9 @@ function ConversationReturnChip({ board }: { readonly board: boolean }) {
     <button
       type="button"
       className="conversation-board-return-chip"
-      hidden={!board && !origin}
-      aria-label={aria}
-      title={aria}
+      hidden={!origin}
+      aria-label={label}
+      title={label}
       onClick={goBack}
     >
       <span aria-hidden="true">←</span>
@@ -1455,7 +1427,7 @@ function ConversationReturnChip({ board }: { readonly board: boolean }) {
  * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, showBoardReturn = false, tools }: {
+function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
@@ -1463,7 +1435,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
   /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
-  readonly showBoardReturn?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, tail 은 알림 종 바로 오른쪽에 선다. */
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1577,7 +1548,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationReturnChip board={showBoardReturn} />
+        <ConversationReturnChip />
         {surfaceHeaderConfig ? (
           <ConversationAvatarHeader
             config={surfaceHeaderConfig}
@@ -1627,7 +1598,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   );
 }
 
-function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, showBoardReturn = false, tools }: {
+function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
   readonly state: ConsoleState;
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
@@ -1638,7 +1609,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
   /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
-  readonly showBoardReturn?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 선다. */
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1863,7 +1833,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationReturnChip board={showBoardReturn} />
+        <ConversationReturnChip />
         {clusterHeaderConfig ? (
           <ConversationAvatarHeader
             config={clusterHeaderConfig}

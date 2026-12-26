@@ -17,6 +17,7 @@ import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcript
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
+import { FlowNavigationContext } from "./flow-navigation.js";
 import { useCommodoreOpenUIPort } from "../../../commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../execution/client/agent/streamed-markdown.js";
@@ -95,7 +96,8 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const { view, entries, live, transcriptLoaded, transcriptError, hasMore } = useCommodore(commodoreId);
   const name = useCommodoreName(commodoreId, ct);
   const navigation = useContext(CommodoreLinkNavigation);
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective, navigation?.openCommodore ?? openCommodoreConversation);
+  const board = useContext(FlowNavigationContext);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective, navigation?.openCommodore ?? board?.openCommodore ?? openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
   const stopLabel = t("commandBoard.chat.stopReply");
   const [stopping, setStopping] = useState(false);

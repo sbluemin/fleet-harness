@@ -1033,8 +1033,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
       };
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: Array<{ talk: AdmiralTalk; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
+      const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; enlarge?: string; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
       let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
+      const showMainWindow = vi.fn();
       const controller = createCompanionController({
         platform: "win32",
         store: { load: () => saved, save: (next) => { saved = next; } },
@@ -1054,7 +1055,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
           return fake.win;
         },
         hideMainWindow: vi.fn(),
-        showMainWindow: vi.fn(),
+        showMainWindow,
         getBridge: () => ({
           attach: () => () => undefined,
           emit: (topic: string, payload: unknown) => {
@@ -1121,6 +1122,18 @@ describe("companion controller: default off, overlay visibility, click-through, 
       chat.win.hide();
       vi.advanceTimersByTime(2_100);
       expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.talk({ event: { type: "close" } });
+
+      // Flow opens inside the chat window without waking the Console, and enlarging it never replaces the size the person chose.
+      controller.talk({ event: { type: "flow" }, connectionId: "home", anchor: { x: 1200, y: 760, actorSize: 45 } });
+      const flow = targets.at(-1)!;
+      expect(flow).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can", hop: { phase: "open" } });
+      controller.enlargeChat({ on: true });
+      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
+      controller.enlargeChat({ on: false });
+      expect(targets.at(-1)!.card).toEqual(flow.card);
+      expect(saved.chatSize).toBeUndefined();
+      expect(showMainWindow).not.toHaveBeenCalled();
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -1391,6 +1404,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "chatHop",
       "chatReady",
+      "enlargeChat",
       "getState",
       "moveChat",
       "openExternal",

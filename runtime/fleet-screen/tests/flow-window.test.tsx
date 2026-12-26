@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ServerStore } from "../core/client/src/runtime/server-store.js";
+import type { ConsoleAdmiralUi } from "../core/client/src/app/console-admiral-layer.js";
+
+const live = vi.hoisted(() => ({ server: null as unknown, ui: null as unknown }));
+vi.mock("../core/client/src/runtime/screen-context.js", async (load) => ({
+  ...await load<object>(), useOptionalActiveServerStore: () => live.server,
+}));
+vi.mock("../features/settings/client/global-settings-store.js", async (load) => ({
+  ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: false } } }),
+}));
+vi.mock("../core/client/src/app/console-flow-door.js", () => ({
+  default: ({ ui }: { ui: ConsoleAdmiralUi }) => { live.ui = ui; return <i data-door={ui.form} />; },
+}));
+
+import { ConsoleAdmiralHost } from "../core/client/src/app/console-admiral.js";
+import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import {
+  bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
+} from "../features/workspace/client/command-board/command-board-store.js";
+import { leaveWorldForFlow, returnToWorldFromFlow } from "../core/client/src/app/flow-world-return.js";
+import { enterTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
+import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let storage: BoundTestStorage;
+let server: ServerStore;
+let connection: ReturnType<typeof createFakeServerConnection>;
+const cleanups: (() => void)[] = [];
+
+beforeEach(() => {
+  storage = bindTestStorage();
+  connection = createFakeServerConnection({ id: "srv-flow-window" });
+  server = createServerStore({ connection, screenStorage: storage.storage });
+  live.server = server;
+  cleanups.push(bindActiveServerForTest(server), () => server.dispose());
+});
+
+afterEach(() => {
+  closeConversationSurface();
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  storage.unbind();
+});
+
+async function mountHost(): Promise<HTMLElement> {
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => { root.render(<ConsoleAdmiralHost />); });
+  await vi.waitFor(async () => { await act(async () => undefined); expect(node.querySelector("[data-door]")).not.toBeNull(); });
+  return node;
+}
+const form = (node: HTMLElement) => node.querySelector<HTMLElement>("[data-door]")?.dataset.door ?? null;
+
+describe("Flow in the chat window", () => {
+  it("does not open while its window cannot be shown", () => {
+    let shows = 0;
+    let ready = false;
+    cleanups.push(bindFlowWindow({ canShow: () => ready, isShown: () => false, show: () => { shows += 1; }, close: () => undefined }));
+    expect(openCommandBoard(undefined, server)).toBe(false);
+    expect(toggleCommandBoard(server)).toBe(false);
+    expect([isCommandBoardOpen(server), shows]).toEqual([false, 0]);
+    ready = true;
+    expect(toggleCommandBoard(server)).toBe(true);
+    expect([isCommandBoardOpen(server), shows]).toEqual([true, 1]);
+  });
+
+  it("keeps the two new-goal drafts apart and drops blank ones", () => {
+    saveGoalDraft("create", { commodoreId: "a", intent: "run", text: "한글 초안" }, server);
+    saveGoalDraft("add", { commodoreId: "b", intent: null, text: "다른 글" }, server);
+    expect(readGoalDraft("create", server)).toEqual({ commodoreId: "a", intent: "run", text: "한글 초안" });
+    saveGoalDraft("add", { commodoreId: "b", intent: null, text: "  " }, server);
+    expect(readGoalDraft("add", server)).toBeNull();
+    expect(readGoalDraft("create", server)?.commodoreId).toBe("a");
+  });
+
+  it("returns from a sent goal to the column it lands in, past a filter that would hide it", () => {
+    toggleCommandBoardCommodoreFilter("a", server);
+    showSentGoal({ commodoreId: "b", receipt: undefined, text: "보낸 목표", intent: "run" }, server);
+    expect([isCommandBoardOpen(server), readCommandBoardColumn(server), getCommandBoardState(server).selectedCommodores.size]).toEqual([true, "active", 0]);
+    expect(takeSentGoal(server)?.text).toBe("보낸 목표");
+    expect(takeSentGoal(server)).toBeNull();
+  });
+
+  it("withdraws when the server cannot be reached and returns to the same Flow", async () => {
+    const node = await mountHost();
+    act(() => { openCommandBoard(undefined, server); });
+    expect(form(node)).toBe("chat");
+    act(() => connection.status.set("reconnecting"));
+    expect(form(node)).toBe("chat");
+    act(() => connection.status.set("closed"));
+    expect(form(node)).toBeNull();
+    expect(toggleCommandBoard(server)).toBe(false);
+    await act(async () => connection.status.set("open"));
+    expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
+  });
+
+  it("stays away after a reconnect when the person moved to another screen", async () => {
+    const node = await mountHost();
+    act(() => { openCommandBoard(undefined, server); });
+    act(() => connection.status.set("closed"));
+    act(() => { openConversationSurface("commodore", { commodoreId: "c-moved" }, server); });
+    await act(async () => connection.status.set("open"));
+    expect([form(node), isCommandBoardOpen(server)]).toEqual(["away", false]);
+  });
+
+  it("returns to The World when Flow opened there closes, unless the person moved on", () => {
+    enterTheWorld({ reducedMotion: true });
+    leaveWorldForFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+    leaveWorldForFlow();
+    openConversationSurface("commodore", { commodoreId: "c-moved" }, server);
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+  });
+});

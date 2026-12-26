@@ -5,18 +5,17 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
+import type { CommandBoardCardItem, CommandBoardColumnId, CommandBoardPendingDispatch } from "./command-board-data.js";
 import type { CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
 import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
-import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
-import { closeStageView, onStageViewOpen } from "../conversation/stage-view-store.js";
 
 /**
- * 지휘판(Command Board) 클라이언트 상태 — 좌측 사이드바 상단 고정 행과 ⌘B, 우측 컨텍스트 레일 딥링크가
- * 함께 여닫는다. 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(보드 · 사령관별 · 검토 대기함)로
- * 보여 주며, 사령관·지휘관 대화로 옮겨 가면 자동으로 닫혀 대화가 가운데 칸에 선다.
+ * 플로우(Command Board) 클라이언트 상태 — 제독의 갈래와 ⌘B, 검색, 우측 컨텍스트 레일 딥링크가 함께 여닫는다.
+ * 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(보드 · 사령관별 · 검토 대기함)로 보여 준다.
+ * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
+ * `bindFlowWindow`로 묶인 쪽이 맡는다. 가운데 칸은 건드리지 않는다.
  *
  * - `open`·`selectedCommodores`·대화 표면 nonce 기준선은 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
@@ -52,11 +51,28 @@ interface ReviewOrigin extends DecisionPacketResume {
   readonly mode: "list" | "packet";
   readonly commodoreId: string;
   readonly askId: string;
+  /** 검토 대기함에서 골랐다. 보드의 카드에서 골랐으면 보기를 바꾸지 않는다. */
+  readonly triage: boolean;
+  readonly nonce: number;
 }
 
-export type CommandBoardReturnTarget =
-  | { readonly kind: "surface"; readonly surfaceId: string; readonly nonce: number; readonly review?: ReviewOrigin & { readonly nonce: number } }
-  | { readonly kind: "objective"; readonly objectiveId: string };
+/** 플로우가 서는 제독 채팅창. 모바일 배치처럼 묶인 창이 없으면 상태만 바뀐다. */
+export interface FlowWindow {
+  /** 창을 띄울 수 있는가. 서버와 이어질 수 없는 동안에는 띄우지 않는다. */
+  canShow(): boolean;
+  /** 창이 채팅으로 떠 있는가. */
+  isShown(): boolean;
+  /** 창을 띄운다. 이미 떠 있으면 그대로 둔다. */
+  show(): void;
+  close(): void;
+}
+
+let flowWindow: FlowWindow | null = null;
+
+export function bindFlowWindow(next: FlowWindow): () => void {
+  flowWindow = next;
+  return () => { if (flowWindow === next) flowWindow = null; };
+}
 
 export interface CommandBoardStoreState {
   readonly firstRequest: { commodoreId: string; name: string; text: string; receipt: CommodoreMessageReceipt | undefined } | null;
@@ -73,7 +89,6 @@ export interface CommandBoardStoreState {
   readonly collapsedLanes: ReadonlySet<string>;
   readonly expandedDone: ReadonlySet<string>;
   readonly selectedCardId: string | null;
-  readonly returnTarget: CommandBoardReturnTarget | null;
   readonly resumeReview: ReviewOrigin | null;
 }
 
@@ -196,8 +211,27 @@ export function getQuickDraft(key: string, server: ServerStore | null) {
   return draft;
 }
 
+/** 새 목표를 쓰는 두 자리. 글과 고른 것이 서로 섞이지 않는다. */
+export type GoalDraftPlace = "create" | "add";
+export interface GoalDraft {
+  readonly commodoreId: string;
+  readonly intent: "register" | "run" | null;
+  readonly text: string;
+}
+
+export interface SentGoal {
+  readonly commodoreId: string;
+  readonly receipt: CommodoreMessageReceipt | undefined;
+  readonly text: string;
+  readonly intent: GoalDraft["intent"];
+}
+
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
+  /** 플로우가 화면에서 내려가도 남는, 아직 보내지 않은 새 목표. 화면을 다시 그리지 않는다. */
+  readonly goalDrafts: Map<GoalDraftPlace, GoalDraft>;
+  /** 대화의 입력창에서 막 보낸 새 목표. 플로우가 서면 한 번 알리고 비운다. */
+  sentGoal: SentGoal | null;
   readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
   firstRequest: CommandBoardStoreState["firstRequest"];
   instructions: CommandBoardStoreState["instructions"];
@@ -212,14 +246,47 @@ interface CommandBoardBucket {
   collapsedLanes: ReadonlySet<string>;
   expandedDone: ReadonlySet<string>;
   selectedCardId: string | null;
-  returnTarget: CommandBoardReturnTarget | null;
+  /** 플로우로 새로 연 창이다. 그대로 닫으면 대화가 아니라 창이 닫힌다. */
+  direct: boolean;
   resumeReview: ReviewOrigin | null;
   unifiedOnEntry: boolean;
+  /** 좁은 창에서 마지막으로 보던 열. 화면을 다시 그리지 않는다. */
+  column: CommandBoardColumnId | null;
   suspendedForWorld: boolean;
   /** 함대 전체로 여는 동안 비켜 둔 조건. */
   keptConditions: BoardConditions | null;
-  lastSurfaceNonce: number;
+  /** 한 사령관의 목표만 보려고 걸어 둔 조건. 사람이 바꾸지 않았으면 다음에 그냥 열 때 걷는다. */
+  narrowed: BoardConditions | null;
   snapshot: CommandBoardStoreState;
+}
+
+export function readGoalDraft(place: GoalDraftPlace, server: ServerStore | null): GoalDraft | null {
+  return resolveBucket(server).goalDrafts.get(place) ?? null;
+}
+
+/** 빈 글은 남기지 않는다. */
+export function saveGoalDraft(place: GoalDraftPlace, draft: GoalDraft | null, server: ServerStore | null): void {
+  const { goalDrafts } = resolveBucket(server);
+  if (draft?.text.trim()) goalDrafts.set(place, draft);
+  else goalDrafts.delete(place);
+}
+
+/** 새 목표를 보내고 플로우로 돌아간다. 그 목표가 설 열부터 보이고, 가리던 사령관 조건은 걷는다. */
+export function showSentGoal(sent: SentGoal, server: ServerStore | null): void {
+  const bucket = resolveBucket(server);
+  bucket.sentGoal = sent;
+  bucket.column = sent.intent === "run" ? "active" : "fresh";
+  if (server !== getActiveServer()) return;
+  updateBucket(bucket, { selectedCardId: null, resumeReview: null });
+  setCommandBoardViewMode("unified");
+  openCommandBoard({ clearCommodoreFilter: bucket.selectedCommodores.size > 0 && !bucket.selectedCommodores.has(sent.commodoreId) });
+}
+
+export function takeSentGoal(server: ServerStore | null): SentGoal | null {
+  const bucket = resolveBucket(server);
+  const { sentGoal } = bucket;
+  bucket.sentGoal = null;
+  return sentGoal;
 }
 
 interface CommandBoardBucketPatch {
@@ -236,12 +303,11 @@ interface CommandBoardBucketPatch {
   collapsedLanes?: ReadonlySet<string>;
   expandedDone?: ReadonlySet<string>;
   selectedCardId?: string | null;
-  returnTarget?: CommandBoardReturnTarget | null;
   resumeReview?: ReviewOrigin | null;
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "suspendedForWorld" | "keptConditions" | "lastSurfaceNonce" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     firstRequest: bucket.firstRequest,
@@ -258,7 +324,6 @@ function makeSnapshot(
     collapsedLanes: bucket.collapsedLanes,
     expandedDone: bucket.expandedDone,
     selectedCardId: bucket.selectedCardId,
-    returnTarget: bucket.returnTarget,
     resumeReview: bucket.resumeReview,
   };
 }
@@ -275,16 +340,19 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     collapsedLanes: EMPTY_SET,
     expandedDone: EMPTY_SET,
     selectedCardId: null as string | null,
-    returnTarget: null as CommandBoardReturnTarget | null,
+    direct: false,
     resumeReview: null,
   };
   return {
     server,
     ...base,
     quickDrafts: new Map(),
+    goalDrafts: new Map(),
+    sentGoal: null,
     suspendedForWorld: false,
+    column: null,
     keptConditions: null,
-    lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
+    narrowed: null,
     snapshot: makeSnapshot(base),
   };
 }
@@ -292,6 +360,8 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
 function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.unifiedOnEntry = false;
   bucket.quickDrafts.clear();
+  bucket.goalDrafts.clear();
+  bucket.sentGoal = null;
   bucket.firstRequest = null;
   bucket.instructions = new Map();
   bucket.moves = new Map();
@@ -305,10 +375,12 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.collapsedLanes = EMPTY_SET;
   bucket.expandedDone = EMPTY_SET;
   bucket.selectedCardId = null;
-  bucket.returnTarget = null;
+  bucket.direct = false;
   bucket.resumeReview = null;
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
+  bucket.narrowed = null;
+  bucket.column = null;
   bucket.snapshot = makeSnapshot(bucket);
 }
 
@@ -348,7 +420,7 @@ function updateBucket(
   if (patch.moves) bucket.moves = patch.moves;
   if (patch.open !== undefined) {
     bucket.open = patch.open;
-    bucket.resumeReview = null;
+    if (!patch.open) bucket.direct = false;
   }
   if (patch.resumeReview !== undefined) bucket.resumeReview = patch.resumeReview;
   if (patch.selectedCommodores !== undefined) bucket.selectedCommodores = patch.selectedCommodores;
@@ -360,7 +432,6 @@ function updateBucket(
   if (patch.collapsedLanes !== undefined) bucket.collapsedLanes = patch.collapsedLanes;
   if (patch.expandedDone !== undefined) bucket.expandedDone = patch.expandedDone;
   if (patch.selectedCardId !== undefined) bucket.selectedCardId = patch.selectedCardId;
-  if (patch.returnTarget !== undefined) bucket.returnTarget = patch.returnTarget;
   bucket.snapshot = makeSnapshot(bucket);
   if (bucket.server === getActiveServer()) emit();
 }
@@ -368,42 +439,6 @@ function updateBucket(
 commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
   emit();
-});
-
-// 사령관·TF·시작 전 목표 등 플러그인 대화가 같은 서버에서 새로 열리면 지휘판을 닫아 대화가 바로 보이게 한다.
-// 서버 전환으로 다른 서버의 보존 표면이 보이는 경우는 서버별 nonce 비교로 걸러, 돌아온 서버의 지휘판을 닫지 않는다.
-// 보드 출발 복귀 표식도 다른 표면으로 전환되거나 표면이 닫히면 함께 걷어 낸다.
-subscribeConversationSurface(() => {
-  const { server, bucket } = commandBoardBucket.resolve();
-  const current = getConversationSurface(server);
-  const nextNonce = current?.nonce ?? 0;
-  const openedNewSurface = current !== null && nextNonce !== bucket.lastSurfaceNonce;
-  bucket.lastSurfaceNonce = nextNonce;
-  const patch: CommandBoardBucketPatch = {};
-  let changed = false;
-  if (openedNewSurface && bucket.open) {
-    patch.open = false;
-    changed = true;
-  }
-  if (bucket.returnTarget !== null) {
-    const matchesCurrentSurface = current !== null
-      && bucket.returnTarget.kind === "surface"
-      && bucket.returnTarget.surfaceId === current.surfaceId
-      && bucket.returnTarget.nonce === current.nonce;
-    if ((openedNewSurface && !matchesCurrentSurface) || (current === null && bucket.returnTarget.kind === "surface")) {
-      patch.returnTarget = null;
-      changed = true;
-    }
-  }
-  if (changed) updateBucket(bucket, patch);
-});
-
-// 독립 본문 스테이지(플러그인 등)가 열리면 지휘판과 복귀 표식을 닫아 본문 충돌을 막는다.
-onStageViewOpen(() => {
-  const bucket = resolveBucket();
-  bucket.suspendedForWorld = false;
-  if (!bucket.open && bucket.returnTarget === null) return;
-  updateBucket(bucket, { open: false, returnTarget: null });
 });
 
 export function setFirstObjectiveRequest(request: CommandBoardStoreState["firstRequest"], server: ServerStore | null): void {
@@ -470,19 +505,10 @@ export function useCommandBoardOpen(): boolean {
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => false);
 }
 
-export function useCommandBoardReturnTarget(): CommandBoardReturnTarget | null {
-  const bucket = commandBoardBucket.useActive();
-  const getSnapshot = useCallback(
-    () => bucket.returnTarget,
-    [bucket],
-  );
-  return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => null);
-}
-
-/** 보드에서 질문을 골라 연 대화만 결정 줄을 펼친다. 다른 표면으로 전환하면 출발 표식과 함께 사라진다. */
+/** 보드에서 질문을 골라 연 대화만 결정 줄을 펼친다. 플로우로 돌아오면 그 질문이 있던 자리에서 잇는다. */
 export function useCommandBoardAsk(commodoreId: string) {
-  const target = useCommandBoardReturnTarget();
-  return target?.kind === "surface" && target.review?.commodoreId === commodoreId ? target.review : null;
+  const { open, resumeReview } = useCommandBoardState();
+  return !open && resumeReview?.commodoreId === commodoreId ? resumeReview : null;
 }
 
 export function openCommandBoard(
@@ -491,16 +517,23 @@ export function openCommandBoard(
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
-  // 월드나 카드에서 연 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
-  const returning = bucket.suspendedForWorld || bucket.returnTarget !== null;
+  if (server === getActiveServer() && flowWindow?.canShow() === false) return false;
+  const showing = bucket.open && (flowWindow?.isShown() ?? true);
+  // 월드나 질문에 답하던 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
+  const returning = bucket.suspendedForWorld || bucket.resumeReview !== null;
   if (!bucket.open && !returning) bucket.unifiedOnEntry = false;
   bucket.suspendedForWorld = false;
-  closeStageView();
   setContextFlyout(null, server);
+  if (server === getActiveServer()) {
+    if (!showing) bucket.direct = flowWindow !== null && !flowWindow.isShown();
+    flowWindow?.show();
+  }
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
     // 사령관 목표 목록에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
     bucket.unifiedOnEntry = true;
+    settleNarrowed(bucket);
+    if (hasBoardConditions(bucket)) bucket.keptConditions = pickBoardConditions(bucket);
     const searchQuery = options?.searchQuery?.trim() ?? "";
     updateBucket(bucket, {
       open: true,
@@ -509,11 +542,13 @@ export function openCommandBoard(
       searchQuery,
       searchOpen: !!searchQuery,
       selectedCardId: null,
-      returnTarget: null,
+      resumeReview: null,
     });
+    bucket.narrowed = pickBoardConditions(bucket);
     return true;
   }
-  // 함대 전체로 잠깐 연 보드에서 새로 고른 조건이 없으면, 그 전에 걸어 둔 조건으로 돌아온다.
+  // 함대 전체나 한 사령관으로 잠깐 연 보드에서 새로 고른 조건이 없으면, 그 전에 걸어 둔 조건으로 돌아온다.
+  if (!bucket.open && !returning) settleNarrowed(bucket);
   const { keptConditions } = bucket;
   if (keptConditions && !bucket.open && !returning) {
     bucket.keptConditions = null;
@@ -521,13 +556,13 @@ export function openCommandBoard(
   }
   if (options?.clearCommodoreFilter) {
     bucket.unifiedOnEntry = false;
-    updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, returnTarget: null });
+    updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, resumeReview: null });
     return true;
   }
-  if (!bucket.open || bucket.returnTarget !== null) {
-    const resumeReview = bucket.returnTarget?.kind === "surface" ? bucket.returnTarget.review ?? null : null;
+  if (!bucket.open) {
+    const resumeReview = bucket.resumeReview?.triage ? bucket.resumeReview : null;
     if (resumeReview) setCommandBoardViewMode("triage");
-    updateBucket(bucket, { open: true, returnTarget: null, resumeReview });
+    updateBucket(bucket, { open: true, resumeReview });
   }
   return true;
 }
@@ -537,19 +572,39 @@ type BoardConditions = Pick<CommandBoardStoreState, "selectedCommodores" | keyof
 const hasBoardConditions = (bucket: BoardConditions): boolean =>
   bucket.selectedCommodores.size > 0 || bucket.onlyAttention || bucket.onlyDue || bucket.onlyOverdue || bucket.searchQuery !== "" || bucket.searchOpen;
 
-/** 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
-export function openWholeCommandBoard(): void {
-  const bucket = resolveBucket();
-  if (bucket.open) return;
-  if (hasBoardConditions(bucket)) {
-    const { selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen } = bucket;
-    bucket.keptConditions = { selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen };
+const pickBoardConditions = ({ selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen }: BoardConditions): BoardConditions =>
+  ({ selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen });
+
+/** 한 사령관만 보던 조건을 걷는다. 그 사이 사람이 조건을 바꿨으면 사람이 고른 것으로 남긴다. */
+function settleNarrowed(bucket: CommandBoardBucket): void {
+  const { narrowed } = bucket;
+  if (!narrowed) return;
+  bucket.narrowed = null;
+  if ((Object.keys(narrowed) as (keyof BoardConditions)[]).every((key) => bucket[key] === narrowed[key])) {
+    updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS });
   }
+}
+
+export function readCommandBoardColumn(server: ServerStore | null): CommandBoardColumnId | null {
+  return resolveBucket(server).column;
+}
+
+export function rememberCommandBoardColumn(column: CommandBoardColumnId, server: ServerStore | null): void {
+  resolveBucket(server).column = column;
+}
+
+/** `direct`는 창이 플로우로 새로 떴다는 뜻이다. 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
+export function openWholeCommandBoard({ direct = false }: { readonly direct?: boolean } = {}): void {
+  const bucket = resolveBucket();
+  if (flowWindow?.canShow() === false || (bucket.open && (flowWindow?.isShown() ?? true))) return;
+  settleNarrowed(bucket);
+  if (hasBoardConditions(bucket)) bucket.keptConditions = pickBoardConditions(bucket);
   const kept = bucket.keptConditions;
-  updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, returnTarget: null });
+  updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, resumeReview: null });
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
   openCommandBoard();
+  if (direct) bucket.direct = true;
   bucket.keptConditions = kept;
 }
 
@@ -558,10 +613,18 @@ export function clearCommandBoardReview(targetServer?: ServerStore | null): void
   if (bucket.resumeReview) updateBucket(bucket, { resumeReview: null });
 }
 
+/** 채팅창이 플로우에서 대화로 돌아온다. 보던 칸, 조건, 고른 카드와 쓰던 글은 남는다. */
 export function closeCommandBoard(targetServer?: ServerStore | null): void {
   const bucket = resolveBucket(targetServer);
   if (!bucket.open) return;
   updateBucket(bucket, { open: false });
+}
+
+/** 플로우에서 물러난다. 플로우로 새로 연 창이면 창을 닫고, 대화하던 창이면 대화로 돌아간다. */
+export function leaveCommandBoard(): void {
+  const bucket = resolveBucket();
+  if (bucket.direct && flowWindow) flowWindow.close();
+  else closeCommandBoard();
 }
 
 /**
@@ -596,8 +659,9 @@ export function clearCommandBoardWorldReturn(targetServer?: ServerStore | null):
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
-  if (bucket.open) {
-    closeCommandBoard(server);
+  if (flowWindow?.canShow() === false) return false;
+  if (bucket.open && (flowWindow?.isShown() ?? true)) {
+    leaveCommandBoard();
     return true;
   }
   return openCommandBoard(undefined, server);
@@ -696,48 +760,17 @@ export function setCommandBoardSelectedCardId(selectedCardId: string | null, tar
   updateBucket(bucket, { selectedCardId });
 }
 
-/**
- * 보드에서 사령관·지휘관·시작 전 목표·단체방 대화로 진입할 때 출발 표식을 기록한다.
- * 대화 상단에 '← 목표 보드' 칩이 표시되고, 보드로 복귀하거나 다른 경로로 대화를 전환하면 해제된다.
- */
-export function enterConversationFromCommandBoard<T>(
-  navigate: () => T,
-  origin?: string | ReviewOrigin | null,
-  targetServer?: ServerStore | null,
-): T {
-  const { server, bucket } = commandBoardBucket.resolve(targetServer);
-  const wasOpen = bucket.open;
-  const prevNonce = getConversationSurface(server)?.nonce ?? 0;
-  const result = navigate();
-  if (!wasOpen || bucket.open) return result;
-  const nextSurface = getConversationSurface(server);
-  if (nextSurface !== null && nextSurface.nonce !== prevNonce) {
-    updateBucket(bucket, {
-      returnTarget: {
-        kind: "surface", surfaceId: nextSurface.surfaceId, nonce: nextSurface.nonce,
-        ...(origin && typeof origin !== "string" && origin.commodoreId === nextSurface.params.commodoreId
-          ? { review: { ...origin, nonce: nextSurface.nonce } } : {}),
-      },
-    });
-  } else if (nextSurface === null && typeof origin === "string" && origin) {
-    updateBucket(bucket, {
-      returnTarget: { kind: "objective", objectiveId: origin },
-    });
-  }
-  return result;
-}
+let reviewNonce = 0;
 
-export function clearCommandBoardReturnOrigin(targetServer?: ServerStore | null): void {
-  const bucket = resolveBucket(targetServer);
-  if (bucket.returnTarget === null) return;
-  updateBucket(bucket, { returnTarget: null });
+/** 질문에 답하러 대화로 간다. 다음에 플로우를 열면 그 질문이 있던 자리에서 잇는다. */
+export function leaveCommandBoardForReview(origin: Omit<ReviewOrigin, "nonce">): void {
+  updateBucket(resolveBucket(), { open: false, resumeReview: { ...origin, nonce: ++reviewNonce } });
 }
 
 /** 테스트 격리용 초기화. */
 export function __resetCommandBoardStoreForTests(targetServer?: ServerStore | null): void {
-  const { server, bucket } = commandBoardBucket.resolve(targetServer);
+  const bucket = resolveBucket(targetServer);
   deviceViewMode = "unified";
-  bucket.lastSurfaceNonce = getConversationSurface(server)?.nonce ?? 0;
   resetBucketFields(bucket);
   emit();
 }

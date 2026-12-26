@@ -10,6 +10,7 @@ import {
   COMPANION_CHAT_MIN_HEIGHT,
   computeAdmiralQuickBounds,
   computeCompanionChatBounds,
+  enlargeCompanionBounds,
   fitCompanionBounds,
   resizeCompanionBounds,
   type CompanionBounds,
@@ -20,10 +21,12 @@ import type { AdmiralNavigationOverrides } from "../../../../features/admiral/cl
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import type { CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
-import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
-import { openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { ContextRailZone } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { useT } from "../i18n/index.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
@@ -32,9 +35,10 @@ import { CompanionChatControls, type CompanionChatResize } from "./companion-cha
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
+import { useReturnsToWorld } from "./flow-world-return.js";
 
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
-const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty";
+const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
 const NARROW_MARGIN_PX = 14;
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
@@ -62,7 +66,7 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, fading = false }: {
   readonly server: ServerStore;
   readonly talk: AdmiralTalk;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
@@ -82,6 +86,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   readonly outerRef?: RefObject<HTMLElement | null> | undefined;
   /** 닫히는 비행 동안 흐려지며 입력을 받지 않고 제자리에 남는다. */
   readonly closing?: boolean | undefined;
+  /** 날아갈 제독 없이 흐려지기만 한다. */
+  readonly fading?: boolean | undefined;
 }) {
   const shellRef = useRef<HTMLElement | null>(null);
   const bindShellRef = useCallback((node: HTMLElement | null) => {
@@ -109,7 +115,18 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     positionRef.current ?? { x: chatBounds.x, y: chatBounds.y },
   );
   const [gesture, setGesture] = useState<"move" | "resize" | null>(null);
-  const bounds = quickBounds ?? chatBounds;
+  const flowOpen = useCommandBoardOpen() && talk.form === "chat";
+  /** 플로우를 보는 동안만 크다. 사람이 놓은 자리와 크기는 그대로 두고 저장하지 않는다. */
+  const [enlarged, setEnlarged] = useState(false);
+  if (enlarged && !flowOpen && !closing) setEnlarged(false);
+  const largeBounds = useMemo(() => enlargeCompanionBounds({ ...area, x: 0, y: 0 }, chatBounds), [area, chatBounds]);
+  const large = enlarged && largeBounds !== null;
+  const flowNavigation = useMemo(() => ({
+    openObjective: openCommanderConversation,
+    openArchive: openConsoleArchive,
+    enlarge: largeBounds ? { on: large, toggle: () => setEnlarged((on) => !on) } : undefined,
+  }), [large, largeBounds]);
+  const bounds = quickBounds ?? (large ? largeBounds : chatBounds);
 
   const placedArea = useRef(area);
   useLayoutEffect(() => {
@@ -133,11 +150,6 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   } : {
     openObjective: (objectiveId, commodoreId) => openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }),
   }, [theWorld]);
-  // 플로우는 가운데 화면에 선다. 월드 위에서는 월드를 잠시 내려야 보인다.
-  const openFlow = useMemo(() => theWorld ? (commodoreId: string, searchQuery: string): void => {
-    openCommandBoard({ commodoreId, searchQuery });
-    suspendTheWorld();
-  } : undefined, [theWorld]);
 
   /** 사람이 옮기거나 키운 자리만 기억한다. */
   const settle = (start: CompanionBounds, latest: CompanionBounds, resized: boolean): void => {
@@ -154,6 +166,9 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const onResize = ({ edge, dx, dy, phase }: CompanionChatResize): void => {
     if (phase === "start") {
       resizeStart.current = bounds;
+      // 크게 펼친 창의 변을 끌면 그때부터는 사람이 고른 크기다.
+      setBounds(bounds);
+      setEnlarged(false);
       setGesture("resize");
       return;
     }
@@ -164,7 +179,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
 
   const startMove = (event: PointerEvent<HTMLElement>): void => {
     const shell = shellRef.current;
-    if (event.button !== 0 || !shell || quick) return;
+    if (event.button !== 0 || !shell || quick || large) return;
     event.preventDefault();
     const { pointerId, clientX, clientY } = event;
     const start = bounds;
@@ -230,18 +245,21 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const moves = useCardMoves(placed);
   const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
+  const tc = useT();
+  const returnsToWorld = useReturnsToWorld();
   return (
     <section
       ref={bindShellRef}
       className="companion-chat-shell companion-chat-card console-admiral-popover"
       role="region"
-      aria-label={t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
+      aria-label={flowOpen ? tc("commandBoard.title") : t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
       data-form={talk.form}
       data-placed={placed || undefined}
       data-moves={closing ? undefined : moves}
       data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
+      data-fading={fading || undefined}
       inert={closing || undefined}
       style={{
         left: bounds.x,
@@ -260,7 +278,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onTalk={onTalk}
           onQuickHeight={setQuickHeight}
           navigation={navigation}
-          openFlow={openFlow}
+          flowNavigation={flowNavigation}
           server={server}
           events={events}
           onReady={undefined}
@@ -268,7 +286,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           host="console"
         />
       </ContextRailZone.Provider>
-      {quick || closing ? null : <CompanionChatControls language={language} onClose={onClose} onResize={onResize} />}
+      {quick || closing ? null : <CompanionChatControls language={language} label={returnsToWorld ? tc("commandBoard.returnToWorld") : undefined} onClose={onClose} onResize={onResize} />}
     </section>
   );
 }

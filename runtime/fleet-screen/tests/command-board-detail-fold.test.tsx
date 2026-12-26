@@ -188,7 +188,7 @@ it("opens a card's latest decision in the existing drawer and keeps consultation
   document.body.append(node);
   const root = createRoot(node);
   cleanups.push(() => { act(() => root.unmount()); node.remove(); });
-  act(() => root.render(createElement(CommandBoardStage)));
+  act(() => root.render(createElement(CommandBoardStage, { navigation: { openCommodore: () => undefined, openObjective: () => undefined, openArchive: () => undefined } })));
 
   const summary = (id: string) => node.querySelector<HTMLButtonElement>(`[data-command-board-card="${id}"] .command-board-card-conversation`);
   const drawer = () => node.querySelector('.command-board-chat-layer[data-open="true"]');

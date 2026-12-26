@@ -52,7 +52,7 @@ import {
   type DetailFoldSection,
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
-import { cardDraftKey, enterConversationFromCommandBoard, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
+import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
@@ -626,7 +626,7 @@ export function CommandBoardSheetFrame({
   );
 }
 
-function BriefRequestLink({ taskforceId, seq, fromBoard }: { taskforceId: string; seq: number; fromBoard: boolean }) {
+function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: number }) {
   const t = useT();
   const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
   const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -634,7 +634,6 @@ function BriefRequestLink({ taskforceId, seq, fromBoard }: { taskforceId: string
     setStatus("loading");
     const opened = await openTaskforceRequest(
       taskforceId, seq, () => button.isConnected && !button.closest("[inert]"),
-      fromBoard ? enterConversationFromCommandBoard : undefined,
     );
     setStatus(opened ? "idle" : "failed");
   };
@@ -1830,7 +1829,7 @@ function ObjectiveDetailBody({
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
     && Number.isSafeInteger(source.seq) && source.seq > 0
     && !theWorldActive && conversationSurfaces.some((surface) => surface.id === TASKFORCE_SURFACE_ID)
-    ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} fromBoard={!!item} /> : null;
+    ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} /> : null;
   const briefOpen = sectionOpen("brief");
   const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
 

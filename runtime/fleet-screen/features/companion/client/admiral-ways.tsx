@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import {
   ADMIRAL_WAYS_SIZE,
@@ -184,6 +184,44 @@ export function createAdmiralWaysTracker(options: {
   };
 }
 
+/** 제독이 DOM 요소로 서 있는 곳에서 추적기에 커서를 이어 준다. 입안의 갑판과 채팅창이 함께 쓴다. */
+export function useAdmiralWaysTracker(
+  seatRef: RefObject<HTMLElement | null>,
+  boxRef: RefObject<HTMLElement | null>,
+  onChange: (open: boolean) => void,
+  mayOpen: () => boolean,
+): RefObject<AdmiralWaysTracker | null> {
+  const trackerRef = useRef<AdmiralWaysTracker | null>(null);
+  const latest = useRef({ onChange, mayOpen });
+  latest.current = { onChange, mayOpen };
+  useEffect(() => {
+    const tracker = createAdmiralWaysTracker({
+      onChange: (open) => latest.current.onChange(open),
+      mayOpen: () => latest.current.mayOpen(),
+      box: () => boxRef.current?.getBoundingClientRect() ?? null,
+    });
+    trackerRef.current = tracker;
+    const onMove = (event: PointerEvent): void => {
+      if (event.pointerType === "touch" && event.buttons === 0) return;
+      const onSeat = event.target instanceof Node && seatRef.current?.contains(event.target) === true;
+      tracker.move({ x: event.clientX, y: event.clientY }, onSeat, event.buttons !== 0);
+    };
+    const onUp = (): void => tracker.release();
+    const onLeave = (): void => tracker.leave();
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerup", onUp);
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+      tracker.dispose();
+      trackerRef.current = null;
+    };
+  }, [boxRef, seatRef]);
+  return trackerRef;
+}
+
 /** 오버레이와 콘솔에서는 제독의 자리에서 설 곳을 정한다. */
 export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxProps, "placement" | "area"> & {
   /** 펴는 순간의 제독. 펴진 동안에는 제독이 움직이지 않는다. */
@@ -206,13 +244,18 @@ export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxP
 
 interface AdmiralWaysBoxProps {
   readonly open: boolean;
-  readonly placement: AdmiralWaysPlacement;
+  readonly placement: Omit<AdmiralWaysPlacement, "side"> & { readonly side: AdmiralWaysPlacement["side"] | "above" };
   /** `placement`를 잰 자리의 크기. */
   readonly area: { readonly width: number; readonly height: number };
   readonly chatOpen: boolean;
   readonly t: Translate<CompanionMessageKey>;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
-  readonly onChat: () => void;
+  /** 단추 수로 정한 폭 대신 쓴다. */
+  readonly width?: number | undefined;
+  /** 채팅창의 상단에서는 닫기 단추와 같아 두지 않는다. */
+  readonly onChat?: (() => void) | undefined;
+  /** 플로우에서 대화로 돌아간다. 채팅을 여닫는 것이 아니라서 이름이 다르다. */
+  readonly onTalk?: (() => void) | undefined;
   /** 플로우를 열 길이 없는 자리에서는 없다. */
   readonly onFlow?: (() => void) | undefined;
   /** 콘솔 창을 꺼낼 길이 없는 자리에서는 없다. */
@@ -222,8 +265,8 @@ interface AdmiralWaysBoxProps {
 }
 
 /** 제독에서 펴지는 팝오버. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
-export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onFlow, onConsole, onLeave }: AdmiralWaysBoxProps) {
-  const width = admiralWaysWidth(1 + (onFlow ? 1 : 0) + (onConsole ? 1 : 0));
+export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onTalk, onFlow, onConsole, onLeave, width: ownWidth }: AdmiralWaysBoxProps) {
+  const width = ownWidth ?? admiralWaysWidth([onChat, onTalk, onFlow, onConsole].filter(Boolean).length);
   // 접히는 연출 동안 이름이 먼저 바뀌지 않게 한다.
   const [label, setLabel] = useState(chatOpen);
   useLayoutEffect(() => { if (open) setLabel(chatOpen); }, [chatOpen, open]);
@@ -271,7 +314,8 @@ export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onC
       // 쓰던 입력창이 초점을 잃지 않는다.
       onMouseDown={(event) => event.preventDefault()}
     >
-      <button type="button" onClick={onChat} data-companion-way="chat">{t(label ? "companion.ways.closeChat" : "companion.ways.openChat")}</button>
+      {onChat && <button type="button" onClick={onChat} data-companion-way="chat">{t(label ? "companion.ways.closeChat" : "companion.ways.openChat")}</button>}
+      {onTalk && <button type="button" onClick={onTalk} data-companion-way="talk">{t("companion.ways.backToTalk")}</button>}
       {onFlow && <button type="button" onClick={onFlow} data-companion-way="flow">{t("companion.ways.openFlow")}</button>}
       {onConsole && <button type="button" onClick={onConsole} data-companion-way="console">{t("companion.ways.openConsole")}</button>}
     </div>

@@ -103,6 +103,16 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
+    name: "플로우를 고르면 어디서든 채팅창으로 열리고, 닫으면 창이 접힌다",
+    steps: [
+      { does: { type: "flow" }, shows: "chat" },
+      { does: { type: "close" }, shows: "away" },
+      { does: { type: "press" }, shows: "quick" },
+      { does: { type: "flow" }, shows: "chat" },
+      { does: { type: "toggle-chat" }, shows: "away" },
+    ],
+  },
+  {
     name: "작전 입안은 그 자리에서 진행하고, 접었다 다시 잇는다",
     steps: [
       { does: { type: "press" }, shows: "quick" },

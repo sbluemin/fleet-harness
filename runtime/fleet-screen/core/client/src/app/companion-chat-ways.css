@@ -1,0 +1,27 @@
+/* 채팅창 안의 제독에서 펴지는 갈래. 모습은 `admiral-ways.css`를 그대로 쓰고, 여기서는 설 자리만 둔다. */
+.companion-chat-ways { display: contents; }
+.companion-chat-ways > .companion-admiral-ways {
+  z-index: 30;
+  -webkit-app-region: no-drag;
+}
+
+/* 첫 화면의 제독을 누를 수 있게 감싼다. */
+.companion-welcome-seat {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.companion-welcome-seat:focus-visible { outline: none; box-shadow: var(--focus-face); }
+
+@media (forced-colors: active) {
+  .companion-welcome-seat:focus-visible { outline: 2px solid Highlight; }
+}
+
+/* 좁은 첫 화면은 제독의 자리를 0.82로 줄인다(`admiral.css`). 갈래의 글자까지 작아지지 않게 되돌린다. */
+@container group-chat (max-width: 440px) {
+  .admiral-welcome-avatar-slot .companion-admiral-ways { zoom: calc(1 / 0.82); }
+}

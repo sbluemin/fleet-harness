@@ -35,7 +35,8 @@ import { hydrateGlobalSettings } from "../features/settings/client/global-settin
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import {
   cardDraftKey,
-  enterConversationFromCommandBoard,
+  closeCommandBoard,
+  leaveCommandBoardForReview,
   getCommandBoardState,
   getQuickDraft,
   isCommandBoardOpen,
@@ -540,35 +541,21 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       mode: "packet", commodoreId: "c-alpha-1", askId: "second",
       keys: ["ask:c-alpha-1:first", "ask:c-alpha-1:second"], index: 1, resolvedCount: 2,
     } as const;
-    const navigate = () => openConversationSurface("commodore", { commodoreId: review.commodoreId }, storeA);
     act(() => {
       setCommandBoardViewMode("triage");
-      enterConversationFromCommandBoard(navigate, review);
+      leaveCommandBoardForReview({ ...review, triage: true });
     });
-    expect(boardProbe.current().returnTarget).toMatchObject({ kind: "surface", review });
-    act(() => {
-      mountScreenSwitchTo(storeB);
-      openConversationSurface("commodore", { commodoreId: review.commodoreId }, storeB);
-    });
-    expect(boardProbe.current().returnTarget).toBeNull();
+    expect(boardProbe.current().open).toBe(false);
+    act(() => { mountScreenSwitchTo(storeB); });
     expect(boardProbe.current().resumeReview).toBeNull();
     act(() => { mountScreenSwitchTo(storeA); });
     act(() => { expect(openCommandBoard()).toBe(true); });
     expect(boardProbe.current().resumeReview).toMatchObject(review);
-    expect(boardProbe.current().returnTarget).toBeNull();
-    act(() => { enterConversationFromCommandBoard(navigate); });
-    expect(boardProbe.current().resumeReview).toBeNull();
-    expect(boardProbe.current().returnTarget).not.toHaveProperty("review");
-    expect(boardProbe.current().open).toBe(false);
-    expect(boardProbe.current().returnTarget).toMatchObject({ kind: "surface", surfaceId: "commodore" });
-    expect(getCommandBoardState(storeB).returnTarget).toBeNull();
 
-    // Opening another conversation surface from outside the board clears returnTarget.
-    act(() => {
-      openConversationSurface("commodore", { commodoreId: "c-alpha-2" }, storeA);
-    });
-    expect(boardProbe.current().returnTarget).toBeNull();
-    expect(getCommandBoardState(storeA).open).toBe(false);
+    // Opening a conversation in the center leaves Flow alone: it stands in the Admiral chat, not in the center.
+    act(() => { openConversationSurface("commodore", { commodoreId: "c-alpha-2" }, storeA); });
+    expect(getCommandBoardState(storeA).open).toBe(true);
+    act(() => { closeCommandBoard(storeA); });
 
     // Reopening via openCommandBoard() keeps filters intact; clearCommodoreFilter opens the full unfiltered board.
     act(() => {
@@ -673,7 +660,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       root.render(
         createElement(
           PopupLayerProvider,
-          { slot: popupSlot, screenRoot: host, onController: (next) => { controller = next; }, children: createElement(CommandBoardStage) },
+          { slot: popupSlot, screenRoot: host, onController: (next) => { controller = next; }, children: createElement(CommandBoardStage, { navigation: { openCommodore: () => undefined, openObjective: () => undefined, openArchive: () => undefined } }) },
         ),
       );
     });
