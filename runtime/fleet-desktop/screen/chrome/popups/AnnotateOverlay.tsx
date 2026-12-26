@@ -288,11 +288,20 @@ export function drawAnnotatePins(
   const lineHeight = 16 * scale;
   const gap = 6 * scale;
   const margin = 4 * scale;
+  const dotRadius = 3 * scale;
+  const targets = pins.map(({ x, y }) => ({ x: x * scale, y: y * scale }));
   const occupied: ViewportRect[] = [];
-  const anchors = pins.map((pin) => {
-    const box = placeAnnotation({
-      x: pin.x * scale - r, y: pin.y * scale - r, width: 2 * r, height: 2 * r,
-    }, occupied, ctx.canvas, margin, 2 * scale);
+  // Keep the selected points visible when the badges themselves would overlap.
+  const spacing = 2 * r + gap;
+  for (const point of targets) {
+    const crowded = targets.some((other) => other !== point
+      && Math.abs(other.x - point.x) < spacing && Math.abs(other.y - point.y) < spacing);
+    if (crowded) {
+      occupied.push({ x: point.x - dotRadius, y: point.y - dotRadius, width: 2 * dotRadius, height: 2 * dotRadius });
+    }
+  }
+  const anchors = targets.map(({ x, y }) => {
+    const box = placeAnnotation({ x: x - r, y: y - r, width: 2 * r, height: 2 * r }, occupied, ctx.canvas, margin, gap);
     occupied.push(box);
     return box;
   });
@@ -341,6 +350,20 @@ export function drawAnnotatePins(
   });
 
   // Even if the canvas cannot fit every comment, keep the pins above all ink and labels.
+  anchors.forEach(({ x, y }, index) => {
+    const target = targets[index]!;
+    if (Math.hypot(x + r - target.x, y + r - target.y) <= r) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2 * scale;
+    ctx.beginPath();
+    ctx.moveTo(target.x, target.y);
+    ctx.lineTo(x + r, y + r);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, dotRadius, 0, Math.PI * 2);
+    ctx.fill();
+  });
   anchors.forEach(({ x, y }, index) => drawPinNumber(ctx, index + 1, x + r, y + r, r, scale, color));
 }
 
