@@ -4,10 +4,16 @@ import type { RegionStageContext } from "../region-contract.js";
 import { bales, bend, fences, inField, point, posts, ROW_GAP } from "./farm-layout.js";
 
 const TURN = 2 * Math.PI;
+const TILE_SIZE = 40;
+const TILES_ACROSS = 4;
+// Even at the corner of a plot (28.3 m from its centre), flowers within
+// 36 m retain their folded petals. Keep them a little longer on departure.
+const DETAIL_IN = 65;
+const DETAIL_OUT = 71;
 
 // A shallow dish of twelve folded petals. The raised seed head shares its rim
 // with the petals, so both sides read as flowers on the return walk.
-function flowerGeometry(): BufferGeometry {
+function flowerGeometry(detailed: boolean): BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const color = new Color();
@@ -20,31 +26,56 @@ function flowerGeometry(): BufferGeometry {
     const y = Math.sin(angle) * radius;
     return [Math.cos(angle) * radius, 1.65 + y * 0.9 + depth * 0.43, depth * 0.9 - y * 0.43];
   }
-  for (let i = 0; i < 12; i++) {
-    const angle = i * TURN / 12;
-    const a = rim(angle - TURN / 24, 0.254, 0);
-    const b = rim(angle + TURN / 24, 0.254, 0);
-    const left = rim(angle - 0.245, 0.475, 0.05);
-    const right = rim(angle + 0.245, 0.475, 0.05);
-    const tip = rim(angle, i % 2 ? 0.56 : 0.61, 0.095);
-    const yellow = i % 2 ? 0xffdd03 : 0xffed15;
-    vertex(a, 0x873e11); vertex(b, 0x873e11); vertex(rim(0, 0, 0.11), 0x381921);
-    vertex(a, 0xff9800); vertex(left, yellow); vertex(b, 0xff9800);
-    vertex(left, yellow); vertex(right, yellow); vertex(b, 0xff9800);
-    vertex(left, yellow); vertex(tip, 0xfff675); vertex(right, yellow);
+  if (detailed) {
+    for (let i = 0; i < 12; i++) {
+      const angle = i * TURN / 12;
+      const a = rim(angle - TURN / 24, 0.254, 0);
+      const b = rim(angle + TURN / 24, 0.254, 0);
+      const left = rim(angle - 0.245, 0.475, 0.05);
+      const right = rim(angle + 0.245, 0.475, 0.05);
+      const tip = rim(angle, i % 2 ? 0.56 : 0.61, 0.095);
+      const yellow = i % 2 ? 0xffdd03 : 0xffed15;
+      vertex(a, 0x873e11); vertex(b, 0x873e11); vertex(rim(0, 0, 0.11), 0x381921);
+      vertex(a, 0xff9800); vertex(left, yellow); vertex(b, 0xff9800);
+      vertex(left, yellow); vertex(right, yellow); vertex(b, 0xff9800);
+      vertex(left, yellow); vertex(tip, 0xfff675); vertex(right, yellow);
+    }
+  } else {
+    // A hexagonal ring keeps the dark centre distinct on both faces.
+    const seed = (i: number) => rim(i * TURN / 6, 0.27, 0);
+    const petal = (i: number) => rim(i * TURN / 6, 0.57, 0.075);
+    for (let i = 0; i < 6; i++) {
+      vertex(seed(i), 0xff9800); vertex(petal(i), 0xffed15); vertex(seed(i + 1), 0xff9800);
+      vertex(petal(i), 0xffed15); vertex(petal(i + 1), 0xffed15); vertex(seed(i + 1), 0xff9800);
+    }
+    for (let i = 1; i < 5; i++) {
+      vertex(seed(0), 0x60291a); vertex(seed(i), 0x762e10); vertex(seed(i + 1), 0x60291a);
+    }
+    // Crossed stems remain visible from the side.
+    for (const [x, z] of [[0.1, 0], [0, 0.1]] as const) {
+      vertex([-x, -0.12, -z], 0x377428); vertex([x, -0.12, z], 0x377428); vertex([0, 1.65, 0], 0x8ac72a);
+    }
   }
   for (let i = 0; i < 3; i++) {
     const angle = TURN * i / 3;
-    const stem = (j: number, y: number): Vec3Tuple => [
-      Math.sin(TURN * j / 3) * 0.065, y, Math.cos(TURN * j / 3) * 0.065,
-    ];
-    vertex(stem(i, -0.12), 0x377428); vertex(stem(i + 1, -0.12), 0x377428); vertex(stem(i, 1.62), 0x8ac72a);
-    vertex(stem(i, 1.62), 0x8ac72a); vertex(stem(i + 1, -0.12), 0x377428); vertex(stem(i + 1, 1.62), 0x8ac72a);
+    if (detailed) {
+      const stem = (j: number, y: number): Vec3Tuple => [
+        Math.sin(TURN * j / 3) * 0.065, y, Math.cos(TURN * j / 3) * 0.065,
+      ];
+      vertex(stem(i, -0.12), 0x377428); vertex(stem(i + 1, -0.12), 0x377428); vertex(stem(i, 1.62), 0x8ac72a);
+      vertex(stem(i, 1.62), 0x8ac72a); vertex(stem(i + 1, -0.12), 0x377428); vertex(stem(i + 1, 1.62), 0x8ac72a);
+    }
 
     const y = 0.32 + i * 0.29;
     const leaf = (side: number, h: number, reach: number): Vec3Tuple => [
       reach * Math.cos(angle) - side * Math.sin(angle), y + h, reach * Math.sin(angle) + side * Math.cos(angle),
     ];
+    if (!detailed) {
+      vertex(leaf(0, 0, 0), 0x216629);
+      vertex(leaf(-0.34, 0.28, 0.65), 0x39991b);
+      vertex(leaf(0.34, 0.35, 0.65), 0xa0dc24);
+      continue;
+    }
     for (const side of [-1, 1]) {
       vertex(leaf(0, 0, 0), 0x216629);
       vertex(leaf(0.31 * side, 0.13, 0.41), 0x39991b);
@@ -76,6 +107,7 @@ interface Plant {
 
 function plots(): Map<number, Plant[]> {
   const tiles = new Map<number, Plant[]>();
+  const index = (offset: number) => Math.floor(offset / TILE_SIZE + TILES_ACROSS / 2);
   for (let row = -41; row <= 41; row++) {
     if (row % 7 === 0) continue;
     for (let col = -57; col <= 57; col++) {
@@ -85,7 +117,7 @@ function plots(): Map<number, Plant[]> {
       if (fences.some(([a, b, line]) => u > a - 0.8 && u < b + 0.8 && Math.abs(v - line) < 0.85)) continue;
       if (bales.some(([x, z]) => Math.hypot(u - x, v - z) < 2.7)) continue;
       if (posts.some(([x, z]) => Math.hypot(u - x, v - z) < 1.1)) continue;
-      const tile = 4 * Math.floor((u + 80) / 40) + Math.floor((v + 80) / 40);
+      const tile = TILES_ACROSS * index(u) + index(v);
       const plants = tiles.get(tile) ?? [];
       plants.push({
         u, v,
@@ -101,7 +133,8 @@ function plots(): Map<number, Plant[]> {
 
 export function createFields(ctx: RegionStageContext) {
   const root = new Group();
-  const geometry = flowerGeometry();
+  const geometry = flowerGeometry(true);
+  const simple = flowerGeometry(false);
   const material = ctx.materials.accent.clone();
   material.userData = {};
   material.vertexColors = true;
@@ -130,7 +163,9 @@ export function createFields(ctx: RegionStageContext) {
   };
   const dummy = new Object3D();
   const tint = new Color();
-  for (const plants of plots().values()) {
+  const tiles: { x: number; z: number; mesh: InstancedMesh; distant: InstancedMesh }[] = [];
+  const centre = (i: number) => (i + 0.5 - TILES_ACROSS / 2) * TILE_SIZE;
+  for (const [key, plants] of plots()) {
     const mesh = new InstancedMesh(geometry, material, plants.length);
     mesh.receiveShadow = true;
     plants.forEach(({ u, v, size, yaw, tint: tone }, i) => {
@@ -142,11 +177,25 @@ export function createFields(ctx: RegionStageContext) {
       mesh.setMatrixAt(i, dummy.matrix);
       mesh.setColorAt(i, tint.setRGB(1, 0.78 + 0.29 * tone, 0.9));
     });
-    root.add(mesh);
+    // Both levels share placement and tint buffers, but only one draws.
+    const distant = new InstancedMesh(simple, material, 0);
+    distant.instanceMatrix = mesh.instanceMatrix;
+    distant.instanceColor = mesh.instanceColor;
+    distant.count = mesh.count;
+    distant.receiveShadow = true;
+    mesh.visible = false;
+    root.add(mesh, distant);
+    const { x, z } = point(centre(Math.floor(key / TILES_ACROSS)), centre(key % TILES_ACROSS));
+    tiles.push({ x, z, mesh, distant });
   }
   return {
     root,
-    update() {
+    update(cameraX: number, cameraZ: number) {
+      for (const { x, z, mesh, distant } of tiles) {
+        const limit = mesh.visible ? DETAIL_OUT : DETAIL_IN;
+        mesh.visible = (cameraX - x) ** 2 + (cameraZ - z) ** 2 <= limit * limit;
+        distant.visible = !mesh.visible;
+      }
       if (!ctx.isReducedMotion()) wind.value = ctx.uniforms.uTime.value;
     },
   };

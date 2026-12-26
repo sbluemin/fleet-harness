@@ -22,7 +22,18 @@ export function addMill(b: InstancedBucketBuilder, m: RegionMaterialPalette, nea
   b.addCylinder(m.accent, [0, 9, 0], [11.2, 18.4, 11.2], undefined, { ...shade, tapered: true, color: cream });
   b.addCone(near ? m.roof : m.accent, [0, 21, 0], [11.9, 6, 11.9], undefined, { ...shade, color: teal });
   b.addBox(m.accent, [0, HUB_HEIGHT, 4.9], [1.2, 1.2, 4.8], undefined, { ...shade, color: timber });
-  if (!near) return;
+  if (!near) {
+    // Reuse the tower and spar batches for the gallery and roof trim.
+    const band = (y: number, width: number, height: number, color: number) =>
+      b.addCylinder(m.accent, [0, y, 0], [width, height, width], undefined, { ...shade, color, tapered: true });
+    band(7.6, 14, 0.92, timber);
+    band(16.8, 9.4, 1.9, brick);
+    band(17.96, 11.6, 0.62, timber);
+    b.addBox(m.accent, [0, 24.96, 0], [0.15, 2.5, 0.15], undefined, { ...shade, color: timber });
+    b.addBox(m.accent, [1.19, 25.42, 0], [2.4, 1.15, 0.12], [0, 0, -0.1], { ...shade, color: brick });
+    b.addBox(m.accent, [0, 2.09, 5.4], [3.35, 4.26, 0.95], undefined, { ...shade, color: teal });
+    return;
+  }
 
   b.addCylinder(m.stone, [0, 0.63, 0], [11.7, 1.65, 11.7], undefined, shade);
   b.addCylinder(m.accent, [0, 17.96, 0], [11.6, 0.62, 11.6], undefined, { ...shade, color: timber });
@@ -63,8 +74,8 @@ export function addSails(b: InstancedBucketBuilder, m: RegionMaterialPalette, ne
     panel(0, 6.6, 0, 0.42, 13.5, 0.39, timber);
     panel(1.46, 8.88, -0.11, 2.82, 8.38, 0.14, 0xfff6d4);
     panel(1.46, 12.3, 0, 2.82, 0.75, 0.14, brick);
-    if (!near) continue;
     panel(2.91, 8.88, 0, 0.16, 8.73, 0.18, timber);
+    if (!near) continue;
     for (let j = 0; j <= 6; j++) panel(1.45, 4.66 + j * 1.41, 0.04, 3.25, 0.13, 0.19, timber);
     panel(1.47, 8.88, 0, 0.09, 8.4, 0.14, 0xd1945d);
   }

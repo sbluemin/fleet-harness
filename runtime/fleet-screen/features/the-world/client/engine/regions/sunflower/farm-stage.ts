@@ -90,8 +90,8 @@ export function createFar(ctx: RegionStageContext): RegionStage {
   for (let u = -75; u <= 75; u += 6.5) {
     for (let v = -75; v <= 75; v += 5) {
       if (!inField(u, v, 1)) continue;
-      b.addCone(ctx.materials.accent, [u, y(u, v) + 1.14, v], [9.5, 1.9, 6.8], undefined,
-        { castShadow: true, receiveShadow: true, color: (u + v) % 3 ? 0xffcb0e : 0xffad08 });
+      b.addCone(ctx.materials.accent, [u, y(u, v) + 1.22, v], [8.2, 1.54, 6.2], undefined,
+        { castShadow: true, receiveShadow: true, color: (u + v) % 3 ? 0xbe8a0d : 0x779021 });
     }
   }
   const root = new Group();
@@ -121,9 +121,9 @@ export function createNear(ctx: RegionStageContext): RegionStage {
   root.add(b.build("sunflower-farm"), rotor, fields.root);
   return {
     root,
-    update({ elapsed, dt }) {
+    update({ elapsed, dt, cameraX, cameraZ }) {
       drawnAt.set(ctx, elapsed);
-      fields.update();
+      fields.update(cameraX, cameraZ);
       if (!ctx.isReducedMotion()) rotor.rotation.z -= dt * 0.29;
     },
   };
