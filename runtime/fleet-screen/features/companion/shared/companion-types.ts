@@ -194,6 +194,12 @@ export interface CompanionRendererInfoSnapshot {
   readonly programs: number;
 }
 
+export interface CompanionTapePerf {
+  readonly aheadMs: number;
+  readonly bytes: number;
+  readonly recording: boolean;
+}
+
 export interface CompanionRenderPerfStats {
   readonly framesRendered: number;
   readonly rafTicks: number;
@@ -210,6 +216,8 @@ export interface CompanionRenderPerfStats {
   readonly batteryStillActive: boolean;
   readonly compileAsyncDone: boolean;
   readonly renderer: CompanionRendererInfoSnapshot;
+  /** 미리 그려 둔 그림. 넘기고 있지 않으면 null이다. */
+  readonly tape: CompanionTapePerf | null;
   readonly admiral: CompanionActorPerfEntry | null;
 }
 

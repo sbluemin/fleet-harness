@@ -49,7 +49,9 @@ import {
   type CompanionAutonomousAction,
   type CompanionRoamConfig,
   type CompanionRoamSimulation,
+  type CompanionRoamSnapshot,
 } from "./companion-roam-simulation.js";
+import { readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
 
 /**
  * 데스크톱 컴패니언 투명 배경 3D 오버레이 런타임.
@@ -81,6 +83,29 @@ const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
 const THROTTLED_WAKE_MIN_RATIO = 0.50;
 const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
+/** 앞서 그려 두는 길이. 끊기지 않고 이어질수록 길게 잡는다. */
+const TAPE_LENGTHS_MS = [8_000, 20_000, 40_000] as const;
+/** 앞서 그려 둔 그림이 차지할 수 있는 크기. 큰 제독은 길이를 줄여 지킨다. */
+const TAPE_MAX_BYTES = 48 * 1024 * 1024;
+/** 남은 그림이 이만큼이면 다음 몫을 그린다. */
+const TAPE_REFILL_MS = 2_500;
+/** 한 번에 이어서 그리는 장수. */
+const TAPE_BATCH = 12;
+/** 되돌아올 때 리그의 이어지는 자세를 맞추려고 다시 밟는 길이. 일하는 몸짓 한 칸(5.2초)보다 길다. */
+const TAPE_HISTORY_MS = 6_000;
+/** 바로 그리던 까닭이 끝나고 다시 앞서 그리기까지. 그려 둔 것을 얼마 못 쓰고 버리면 늘린다. */
+const TAPE_SETTLE_MS = 300;
+const TAPE_SETTLE_MAX_MS = 8_000;
+/** 이보다 짧게 쓰고 버린 그림은 바로 그리는 것보다 비싸다. */
+const TAPE_WORTH_MS = 5_000;
+/** 퀵 입력과 말이 펴지는 동안에는 몰아 그리지 않는다. */
+const TAPE_YIELD_MS = 1_200;
+/** 양보하더라도 이만큼은 남겨 둔다. */
+const TAPE_RESERVE_MS = 800;
+/** 화면 갱신에 맞추려고 이만큼 이른 그림도 내보낸다. */
+const TAPE_EARLY_MS = 4;
+/** 그림이 이만큼 늦으면 바로 그린다. */
+const TAPE_LATE_MS = 120;
 /** 제독을 담는 캔버스의 폭과 높이(제독 키 대비). 리그의 입체 상자, 뛰어오른 몸과 바닥 그림자가 모두 들어간다. */
 const ACTOR_FRAME = { width: 2.6, above: 1.3, below: 2 } as const;
 
@@ -114,6 +139,8 @@ export interface CompanionSceneRendererAdapter {
       readonly elapsedSec: number;
       readonly theme: "dark" | "light";
       readonly fuzz: number;
+      /** 일하는 몸짓의 시각. 지금이 아닌 순간을 그릴 때만 넘긴다. */
+      readonly workTimeSec?: number | undefined;
     },
   ): {
     readonly info: CompanionRendererInfoSnapshot;
@@ -121,7 +148,29 @@ export interface CompanionSceneRendererAdapter {
     readonly hasActiveTransition?: boolean | undefined;
     readonly hasWorkMotion?: boolean | undefined;
   };
+  /** 앞서 그려 두고 넘기기. 없으면 늘 바로 그린다. */
+  readonly tape?: CompanionTapeAdapter | undefined;
   dispose(): void;
+}
+
+type CompanionRenderContext = Parameters<CompanionSceneRendererAdapter["render"]>[1];
+
+export interface CompanionTapeAdapter {
+  /** 방금 `render`한 그림을 그대로 둔 채 그림 캔버스로 넘어간다. 다음 `render`가 3D 캔버스로 돌아온다. */
+  hold(): void;
+  /** `begin`과 `finish` 사이에 그린 장들의 그림은 `finish`가 `true`로 끝나야 채워진다. */
+  begin(count: number): void;
+  finish(alive: () => boolean): Promise<boolean>;
+  record(pose: CompanionActorPoseState, context: CompanionRenderContext): {
+    readonly picture: TapePicture;
+    readonly projection: CompanionActorProjection;
+    readonly hasActiveTransition: boolean;
+    readonly hasWorkMotion: boolean;
+  };
+  show(picture: TapePicture): void;
+  /** 그리지 않고 리그의 이어지는 자세만 맞춘다. */
+  prime(pose: CompanionActorPoseState, context: CompanionRenderContext): void;
+  rest(): void;
 }
 
 export interface Companion3dRuntimeOptions {
@@ -167,6 +216,8 @@ export interface Companion3dRuntimeHandle {
   setInteractionLocked(locked: boolean): void;
   /** 그 자리에 세워 둔다. 메뉴의 잠금과 달리 빈자리의 클릭은 그대로 통과한다. */
   setHeld(held: boolean): void;
+  /** 퀵 입력이나 말이 펴지거나 바뀐다. 그동안은 앞을 몰아 그리지 않는다. */
+  yieldToTalk(): void;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
   setBatteryStillActive(active: boolean): void;
   /** 호스트가 움직임을 줄였다. 운영체제 설정과 어느 한쪽만 켜져도 선다. */
@@ -211,6 +262,32 @@ interface RigEntry {
   readonly scaleKey: number;
   readonly rig: MongleActorRig;
   style: CompanionAdmiralSpec["admiralStyle"];
+}
+
+interface TapeFrame {
+  /** 화면에 나갈 시각(`performance.now()` 기준). */
+  readonly at: number;
+  readonly elapsedSec: number;
+  readonly sim: CompanionRoamSnapshot;
+  readonly pose: CompanionActorPoseState;
+  readonly projection: CompanionActorProjection | null;
+  readonly picture: TapePicture | null;
+  readonly calm: boolean;
+  readonly high: boolean;
+  readonly hasWorkMotion: boolean;
+  /** 다음 행동까지 남은 시간. 행동하는 중이면 null이다. */
+  readonly roamInMs: number | null;
+  /** 그 행동이 처음 뜬 뒤의 첫 산책인지. */
+  readonly roamIsFirst: boolean;
+  /** 여기서 걷기 시작했으면 그때 피한 자리들. */
+  readonly keepOut: string | null;
+}
+
+interface Tape {
+  readonly startedAt: number;
+  frames: TapeFrame[];
+  tail: TapeFrame;
+  recording: boolean;
 }
 
 interface ActivePointerGesture {
@@ -359,7 +436,7 @@ function createThreeCompanionRendererAdapter(
    * 캔버스를 제독 둘레로 옮긴다. 화면 전체를 그리지 않으므로 쉬는 동안에도 배율을 낮출 필요가 없다.
    * 물리 픽셀에 맞춰 놓아야 1.5배 화면에서도 번지지 않는다.
    */
-  const frameActor = (centerX: number, centerY: number, actorSizePx: number): void => {
+  const frameActor = (centerX: number, centerY: number, actorSizePx: number): TapeRect => {
     const snap = (value: number): number => Math.round(value * displayDpr) / displayDpr;
     const width = snap(actorSizePx * ACTOR_FRAME.width);
     const height = snap(actorSizePx * (ACTOR_FRAME.above + ACTOR_FRAME.below));
@@ -369,11 +446,16 @@ function createThreeCompanionRendererAdapter(
     const pixelH = Math.floor(height * renderer.getPixelRatio());
     if (canvas.width !== pixelW || canvas.height !== pixelH) renderer.setSize(width, height, false);
     frameCamera.setViewOffset(viewportW, viewportH, left, top, width, height);
-    canvas.style.left = `${(left / viewportW) * 100}%`;
-    canvas.style.top = `${(top / viewportH) * 100}%`;
-    canvas.style.width = `${(width / viewportW) * 100}%`;
-    canvas.style.height = `${(height / viewportH) * 100}%`;
+    return {
+      left: `${(left / viewportW) * 100}%`,
+      top: `${(top / viewportH) * 100}%`,
+      width: `${(width / viewportW) * 100}%`,
+      height: `${(height / viewportH) * 100}%`,
+    };
   };
+  let rect: TapeRect | null = null;
+  const gl = (renderer as Partial<WebGLRenderer>).getContext?.() as WebGL2RenderingContext | undefined;
+  const tapeParts = gl?.fenceSync ? { gl, screen: new TapeScreen(canvas), reader: new TapeReader(gl) } : null;
 
   applySize(initialArea.width, initialArea.height, initialArea.scaleFactor);
 
@@ -396,7 +478,7 @@ function createThreeCompanionRendererAdapter(
     };
   };
 
-  return {
+  const adapter: CompanionSceneRendererAdapter = {
     resize(width, height, dpr) {
       applySize(width, height, dpr);
     },
@@ -444,6 +526,51 @@ function createThreeCompanionRendererAdapter(
     },
 
     render(pose, context) {
+      const result = draw(pose, context, true);
+      if (rect) Object.assign(canvas.style, rect);
+      tapeParts?.screen.hide();
+      return result;
+    },
+
+    tape: tapeParts ? {
+      hold() {
+        if (rect) tapeParts.screen.show(readPicture(tapeParts.gl, rect, canvas.width, canvas.height));
+      },
+      begin(count) {
+        tapeParts.reader.begin(count, canvas.width, canvas.height);
+      },
+      finish: (alive) => tapeParts.reader.finish(alive),
+      record(pose, context) {
+        const { projection, hasActiveTransition, hasWorkMotion } = draw(pose, context, true);
+        return { picture: tapeParts.reader.read(rect!), projection: projection!, hasActiveTransition, hasWorkMotion };
+      },
+      show: (picture) => tapeParts.screen.show(picture),
+      prime(pose, context) {
+        draw(pose, context, false);
+      },
+      rest: () => tapeParts.reader.rest(),
+    } : undefined,
+
+    dispose() {
+      adapterDisposed = true;
+      tapeParts?.screen.dispose();
+      releaseRig();
+      scene.remove(selectionRingMesh);
+      selectionRingGeo.dispose();
+      selectionRingMat.dispose();
+      releaseSharedMongleRigResources();
+      renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // 테스트·가상 WebGL 컨텍스트는 forceContextLoss가 없을 수 있다.
+      }
+      canvas.width = 0;
+      canvas.height = 0;
+    },
+  };
+
+  function draw(pose: CompanionActorPoseState | null, context: CompanionRenderContext, paint: boolean) {
       const width = Math.max(120, Math.round(context.width));
       const height = Math.max(120, Math.round(context.height));
       if (width !== viewportW || height !== viewportH) {
@@ -498,6 +625,7 @@ function createThreeCompanionRendererAdapter(
           admiralStarState: pose.spec.admiralStarState,
           admiralTrail: pose.spec.admiralStyle.trail,
           admiralWorkHeld: pose.workHeld,
+          admiralWorkTimeSec: context.workTimeSec,
           lightBackground: !isDarkTheme,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
@@ -521,7 +649,7 @@ function createThreeCompanionRendererAdapter(
           hitRadius: pose.hitRadius,
           topY,
         };
-        frameActor(projection.hitX, projection.hitY, pose.actorSizePx);
+        if (paint) rect = frameActor(projection.hitX, projection.hitY, pose.actorSizePx);
 
         if (pose.isSelected) {
           const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
@@ -532,9 +660,11 @@ function createThreeCompanionRendererAdapter(
         }
       }
 
-      renderer.info.reset();
-      renderer.render(scene, frameCamera);
-      releaseOutgoing();
+      if (paint) {
+        renderer.info.reset();
+        renderer.render(scene, frameCamera);
+        releaseOutgoing();
+      }
 
       return {
         info: {
@@ -548,25 +678,9 @@ function createThreeCompanionRendererAdapter(
         hasActiveTransition,
         hasWorkMotion,
       };
-    },
+  }
 
-    dispose() {
-      adapterDisposed = true;
-      releaseRig();
-      scene.remove(selectionRingMesh);
-      selectionRingGeo.dispose();
-      selectionRingMat.dispose();
-      releaseSharedMongleRigResources();
-      renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // 테스트·가상 WebGL 컨텍스트는 forceContextLoss가 없을 수 있다.
-      }
-      canvas.width = 0;
-      canvas.height = 0;
-    },
-  };
+  return adapter;
 }
 
 export function createCompanion3dRuntime(
@@ -654,6 +768,19 @@ export function createCompanion3dRuntime(
   let externalPointerEarly = false;
   let activeGesture: ActivePointerGesture | null = null;
 
+  let roamDueAt = 0;
+  /** 기다리는 다음 행동이 처음 뜬 뒤의 첫 산책인지. */
+  let roamIsFirst = false;
+  /** 바로 그려야 했던 마지막 때. */
+  let liveSinceMs = 0;
+  let tape: Tape | null = null;
+  let tapeStreak = 0;
+  let tapeBytes = 0;
+  let tapeSettleMs = TAPE_SETTLE_MS;
+  let yieldUntilMs = 0;
+  /** 화면에 나간 최근 자세. 리그를 지금으로 되돌릴 때 다시 밟는다. */
+  let shown: Pick<TapeFrame, "at" | "elapsedSec" | "pose">[] = [];
+
   const isEffectivelyVisible = (): boolean =>
     !disposed && hostVisible && !documentHidden && !paused && !contextLost;
 
@@ -669,6 +796,190 @@ export function createCompanion3dRuntime(
       cancelTimer(roamTimer);
       roamTimer = null;
     }
+  };
+
+  const renderContext = (at: number, workTimeSec?: number): CompanionRenderContext => ({
+    width: simulation.workArea.width,
+    height: simulation.workArea.height,
+    elapsedSec: at,
+    theme,
+    fuzz,
+    workTimeSec,
+  });
+
+  const keepOutKey = (): string => JSON.stringify(options.roamConfig?.keepOut?.().map((zone) =>
+    [zone.left, zone.top, zone.right, zone.bottom].map((edge) => Math.round(edge / 4))) ?? []);
+
+  const remember = (frame: Pick<TapeFrame, "at" | "elapsedSec" | "pose">): void => {
+    shown.push(frame);
+    while (shown[0]!.at < frame.at - TAPE_HISTORY_MS) shown.shift();
+  };
+
+  /** `from` 다음 한 장을 그린다. 시뮬레이션은 `from`의 상태여야 한다. */
+  const recordFrame = (from: TapeFrame, wallOffsetMs: number): TapeFrame => {
+    const interval = from.high ? COMPANION_ACTIVE_FRAME_INTERVAL_MS : from.calm ? COMPANION_CALM_FRAME_INTERVAL_MS : COMPANION_IDLE_FRAME_INTERVAL_MS;
+    const at = from.at + interval;
+    const elapsed = from.elapsedSec + interval / 1000;
+    let roamInMs = from.roamInMs === null ? null : from.roamInMs - interval;
+    let isFirst = from.roamIsFirst;
+    if (roamInMs !== null && roamInMs <= 0) {
+      const began = isFirst ? simulation.startWalk() : simulation.startAutonomousBeat();
+      isFirst = false;
+      roamInMs = began ? null : simulation.nextRestDelayMs();
+    }
+    if (simulation.hasActiveMotion() || simulation.hasCalmMotion()) simulation.step(interval / 1000);
+    const pose = simulation.getPose()!;
+    const drawn = rendererAdapter.tape!.record(pose, renderContext(elapsed, (at + wallOffsetMs) / 1000));
+    const high = simulation.hasHighRateMotion() || drawn.hasActiveTransition;
+    const calm = simulation.hasCalmMotion() || drawn.hasWorkMotion;
+    if (high || calm) roamInMs = null;
+    else if (roamInMs === null) roamInMs = simulation.nextRestDelayMs();
+    return {
+      at,
+      elapsedSec: elapsed,
+      sim: simulation.capture()!,
+      pose,
+      projection: drawn.projection,
+      picture: drawn.picture,
+      calm,
+      high,
+      hasWorkMotion: drawn.hasWorkMotion,
+      roamInMs,
+      roamIsFirst: isFirst,
+      keepOut: pose.moving && !from.pose.moving && options.roamConfig?.keepOut ? keepOutKey() : null,
+    };
+  };
+
+  /** `untilMs`까지 앞을 그려 둔다. 한 묶음을 그릴 때마다 시뮬레이션을 지금으로 되돌려 놓는다. */
+  const recordAhead = async (current: Tape, untilMs: number): Promise<void> => {
+    const adapter = rendererAdapter.tape!;
+    const alive = (): boolean => tape === current && isEffectivelyVisible();
+    current.recording = true;
+    while (alive() && current.tail.at < untilMs && tapeBytes < TAPE_MAX_BYTES) {
+      const waitMs = Math.min(yieldUntilMs - now(), current.tail.at - now() - TAPE_RESERVE_MS);
+      if (waitMs > 0) {
+        await new Promise<void>((resolve) => { scheduleTimer(resolve, waitMs); });
+        continue;
+      }
+      const present = simulation.capture();
+      if (!present) break;
+      const wallOffsetMs = Date.now() - now();
+      const batch: TapeFrame[] = [];
+      adapter.begin(TAPE_BATCH);
+      simulation.restore(current.tail.sim);
+      while (batch.length < TAPE_BATCH) {
+        current.tail = recordFrame(current.tail, wallOffsetMs);
+        batch.push(current.tail);
+      }
+      simulation.restore(present);
+      current.frames.push(...batch);
+      if (!(await adapter.finish(alive))) break;
+      if (tape === current) for (const frame of batch) tapeBytes += frame.picture?.bytes ?? 0;
+    }
+    if (tape === current || tape === null) adapter.rest();
+    current.recording = false;
+  };
+
+  const tapeLengthMs = (): number => TAPE_LENGTHS_MS[Math.min(tapeStreak, TAPE_LENGTHS_MS.length - 1)]!;
+
+  /** 방금 바로 그린 한 장에서 이어서 앞을 그려 두기 시작한다. */
+  const startTape = (sampleMs: number): void => {
+    const sim = simulation.capture();
+    const pose = simulation.getPose();
+    if (!rendererAdapter.tape || !sim || !pose || tape) return;
+    rendererAdapter.tape.hold();
+    const frame: TapeFrame = {
+      at: sampleMs,
+      elapsedSec,
+      sim,
+      pose,
+      projection: projectedHit,
+      picture: null,
+      calm: hasCalmMotion(),
+      high: false,
+      hasWorkMotion: lastHasWorkMotion,
+      roamInMs: roamTimer === null ? null : Math.max(0, roamDueAt - now()),
+      roamIsFirst,
+      keepOut: null,
+    };
+    clearRoamTimer();
+    clearIdleWakeTimer();
+    tapeBytes = 0;
+    tape = { startedAt: sampleMs, frames: [frame], tail: frame, recording: false };
+    void recordAhead(tape, sampleMs + tapeLengthMs());
+    scheduleTapeFrame(tape);
+  };
+
+  /** 넘기기를 그만두고 바로 그리는 길로 돌아온다. 리그는 앞을 그리느라 가 있던 자리에서 지금으로 되돌린다. */
+  const dropTape = (): void => {
+    const current = tape;
+    if (!current) return;
+    tape = null;
+    tapeStreak = 0;
+    tapeBytes = 0;
+    tapeSettleMs = now() - current.startedAt < TAPE_WORTH_MS ? Math.min(TAPE_SETTLE_MAX_MS, tapeSettleMs * 3) : TAPE_SETTLE_MS;
+    const frame = current.frames[0]!;
+    const wallOffsetMs = Date.now() - now();
+    for (const past of shown) {
+      rendererAdapter.tape!.prime(past.pose, renderContext(past.elapsedSec, (past.at + wallOffsetMs) / 1000));
+    }
+    lastTickMs = frame.at;
+    elapsedSec = frame.elapsedSec;
+    nextWakeDeadlineMs = 0;
+    lastWakeIntervalMs = 0;
+    if (frame.roamInMs !== null && !interactionLocked && !held) {
+      scheduleRoamTimer(Math.max(0, frame.roamInMs - (now() - frame.at)), frame.roamIsFirst);
+    }
+  };
+
+  const scheduleTapeFrame = (current: Tape): void => {
+    if (rafId !== 0 || idleWakeTimer !== null) return;
+    const next = current.frames[1];
+    const waitMs = next?.picture?.image ? next.at - now() - TAPE_EARLY_MS : 8;
+    // 빠른 동작은 타이머를 거치면 화면 갱신을 놓친다.
+    if (waitMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS && next?.picture?.image) {
+      rafId = raf(tick);
+      return;
+    }
+    idleWakeTimer = scheduleTimer(() => {
+      idleWakeTimer = null;
+      if (isEffectivelyVisible() && rafId === 0) rafId = raf(tick);
+    }, Math.max(1, Math.round(waitMs)));
+  };
+
+  /** 제시간이 된 그림을 보인다. 바로 그려야 하면 `false`다. */
+  const playTape = (current: Tape, nowMs: number): boolean => {
+    const { frames } = current;
+    let index = 0;
+    for (let next = frames[1]; next?.picture?.image && next.at <= nowMs + TAPE_EARLY_MS; next = frames[index + 1]) {
+      // 그려 둔 길이 그새 생긴 비켜야 할 자리를 지난다.
+      if (next.keepOut !== null && next.keepOut !== keepOutKey()) return false;
+      index += 1;
+    }
+    if (index === 0) {
+      if ((frames[1] ?? current.tail).at + TAPE_LATE_MS < nowMs) return false;
+    } else {
+      const frame = frames[index]!;
+      for (let at = 1; at <= index; at += 1) remember(frames[at]!);
+      for (const passed of frames.splice(0, index)) tapeBytes -= passed.picture?.bytes ?? 0;
+      simulation.restore(frame.sim);
+      projectedHit = frame.projection;
+      elapsedSec = frame.elapsedSec;
+      lastTickMs = frame.at;
+      lastHasWorkMotion = frame.hasWorkMotion;
+      lastRenderAt = nowMs;
+      lastRenderWallAt = now();
+      idleThrottled = !frame.calm && !frame.high;
+      renderState = frame.high ? "transition" : frame.calm ? "calm-motion" : "idle-animating";
+      rendererAdapter.tape!.show(frame.picture!);
+      emitOverlayMarker();
+      if (lastPointerPos !== null) updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
+    }
+    if (!current.recording && current.tail.at - nowMs < TAPE_REFILL_MS) {
+      tapeStreak += 1;
+      void recordAhead(current, current.tail.at + tapeLengthMs());
+    }
+    return true;
   };
 
   const clearCompilePrewarmTimer = (): void => {
@@ -836,8 +1147,11 @@ export function createCompanion3dRuntime(
     ) {
       return;
     }
+    roamDueAt = now() + Math.max(0, delayMs);
+    roamIsFirst = initialRoam;
     roamTimer = scheduleTimer(() => {
       roamTimer = null;
+      roamIsFirst = false;
       if (!isEffectivelyVisible() || activeGesture !== null) return;
       const started = initialRoam ? simulation.startWalk() : simulation.startAutonomousBeat();
       if (started) {
@@ -853,13 +1167,7 @@ export function createCompanion3dRuntime(
   };
 
   const renderSingleFrame = (nowMs: number): void => {
-    const result = rendererAdapter.render(simulation.getPose(), {
-      width: simulation.workArea.width,
-      height: simulation.workArea.height,
-      elapsedSec,
-      theme,
-      fuzz,
-    });
+    const result = rendererAdapter.render(simulation.getPose(), renderContext(elapsedSec));
     lastRendererInfo = result.info;
     projectedHit = result.projection;
     lastHasActiveTransition = result.hasActiveTransition === true;
@@ -979,6 +1287,17 @@ export function createCompanion3dRuntime(
     const rawWallNowMs = now();
     const wallNowMs = Number.isFinite(rawWallNowMs) ? Math.max(sampleMs, rawWallNowMs) : sampleMs;
 
+    if (tape) {
+      if (!dirty && !activeGesture && !interactionLocked && !simulation.isHovered() && playTape(tape, sampleMs)) {
+        if (dirty) ensureFrameScheduled();
+        else scheduleTapeFrame(tape);
+        return;
+      }
+      dropTape();
+      liveSinceMs = sampleMs;
+      lastRenderAt = 0;
+    }
+
     if (!simulation.getPose()) {
       if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
       dirty = false;
@@ -1058,12 +1377,20 @@ export function createCompanion3dRuntime(
     const updateHit = stepped || dirty;
     dirty = false;
     renderSingleFrame(sampleMs);
+    const drawnPose = simulation.getPose();
+    if (rendererAdapter.tape && drawnPose) remember({ at: sampleMs, elapsedSec, pose: drawnPose });
     if (updateHit && lastPointerPos !== null && activeGesture === null) {
       const onActor = updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
       if (externalPointerEarly && externalPointerInside && simulation.getPose()) {
         externalPointerEarly = false;
         options.onExternalPointer?.(lastPointerPos, onActor);
       }
+    }
+    if (highRateNow) liveSinceMs = sampleMs;
+    else if (compileAsyncDone && !needsHighRateRender() && sampleMs - liveSinceMs >= tapeSettleMs && now() >= yieldUntilMs) {
+      ensureIdleRoamTimerScheduled();
+      startTape(sampleMs);
+      if (tape) return;
     }
     if (simulation.hasHighRateMotion()) {
       idleThrottled = false;
@@ -1138,6 +1465,7 @@ export function createCompanion3dRuntime(
   const syncVisibilityState = (): void => {
     if (!isEffectivelyVisible()) {
       abortActiveGesture(false);
+      dropTape();
       stopRaf();
       clearRoamTimer();
       idleThrottled = false;
@@ -1250,6 +1578,7 @@ export function createCompanion3dRuntime(
       batteryStillActive,
       compileAsyncDone,
       renderer: { ...lastRendererInfo },
+      tape: tape && { aheadMs: Math.round(tape.tail.at - now()), bytes: tapeBytes, recording: tape.recording },
       admiral: readAdmiralPerf(),
     };
   };
@@ -1348,6 +1677,10 @@ export function createCompanion3dRuntime(
       const hovered = lastPointerPos !== null && isEffectivelyVisible() && pickPoseAt(lastPointerPos.x, lastPointerPos.y) !== null;
       setHovered(hovered);
       ensureFrameScheduled();
+    },
+
+    yieldToTalk() {
+      yieldUntilMs = now() + TAPE_YIELD_MS;
     },
 
     setSelected(selected) {
@@ -1599,6 +1932,7 @@ export function createCompanion3dRuntime(
     dispose() {
       if (disposed) return;
       disposed = true;
+      tape = null;
       externalPointerInside = false;
       badgeHovering = false;
       activeGesture = null;

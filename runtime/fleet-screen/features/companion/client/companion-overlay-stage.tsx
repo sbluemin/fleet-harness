@@ -568,6 +568,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     }
   }, [waysOpen]);
 
+  useEffect(() => {
+    runtimeRef.current?.yieldToTalk();
+  }, [waysOpen, talk.form, talk.words, folding, speech]);
+
   const waysEnabled = visible && !isDraggingActor;
   useEffect(() => {
     if (!waysEnabled) waysRef.current?.close();

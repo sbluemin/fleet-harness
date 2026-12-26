@@ -1983,6 +1983,8 @@ export interface MongleActorRig {
     readonly lightBackground?: boolean | undefined;
     /** 일하는 몸짓을 접고 숨만 쉰다. 사람이 제독을 끌고 있을 때 쓴다. */
     readonly admiralWorkHeld?: boolean | undefined;
+    /** 일하는 몸짓의 시각(초). 앞으로의 모습을 미리 그릴 때만 넘기고, 넘기지 않으면 지금 시각을 쓴다. */
+    readonly admiralWorkTimeSec?: number | undefined;
     readonly worldAnim?: WorldAnimMode | undefined;
     readonly expression?: WorldExpression | undefined;
     readonly animPhase?: number | undefined;
@@ -3432,12 +3434,13 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       // 서서 일할 때만 몸짓을 한다. 걷거나 조작을 시작하면 곧바로 접는다.
       const reduced = isRigReducedMotion();
+      const workTimeSec = opts.admiralWorkTimeSec ?? admiralWorkTime();
       const workAnim = star === "working" && opts.worldAnim?.startsWith("work-") ? opts.worldAnim : null;
       if (workAnim && !reduced) {
         if (workGain === 0) workSlot = null;
         workGesture = clampNum(workGesture + (opts.admiralWorkHeld ? -poseDt / 0.12 : poseDt / 0.36), 0, 1);
         workGain = Math.min(1, workGain + poseDt / 0.36);
-        const slot = admiralWorkSlot(admiralWorkTime());
+        const slot = admiralWorkSlot(workTimeSec);
         if (slot !== workSlot) {
           workSlot = slot;
           workKind = opts.activity === "delegate" ? "delegate"
@@ -3447,7 +3450,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         workGain = reduced ? 0 : Math.max(0, workGain - poseDt / 0.12);
       }
       if (star && workGain > 0) {
-        applyAdmiralWorkPose(rigCurr, sampleAdmiralWorkPose(workPose, workKind, admiralWorkTime(), workGesture), smoothstepNum(0, 1, workGain));
+        applyAdmiralWorkPose(rigCurr, sampleAdmiralWorkPose(workPose, workKind, workTimeSec, workGesture), smoothstepNum(0, 1, workGain));
       }
 
       // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)
