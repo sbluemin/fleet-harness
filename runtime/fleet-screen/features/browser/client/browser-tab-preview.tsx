@@ -370,15 +370,21 @@ function BrowserTabPreviewItem({
         },
       };
     }
+    let label = isChrome ? titleText : actionText;
+    if (isChrome && preview.chromeActivity) {
+      label = preview.chromeActivityLabel
+        ? t(preview.chromeActivity === "input" ? "terminal.browser.preview.chrome.namedInput" : "terminal.browser.preview.chrome.namedPress", { target: preview.chromeActivityLabel })
+        : t(`terminal.browser.preview.chrome.${preview.chromeActivity}`);
+    }
     return {
-      label: isChrome ? (preview.chromeActivity ? t(`terminal.browser.preview.chrome.${preview.chromeActivity}`) : titleText) : actionText,
-      title: actionText,
+      label,
+      title: isChrome ? label : actionText,
       tone: "active",
       pulse: true,
       className: "browser-tab-preview-status",
       labelClassName: "browser-tab-preview-action",
     };
-  }, [actorLabel, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, preview.action, preview.chromeActivity, previewSpaceId, previewTabId, t, titleText]);
+  }, [actorLabel, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, preview.action, preview.chromeActivity, preview.chromeActivityLabel, previewSpaceId, previewTabId, t, titleText]);
 
   const actions = useMemo<readonly ShareCardAction[]>(() => {
     const openAction: ShareCardAction | null = returnAction !== null

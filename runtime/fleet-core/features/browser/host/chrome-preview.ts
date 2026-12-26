@@ -27,7 +27,7 @@ interface Watch {
   participant: string;
   context: ChromePreviewContext;
   lifetime: AbortController;
-  target?: { opaque: string; id: string; activity?: BrowserChatPreview["chromeActivity"] };
+  target?: { opaque: string; id: string; activity?: BrowserChatPreview["chromeActivity"]; label?: string };
   timer?: NodeJS.Timeout;
   calls: number;
   revision: number;
@@ -77,7 +77,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
       // was handled above, so keep the current target for the next frame or probe.
       if (result.error === "chrome_busy" || result.error === "chrome_cancelled" ||
           result.error === "chrome_timeout" || result.error === "timeout") return;
-      const value = result.value as { tabId?: unknown; data?: unknown; activity?: unknown } | null;
+      const value = result.value as { tabId?: unknown; data?: unknown; activity?: unknown; activityLabel?: unknown } | null;
       const opaque = !result.error && typeof value?.tabId === "string" ? value.tabId : null;
       if (!opaque) {
         if (watch.target) {
@@ -87,15 +87,18 @@ export function createChromePreviews(send: Send, changed?: () => void) {
         return;
       }
       const raw = value?.activity;
-      const activity = raw === "memo" || raw === "draft" || raw === "results" ||
-        raw === "input" || raw === "link" || raw === "button" || raw === "click" ||
+      const activity = raw === "input" || raw === "link" || raw === "button" || raw === "click" ||
         raw === "scroll" || raw === "read" || raw === "capture" ? raw : undefined;
+      const name = value?.activityLabel;
+      const label = (activity === "input" || activity === "button" || activity === "link") &&
+        typeof name === "string" && /^[\p{L}\p{M} '’()-]{1,20}$/u.test(name) ? name.trim() || undefined : undefined;
       if (watch.target?.opaque !== opaque) {
-        watch.target = { opaque, id: randomUUID(), activity };
+        watch.target = { opaque, id: randomUUID(), activity, label };
         changed?.();
         return;
       }
-      if (watch.target.activity !== activity) {
+      if (watch.target.activity !== activity || watch.target.label !== label) {
+        watch.target.label = label;
         watch.target.activity = activity;
         changed?.();
       }
@@ -136,6 +139,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
       if (target) result.push({
         ownerId: owner, ...context, participantId: participant, tabId: target.id,
         ...(target.activity && { chromeActivity: target.activity }),
+        ...(target.label && { chromeActivityLabel: target.label }),
         source: "chrome", title: "Chrome", url: "", action: null,
       });
     }

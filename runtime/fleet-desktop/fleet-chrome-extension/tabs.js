@@ -59,7 +59,7 @@ const previousTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -479,6 +479,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     label,
     previewId: prev?.previewId ?? crypto.randomUUID(),
     activity: prev?.activity,
+    activityLabel: prev?.activityLabel,
     overlayUrl: "",
     overlayActive: false,
     overlayReason: null,
@@ -790,7 +791,7 @@ function extractCursorMeta(result) {
     return {
       value: cleaned,
       cursor: {
-        activity: raw.activity,
+        activityLabel: raw.activityLabel,
         x: raw.x,
         y: raw.y,
         kind: raw.kind === "click" ? "click" : "move",
@@ -817,7 +818,7 @@ async function handlePreview(owner, participant, input) {
   };
   const tab = await canPreview();
   if (!tab) return null;
-  const preview = control.activity ? { tabId, activity: control.activity } : { tabId };
+  const preview = control.activity ? { tabId, activity: control.activity, activityLabel: control.activityLabel } : { tabId };
   if (input.frame !== true) return preview;
   const data = await capturePreview(target, isCurrent, {
     mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
@@ -864,7 +865,7 @@ function assertPageSelected(caller, rec, tab) {
   }
 }
 
-// Only send a category. Never copy page text, selectors, or typed values.
+// Classify actions without using their arguments as preview text.
 function previewActivity(action, input, value) {
   if (action === "form_input" || (action === "act" && input.action === "fill") ||
       (action === "computer" && input.action === "type")) return "input";
@@ -928,7 +929,8 @@ async function handlePageAction(caller, action, input) {
       throw new Error("chrome_tab_outside_group");
     }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error(latestTab ? "chrome_control_released" : "tab_closed");
-    control.activity = cursor?.activity ?? previewActivity(action, input, value);
+    control.activity = previewActivity(action, input, value);
+    control.activityLabel = cursor?.activityLabel;
     if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
 
     await persistSessionState();
