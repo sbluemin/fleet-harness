@@ -1,9 +1,9 @@
-import { useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 
 import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import { computeSafeRoamBounds, resolveDefaultPosition } from "../../../../features/companion/client/companion-roam-simulation.js";
+import { computeSafeRoamBounds, resolveClearDefaultPosition, resolveDefaultPosition, type CompanionKeepOutRect } from "../../../../features/companion/client/companion-roam-simulation.js";
 import type { CompanionSavedPosition, CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 
 const SIZE_PX = 44;
@@ -26,8 +26,9 @@ export function canDrawAdmiral3d(): boolean {
 }
 
 /** 3D를 그릴 수 없을 때의 제독. 걷지는 않지만 옮기고 눌러 대화창을 여는 일은 같다. */
-export function StillAdmiral({ area, initialPosition, chatOpen, language, onPress, onMoved }: {
+export function StillAdmiral({ area, keepOut, initialPosition, chatOpen, language, onPress, onMoved }: {
   readonly area: CompanionWorkArea;
+  readonly keepOut: () => readonly CompanionKeepOutRect[];
   readonly initialPosition: CompanionSavedPosition | undefined;
   readonly chatOpen: boolean;
   readonly language: "en" | "ko";
@@ -38,7 +39,26 @@ export function StillAdmiral({ area, initialPosition, chatOpen, language, onPres
   const [position, setPosition] = useState(initialPosition);
   const drag = useRef<{ readonly x: number; readonly y: number; moved: CompanionSavedPosition | null } | null>(null);
   const bounds = computeSafeRoamBounds(area.width, area.height, SIZE_PX);
-  const spot = position ? { x: position.xRatio * area.width, y: position.yRatio * area.height } : resolveDefaultPosition(bounds);
+  const [automatic, setAutomatic] = useState(() => resolveDefaultPosition(bounds));
+  useLayoutEffect(() => {
+    if (position) return;
+    const update = () => {
+      const next = resolveClearDefaultPosition(computeSafeRoamBounds(area.width, area.height, SIZE_PX), keepOut());
+      setAutomatic((prev) => prev.x === next.x && prev.y === next.y ? prev : next);
+    };
+    update();
+    const timer = window.setInterval(update, 1200);
+    const frame = window.requestAnimationFrame(update);
+    window.addEventListener("click", update);
+    window.addEventListener("keyup", update);
+    return () => {
+      window.clearInterval(timer);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("click", update);
+      window.removeEventListener("keyup", update);
+    };
+  }, [area, position, keepOut]);
+  const spot = position ? { x: position.xRatio * area.width, y: position.yRatio * area.height } : automatic;
   const x = Math.max(bounds.minX, Math.min(bounds.maxX, spot.x));
   const y = Math.max(bounds.minY, Math.min(bounds.maxY, spot.y));
 

@@ -1943,8 +1943,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           {content?.body ?? (entry.format === "markdown"
             ? <StreamedMarkdown text={entry.text} streaming={false} className="agent-chat-dispatch-md" language={language} />
             : <ChatReferenceText text={entry.text} references={entry.references} language={language === "ko" ? "ko" : "en"} />)}
-          {content?.footer}
         </div>
+        {content?.footer}
         {entry.pending ? <span className="group-chat-pending">{t("group.pending")}</span> : null}
         {entry.undelivered ? <span className="agent-chat-undelivered" title={t("group.undelivered")}>{t("group.undelivered")}</span> : null}
         {entry.deliveryNote ? <span className="agent-chat-undelivered">{entry.deliveryNote}</span> : null}

@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useCommodoreNeedsRetry } from "../../../commodore/client/commodore-state.js";
+import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { TheaterInfo } from "../../../../core/client/src/integration/types.js";
 import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
 import { openBrowserHandoffTab, useCommodoreBrowserHandoff } from "../../../browser/client/browser-surface.js";
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
+import { focusStageDraft } from "../conversation/conversation-composer-focus.js";
 import { useLongPress } from "../long-press.js";
 import { useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
 import { SidebarToolUseTitle } from "./tool-use-title.js";
@@ -129,6 +133,8 @@ export function TheaterSectionHeader({
   const browsing = presentation?.browsing ?? localBrowsing;
   // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
   const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
+  const locale = useConsoleLocale();
+  const retryLabel = useCommodoreNeedsRetry(localCommodoreId) ? getCommodoreT(locale)("commodore.retry.needed") : null;
   const browserHandoff = useCommodoreBrowserHandoff(localCommodoreId);
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const computing = useCommodoreComputerUse(localCommodoreId);
@@ -194,21 +200,36 @@ export function TheaterSectionHeader({
     if (dragging) suppressClickRef.current = true;
   };
 
+  const popup = usePopupLayer();
+  // 키보드로 목록을 탐색하거나 터치로 대화를 열면 입력창으로 이동하지 않는다.
+  const resumeDraft = (event: MouseEvent<HTMLElement>, opener: HTMLElement | null) => {
+    const click = event.nativeEvent;
+    if (!localCommodoreId || !opener || event.detail !== 1 || !("pointerType" in click) || click.pointerType !== "mouse") return;
+    const doc = opener.ownerDocument;
+    requestAnimationFrame(() => {
+      if (!doc.hasFocus() || doc.activeElement !== opener || popup?.getModalCount()) return;
+      focusStageDraft(`commodore:${localCommodoreId}`);
+    });
+  };
+
   // 표식 단추는 자기 클릭을 끝까지 처리하고 버블을 멈춘다 — 활성 사령관 재선택은 캡처 단계에서 먼저 알린다.
   const markClickCapture = (event: MouseEvent<HTMLSpanElement>) => {
-    if (event.target instanceof Element && event.target.closest("button")) {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    if (button) {
+      resumeDraft(event, button);
       onReselect?.();
       onMarkSelect?.();
     }
   };
 
   // 이름은 사령관의 대화를 연다.
-  const select = () => {
+  const select = (event: MouseEvent<HTMLElement>) => {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       return;
     }
     activateRef.current?.focus({ preventScroll: true });
+    resumeDraft(event, activateRef.current);
     onOpenInbox(theater, activateRef.current);
   };
   const avatarAnchor = (tick: boolean) => (
@@ -244,7 +265,7 @@ export function TheaterSectionHeader({
         <span
           className="side-bar-theater-anchor side-bar-theater-mark"
           onClickCapture={markClickCapture}
-          onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button"))) select(); }}
+          onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button"))) select(event); }}
         >
           {mark}
           {showStatusLiveTick ? <span className="side-bar-status-axis-live-tick" aria-hidden="true" /> : null}
@@ -265,7 +286,7 @@ export function TheaterSectionHeader({
             ref={activateRef}
             type="button"
             className="side-bar-theater-activate"
-            aria-label={rowToolLabel ? `${displayName}, ${rowToolLabel}` : displayName}
+            aria-label={[displayName, rowToolLabel, retryLabel].filter(Boolean).join(", ")}
             aria-haspopup="dialog"
             onClick={select}
             onKeyDown={handleKeyDown}
@@ -297,6 +318,7 @@ export function TheaterSectionHeader({
                   {t("sidebar.row.browserNeedsYou")}
                 </button>
               ) : null}
+              {retryLabel ? <span className="side-bar-cluster-row-lead is-warn" style={{ marginLeft: "auto" }}>{retryLabel}</span> : null}
               {accessory}
             </span>
             {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}

@@ -282,7 +282,7 @@
 .taskforce-unread-boundary { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; }
 .taskforce-unread-boundary-line { flex: 1 1 0; height: 1px; background: color-mix(in oklch, var(--conversation-accent, var(--brass)) 45%, transparent); }
 .taskforce-unread-boundary-label { flex: none; color: var(--conversation-accent, var(--brass-ink)); font-size: var(--t-xs); font-weight: var(--weight-medium); white-space: nowrap; }
-/* ── 입력 캡슐 안 맨 위 트레이(상태·새 답변 이동·활성 앞선 요청 대체) ──────────────────────────────
+/* ── 입력 캡슐 안 맨 위 트레이(수신자·새 답변 이동·활성 앞선 요청 대체) ──────────────────────────────
    캡슐(불투명 --surface-capsule) 안에 서므로 인용·첨부 줄처럼 로그를 가리지 않고, 로그 아래 여백을 따로 바꾸지 않는다.
    개폐는 grid 0fr↔1fr · opacity · margin-bottom(트레이가 지는 아래 간격 --space-2, components.css)으로 접고 펴며, 다 접히면 컴포넌트가
    DOM 을 거둔다 — 접힌 끝의 높이가 이미 0px 이라 거둘 때 캡슐이 튀지 않는다. */
@@ -317,8 +317,27 @@
   font-size: var(--t-xs);
   line-height: 1.45;
 }
-.taskforce-status-list { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; }
-.taskforce-status-item,
+.taskforce-draft-recipients {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: 4px;
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--t-md)/20px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.taskforce-status-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 8px 0;
+  text-align: right;
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--t-md)/20px var(--font-ui);
+  overflow-wrap: anywhere;
+}
 .taskforce-tray-action {
   --taskforce-tray-highlight: color-mix(in oklab, var(--conversation-accent, var(--brass)) 14%, transparent);
   position: relative;
@@ -329,25 +348,9 @@
   min-width: 0;
   max-width: 100%;
 }
-.taskforce-status-item { padding: 2px 0; color: var(--text-secondary); }
-.taskforce-status-item.is-reviewing { --taskforce-tray-highlight: var(--aurora-glow); }
-.taskforce-status-item.is-failed { --taskforce-tray-highlight: var(--coral-glow); }
 .taskforce-tray-mark { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; }
 .taskforce-tray-mark svg { width: 12px; height: 12px; }
-/* 상태 표식 — 6px 점(검토 중·전달 오류)과 링(전달 대기·답변 없이 종료). 색은 표식에만, 글자는 -ink 티어로. */
-.taskforce-status-item .taskforce-tray-mark { width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--text-secondary); }
-.taskforce-status-item.is-reviewing .taskforce-tray-mark { background: var(--aurora); box-shadow: none; }
-.taskforce-status-item.is-failed .taskforce-tray-mark { background: var(--coral); box-shadow: none; }
-.taskforce-status-item.is-silent .taskforce-tray-mark { box-shadow: inset 0 0 0 1px var(--text-tertiary); }
 .taskforce-tray-text { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.taskforce-status-names { color: var(--text-primary); font-weight: var(--weight-medium); }
-.taskforce-status-sep { margin: 0 4px; color: var(--text-tertiary); }
-.taskforce-status-item.is-reviewing .taskforce-status-label { color: var(--aurora-ink); }
-.taskforce-status-item.is-waiting .taskforce-status-label { color: var(--text-secondary); }
-.taskforce-status-item.is-failed .taskforce-status-label { color: var(--coral-ink); }
-/* 답변 없이 끝난 성원은 가장 조용하게 — 이름은 읽히도록 2티어, 라벨은 3티어·보통 굵기로 눌러 꼭 필요한 정보만 남긴다. */
-.taskforce-status-item.is-silent .taskforce-status-names { color: var(--text-secondary); font-weight: var(--weight-regular); }
-.taskforce-status-item.is-silent .taskforce-status-label { color: var(--text-tertiary); font-weight: var(--weight-regular); }
 .taskforce-composer-actions { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; max-width: 100%; margin-left: auto; }
 .taskforce-tray-action {
   gap: 5px;
@@ -396,15 +399,6 @@
 .taskforce-tray-action .taskforce-tray-wash { inset: 0; border-radius: inherit; }
 .taskforce-tray-mark.is-entering { animation: taskforce-tray-mark-in 280ms var(--ease-spring) both; }
 .taskforce-tray-text.is-entering { animation: taskforce-tray-text-unfold 420ms var(--ease-spring) both; }
-/* 검토 중 점만 조용히 숨 쉰다. 창이 비활성이거나 움직임 줄이기면 --state-motion 이 반복을 끈다. */
-.taskforce-status-item.is-reviewing .taskforce-tray-mark {
-  animation: taskforce-tray-breathe 2400ms ease-in-out infinite;
-  animation-name: var(--state-motion, taskforce-tray-breathe);
-}
-.taskforce-status-item.is-reviewing .taskforce-tray-mark.is-entering {
-  animation: taskforce-tray-mark-in 280ms var(--ease-spring) both, taskforce-tray-breathe 2400ms ease-in-out 280ms infinite;
-  animation-name: taskforce-tray-mark-in, var(--state-motion, taskforce-tray-breathe);
-}
 @keyframes taskforce-tray-mark-in {
   0% { opacity: 0.45; transform: scale(0.76); }
   65% { opacity: 1; transform: scale(1.06); }
@@ -423,13 +417,9 @@
   72% { opacity: 0.92; clip-path: inset(0 0 0 0 round var(--radius-md)); }
   100% { opacity: 0; clip-path: inset(0 0 0 0 round var(--radius-md)); }
 }
-@keyframes taskforce-tray-breathe {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 var(--aurora-glow); }
-  50% { opacity: 0.55; box-shadow: 0 0 0 3px var(--aurora-glow); }
-}
 /* 라이트 — 캡슐 안 구분선은 캡슐 링과 같은 0.5px 캡슐 톤. */
 :root[data-theme="light"] .taskforce-composer-tray-body { border-bottom: 0.5px solid color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-capsule)); }
-/* 좁은 폭 — 상태와 동작이 각자 줄을 잡고, 긴 발췌는 줄 안에서 말줄임으로 잘린다(가로 넘침 없음). */
+/* 좁은 폭 — 수신자와 동작이 각자 줄을 잡고, 긴 발췌는 줄 안에서 말줄임으로 잘린다(가로 넘침 없음). */
 @container commodore-conv (max-width: 480px) {
   .taskforce-composer-tray-body { gap: 2px 8px; padding-inline: 4px; }
   .taskforce-status-list { gap: 2px 10px; }
@@ -443,8 +433,6 @@
 }
 @media (forced-colors: active) {
   .taskforce-composer-tray-body { border-bottom-color: CanvasText; }
-  .taskforce-status-item[data-status] .taskforce-tray-mark { forced-color-adjust: none; box-shadow: inset 0 0 0 1px CanvasText; background: transparent; }
-  .taskforce-status-item[data-status]:is(.is-reviewing, .is-failed) .taskforce-tray-mark { background: CanvasText; }
   .taskforce-tray-wash { display: none; }
   .taskforce-supersede-active,
   .fc-composer-capsule .fc-composer-circle.taskforce-supersede-toggle[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }

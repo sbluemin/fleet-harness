@@ -444,6 +444,25 @@ describe("desktop companion Admiral", () => {
     // 가만히 있을 때도 사람은 옮길 수 있다.
     expect(sim.beginDrag(200, 200)).toBe(true);
     expect(sim.endDrag()).not.toBeNull();
+
+    // 글이 처음 서 있던 세로줄을 끝까지 채우면 걷지 않는 제독도 옆 여백으로 한 번만 비킨다.
+    const area = { x: 0, y: 0, width: 600, height: 800, scaleFactor: 1 };
+    const text = { left: 100, top: 0, right: area.width, bottom: area.height, content: true };
+    let visible = false;
+    const narrow = createCompanionRoamSimulation(area, {
+      random: seededRandom(0.23),
+      keepOut: () => visible ? [text] : [],
+    });
+    narrow.syncAdmiral(makeAdmiral("working"));
+    expect(narrow.getPose()!.x).toBeGreaterThan(text.left);
+    visible = true;
+    expect(narrow.leaveKeepOut()).toBe(true);
+    const { x, y } = narrow.getPose()!;
+    const bounds = narrow.getSafeBounds();
+    expect(x).toBeGreaterThanOrEqual(bounds.minX);
+    expect(x + bounds.hitRadiusPx).toBeLessThanOrEqual(text.left);
+    expect(narrow.leaveKeepOut()).toBe(false);
+    expect(narrow.getPose()).toMatchObject({ x, y, moving: false });
   });
 
   it("grows where it stands, stays easy to press when small, and never covers a small screen", () => {
