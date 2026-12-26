@@ -267,6 +267,9 @@ interface Runner extends ResidentContext {
   activeQuery: { readonly id: string; cancelled: boolean } | null;
   /** 지금 차례가 맡은 제독 위임. 고른 때부터 정산이 끝날 때까지 둔다. 그 사이에 거둔 위임은 줄로 돌아가지 않는다. */
   turnDelegation: { readonly id: string; recalled: boolean } | null;
+  /** 자동 턴이 queued 주 턴을 잠시 세웠을 때 복원할 주 턴 문맥. */
+  savedPrimaryTurnDelegation: { readonly id: string; recalled: boolean } | null;
+  savedPrimaryCurrentTurn: CommodoreRunTurn | null;
   /** 이 실행기에서 이미 거둔 제독 위임 — 백그라운드 작업이 나중에 끝나 자동 턴을 열어도 도구·보고를 막는다. */
   readonly recalledDelegations: Set<string>;
   /** 자식이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer)의 수명. */
@@ -900,7 +903,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           runner.runtimeTurnSession = null;
           if (!runtimeEvent.blocked && !runner.stopping && !disposed) {
             noteOutcome(runner, runtimeEvent.outcome);
-            if (runtimeEvent.outcome.outcome === "error") {
+            if (!runtimeEvent.resumingPrimary && runtimeEvent.outcome.outcome === "error") {
               runner.resident.failed(runtimeEvent.outcome.error ?? "turn_failed", runtimeEvent.outcome.compactionFailed);
             }
           }
@@ -909,6 +912,14 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             runner.resident.rotateNext ??= "replaced";
           }
           refreshContextDetail(runner);
+          if (runtimeEvent.resumingPrimary) {
+            runner.turnDelegation = runner.savedPrimaryTurnDelegation;
+            runner.currentTurn = runner.savedPrimaryCurrentTurn;
+            runner.savedPrimaryTurnDelegation = null;
+            runner.savedPrimaryCurrentTurn = null;
+            finish?.();
+            return;
+          }
           if (!runner.stopping && !disposed) {
             setPhase(runner, "idle");
             scheduleRoutines(runner);
@@ -922,6 +933,18 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.resident.cancelIdle();
         runner.resident.cancelRetry();
         runner.nextWakeAt = undefined;
+        if (runtimeEvent.preemptingPrimary) {
+          runner.savedPrimaryTurnDelegation = runner.turnDelegation;
+          runner.savedPrimaryCurrentTurn = runner.currentTurn;
+          runner.runtimeTurnActive = true;
+          runner.runtimeTurnDone = null;
+          runner.runtimeTurnRelease = null;
+          runner.runtimeTurnSession = session;
+          runner.turnDelegation = runtimeEvent.admiralDelegationId ? { id: runtimeEvent.admiralDelegationId, recalled: blocked } : null;
+          runner.currentTurn = { turnId: runtimeEvent.turnId, source: runtimeEvent.source };
+          setPhase(runner, "turn");
+          return blocked ? { blocked: true as const } : undefined;
+        }
         let release!: () => void;
         const done = new Promise<void>((resolve) => { release = resolve; });
         runner.runtimeTurnActive = true;
@@ -2057,7 +2080,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, recalledDelegations: new Set(), runtimeTurnActive: false, runtimeTurnDone: null, runtimeTurnRelease: null, runtimeTurnSession: null, sessionFirstTurn: false, errandsUnseen: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, savedPrimaryTurnDelegation: null, savedPrimaryCurrentTurn: null, recalledDelegations: new Set(), runtimeTurnActive: false, runtimeTurnDone: null, runtimeTurnRelease: null, runtimeTurnSession: null, sessionFirstTurn: false, errandsUnseen: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -2376,8 +2399,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner) return closeUndelivered(commodoreId, delegationId, messageSeq);
       runner.recalledDelegations.add(delegationId);
       if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
-      if (runner.turnDelegation?.id === delegationId) {
-        runner.turnDelegation.recalled = true;
+      const matchedDelegation = runner.turnDelegation?.id === delegationId
+        ? runner.turnDelegation
+        : runner.savedPrimaryTurnDelegation?.id === delegationId
+          ? runner.savedPrimaryTurnDelegation
+          : null;
+      if (matchedDelegation) {
+        matchedDelegation.recalled = true;
         if (runner.phase === "turn") {
           // 사람이 이미 멈춘 턴이면 그 뜻(남은 일도 쉬기)을 바꾸지 않는다.
           if (!runner.turnStopRequested) {

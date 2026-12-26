@@ -668,7 +668,7 @@ async function openLoop(
     ...(limits?.modelTurns === undefined ? {} : { maxTurns: limits.modelTurns }),
     ...(limits?.budgetUsd === undefined ? {} : { maxBudgetUsd: limits.budgetUsd }),
   });
-  type Turn = { readonly id: string; started: boolean; result?: RuntimeTurnResult; cancelled: boolean; readonly runtime?: true; readonly silent?: true; readonly tools: Map<string, string> };
+  type Turn = { readonly id: string; started: boolean; result?: RuntimeTurnResult; cancelled: boolean; readonly runtime?: true; readonly tools: Map<string, string> };
   let active: Turn | null = null;
   let queuedPrimary: Turn | null = null;
   const seen = new Set<string>();
@@ -719,23 +719,21 @@ async function openLoop(
         active = null;
       }
       if (!active) {
-        const silent = queuedPrimary !== null;
-        const runtimeTurn: Turn = { id: randomUUID(), started: true, cancelled: false, runtime: true, ...(silent ? { silent: true } : {}), tools: new Map() };
+        const runtimeTurn: Turn = { id: randomUUID(), started: true, cancelled: false, runtime: true, tools: new Map() };
         active = runtimeTurn;
-        if (!silent) emit({ kind: "turn-started", turnId: runtimeTurn.id, by: "runtime" });
+        emit({ kind: "turn-started", turnId: runtimeTurn.id, by: "runtime" });
       }
       return;
     }
     if (event.kind === "runtime-turn-ended") {
       const runtimeTurn = active?.runtime ? active : null;
       if (runtimeTurn) {
-        if (runtimeTurn.silent) {
-          active = queuedPrimary;
-          queuedPrimary = null;
-          return;
-        }
         const result = event.result ? toTurnResult(event.result) : { status: "failed" as const, failure: { code: "incomplete" as const } };
         settle(runtimeTurn, runtimeTurn.cancelled || event.cancelled ? CANCELLED : result);
+        if (queuedPrimary && !active) {
+          active = queuedPrimary;
+          queuedPrimary = null;
+        }
       }
       return;
     }
@@ -762,7 +760,7 @@ async function openLoop(
       return;
     }
     if (event.kind === "compact-failed") { emit({ kind: "compaction", phase: "failed" }); return; }
-    if (!current || current.silent) return;
+    if (!current) return;
     if (!current.started) { current.started = true; emit({ kind: "input-started", turnId: current.id, inputId: current.id }); }
     switch (event.kind) {
       case "text": case "thinking":

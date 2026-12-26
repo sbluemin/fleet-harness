@@ -136,6 +136,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let awaitingSendCount = 0;
     let pendingRuntimeTurn = false;
     let queuedRuntimeTurnId: string | null = null;
+    let parkedPrimary: { readonly turnController: AbortController | null; readonly toolNames: Map<string, string> } | null = null;
     const emit = (event: AgentEvent) => {
       // 건넨 말의 행방·백그라운드 작업 활성/생애주기·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
       if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "task" && event.kind !== "turn-ended")) return;
@@ -167,10 +168,19 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         interruptFlight = null;
         await flight;
       }
-      active = false;
       runtimeTurnId = null;
       browserConnection?.endTurn(); chromeConnection?.endTurn();
       computerConnection?.revoke();
+      if (parkedPrimary !== null) {
+        const saved = parkedPrimary;
+        parkedPrimary = null;
+        turnController = saved.turnController;
+        toolNames.clear();
+        for (const [id, name] of saved.toolNames) toolNames.set(id, name);
+        emit({ kind: "turn-ended" });
+        return;
+      }
+      active = false;
       turnController?.abort();
       turnController = null;
       emit({ kind: "turn-ended" });
@@ -204,8 +214,13 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
                   if (!active && !closed) openRuntimeTurn(event.turnId);
                   else if (!closed && runtimeTurnId === null) queuedRuntimeTurnId = event.turnId;
                 } else {
-                  queuedRuntimeTurnId = event.turnId;
-                  pendingRuntimeTurn = true;
+                  // 이미 stdin에 들어간 주 턴이 queued 상태다 — 세워 두고 자동 턴을 정식 턴으로 연 뒤 끝날 때 되돌린다.
+                  parkedPrimary = { turnController, toolNames: new Map(toolNames) };
+                  toolNames.clear();
+                  runtimeTurnId = event.turnId;
+                  cancelled = false;
+                  turnController = new AbortController();
+                  emit({ kind: "turn-started", by: "runtime" });
                 }
               }
             }

@@ -73,8 +73,8 @@ export interface CommodoreSessionOptions {
   /** 런타임이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer)의 시작과 끝. `blocked: true`를 돌려주면 도구와 기록을 막고 즉시 중단한다. */
   readonly onRuntimeTurn?: (
     event:
-      | { readonly phase: "started"; readonly turnId: string; readonly admiralDelegationId?: string; readonly recalled?: true; readonly source: CommodoreTurnSource }
-      | { readonly phase: "ended"; readonly turnId: string; readonly outcome: CommodoreTurnOutcome; readonly blocked?: true },
+      | { readonly phase: "started"; readonly turnId: string; readonly admiralDelegationId?: string; readonly recalled?: true; readonly preemptingPrimary?: true; readonly source: CommodoreTurnSource }
+      | { readonly phase: "ended"; readonly turnId: string; readonly outcome: CommodoreTurnOutcome; readonly blocked?: true; readonly resumingPrimary?: true },
   ) => { readonly blocked?: true } | void;
   /** 거둔 제독 위임인지 확인 — 출처가 섞인 자동 턴에 거둔 위임이 끼어 있어도 도구·보고를 막는다. */
   readonly isDelegationRecalled?: (delegationId: string) => boolean;
@@ -206,6 +206,28 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let runtimeTurnOutcome: CommodoreTurnOutcome | null = null;
   let pendingRuntimeStart = false;
   const pendingRuntimeEvents: AgentEvent[] = [];
+  interface SavedPrimaryTurn {
+    readonly turnActions: number;
+    readonly turnResult: CommodoreTurnOutcome | null;
+    readonly compactionFailed: boolean;
+    readonly textBuffer: string;
+    readonly pendingExplicitReport: CommodoreReport | undefined;
+    readonly activeTextReport: CommodoreReport | undefined;
+    readonly pendingBoardObjectives: CommodoreReportObjective[];
+    readonly quietText: boolean;
+    readonly turnTextBlocks: string[];
+    readonly thinkingBuffer: string;
+    readonly toolErrors: Map<string, string>;
+    readonly observedBoardResults: ObservedBoardResult[];
+    readonly createdCommodores: { readonly callId?: string; readonly commodoreId: string; readonly alias: string }[];
+    readonly steeredMeta: Map<string, { readonly threadObjectiveId?: string }>;
+    readonly delegationReport: CommodoreDelegationReport | undefined;
+    readonly delegationReportTarget: string | undefined;
+    readonly reportFilter: ReportLine | undefined;
+    readonly currentTurnMeta: CommodoreTranscriptTurnMeta;
+    readonly pendingWakeRecord: (() => void) | null;
+  }
+  let savedPrimaryTurn: SavedPrimaryTurn | null = null;
   let pendingWakeRecord: (() => void) | null = null;
   let backgroundTasksActive = false;
   interface TaskOrigin {
@@ -609,11 +631,63 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       }
     }
   };
+  const savePrimaryTurn = (): SavedPrimaryTurn => ({
+    turnActions,
+    turnResult,
+    compactionFailed,
+    textBuffer,
+    pendingExplicitReport,
+    activeTextReport,
+    pendingBoardObjectives: [...pendingBoardObjectives],
+    quietText,
+    turnTextBlocks: [...turnTextBlocks],
+    thinkingBuffer,
+    toolErrors: new Map(toolErrors),
+    observedBoardResults: [...observedBoardResults],
+    createdCommodores: [...createdCommodores],
+    steeredMeta: new Map(steeredMeta),
+    delegationReport,
+    delegationReportTarget,
+    reportFilter,
+    currentTurnMeta,
+    pendingWakeRecord,
+  });
+  const restorePrimaryTurn = (saved: SavedPrimaryTurn) => {
+    turnActions = saved.turnActions;
+    turnResult = saved.turnResult;
+    compactionFailed = saved.compactionFailed;
+    textBuffer = saved.textBuffer;
+    pendingExplicitReport = saved.pendingExplicitReport;
+    activeTextReport = saved.activeTextReport;
+    pendingBoardObjectives.splice(0, pendingBoardObjectives.length, ...saved.pendingBoardObjectives);
+    quietText = saved.quietText;
+    turnTextBlocks.splice(0, turnTextBlocks.length, ...saved.turnTextBlocks);
+    thinkingBuffer = saved.thinkingBuffer;
+    toolErrors.clear();
+    for (const [k, v] of saved.toolErrors) toolErrors.set(k, v);
+    observedBoardResults.splice(0, observedBoardResults.length, ...saved.observedBoardResults);
+    createdCommodores.splice(0, createdCommodores.length, ...saved.createdCommodores);
+    steeredMeta.clear();
+    for (const [k, v] of saved.steeredMeta) steeredMeta.set(k, v);
+    delegationReport = saved.delegationReport;
+    delegationReportTarget = saved.delegationReportTarget;
+    reportFilter = saved.reportFilter;
+    currentTurnMeta = saved.currentTurnMeta;
+    pendingWakeRecord = saved.pendingWakeRecord;
+    turnActive = true;
+  };
   const startRuntimeTurn = () => {
     if (runtimeTurnActive || queryEvents) return;
+    let preemptingPrimary = false;
     if (turnActive) {
-      pendingRuntimeStart = true;
-      return;
+      if (turnResult !== null) {
+        pendingRuntimeStart = true;
+        return;
+      }
+      // queued 상태로 잠시 선 주 턴이 있다 — 주 턴 문맥을 보관하고 자동 턴을 자기 출처로 정식 개시한다.
+      savedPrimaryTurn = savePrimaryTurn();
+      pendingWakeRecord = null;
+      preemptingPrimary = true;
     }
     const claimed = pendingTaskOrigins.splice(0);
     const allKnown = claimed.length > 0 && claimed.every((origin) => !origin.unknown);
@@ -641,6 +715,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       turnId,
       ...(unambiguousDelegation ? { admiralDelegationId: unambiguousDelegation } : {}),
       ...(recalledOrigin ? { recalled: true as const } : {}),
+      ...(preemptingPrimary ? { preemptingPrimary: true as const } : {}),
       source: "wake",
     });
     if (decision?.blocked) {
@@ -672,6 +747,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (!runtimeTurnActive) return;
     const turnId = runtimeTurnId ?? `t_${randomUUID()}`;
     const blocked = runtimeTurnBlocked;
+    const saved = savedPrimaryTurn;
+    savedPrimaryTurn = null;
+    const resumingPrimary = saved !== null;
     const outcome = runtimeTurnOutcome ?? turnResult ?? (blocked ? { outcome: "cancelled" as const, actions: 0 } : { outcome: "error" as const, error: "no_result", actions: turnActions });
     runtimeTurnActive = false;
     runtimeTurnBlocked = false;
@@ -691,7 +769,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     steeredMeta.clear();
     delegationReport = undefined;
     delegationReportTarget = undefined;
-    options.onRuntimeTurn?.({ phase: "ended", turnId, outcome, ...(blocked ? { blocked: true as const } : {}) });
+    if (saved) restorePrimaryTurn(saved);
+    options.onRuntimeTurn?.({ phase: "ended", turnId, outcome, ...(blocked ? { blocked: true as const } : {}), ...(resumingPrimary ? { resumingPrimary: true as const } : {}) });
   };
   const onEvent = (event: AgentEvent) => {
     if (disposed) return;

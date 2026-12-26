@@ -300,7 +300,7 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
       expect(received.find((event) => event.kind === "turn-ended" && runtimeStarted?.kind === "turn-started" && event.turnId === runtimeStarted.turnId))
         .toMatchObject({ result: { status: "success", answer: "auto-done" } });
 
-      // 2. Pipe-race: queued primary waits silently behind a concurrent runtime turn instead of absorbing its result.
+      // 2. Pipe-race: queued primary waits while a concurrent runtime turn runs as its own formal turn.
       await runtime.send({ id: "t2", content: "New directive" });
       await flush();
       const t2MessageId = sends[1]?.messageId;
@@ -308,11 +308,14 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
       const startedBeforeRace = received.filter((event) => event.kind === "turn-started").length;
       push({ type: "command_lifecycle", command_uuid: t2MessageId!, state: "queued" });
       push({ type: "system", subtype: "init", session_id: id });
-      push(resultMessage("silent-auto"));
+      push(resultMessage("preempt-auto"));
       push({ type: "command_lifecycle", command_uuid: t2MessageId!, state: "started" });
       push(resultMessage("t2-done"));
       await flush();
-      expect(received.filter((event) => event.kind === "turn-started")).toHaveLength(startedBeforeRace);
+      const raceStarts = received.filter((event) => event.kind === "turn-started");
+      expect(raceStarts).toHaveLength(startedBeforeRace + 1);
+      expect(received.find((event) => event.kind === "turn-ended" && event.turnId === raceStarts.at(-1)!.turnId))
+        .toMatchObject({ result: { status: "success", answer: "preempt-auto" } });
       expect(received.find((event) => event.kind === "turn-ended" && event.turnId === "t2"))
         .toMatchObject({ result: { status: "success", answer: "t2-done" } });
 

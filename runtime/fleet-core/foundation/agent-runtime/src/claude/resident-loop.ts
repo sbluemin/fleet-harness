@@ -55,6 +55,8 @@ interface Turn {
   /** 주 턴 프롬프트의 messageId. 가짜 SDK는 command_lifecycle을 내지 않으므로 기본은 "sent"다. */
   readonly primaryMessageId?: string;
   primaryState?: "sent" | "queued" | "started" | "cancelled";
+  /** queued가 오기 전에 이미 init·api_retry·message_start·assistant가 보였으면 선행 자동 턴이다. */
+  sawPreQueuedTurnActivity?: boolean;
   /** 턴이 닫힐 때까지 기다리는 promise(새 턴이 자동 턴 뒤에 줄을 설 때 쓴다). */
   readonly done?: Promise<void>;
   /** 이 턴에 건넸고 아직 집히지 않은 말 — 자식 messageId → 호출자 id. */
@@ -216,6 +218,18 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       return;
     }
     if (!current && opensRuntimeTurn(message)) openRuntimeTurn();
+    else if (current && !current.runtime && current.primaryState === "sent" && message.parent_tool_use_id == null) {
+      const inner = message.type === "stream_event" && message.event && typeof message.event === "object" && !Array.isArray(message.event)
+        ? (message.event as Record<string, unknown>).type
+        : undefined;
+      if (
+        (message.type === "system" && (message.subtype === "init" || message.subtype === "api_retry"))
+        || inner === "message_start"
+        || message.type === "assistant"
+      ) {
+        current.sawPreQueuedTurnActivity = true;
+      }
+    }
     const turn = current;
     const decoder = turn?.decoder ?? strayDecoder;
     for (const event of decoder.decode(message)) {
@@ -297,6 +311,8 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
           waitingPrimary = primary;
           current = null;
           emit({ kind: "primary-queued" });
+          // init이 queued보다 먼저 왔다면 그 실행은 이미 돌던 자동 턴이다 — 바로 정식 자동 턴으로 연다.
+          if (primary.sawPreQueuedTurnActivity) openRuntimeTurn();
         }
         return;
       }
@@ -454,6 +470,12 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       return;
     }
     if (turn.interruptTimer) return;
+    if (waitingPrimary) {
+      // 대기 중인 주 턴이 이미 stdin 큐에 들어갔으므로 자식을 닫아야 중지·회수된 입력이 이어서 돌지 않는다.
+      turn.cancelled = true;
+      endChild(turn);
+      return;
+    }
     // 턴의 마지막 result까지 기다려 늦은 사건이 다음 턴에 섞이지 않게 한다. 정상 중단이면 메모리의 대화는 그대로다.
     turn.cancelled = true;
     turn.held = null;

@@ -6392,6 +6392,96 @@ describe("commodore supervisor", () => {
       expect(supervisor.status("t1")?.phase).toBe("idle");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
+
+  it.each(["queued-then-init", "init-then-queued"] as const)("attributes a preempting runtime turn to OLD instead of a queued NEW directive (%s)", async (order) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const h = harness(Date.now);
+    let push!: (m: ClaudeMessage) => void;
+    let req: { mcpServers: Record<string, { instance: { server?: { _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>> }; _requestHandlers?: Map<string, (req: unknown, extra: unknown) => Promise<unknown>> } }> } | null = null;
+    const sent: (string | undefined)[] = [];
+    const host = createConsoleResidentAgentHost({
+      runtimes: { homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "account") }) } },
+      resolveExecutablePath: async () => "/unused/claude",
+      createSdk: async () => ({
+        dispose: async () => undefined,
+        openSession: async (options: unknown) => {
+          req = options as typeof req;
+          const queue: ClaudeMessage[] = [];
+          let wake: (() => void) | null = null;
+          let done = false;
+          push = (m) => { queue.push(m); wake?.(); };
+          return {
+            send: (_: unknown, opts?: { messageId?: string }) => { sent.push(opts?.messageId); },
+            close: () => { done = true; wake?.(); },
+            interrupt: async () => undefined,
+            getContextUsage: async () => null,
+            async *[Symbol.asyncIterator]() {
+              for (;;) {
+                while (queue.length) yield queue.shift()!;
+                if (done) return;
+                await new Promise<void>((resolve) => { wake = resolve; });
+                wake = null;
+              }
+            },
+          };
+        },
+      }) as unknown as ClaudeSdk,
+    });
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent: host, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const until = async (fn: () => boolean, label: string) => {
+      for (let i = 0; i < 400; i += 1) {
+        if (fn()) return;
+        await vi.advanceTimersByTimeAsync(20);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      throw new Error(`timeout ${label}`);
+    };
+    try {
+      h.setExperiments({ commodore: true });
+      h.store.setCoordinates("t1", { model: "sonnet", effort: "high" });
+      h.store.transcriptAppend("t1", { kind: "message", text: "old", admiralDelegationId: "OLD" });
+      await until(() => sent.length === 1, "first");
+      push({ type: "system", subtype: "task_started", task_id: "bg" } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "started" } as ClaudeMessage);
+      await until(() => supervisor.status("t1")?.phase === "idle", "idle1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "new", admiralDelegationId: "NEW" });
+      await until(() => sent.length === 2, "second");
+      push({ type: "system", subtype: "task_notification", task_id: "bg", status: "completed" } as ClaudeMessage);
+      if (order === "queued-then-init") {
+        push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "queued" } as ClaudeMessage);
+        push({ type: "system", subtype: "init", session_id: "x" } as ClaudeMessage);
+      } else {
+        push({ type: "system", subtype: "init", session_id: "x" } as ClaudeMessage);
+        push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "queued" } as ClaudeMessage);
+      }
+      for (let i = 0; i < 5; i += 1) await vi.advanceTimersByTimeAsync(10);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const servers = req!.mcpServers;
+      const key = Object.keys(servers).find((name) => name.includes("commodore"))!;
+      const inst = servers[key]!.instance;
+      const low = inst.server ?? inst;
+      const reportRes = await low._requestHandlers!.get("tools/call")!(
+        { method: "tools/call", params: { name: "admiral_report", arguments: { status: "completed", summary: "OLD_DONE" }, _meta: { "claudecode/toolUseId": "tu1" } } },
+        { signal: new AbortController().signal, _meta: {} },
+      );
+      expect(reportRes).not.toMatchObject({ isError: true });
+      push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "OLD_TEXT" } } } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "auto" } as ClaudeMessage);
+      push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "started" } as ClaudeMessage);
+      push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "NEW_TEXT" } } } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "new" } as ClaudeMessage);
+      await until(() => supervisor.status("t1")?.phase === "idle", "idle2");
+      const entries = h.store.transcriptRead("t1").entries;
+      expect(entries.some((entry) => entry.kind === "result" && entry.admiralDelegationId === "OLD" && entry.delegationReport?.summary === "OLD_DONE")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "text" && entry.admiralDelegationId === "OLD" && entry.text === "OLD_TEXT")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "text" && entry.admiralDelegationId === "NEW" && entry.text === "NEW_TEXT")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "result" && entry.admiralDelegationId === "NEW" && entry.delegationReport !== undefined)).toBe(false);
+    } finally {
+      await supervisor.dispose();
+      await host.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
 
 it("reads pre-removal wake-scope rows with operator and held", () => {
