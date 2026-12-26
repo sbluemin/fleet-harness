@@ -10,8 +10,12 @@ export type ClaudeResidentEvent =
   | { readonly kind: "input-started"; readonly id: string }
   | { readonly kind: "input-cancelled"; readonly id: string }
   | { readonly kind: "task-started"; readonly taskId: string }
-  | { readonly kind: "task-ended"; readonly taskId: string }
+  | { readonly kind: "task-ended"; readonly taskId: string; readonly outcome?: "success" | "failed" | "cancelled" }
   | { readonly kind: "tasks"; readonly taskIds: readonly string[] }
+  | { readonly kind: "turn-started"; readonly by: "runtime" }
+  | { readonly kind: "runtime-turn-ended"; readonly result: Extract<ClaudeExecutionEvent, { kind: "result" }> | null; readonly cancelled: boolean }
+  | { readonly kind: "primary-queued" }
+  | { readonly kind: "primary-started" }
   | { readonly kind: "session-ended" };
 
 export interface ClaudeResidentLoopOptions {
@@ -46,12 +50,20 @@ interface Turn {
   /** 이 턴을 실은 자식 — 접힌 자식의 늦은 끝이 다음 자식의 턴을 닫지 않게 짝짓는다. */
   readonly owner: Child;
   readonly decoder: ClaudeExecutionEventDecoder;
+  /** 자식이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer 등)이면 true. */
+  readonly runtime?: true;
+  /** 주 턴 프롬프트의 messageId. 가짜 SDK는 command_lifecycle을 내지 않으므로 기본은 "sent"다. */
+  readonly primaryMessageId?: string;
+  primaryState?: "sent" | "queued" | "started" | "cancelled";
+  /** 턴이 닫힐 때까지 기다리는 promise(새 턴이 자동 턴 뒤에 줄을 설 때 쓴다). */
+  readonly done?: Promise<void>;
   /** 이 턴에 건넸고 아직 집히지 않은 말 — 자식 messageId → 호출자 id. */
   readonly hosted: Map<string, string>;
   /** 건넨 말이 집히기 전에 온 결말 — 그 말까지 같은 턴으로 이은 뒤 합쳐 낸다. */
   held: ResultEvent | null;
   heldTimer: ReturnType<typeof setTimeout> | null;
   interruptTimer?: ReturnType<typeof setTimeout>;
+  cancelled?: boolean;
   settle(result: ResultEvent | null, failure?: unknown): void;
 }
 
@@ -72,6 +84,8 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   let child: Child | null = null;
   let opening: Promise<Child> | null = null;
   let current: Turn | null = null;
+  /** send()와 자동 턴 시작이 파이프에서 엇갈려 command_lifecycle: queued를 받은 주 턴. */
+  let waitingPrimary: Turn | null = null;
   let queueTail: Promise<void> = Promise.resolve();
   // 취소 대상은 가장 앞의 요청 하나다 — 아직 큐·자식 시작 구간이어도 뒤의 다른 입력은 건드리지 않는다.
   const requests: { cancelled: boolean }[] = [];
@@ -84,6 +98,52 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   const emit = (event: ClaudeResidentEvent): void => {
     try { options.onEvent?.(event); } catch { /* 관찰자 실패는 자식의 수명을 바꾸지 않는다 */ }
   };
+
+  function openRuntimeTurn(): Turn | null {
+    if (current) return current;
+    const owner = child;
+    if (!owner || disposed) return null;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => { resolveDone = resolve; });
+    let settled = false;
+    const turn: Turn = {
+      owner,
+      decoder: createClaudeExecutionEventDecoder(),
+      runtime: true,
+      done,
+      hosted: new Map(),
+      held: null,
+      heldTimer: null,
+      cancelled: false,
+      settle(result) {
+        if (settled) return;
+        settled = true;
+        if (turn.heldTimer !== null) clearTimeout(turn.heldTimer);
+        clearTimeout(turn.interruptTimer);
+        if (current === turn) current = null;
+        const cancelled = turn.cancelled === true || turn.interruptTimer !== undefined;
+        emit({ kind: "runtime-turn-ended", result, cancelled });
+        resolveDone();
+      },
+    };
+    current = turn;
+    emit({ kind: "turn-started", by: "runtime" });
+    return turn;
+  }
+
+  function opensRuntimeTurn(message: ClaudeMessage): boolean {
+    if (message.parent_tool_use_id != null) return false;
+    if (message.type === "system") {
+      if (message.subtype === "session_state_changed" && message.state === "running") return true;
+      if (message.subtype === "init" || message.subtype === "api_retry") return true;
+      return false;
+    }
+    if (message.type === "stream_event") {
+      const inner = message.event;
+      return !!inner && typeof inner === "object" && !Array.isArray(inner) && (inner as Record<string, unknown>).type === "message_start";
+    }
+    return message.type === "assistant" || message.type === "result";
+  }
 
   async function start(): Promise<void> {
     if (disposed) throw new Error("Session disposed");
@@ -135,11 +195,27 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       else if (options.settlement === "result-required") turn.settle({ kind: "result", isError: true, source: "incomplete" });
       else turn.settle(null, failure ?? new Error("agent_session_ended"));
     }
+    const waiting = waitingPrimary;
+    if (waiting && waiting.owner === owner && !disposed) {
+      waitingPrimary = null;
+      cancelHosted(waiting.hosted);
+      if (options.settlement === "result-required") waiting.settle({ kind: "result", isError: true, source: "incomplete" });
+      else waiting.settle(null, failure ?? new Error("agent_session_ended"));
+    }
   }
 
   function handle(message: ClaudeMessage): void {
     if (message.type === "command_lifecycle") { lifecycle(message); return; }
     if (handleSystemTask(message)) return;
+    if (message.type === "system" && message.subtype === "session_state_changed") {
+      if (message.state === "running" && !current) { openRuntimeTurn(); return; }
+      if (message.state === "idle" && current?.runtime) {
+        if (current.hosted.size || strayHosted.size) endChild(current);
+        else current.settle(null);
+      }
+      return;
+    }
+    if (!current && opensRuntimeTurn(message)) openRuntimeTurn();
     const turn = current;
     const decoder = turn?.decoder ?? strayDecoder;
     for (const event of decoder.decode(message)) {
@@ -181,13 +257,15 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
           : null;
         const status = patch?.status;
         if (taskId && (status === "completed" || status === "failed" || status === "killed")) {
-          emit({ kind: "task-ended", taskId });
+          emit({ kind: "task-ended", taskId, outcome: status === "completed" ? "success" : status === "failed" ? "failed" : "cancelled" });
         }
         return true;
       }
       case "task_notification": {
         const taskId = typeof message.task_id === "string" && message.task_id.length > 0 ? message.task_id : undefined;
-        if (taskId) emit({ kind: "task-ended", taskId });
+        const status = message.status;
+        const outcome = status === "completed" ? "success" : status === "failed" ? "failed" : status === "stopped" ? "cancelled" : undefined;
+        if (taskId) emit({ kind: "task-ended", taskId, ...(outcome ? { outcome } : {}) });
         return true;
       }
       case "background_tasks_changed": {
@@ -210,12 +288,53 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     const messageId = message["command_uuid"];
     const phase = message["state"];
     if (typeof messageId !== "string" || typeof phase !== "string") return;
+    const primary = waitingPrimary?.primaryMessageId === messageId ? waitingPrimary
+      : current?.primaryMessageId === messageId ? current : null;
+    if (primary) {
+      if (phase === "queued") {
+        primary.primaryState = "queued";
+        if (current === primary) {
+          waitingPrimary = primary;
+          current = null;
+          emit({ kind: "primary-queued" });
+        }
+        return;
+      }
+      if (phase === "started") {
+        primary.primaryState = "started";
+        if (waitingPrimary === primary) {
+          waitingPrimary = null;
+          if (current?.runtime) {
+            // CLI가 queued 주 턴을 진행 중인 자동 턴의 다음 도구 라운드에 합쳤다면 앞선 자동 턴을 먼저 닫아 답이 섞이거나 유실되지 않게 한다.
+            const runtimeTurn = current;
+            runtimeTurn.cancelled = true;
+            runtimeTurn.settle(null);
+          }
+          current = primary;
+          emit({ kind: "primary-started" });
+        }
+        return;
+      }
+      if (phase === "cancelled") {
+        primary.primaryState = "cancelled";
+        if (waitingPrimary === primary) {
+          waitingPrimary = null;
+          primary.settle(null);
+        } else if (current === primary) {
+          primary.settle(null);
+        }
+        return;
+      }
+      return;
+    }
     const turn = current;
     const hosted = turn?.hosted.has(messageId) ? turn.hosted : strayHosted.has(messageId) ? strayHosted : null;
     const id = hosted?.get(messageId);
     if (!hosted || id === undefined) return;
     if (phase === "started") {
       hosted.delete(messageId);
+      // A3: 결말 뒤 60초를 넘겨 집힌 말이 턴 밖에서 돌지 않게 정식 턴으로 연다.
+      if (hosted === strayHosted && !current) openRuntimeTurn();
       emit({ kind: "input-started", id });
       return;
     }
@@ -256,14 +375,25 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     const owner = await ensureChild();
     // 여는 동안 멈췄으면 프롬프트를 보내지 않는다. 열린 유휴 자식과 그 대화는 다음 요청이 그대로 쓴다.
     if (disposed || request.cancelled) return;
+    // 자식이 스스로 연 턴이 끝날 때까지 새 프롬프트를 stdin에 쓰지 않는다(CLI priority: "next" 병합 방지).
+    while (current && !disposed && !request.cancelled) {
+      const blocking = current;
+      if (blocking.owner !== owner) break;
+      await blocking.done;
+    }
+    if (disposed || request.cancelled || child !== owner) return;
     let resolveTurn!: () => void;
     let rejectTurn!: (error: unknown) => void;
     const done = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
+    const primaryMessageId = randomUUID();
     let pending: ResultEvent | null = null;
     let settled = false;
     const turn: Turn = {
       owner,
       decoder: createClaudeExecutionEventDecoder(),
+      primaryMessageId,
+      primaryState: "sent",
+      done,
       hosted: new Map(),
       held: null,
       heldTimer: null,
@@ -273,13 +403,14 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
         if (turn.heldTimer !== null) clearTimeout(turn.heldTimer);
         clearTimeout(turn.interruptTimer);
         if (current === turn) current = null;
+        if (waitingPrimary === turn) waitingPrimary = null;
         if (failure !== undefined) { rejectTurn(failure); return; }
         pending = result;
         resolveTurn();
       },
     };
     current = turn;
-    try { owner.session.send(prompt); }
+    try { owner.session.send(prompt, { messageId: primaryMessageId }); }
     catch (error) { turn.settle(null, error); }
     await done;
     // 결말 관찰자는 정산 뒤에 부른다 — 관찰자가 던져도 다음 턴이 이 턴의 상태를 물려받지 않는다.
@@ -289,7 +420,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   function steer(prompt: ClaudeInput, id: string): boolean {
     const turn = current;
     const owner = child;
-    if (disposed || !turn || !owner || turn.owner !== owner || turn.held) return false;
+    if (disposed || !turn || turn.runtime || !owner || turn.owner !== owner || turn.held || turn.primaryState === "queued") return false;
     try { assertClaudeInput(prompt); } catch { return false; }
     const messageId = randomUUID();
     turn.hosted.set(messageId, id);
@@ -299,13 +430,19 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   }
 
   function endChild(turn: Turn): void {
-    if (current !== turn) return;
+    if (current !== turn && waitingPrimary !== turn) return;
     childEnded = true;
     child = null;
     try { turn.owner.session.close(); } catch { /* 이미 끝난 자식 */ }
     emit({ kind: "tasks", taskIds: [] });
     cancelHosted(strayHosted);
     cancelHosted(turn.hosted);
+    const waiting = waitingPrimary;
+    waitingPrimary = null;
+    if (waiting && waiting !== turn) {
+      cancelHosted(waiting.hosted);
+      waiting.settle(null);
+    }
     emit({ kind: "session-ended" });
     turn.settle(null);
   }
@@ -313,8 +450,14 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   function cancel(): void {
     if (requests[0]) requests[0].cancelled = true;
     const turn = current;
-    if (!turn || turn.interruptTimer) return;
+    if (!turn) {
+      const waiting = waitingPrimary;
+      if (waiting) { waitingPrimary = null; waiting.settle(null); }
+      return;
+    }
+    if (turn.interruptTimer) return;
     // 턴의 마지막 result까지 기다려 늦은 사건이 다음 턴에 섞이지 않게 한다. 정상 중단이면 메모리의 대화는 그대로다.
+    turn.cancelled = true;
     turn.held = null;
     if (turn.heldTimer !== null) clearTimeout(turn.heldTimer);
     turn.interruptTimer = setTimeout(() => endChild(turn), 10_000);
@@ -327,6 +470,9 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     disposed = true;
     const turn = current;
     if (turn) { cancelHosted(turn.hosted); turn.settle(null); }
+    const waiting = waitingPrimary;
+    waitingPrimary = null;
+    if (waiting) { cancelHosted(waiting.hosted); waiting.settle(null); }
     child?.session.close();
     child = null;
     await opening?.then((opened) => { opened.session.close(); }, () => undefined);

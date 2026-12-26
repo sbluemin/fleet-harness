@@ -668,19 +668,70 @@ async function openLoop(
     ...(limits?.modelTurns === undefined ? {} : { maxTurns: limits.modelTurns }),
     ...(limits?.budgetUsd === undefined ? {} : { maxBudgetUsd: limits.budgetUsd }),
   });
-  type Turn = { readonly id: string; started: boolean; result?: RuntimeTurnResult; cancelled: boolean; readonly tools: Map<string, string> };
+  type Turn = { readonly id: string; started: boolean; result?: RuntimeTurnResult; cancelled: boolean; readonly runtime?: true; readonly silent?: true; readonly tools: Map<string, string> };
   let active: Turn | null = null;
+  let queuedPrimary: Turn | null = null;
   const seen = new Set<string>();
   let closing: Promise<void> | undefined;
   let sessionEnded = false;
 
+  const toTurnResult = (event: Extract<ClaudeExecutionEvent, { kind: "result" }>): RuntimeTurnResult => {
+    const usage = event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens,
+      ...(event.usage.costUsd === undefined ? {} : { costUsd: event.usage.costUsd }),
+      ...(event.usage.contextTokens === undefined ? {} : { contextTokens: event.usage.contextTokens }) } : undefined;
+    return !event.isError && event.source === "message"
+      ? { status: "success", ...(event.detail === undefined ? {} : { answer: event.detail }), ...(usage ? { usage } : {}) }
+      : { status: "failed", ...(usage ? { usage } : {}), failure: {
+          code: event.source !== "message" ? "incomplete"
+            : event.error === "authentication_failed" ? "authentication-required"
+              : event.error === "rate_limit" ? "rate-limited" : "failed",
+          ...(event.source === "message" ? (event.error === undefined ? {} : { reason: event.error }) : { reason: event.source }),
+          ...(event.detail === undefined ? {} : { lastMessage: event.detail }),
+        } };
+  };
+
   const observe = (event: ClaudeExecutionEvent | ClaudeResidentEvent): void => {
-    const current = active;
     if (event.kind === "session-ended") {
       sessionEnded = true;
-      if (!active) emit({ kind: "session-ended" });
+      if (!active && !queuedPrimary) emit({ kind: "session-ended" });
       return;
     }
+    if (event.kind === "primary-queued") {
+      if (active && !active.runtime) {
+        queuedPrimary = active;
+        active = null;
+      }
+      return;
+    }
+    if (event.kind === "primary-started") {
+      if (queuedPrimary) {
+        active = queuedPrimary;
+        queuedPrimary = null;
+      }
+      return;
+    }
+    if (event.kind === "turn-started") {
+      if (!active) {
+        const silent = queuedPrimary !== null;
+        const runtimeTurn: Turn = { id: randomUUID(), started: true, cancelled: false, runtime: true, ...(silent ? { silent: true } : {}), tools: new Map() };
+        active = runtimeTurn;
+        if (!silent) emit({ kind: "turn-started", turnId: runtimeTurn.id, by: "runtime" });
+      }
+      return;
+    }
+    if (event.kind === "runtime-turn-ended") {
+      const runtimeTurn = active?.runtime ? active : null;
+      if (runtimeTurn) {
+        if (runtimeTurn.silent) {
+          active = null;
+          return;
+        }
+        const result = event.result ? toTurnResult(event.result) : { status: "failed" as const, failure: { code: "incomplete" as const } };
+        settle(runtimeTurn, runtimeTurn.cancelled || event.cancelled ? CANCELLED : result);
+      }
+      return;
+    }
+    const current = active;
     if (event.kind === "input-started" || event.kind === "input-cancelled") {
       emit({ kind: event.kind, turnId: current?.id ?? event.id, inputId: event.id });
       return;
@@ -690,7 +741,7 @@ async function openLoop(
       return;
     }
     if (event.kind === "task-ended") {
-      emit({ kind: "task", phase: "ended", taskId: event.taskId });
+      emit({ kind: "task", phase: "ended", taskId: event.taskId, ...(event.outcome ? { outcome: event.outcome } : {}) });
       return;
     }
     if (event.kind === "tasks") {
@@ -703,7 +754,7 @@ async function openLoop(
       return;
     }
     if (event.kind === "compact-failed") { emit({ kind: "compaction", phase: "failed" }); return; }
-    if (!current) return;
+    if (!current || current.silent) return;
     if (!current.started) { current.started = true; emit({ kind: "input-started", turnId: current.id, inputId: current.id }); }
     switch (event.kind) {
       case "text": case "thinking":
@@ -720,18 +771,7 @@ async function openLoop(
         emit({ kind: "tool-end", turnId: current.id, callId: event.id, status: event.isError ? "failed" : "success", ...(event.readImage ? { readImage: event.readImage } : {}), ...(event.output === undefined ? {} : { output: event.output }) });
         return;
       case "result": {
-        const usage = event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens,
-          ...(event.usage.costUsd === undefined ? {} : { costUsd: event.usage.costUsd }),
-          ...(event.usage.contextTokens === undefined ? {} : { contextTokens: event.usage.contextTokens }) } : undefined;
-        current.result = !event.isError && event.source === "message"
-          ? { status: "success", ...(event.detail === undefined ? {} : { answer: event.detail }), ...(usage ? { usage } : {}) }
-          : { status: "failed", ...(usage ? { usage } : {}), failure: {
-              code: event.source !== "message" ? "incomplete"
-                : event.error === "authentication_failed" ? "authentication-required"
-                  : event.error === "rate_limit" ? "rate-limited" : "failed",
-              ...(event.source === "message" ? (event.error === undefined ? {} : { reason: event.error }) : { reason: event.source }),
-              ...(event.detail === undefined ? {} : { lastMessage: event.detail }),
-            } };
+        current.result = toTurnResult(event);
         return;
       }
     }
@@ -750,12 +790,13 @@ async function openLoop(
   const resident = execution.kind === "resident-loop" ? loop as ClaudeResidentLoop : null;
 
   const settle = (current: Turn, result: RuntimeTurnResult): void => {
-    if (active !== current) return;
-    active = null;
+    if (active !== current && queuedPrimary !== current) return;
+    if (active === current) active = null;
+    if (queuedPrimary === current) queuedPrimary = null;
     if (!current.started && result.status !== "success") emit({ kind: "input-cancelled", turnId: current.id, inputId: current.id });
     else if (!current.started) emit({ kind: "input-started", turnId: current.id, inputId: current.id });
     emit({ kind: "turn-ended", turnId: current.id, result });
-    if (sessionEnded) emit({ kind: "session-ended" });
+    if (sessionEnded && !active && !queuedPrimary) emit({ kind: "session-ended" });
   };
 
   return {
@@ -763,7 +804,8 @@ async function openLoop(
     events: stream.events,
     async send(next) {
       if (sessionEnded) throw new RuntimeError("disconnected", "agent_session_ended");
-      if (closing || active || seen.has(next.id)) throw new RuntimeError("invalid-request", "Claude session is closed, busy, or the input id was reused");
+      if (active?.runtime) throw new RuntimeError("busy", "runtime_turn_active");
+      if (closing || active || queuedPrimary || seen.has(next.id)) throw new RuntimeError("invalid-request", "Claude session is closed, busy, or the input id was reused");
       seen.add(next.id);
       limits = next.limits;
       const current: Turn = { id: next.id, started: false, cancelled: false, tools: new Map() };
@@ -777,7 +819,7 @@ async function openLoop(
     },
     ...(resident ? {
       async steer(next: RuntimeInput) {
-        if (closing || !active || active.cancelled || seen.has(next.id)) throw new RuntimeError("invalid-request", "No running Claude turn");
+        if (closing || !active || active.runtime || active.cancelled || seen.has(next.id)) throw new RuntimeError("invalid-request", "No running Claude turn");
         if (!resident.steer(claudeInput(next.content), next.id)) throw new RuntimeError("invalid-request", "Claude turn cannot accept input");
         seen.add(next.id);
       },
@@ -786,8 +828,9 @@ async function openLoop(
       },
     } : {}),
     async interrupt() {
-      if (!active) return;
-      active.cancelled = true;
+      if (!active && !queuedPrimary) return;
+      if (active) active.cancelled = true;
+      if (queuedPrimary) queuedPrimary.cancelled = true;
       loop.cancel();
     },
     async respondToPermission() {
@@ -796,8 +839,10 @@ async function openLoop(
     close() {
       closing ??= (async () => {
         if (active) active.cancelled = true;
+        if (queuedPrimary) queuedPrimary.cancelled = true;
         await loop.dispose().catch(() => undefined);
         if (active) settle(active, CANCELLED);
+        if (queuedPrimary) settle(queuedPrimary, CANCELLED);
         emit({ kind: "session-ended" });
       })();
       return closing;

@@ -267,6 +267,13 @@ interface Runner extends ResidentContext {
   activeQuery: { readonly id: string; cancelled: boolean } | null;
   /** 지금 차례가 맡은 제독 위임. 고른 때부터 정산이 끝날 때까지 둔다. 그 사이에 거둔 위임은 줄로 돌아가지 않는다. */
   turnDelegation: { readonly id: string; recalled: boolean } | null;
+  /** 이 실행기에서 이미 거둔 제독 위임 — 백그라운드 작업이 나중에 끝나 자동 턴을 열어도 도구·보고를 막는다. */
+  readonly recalledDelegations: Set<string>;
+  /** 자식이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer)의 수명. */
+  runtimeTurnActive: boolean;
+  runtimeTurnDone: Promise<void> | null;
+  runtimeTurnRelease: (() => void) | null;
+  runtimeTurnSession: CommodoreSession | null;
   /** 막 연 세션의 첫 실제 턴에만 TF 이력을 보탠다. 빈 깨움은 이 표시를 소비하지 않는다. */
   sessionFirstTurn: boolean;
   phase: Phase;
@@ -566,6 +573,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const runner = runners.get(commodoreId);
     return !!runner
       && !runner.stopping
+      && !runner.runtimeTurnActive
       && !runner.queries.length
       && !runner.resident.inflight
       && !runner.resident.reclaiming
@@ -879,6 +887,53 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (runner.resident.session !== session || runner.stopping || disposed) return;
         if (active) runner.resident.cancelIdle();
         else scheduleIdleReclaim(runner);
+      },
+      onRuntimeTurn: (runtimeEvent) => {
+        if (runtimeEvent.phase === "ended") {
+          if (runner.runtimeTurnSession !== session) return;
+          const finish = runner.runtimeTurnRelease;
+          const active = runner.runtimeTurnSession ?? session;
+          runner.runtimeTurnActive = false;
+          runner.runtimeTurnDone = null;
+          runner.runtimeTurnRelease = null;
+          runner.runtimeTurnSession = null;
+          if (!runtimeEvent.blocked && !runner.stopping && !disposed) {
+            noteOutcome(runner, runtimeEvent.outcome);
+            if (runtimeEvent.outcome.outcome === "error") {
+              runner.resident.failed(runtimeEvent.outcome.error ?? "turn_failed", runtimeEvent.outcome.compactionFailed);
+            }
+          }
+          if (!active.isAlive()) {
+            if (runner.resident.session === active) void runner.resident.close();
+            runner.resident.rotateNext ??= "replaced";
+          }
+          refreshContextDetail(runner);
+          if (!runner.stopping && !disposed) {
+            setPhase(runner, "idle");
+            scheduleRoutines(runner);
+          }
+          finish?.();
+          return;
+        }
+        if (runner.resident.session !== session || disposed) return { blocked: true as const };
+        const blocked = runner.stopping || (!!runtimeEvent.admiralDelegationId && runner.recalledDelegations.has(runtimeEvent.admiralDelegationId));
+        consolidator.cancel(runner.commodoreId);
+        runner.resident.cancelIdle();
+        runner.resident.cancelRetry();
+        runner.nextWakeAt = undefined;
+        let release!: () => void;
+        const done = new Promise<void>((resolve) => { release = resolve; });
+        runner.runtimeTurnActive = true;
+        runner.runtimeTurnDone = done;
+        runner.runtimeTurnRelease = release;
+        runner.runtimeTurnSession = session;
+        runner.turnDelegation = runtimeEvent.admiralDelegationId ? { id: runtimeEvent.admiralDelegationId, recalled: blocked } : null;
+        runner.currentTurn = { turnId: runtimeEvent.turnId, source: runtimeEvent.source };
+        setPhase(runner, "turn");
+        if (!runner.resident.inflight) {
+          void runner.resident.drain(async () => { await done; }, () => afterRuntimeTurn(runner));
+        }
+        return blocked ? { blocked: true as const } : undefined;
       },
       onSessionEnded: () => {
         if (runner.resident.session !== session || runner.stopping || disposed) return;
@@ -1370,6 +1425,28 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     }, () => !!queries.length && !runner.stopping && !disposed && !yields());
   };
 
+  const afterRuntimeTurn = (runner: Runner) => {
+    const stoppedTurn = runner.turnStopRequested;
+    const postStopMessage = runner.postStopMessageArrived;
+    runner.turnStopRequested = false;
+    runner.postStopMessageArrived = false;
+    if (runner.turnDelegation?.recalled) dropLifecycleOnly(runner);
+    runner.turnDelegation = null;
+    if (runner.runtimeTurnDone) {
+      const nextDone = runner.runtimeTurnDone;
+      void runner.resident.drain(async () => { await nextDone; }, () => afterRuntimeTurn(runner));
+      return;
+    }
+    if (runner.queries.length) queueMicrotask(() => runQueries(runner));
+    if ((stoppedTurn && !postStopMessage) || !pendingSize(runner) || runner.stopping || disposed || runner.phase === "retrying" || runner.phase === "error") {
+      runner.immediateNext = false;
+      scheduleIdleReclaim(runner);
+      return;
+    }
+    if (runner.immediateNext) { runner.immediateNext = false; schedule(runner, 0, () => { void runTurn(runner); }); return; }
+    scheduleTurn(runner);
+  };
+
   const runTurn = async (runner: Runner): Promise<void> => {
     if (runner.stopping || disposed) return;
     if (!canRun(runner.commodoreId)) return;
@@ -1667,8 +1744,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         try { return deps.store.transcriptRead(runner.commodoreId, { limit: 1 }).entries.at(-1)?.seq ?? 0; }
         catch { return 0; }
       })();
+      const prevSessionFirstTurn = runner.sessionFirstTurn;
+      const prevOpenUIFeedback = runner.openUIFeedback;
+      const prevReplacementSummary = runner.replacementSummary;
+      const prevErrandsUnseen = runner.errandsUnseen;
       let outcome: CommodoreTurnOutcome | undefined;
       let stoppedByPerson = false;
+      let deferredByRuntime = false;
       try {
         const openUIFeedback = admiralDelegationId ? undefined : runner.openUIFeedback;
         if (!admiralDelegationId) runner.openUIFeedback = undefined;
@@ -1687,17 +1769,46 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           if (unreadTfIds.length === 1) turnTaskforceId = unreadTfIds[0];
         }
         outcome = await session.turn({ turnId, ...(admiralDelegationId ? { admiralDelegationId } : {}), ...(turnTaskforceId ? { taskforceId: turnTaskforceId } : {}), source: turnSource, hasNonObjectiveWake, ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}), reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...(admiralDelegationId && !replied ? {} : firstTurnSummary(runner)), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}) });
-        stoppedByPerson = runner.turnStopRequested && outcome.outcome !== "ok";
-        if (answer && (outcome.outcome === "ok" || stoppedByPerson)) {
-          deps.store.askRead(runner.commodoreId, [answer[0]]);
-          runner.admiralAnswers.delete(answer[0]);
-          if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
+        deferredByRuntime = outcome.outcome === "error" && outcome.error === "runtime_turn_active";
+        if (!deferredByRuntime) {
+          stoppedByPerson = runner.turnStopRequested && outcome.outcome !== "ok";
+          if (answer && (outcome.outcome === "ok" || stoppedByPerson)) {
+            deps.store.askRead(runner.commodoreId, [answer[0]]);
+            runner.admiralAnswers.delete(answer[0]);
+            if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
+          }
+          // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
+          if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
         }
-        // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
-        if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
       } finally {
         delete runner.tfJudgedSeqs; runner.turnMessages = []; runner.turnMail = [];
         if (outcome?.outcome !== "ok") brief?.rollback?.();
+      }
+      if (deferredByRuntime) {
+        runner.mail.unshift(...mail);
+        runner.messages.unshift(...messages);
+        restoreBoard();
+        for (const [code, original] of selectedReasons) {
+          const reason = code === "routine" ? pending.find(([key]) => key === code)?.[1] : original;
+          if (!reason) continue;
+          const existing = runner.pending.get(code);
+          if (!existing) runner.pending.set(code, reason);
+          else if (code === "routine") {
+            existing.routines = [...new Map([...(reason.routines ?? []), ...(existing.routines ?? [])].map((attempt) => [attempt.id, attempt])).values()];
+          }
+        }
+        const dueRoutine = due.length > 0 ? pending.find(([key]) => key === "routine")?.[1] : undefined;
+        if (dueRoutine) {
+          const existing = runner.pending.get("routine");
+          if (!existing) runner.pending.set("routine", dueRoutine);
+          else existing.routines = [...new Map([...(dueRoutine.routines ?? []), ...(existing.routines ?? [])].map((attempt) => [attempt.id, attempt])).values()];
+        }
+        runner.sessionFirstTurn = prevSessionFirstTurn;
+        runner.openUIFeedback = prevOpenUIFeedback;
+        runner.replacementSummary = prevReplacementSummary;
+        runner.errandsUnseen = prevErrandsUnseen;
+        runner.immediateNext = true;
+        return;
       }
       if (outcome.outcome === "ok") {
         brief?.acknowledge();
@@ -1837,6 +1948,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       setPhase(runner, "idle");
       scheduleRoutines(runner);
     }, () => {
+      if (runner.runtimeTurnDone) {
+        const nextDone = runner.runtimeTurnDone;
+        void runner.resident.drain(async () => { await nextDone; }, () => afterRuntimeTurn(runner));
+        return;
+      }
       const stoppedTurn = runner.turnStopRequested;
       const postStopMessage = runner.postStopMessageArrived;
       runner.turnStopRequested = false;
@@ -1936,7 +2052,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, errandsUnseen: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, recalledDelegations: new Set(), runtimeTurnActive: false, runtimeTurnDone: null, runtimeTurnRelease: null, runtimeTurnSession: null, sessionFirstTurn: false, errandsUnseen: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -2111,7 +2227,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const message: QueuedMessage = { seq: entry.seq, text, ...(entry.admiralDelegationId ? { admiralDelegationId: entry.admiralDelegationId } : {}), ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry), ...(entry.messageId ? { messageId: entry.messageId, attachments: entry.attachments, imageBytes: entry.imageBytes } : {}) };
       // 턴이 돌고 있으면 그 턴에 건넨다 — 다음 도구 경계에서 같은 턴이 읽는다. 이미지가 붙은 말은 보관·예산을 지는 다음 턴에 싣는다.
       const id = `m${entry.seq}`;
-      if (!runner.queryActive && !message.admiralDelegationId && !runner.turnMessages[0]?.admiralDelegationId && !runner.admiralAnswers.size && !message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested
+      if (!runner.queryActive && !runner.runtimeTurnActive && !message.admiralDelegationId && !runner.turnMessages[0]?.admiralDelegationId && !runner.admiralAnswers.size && !message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested
         && !runner.resident.rotateNext && !coordinatesChanged(runner) && runner.resident.steer(id, message, (session, inputId) =>
           session.steer(text, inputId, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined))) return;
       runner.messages.push(message);
@@ -2253,6 +2369,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner?.admiralAnswers.delete(ask.id);
       }
       if (!runner) return closeUndelivered(commodoreId, delegationId, messageSeq);
+      runner.recalledDelegations.add(delegationId);
       if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
       if (runner.turnDelegation?.id === delegationId) {
         runner.turnDelegation.recalled = true;

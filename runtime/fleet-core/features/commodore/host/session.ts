@@ -70,6 +70,12 @@ export interface CommodoreSessionOptions {
   readonly onInput?: (event: { readonly id: string; readonly state: "started" | "cancelled" }) => void;
   /** 자식의 백그라운드 작업(예: Bash `run_in_background`) 활성이 바뀌었다 — 유휴 회수·교대 보호에 쓴다. */
   readonly onBackgroundTasks?: (active: boolean) => void;
+  /** 런타임이 스스로 연 턴(백그라운드 완료·늦게 집힌 steer)의 시작과 끝. `blocked: true`를 돌려주면 도구와 기록을 막고 즉시 중단한다. */
+  readonly onRuntimeTurn?: (
+    event:
+      | { readonly phase: "started"; readonly turnId: string; readonly admiralDelegationId?: string; readonly source: CommodoreTurnSource }
+      | { readonly phase: "ended"; readonly turnId: string; readonly outcome: CommodoreTurnOutcome; readonly blocked?: true },
+  ) => { readonly blocked?: true } | void;
   /** 런타임 세션이 종료·폐기됐다 — 이후 턴이 죽은 세션을 재사용하지 않게 알린다. */
   readonly onSessionEnded?: () => void;
   readonly now?: () => number;
@@ -192,7 +198,21 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let ended = false;
   let disposing: Promise<void> | null = null;
   let turnActive = false;
+  let runtimeTurnActive = false;
+  let runtimeTurnBlocked = false;
+  let runtimeTurnId: string | null = null;
+  let runtimeTurnOutcome: CommodoreTurnOutcome | null = null;
+  let pendingWakeRecord: (() => void) | null = null;
   let backgroundTasksActive = false;
+  interface TaskOrigin {
+    readonly admiralDelegationId?: string;
+    readonly taskforceId?: string;
+    readonly quietText: boolean;
+    readonly unknown?: true;
+  }
+  const liveTaskOrigins = new Map<string, TaskOrigin>();
+  const pendingTaskOrigins: TaskOrigin[] = [];
+  let activeRuntimeOrigin: TaskOrigin | null = null;
 
   // 텍스트·사고는 델타로 온다 — 블록 단위로 모아 도구 호출·결과 경계에서 기록 한 줄로 내린다.
   // TF로만 깬 턴(quietText)은 자유 텍스트를 1:1 기록에 남기지 않는다. 도구 호출은 그대로 남는다.
@@ -217,6 +237,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let turnResult: CommodoreTurnOutcome | null = null;
   let compactionFailed = false;
   let delegationReport: CommodoreDelegationReport | undefined;
+  let delegationReportTarget: string | undefined;
   let currentTurnMeta: CommodoreTranscriptTurnMeta = {};
   const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
   const turnMeta = (): CommodoreTranscriptTurnMeta => ({
@@ -269,7 +290,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       activeTextReport = resolveTextReport(pendingExplicitReport, pendingBoardObjectives);
     }
     const report = activeTextReport;
-    options.onLive?.({ kind: "text-delta", ...turnMeta(), text, ...(report ? { report } : {}) });
+    if (!(quietText && runtimeTurnActive)) {
+      options.onLive?.({ kind: "text-delta", ...turnMeta(), text, ...(report ? { report } : {}) });
+    }
     stepReporter?.observe({ kind: "text-delta", text });
   };
   const consumeReportEvents = (events: readonly ReportMarkerEvent<CommodoreReport>[]) => {
@@ -392,6 +415,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     ...tool,
     execute: async (args, context) => {
       if (queryEvents) return readOnlyQuery && !readsOnly(tool, args) ? { isError: true, content: [{ type: "text" as const, text: "read_only_turn" }], structuredContent: { error: "read_only_turn" } } : tool.execute(args, context);
+      ensureWakeRecorded();
       const beforeTitles = new Map<string, string>();
       const callObj = args && typeof args === "object" && !Array.isArray(args)
         ? args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown; title?: unknown }
@@ -535,29 +559,182 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     onResult(event, failure, totals) {
       const outcome = event.isError ? "error" : "ok";
       const error = failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {};
-      turnResult = { outcome, ...(event.usage ? { usage: event.usage } : {}), ...error, ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
-      record({ kind: "result", ...turnMeta(), outcome, ...(delegationReport && !event.isError ? { delegationReport } : {}), ...totals, ...error });
+      const result: CommodoreTurnOutcome = { outcome, ...(event.usage ? { usage: event.usage } : {}), ...error, ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
+      turnResult = result;
+      if (runtimeTurnActive) {
+        turnActive = false;
+        runtimeTurnOutcome = result;
+      }
+      const reportForTurn = delegationReport && delegationReportTarget === currentTurnMeta.admiralDelegationId ? delegationReport : undefined;
+      record({ kind: "result", ...turnMeta(), outcome, ...(reportForTurn && !event.isError ? { delegationReport: reportForTurn } : {}), ...totals, ...error });
     },
     onCancelled() {
-      if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "cancelled" }); }
+      if (!turnResult) {
+        const result: CommodoreTurnOutcome = { outcome: "cancelled", actions: turnActions };
+        turnResult = result;
+        if (runtimeTurnActive) {
+          turnActive = false;
+          runtimeTurnOutcome = result;
+        }
+        record({ kind: "result", ...turnMeta(), outcome: "cancelled" });
+      }
     },
   });
+  const ensureWakeRecorded = () => {
+    const write = pendingWakeRecord;
+    if (!write) return;
+    pendingWakeRecord = null;
+    write();
+  };
+  const resetTurnState = (quiet: boolean, reportLine: ReportLine) => {
+    turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = quiet; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear(); delegationReport = undefined; delegationReportTarget = undefined; reportFilter = reportLine;
+  };
+  const conflictsRuntimeOrigin = (active: TaskOrigin, next: TaskOrigin): boolean => {
+    if (active.unknown || next.unknown) return true;
+    if (active.admiralDelegationId !== next.admiralDelegationId) return true;
+    if (active.taskforceId !== next.taskforceId) return true;
+    return false;
+  };
+  const startRuntimeTurn = () => {
+    if (runtimeTurnActive || turnActive || queryEvents) return;
+    const claimed = pendingTaskOrigins.splice(0);
+    const allKnown = claimed.length > 0 && claimed.every((origin) => !origin.unknown);
+    const delegationIds = new Set(claimed.map((origin) => origin.admiralDelegationId));
+    const unambiguousDelegation = allKnown && claimed.every((origin) => !!origin.admiralDelegationId && !origin.quietText) && delegationIds.size === 1
+      ? claimed[0]!.admiralDelegationId
+      : undefined;
+    const taskforceIds = new Set(claimed.map((origin) => origin.taskforceId));
+    const unambiguousTaskforce = allKnown && claimed.every((origin) => !!origin.taskforceId) && taskforceIds.size === 1
+      ? claimed[0]!.taskforceId
+      : undefined;
+    const runtimeQuiet = !unambiguousDelegation && claimed.some((origin) => origin.quietText || !!origin.admiralDelegationId);
+    const turnId = `t_${randomUUID()}`;
+    runtimeTurnId = turnId;
+    runtimeTurnOutcome = null;
+    activeRuntimeOrigin = {
+      ...(unambiguousDelegation ? { admiralDelegationId: unambiguousDelegation } : {}),
+      ...(unambiguousTaskforce ? { taskforceId: unambiguousTaskforce } : {}),
+      quietText: runtimeQuiet,
+      ...(!allKnown ? { unknown: true as const } : {}),
+    };
+    const decision = options.onRuntimeTurn?.({
+      phase: "started",
+      turnId,
+      ...(unambiguousDelegation ? { admiralDelegationId: unambiguousDelegation } : {}),
+      source: "wake",
+    });
+    if (decision?.blocked) {
+      runtimeTurnActive = true;
+      runtimeTurnBlocked = true;
+      turnActive = false;
+      currentTurnMeta = {};
+      delegationReport = undefined;
+      delegationReportTarget = undefined;
+      session?.cancel();
+      return;
+    }
+    resetTurnState(runtimeQuiet, new ReportLine(new Set(), options.objective));
+    currentTurnMeta = {
+      ...(unambiguousDelegation ? { admiralDelegationId: unambiguousDelegation } : {}),
+      ...(unambiguousTaskforce ? { taskforceId: unambiguousTaskforce } : {}),
+      turnId,
+      source: "wake",
+    };
+    turnActive = true;
+    runtimeTurnActive = true;
+    runtimeTurnBlocked = false;
+    stepReporter?.turnOpened();
+    record({ kind: "wake", ...turnMeta(), reasons: ["background-task"] });
+  };
+  const finishRuntimeTurn = () => {
+    if (!runtimeTurnActive) return;
+    const turnId = runtimeTurnId ?? `t_${randomUUID()}`;
+    const blocked = runtimeTurnBlocked;
+    const outcome = runtimeTurnOutcome ?? turnResult ?? (blocked ? { outcome: "cancelled" as const, actions: 0 } : { outcome: "error" as const, error: "no_result", actions: turnActions });
+    runtimeTurnActive = false;
+    runtimeTurnBlocked = false;
+    runtimeTurnId = null;
+    runtimeTurnOutcome = null;
+    activeRuntimeOrigin = null;
+    turnActive = false;
+    if (!blocked) {
+      if (!turnResult && reportFilter) flushText();
+      pendingBoardObjectives.length = 0;
+      observedBoardResults.length = 0;
+      reportFilter = undefined;
+      stepReporter?.turnClosed();
+      addRunTotals(outcome.usage?.costUsd, outcome.actions);
+    }
+    currentTurnMeta = {};
+    steeredMeta.clear();
+    delegationReport = undefined;
+    delegationReportTarget = undefined;
+    options.onRuntimeTurn?.({ phase: "ended", turnId, outcome, ...(blocked ? { blocked: true as const } : {}) });
+  };
   const onEvent = (event: AgentEvent) => {
     if (disposed) return;
-    if (queryEvents && event.kind !== "background-tasks" && event.kind !== "session-ended") {
+    if (queryEvents && event.kind !== "background-tasks" && event.kind !== "session-ended" && event.kind !== "task" && event.kind !== "turn-started" && event.kind !== "turn-ended") {
       queryEvents.observe(event);
       return;
     }
+    if (event.kind !== "background-tasks" && event.kind !== "session-ended" && event.kind !== "task" && event.kind !== "turn-started" && event.kind !== "turn-ended") {
+      ensureWakeRecorded();
+    }
     switch (event.kind) {
+      case "task":
+        if (event.phase === "started") {
+          const origin: TaskOrigin = turnActive && !runtimeTurnBlocked
+            ? {
+                ...(currentTurnMeta.admiralDelegationId ? { admiralDelegationId: currentTurnMeta.admiralDelegationId } : {}),
+                ...(currentTurnMeta.taskforceId ? { taskforceId: currentTurnMeta.taskforceId } : {}),
+                quietText,
+                ...(runtimeTurnActive && activeRuntimeOrigin?.unknown ? { unknown: true as const } : {}),
+              }
+            : { quietText: false, unknown: true };
+          liveTaskOrigins.set(event.taskId, origin);
+        } else {
+          const origin = liveTaskOrigins.get(event.taskId);
+          if (origin) {
+            liveTaskOrigins.delete(event.taskId);
+            if (runtimeTurnActive && activeRuntimeOrigin) {
+              if (conflictsRuntimeOrigin(activeRuntimeOrigin, origin)) {
+                if (currentTurnMeta.admiralDelegationId) {
+                  const { admiralDelegationId: _drop, ...rest } = currentTurnMeta;
+                  currentTurnMeta = rest;
+                }
+                activeRuntimeOrigin = {
+                  ...(activeRuntimeOrigin.taskforceId === origin.taskforceId && activeRuntimeOrigin.taskforceId ? { taskforceId: activeRuntimeOrigin.taskforceId } : {}),
+                  quietText: activeRuntimeOrigin.quietText || origin.quietText || !!activeRuntimeOrigin.admiralDelegationId || !!origin.admiralDelegationId,
+                  unknown: true,
+                };
+                if (activeRuntimeOrigin.quietText) quietText = true;
+              }
+            } else {
+              pendingTaskOrigins.push(origin);
+            }
+          }
+        }
+        return;
+      case "turn-started":
+        if (event.by === "runtime") startRuntimeTurn();
+        return;
+      case "turn-ended":
+        finishRuntimeTurn();
+        return;
       case "text":
+        if (runtimeTurnBlocked) return;
         if (turnActive && !turnResult) {
           if (reportFilter) consumeReportEvents(reportFilter.push(event.text));
           else appendText(event.text);
         }
         return;
-      case "thinking": thinkingBuffer += event.text; return;
+      case "thinking":
+        if (runtimeTurnBlocked || !turnActive) return;
+        thinkingBuffer += event.text;
+        return;
       case "compact-failed": compactionFailed = true; return;
       case "input-started": {
+        if (runtimeTurnBlocked) return;
         // 중도 steer 직전까지 쌓인 텍스트는 기존 턴 귀속으로 먼저 확정하고, 이후 출력부터 혼합·메인 귀속으로 전환한다.
         flushText(true);
         const meta = steeredMeta.get(event.id);
@@ -593,12 +770,17 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         record({ kind: "compacted", trigger: event.trigger, preTokens: Math.round(event.preTokens), ...(event.postTokens !== undefined ? { postTokens: Math.round(event.postTokens) } : {}) });
         return;
       case "session-ended":
+        liveTaskOrigins.clear();
+        pendingTaskOrigins.length = 0;
+        if (runtimeTurnActive) finishRuntimeTurn();
         if (!ended) {
           ended = true;
           options.onSessionEnded?.();
         }
         return;
-      default: events.observe(event);
+      default:
+        if (runtimeTurnBlocked) return;
+        events.observe(event);
     }
   };
 
@@ -614,7 +796,16 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => { delegationReport = report; }, turnMeta: () => (turnActive && !turnResult ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => {
+      const activeDelegation = turnActive && !turnResult && !runtimeTurnBlocked ? currentTurnMeta.admiralDelegationId : undefined;
+      if (!activeDelegation) return;
+      delegationReport = report;
+      delegationReportTarget = activeDelegation;
+    }, turnMeta: () => {
+      if (!turnActive || runtimeTurnBlocked || turnResult) return undefined;
+      ensureWakeRecorded();
+      return turnMeta();
+    }, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     const state = options.store.read(options.commodoreId);
     const runtime = catalogModelRuntime(options.coordinates.model);
     const created = await options.agent.createSession({
@@ -668,7 +859,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     coordinates: options.coordinates,
     ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}),
     steer(message, id, meta) {
-      if (disposed || !turnActive || currentTurnMeta.admiralDelegationId || !session?.steer) return false;
+      if (disposed || !turnActive || runtimeTurnActive || currentTurnMeta.admiralDelegationId || !session?.steer) return false;
       // 깨움 턴의 메시지와 같은 머리로 건넨다 — 모델에게는 「사람의 말」 한 덩이로 읽힌다.
       const accepted = session.steer(messageNote([message]), id);
       if (accepted) steeredMeta.set(id, meta ?? {});
@@ -690,23 +881,23 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     },
     async turn(input) {
       if (disposed) throw new Error("session_disposed");
+      if (runtimeTurnActive) return { outcome: "error", error: "runtime_turn_active", actions: 0 };
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
+      if (runtimeTurnActive) return { outcome: "error", error: "runtime_turn_active", actions: 0 };
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear();
-      const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
-      const canLinkReport = !input.admiralDelegationId && inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
-      reportFilter = new ReportLine(
+      const canLinkReport = !input.admiralDelegationId && inferredSource === "wake" && !input.hasNonObjectiveWake && !input.quietText && !!input.scope?.woke.length;
+      resetTurnState(!!input.quietText, new ReportLine(
         canLinkReport ? new Set(input.scope!.woke.map((item) => item.id)) : new Set(),
         options.objective,
-      );
+      ));
+      const turnId = input.turnId ?? `t_${randomUUID()}`;
       const initialThreadObjectiveId = input.threadObjectiveId ?? (
         input.source === undefined && inferredSource === "wake" && input.scope && input.scope.woke.length === 1 && input.scope.woke.length <= MAX_SCOPE_ITEMS
           ? input.scope.woke[0]!.id
           : undefined
       );
-      delegationReport = undefined;
       currentTurnMeta = {
         ...(input.admiralDelegationId ? { admiralDelegationId: input.admiralDelegationId } : {}),
         ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
@@ -715,13 +906,15 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         ...(initialThreadObjectiveId ? { threadObjectiveId: initialThreadObjectiveId } : {}),
       };
       const openingMeta = turnMeta();
-      record({ kind: "wake", ...openingMeta, reasons: input.reasons });
-      if (input.scope) {
-        // 상한을 넘으면 앞부분만 싣고 나머지는 수로 — 줄 하나가 스키마에 걸려 통째로 빠지지 않게.
-        const { woke } = input.scope;
-        record({ kind: "wake-scope", ...openingMeta, woke: woke.slice(0, MAX_SCOPE_ITEMS),
-          ...(woke.length > MAX_SCOPE_ITEMS ? { wokeMore: woke.length - MAX_SCOPE_ITEMS } : {}) });
-      }
+      pendingWakeRecord = () => {
+        record({ kind: "wake", ...openingMeta, reasons: input.reasons });
+        if (input.scope) {
+          // 상한을 넘으면 앞부분만 싣고 나머지는 수로 — 줄 하나가 스키마에 걸려 통째로 빠지지 않게.
+          const { woke } = input.scope;
+          record({ kind: "wake-scope", ...openingMeta, woke: woke.slice(0, MAX_SCOPE_ITEMS),
+            ...(woke.length > MAX_SCOPE_ITEMS ? { wokeMore: woke.length - MAX_SCOPE_ITEMS } : {}) });
+        }
+      };
       const mailById = new Map((input.mailImages ?? []).map(({ messageId, images }) => [messageId, images] as const));
       const mailLines = (input.mail ?? []).map((entry) => {
         const base = JSON.stringify({ messageId: entry.messageId, from: entry.from, text: entry.text, ...(entry.replyTo ? { replyTo: entry.replyTo } : {}) });
@@ -765,26 +958,43 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ] : [note, ...(input.messages?.length ? [bodyNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
       turnActive = true;
       stepReporter?.turnOpened();
+      let deferred = false;
       try {
-        await session.send(prompt);
+        if (!session.reportsAdmission) ensureWakeRecorded();
+        await session.send(prompt, { onAdmitted: ensureWakeRecorded });
       } catch (error) {
-        flushText(); events.flushTools();
-        // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
-        const failure = classifyFailure(error);
-        logTurnFailure("commodore_turn_failed", failure, errorMessage(error), error);
-        if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
+        if (error instanceof Error && error.message === "runtime_turn_active") {
+          deferred = true;
+        } else {
+          ensureWakeRecorded();
+          flushText(); events.flushTools();
+          // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
+          const failure = classifyFailure(error);
+          logTurnFailure("commodore_turn_failed", failure, errorMessage(error), error);
+          if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
+        }
       } finally {
+        pendingWakeRecord = null;
         turnActive = false;
-        if (!turnResult && reportFilter) flushText();
+        if (!deferred && !turnResult && reportFilter) flushText();
         pendingBoardObjectives.length = 0;
         observedBoardResults.length = 0;
         reportFilter = undefined;
         stepReporter?.turnClosed();
       }
+      if (deferred) {
+        currentTurnMeta = {};
+        steeredMeta.clear();
+        delegationReport = undefined;
+        delegationReportTarget = undefined;
+        return { outcome: "error", error: "runtime_turn_active", actions: 0 };
+      }
       const result: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
       if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
       currentTurnMeta = {};
       steeredMeta.clear();
+      delegationReport = undefined;
+      delegationReportTarget = undefined;
       addRunTotals(result.usage?.costUsd, result.actions);
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.
       if (!input.admiralDelegationId) options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
@@ -815,6 +1025,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       disposed = true;
       ended = true;
       backgroundTasksActive = false;
+      liveTaskOrigins.clear();
+      pendingTaskOrigins.length = 0;
+      if (runtimeTurnActive) finishRuntimeTurn();
       stepReporter?.dispose();
       options.taskforceRefs?.dispose();
       disposing = (async () => {

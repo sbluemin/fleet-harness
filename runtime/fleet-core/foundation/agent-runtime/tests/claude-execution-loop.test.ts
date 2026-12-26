@@ -218,6 +218,131 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
       await reader;
     }
   });
+
+  it("resident-loop rejects sends during runtime-opened turns, protects queued sends, and opens late-pickup steers", async () => {
+    vi.useFakeTimers();
+    const queue: ClaudeMessage[] = [];
+    const sends: { readonly text: string; readonly messageId?: string }[] = [];
+    let wake: (() => void) | null = null;
+    let closed = false;
+    const push = (message: ClaudeMessage) => {
+      queue.push(message);
+      wake?.();
+      wake = null;
+    };
+    const fakeSession: ClaudeSession = {
+      send(input, opts) {
+        sends.push({
+          text: typeof input === "string" ? input : JSON.stringify(input),
+          ...(opts?.messageId ? { messageId: opts.messageId } : {}),
+        });
+      },
+      async interrupt() {},
+      async setModel() {},
+      async supportedCommands() { return []; },
+      async supportedAgents() { return []; },
+      async reloadSkills() { return []; },
+      async applySessionSettings() {},
+      async getContextUsage() { return null; },
+      async stopTask() {},
+      async backgroundTasks() { return false; },
+      close() {
+        closed = true;
+        wake?.();
+        wake = null;
+      },
+      async *[Symbol.asyncIterator]() {
+        while (!closed || queue.length > 0) {
+          const next = queue.shift();
+          if (next) { yield next; continue; }
+          await new Promise<void>((resolve) => { wake = resolve; });
+        }
+      },
+    };
+    const sdk = {
+      ...fakeSdk(),
+      openSession: vi.fn(async () => fakeSession),
+    } as unknown as ClaudeSdk;
+    const port = createClaudeRuntimePort({
+      execution: { kind: "resident-loop", settlement: "result" },
+      createSdk: async () => sdk,
+      sdkOptions: {
+        home: { kind: "subscription", configDir: process.cwd() },
+        models: ["sonnet"],
+      },
+    });
+    const runtime = await port.open({ model: "sonnet", cwd: process.cwd() });
+    const received: RuntimeEvent[] = [];
+    const reader = (async () => {
+      for await (const event of runtime.events) received.push(event);
+    })();
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    try {
+      const id = "abcdabcd-0000-4000-a000-0123456789ab";
+      await runtime.send({ id: "t1", content: "Run background job" });
+      await flush();
+      push(resultMessage("started"));
+      await flush();
+
+      // 1. system/init opens a runtime turn; new send() and steer() are rejected without writing to stdin.
+      push({ type: "system", subtype: "init", session_id: id });
+      await flush();
+      const runtimeStarted = received.find((event) => event.kind === "turn-started");
+      expect(runtimeStarted).toMatchObject({ kind: "turn-started", by: "runtime" });
+      await expect(runtime.send({ id: "t2", content: "New directive" })).rejects.toThrow("runtime_turn_active");
+      await expect(runtime.steer!({ id: "s0", content: "Nope" })).rejects.toThrow();
+      expect(sends).toHaveLength(1);
+      push(resultMessage("auto-done"));
+      await flush();
+      expect(received.find((event) => event.kind === "turn-ended" && runtimeStarted?.kind === "turn-started" && event.turnId === runtimeStarted.turnId))
+        .toMatchObject({ result: { status: "success", answer: "auto-done" } });
+
+      // 2. Pipe-race: queued primary waits silently behind a concurrent runtime turn instead of absorbing its result.
+      await runtime.send({ id: "t2", content: "New directive" });
+      await flush();
+      const t2MessageId = sends[1]?.messageId;
+      expect(t2MessageId).toBeTruthy();
+      const startedBeforeRace = received.filter((event) => event.kind === "turn-started").length;
+      push({ type: "command_lifecycle", command_uuid: t2MessageId!, state: "queued" });
+      push({ type: "system", subtype: "init", session_id: id });
+      push(resultMessage("silent-auto"));
+      push({ type: "command_lifecycle", command_uuid: t2MessageId!, state: "started" });
+      push(resultMessage("t2-done"));
+      await flush();
+      expect(received.filter((event) => event.kind === "turn-started")).toHaveLength(startedBeforeRace);
+      expect(received.find((event) => event.kind === "turn-ended" && event.turnId === "t2"))
+        .toMatchObject({ result: { status: "success", answer: "t2-done" } });
+
+      // 3. A3: a steer held past HELD_RESULT_MS opens a formal runtime turn when later started.
+      await runtime.send({ id: "t3", content: "Hold steer" });
+      await flush();
+      await runtime.steer!({ id: "s1", content: "Late steer" });
+      const steerMessageId = sends[3]?.messageId;
+      expect(steerMessageId).toBeTruthy();
+      push(resultMessage("t3-first"));
+      await flush();
+      expect(received.some((event) => event.kind === "turn-ended" && event.turnId === "t3")).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flush();
+      expect(received.some((event) => event.kind === "turn-ended" && event.turnId === "t3")).toBe(true);
+      const startedBeforeA3 = received.filter((event) => event.kind === "turn-started").length;
+      push({ type: "command_lifecycle", command_uuid: steerMessageId!, state: "started" });
+      await flush();
+      const a3Started = received.filter((event) => event.kind === "turn-started");
+      expect(a3Started).toHaveLength(startedBeforeA3 + 1);
+      expect(a3Started.at(-1)).toMatchObject({ kind: "turn-started", by: "runtime" });
+      push(resultMessage("a3-done"));
+      await flush();
+      expect(received.find((event) => event.kind === "turn-ended" && event.turnId === a3Started.at(-1)!.turnId))
+        .toMatchObject({ result: { status: "success", answer: "a3-done" } });
+    } finally {
+      await runtime.close();
+      await reader;
+    }
+  });
 });
 
 function makeLoop(overrides: Partial<ClaudeExecutionLoopOptions> = {}) {

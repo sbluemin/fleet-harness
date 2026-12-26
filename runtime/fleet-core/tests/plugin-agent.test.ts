@@ -332,7 +332,7 @@ describe("Console-owned plugin Agent", () => {
     // 턴 중 건넨 말 — 턴이 그 말을 집기 전에 닫히려 하면 결말을 쥐고, 집힌 뒤의 결말과 합쳐 한 턴으로 낸다.
     let steered: string | undefined;
     reply = (text, messageId) => {
-      if (messageId) { steered = messageId; return; }
+      if (messageId && text === "also this") { steered = messageId; return; }
       push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `on ${text} at ${cwd} with ${(homes[0] as { configDir: string }).configDir}` } } });
       queueMicrotask(() => {
         expect(session.steer!("also this", "m1")).toBe(true);
@@ -359,7 +359,7 @@ describe("Console-owned plugin Agent", () => {
     expect(events).toContainEqual({ kind: "text", text: `on first at [workspace] with [workspace]${path.sep}account` });
 
     // 중지는 자식을 접고, 집히지 않은 말은 호출자에게 돌려준다.
-    reply = (_text, messageId) => { if (messageId) unread = messageId; else queueMicrotask(() => expect(session.steer!("never read", "m3")).toBe(true)); };
+    reply = (text, messageId) => { if (messageId && text === "never read") unread = messageId; else queueMicrotask(() => expect(session.steer!("never read", "m3")).toBe(true)); };
     const stopped = session.send("second"); await new Promise((r) => setTimeout(r, 0)); session.cancel(); await stopped;
     expect(events.at(-1)).toEqual({ kind: "cancelled" });
     expect(events).toContainEqual({ kind: "input-cancelled", id: "m3" });

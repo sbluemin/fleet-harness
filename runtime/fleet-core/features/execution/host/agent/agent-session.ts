@@ -25,7 +25,7 @@ export interface AgentSessionHostDeps extends AgentRuntimeDeps {
 }
 
 export interface InternalAgentSession extends AgentSession {
-  send(input: AgentInput): Promise<void>;
+  send(input: AgentInput, options?: { readonly onAdmitted?: () => void }): Promise<void>;
   cancel(mode?: "close"): void;
   steer?(input: AgentInput, id: string): boolean;
 }
@@ -130,9 +130,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       return value;
     };
     const catalogWindow = catalogModelWindow(options.model);
+    let runtimeTurnId: string | null = null;
+    let finishRuntimeTurn: (() => void) | null = null;
     const emit = (event: AgentEvent) => {
-      // 건넨 말의 행방과 백그라운드 작업 활성은 턴 중지 뒤에도 호출자에게 닿아야 한다.
-      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks")) return;
+      // 건넨 말의 행방·백그라운드 작업 활성·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
+      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "turn-ended")) return;
       // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 모델 설정을 읽지 않는다.
       const reframes = event.kind === "compacted" || (event.kind === "result" && event.usage !== undefined);
       const framed = catalogWindow === undefined || !reframes ? event : inCatalogFrame(event, catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
@@ -155,9 +157,38 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       runtimeEnded = true;
       if (!closed) options.onEvent?.({ kind: "session-ended" });
     };
+    const settleRuntimeTurn = async () => {
+      while (interruptFlight) {
+        const flight = interruptFlight;
+        interruptFlight = null;
+        await flight;
+      }
+      active = false;
+      runtimeTurnId = null;
+      browserConnection?.endTurn(); chromeConnection?.endTurn();
+      computerConnection?.revoke();
+      turnController?.abort();
+      turnController = null;
+      emit({ kind: "turn-ended" });
+      const finish = finishRuntimeTurn;
+      finishRuntimeTurn = null;
+      finish?.();
+    };
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
         switch (event.kind) {
+          case "turn-started":
+            if (event.by === "runtime" && resources.resident && !active && !closed) {
+              active = true;
+              cancelled = false;
+              runtimeTurnId = event.turnId;
+              turnController = new AbortController();
+              const runtimeDone = new Promise<void>((resolve) => { finishRuntimeTurn = resolve; });
+              const previousTail = tail;
+              tail = previousTail.then(() => runtimeDone);
+              emit({ kind: "turn-started", by: "runtime" });
+            }
+            break;
           case "text": case "thinking":
             emit({ kind: event.kind, text: event.text });
             break;
@@ -189,6 +220,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             if (event.phase === "started") activeBackgroundTasks.add(event.taskId);
             else if (event.phase === "ended") activeBackgroundTasks.delete(event.taskId);
             syncBackgroundTasks();
+            if (resources.resident && (event.phase === "started" || event.phase === "ended")) {
+              emit({ kind: "task", phase: event.phase, taskId: event.taskId, ...(event.outcome ? { outcome: event.outcome } : {}) });
+            }
             break;
           case "tasks":
             activeBackgroundTasks.clear();
@@ -197,10 +231,15 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             break;
           case "turn-ended": {
             primaryTurns.delete(event.turnId);
+            const isRuntimeTurn = runtimeTurnId === event.turnId;
             if (event.result.status === "cancelled" && interrupting && !closed) options.onEvent?.({ kind: "cancelled" });
             interrupting = false;
             const result = agentResultOf(event.result);
             if (result) emit(result);
+            if (isRuntimeTurn) {
+              await settleRuntimeTurn();
+              break;
+            }
             const wake = turnWaiters.get(event.turnId);
             turnWaiters.delete(event.turnId);
             wake?.(event.result);
@@ -213,13 +252,14 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             break;
         }
       }
+      if (runtimeTurnId !== null) await settleRuntimeTurn();
       activeBackgroundTasks.clear();
       syncBackgroundTasks();
       for (const wake of turnWaiters.values()) wake({ status: "failed", failure: { code: "disconnected" } });
       turnWaiters.clear();
       markRuntimeEnded();
     };
-    const runTurn = async (content: RuntimeInput["content"]): Promise<void> => {
+    const runTurn = async (content: RuntimeInput["content"], onAdmitted?: () => void): Promise<void> => {
       const session = runtime;
       if (!session) throw new Error("Session not started");
       const id = randomUUID();
@@ -229,6 +269,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         : { ...(options.maxTurns === undefined ? {} : { modelTurns: options.maxTurns }), ...(options.maxBudgetUsd === undefined ? {} : { budgetUsd: options.maxBudgetUsd }) };
       try { await session.send({ id, content, ...(limits ? { limits } : {}) }); }
       catch (error) { primaryTurns.delete(id); turnWaiters.delete(id); throw error; }
+      onAdmitted?.();
       const result = await settled;
       if (result.status === "failed" && (result.failure.reason === "error" || result.failure.code === "disconnected")) {
         throw new Error(result.failure.message ?? "Session disposed");
@@ -244,7 +285,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
     });
     const session: InternalAgentSession = {
-      send(input) {
+      send(input, sendOptions) {
         // 호출자 입력을 Canonical 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
         const content = runtimeContent(input);
         if (closed) return Promise.reject(new Error("Session disposed"));
@@ -260,7 +301,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
           turnController = new AbortController();
           try {
-            await runTurn(content);
+            await runTurn(content, sendOptions?.onAdmitted);
           } finally {
             while (interruptFlight) {
               const flight = interruptFlight;
@@ -292,7 +333,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           return contextBreakdownOf(usage, frame, provenanceForContext());
         },
         steer(input: AgentInput, id: string) {
-          if (closed || !active || cancelled || !runtime?.steer) return false;
+          if (closed || !active || runtimeTurnId !== null || cancelled || !runtime?.steer) return false;
           // 도는 턴이 받는지는 런타임이 동기로 답하지 않는다 — 거절은 건넨 말의 취소로 돌려준다.
           void runtime.steer({ id, content: runtimeContent(input) }).catch(() => emit({ kind: "input-cancelled", id }));
           return true;
