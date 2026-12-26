@@ -452,9 +452,9 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, arrived);
     },
   });
-  const beginSend = React.useCallback<typeof beginBubble>((capsule) => {
+  const beginSend = React.useCallback<typeof beginBubble>((capsule, animateOnEcho) => {
     conversationPresence.current?.viewing();
-    return beginBubble(capsule);
+    return beginBubble(capsule, animateOnEcho);
   }, [beginBubble, conversationPresence]);
   const sentIndex = React.useMemo(() => sentId === null ? -1 : findItemIndexForEntryId(items, sentId), [items, sentId]);
   // 이미 바닥을 보던 중에 접수를 기다리는 내 행 뒤로 다른 창의 발화나 응답이

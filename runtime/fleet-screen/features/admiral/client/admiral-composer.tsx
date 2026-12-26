@@ -1,3 +1,5 @@
+import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
+import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -5,7 +7,6 @@ import type { AgentEffort } from "@fleet-console/protocol/features/models/shared
 import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
 import {
   CommodoreReferenceInput,
-  canAppendReferences,
   EMPTY_REFERENCE_VALUE,
   outgoingReference,
   type CommodoreReferenceInputHandle,
@@ -127,30 +128,17 @@ export function useAdmiralComposer(language: AdmiralLanguage): AdmiralComposerCo
   return useMemo(() => ({ inputRef, attachInput }), [attachInput]);
 }
 
-/** 보내지 못한 글을 그사이 쓴 글 앞에 되돌린다. 겹치거나 한도를 넘는 멘션은 이름만 글로 남긴다. */
-function prependUnsent(unsent: CommodoreReferenceValue, rest: CommodoreReferenceValue): CommodoreReferenceValue {
-  if (!rest.text.trim()) return { text: unsent.text, references: unsent.references };
-  const references = [...unsent.references];
-  let index = 0;
-  const text = rest.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => {
-    const reference = rest.references[index++];
-    if (!reference) return "";
-    if (!canAppendReferences([...references, reference])) return reference.title;
-    references.push(reference);
-    return CONVERSATION_REFERENCE_MARK;
-  });
-  return { text: `${unsent.text}\n${text}`, references };
-}
-
 /** 입력창 위에 서는 안내. 보내지 못한 까닭과 첨부하지 못한 까닭을 보인다. */
 export function AdmiralComposerNotices({ language }: { readonly language: AdmiralLanguage }) {
   const t = getAdmiralT(language);
   const compT = composerT(language);
   const { error } = useAdmiralSnapshot();
-  const { draft } = useAdmiralDraft();
+  const delivery = useMessageDelivery("admiral");
+  const { draft, value } = useAdmiralDraft();
   const notice = composerAttachmentNoticeText(useComposerAttachmentSnapshot(draft.attachments).notice, compT);
   return (
     <>
+      <DeliveryNotice delivery={delivery} language={language} hasDraft={!!value.text.trim()} />
       {error ? (
         <p className="objectives-commodore-failure" role="alert">
           {error === "attachment_budget_exceeded"
@@ -333,7 +321,8 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
   const { draft, value: draftValue } = useAdmiralDraft();
-  const sending = snapSending || draftValue.sending;
+  const delivery = useMessageDelivery("admiral");
+  const sending = snapSending || draftValue.sending || !!delivery?.busy;
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef, attachInput } = composer;
   const beginSend = useContext(SentBubbleContext);
@@ -351,18 +340,20 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const value = draft.read();
     const text = value.text.trim();
     const sent = draft.attachments.read();
-    if (!text || sending || value.sending || sent.uploading) return;
+    if (!text || sending || value.sending || delivery?.busy || sent.uploading) return;
     const report = !plan ? value.report : null;
     // 과거 보고를 읽던 자리에서 직접 보낸 질문만 새 말풍선으로 따라간다.
     const flight = report ? beginSend(inputRef.current?.getElement()?.closest<HTMLElement>(".fc-composer-capsule") ?? null) : null;
     let acceptedId: string | undefined;
     onSend();
-    // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
+    // 보낸 원문은 접수 확인 쪽이 맡고, 이 칸은 다음 글만 받는다.
     draft.set(EMPTY_REFERENCE_VALUE);
+    if (report) draft.setReport(null);
     // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
     inputRef.current?.focus({ preventScroll: true });
     const epoch = readAdmiralSnapshot().connectionEpoch;
     const ok = await sendAdmiralMessage(text, language, {
+      delivery,
       references: value.references.map(outgoingReference),
       ...(report ? {
         reportRef: { seq: report.seq, delegationId: report.delegationId },
@@ -370,18 +361,25 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       } : {}),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
       ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
+    }).catch(error => {
+      if (error instanceof DeliveryReturned) return false;
+      if (error instanceof DeliveryDismissed) return null;
+      throw error;
     });
     flight?.finish(acceptedId);
-    if (ok) {
-      if (report && report === draft.read().report) draft.setReport(null);
+    if (ok !== false) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
+      if (ok === null) return;
       // 보내는 사이 서버를 바꿨으면 지금 제독이 받은 말이 아니다.
       if (epoch === readAdmiralSnapshot().connectionEpoch) onSent?.();
     } else {
       await draft.compositionSettled();
-      draft.set(prependUnsent(value, draft.read()));
+      if (!draft.read().text && !draft.read().report) {
+        draft.set(value);
+        if (report) draft.setReport(report);
+      } else delivery?.keepRejected(value.text);
     }
-  }, [beginSend, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
+  }, [beginSend, delivery, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {

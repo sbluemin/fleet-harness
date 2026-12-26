@@ -1,3 +1,4 @@
+import { createSendReceipts } from "../features/execution/host/send-receipts.js";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -773,6 +774,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
 
   const routeCtx = {
     pluginId: "objectives",
+    consoleDataDir: dir,
     host: {
       attachments,
       security: { isTerminalAuthorized: () => true },
@@ -1137,6 +1139,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   let authorized = true;
   const ctx = {
     pluginId: "objectives",
+    consoleDataDir: dir,
     host: {
       security: { isTerminalAuthorized: () => authorized },
       http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
@@ -1159,6 +1162,43 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   };
   return { ctx, store, events, route, objectivesDir, experiments: () => experiments, setExperiments: (next: Partial<typeof experiments>) => { experiments = resolveExperimentSettings({ ...experiments, ...next }); }, setAuthorized: (next: boolean) => { authorized = next; } };
 }
+
+it("recovers a damaged receipt ledger without replaying an interrupted send", async () => {
+  const { ctx, route, store } = harness();
+  const file = path.join(ctx.consoleDataDir, "commodore-send-receipts.json");
+  fs.writeFileSync(file, "{broken");
+  const clientSendId = randomUUID();
+  const query = { clientSendId, receiptKey: randomUUID() };
+  const reserve = () => route("commodore/message-receipt", { ...query, prepare: true });
+  expect((await reserve()).value.status).toBe("missing");
+  const preserved = fs.readdirSync(ctx.consoleDataDir).find(name => name.startsWith("commodore-send-receipts.json.broken-"));
+  expect(fs.readFileSync(path.join(ctx.consoleDataDir, preserved!), "utf8")).toBe("{broken");
+  const body = { commodoreId: "t1", text: "one", receiptKey: query.receiptKey };
+  const headers = { "x-fleet-client-send": clientSendId };
+  expect((await route("commodore/message", body, { acceptsMessage: () => true }, "POST", headers)).status).toBe(200);
+  expect(store.transcriptRead("t1").entries).toHaveLength(1);
+
+  const interrupted = { clientSendId: randomUUID(), receiptKey: randomUUID() };
+  const ledger = createSendReceipts(ctx.consoleDataDir, "commodore");
+  ledger.query({ ...interrupted, prepare: true });
+  const req = { headers: { "x-fleet-client-send": interrupted.clientSendId } };
+  let fail!: () => void;
+  let runs = 0;
+  const send = (owner: typeof ledger) => owner.send(req, "commodore/message", { ...body, receiptKey: interrupted.receiptKey }, () => {
+    runs++;
+    return new Promise((_, reject) => { fail = () => reject(new Error("interrupted")); });
+  }, () => false);
+  const first = send(ledger);
+  expect(ledger.query(interrupted).status).toBe("pending");
+  await expect(send(ledger)).rejects.toThrow("send_in_progress");
+  const restarted = createSendReceipts(ctx.consoleDataDir, "commodore");
+  expect(restarted.query(interrupted).status).toBe("unknown");
+  await expect(send(restarted)).rejects.toThrow("send_in_progress");
+  fail();
+  await expect(first).rejects.toThrow("interrupted");
+  expect(ledger.query(interrupted).status).toBe("unknown");
+  expect(runs).toBe(1);
+});
 
 it("refuses a known unusable person selection without changing either saved model or language", async () => {
   const h = harness();
@@ -1338,8 +1378,17 @@ describe("commodore theater state", () => {
     expect(h.store.transcriptRead("t1").entries.at(-1)).not.toHaveProperty("references");
     const text = `Compare ${MARK} with ${MARK}${MARK}; prefer small objectives.`;
     const clientSendId = randomUUID();
-    const sent = await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"] }, hooks, "POST", { "x-fleet-client-send": clientSendId });
+    const receiptKey = randomUUID();
+    const query = { clientSendId, receiptKey };
+    expect(await h.route("commodore/message-receipt", query)).toMatchObject({ value: { status: "unknown" } });
+    expect(await h.route("commodore/message-receipt", { ...query, prepare: true })).toMatchObject({ value: { status: "missing" } });
+    const sent = await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"], receiptKey }, hooks, "POST", { "x-fleet-client-send": clientSendId });
     expect(h.events.findLast((event) => event.op === "transcript")).toMatchObject({ clientSendId, entry: sent.value.entry });
+    // Each route call reopens the ledger. A lost reply must not append or wake twice.
+    expect(await h.route("commodore/message-receipt", { clientSendId, receiptKey: randomUUID() })).toMatchObject({ value: { status: "unknown" } });
+    expect((await h.route("commodore/message-receipt", query)).value).toEqual({ status: "accepted", result: { position: { seq: 5, at: expect.any(Number) } } });
+    expect(await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"], receiptKey }, hooks, "POST", { "x-fleet-client-send": clientSendId })).toMatchObject({ status: 200, value: { position: { seq: 5 } } });
+    expect(await h.route("commodore/message", { commodoreId: "t1", text: "changed", receiptKey }, hooks, "POST", { "x-fleet-client-send": clientSendId })).toMatchObject({ status: 409, value: { error: "send_id_conflict" } });
     const references = [{ id: "o2", title: "Scope o2" }, { id: "o3", title: "Scope o3" }, { id: "o4", title: "Scope o4" }];
     expect(sent.value.entry).toMatchObject({ seq: 5, kind: "message", text, objective: { id: "o1", title: "Small scope" }, references });
     expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).transcriptRead("t1").entries.at(-1)).toMatchObject({ objective: { id: "o1", title: "Small scope" }, references });

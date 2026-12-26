@@ -129,7 +129,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
     const count = picks[question.id]?.length ?? 0;
     // 복원한 초안에 두 값이 모두 있으면 글은 추가 설명이다.
     const note = mobile && count > 0 && (question.multiSelect || notes[question.id] || texts[question.id]);
-    const label = note ? mobile.note : t("group.decision.own");
+    const label = note ? mobile.note : count > 0 && decision.noteLabel ? text(decision.noteLabel) : t("group.decision.own");
     const ownInput = (
       <input
         className="group-card-own"

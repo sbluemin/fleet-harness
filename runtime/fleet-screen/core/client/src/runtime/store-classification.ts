@@ -79,6 +79,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
   { path: "features/models/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "models:model-auth" },
   { path: "features/models/client/cli-runtimes-store.ts", category: "per-server", owner: "feature-a", retainKey: "models:cli-runtimes" },
+  { path: "features/execution/client/composer-primitives/message-delivery.ts", category: "per-server", owner: "feature-a", retainKey: "composer:delivery" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },

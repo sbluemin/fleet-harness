@@ -25,7 +25,9 @@ import { objectiveProgress, missionTitle, type Objective, type ObjectiveMission,
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { conversationDecisionText } from "./command-board-conversation.js";
-import { reconcileCommandBoardMoves } from "./command-board-store.js";
+import { messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { cardDraftKey, reconcileCommandBoardMoves } from "./command-board-store.js";
 import { useClusterIndex } from "../objective-clusters.js";
 
 export type CommandBoardColumnId = "fresh" | "active" | "review" | "done";
@@ -641,7 +643,10 @@ export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: 
   const clean = (references.length ? text : text.replaceAll(CONVERSATION_REFERENCE_MARK, "")).trim();
   if (!clean) throw new Error("empty_prompt");
   return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined,
-    [objectiveId, ...references.map(outgoingReference)], { threadObjectiveId: objectiveId });
+    [objectiveId, ...references.map(outgoingReference)], {
+      threadObjectiveId: objectiveId,
+      delivery: typeof prompt === "string" ? undefined : messageDelivery(getActiveServer(), cardDraftKey(commodoreId, objectiveId)),
+    });
 }
 
 /** 사령관별 확인 문구와 실제 발송 대상이 같도록, 멘션 대신 제목을 세 개까지만 표시한다. */

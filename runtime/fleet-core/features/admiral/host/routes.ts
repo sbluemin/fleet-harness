@@ -1,3 +1,5 @@
+import { createSendReceipts, ReceiptConflict, receiptQuery } from "../../execution/host/send-receipts.js";
+import { SEND_RECEIPT_PATH } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import type http from "node:http";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { messageReferencesSchema } from "../../commodore/host/message-references.js";
@@ -36,6 +38,7 @@ export interface AdmiralRoute {
 }
 
 export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
+  readonly consoleDataDir: string;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
   readonly http: HttpPort;
@@ -52,6 +55,7 @@ const transcriptSchema = z.object({
   before: z.number().int().min(1).optional(),
 }).strict();
 const messageSchema = z.object({
+  receiptKey: z.uuid().optional(),
   references: messageReferencesSchema.optional(),
   attachmentIds: z.array(z.uuid()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
   reportRef: z.object({
@@ -113,6 +117,7 @@ function routeErrorStatus(code: string): number {
 }
 
 export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRoute[] {
+  const receipts = createSendReceipts(deps.consoleDataDir, "admiral");
   const post = <S extends z.ZodTypeAny>(
     routePath: string,
     summary: string,
@@ -136,11 +141,14 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         return true;
       }
       try {
-        const result = await run(parsed.data, req);
+        const result = routePath === ADMIRAL_API_PATHS.message || routePath === ADMIRAL_API_PATHS.planSay
+          ? await receipts.send(req, routePath, parsed.data, () => run(parsed.data, req),
+              error => error instanceof Error && routeErrorStatus(error.message) < 500)
+          : await run(parsed.data, req);
         deps.http.writeJson(res, 200, result ?? { ok: true });
       } catch (error) {
         const code = error instanceof Error ? error.message : "admiral_failed";
-        const status = routeErrorStatus(code);
+        const status = error instanceof ReceiptConflict ? 409 : routeErrorStatus(code);
         deps.http.writeJson(res, status, status === 500 ? { error: "admiral_failed" }
           : { ...(error instanceof AdmiralRefusal ? error.details : {}), error: code });
       }
@@ -267,6 +275,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       transcriptSchema,
       (query) => deps.store.transcriptRead(query),
     ),
+    post(`/api/v1/admiral/${SEND_RECEIPT_PATH}`, "Reserve or check one Admiral message without delivering it.", receiptQuery, receipts.query),
     post(
       ADMIRAL_API_PATHS.message,
       "Send the person's message to Admiral with an optional report reference, images and inline references to operations, Commodores, their Objectives, installed plugins, tools or default-space tabs.",
@@ -359,8 +368,8 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     post(
       ADMIRAL_API_PATHS.planSay,
       "Say something to one Commodore on the planning deck as the person. Stops any talk under way.",
-      z.object({ planId: idSchema, commodoreId: idSchema, text: z.string().trim().min(1).max(MAX_DECK_WORDS), language: languageSchema }).strict(),
-      (input) => deps.runtime.sayOnDeck(input),
+      z.object({ receiptKey: z.uuid().optional(), planId: idSchema, commodoreId: idSchema, text: z.string().trim().min(1).max(MAX_DECK_WORDS), language: languageSchema }).strict(),
+      ({ receiptKey: _key, ...input }) => deps.runtime.sayOnDeck(input),
     ),
     post(
       ADMIRAL_API_PATHS.planUndo,

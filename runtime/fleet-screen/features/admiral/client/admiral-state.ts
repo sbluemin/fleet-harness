@@ -39,6 +39,7 @@ import type { ClientModelsCapability } from "../../models/shared/model-ports.js"
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { isAdmiralDrawerLayout } from "./admiral-panel-layout.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
+import { DeliveryDismissed, type MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { readAdmiralDraft } from "./admiral-draft.js";
 import {
   getOptionalScreenStorage,
@@ -1128,6 +1129,7 @@ export async function sendAdmiralMessage(
     readonly plan?: boolean;
     /** 입안 중에 이 사령관에게 직접 말한다. 첨부와 참조는 제독만 받으므로, 있으면 제독에게 보낸다. */
     readonly planTo?: string;
+    readonly delivery?: MessageDelivery | undefined;
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
@@ -1152,14 +1154,17 @@ export async function sendAdmiralMessage(
         }
       : {}),
   });
+  const deliver = <T>(path: string, body: Record<string, unknown>) => options?.delivery
+    ? options.delivery.post<T>(normalizeAdmiralApiPath(path), body)
+    : postAdmiralJson<T>(path, body);
   try {
     if (planTo) {
-      await postAdmiralJson(ADMIRAL_API_PATHS.planSay, { planId, commodoreId: planTo, text: trimmed, ...(language ? { language } : {}) });
+      await deliver(ADMIRAL_API_PATHS.planSay, { planId, commodoreId: planTo, text: trimmed, ...(language ? { language } : {}) });
       // 제독이 아니라 사령관이 답한다.
       if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
       return true;
     }
-    const result = await postAdmiralJson<{ entry?: { seq: number } }>(ADMIRAL_API_PATHS.message, {
+    const result = await deliver<{ entry?: { seq: number }; position?: { seq: number } }>(ADMIRAL_API_PATHS.message, {
       text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       ...(language ? { language } : {}),
@@ -1169,10 +1174,15 @@ export async function sendAdmiralMessage(
     });
     if (epoch === snapshot.connectionEpoch) {
       update({ sending: false });
-      if (result?.entry) options?.onAccepted?.(result.entry.seq);
+      const seq = result?.entry?.seq ?? result?.position?.seq;
+      if (seq !== undefined) options?.onAccepted?.(seq);
     }
     return true;
   } catch (err) {
+    if (err instanceof DeliveryDismissed) {
+      if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
+      throw err;
+    }
     const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";
     if (epoch !== snapshot.connectionEpoch) return false;
     const planUnopened = startingFreshPlan && !snapshot.state?.planning;
@@ -1608,9 +1618,9 @@ export function getFallbackAdmiralRun() {
 }
 
 // 글과 함께 남긴 '작전 입안' 선택을 되살린다.
-subscribeActiveServer((_server, reason) => {
-  if (reason === "switch" && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
-}, { immediate: false });
+subscribeActiveServer((server) => {
+  if (server?.isOpen() && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
+});
 
 registerConnectionSwitchReset("admiral:state", () => {
   transcriptRevision += 1;

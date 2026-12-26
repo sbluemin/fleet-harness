@@ -4,6 +4,8 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
 import { objectiveBoardActions } from "./board-actions.js";
 import { post as postCommodore } from "../../commodore/client/request.js";
 import { commodoreLanguage } from "./board-commodore.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { messageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { objectivesApi, post } from "./objectives-state.js";
 
 /**
@@ -14,7 +16,9 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
   const request = <T>(path: string, input: Record<string, unknown>, clientSendId?: string) => {
     const api = objectivesApi();
     if (!api) return Promise.reject(new Error("objectives_unavailable"));
-    return post<T>(api, path, { ...input, language: commodoreLanguage() ?? "en" }, clientSendId);
+    const body = { ...input, language: commodoreLanguage() ?? "en" };
+    const delivery = clientSendId && messageDelivery(getActiveServer(), "group:" + objective.id);
+    return delivery ? delivery.post<T>("/objectives" + path, body, clientSendId) : post<T>(api, path, body, clientSendId);
   };
   return {
     commodoreId: objective.commodoreId,
@@ -31,14 +35,17 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
         const markedText = wireRefs.length
           ? `${cleanBody ? `${cleanBody}\n` : ""}${wireRefs.map(() => CONVERSATION_REFERENCE_MARK).join(" ")}`
           : cleanBody;
-        await postCommodore(api, "/commodore/message", {
+        const body = {
           commodoreId: objective.commodoreId,
           objectiveId: objective.id,
           text: markedText,
           ...(attachmentIds?.length ? { attachmentIds } : {}),
           ...(wireRefs.length ? { references: wireRefs } : {}),
           language: commodoreLanguage() ?? "en",
-        });
+        };
+        const delivery = clientSendId && messageDelivery(getActiveServer(), "group:" + objective.id);
+        if (delivery) await delivery.post("/commodore/message", body, clientSendId);
+        else await postCommodore(api, "/commodore/message", body);
         return { targets: [{ targetId: `commodore:${objective.commodoreId}`, outcome: "sent" }] };
       }
       if (target.kind === "all") return request<GroupWriteResult>("/conversation/broadcast", { objectiveId: objective.id, text, ...refsPayload }, clientSendId);

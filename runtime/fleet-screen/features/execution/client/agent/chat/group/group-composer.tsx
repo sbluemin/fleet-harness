@@ -1,3 +1,5 @@
+import { DeliveryNotice } from "../../../composer-primitives/delivery-notice.js";
+import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../../composer-primitives/message-delivery.js";
 import { parseClipboardComposerNodes } from "../../../composer-primitives/rich-editor-model.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
@@ -430,7 +432,9 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const ct = composerT(language);
   const openChromeSettings = useOpenFleetChromeSettings();
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
-  const { text, nodes, target: storedTarget, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const delivery = useMessageDelivery("group:" + rootObjectiveId);
+  const { text, nodes, target: storedTarget, busy: draftBusy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const busy = draftBusy || !!delivery?.busy;
 
   const members = React.useMemo(
     () => snapshot.participants.filter((participant) => participant.speaker.kind === "member").map((participant) => participant.speaker),
@@ -914,7 +918,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       return;
     }
     if (cliBlocked) return;
-    if (draft.read().busy || !actions || blank || uploading) return;
+    if (draft.read().busy || delivery?.busy || !actions || blank || uploading) return;
     const sentTo = target;
     const sentNodes = draft.read().nodes;
     const sentText = serializeGroupMessageText(sentNodes);
@@ -933,7 +937,14 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       : sentTo.kind === "member" ? { kind: "member", objectiveId: sentTo.speaker.objectiveId! }
         : sentTo.kind === "all" ? { kind: "all" } : { kind: "commodore" };
     const flight = groupTarget.kind === "commodore" ? null : beginSend(capsuleRef.current);
+    const clientSendId = flight?.clientSendId ?? (delivery ? crypto.randomUUID() : undefined);
+    const restore = () => {
+      if (!delivery) return;
+      if (draft.read().textRevision === sentRevision) draft.update({ text, nodes: sentNodes, target: sentTo });
+      else delivery.keepRejected(sentText);
+    };
     let entryId: string | undefined;
+    if (delivery) draft.update({ text: "", nodes: [], target: null });
     setBusy(true);
     setNotice(null);
     try {
@@ -941,14 +952,15 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       const attachmentArg = ids.length > 0 ? ids : undefined;
       let result: GroupWriteResult;
       if (sentContextRefs.length > 0) {
-        result = await actions.send(groupTarget, prompt, attachmentArg, flight?.clientSendId, sentContextRefs);
-      } else if (flight?.clientSendId) {
-        result = await actions.send(groupTarget, prompt, attachmentArg, flight.clientSendId);
+        result = await actions.send(groupTarget, prompt, attachmentArg, clientSendId, sentContextRefs);
+      } else if (clientSendId) {
+        result = await actions.send(groupTarget, prompt, attachmentArg, clientSendId);
       } else {
         result = await actions.send(groupTarget, prompt, attachmentArg);
       }
       const nextNotice = describeSend(result, sentTo);
       if (!result.targets.some((entry) => entry.outcome === "sent")) {
+        restore();
         setNotice(nextNotice);
         return;
       }
@@ -961,6 +973,17 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       });
       if (result.humanId) entryId = `human:${result.humanId}`;
     } catch (error) {
+      if (error instanceof DeliveryReturned) {
+        if (!draft.read().text) draft.update({ text, nodes: sentNodes, target: sentTo });
+        else delivery?.keepRejected(sentText);
+        return;
+      }
+      if (error instanceof DeliveryDismissed) {
+        draft.attachments.releaseSent(sentKeys);
+        quoteStore.releaseSent(sentQuotes.map(quote => quote.key));
+        return;
+      }
+      restore();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       const code = error instanceof Error ? error.message : "";
       if (await isChromeSendFailure(code, sentContextRefs, activeServer)) {
@@ -1029,6 +1052,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
+      <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} />
       {notice ? <ComposerNotice
         tone={notice.tone}
         text={notice.text}

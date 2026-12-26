@@ -52,7 +52,8 @@ import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
 import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
-import { bindTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { ADMIRAL_ACTIVITY_SECTIONS_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { getWorldStoreSnapshot, setAdmiralStyle } from "../../the-world/client/world-store.js";
 
@@ -1659,15 +1660,20 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     cleanups.push(() => vi.unstubAllGlobals());
     const messages: Array<Record<string, unknown>> = [];
     let answer!: (ok: boolean) => void;
-    const { emit } = setupHarness(async (path, init) => {
-      if (path === "/admiral/transcript") return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
-      if (path === "/admiral/message") {
-        messages.push(JSON.parse(String(init!.body)));
-        const ok = await new Promise<boolean>((resolve) => { answer = resolve; });
-        return ok ? Response.json({ ok: true }) : Response.json({ error: "admiral_stopping" }, { status: 503 });
-      }
-      return Response.json(makeState());
-    });
+    const storage = bindTestStorage();
+    const connection = createFakeServerConnection({ status: "open", onRequest: async (path, init) => {
+      const body = JSON.parse(String(init!.body));
+      if (path === "/api/v1/admiral/message-receipt") return Response.json({ status: body.prepare ? "missing" : "accepted" });
+      if (path !== ADMIRAL_API_PATHS.message) throw new Error("unexpected_request");
+      messages.push(body);
+      const ok = await new Promise<boolean>((resolve) => { answer = resolve; });
+      if (!ok && messages.length === 1) throw new Error("lost_response");
+      return ok ? Response.json({ ok: true }) : Response.json({ error: "admiral_stopping" }, { status: 409 });
+    } });
+    const server = createServerStore({ connection, screenStorage: storage.storage });
+    const unbind = bindActiveServerForTest(server);
+    const { emit } = setupHarness(async path => path === "/admiral/transcript"
+      ? Response.json({ entries: [], hasMore: false, clearedThrough: 0 }) : Response.json(makeState()));
     emit({ op: "state", state: makeState() });
     const host = document.createElement("div");
     const elsewhere = document.createElement("input");
@@ -1679,6 +1685,9 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       elsewhere.remove();
       readAdmiralDraft().set({ text: "", references: [] });
       readAdmiralDraft().attachments.discardAll();
+      unbind();
+      server.dispose();
+      storage.unbind();
     });
     await act(async () => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
     const M = CONVERSATION_REFERENCE_MARK;
@@ -1690,6 +1699,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const settle = (ok: boolean) => act(async () => { answer(ok); await new Promise((resolve) => setTimeout(resolve, 20)); });
 
     // The next text and image wait for the next message; Enter again sends nothing
+    const report = { seq: 12, delegationId: "report-a", title: "Review" };
+    act(() => { draft.setReport(report); });
     draft.attachments.restore([{ id: "first", name: "a.png", previewUrl: "blob:a" }]);
     act(() => { draft.set({ text: `${M} 먼저`, references: [bori] }); });
     await enter();
@@ -1700,18 +1711,23 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       draft.attachments.restore([{ id: "second", name: "b.png", previewUrl: "blob:b" }]);
     });
     await enter();
-    expect(messages).toEqual([expect.objectContaining({ attachmentIds: ["first"] })]);
+    expect(messages).toEqual([expect.objectContaining({ attachmentIds: ["first"], reportRef: { seq: 12, delegationId: "report-a" } })]);
+    expect(draft.read().report).toBeNull();
 
     // Clicking a card, another field or the World while waiting keeps the cursor out of the composer
     elsewhere.focus();
     await settle(false);
     expect(document.activeElement).toBe(elsewhere);
-    expect(draft.read()).toMatchObject({ text: `${M} 먼저\n${M}보리 다음`, references: [bori, mir], sending: false });
+    expect(draft.read()).toMatchObject({ text: `${M}${M} 다음`, references: [mir, bori], sending: true });
     expect(draft.attachments.ids()).toEqual(["first", "second"]);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(messages).toHaveLength(1);
+    expect(draft.read()).toMatchObject({ text: `${M}${M} 다음`, references: [mir, bori], sending: false });
+    expect(draft.attachments.ids()).toEqual(["second"]);
 
     // Success removes only what was sent
-    act(() => { draft.attachments.remove("second"); });
     await enter();
+    expect(messages[1]).not.toHaveProperty("reportRef");
     act(() => {
       draft.set({ text: "또 다음", references: [] });
       draft.attachments.restore([{ id: "third", name: "c.png", previewUrl: "blob:c" }]);
@@ -1736,6 +1752,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       input().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(draft.read().text).toBe("또 다음\n한");
+    expect(draft.read().text).toBe("한");
+    expect(host.textContent).toContain("또 다음");
   });
 });

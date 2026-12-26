@@ -1,3 +1,5 @@
+import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
+import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { readConversationDraft, saveConversationDraft } from "./conversation-draft.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
@@ -745,7 +747,9 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const accent = isTaskforce ? taskforceAccent : avatarAccent;
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(storageKey, attachmentPort, attachmentLimits, server);
-  const { text, references, sending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const delivery = useMessageDelivery(sender || isTaskforce ? null : "commodore:" + storageKey);
+  const { text, references, sending: draftSending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const sending = draftSending || !!delivery?.busy;
   // CLI 문은 사령관 1:1 대화만 세운다 — TaskForce·Inbox의 같은 캡슐은 이번 범위 밖이다.
   const cli = useCommodoreCliStatus(theaterId, cliGate, cliFailure, cliModel);
   const cliBlocked = cliGate && cliGateBlocks(cli.status);
@@ -898,7 +902,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const sentQuotes = draft.quotes.read();
     // 인용은 문면 끝 줄로 합성된다 — 사령관 기록은 그 줄을 떼어 칩으로 세운다(`commodore-chat.ts`).
     const message = composeQuotedPrompt(typed, composerQuoteValues(sentQuotes)).trim();
-    if (draft.read().sending || uploading || clear.busy) return;
+    if (draft.read().sending || delivery?.busy || uploading || clear.busy) return;
     const sent = draft.read();
     const sentItems = draft.attachments.read().items;
     const sentKeys = sentItems.map((item) => item.key);
@@ -910,18 +914,34 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     if (!usable || !message) return;
     // CLI가 없거나 로그인이 없으면 초안만 남긴다 — 상태 줄이 이유와 해결 동선을 이미 말한다.
     if (cliBlocked) return;
-    const { clientSendId, finish } = beginSend(capsuleRef.current);
+    // 모바일은 실제 행이 오면 바로 표시한다. 접수 응답 유실로 비행이 취소되면 끝 따라가기도 풀린다.
+    const animateOnEcho = !!delivery && !!capsuleRef.current?.closest(".mobile-console");
+    const { clientSendId, finish } = beginSend(capsuleRef.current, animateOnEcho);
     onClear(); setBudgetNotice(null);
     setSending(true);
     const ids = draft.attachments.ids();
     const outgoingReferences = sent.references.map(outgoingReference);
-    // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.
-    const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId });
+    if (delivery) draft.update({ text: "", references: [] });
+    const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId, delivery });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
       finish(mounted.current && receipt ? receipt.entryId : undefined);
     }).catch((error) => {
       finish();
+      if (error instanceof DeliveryReturned) {
+        if (!draft.read().text) draft.update({ text: sent.text, references: sent.references });
+        else delivery?.keepRejected(sent.text);
+        return;
+      }
+      if (error instanceof DeliveryDismissed) {
+        draft.attachments.releaseSent(sentKeys);
+        draft.quotes.releaseSent(sentQuotes.map(quote => quote.key));
+        return;
+      }
+      if (delivery && sent.text) {
+        if (draft.read().textRevision === sent.textRevision) draft.update({ text: sent.text, references: sent.references });
+        else delivery.keepRejected(sent.text);
+      }
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
       else if (error instanceof Error && (error.message === "invalid_context_reference" || error.message === CHROME_DISCONNECTED_CODE)) {
@@ -965,7 +985,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
-        disabled={clear.busy || sending}
+        disabled={clear.busy || (sending && !delivery)}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
         onAttachImage={() => fileRef.current?.click()}
@@ -1002,6 +1022,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   );
   return (
     <>
+    <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={commodoreLanguage()} />
     {typeof budgetNotice === "object" && budgetNotice !== null ? <ComposerNotice
       tone="warn"
       text={ct("composer.deck.chromeReferenceDisconnected")}

@@ -343,7 +343,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     commodoreStore.setDescription(cid, "Keep existing fields");
 
     const routes = createCommodoreRoutes(
-      { host: { http: httpPort, security } },
+      { consoleDataDir: tmpBase, host: { http: httpPort, security } },
       commodoreStore,
       { theaterIds: entities.theaterIds },
     );

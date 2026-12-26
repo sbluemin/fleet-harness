@@ -264,6 +264,7 @@ describe("Admiral feature contract", () => {
 
     const commodoreRoutes = createCommodoreRoutes(
       {
+        consoleDataDir: dir,
         host: {
           experiments: {
             read: () => experiments,
@@ -1596,9 +1597,11 @@ describe("Admiral feature contract", () => {
     });
     const restartMsgRoute = restarted.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
     const question = "After restart, check v2.1 status";
-    const send = async (ref: unknown, plan?: true) => {
+    const send = async (ref: unknown, plan?: true, id?: string) => {
       harness.setBody({ text: question, language: "en", reportRef: ref, plan });
-      await restartMsgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+      const req = harness.req("POST");
+      if (id) req.headers["x-fleet-client-send"] = id;
+      await restartMsgRoute.handler({ req, res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
       return harness.writes.at(-1)?.status;
     };
     expect(await send({ ...reportRef, text: "Forged report" })).toBe(400);
@@ -1607,7 +1610,13 @@ describe("Admiral feature contract", () => {
     expect(await send({ ...reportRef, seq: plan.seq })).toBe(404);
     expect(await send({ ...reportRef, seq: restarted.store.transcriptSeq() })).toBe(404);
     expect(await send({ ...reportRef, seq: restarted.store.transcriptSeq() + 1 })).toBe(404);
-    expect(await send(reportRef)).toBe(200);
+    const requestId = randomUUID();
+    expect(await send(reportRef, undefined, requestId)).toBe(200);
+    const countQuestions = () => restarted.store.transcriptRead().entries.filter(e => e.kind === "message" && e.text === question).length;
+    expect(await send(reportRef, undefined, requestId)).toBe(200);
+    expect(countQuestions()).toBe(1);
+    expect(await send({ ...reportRef, delegationId: "other" }, undefined, requestId)).toBe(409);
+    expect(harness.writes.at(-1)?.body).toMatchObject({ error: "send_id_conflict" });
     await restarted.runtime.waitForIdle();
 
     const quote = sentWirePrompts.at(-1)?.split("\n").find((line) => line.includes(JSON.stringify(reportText)));

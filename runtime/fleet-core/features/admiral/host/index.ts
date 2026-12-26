@@ -62,6 +62,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   else if (pauseOnStartup) deps.recordFailure?.("admiral_pause_incomplete", new Error("admiral_ledger_unreadable"));
 
   const routes = createAdmiralRoutes({
+    consoleDataDir: deps.consoleDataDir,
     store,
     runtime,
     http: deps.http,

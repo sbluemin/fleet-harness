@@ -1,3 +1,6 @@
+import { ComposerStopButton } from "../../../execution/client/composer-primitives/attachment-surface.js";
+import { DeliveryNotice } from "../../../execution/client/composer-primitives/delivery-notice.js";
+import { DeliveryDismissed, useMessageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { JumpToLatest } from "../../../execution/client/agent/chat/group/jump-to-latest.js";
 import { captureElementScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
@@ -10,7 +13,7 @@ import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
-import { loadCommodore, loadTranscript, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
+import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
@@ -94,6 +97,26 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const navigation = useContext(CommodoreLinkNavigation);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective, navigation?.openCommodore ?? openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
+  const stopLabel = t("commandBoard.chat.stopReply");
+  const [stopping, setStopping] = useState(false);
+  // Only a human turn attributed to this one thread can be stopped from its mobile drawer.
+  const ownTurn = (run: NonNullable<typeof view>["run"] | undefined) =>
+    run?.phase === "turn" && run.turn?.source === "human" && run.turn.threadObjectiveId === id
+      ? run.turn.turnId : undefined;
+  const turnId = navigation && open ? ownTurn(view?.run) : undefined;
+  const stopTurn = async () => {
+    if (!turnId || stopping || server !== getActiveServer() ||
+      ownTurn(readCommodore(commodoreId, server).view?.run) !== turnId) return;
+    setStopping(true);
+    setError(null);
+    try {
+      await stopCommodore(commodoreId);
+    } catch (caught) {
+      setError(ct("commodore.failed", { code: caught instanceof Error ? caught.message : "failed" }));
+    } finally {
+      setStopping(false);
+    }
+  };
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [activated, setActivated] = useState(false);
   const panelId = useId();
@@ -266,6 +289,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       if (followTop.current !== null && prependHeight.current === null) followEnd(el);
     });
     observer.observe(content.current);
+    observer.observe(el); // 접수 안내·정지·초안이 늘어 목록 자체가 줄어들 때도 끝을 맞춘다.
     return () => observer.disconnect();
   }, [activated, open, decisionsOnly]);
 
@@ -273,6 +297,11 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     const { text, sending } = draft.read();
     if (!(preset ?? text).trim() || sending) return;
     setError(null);
+    // 전송을 시작할 때만 과거 위치를 지운다. 닫힌 서랍과 결정 목록은 대화가 열릴 때 끝을 잡는다.
+    prependHeight.current = null;
+    drawer.scroll.conversation = null;
+    server?.conversations?.savePosition(key, null);
+    if (open && !decisionsOnly && list.current) followEnd(list.current);
     drawer.setOpen(true, { decisionsOnly: false });
     input.current?.focus({ preventScroll: true });
     try {
@@ -281,8 +310,9 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         recordCardInstruction(cardDraftKey(commodoreId, id), receipt, server);
       }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
-      followEnd(list.current);
+      if (followTop.current !== null) followEnd(list.current);
     } catch (caught) {
+      if (caught instanceof DeliveryDismissed) return;
       setError(t("commandBoard.error.sendFailed", { code: caught instanceof Error ? caught.message : "failed" }));
     }
   };
@@ -384,21 +414,26 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       </section>
     </div>
     <ConversationComposer recipient={name} objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
-      panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow} />
+      panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow}
+      stop={turnId && <ComposerStopButton key={turnId} aria-label={stopLabel}
+        title={stopLabel} disabled={stopping} onClick={() => void stopTurn()}>
+        {stopLabel}
+      </ComposerStopButton>} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ recipient, objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
+function ConversationComposer({ recipient, objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow, stop }: {
   recipient: string;
   objective: Objective;
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
   footer: RefObject<HTMLElement | null>; input: RefObject<CommodoreReferenceInputHandle | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
-  hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>; flow?: ReactNode;
+  hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>; flow?: ReactNode; stop?: ReactNode;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
   const ot = getT(language);
+  const delivery = useMessageDelivery(cardDraftKey(objective.commodoreId, objective.id));
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { text, sending } = value;
   const [settingError, setSettingError] = useState<string | null>(null);
@@ -408,6 +443,8 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
     <footer ref={footer} className="command-board-sheet-footer">
       {(error || settingError) && <p className="command-board-error" role="alert">{error || settingError}</p>}
       {flow}
+      <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
+      {stop}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
         <CommodoreReferenceInput ref={input} t={ct} theaterId={objective.commodoreId} threadObjectiveId={objective.id}
@@ -425,7 +462,7 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
           aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>
           <ChevronGlyph direction="up" />
         </button>
-        {(open || text.trim()) && <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || !text.trim()}>
+        {(open || text.trim()) && <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || delivery?.busy || !text.trim()}>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
           </svg>
