@@ -93,6 +93,7 @@ import {
   AgentConversation,
   AgentDecisionCard,
 } from "../../../../features/execution/client/agent/index.js";
+import { startAgentConnection } from "../../../../features/execution/client/agent/connection.js";
 import {
   bindGroupClusterSource,
   GroupClusterProvider,
@@ -129,7 +130,13 @@ import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { FeatureRegistryProvider, partialFeatureRegistry } from "../integration/feature-registry-context.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
-import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
+import {
+  clearObjectiveRuntime,
+  hydrateServerObjectiveRecords,
+  setActiveTheme,
+  setObjectiveRuntime,
+  setObjectiveRuntimeHydration,
+} from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
 import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useSlotValue } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
@@ -1656,6 +1663,14 @@ export function mountCompanionChat(
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
+  // 목표가 일하는지, 답을 기다리는지는 세션 소식이 말한다. 콘솔과 같은 연결이 활성 서버 하나만 듣는다. 알림은 제독 곁의 말이 맡아 여기서 내지 않는다.
+  setObjectiveRuntimeHydration("pending");
+  cleanups.push(startAgentConnection({
+    objectiveRecords: baseCaps.objectiveRecords,
+    notifications: baseCaps.notifications,
+    runtime: { set: setObjectiveRuntime, clear: clearObjectiveRuntime, setHydration: setObjectiveRuntimeHydration },
+    refreshObjectiveRecords: baseCaps.api.resync,
+  }));
   cleanups.push(installCommodoreBoard(companionBoard));
   bindGroupClusterSource(objectivesClusterSource);
   publishConversationClusters(objectivesClusterSource.get());

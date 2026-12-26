@@ -26,6 +26,7 @@ import {
 } from "../core/client/src/app/companion-chat.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
+import { getState } from "../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import {
   createFakeScreenSlots,
@@ -1161,6 +1162,76 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     } finally {
       localStorageSetSpy.mockRestore();
     }
+  });
+
+  it("follows which objectives are running on the active server only, over one stream, until it unmounts", async () => {
+    const session = (sessionId: string, modelActivity: "working" | "not-working") => ({
+      sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
+    });
+    const now = { home: "working", lab: "not-working" } as Record<"home" | "lab", "working" | "not-working">;
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+        // Both servers hold a session with the same id.
+        if (path === "/api/v1/agent/sessions") return jsonResponse({ sessions: [session("goal", now[id])] });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const lab = server("lab");
+    const update = (connection: FakeServerConnection, modelActivity: "working" | "not-working", more: object = {}) =>
+      act(() => connection.emitEvent("session:updated", JSON.stringify({ session: { ...session("goal", modelActivity), ...more } })));
+    const goal = () => getState().objectiveRecordRuntime.goal;
+    const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+    });
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+    update(home, "not-working", { attentionPending: true });
+    expect(goal()).toEqual({ lifecycle: "live", activity: "awaiting" });
+
+    // Closing and opening the chat does not pile up streams.
+    const streams = home.openStreams.size;
+    for (let i = 0; i < 3; i += 1) {
+      act(() => tell({ type: "close" }));
+      await flushUi();
+      act(() => tell({ type: "chat" }));
+      await flushUi();
+    }
+    expect(home.openStreams.size).toBe(streams);
+
+    // The other server's session does not take over the one with the same id here.
+    act(() => tell({ type: "chat" }, "lab"));
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+    expect(home.openStreams.size).toBe(0);
+    update(home, "working");
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+
+    // What changed while away or while the stream was down is read again.
+    now.home = "not-working";
+    act(() => tell({ type: "chat" }, "home"));
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+    expect(home.openStreams.size).toBe(streams);
+    act(() => { for (const stream of home.openStreams) stream.state.set("connecting"); });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("degraded");
+    now.home = "working";
+    act(() => { for (const stream of home.openStreams) stream.state.set("open"); });
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+
+    const closing = handle!;
+    handle = null;
+    act(() => { closing.unmount(); });
+    expect(home.openStreams.size).toBe(0);
+    expect(lab.openStreams.size).toBe(0);
   });
 
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
