@@ -2,6 +2,7 @@ import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
+import { shellSnackShareActivity } from "./shell-snack-share/index.js";
 
 /**
  * 「더 월드」 명소·광장 놀이 활동 등록부.
@@ -12,6 +13,7 @@ import { scenicSeatActivity } from "./scenic-seat/index.js";
 export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   scenicSeatActivity,
   onsenBathActivity,
+  shellSnackShareActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);

@@ -7,6 +7,7 @@
  *   `favoriteFlavor` · `likedFlavor` · `curiousFlavor` · 말투를 배정한다.
  */
 
+import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
 import {
   FLAVOR_SPECS,
   pickActivityText,
@@ -297,18 +298,36 @@ function hashActorId(id: string): number {
 
 const FLAVOR_CYCLE: readonly FlavorTag[] = ["sweet", "savory", "ocean", "forest", "smoky"];
 
+const TONE_BASE_POOL: Readonly<Record<string, readonly number[]>> = {
+  rose: [5, 11],       // sweet
+  amber: [3, 14],      // savory / forest
+  cerulean: [1, 10],   // sweet / savory
+  teal: [2],           // ocean
+  moss: [6, 9],        // forest / savory
+  plum: [4, 15],       // smoky / forest
+  indigo: [7, 12],     // smoky / ocean
+  crimson: [8, 13],    // sweet / smoky
+};
+
 /**
- * 몽글의 외형(`baseId`·`quaker`)과 고유 ID를 바탕으로 일관된 취향 프로필을 돌려준다.
- * 같은 `baseId`가 겹치는 경우에도 `id` 해시로 보조 분기할 수 있도록 `baseId` 우선 + ID 보조 규칙을 쓴다.
+ * 몽글의 외형(`baseId`·`quaker`·`tone`·이름)과 고유 ID를 바탕으로 일관된 취향 프로필을 돌려준다.
+ * 서로 다른 톤이나 서로 다른 ID를 가진 몽글은 자연스럽게 서로 다른 선호 맛으로 갈린다.
  */
 export function resolveMonggleTasteProfile(subject: MonggleTasteSubject): MonggleTasteProfile {
   let resolvedBaseId = subject.baseId;
-  if (subject.quaker === "tori") resolvedBaseId = 16;
-  else if (subject.quaker === "bori") resolvedBaseId = 17;
-  else if (subject.quaker === "dori") resolvedBaseId = 18;
+  const trimmedName = subject.name.trim().toLowerCase();
+  if (subject.quaker === "tori" || trimmedName === "토리" || trimmedName === "tori") resolvedBaseId = 16;
+  else if (subject.quaker === "bori" || trimmedName === "보리" || trimmedName === "bori") resolvedBaseId = 17;
+  else if (subject.quaker === "dori" || trimmedName === "도리" || trimmedName === "dori") resolvedBaseId = 18;
 
   if (typeof resolvedBaseId !== "number" || !BASE_BLUEPRINTS[resolvedBaseId]) {
-    resolvedBaseId = (hashActorId(subject.id) % 15) + 1;
+    const hash = hashActorId(subject.id);
+    const tonePool = subject.tone ? TONE_BASE_POOL[subject.tone] : undefined;
+    if (tonePool && tonePool.length > 0) {
+      resolvedBaseId = tonePool[hash % tonePool.length]!;
+    } else {
+      resolvedBaseId = (hash % 15) + 1;
+    }
   }
 
   const bp = BASE_BLUEPRINTS[resolvedBaseId]!;
@@ -336,7 +355,7 @@ export type SnackReactionTier = "love" | "like" | "curious";
 export interface SnackReactionResult {
   readonly tier: SnackReactionTier;
   readonly profile: MonggleTasteProfile;
-  readonly emote: "highfive" | "cheer" | "greet";
+  readonly emote: ActorEmoteKind;
   readonly sfx: "cheer" | "sparkle" | "pop";
   readonly burstColorHex: number;
   readonly burstCount: number;
@@ -361,7 +380,7 @@ export function evaluateSnackReaction(
     return {
       tier: "love",
       profile,
-      emote: "highfive",
+      emote: "twirl",
       sfx: "cheer",
       burstColorHex: FLAVOR_SPECS[flavor].particleHex,
       burstCount: 18,
@@ -392,7 +411,7 @@ export function evaluateSnackReaction(
   return {
     tier: "curious",
     profile,
-    emote: "greet",
+    emote: "wave",
     sfx: "pop",
     burstColorHex: altHex,
     burstCount: 8,

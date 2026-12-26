@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { WorldIcon } from "../../surfaces/world-icons.js";
+import type { WorldActivityOverlayProps } from "../activity-contract.js";
 import {
   BEACH_FINDS,
   FLAVOR_SPECS,
@@ -25,7 +26,6 @@ import {
   resolveRoastIngredient,
   resolveRoastSnack,
   resolveSnackFlavor,
-  type ActivityMutationPayload,
   type FlavorTag,
   type RoastDoneness,
   type SnackSpec,
@@ -43,53 +43,9 @@ import {
 import type { RoastFxCommandPayload, ShareReactionCommandPayload } from "./stage.js";
 import "./shell-snack-share.css";
 
-export interface OverlayRestingMonggle {
-  readonly id: string;
-  readonly name: string;
-  readonly baseId?: number | undefined;
-  readonly quaker?: "tori" | "bori" | "dori" | null | undefined;
-  readonly shape?: string | undefined;
-  readonly tone?: string | undefined;
-  readonly x: number;
-  readonly z: number;
-  readonly isCompanion?: boolean | undefined;
-}
-
-export interface OverlayMutationResult {
-  readonly applied: boolean;
-  readonly reason?: string | undefined;
-}
-
-export interface OverlayActionContext {
-  readonly locale: string | undefined;
-  readonly playerX: number;
-  readonly playerZ: number;
-  readonly restingMonggles: readonly OverlayRestingMonggle[];
-  readonly storage: {
-    readonly items: Readonly<Record<string, number>>;
-    readonly records: Readonly<Record<string, number>>;
-    getItemCount(id: string): number;
-    getRecord(id: string): number;
-    mutate(mutation: ActivityMutationPayload): Promise<OverlayMutationResult>;
-  };
-  sendEngineCommand(command: string, payload?: unknown): void;
-  playSfx(kind: "select" | "chime" | "sparkle" | "pop" | "splash" | "echo" | "cheer"): void;
-  pushToast(message: { readonly ko: string; readonly en: string }): void;
-}
-
 export interface ShellSnackOverlayPayload {
   readonly mode?: "roast" | "share" | "codex" | undefined;
   readonly targetActorId?: string | undefined;
-}
-
-export interface ShellSnackOverlayProps {
-  readonly session: {
-    readonly activityId: string;
-    readonly spotId?: string | undefined;
-    readonly payload?: unknown;
-  };
-  readonly ctx: OverlayActionContext;
-  readonly onClose: () => void;
 }
 
 type OverlayTab = "roast" | "share" | "codex";
@@ -117,7 +73,7 @@ function parsePayload(raw: unknown): ShellSnackOverlayPayload {
   return { mode, targetActorId };
 }
 
-export function ShellSnackOverlay({ session, ctx, onClose }: ShellSnackOverlayProps) {
+export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverlayProps) {
   const initial = useMemo(() => parsePayload(session.payload), [session.payload]);
   const isEn = Boolean(ctx.locale?.toLowerCase().startsWith("en"));
 

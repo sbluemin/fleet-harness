@@ -9,68 +9,32 @@
  */
 
 import {
+  BoxGeometry,
   ConeGeometry,
   CylinderGeometry,
   DodecahedronGeometry,
   Group,
   Mesh,
-  MeshLambertMaterial,
   MeshBasicMaterial,
+  MeshLambertMaterial,
   RingGeometry,
   SphereGeometry,
-  BoxGeometry,
   type BufferGeometry,
   type Material,
 } from "three";
 
+import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
 import { PLAZA_LAYOUT } from "../../engine/plaza-layout.js";
+import type {
+  WorldActivityEngineContext,
+  WorldActivityEngineFrame,
+  WorldActivityEngineStage,
+  WorldActivitySfxKind,
+  WorldMonggleLease,
+  WorldRestingMonggleSnapshot,
+} from "../activity-contract.js";
 import type { ActiveBeachSpawn, BeachVisitTracker } from "./beach-visit.js";
 import type { BeachFindMeshKind } from "./catalog.js";
-
-/** 공용 틀 `WorldActivityEngineContext`의 필요한 부분만 좁게 기술한 어댑터 타입. */
-export interface ShellSnackEngineContext {
-  getGroundHeight(x: number, z: number): number;
-  isReducedMotion(): boolean;
-  getRegionPlacement(id: "harbor"): { readonly x: number; readonly z: number; readonly radius: number };
-  spawnBurst(x: number, y: number, z: number, colorHex: number, count?: number): void;
-  spawnTrailSparkle(x: number, y: number, z: number, colorHex: number, scale?: number, star?: boolean): void;
-  triggerPlayerEmote(emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit"): void;
-  getRestingMonggles?(filter?: { readonly maxDistance?: number | undefined }): readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly x: number;
-    readonly z: number;
-    readonly baseId?: number | undefined;
-    readonly quaker?: "tori" | "bori" | "dori" | null | undefined;
-    readonly shape?: string | undefined;
-    readonly tone?: string | undefined;
-    readonly isCompanion?: boolean | undefined;
-  }[];
-  borrowMonggle(
-    actorId: string,
-    options?: {
-      readonly includeCompanions?: boolean | undefined;
-      readonly onRevoked?: ((actorId: string, reason: "duty" | "removed" | "disposed") => void) | undefined;
-    },
-  ): {
-    readonly actorId: string;
-    readonly active: boolean;
-    moveTo(x: number, z: number, options?: { readonly faceX?: number; readonly faceZ?: number }): void;
-    emote(kind: "greet" | "cheer" | "highfive"): void;
-    speak(text: string, durationSec?: number): void;
-    release(): void;
-  } | null;
-  releaseAllBorrowedMonggles(): void;
-  playSfx(kind: "select" | "chime" | "sparkle" | "pop" | "splash" | "echo" | "cheer"): void;
-}
-
-export interface ShellSnackEngineFrame {
-  readonly dt: number;
-  readonly elapsed: number;
-  readonly playerX: number;
-  readonly playerY: number;
-  readonly playerZ: number;
-}
 
 export interface ShareReactionCommandPayload {
   readonly actorId: string;
@@ -78,8 +42,8 @@ export interface ShareReactionCommandPayload {
   readonly actorZ: number;
   readonly playerX: number;
   readonly playerZ: number;
-  readonly emote: "highfive" | "cheer" | "greet";
-  readonly sfx: "cheer" | "sparkle" | "pop";
+  readonly emote: ActorEmoteKind;
+  readonly sfx: WorldActivitySfxKind;
   readonly burstColorHex: number;
   readonly burstCount: number;
   readonly starSparkles: boolean;
@@ -98,12 +62,12 @@ export interface RoastFxCommandPayload {
   readonly eat?: boolean | undefined;
 }
 
+export interface RestingMonggleCache {
+  list: readonly WorldRestingMonggleSnapshot[];
+}
+
 interface ActiveLeaseTimer {
-  lease: {
-    readonly actorId: string;
-    readonly active: boolean;
-    release(): void;
-  };
+  lease: WorldMonggleLease;
   remainingSec: number;
   sparkleX: number;
   sparkleY: number;
@@ -125,25 +89,11 @@ interface BeachSlotVisual {
 
 const BEACH_CULL_RADIUS_SQ = 115 * 115;
 
-export interface RestingMonggleCache {
-  list: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly x: number;
-    readonly z: number;
-    readonly baseId?: number | undefined;
-    readonly quaker?: "tori" | "bori" | "dori" | null | undefined;
-    readonly shape?: string | undefined;
-    readonly tone?: string | undefined;
-    readonly isCompanion?: boolean | undefined;
-  }[];
-}
-
 export function createShellSnackStage(
-  ctx: ShellSnackEngineContext,
+  ctx: WorldActivityEngineContext,
   tracker: BeachVisitTracker,
   restingCache?: RestingMonggleCache,
-) {
+): WorldActivityEngineStage {
   const root = new Group();
   root.name = "activity-shell-snack-share";
 
@@ -385,18 +335,21 @@ export function createShellSnackStage(
     });
 
     if (lease) {
-      lease.moveTo(payload.actorX, payload.actorZ, {
+      const livePos = lease.getPosition();
+      const fx = livePos ? livePos.x : payload.actorX;
+      const fz = livePos ? livePos.z : payload.actorZ;
+      lease.moveTo(fx, fz, {
         faceX: payload.playerX,
         faceZ: payload.playerZ,
       });
-      lease.emote(payload.emote);
+      lease.emote(payload.emote, 2.2);
       lease.speak(payload.speech, 4.4);
       activeLeases.push({
         lease,
         remainingSec: 4.3,
-        sparkleX: payload.actorX,
-        sparkleY: groundY + 1.05,
-        sparkleZ: payload.actorZ,
+        sparkleX: fx,
+        sparkleY: ctx.getGroundHeight(fx, fz) + 1.05,
+        sparkleZ: fz,
         sparkleHex: payload.burstColorHex,
         starSparkles: payload.starSparkles,
         nextSparkleSec: 0.35,
@@ -429,7 +382,7 @@ export function createShellSnackStage(
 
   return {
     root,
-    update(frame: ShellSnackEngineFrame) {
+    update(frame: WorldActivityEngineFrame) {
       // 항구 방문 전환 감지(떠났다가 돌아오면 매번 새 조개·표류물 배치)
       const harborDist = Math.hypot(frame.playerX - harbor.x, frame.playerZ - harbor.z);
       if (tracker.updatePlayerDistanceFromHarbor(harborDist)) {
@@ -437,7 +390,7 @@ export function createShellSnackStage(
       }
 
       // 쉬는 몽글 위치 스냅샷을 저빈도(0.25초)로 갱신해 동적 나누기 자리에 제공한다.
-      if (restingCache && ctx.getRestingMonggles) {
+      if (restingCache) {
         nextRestingRefreshSec -= frame.dt;
         if (nextRestingRefreshSec <= 0) {
           nextRestingRefreshSec = 0.25;
