@@ -74,11 +74,6 @@ export interface ConversationAvatarHeaderConfig {
   readonly section?: string | null;
   /** 이름에 대표 아바타의 시그니처 색상(말풍선 머리 `SpeakerName` 과 같은 식)을 입힌다. */
   readonly titleTone?: boolean;
-  /**
-   * 헤더가 처음 설 때 아바타 무대가 떠날 자리(뷰포트 좌표의 사각형, 예: 첫 화면 가운데 아바타). 호스트는 헤더가 마운트될 때 한 번만 읽어
-   * 무대를 그 자리·크기에서 제자리로 옮기고(FLIP), 아래 이름표는 이어서 피어나게 한다. 줄인 모션(OS 설정·가벼운 모션)이거나 null 이면 그대로 선다.
-   */
-  readonly entranceFrom?: () => DOMRectReadOnly | null;
 }
 
 export interface ConversationSurfaceDescriptor {
