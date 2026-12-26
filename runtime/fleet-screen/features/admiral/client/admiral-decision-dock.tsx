@@ -25,7 +25,6 @@ import { delegationObjectives } from "./openui-ports.js";
 
 const CARD_CAP_RATIO = 0.4;
 const FOLD_MS = 320;
-const QUICK_OPTION_MAX = 3;
 const HOST_SELECTOR = ".group-chat, .objectives-cm-fill, [data-decision-host]";
 
 export const ADMIRAL_ENDED_ASK_CODES: ReadonlySet<string> = new Set([
@@ -179,10 +178,11 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
     }),
     [askingCommodoreAlias, askingCommodoreId],
   );
+  const reason = formatAdmiralAttentionReason(item.ask.reason, language);
   const decision = useMemo<ConversationDecision>(() => ({
     draft,
     id: item.ask.id,
-    title: item.ask.questions[0]?.text ?? formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
+    title: item.ask.questions[0]?.text ?? reason ?? item.ask.reason,
     createdAt: 0,
     questions: item.ask.questions.map((question) => ({
       id: question.id,
@@ -196,10 +196,9 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
       })),
     })),
     answerMaxLength: MAX_DECISION_ANSWER_INPUT,
-    handed: {
-      label: ct("commodore.board.ask.reason"),
-      reason: formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
-    },
+    ...(reason && !item.ask.questions.some((question) => question.text.trim() === reason) ? {
+      handed: { label: ct("commodore.board.ask.reason"), reason },
+    } : {}),
     ...(open ? { open } : {}),
     answer: async (answers) => {
       try {
@@ -213,7 +212,7 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
         throw error;
       }
     },
-  }), [draft, item, ct, language, open, onEnded]);
+  }), [draft, item, ct, reason, open, onEnded]);
 
   if (!Card) return null;
   return (
@@ -349,48 +348,6 @@ function AdmiralAskDecisionCard({
   );
 }
 
-function AdmiralQuickAnswer({
-  item,
-  onAnswered,
-  onFailed,
-}: {
-  readonly item: AdmiralAskItem;
-  readonly onAnswered: (key: string) => void;
-  readonly onFailed: (error: unknown) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const question = item.ask.questions.length === 1 ? item.ask.questions[0]! : null;
-  if (!question || question.multiSelect || question.options.length < 2 || question.options.length > QUICK_OPTION_MAX) {
-    return null;
-  }
-
-  const pick = (optionId: string) => {
-    if (busy) return;
-    setBusy(true);
-    void answerAsk(item, [{ questionId: question.id, selectedOptionIds: [optionId], text: "" }])
-      .then(() => onAnswered(item.key))
-      .catch(onFailed)
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <>
-      {question.options.map((option, position) => (
-        <button
-          key={option.id}
-          type="button"
-          className={`commodore-decision-quick is-option${position === 0 ? " is-primary" : ""}`}
-          disabled={busy}
-          data-testid={`admiral-quick-option-${option.id}`}
-          onClick={() => pick(option.id)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </>
-  );
-}
-
 /**
  * 제독 위임의 미응답 질문(`openAsks`)을 사령관 대화와 동일한 입력창 상단 결정 셸로 조립한다.
  */
@@ -400,7 +357,6 @@ export function useAdmiralDecisionDock({
   directAsks,
   language,
   requestedAsk = null,
-  quickAnswersWhenExpanded = false,
   onEnded,
 }: {
   readonly delegations: readonly AdmiralDelegation[];
@@ -409,7 +365,6 @@ export function useAdmiralDecisionDock({
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
-  readonly quickAnswersWhenExpanded?: boolean;
   readonly onEnded?: (message: string) => void;
 }): AdmiralDecisionDock | null {
   const t = getAdmiralT(language);
@@ -502,13 +457,8 @@ export function useAdmiralDecisionDock({
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
 
-  const handleError = useCallback((error: unknown) => {
-    const code = error instanceof Error ? error.message : String(error);
-    if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
-      onEndedRef.current?.(t("admiral.conversation.askEnded"));
-      return;
-    }
-    onEndedRef.current?.(code || t("admiral.conversation.askFailed"));
+  const handleEnded = useCallback(() => {
+    onEndedRef.current?.(t("admiral.conversation.askEnded"));
   }, [t]);
 
   const markAnswered = useCallback((key: string) => {
@@ -553,28 +503,26 @@ export function useAdmiralDecisionDock({
       className={`commodore-decision-line${open ? " is-open is-compact" : ""}`}
       data-testid="admiral-decision-line"
     >
-      <span className="commodore-decision-nav">
-        <button
-          type="button"
-          disabled={items.length < 2}
-          aria-label={ct("commodore.decision.prev")}
-          onClick={() => go(-1)}
-        >
-          ‹
-        </button>
-        <span>{`${index + 1}/${items.length}`}</span>
-        <button
-          type="button"
-          disabled={items.length < 2}
-          aria-label={ct("commodore.decision.next")}
-          onClick={() => go(1)}
-        >
-          ›
-        </button>
-      </span>
-      {open
-        ? <span className="commodore-decision-sep" aria-hidden="true">·</span>
-        : <span className="commodore-decision-kind is-ask">{kindLabel}</span>}
+      {items.length > 1 ? (
+        <span className="commodore-decision-nav">
+          <button
+            type="button"
+            aria-label={ct("commodore.decision.prev")}
+            onClick={() => go(-1)}
+          >
+            ‹
+          </button>
+          <span>{`${index + 1}/${items.length}`}</span>
+          <button
+            type="button"
+            aria-label={ct("commodore.decision.next")}
+            onClick={() => go(1)}
+          >
+            ›
+          </button>
+        </span>
+      ) : null}
+      {!open && <span className="commodore-decision-kind is-ask">{kindLabel}</span>}
       <button
         type="button"
         className={`commodore-decision-title${open ? " is-compact" : ""}`}
@@ -583,17 +531,9 @@ export function useAdmiralDecisionDock({
         data-testid="admiral-decision-toggle"
         onClick={toggleDetail}
       >
-        <span className="commodore-decision-title-text">{open ? collapseLabel : heading}</span>
+        <span className="commodore-decision-title-text">{open ? `${currentSource} · ${collapseLabel}` : heading}</span>
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
-      {!open || quickAnswersWhenExpanded ? (
-        <AdmiralQuickAnswer
-          key={current.key}
-          item={current}
-          onAnswered={markAnswered}
-          onFailed={handleError}
-        />
-      ) : null}
     </div>
   );
 
@@ -607,7 +547,7 @@ export function useAdmiralDecisionDock({
             draft={draft}
             language={language}
             focusNonce={open && cardFocusRequest?.key === current.key ? cardFocusRequest.nonce : null}
-            onEnded={handleError}
+            onEnded={handleEnded}
             onAnswered={markAnswered}
           />
         ) : null}
