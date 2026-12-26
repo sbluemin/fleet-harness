@@ -160,6 +160,21 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 .settings-modal-search-clear:hover { background: var(--wash-hover); color: var(--text-primary); }
 .settings-modal-search-clear:focus-visible { box-shadow: var(--focus-face); }
 
+.settings-modal-find {
+  flex: none;
+  margin-right: -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-sm)/1.4 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-modal-find:hover { background: var(--wash-hover); color: var(--text-primary); }
+.settings-modal-find:focus-visible { box-shadow: var(--focus-face); }
+
 .settings-modal-tabs {
   display: flex;
   flex-direction: column;
@@ -900,13 +915,3 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
     padding-inline: 16px;
   }
 }
-
-.settings-modal-find {
-  align-self: flex-end;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  font-size: var(--t-sm);
-  color: var(--text-secondary);
-}
-.settings-modal-find:hover { background: var(--wash-hover); }
-.settings-modal-find:focus-visible { box-shadow: var(--focus-face); }
