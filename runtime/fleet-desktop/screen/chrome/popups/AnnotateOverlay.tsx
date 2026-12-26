@@ -212,77 +212,59 @@ function wrapAnnotatePinText(
   return lines.length > 0 ? lines : [""];
 }
 
-export function drawAnnotatePin(
+// A free row starts at the preferred position or just beyond an occupied edge.
+// Scan horizontal gaps on those rows, keeping the nearest available position.
+function placeAnnotation(
+  preferred: ViewportRect,
+  occupied: readonly ViewportRect[],
+  canvas: HTMLCanvasElement,
+  margin: number,
+  gap: number,
+): ViewportRect {
+  const { width, height } = preferred;
+  const maxX = canvas.width - margin - width;
+  const maxY = canvas.height - margin - height;
+  const x = Math.max(margin, Math.min(preferred.x, maxX));
+  const y = Math.max(margin, Math.min(preferred.y, maxY));
+  let best = { x, y, width, height };
+  let distance = Infinity;
+  const sorted = [...occupied].sort((a, b) => a.x - b.x);
+  const rows = [y];
+  for (const box of sorted) rows.push(box.y + box.height + gap, box.y - gap - height);
+
+  for (const top of rows) {
+    if (top < margin || top > maxY || Math.abs(top - y) >= distance) continue;
+    let left = margin;
+    const consider = (right: number): void => {
+      if (right < left) return;
+      const candidate = Math.max(left, Math.min(x, right));
+      const d = Math.hypot(candidate - x, top - y);
+      if (d < distance) {
+        best = { x: candidate, y: top, width, height };
+        distance = d;
+      }
+    };
+    for (const box of sorted) {
+      if (top >= box.y + box.height + gap || top <= box.y - gap - height) continue;
+      consider(box.x - gap - width);
+      left = Math.max(left, box.x + box.width + gap);
+    }
+    consider(maxX);
+  }
+  return best;
+}
+
+function drawPinNumber(
   ctx: CanvasRenderingContext2D,
-  pin: AnnotatePin,
   n: number,
+  x: number,
+  y: number,
+  radius: number,
   scale: number,
   color: string,
-  canvasWidth: number,
-  canvasHeight?: number,
 ): void {
-  const x = pin.x * scale;
-  const y = pin.y * scale;
-  const r = 11 * scale;
-  ctx.font = `500 ${12 * scale}px system-ui, sans-serif`;
-  ctx.textBaseline = "middle";
-  const padX = 6 * scale;
-  const padY = 3 * scale;
-  const lineHeight = 16 * scale;
-  const gap = 6 * scale;
-  const margin = 4 * scale;
-
-  const usableCanvasWidth = Math.max(24 * scale, canvasWidth - margin * 2);
-  const maxBoxWidth = Math.min(canvasWidth * 0.6, usableCanvasWidth);
-  const maxTextWidth = Math.max(12 * scale, maxBoxWidth - padX * 2);
-  const lines = wrapAnnotatePinText(ctx, pin.text, maxTextWidth);
-  const longestLineWidth = lines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0);
-  const w = Math.min(maxBoxWidth, Math.max(longestLineWidth + padX * 2, 24 * scale));
-  const boxHeight = Math.max(22 * scale, lines.length * lineHeight + padY * 2);
-
-  let left: number;
-  if (x + r + gap + w <= canvasWidth - margin) {
-    left = x + r + gap;
-  } else if (x - r - gap - w >= margin) {
-    left = x - r - gap - w;
-  } else {
-    left = Math.max(margin, Math.min(x + r + gap, canvasWidth - margin - w));
-    if (left < 0) left = 0;
-  }
-
-  const effectiveHeight =
-    canvasHeight !== undefined && canvasHeight > 0 ? canvasHeight : (ctx.canvas?.height ?? 0);
-  let top = y - boxHeight / 2;
-  if (effectiveHeight > 0) {
-    top = Math.max(margin, Math.min(top, effectiveHeight - margin - boxHeight));
-    if (top < 0) top = 0;
-  }
-
-  ctx.fillStyle = "#ffffff";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5 * scale;
   ctx.beginPath();
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(left, top, w, boxHeight, 4 * scale);
-  } else {
-    ctx.rect(left, top, w, boxHeight);
-  }
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(left, top, w, boxHeight);
-  ctx.clip();
-  ctx.fillStyle = "#111111";
-  ctx.textAlign = "left";
-  lines.forEach((line, index) => {
-    ctx.fillText(line, left + padX, top + padY + lineHeight * (index + 0.5));
-  });
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   ctx.lineWidth = 2 * scale;
@@ -291,7 +273,75 @@ export function drawAnnotatePin(
   ctx.fillStyle = "#ffffff";
   ctx.font = `700 ${12 * scale}px system-ui, sans-serif`;
   ctx.textAlign = "center";
-  ctx.fillText(String(n), x, y);
+  ctx.fillText(String(n), x, y, radius * 1.6);
+}
+
+export function drawAnnotatePins(
+  ctx: CanvasRenderingContext2D,
+  pins: readonly AnnotatePin[],
+  scale: number,
+  color: string,
+): void {
+  const r = 11 * scale;
+  const padX = 6 * scale;
+  const padY = 3 * scale;
+  const lineHeight = 16 * scale;
+  const gap = 6 * scale;
+  const margin = 4 * scale;
+  const occupied: ViewportRect[] = [];
+  const anchors = pins.map((pin) => {
+    const box = placeAnnotation({
+      x: pin.x * scale - r, y: pin.y * scale - r, width: 2 * r, height: 2 * r,
+    }, occupied, ctx.canvas, margin, 2 * scale);
+    occupied.push(box);
+    return box;
+  });
+
+  const numberWidth = pins.length > 1 ? 20 * scale : 0;
+  const maxBoxWidth = Math.max(1, Math.min(ctx.canvas.width * 0.6, ctx.canvas.width - margin * 2));
+  const maxTextWidth = Math.max(1, maxBoxWidth - padX * 2 - numberWidth);
+  ctx.textBaseline = "middle";
+  pins.forEach((pin, index) => {
+    const anchor = anchors[index]!;
+    ctx.font = `500 ${12 * scale}px system-ui, sans-serif`;
+    const lines = wrapAnnotatePinText(ctx, pin.text, maxTextWidth);
+    const longest = lines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0);
+    const width = Math.min(maxBoxWidth, Math.max(longest + padX * 2 + numberWidth, 24 * scale));
+    const height = lines.length * lineHeight + padY * 2;
+    const right = anchor.x + anchor.width + gap;
+    const preferred = pins.length > 1
+      ? { x: anchor.x, y: anchor.y + anchor.height + gap }
+      : {
+          x: right + width <= ctx.canvas.width - margin ? right : anchor.x - gap - width,
+          y: anchor.y + r - height / 2,
+        };
+    const box = placeAnnotation({ ...preferred, width, height }, occupied, ctx.canvas, margin, gap);
+    occupied.push(box);
+    const { x, y } = box;
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5 * scale;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, width, height, 4 * scale);
+    else ctx.rect(x, y, width, height);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    ctx.fillStyle = "#111111";
+    ctx.textAlign = "left";
+    lines.forEach((line, i) => {
+      ctx.fillText(line, x + padX + numberWidth, y + padY + lineHeight * (i + 0.5));
+    });
+    if (numberWidth) drawPinNumber(ctx, index + 1, x + r, y + r, 9 * scale, scale, color);
+    ctx.restore();
+  });
+
+  // Even if the canvas cannot fit every comment, keep the pins above all ink and labels.
+  anchors.forEach(({ x, y }, index) => drawPinNumber(ctx, index + 1, x + r, y + r, r, scale, color));
 }
 
 function isAnnotateElementInfo(value: unknown): value is AnnotateElementInfo {
@@ -331,11 +381,12 @@ async function defaultComposeAnnotatedPng(
       }
       ctx.drawImage(image, 0, 0, out.width, out.height);
       const factor = shot.width > 0 ? out.width / shot.width : 1;
-      let pinNumber = 0;
+      const pins: AnnotatePin[] = [];
       for (const mark of marks) {
         if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, factor);
-        else drawAnnotatePin(ctx, mark.pin, ++pinNumber, factor, pinColor, out.width, out.height);
+        else pins.push(mark.pin);
       }
+      drawAnnotatePins(ctx, pins, factor, pinColor);
       const encoded = out.toDataURL("image/png").split(",")[1] ?? "";
       resolve(encoded || shot.data);
     };
