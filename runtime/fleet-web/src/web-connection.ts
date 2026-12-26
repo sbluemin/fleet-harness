@@ -118,7 +118,7 @@ function isLoopbackHostname(hostname: string): boolean {
     || lower.startsWith("127.");
 }
 
-function defaultLocation(): WebConnectionLocation {
+export function defaultLocation(): WebConnectionLocation {
   if (typeof window !== "undefined" && window.location) {
     return {
       protocol: window.location.protocol,
@@ -138,7 +138,7 @@ function defaultClosedStorage(loopback: boolean): ClosedFlagStore | null {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -167,7 +167,7 @@ function parseRetryAfterMs(response: Response): number | null {
   return null;
 }
 
-async function readClonedJson(response: Response): Promise<Record<string, unknown> | null> {
+export async function readClonedJson(response: Response): Promise<Record<string, unknown> | null> {
   try {
     const parsed: unknown = await response.clone().json();
     return isRecord(parsed) ? parsed : null;
@@ -198,23 +198,22 @@ function createWebClosedFlag(store: ClosedFlagStore | null): ClosedFlag {
   };
 }
 
-/**
- * Browser same-origin `ConnectionTransport` adapter (contract sections 7, 7.1 and 7.2).
- * Loopback sets `join: null` (home server); remote sends cookie-authenticated `POST /api/v1/join`.
- */
-export function createWebTransport(options: CreateWebTransportOptions = {}): ConnectionTransport {
-  const loc = options.location ?? defaultLocation();
-  const isLoopback = options.isLoopback ?? isLoopbackHostname(loc.hostname);
+/** HTTP and ticketed sockets share an origin. Each entry owns its join and presence policy. */
+export function createWebChannels(
+  options: Pick<CreateWebTransportOptions, "fetch" | "createWebSocket" | "onStatusName">,
+  loc: WebConnectionLocation,
+  prefix: string,
+  presenceHeader: () => string,
+) {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
   const createWebSocketImpl = options.createWebSocket
     ?? ((url: string) => new globalThis.WebSocket(url) as unknown as BrowserWebSocketLike);
-  const closedStorage = options.closedStorage !== undefined ? options.closedStorage : defaultClosedStorage(isLoopback);
 
   async function request(path: string, init?: RequestInit): Promise<Response> {
     const normalized = assertContractPath(path);
     let response: Response;
     try {
-      response = await fetchImpl(normalized, init);
+      response = await fetchImpl(prefix ? prefix + normalized : normalized, init);
     } catch (error) {
       if (init?.signal?.aborted) throw error;
       throw createTransportError("unreachable", error instanceof Error ? error.message : "Network error");
@@ -231,6 +230,61 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
     }
     return response;
   }
+
+  function openSocket(
+    kind: SocketKind,
+    fields: Readonly<Record<string, string>>,
+  ): Promise<OpenedSocket> {
+    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    const wsPath = kind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_WS_PATH
+      : kind === "events"
+        ? EVENTS_WS_PATH
+        : AGENT_WS_PATH;
+    return openTicketedSocket(
+      {
+        requestTicket: (ticketPath, body) =>
+          fetchImpl(prefix ? prefix + assertContractPath(ticketPath) : ticketPath, {
+            method: "POST",
+            headers: kind === "events"
+              ? {
+                "Content-Type": "application/json",
+                [PRESENCE_NEGOTIATION_HEADER]: presenceHeader(),
+              }
+              : { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        openWithTicket: (ticket) =>
+          createWebSocketImpl(`${wsProtocol}//${loc.host}${prefix}${wsPath}?ticket=${encodeURIComponent(ticket)}`),
+      },
+      kind,
+      fields,
+    );
+  }
+
+  function mediaUrl(path: string): string {
+    // Same-origin relative contract path only; never carries another console's origin, host or port.
+    const normalized = assertContractPath(path);
+    return prefix ? prefix + normalized : normalized;
+  }
+
+  return { fetchImpl, request, openSocket, mediaUrl };
+}
+
+/**
+ * Browser same-origin `ConnectionTransport` adapter (contract sections 7, 7.1 and 7.2).
+ * Loopback sets `join: null` (home server); remote sends cookie-authenticated `POST /api/v1/join`.
+ */
+export function createWebTransport(options: CreateWebTransportOptions = {}): ConnectionTransport {
+  const loc = options.location ?? defaultLocation();
+  const isLoopback = options.isLoopback ?? isLoopbackHostname(loc.hostname);
+  const { fetchImpl, request, openSocket, mediaUrl } = createWebChannels(
+    options,
+    loc,
+    "",
+    () => resolveWebPresenceHeader(isLoopback),
+  );
+  const closedStorage = options.closedStorage !== undefined ? options.closedStorage : defaultClosedStorage(isLoopback);
 
   const join: ((cause: JoinCause) => Promise<JoinOutcome>) | null = isLoopback
     ? null
@@ -266,42 +320,6 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
       }
       return { kind: "unreachable", retryAfterMs: null };
     };
-
-  function openSocket(
-    kind: SocketKind,
-    fields: Readonly<Record<string, string>>,
-  ): Promise<OpenedSocket> {
-    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-    const wsPath = kind === "remote-stream"
-      ? REMOTE_STREAM_VIEWER_WS_PATH
-      : kind === "events"
-        ? EVENTS_WS_PATH
-        : AGENT_WS_PATH;
-    return openTicketedSocket(
-      {
-        requestTicket: (ticketPath, body) =>
-          fetchImpl(ticketPath, {
-            method: "POST",
-            headers: kind === "events"
-              ? {
-                "Content-Type": "application/json",
-                [PRESENCE_NEGOTIATION_HEADER]: resolveWebPresenceHeader(isLoopback),
-              }
-              : { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-        openWithTicket: (ticket) =>
-          createWebSocketImpl(`${wsProtocol}//${loc.host}${wsPath}?ticket=${encodeURIComponent(ticket)}`),
-      },
-      kind,
-      fields,
-    );
-  }
-
-  function mediaUrl(path: string): string {
-    // Same-origin relative contract path only; never carries another console's origin, host or port.
-    return assertContractPath(path);
-  }
 
   return {
     request,

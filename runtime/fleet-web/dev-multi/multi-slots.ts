@@ -1,33 +1,27 @@
-import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
-import {
-  PRESENCE_NEGOTIATION_HEADER,
-  formatPresenceNegotiationHeader,
-} from "@fleet-console/protocol/foundation/presence/contract";
-import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { formatPresenceNegotiationHeader } from "@fleet-console/protocol/foundation/presence/contract";
 import {
   createConnection,
-  createTransportError,
-  openTicketedSocket,
   type ClosedFlag,
   type ConnectionTransport,
   type CreateConnectionOptions,
   type JoinCause,
   type JoinOutcome,
   type ManagedConnection,
-  type RawSocket,
 } from "@fleet-console/screen/connection";
 import type {
   ConnectionSlot,
-  OpenedSocket,
   ScreenSlots,
   ServerAddResult,
   ServerConnection,
   ServerManagement,
-  SocketKind,
 } from "@fleet-console/screen/slots";
 
 import {
   createSlotValue,
+  createWebChannels,
+  defaultLocation,
+  isRecord,
+  readClonedJson,
   type BrowserWebSocketLike,
   type MutableSlotValue,
   type WebConnectionLocation,
@@ -43,8 +37,6 @@ import {
   type InstallWebConnectionWakeOptions,
 } from "../src/web-wake.js";
 
-const AGENT_WS_PATH = "/api/v1/agent/ws";
-const STATUS_PATH = "/api/v1/status";
 const CONTROL_PREFIX = "/_multi";
 const EXTERNAL_ADD_EVENT = "fleet-dev-multi:external-add";
 
@@ -122,43 +114,8 @@ interface InternalServerRecord {
   readonly disposeWake: () => void;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function defaultLocation(): WebConnectionLocation {
-  if (typeof window !== "undefined" && window.location) {
-    return {
-      protocol: window.location.protocol,
-      host: window.location.host,
-      hostname: window.location.hostname,
-    };
-  }
-  return { protocol: "http:", host: "127.0.0.1", hostname: "127.0.0.1" };
-}
-
-function assertContractPath(path: string): string {
-  if (!path.startsWith("/api/v1/")) {
-    throw new Error(`Invalid contract path: ${path}`);
-  }
-  const pathname = path.split(/[?#]/u, 1)[0] ?? "";
-  if (pathname.includes("\\") || pathname.split("/").includes("..")) {
-    throw new Error(`Invalid contract path: ${path}`);
-  }
-  return path;
-}
-
 export function relayPrefixForServer(serverId: string): string {
   return `/s/${encodeURIComponent(serverId)}`;
-}
-
-async function readClonedJson(response: Response): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await response.clone().json();
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 function parseJoinOutcome(body: Record<string, unknown> | null): JoinOutcome {
@@ -188,10 +145,12 @@ export function createMultiServerTransport(
 ): ConnectionTransport {
   const { serverId, kind } = options;
   const prefix = relayPrefixForServer(serverId);
-  const loc = options.location ?? defaultLocation();
-  const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const createWebSocketImpl = options.createWebSocket
-    ?? ((url: string) => new globalThis.WebSocket(url) as unknown as RawSocket);
+  const { fetchImpl, request, openSocket, mediaUrl } = createWebChannels(
+    options,
+    options.location ?? defaultLocation(),
+    prefix,
+    () => formatPresenceNegotiationHeader("browser"),
+  );
 
   let closedState = Boolean(options.initiallyClosed);
   const closedFlag: ClosedFlag = {
@@ -200,28 +159,6 @@ export function createMultiServerTransport(
       closedState = next;
     },
   };
-
-  async function request(path: string, init?: RequestInit): Promise<Response> {
-    const normalized = assertContractPath(path);
-    let response: Response;
-    try {
-      response = await fetchImpl(`${prefix}${normalized}`, init);
-    } catch (error) {
-      if (init?.signal?.aborted) throw error;
-      throw createTransportError("unreachable", error instanceof Error ? error.message : "Network error");
-    }
-    if (
-      options.onStatusName
-      && response.ok
-      && (normalized === STATUS_PATH || normalized.startsWith(`${STATUS_PATH}?`))
-    ) {
-      const body = await readClonedJson(response);
-      if (typeof body?.name === "string" && body.name.trim().length > 0) {
-        options.onStatusName(body.name.trim());
-      }
-    }
-    return response;
-  }
 
   const join: ((cause: JoinCause) => Promise<JoinOutcome>) | null = kind === "home"
     ? null
@@ -239,43 +176,6 @@ export function createMultiServerTransport(
       const body = await readClonedJson(response);
       return parseJoinOutcome(body);
     };
-
-  function openSocket(
-    socketKind: SocketKind,
-    fields: Readonly<Record<string, string>>,
-  ): Promise<OpenedSocket> {
-    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-    const wsPath = socketKind === "remote-stream"
-      ? REMOTE_STREAM_VIEWER_WS_PATH
-      : socketKind === "events"
-        ? EVENTS_WS_PATH
-        : AGENT_WS_PATH;
-    return openTicketedSocket(
-      {
-        requestTicket: (ticketPath, body) =>
-          fetchImpl(`${prefix}${assertContractPath(ticketPath)}`, {
-            method: "POST",
-            headers: socketKind === "events"
-              ? {
-                "Content-Type": "application/json",
-                [PRESENCE_NEGOTIATION_HEADER]: formatPresenceNegotiationHeader("browser"),
-              }
-              : { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-        openWithTicket: (ticket) =>
-          createWebSocketImpl(
-            `${wsProtocol}//${loc.host}${prefix}${wsPath}?ticket=${encodeURIComponent(ticket)}`,
-          ),
-      },
-      socketKind,
-      fields,
-    );
-  }
-
-  function mediaUrl(path: string): string {
-    return `${prefix}${assertContractPath(path)}`;
-  }
 
   return {
     request,
