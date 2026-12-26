@@ -56,7 +56,7 @@ const currentTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -463,7 +463,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     groupKey,
     restrictToGroup: caller.restrictToGroup,
     label,
-    previewId: prev?.previewId ?? Symbol(),
+    previewId: prev?.previewId ?? crypto.randomUUID(),
     cursor: prev?.cursor ?? null,
     overlayUrl: "",
     overlayActive: false,
@@ -798,6 +798,31 @@ async function handlePreview(owner, participant, input) {
   return data ? { tabId, data } : { tabId };
 }
 
+// Recording follows one uninterrupted control lease, never the next selected
+// tab. Do not acquire control, move tabs or start/stop the preview screencast.
+async function handleRecordFrame(caller, input) {
+  const { owner, participant, groupKey } = caller;
+  const { rec, tab } = await resolveTargetTab(caller, input);
+  const key = participantKey(owner, participant);
+  const controlId = input.controlId ?? controlByChromeTab.get(tab.id)?.previewId;
+  async function check() {
+    const live = await getChromeTabSafe(tab.id);
+    const ctrl = controlByChromeTab.get(tab.id);
+    if (!live || !ctrl || ctrl.previewId !== controlId || ctrl.owner !== owner || ctrl.participant !== participant
+      || ctrl.groupKey !== groupKey || currentTabByParticipant.get(key) !== rec.opaqueId
+      || !canAccess(caller, rec, live) || !canAccess(ctrl, rec, live)
+      || isRestrictedUrl(live.url) || (live.pendingUrl && isRestrictedUrl(live.pendingUrl))) {
+      throw new Error("record_chrome_access_lost");
+    }
+  }
+  return withQueue(tabQueues, tab.id, async () => {
+    await check();
+    const { data } = await runAction(tab.id, "capture", { region: input.region, hideOverlay: true });
+    await check();
+    return { data, controlId };
+  });
+}
+
 function assertPageSelected(caller, rec, tab) {
   if (!rec.createdByAi && keyOfGroup(tab.groupId) !== caller.groupKey && !controlByChromeTab.has(tab.id)) {
     throw new Error("chrome_select_user_tab_first");
@@ -1003,6 +1028,7 @@ async function dispatchCommand(cmd) {
     throw new Error("participant_required");
   }
 
+  if (action === "record_frame") return handleRecordFrame(caller, input);
   const group = groupByKey.get(caller.groupKey);
   if (action !== "preview" && group?.groupId != null && group.groupLabel !== caller.groupLabel) {
     await ensureAiGroupForTab(caller, {});

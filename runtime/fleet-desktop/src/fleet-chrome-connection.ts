@@ -3,6 +3,7 @@ import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, isFleetChromeRequest, type Fleet
 import { managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.js";
+import { createChromeRecorder } from "./fleet-chrome/record.js";
 import type { FleetChromeHost } from "./fleet-chrome/host.js";
 
 /** One native host serves only proven local and WSL managers. Never forward a Console token to Chrome. */
@@ -17,6 +18,7 @@ export function connectFleetChrome(host: FleetChromeHost) {
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal]);
       // The extension can outlive a Console restart. Release only this stream's participants.
+      const recorder = createChromeRecorder(host);
       const active = new Map<string, string>();
       let channel: string | undefined;
       let lastStatus = "";
@@ -67,7 +69,8 @@ export function connectFleetChrome(host: FleetChromeHost) {
           for (const [id, current] of active) if (current === owner) active.delete(id);
         } else if (command.action === "release") active.delete(participant);
         else if (command.action !== "setup" && command.action !== "copy") active.set(participant, owner);
-        void host.run({ ...command, owner, participant })
+        const request = { ...command, owner, participant };
+        void (command.action === "record" ? recorder.run(request) : host.run(request))
           .catch((): FleetChromeResult => ({ error: "chrome_command_failed" }))
           .then(async (result) => { await report(); await post({ id, result }); });
       }
@@ -84,6 +87,7 @@ export function connectFleetChrome(host: FleetChromeHost) {
       } catch { /* The manager restarted or revoked its proof. Never replay a request. */ }
       finally {
         reset();
+        recorder.dispose();
         clearInterval(heartbeat);
         clearTimeout(watchdog);
         for (const [participant, owner] of active) {

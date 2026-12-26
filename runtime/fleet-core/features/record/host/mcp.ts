@@ -25,7 +25,7 @@ function failure(error: string, issues?: unknown) {
   return { content: [{ type: "text", text: JSON.stringify({ error, issues }) }], isError: true };
 }
 
-/** 녹화 전용 토큰으로 다른 세션의 탭이나 보기를 선택할 수 없다. 호출자의 기존 두 연결만 신원을 푼다. */
+/** 녹화 전용 토큰으로 다른 세션의 탭이나 보기를 선택할 수 없다. 호출자의 기존 연결만 신원을 푼다. */
 export function createRecordMcpHost(deps: RecordMcpDeps) {
   const specs = createRecordToolSpecs(deps);
   const connections = new Set<RecordConnection>();
@@ -54,17 +54,17 @@ export function createRecordMcpHost(deps: RecordMcpDeps) {
   }));
 
   return {
-    bindCommodore(browser: BrowserPluginConnection, computer: ComputerUsePluginConnection | undefined, session: AbortSignal, turn: () => AbortSignal | undefined, onRecorded?: RecordToolCtx["onRecorded"]): AgentToolGroup | null {
+    bindCommodore(browser: BrowserPluginConnection, computer: ComputerUsePluginConnection | undefined, session: AbortSignal, turn: () => AbortSignal | undefined, onRecorded?: RecordToolCtx["onRecorded"], chrome?: BrowserPluginConnection): AgentToolGroup | null {
       if (!available()) return null;
       const bound = AbortSignal.any([shutdown.signal, session]);
       return { name: SERVER, tools: tools(() => {
         const lifetime = turn();
         const place = browser.recordCaller();
-        if (!lifetime || !place) return null;
-        return { objectiveId: null, ...(onRecorded ? { onRecorded } : {}), browser: place, computer: () => computer?.recordCaller() ?? null, session: bound, lifetime };
+        if (!lifetime || (!place && !chrome?.recordCaller())) return null;
+        return { objectiveId: null, ...(onRecorded ? { onRecorded } : {}), browser: place, chrome: chrome?.chromeRecording, computer: () => computer?.recordCaller() ?? null, session: bound, lifetime };
       }) };
     },
-    connect(browser: BrowserMcpConnection, computer: ComputerUseMcpConnection | undefined, turn: (id: string) => AbortSignal | undefined, onRecorded?: (id: string, bytes: Buffer, turn: AbortSignal) => Promise<void> | undefined): RecordConnection {
+    connect(browser: BrowserMcpConnection, computer: ComputerUseMcpConnection | undefined, turn: (id: string) => AbortSignal | undefined, onRecorded?: (id: string, bytes: Buffer, turn: AbortSignal) => Promise<void> | undefined, chrome?: BrowserMcpConnection): RecordConnection {
       if (shutdown.signal.aborted) throw new Error("Record MCP disposed");
       const sessions = new Map<string, { controller: AbortController; signal: AbortSignal }>();
       const registry = createMcpToolRegistry();
@@ -76,8 +76,9 @@ export function createRecordMcpHost(deps: RecordMcpDeps) {
         const lifetime = turn(objectiveId);
         if (!state || !lifetime || !deps.isParticipant(objectiveId)) return null;
         const place = browser.recordCaller(label);
-        if (!place) return null;
-        return { objectiveId, ...(onRecorded ? { onRecorded: (bytes: Buffer) => onRecorded(objectiveId, bytes, lifetime) } : {}), browser: place, computer: () => computer?.recordCaller(label) ?? null, session: state.signal, lifetime };
+        if (!place && !chrome?.recordCaller(label)) return null;
+        const recordChrome = chrome?.chromeRecording;
+        return { objectiveId, ...(onRecorded ? { onRecorded: (bytes: Buffer) => onRecorded(objectiveId, bytes, lifetime) } : {}), browser: place, chrome: recordChrome && ((tabId) => recordChrome(label, tabId)), computer: () => computer?.recordCaller(label) ?? null, session: state.signal, lifetime };
       })) {
         registry.registerAgentTool({
           id: tool.name, tag: tool.name, title: tool.name, description: tool.description, parameters: tool.inputSchema,

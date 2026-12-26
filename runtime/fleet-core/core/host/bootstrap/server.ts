@@ -1336,7 +1336,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isParticipant: (id) => objectives?.isParticipantSession(id) === true,
     available: () => {
       const { connected, platform } = readExecutionHost();
-      return connected && (platform === "darwin" || platform === "win32") && (browserService.canRecord() || computerUseRelay.hello()?.recording === true);
+      return connected && (platform === "darwin" || platform === "win32") && (browserService.canRecord() || computerUseRelay.hello()?.recording === true || chrome.connected());
     },
   }) : undefined;
   const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";

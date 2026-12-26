@@ -3,7 +3,7 @@ import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@flee
 import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import {
-  FLEET_CHROME_LIMIT,
+  FLEET_CHROME_LIMIT, isDesktopRecordReply,
   commodoreBrowserSpaceId,
   commodoreOfBrowserSpace,
   type FleetChromeCommand,
@@ -19,6 +19,7 @@ import {
   SESSION_BROWSER_OWNER_PREFIX,
   describeArgumentIssue,
   normalizeBrowserToolArgs,
+  type ChromeRecording,
   type BrowserMcpConnection,
   type BrowserMcpDeps,
   type BrowserPluginConnection,
@@ -850,6 +851,28 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     }
   };
 
+  // Pin the same trusted group as ordinary actions. Entering/leaving shared
+  // mode releases live control, so the extension also invalidates the frame source.
+  function recording(caller: ChromeCaller | null, tabId?: string): ChromeRecording {
+    if (!caller || sharedGroup.lost(caller.participant)) throw new Error("record_chrome_access_required");
+    const { participant } = caller;
+    const shared = sharedGroup.holds(participant);
+    const group = shared
+      ? { owner: sharedKey(), groupKey: sharedKey(), restrictToGroup: true }
+      : { owner: caller.owner, groupKey: caller.groupKey, restrictToGroup: caller.restrictToGroup };
+    return async (command, signal) => {
+      if (command.action !== "cancel" && (sharedGroup.lost(participant) || sharedGroup.holds(participant) !== shared)) {
+        throw new Error("record_chrome_access_required");
+      }
+      const result = await deps.chrome.run({
+        ...group, participant, action: "record", input: { command, tabId },
+      }, signal);
+      if (result.error) throw new Error(result.error);
+      if (!isDesktopRecordReply(result.value)) throw new Error("record_invalid_result");
+      return result.value;
+    };
+  }
+
   let disposed = false;
 
   function connectPluginSession(options: BrowserPluginOptions, admiral: boolean): BrowserPluginConnection {
@@ -907,6 +930,8 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     });
 
     const connection: BrowserPluginConnection = {
+      chromeRecording: (tabId) => recording(!closed && enabled()
+        ? { owner, participant, spaceId, groupKey, restrictToGroup: false } : null, tabId),
       recordCaller: () => (!closed && enabled() && deps.chrome.connected()
         ? { browserId: FLEET_CHROME_MCP_SERVER, participantId: participant, spaceId, ownerId: owner }
         : null),
@@ -1009,6 +1034,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         manager.cleanup();
       };
       const connection: BrowserMcpConnection = {
+        chromeRecording: (label, tabId) => recording(closed ? null : resolveObjectiveCaller(deps, label), tabId),
         recordCaller: (label) => {
           if (closed || !deps.chrome.connected()) return null;
           const caller = resolveObjectiveCaller(deps, label);
