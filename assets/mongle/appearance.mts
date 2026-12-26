@@ -1,4 +1,4 @@
-// Renderer inputs shared by the browser, the World (via the UI exports) and the native asset packer.
+// Renderer inputs shared by the browser and the World (via the UI exports).
 // Keep this module independent of the DOM, application hosts and transport contracts.
 export const PLUSH_VIVID_TONES = {
   crimson:  [0.96, 0.24, 0.30],

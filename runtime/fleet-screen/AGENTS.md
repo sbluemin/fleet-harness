@@ -15,7 +15,7 @@
 
 ## Package boundaries
 
-- Import rule R3/R1/R6: `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-mobile`, `fleet-console`, or any Node-only part of `fleet-protocol`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and non-Node-only `@fleet-console/protocol` exports.
+- Import rule R3/R1/R6: `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-console`, or any Node-only part of `fleet-protocol`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and non-Node-only `@fleet-console/protocol` exports.
 - Platform neutrality and slots: the screen never detects its runtime from the user agent, a global, or a URL, and receives all runtime capabilities through `ScreenSlots` (`slots/index.ts`, with absent capabilities represented as `null`; OS keyboard conventions are allowed in one module of `fleet-screen` only; see [section 6](../../docs/arch-transition-contract.md#6-slots)).
 - See [Domain boundaries](../fleet-core/AGENTS.md#domain-boundaries) for feature ownership, global/window chrome, and feature-pane boundaries, [Security and state constraints](../fleet-core/AGENTS.md#security-and-state-constraints) for browser DTO/static-asset sensitive-data limits and volatile browser preferences, and [Shared contract placement](../fleet-protocol/AGENTS.md#shared-contract-placement) for browser Node-free and shared-contract rules.
 

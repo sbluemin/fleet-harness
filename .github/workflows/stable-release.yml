@@ -259,8 +259,6 @@ jobs:
             echo "release_committed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # 모바일 테스터 배포는 별도 Mobile Release 워크플로에서 수동으로만 실행한다.
-
       - name: Update version and changelog
         if: needs.resolve.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
         env:
@@ -564,9 +562,6 @@ jobs:
       desktop_version: ${{ needs.resolve.outputs.desktop_version }}
       tag: ${{ needs.resolve.outputs.next_tag }}
     secrets: inherit
-
-  # 모바일 배포(mobile-build, mobile-tag)는 구 RN·Expo·WebView 셸 제거와 함께 비활성화되었다.
-  # 네이티브 모바일 릴리스 및 앱 ID·서명 승계는 사람의 명시적 결정 전까지 재개하지 않는다.
 
   # desktop 무변경 릴리스 → 직전 릴리스의 셸 설치본을 그대로 초안 Release에 이월한다.
   # 바이트 동일 복사라 서명/노터라이즈가 유지되고, 직전 릴리스에서 받으므로 무변경이 연속돼도

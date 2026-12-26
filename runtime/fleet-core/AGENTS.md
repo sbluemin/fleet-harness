@@ -14,7 +14,7 @@
 
 ## Package boundaries
 
-- Import rule R2/R6: `fleet-core` never imports `fleet-screen`, `fleet-web`, `fleet-desktop`, or `fleet-mobile`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and `@fleet-console/protocol` (including Node-only parts).
+- Import rule R2/R6: `fleet-core` never imports `fleet-screen`, `fleet-web`, `fleet-desktop`, or `fleet-console`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and `@fleet-console/protocol` (including Node-only parts).
 - See [Shared contract placement](../fleet-protocol/AGENTS.md#shared-contract-placement) for host API/implementation and shared-contract placement rules, and [Distribution constraints](../fleet-console/AGENTS.md#distribution-constraints) for published bundle, `./desktop-protocol`, Node 22.23.1 floor, and separately bundled `tsup.config.ts` entry constraints.
 
 ## Domain boundaries

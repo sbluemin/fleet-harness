@@ -19,7 +19,7 @@ test("a nested source change reaches manifest consumers and Core's packaged Cons
   const result = impact("runtime/fleet-screen/foundation/ui/src/selection.ts");
   assert.equal(result.mode, "affected");
   assert.deepEqual(result.packages, [console, desktop, core, screen, ui, web].sort());
-  assert.equal(impact("runtime/fleet-mobile/native/android/app/build.gradle.kts").mode, "all");
+  assert.equal(impact("runtime/unknown/build.config.js").mode, "all");
 });
 
 test("release fragments do not widen workspace checks", () => {
@@ -34,7 +34,7 @@ test("skill-only changes check direct fixture consumers without narrowing mixed 
   const script = `${scripts}/seed/group-scale.mjs`;
   assert.equal(impact(".claude/skills/console-e2e/SKILL.md", script, "docs/ci.md").mode, "docs");
   assert.deepEqual(impact(`${scripts}/fake-claude.mjs`, `${scripts}/claude-auth-fixture.mjs`).packages, [core, screen]);
-  assert.equal(impact(script, "runtime/fleet-mobile/native/ios/FleetNative/FleetNativeApp.swift").mode, "all");
+  assert.equal(impact(script, "runtime/unknown/entry.ts").mode, "all");
   assert.equal(impact(script, "runtime/fleet-protocol/lifecycle/index.ts").mode, "all");
   assert.equal(impact(".claude/settings.json").mode, "all");
 });

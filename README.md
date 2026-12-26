@@ -113,14 +113,6 @@ Computer Use lets agents work in different apps at the same time on macOS and Wi
   <img src=".github/browser.webp" alt="The @ menu in chat beside a buoy map in Fleet Browser" width="100%" />
 </p>
 
-### Mobile
-
-The iOS and Android apps are available to testers. See Commodores from all paired Consoles in one list. With full control, you can review results and approve requests from your phone.
-
-<p align="center">
-  <img src=".github/mobile.webp" alt="Fleet on iOS showing each Commodore’s status and latest message" width="320" />
-</p>
-
 ## Accounts and models
 
 Use the role recommendations in Models to choose a model and reasoning effort, or let Fleet choose automatically.
@@ -135,9 +127,9 @@ Switching accounts or providers starts a new CLI conversation, as does restartin
 
 Console listens on localhost by default. It stores sessions, memory, and settings under `~/.fleet` on the host computer.
 
-To pair another device, turn on Remote access in Settings. Pairing requires the desktop or mobile app. Browsers can only open a local Console.
+To pair Fleet Desktop on another computer, turn on Remote access in Settings. Browsers can only open a local Console.
 
-Scan the QR code on your phone or paste the single-use `fleet://join?code=...` link into the app within 15 minutes. The app checks the TLS certificate fingerprint before sending the pairing request.
+Paste the single-use `fleet://join?code=...` link into Fleet Desktop within 15 minutes. The app checks the TLS certificate fingerprint before sending the pairing request.
 
 ## CLI reference
 

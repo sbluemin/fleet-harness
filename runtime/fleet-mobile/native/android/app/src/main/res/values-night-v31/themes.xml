@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Android 12+ draws the splash from the app's own night mode (UiModeManager.setApplicationNightMode). -->
-    <style name="Theme.FleetNative" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/fleet_window_background</item>
-        <item name="android:windowSplashScreenBackground">@color/fleet_splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-    </style>
-</resources>

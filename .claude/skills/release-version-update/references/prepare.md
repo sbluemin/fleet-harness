@@ -16,8 +16,6 @@ Fetch `git fetch origin canary main --tags`. Keep the originally requested SHA (
 
 Inspect commits, files and pending fragments in `origin/main..origin/canary`. For an empty range, [check publication](publish-and-sync.md#verify-publication): equality can also mean CI is running or failed. A range of commits can have an empty net diff, which the guard labels `release-affecting: 0` even though that doesn't predict a run. Check the changed paths. For a nonempty diff run `node scripts/release-tip-guard.mjs origin/main origin/canary`. `ignorable:` (0) means no release inputs; leave main alone. `release-affecting:` (1) identifies a candidate, not a guaranteed workflow run. An error is neither result. A dummy commit obscures the real trigger.
 
-Even for a web or Desktop release, check that range for changes under `runtime/fleet-mobile/native/ios/` and `runtime/fleet-mobile/native/android/`. If either changed, report which platforms are affected and whether the changes warrant a separate mobile rollout.
-
 The workflow checks full messages since the latest release tag: `^[[:space:]]*feat(\([^)]+\))?!?:` selects minor, otherwise patch. A body line, `feat!:` or `feat(scope)!:` can count. Note fragmentless commits too; the compiler allows an empty set.
 
 ## Candidate evidence

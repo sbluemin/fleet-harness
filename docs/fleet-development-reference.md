@@ -12,7 +12,6 @@
 - `runtime/fleet-protocol/` owns the versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (nothing feature-less is collected there).
 - `runtime/fleet-openui/` owns the shared OpenUI judgment engine and language guide imported by both `fleet-core` and `fleet-screen`.
 - `runtime/fleet-desktop/` carries its own bundle of `fleet-screen` and still reaches `fleet-core` only through the protocol.
-- `runtime/fleet-mobile/` is excluded from the pnpm workspace and holds standalone SwiftUI and Jetpack Compose apps under `native/` that reach Console over its HTTPS API only (no `fleet-screen` or web bundle).
 
 ## 2. Where New Work Goes
 

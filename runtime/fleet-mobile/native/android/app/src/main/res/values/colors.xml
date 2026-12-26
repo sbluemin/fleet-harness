@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="fleet_icon_background">#F6F5F2</color>
-    <!-- Splash and window only; the launcher icon keeps fleet_icon_background in every mode. -->
-    <color name="fleet_splash_background">#F6F5F2</color>
-    <color name="fleet_window_background">#FAFAFB</color>
-</resources>

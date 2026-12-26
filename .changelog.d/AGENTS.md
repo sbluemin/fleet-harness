@@ -28,7 +28,6 @@ Group by where users experience the change, not where its source lives:
 - `fleet-cli`: the `fleet` terminal launcher.
 - `fleet-console`: Console and its features.
 - `fleet-desktop`: the native Desktop shell.
-- `fleet-mobile`: the mobile shell.
 
 A change experienced in multiple runtimes may have a complete note for each distinct user experience. Do not repeat implementation explanations or refer readers to another runtime's bullet.
 

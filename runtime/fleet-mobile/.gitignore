@@ -1,4 +1,0 @@
-# Stale build output in checkouts that previously built the embedded app.
-/.expo/
-/modules/fleet-console-view/.build/
-/modules/fleet-console-view/.swiftpm/

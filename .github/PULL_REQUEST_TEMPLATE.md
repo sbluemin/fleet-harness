@@ -25,7 +25,6 @@
 - [ ] `runtime/fleet-screen/` or `runtime/fleet-web/` (shared screens, browser entry)
 - [ ] `runtime/fleet-console/` (published packaging)
 - [ ] `runtime/fleet-desktop/`
-- [ ] `runtime/fleet-mobile/`
 - [ ] `scripts/` or root tooling
 - [ ] `.claude/skills/`, `docs/`, or `AGENTS.md`
 

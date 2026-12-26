@@ -34,10 +34,6 @@ const SKIPPED_DIRS = new Set([
   ".vite",
   "release",
   ".stage",
-  "android",
-  "ios",
-  ".expo",
-  ".gradle",
   ".build",
   "test-results",
 ]);
@@ -298,7 +294,7 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
     };
   }
 
-  // R2: fleet-core never imports fleet-screen, fleet-web, fleet-desktop, fleet-mobile, or fleet-console.
+  // R2: fleet-core never imports fleet-screen, fleet-web, fleet-desktop, or fleet-console.
   if (fromTop === "fleet-core") {
     if (target.topPackage !== "fleet-core" && target.topPackage !== "fleet-protocol" && target.topPackage !== "fleet-openui") {
       return {
@@ -311,7 +307,7 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
     return null;
   }
 
-  // R3: fleet-screen never imports fleet-core, fleet-web, fleet-desktop, fleet-mobile, or fleet-console.
+  // R3: fleet-screen never imports fleet-core, fleet-web, fleet-desktop, or fleet-console.
   // R1: fleet-screen never imports a Node-only part of fleet-protocol.
   if (fromTop === "fleet-screen") {
     if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
@@ -350,27 +346,6 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
         from: fromRel,
         to: target.target,
         reason: `entry point (${zone}) must not import ${target.topPackage} (${target.target})`,
-      };
-    }
-    return null;
-  }
-
-  // fleet-mobile (no bundled web/screen entry): only fleet-protocol (non-Node-only) and fleet-mobile.
-  if (fromTop === "fleet-mobile") {
-    if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
-      return {
-        rule: "R1",
-        from: fromRel,
-        to: target.target,
-        reason: `fleet-mobile must not import Node-only protocol file ${target.target}`,
-      };
-    }
-    if (target.topPackage !== "fleet-mobile" && target.topPackage !== "fleet-protocol") {
-      return {
-        rule: "R4",
-        from: fromRel,
-        to: target.target,
-        reason: `fleet-mobile must not import ${target.topPackage} (${target.target})`,
       };
     }
     return null;
