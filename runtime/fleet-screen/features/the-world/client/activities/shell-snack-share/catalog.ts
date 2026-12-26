@@ -416,13 +416,58 @@ export const SNACK_BY_ID: ReadonlyMap<string, SnackSpec> = new Map(
   SNACK_RECIPES.map((recipe) => [recipe.id, recipe]),
 );
 
+/**
+ * 버섯 종류별 고유 맛(`scarlet` 불향 · `amber` 고소 · `violet` 달콤)을 저장·나누기까지 그대로 유지하기 위한
+ * 변형 간식 ID. 도감 레시피(`recipe:mushroom_skewer`)는 공통 버섯꼬치와 공유한다.
+ */
+export const MUSHROOM_FLAVOR_SNACK_VARIANTS: Readonly<Partial<Record<FlavorTag, SnackSpec>>> = {
+  smoky: {
+    id: "snack:mushroom_skewer:smoky",
+    recipeId: "recipe:mushroom_skewer",
+    flavor: "smoky",
+    name: { ko: "불향 버섯꼬치", en: "Smoky Mushroom Skewer" },
+    description: {
+      ko: "주홍 버섯의 짙은 훈연향이 모닥불 열기와 어우러진 꼬치.",
+      en: "Scarlet mushrooms roasted over glowing coals with a rich smoky aroma.",
+    },
+    hint: { ko: "주홍 버섯을 꽂아 굽기", en: "Roast with Scarlet Cap mushrooms" },
+  },
+  savory: {
+    id: "snack:mushroom_skewer:savory",
+    recipeId: "recipe:mushroom_skewer",
+    flavor: "savory",
+    name: { ko: "고소 버섯꼬치", en: "Savory Mushroom Skewer" },
+    description: {
+      ko: "호박 버섯의 감칠맛이 촉촉하게 우러난 고소한 모닥불 꼬치.",
+      en: "Amber mushrooms seared juicy and savory over the campfire.",
+    },
+    hint: { ko: "호박 버섯을 꽂아 굽기", en: "Roast with Amber Cap mushrooms" },
+  },
+  sweet: {
+    id: "snack:mushroom_skewer:sweet",
+    recipeId: "recipe:mushroom_skewer",
+    flavor: "sweet",
+    name: { ko: "달콤 버섯꼬치", en: "Sweet Mushroom Skewer" },
+    description: {
+      ko: "제비꽃 버섯 특유의 은은한 달콤함이 살아 있는 모닥불 꼬치.",
+      en: "Violet mushrooms gently roasted to bring out their soft sweetness.",
+    },
+    hint: { ko: "제비꽃 버섯을 꽂아 굽기", en: "Roast with Violet Cap mushrooms" },
+  },
+};
+
+export const ALL_SNACK_SPECS: readonly SnackSpec[] = [
+  ...SNACK_RECIPES,
+  ...Object.values(MUSHROOM_FLAVOR_SNACK_VARIANTS).filter((spec): spec is SnackSpec => spec !== undefined),
+];
+
 export type RoastDoneness = "raw" | "toasty" | "perfect" | "charred";
 
 /**
  * 선택한 재료(0~2개)와 굽기 타이밍으로 완성 간식을 결정한다.
  * - 버섯 목표가 늦어져도 `mushroom:*` 접두사로 공통 버섯 간식·바다숲 모둠꼬치를 만든다.
  * - 특정 버섯(`scarlet`·`amber`·`jade`·`violet`·`moonlight`·`starlight`)이 단독으로 쓰일 때는
- *   해당 버섯의 맛 성격에 맞는 레시피 또는 별빛 버섯구이로 이어진다.
+ *   해당 버섯의 맛 성격을 보존하는 저장 ID 또는 별빛 버섯구이로 이어진다.
  */
 export function resolveRoastSnack(
   ingredientIds: readonly string[],
@@ -453,7 +498,12 @@ export function resolveRoastSnack(
     if (mushrooms.some((m) => m.nocturnal)) {
       return SNACK_BY_ID.get("snack:starlight_mushroom")!;
     }
-    // 주홍 버섯(smoky) 단독·조합이거나 호박/비취/제비꽃/알 수 없는 버섯은 모두 버섯꼬치로 완성
+    const primaryFlavor = mushrooms[0]!.flavor;
+    const flavoredVariant = MUSHROOM_FLAVOR_SNACK_VARIANTS[primaryFlavor];
+    if (flavoredVariant) {
+      return flavoredVariant;
+    }
+    // 비취 버섯(forest) 및 알 수 없는 `mushroom:*`는 공통 버섯꼬치로 완성
     return SNACK_BY_ID.get("snack:mushroom_skewer")!;
   }
 
@@ -505,7 +555,7 @@ export function resolveSnackFlavor(snack: SnackSpec, usedIngredientIds?: readonl
 
 export function listHeldSnacks(items: Readonly<Record<string, number>>): readonly (SnackSpec & { readonly count: number })[] {
   const result: (SnackSpec & { readonly count: number })[] = [];
-  for (const recipe of SNACK_RECIPES) {
+  for (const recipe of ALL_SNACK_SPECS) {
     if (!Object.prototype.hasOwnProperty.call(items, recipe.id)) continue;
     const count = items[recipe.id] ?? 0;
     if (count > 0) {
@@ -516,7 +566,7 @@ export function listHeldSnacks(items: Readonly<Record<string, number>>): readonl
 }
 
 export function hasAnyHeldSnack(items: Readonly<Record<string, number>>): boolean {
-  for (const recipe of SNACK_RECIPES) {
+  for (const recipe of ALL_SNACK_SPECS) {
     if (Object.prototype.hasOwnProperty.call(items, recipe.id) && (items[recipe.id] ?? 0) > 0) {
       return true;
     }

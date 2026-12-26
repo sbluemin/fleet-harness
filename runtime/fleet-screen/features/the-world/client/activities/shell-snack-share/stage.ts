@@ -10,18 +10,26 @@
 
 import {
   BoxGeometry,
+  Color,
   ConeGeometry,
   CylinderGeometry,
   DodecahedronGeometry,
+  Euler,
+  Float32BufferAttribute,
   Group,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
+  Quaternion,
   RingGeometry,
   SphereGeometry,
+  Vector3,
   type BufferGeometry,
   type Material,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
 import { PLAZA_LAYOUT } from "../../engine/plaza-layout.js";
@@ -78,16 +86,71 @@ interface ActiveLeaseTimer {
 }
 
 interface BeachSlotVisual {
-  readonly container: Group;
-  readonly ring: Mesh;
-  readonly ringMat: MeshBasicMaterial;
-  readonly variants: Readonly<Record<BeachFindMeshKind, Group>>;
-  activeKind: BeachFindMeshKind;
+  readonly mesh: Mesh;
+  active: boolean;
+  wx: number;
+  wy: number;
+  wz: number;
   spotId: string;
   phaseOffset: number;
 }
 
 const BEACH_CULL_RADIUS_SQ = 115 * 115;
+
+interface MergedPartSpec {
+  readonly base: BufferGeometry;
+  readonly colorHex: number;
+  readonly pos?: readonly [number, number, number] | undefined;
+  readonly rot?: readonly [number, number, number] | undefined;
+  readonly scale?: readonly [number, number, number] | undefined;
+}
+
+/**
+ * 조각별 저폴리 파츠를 정점 색상이 구워진 단일 BufferGeometry로 합쳐
+ * 항구 모래밭 물건 1개당 드로우콜을 정확히 1회로 유지한다.
+ */
+function buildColoredMergedGeometry(parts: readonly MergedPartSpec[]): BufferGeometry {
+  const prepared: BufferGeometry[] = [];
+  const tmpMatrix = new Matrix4();
+  const tmpPos = new Vector3();
+  const tmpQuat = new Quaternion();
+  const tmpEuler = new Euler();
+  const tmpScale = new Vector3();
+  const tmpColor = new Color();
+
+  for (const part of parts) {
+    const raw = part.base.index ? part.base.toNonIndexed() : part.base.clone();
+    // UV 속성이 일부 지오메트리에만 있으면 mergeGeometries가 실패하므로 불필요한 uv는 제거한다.
+    if (raw.getAttribute("uv")) raw.deleteAttribute("uv");
+    tmpPos.set(part.pos?.[0] ?? 0, part.pos?.[1] ?? 0, part.pos?.[2] ?? 0);
+    tmpEuler.set(part.rot?.[0] ?? 0, part.rot?.[1] ?? 0, part.rot?.[2] ?? 0);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(part.scale?.[0] ?? 1, part.scale?.[1] ?? 1, part.scale?.[2] ?? 1);
+    tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+    raw.applyMatrix4(tmpMatrix);
+
+    const posAttr = raw.getAttribute("position");
+    const vertCount = posAttr.count;
+    tmpColor.setHex(part.colorHex);
+    const colors = new Float32Array(vertCount * 3);
+    for (let i = 0; i < vertCount; i += 1) {
+      const o = i * 3;
+      colors[o] = tmpColor.r;
+      colors[o + 1] = tmpColor.g;
+      colors[o + 2] = tmpColor.b;
+    }
+    raw.setAttribute("color", new Float32BufferAttribute(colors, 3));
+    prepared.push(raw);
+  }
+
+  const merged = mergeGeometries(prepared, false);
+  for (const g of prepared) g.dispose();
+  if (!merged) {
+    throw new Error("Failed to merge beach find geometry parts");
+  }
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 export function createShellSnackStage(
   ctx: WorldActivityEngineContext,
@@ -117,167 +180,147 @@ export function createShellSnackStage(
     return m;
   };
 
-  const geoDisc = trackGeo(new CylinderGeometry(0.24, 0.21, 0.08, 7));
-  const geoCone = trackGeo(new ConeGeometry(0.16, 0.42, 7));
-  const geoSphere = trackGeo(new SphereGeometry(0.18, 7, 5));
-  const geoPearl = trackGeo(new SphereGeometry(0.065, 6, 5));
-  const geoStarArm = trackGeo(new BoxGeometry(0.32, 0.06, 0.09));
-  const geoGlass = trackGeo(new DodecahedronGeometry(0.15, 0));
-  const geoKelp = trackGeo(new BoxGeometry(0.42, 0.04, 0.14));
-  const geoStick = trackGeo(new CylinderGeometry(0.04, 0.055, 0.56, 6));
-  const geoBottle = trackGeo(new CylinderGeometry(0.095, 0.11, 0.34, 7));
-  const geoCork = trackGeo(new CylinderGeometry(0.05, 0.045, 0.08, 6));
-  const geoRing = trackGeo(new RingGeometry(0.32, 0.42, 16));
-  geoRing.rotateX(-Math.PI / 2);
+  // 임시 기본 파츠 지오메트리(병합 직후 즉시 dispose)
+  const primDisc = new CylinderGeometry(0.24, 0.21, 0.08, 7);
+  const primCone = new ConeGeometry(0.16, 0.42, 7);
+  const primSphere = new SphereGeometry(0.18, 7, 5);
+  const primPearl = new SphereGeometry(0.065, 6, 5);
+  const primStarArm = new BoxGeometry(0.32, 0.06, 0.09);
+  const primGlass = new DodecahedronGeometry(0.15, 0);
+  const primKelp = new BoxGeometry(0.42, 0.04, 0.14);
+  const primStick = new CylinderGeometry(0.04, 0.055, 0.56, 6);
+  const primBottle = new CylinderGeometry(0.095, 0.11, 0.34, 7);
+  const primCork = new CylinderGeometry(0.05, 0.045, 0.08, 6);
 
-  const matCream = trackMat(new MeshLambertMaterial({ color: 0xf7e1c4 }));
-  const matPeach = trackMat(new MeshLambertMaterial({ color: 0xf3b89a }));
-  const matLavender = trackMat(new MeshLambertMaterial({ color: 0xe9dff2 }));
-  const matPearl = trackMat(new MeshLambertMaterial({ color: 0xfffaf0 }));
-  const matCoral = trackMat(new MeshLambertMaterial({ color: 0xf27d63 }));
-  const matSeaGlass = trackMat(new MeshLambertMaterial({ color: 0x5fd0cc }));
-  const matKelp = trackMat(new MeshLambertMaterial({ color: 0x9ca84c }));
-  const matWood = trackMat(new MeshLambertMaterial({ color: 0xd9c2a3 }));
-  const matBottle = trackMat(new MeshLambertMaterial({ color: 0x8ecae6 }));
-  const matCork = trackMat(new MeshLambertMaterial({ color: 0xb6895b }));
+  const COLOR_CREAM = 0xf7e1c4;
+  const COLOR_PEACH = 0xf3b89a;
+  const COLOR_LAVENDER = 0xe9dff2;
+  const COLOR_PEARL = 0xfffaf0;
+  const COLOR_CORAL = 0xf27d63;
+  const COLOR_SEA_GLASS = 0x5fd0cc;
+  const COLOR_KELP = 0x9ca84c;
+  const COLOR_WOOD = 0xd9c2a3;
+  const COLOR_BOTTLE = 0x8ecae6;
+  const COLOR_CORK = 0xb6895b;
 
-  function buildVariant(kind: BeachFindMeshKind): Group {
-    const g = new Group();
-    switch (kind) {
-      case "scallop": {
-        const shell = new Mesh(geoDisc, matCream);
-        shell.position.y = 0.06;
-        shell.scale.set(1.15, 0.9, 1.0);
-        const hinge = new Mesh(geoSphere, matPeach);
-        hinge.position.set(0, 0.08, -0.15);
-        hinge.scale.set(0.55, 0.35, 0.45);
-        g.add(shell, hinge);
-        break;
-      }
-      case "conch": {
-        const spire = new Mesh(geoCone, matPeach);
-        spire.position.set(0, 0.12, 0);
-        spire.rotation.z = Math.PI * 0.42;
-        const lip = new Mesh(geoSphere, matCream);
-        lip.position.set(0.1, 0.1, 0.04);
-        lip.scale.set(0.8, 0.65, 0.85);
-        g.add(spire, lip);
-        break;
-      }
-      case "pearl_clam": {
-        const lower = new Mesh(geoDisc, matLavender);
-        lower.position.y = 0.05;
-        const upper = new Mesh(geoDisc, matLavender);
-        upper.position.set(0, 0.17, -0.08);
-        upper.rotation.x = -0.58;
-        const pearl = new Mesh(geoPearl, matPearl);
-        pearl.position.set(0, 0.12, 0.02);
-        g.add(lower, upper, pearl);
-        break;
-      }
-      case "starfish": {
-        for (let i = 0; i < 5; i += 1) {
-          const arm = new Mesh(geoStarArm, matCoral);
-          const a = (i / 5) * Math.PI * 2;
-          arm.position.set(Math.cos(a) * 0.12, 0.045, Math.sin(a) * 0.12);
-          arm.rotation.y = -a;
-          g.add(arm);
-        }
-        break;
-      }
-      case "sea_glass": {
-        const gemA = new Mesh(geoGlass, matSeaGlass);
-        gemA.position.set(0, 0.09, 0);
-        gemA.scale.set(1.25, 0.55, 0.95);
-        const gemB = new Mesh(geoGlass, matPearl);
-        gemB.position.set(0.14, 0.06, 0.09);
-        gemB.scale.set(0.65, 0.4, 0.65);
-        g.add(gemA, gemB);
-        break;
-      }
-      case "amber_kelp": {
-        const leafA = new Mesh(geoKelp, matKelp);
-        leafA.position.set(0, 0.04, 0);
-        leafA.rotation.y = 0.3;
-        const leafB = new Mesh(geoKelp, matKelp);
-        leafB.position.set(0.06, 0.065, 0.08);
-        leafB.rotation.y = -0.45;
-        leafB.scale.set(0.85, 1, 0.9);
-        g.add(leafA, leafB);
-        break;
-      }
-      case "driftwood": {
-        const main = new Mesh(geoStick, matWood);
-        main.position.y = 0.06;
-        main.rotation.z = Math.PI / 2;
-        const twig = new Mesh(geoStick, matWood);
-        twig.position.set(0.08, 0.09, 0.08);
-        twig.rotation.set(0.35, 0.4, Math.PI * 0.36);
-        twig.scale.set(0.65, 0.55, 0.65);
-        g.add(main, twig);
-        break;
-      }
-      case "message_bottle": {
-        const body = new Mesh(geoBottle, matBottle);
-        body.position.y = 0.1;
-        body.rotation.z = Math.PI * 0.44;
-        const cork = new Mesh(geoCork, matCork);
-        cork.position.set(-0.2, 0.13, 0);
-        cork.rotation.z = Math.PI * 0.44;
-        g.add(body, cork);
-        break;
-      }
-    }
-    return g;
+  const starParts: MergedPartSpec[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2;
+    starParts.push({
+      base: primStarArm,
+      colorHex: COLOR_CORAL,
+      pos: [Math.cos(a) * 0.12, 0.045, Math.sin(a) * 0.12],
+      rot: [0, -a, 0],
+    });
   }
 
-  const allKinds: readonly BeachFindMeshKind[] = [
-    "scallop",
-    "conch",
-    "pearl_clam",
-    "starfish",
-    "sea_glass",
-    "amber_kelp",
-    "driftwood",
-    "message_bottle",
-  ];
+  const mergedKindGeos: Readonly<Record<BeachFindMeshKind, BufferGeometry>> = {
+    scallop: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primDisc, colorHex: COLOR_CREAM, pos: [0, 0.06, 0], scale: [1.15, 0.9, 1.0] },
+        { base: primSphere, colorHex: COLOR_PEACH, pos: [0, 0.08, -0.15], scale: [0.55, 0.35, 0.45] },
+      ]),
+    ),
+    conch: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primCone, colorHex: COLOR_PEACH, pos: [0, 0.12, 0], rot: [0, 0, Math.PI * 0.42] },
+        { base: primSphere, colorHex: COLOR_CREAM, pos: [0.1, 0.1, 0.04], scale: [0.8, 0.65, 0.85] },
+      ]),
+    ),
+    pearl_clam: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primDisc, colorHex: COLOR_LAVENDER, pos: [0, 0.05, 0] },
+        { base: primDisc, colorHex: COLOR_LAVENDER, pos: [0, 0.17, -0.08], rot: [-0.58, 0, 0] },
+        { base: primPearl, colorHex: COLOR_PEARL, pos: [0, 0.12, 0.02] },
+      ]),
+    ),
+    starfish: trackGeo(buildColoredMergedGeometry(starParts)),
+    sea_glass: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primGlass, colorHex: COLOR_SEA_GLASS, pos: [0, 0.09, 0], scale: [1.25, 0.55, 0.95] },
+        { base: primGlass, colorHex: COLOR_PEARL, pos: [0.14, 0.06, 0.09], scale: [0.65, 0.4, 0.65] },
+      ]),
+    ),
+    amber_kelp: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primKelp, colorHex: COLOR_KELP, pos: [0, 0.04, 0], rot: [0, 0.3, 0] },
+        { base: primKelp, colorHex: COLOR_KELP, pos: [0.06, 0.065, 0.08], rot: [0, -0.45, 0], scale: [0.85, 1, 0.9] },
+      ]),
+    ),
+    driftwood: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primStick, colorHex: COLOR_WOOD, pos: [0, 0.06, 0], rot: [0, 0, Math.PI / 2] },
+        { base: primStick, colorHex: COLOR_WOOD, pos: [0.08, 0.09, 0.08], rot: [0.35, 0.4, Math.PI * 0.36], scale: [0.65, 0.55, 0.65] },
+      ]),
+    ),
+    message_bottle: trackGeo(
+      buildColoredMergedGeometry([
+        { base: primBottle, colorHex: COLOR_BOTTLE, pos: [0, 0.1, 0], rot: [0, 0, Math.PI * 0.44] },
+        { base: primCork, colorHex: COLOR_CORK, pos: [-0.2, 0.13, 0], rot: [0, 0, Math.PI * 0.44] },
+      ]),
+    ),
+  };
 
-  // 방문당 최대 6개 슬롯만 미리 구성하고 재사용한다.
+  for (const prim of [
+    primDisc,
+    primCone,
+    primSphere,
+    primPearl,
+    primStarArm,
+    primGlass,
+    primKelp,
+    primStick,
+    primBottle,
+    primCork,
+  ]) {
+    prim.dispose();
+  }
+
+  // 물건 6개 전체가 단일 공용 재질 1개만 사용
+  const sharedFindMat = trackMat(new MeshLambertMaterial({ vertexColors: true }));
+
+  // 링 6개 전체를 단일 InstancedMesh 1회 드로우콜로 일괄 렌더링
+  const geoRing = trackGeo(new RingGeometry(0.32, 0.42, 16));
+  geoRing.rotateX(-Math.PI / 2);
+  const sharedRingMat = trackMat(
+    new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    }),
+  );
+  const ringInstanced = new InstancedMesh(geoRing, sharedRingMat, 6);
+  ringInstanced.frustumCulled = false;
+  beachGroup.add(ringInstanced);
+
+  const ringDummyPos = new Vector3();
+  const ringDummyQuat = new Quaternion();
+  const ringDummyScale = new Vector3();
+  const ringDummyMatrix = new Matrix4();
+  const ringHiddenMatrix = new Matrix4().makeScale(0, 0, 0);
+  const ringColor = new Color();
+
+  // 방문당 최대 6개 단일 메시 슬롯만 구성하고 재사용한다.
   const visuals: BeachSlotVisual[] = [];
   for (let i = 0; i < 6; i += 1) {
-    const container = new Group();
-    const ringMat = trackMat(
-      new MeshBasicMaterial({
-        color: 0xfff3d6,
-        transparent: true,
-        opacity: 0.42,
-        depthWrite: false,
-      }),
-    );
-    const ring = new Mesh(geoRing, ringMat);
-    ring.position.y = 0.025;
-    container.add(ring);
-
-    const variantsRecord = {} as Record<BeachFindMeshKind, Group>;
-    for (const kind of allKinds) {
-      const meshGroup = buildVariant(kind);
-      meshGroup.visible = false;
-      container.add(meshGroup);
-      variantsRecord[kind] = meshGroup;
-    }
-
-    container.visible = false;
-    beachGroup.add(container);
+    const mesh = new Mesh(mergedKindGeos.scallop, sharedFindMat);
+    mesh.visible = false;
+    beachGroup.add(mesh);
+    ringInstanced.setMatrixAt(i, ringHiddenMatrix);
+    ringInstanced.setColorAt(i, ringColor.setHex(0xfff3d6));
     visuals.push({
-      container,
-      ring,
-      ringMat,
-      variants: variantsRecord,
-      activeKind: "scallop",
+      mesh,
+      active: false,
+      wx: 0,
+      wy: 0,
+      wz: 0,
       spotId: "",
       phaseOffset: i * 1.07,
     });
   }
+  ringInstanced.instanceMatrix.needsUpdate = true;
+  if (ringInstanced.instanceColor) ringInstanced.instanceColor.needsUpdate = true;
 
   const syncBeachVisuals = (): void => {
     const spawns: readonly ActiveBeachSpawn[] = tracker.getAllSpawns();
@@ -285,23 +328,33 @@ export function createShellSnackStage(
       const visual = visuals[i]!;
       const spawn = spawns[i];
       if (!spawn || tracker.isCollected(spawn.spotId)) {
-        visual.container.visible = false;
+        visual.mesh.visible = false;
+        visual.active = false;
         visual.spotId = "";
+        ringInstanced.setMatrixAt(i, ringHiddenMatrix);
         continue;
       }
       const wx = harbor.x + spawn.slot.lx;
       const wz = harbor.z + spawn.slot.lz;
       const wy = ctx.getGroundHeight(wx, wz);
-      visual.container.position.set(wx, wy, wz);
-      visual.container.rotation.y = spawn.yaw;
-      visual.container.visible = true;
+      visual.wx = wx;
+      visual.wy = wy;
+      visual.wz = wz;
+      visual.active = true;
       visual.spotId = spawn.spotId;
-      for (const kind of allKinds) {
-        visual.variants[kind].visible = kind === spawn.find.meshKind;
-      }
-      visual.activeKind = spawn.find.meshKind;
-      visual.ringMat.color.setHex(spawn.find.accentHex);
+      visual.mesh.geometry = mergedKindGeos[spawn.find.meshKind];
+      visual.mesh.position.set(wx, wy, wz);
+      visual.mesh.rotation.set(0, spawn.yaw, 0);
+      visual.mesh.visible = true;
+
+      ringDummyPos.set(wx, wy + 0.025, wz);
+      ringDummyScale.set(1, 1, 1);
+      ringDummyMatrix.compose(ringDummyPos, ringDummyQuat, ringDummyScale);
+      ringInstanced.setMatrixAt(i, ringDummyMatrix);
+      ringInstanced.setColorAt(i, ringColor.setHex(spawn.find.accentHex));
     }
+    ringInstanced.instanceMatrix.needsUpdate = true;
+    if (ringInstanced.instanceColor) ringInstanced.instanceColor.needsUpdate = true;
   };
 
   syncBeachVisuals();
@@ -412,13 +465,20 @@ export function createShellSnackStage(
       beachGroup.visible = nearBeach;
 
       if (nearBeach && !ctx.isReducedMotion()) {
+        let anyRingUpdated = false;
         for (let i = 0; i < visuals.length; i += 1) {
           const visual = visuals[i]!;
-          if (!visual.container.visible) continue;
+          if (!visual.active) continue;
           const pulse = 0.5 + 0.5 * Math.sin(frame.elapsed * 2.4 + visual.phaseOffset);
           const scale = 0.9 + pulse * 0.22;
-          visual.ring.scale.set(scale, 1, scale);
-          visual.ringMat.opacity = 0.22 + pulse * 0.32;
+          ringDummyPos.set(visual.wx, visual.wy + 0.025, visual.wz);
+          ringDummyScale.set(scale, 1, scale);
+          ringDummyMatrix.compose(ringDummyPos, ringDummyQuat, ringDummyScale);
+          ringInstanced.setMatrixAt(i, ringDummyMatrix);
+          anyRingUpdated = true;
+        }
+        if (anyRingUpdated) {
+          ringInstanced.instanceMatrix.needsUpdate = true;
         }
       }
 
@@ -484,6 +544,7 @@ export function createShellSnackStage(
       }
       activeLeases.length = 0;
       ctx.releaseAllBorrowedMonggles();
+      ringInstanced.dispose();
       for (const geo of ownedGeometries) geo.dispose();
       for (const mat of ownedMaterials) mat.dispose();
     },

@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest";
 
 import { BeachVisitTracker, planBeachVisit } from "./beach-visit.js";
 import {
+  ALL_SNACK_SPECS,
   BEACH_FINDS,
   KNOWN_MUSHROOMS,
   SNACK_RECIPES,
   buildBeachPickupMutation,
   buildRoastMutation,
   buildShareSnackMutation,
+  listHeldSnacks,
   resolveRoastSnack,
   resolveSnackFlavor,
 } from "./catalog.js";
@@ -60,7 +62,7 @@ describe("shell-snack-share contracts", () => {
       const res = applyWorldActivityMutation({}, {}, {}, buildBeachPickupMutation(find));
       expect(res.ok).toBe(true);
     }
-    for (const recipe of SNACK_RECIPES) {
+    for (const recipe of ALL_SNACK_SPECS) {
       expect(isValidWorldActivityId(recipe.id)).toBe(true);
       expect(isValidWorldActivityId(recipe.recipeId)).toBe(true);
     }
@@ -72,9 +74,27 @@ describe("shell-snack-share contracts", () => {
     expect(resolveRoastSnack(["mushroom:unknown_cap"], "toasty").id).toBe("snack:mushroom_skewer");
     expect(resolveRoastSnack(["shell:conch", "mushroom:unknown_cap"], "perfect").id).toBe("snack:surf_and_forest");
     expect(resolveRoastSnack(["mushroom:moonlight"], "perfect").id).toBe("snack:starlight_mushroom");
-    expect(resolveSnackFlavor(resolveRoastSnack(["mushroom:scarlet"], "perfect"), ["mushroom:scarlet"])).toBe("smoky");
     expect(resolveRoastSnack([], "perfect").id).toBe("snack:marshmallow");
     expect(resolveRoastSnack(["shell:scallop"], "charred").id).toBe("snack:charred_crunch");
+
+    // 주홍·호박·제비꽃 버섯 구이는 저장 ID에 맛 계열을 보존해 나누기 반응까지 일치한다.
+    const scarletSnack = resolveRoastSnack(["mushroom:scarlet"], "perfect");
+    expect(scarletSnack.id).toBe("snack:mushroom_skewer:smoky");
+    expect(resolveSnackFlavor(scarletSnack, ["mushroom:scarlet"])).toBe("smoky");
+    const scarletOutcome = applyWorldActivityMutation(
+      { "mushroom:scarlet": 1 },
+      {},
+      {},
+      buildRoastMutation(["mushroom:scarlet"], scarletSnack, "perfect"),
+    );
+    expect(scarletOutcome.ok).toBe(true);
+    if (scarletOutcome.ok) {
+      const held = listHeldSnacks(scarletOutcome.items);
+      expect(held).toHaveLength(1);
+      expect(held[0]?.flavor).toBe("smoky");
+      const kongReaction = evaluateSnackReaction({ id: "commodore:k", name: "콩이", baseId: 4 }, held[0]!, "ko");
+      expect(kongReaction.tier).toBe("love");
+    }
 
     expect(evaluateRoastDoneness(0.1)).toBe("raw");
     expect(evaluateRoastDoneness(0.65)).toBe("perfect");
