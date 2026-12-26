@@ -1319,11 +1319,13 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(line).toContain(remoteProxied.id);
     expect(line.toLowerCase()).toContain("proxy");
     expect(line).not.toContain("corp-proxy");
-    expect(line).not.toContain("8080");
+    // The opaque connection ID can contain either port by chance.
+    const withoutId = line.replace(remoteProxied.id, "[id]");
+    expect(withoutId).not.toContain("8080");
     expect(line).not.toContain("alice");
     expect(line).not.toContain("topsecret");
     expect(line).not.toContain("127.0.0.1");
-    expect(line).not.toContain(String(closedRemotePort1));
+    expect(withoutId).not.toContain(String(closedRemotePort1));
 
     // 2. Direct remote ("DIRECT") emits ZERO proxy log lines.
     const directRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteDirect.id}/api/v1/contract`));
