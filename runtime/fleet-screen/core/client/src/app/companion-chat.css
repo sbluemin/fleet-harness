@@ -412,6 +412,8 @@
   box-sizing: border-box;
   align-items: flex-end;
   padding-bottom: 6px;
+  /* 스크롤된 대화가 반투명한 서버 단추와 그 사이로 비치지 않게 한다. */
+  background: var(--canvas-abyss);
 }
 
 .companion-server-switch {
