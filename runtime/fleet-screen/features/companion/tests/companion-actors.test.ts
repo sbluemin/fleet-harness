@@ -536,7 +536,7 @@ describe("desktop companion Admiral", () => {
     }
   });
 
-  it("names each finished delegation in turn, leaves one mark when nobody looked, and clears it once the chat opens", async () => {
+  it("names finished delegations in turn, then announces only the completed operation while chat is open", async () => {
     vi.useFakeTimers();
     const container = document.body.appendChild(document.createElement("div"));
     const socket = createFakeCompanionEventsSocket();
@@ -544,9 +544,10 @@ describe("desktop companion Admiral", () => {
     const work = (id: string, status: string, extra: object = {}) => ({
       id, taskId: "t", commodoreId: "c", commodoreAlias: "Bori", request: "", objectiveTitle: `Goal ${id}`, status, needsAttention: false, createdAt: 1, updatedAt: 1, ...extra,
     });
-    const push = (delegation: object) => act(async () => {
-      socket.push(`event: admiral\ndata: ${JSON.stringify({ op: "delegation", delegation, star: { state: "working" } })}\n\n`);
+    const event = (data: object) => act(async () => {
+      socket.push(`event: admiral\ndata: ${JSON.stringify(data)}\n\n`);
     });
+    const push = (delegation: object) => event({ op: "delegation", delegation, star: { state: "working" } });
     const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     const text = () => container.querySelector("[data-companion-finished]")?.textContent ?? null;
     const mark = () => container.querySelector<HTMLButtonElement>("[data-companion-finished-mark]");
@@ -588,6 +589,26 @@ describe("desktop companion Admiral", () => {
       await act(async () => { mark()!.click(); });
       expect(onTalk.mock.lastCall).toMatchObject([{ type: "pick", notice: { kind: "review", id: "a" } }, { connectionId: "home-1" }]);
       await act(async () => { mounted!.update({ talk: { ...ADMIRAL_TALK_AWAY, form: "chat" } }); });
+      expect(mark()).toBeNull();
+      // The chat acknowledges completion even while the person is reading older messages.
+      const tour = { id: "tour", title: "Evening tour", delegationIds: ["e", "f"], status: "active" };
+      const seats = { id: "seats", title: "Seat count", delegationIds: ["g"], status: "active" };
+      await event({ op: "tasks", tasks: [seats, tour], star: { state: "working" } });
+      await push(work("e", "completed", { taskId: tour.id, completedAt: 5 }));
+      expect(text()).toBeNull();
+      await push(work("f", "completed", { taskId: tour.id, completedAt: 6, summary: "Sold out" }));
+      await push(work("g", "working", { taskId: seats.id }));
+      const tasks = [{ ...seats, status: "completed", completedAt: 7 }, { ...tour, status: "completed", completedAt: 6 }];
+      await event({ op: "tasks", tasks, star: { state: "complete" } });
+      await event({ op: "tasks", tasks, star: { state: "idle" } });
+      expect(text()).toBe("Evening tourDone");
+      await wait(8_000);
+      expect(text()).toBe("Seat countDone");
+      // The task list arrived first. The late delegation must not announce the same operation again.
+      await push(work("g", "completed", { taskId: seats.id, completedAt: 7 }));
+      await wait(8_000);
+      expect(text()).toBeNull();
+      expect(mark()).toBeNull();
       await act(async () => { mounted!.update({ talk: ADMIRAL_TALK_AWAY }); });
       expect(mark()).toBeNull();
       // Nothing the previous server finished stays once the desktop follows another server.

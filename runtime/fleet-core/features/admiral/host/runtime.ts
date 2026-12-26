@@ -7,7 +7,7 @@ import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { admiralMessagePrompt } from "./references.js";
+import { admiralMessagePrompt, admiralReportQuote } from "./references.js";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
   AdmiralActivityItem,
@@ -23,6 +23,7 @@ import type {
   AdmiralPlanOption,
   AdmiralRecallResult,
   AdmiralReportLevel,
+  AdmiralReportRef,
   AdmiralRunPhase,
   AdmiralRunStatus,
   AdmiralStarStatus,
@@ -144,6 +145,8 @@ function summarizeToolInput(input: unknown): string | undefined {
 
 interface PendingTurn {
   readonly prompt: string;
+  /** 접수할 때 검증한 인용을 재시도에도 유지한다. 활동 기록과 사람의 원문에는 섞지 않는다. */
+  readonly reportQuote?: string;
   readonly human: boolean;
   /** 사람 말, 등록한 루틴, 사령관의 답. 승인 없이 맡길 수 있는지가 여기서 갈린다. */
   readonly origin: "person" | "routine" | "answer";
@@ -155,6 +158,10 @@ interface PendingTurn {
   readonly sourceMessageSeq?: number;
   readonly images?: AdmiralMessageImages;
   readonly done?: (delivered: boolean) => void;
+}
+
+function turnPrompt({ prompt, reportQuote }: PendingTurn): string {
+  return reportQuote ? `${reportQuote}\n\n${prompt}` : prompt;
 }
 
 // 새 입력을 무한정 막지 않는다. 질문 회신과 자동 보고는 각각 원장과 대체 보고가 맡는다.
@@ -983,7 +990,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const pendingWaves = waiting.length ? wavesNote(waiting, (ship) => ship.commodoreId
         ? deps.commodores.listCommodores().find((row) => row.commodoreId === ship.commodoreId)?.label
         : deps.commodores.listTaskforces?.().find((row) => row.taskforceId === ship.taskforceId)?.name) : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, strandedShips, pendingWaves, pendingApprovals, planNote, crewNote, decisions, promptText, imageIds].filter(Boolean).join("\n\n");
+      const prompt = [startupContext, openUIFeedback, context, retries, strandedShips, pendingWaves, pendingApprovals, planNote, crewNote, decisions, turnPrompt(turn), imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
@@ -1381,7 +1388,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       && activePlanId === item.planId && resident.matches(sessionInputs())
       // 열린 질문은 다음 턴의 머리에 싣는다. 입안의 말에는 싣지 않으므로 바로 건넨다.
       && (item.planId !== undefined || !deps.store.listDelegations().some((row) => row.openAsks?.length))
-      && resident.steer(`steer_${item.sourceMessageSeq}`, item, (session, id) => session.steer(item.prompt, id));
+      && resident.steer(`steer_${item.sourceMessageSeq}`, item, (session, id) => session.steer(turnPrompt(item), id));
     if (!steered) pendingQueue.push(item);
     // 메시지 탓일 수 있는 실패의 재시도 대기는 뒤에 온 말을 붙잡지 않는다.
     if (suspectTurn && resident.retrying) resident.cancelRetry();
@@ -1428,8 +1435,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       references?: readonly CommodoreMessageReference[],
       attachmentIds: readonly string[] = [],
       plan?: true,
+      reportRef?: AdmiralReportRef,
     ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (stopping || disposed) throw new Error("admiral_stopping");
+      if (plan && reportRef) throw new Error("invalid_request");
+      const reportQuote = reportRef && admiralReportQuote(deps.store, reportRef);
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
       const prompt = admiralMessagePrompt(text, references);
@@ -1459,7 +1469,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         try {
           const files = readClaimedImages(host, "admiral", messageId, attachmentIds);
           images = { messageId, attachmentIds, preview: deps.store.images.save("admiral", messageId, files) };
-          entry = appendTranscript({ kind: "message", text, references, images, ...stage() });
+          entry = appendTranscript({ kind: "message", text, references, reportRef, images, ...stage() });
         } catch (error) {
           host.rollbackClaim("admiral", messageId);
           if (images?.preview) {
@@ -1468,13 +1478,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           throw error;
         }
       } else {
-        entry = appendTranscript({ kind: "message", text, references, ...stage() });
+        entry = appendTranscript({ kind: "message", text, references, reportRef, ...stage() });
       }
       if (planId) plans.noteMessage(planId, entry.seq);
       const replies = planId ? [] : approvals.followChat(entry.seq);
       // 이미지는 별도 턴에서 보낸다. 뒤따르는 설명이 대기 중인 이미지보다 먼저 전달되지 않도록 한다.
       enqueuePerson({
-        prompt, human: true, origin: "person", sourceMessageSeq: entry.seq,
+        prompt, reportQuote, human: true, origin: "person", sourceMessageSeq: entry.seq,
         ...(images ? { images } : {}), ...(planId ? { planId } : {}),
         ...(replies.length ? { done: () => replies.forEach(approvals.release) } : {}),
       }, !images && !replies.length);

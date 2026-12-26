@@ -556,6 +556,45 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-admiral-task-item="task-archived"]')).toBeNull();
     expect(host.querySelector('[data-testid="admiral-older-footer"]')?.textContent).toContain("2");
 
+    // A single report can cover two delegations in one operation and a third in another.
+    const combined = {
+      turnId: "combined", reportDelegationIds: [delA.id, delB.id, delDirect.id],
+      text: "두 점검을 마쳤어요.\n\n추가 조치가 필요 없어요.",
+    };
+    act(() => {
+      emit({ op: "live", event: { kind: "text-delta", ...combined } });
+    });
+    const active = host.querySelector('[data-admiral-task-item="task-active"]')!;
+    const recent = host.querySelector('[data-admiral-task-item="task-recent"]')!;
+    expect(active.textContent).toContain("추가 조치가 필요 없어요.");
+    expect(active.querySelector(".admiral-report-reply")).toBeNull();
+    act(() => {
+      emit({ op: "transcript", entry: { kind: "text", seq: 13, at: baseNow, ...combined } });
+      emit({ op: "transcript", entry: {
+        kind: "text", seq: 14, at: baseNow, text: "배포 기록도 보관했어요.", reportDelegationIds: [delDirect.id],
+      } });
+    });
+    for (const item of [active, recent]) {
+      expect(item.textContent?.match(/추가 조치가 필요 없어요\./g)).toHaveLength(1);
+    }
+    expect(recent.textContent).toContain("배포 기록도 보관했어요.");
+    // Reply to the older report from the second operation, preserving the draft and its own delegation.
+    const draft = readAdmiralDraft();
+    draft.set({ text: "다음 배포는요?", references: [] });
+    cleanups.push(() => {
+      draft.setReport(null);
+      draft.set({ text: "", references: [] });
+    });
+    const replies = recent.querySelectorAll<HTMLButtonElement>(".admiral-report-reply");
+    expect(replies).toHaveLength(2);
+    act(() => { replies[1]!.click(); });
+    expect(isAdmiralRailVisible(readAdmiralSnapshot(), false)).toBe(false);
+    expect(draft.read()).toMatchObject({
+      text: "다음 배포는요?",
+      report: { seq: 13, delegationId: delDirect.id, title: expiringTask.title },
+    });
+    act(() => { setAdmiralRailOpen(true, false); });
+
     // 2. Deduplicates same objective under same Commodore and shows latest progress (2/3)
     const activeRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
     expect(activeRowBtn.getAttribute("aria-expanded")).toBe("false");
@@ -576,6 +615,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
 
     // 4. Debounced server history search reveals archivedTask (deduplicating activeTask) and supports Load more
     const searchInput = host.querySelector<HTMLInputElement>('[data-testid="admiral-activity-search"]')!;
+    // A phrase found only in the original request still matches its operation.
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(searchInput, "고쳐줘");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector('[data-admiral-task-item="task-active"]')).not.toBeNull();
+    expect(host.querySelector('[data-admiral-task-item="task-recent"]')).toBeNull();
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(searchInput, "캐시");

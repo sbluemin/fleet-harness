@@ -456,7 +456,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   const finished = useFinishedWork({
     visible,
-    muted: talk.form === "chat",
+    inChat: talk.form === "chat",
     held: lift === null,
     isPointerOnText: () => isOverHitTarget(
       surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea, "[data-companion-finished]",
@@ -792,10 +792,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       visible: initial.visible,
       onAdmiralChanged: (admiral) => {
         runtime.syncAdmiral(admiral);
-        // 끝난 일이 남아 있는데 평소로 돌아갔으면 다른 곳에서 확인한 것이다.
-        if (admiral?.admiralStarState === "idle" && sourceRef.current) finishedRef.current.clear();
+        // 열린 채팅은 과거 글을 읽는 중에도 완료를 자동 확인한다. 이때 작전명은 끝까지 보여 준다.
+        if (admiral?.admiralStarState === "idle" && sourceRef.current && latestPropsRef.current.talk.form !== "chat") finishedRef.current.clear();
       },
-      onWorkFinished: (work, live) => finishedRef.current.add(work, live),
+      onWorkFinished: (work, live) => {
+        if (latestPropsRef.current.talk.form !== "chat") finishedRef.current.add(work, live);
+      },
+      onTaskCompleted: (work) => {
+        if (latestPropsRef.current.talk.form === "chat") finishedRef.current.add(work, true);
+      },
       onSpeech: (next) => {
         const language = resolveCompanionLocale(latestPropsRef.current.locale);
         if (next.kind === "silent") {
@@ -1310,6 +1315,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
+      data-companion-chat={talk.form === "chat" || undefined}
       data-companion-theme={theme}
       data-companion-reduced={still || undefined}
     >

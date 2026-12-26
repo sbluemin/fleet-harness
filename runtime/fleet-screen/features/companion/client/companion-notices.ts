@@ -73,11 +73,12 @@ export function compareCompanionNotices(
 export function createCompanionNoticeCollector(
   request: (path: string, body: unknown) => Promise<unknown>,
   onFinished?: FinishedDelegationListener,
+  onTaskCompleted?: (task: AdmiralTask, delegationId: string) => void,
 ): CompanionNoticeCollector {
   let approvals: readonly ApprovalRequestView[] = [];
   let launches: readonly AdmiralApproval[] = [];
   let delegations = new Map<string, AdmiralDelegation>();
-  let taskTitles = new Map<string, string>();
+  let tasks = new Map<string, AdmiralTask>();
   /** 처음 읽은 상태에서 이미 끝나 있던 일은 알리지 않는다. */
   let hasBaseline = false;
   /** 알린 위임과 그 결과. 늦게 온 응답이 상태를 되돌렸다 다시 얹어도 한 번만 알린다. */
@@ -140,9 +141,33 @@ export function createCompanionNoticeCollector(
     if (current === generation) hydrated = complete;
   };
 
-  const setTaskTitles = (tasks: unknown): void => {
-    if (!Array.isArray(tasks)) return;
-    taskTitles = new Map((tasks as readonly AdmiralTask[]).map((task) => [task.id, oneLine(task.title)]));
+  const setTasks = (rows: unknown, live: boolean, items: ReadonlyMap<string, AdmiralDelegation>): void => {
+    if (!Array.isArray(rows)) return;
+    const previous = tasks;
+    tasks = new Map((rows as readonly AdmiralTask[]).map((task) => [task.id, task]));
+    if (!live || !hasBaseline || !onTaskCompleted) return;
+    // 위임이 끝나도 다음 진이 남을 수 있다. 작전이 실제로 완료된 순간에만 알린다.
+    const completed: AdmiralTask[] = [];
+    for (const task of tasks.values()) {
+      const before = previous.get(task.id);
+      if (before && before.status !== "completed" && task.status === "completed") completed.push(task);
+    }
+    // 한 번에 온 목록은 만든 순서다. 먼저 끝난 작전부터 그 작전의 마지막 회신으로 연결한다.
+    completed.sort((a, b) => (a.completedAt ?? a.updatedAt) - (b.completedAt ?? b.updatedAt));
+    for (const task of completed) {
+      let last: AdmiralDelegation | undefined;
+      for (const id of task.delegationIds ?? []) {
+        const item = items.get(id);
+        if (item?.status !== "completed" || item.excludedAt !== undefined) continue;
+        if (!last || (item.completedAt ?? item.updatedAt) > (last.completedAt ?? last.updatedAt)) last = item;
+      }
+      // 작전 목록이 위임 갱신보다 앞서도 소속 위임의 id로 같은 작전을 열 수 있다.
+      const target = last?.id ?? task.delegationIds?.findLast((id) => {
+        const item = items.get(id);
+        return item?.excludedAt === undefined && item?.status !== "failed" && item?.status !== "cancelled";
+      });
+      if (target) onTaskCompleted(task, target);
+    }
   };
 
   const noteFinished = (item: AdmiralDelegation, live: boolean): void => {
@@ -156,16 +181,17 @@ export function createCompanionNoticeCollector(
     const before = delegations.get(item.id);
     announced.set(item.id, outcome);
     if (!hasBaseline || item.excludedAt !== undefined || (before && before.status === item.status)) return;
-    onFinished?.(item, taskTitles.get(item.taskId) ?? "", live);
+    onFinished?.(item, oneLine(tasks.get(item.taskId)?.title), live);
   };
 
   const applyState = (state: unknown, live: boolean): void => {
     if (!isRecord(state)) return;
-    setTaskTitles(state.tasks);
     const next = Array.isArray(state.delegations) ? state.delegations as readonly AdmiralDelegation[] : [];
+    const byId = new Map(next.map((item) => [item.id, item]));
+    setTasks(state.tasks, live, byId);
     for (const item of next) noteFinished(item, live);
     hasBaseline = true;
-    delegations = new Map(next.map((item) => [item.id, item]));
+    delegations = byId;
     launches = Array.isArray(state.approvals) ? state.approvals as readonly AdmiralApproval[] : [];
   };
 
@@ -176,7 +202,7 @@ export function createCompanionNoticeCollector(
       noteFinished(delegation, live);
       delegations.set(delegation.id, delegation);
     } else if (event.op === "tasks" && Array.isArray(event.tasks)) {
-      setTaskTitles(event.tasks);
+      setTasks(event.tasks, live, delegations);
       const kept = new Set(event.tasks.flatMap((task: { delegationIds?: readonly string[] }) => task?.delegationIds ?? []));
       for (const id of [...delegations.keys()]) if (!kept.has(id)) delegations.delete(id);
     } else if (event.op === "approvals" && Array.isArray(event.approvals)) launches = event.approvals as readonly AdmiralApproval[];

@@ -649,6 +649,12 @@ export interface AdmiralMessageImages {
   readonly preview: boolean;
 }
 
+/** 사람이 고른 보고의 대화 번호와 그 보고에서 되묻는 위임. 본문은 서버의 기록에서만 읽는다. */
+export interface AdmiralReportRef {
+  readonly seq: number;
+  readonly delegationId: string;
+}
+
 /** 오류로 끝난 턴이 전하지 못한 사람의 말. `retrying`이면 곧 다시 보내고, 없으면 건너뛰고 다음 말로 넘어갔다. */
 export interface AdmiralUndelivered {
   readonly messageSeq: number;
@@ -656,7 +662,7 @@ export interface AdmiralUndelivered {
 }
 
 export type AdmiralTranscriptEntry =
-  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
@@ -665,7 +671,7 @@ export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
 
 export type AdmiralTranscriptInput =
-  | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
   | { readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }

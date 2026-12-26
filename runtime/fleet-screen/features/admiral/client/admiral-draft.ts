@@ -1,3 +1,4 @@
+import type { AdmiralReportRef } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { useSyncExternalStore } from "react";
 import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -5,14 +6,19 @@ import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../.
 import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
 import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 
+export interface AdmiralDraftReport extends AdmiralReportRef {
+  readonly title: string;
+}
+
 interface AdmiralDraftValue extends CommodoreReferenceValue {
   /** 이 초안의 서버로 말을 보내는 중이다. 다른 서버에 다녀와도 같은 말을 또 보내지 않게 한다. */
   readonly sending: boolean;
+  readonly report: AdmiralDraftReport | null;
 }
 
 // 타이핑할 때 대화 전체의 구독자를 깨우지 않도록 제독 상태와 따로 둔다.
 function createAdmiralDraft(server: ServerStore | null) {
-  let value: AdmiralDraftValue = { text: "", references: [], sending: false };
+  let value: AdmiralDraftValue = { text: "", references: [], sending: false, report: null };
   const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
   const subscribers = new Set<() => void>();
   const update = (next: AdmiralDraftValue): void => {
@@ -38,7 +44,10 @@ function createAdmiralDraft(server: ServerStore | null) {
     },
     set({ text, references }: CommodoreReferenceValue) {
       selectionMemory.current = null;
-      update({ text, references, sending: value.sending });
+      update({ ...value, text, references });
+    },
+    setReport(report: AdmiralDraftReport | null) {
+      if (value.report !== report) update({ ...value, report });
     },
     setSending(sending: boolean) {
       if (value.sending !== sending) update({ ...value, sending });

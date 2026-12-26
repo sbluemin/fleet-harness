@@ -200,6 +200,18 @@
   text-align: left;
 }
 
+/* 대화창은 제독 중심에서 76px 떨어진다. 긴 작전명도 그 안에서만 클릭을 받는다. */
+.companion-overlay-stage[data-companion-chat] .companion-overlay-nametag.companion-finished {
+  max-width: 136px;
+}
+.companion-overlay-stage[data-companion-chat] .companion-finished-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .companion-overlay-nametag.companion-finished.is-failed,
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag.companion-finished.is-failed {
   --finished-tone: var(--coral);
