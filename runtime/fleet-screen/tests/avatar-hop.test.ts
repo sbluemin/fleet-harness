@@ -208,4 +208,69 @@ describe("createAvatarHop", () => {
     expect(frames.pending()).toBe(0);
     hop.dispose();
   });
+
+  it("reads the updated base after arrival so start and reverse never snap to an old position", () => {
+    const frames = createFakeFrames();
+    const el = document.createElement("div");
+    document.body.append(el);
+    let base: AvatarHopSpot = { x: 100, y: 100, size: 40 };
+    const hop = createAvatarHop(el, { base: () => base });
+
+    hop.start({ from: { x: 100, y: 300, size: 40 }, to: () => base, reducedMotion: false });
+    frames.step(700);
+    expect(el.style.transform).toBe("");
+    expect(hop.current()).toEqual({ x: 100, y: 100, size: 40 });
+
+    // Deck moves or widens after arrival: transform is empty, so visible spot is the new base.
+    base = { x: 420, y: 140, size: 40 };
+    expect(hop.current()).toEqual({ x: 420, y: 140, size: 40 });
+
+    hop.start({ to: { x: 420, y: 340, size: 40 }, kind: "fold", rest: "hold", reducedMotion: false });
+    expect(parseTransform(el.style.transform)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(hop.current()).toEqual({ x: 420, y: 140, size: 40 });
+
+    // Moving base again during flight keeps the element glued relative to the live base.
+    frames.step(170);
+    const beforeShift = hop.current()!;
+    base = { x: 520, y: 160, size: 40 };
+    expect(hop.current()).toEqual({ x: beforeShift.x + 100, y: beforeShift.y + 20, size: 40 });
+
+    hop.reverse({ to: () => base, reducedMotion: false });
+    expect(parseTransform(el.style.transform).y).toBeCloseTo(beforeShift.y - 140, 2);
+    frames.step(600);
+    expect(hop.current()).toEqual(base);
+    hop.dispose();
+  });
+
+  it("delivers completion when a new start is launched inside the previous onDone callback", () => {
+    const frames = createFakeFrames();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const events: string[] = [];
+    const hop = createAvatarHop(el, { base: { x: 0, y: 0, size: 40 } });
+
+    hop.start({
+      from: { x: 0, y: 0, size: 40 },
+      to: { x: 200, y: 0, size: 40 },
+      reducedMotion: false,
+      onDone: (r) => {
+        events.push(`first:${r.outcome}:${r.at}`);
+        hop.start({
+          to: { x: 400, y: 0, size: 40 },
+          reducedMotion: false,
+          onDone: (inner) => events.push(`inner:${inner.outcome}:${inner.at}`),
+        });
+      },
+    });
+    frames.step(120);
+    hop.start({
+      to: { x: 600, y: 0, size: 40 },
+      reducedMotion: false,
+      onDone: (outer) => events.push(`outer:${outer.outcome}:${outer.at}`),
+    });
+    frames.step(1000);
+    expect(events).toEqual(["first:cancelled:to", "outer:cancelled:to", "inner:arrived:to"]);
+    expect(hop.current()).toEqual({ x: 400, y: 0, size: 40 });
+    hop.dispose();
+  });
 });

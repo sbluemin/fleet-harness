@@ -3,6 +3,8 @@
  *
  * 작전 입안 갑판, 더 월드, 제독 채팅이 같은 궤적과 속도로 아바타 하나를 옮기기 위해 React 없이 DOM 요소에 직접 건다.
  * `(x, y)`는 호스트가 고른 단일 좌표계에서 아바타 발 중앙의 좌표이고, `size`는 화면 크기(px)다.
+ * 현재 걸린 이동량(`offset`)만 기억하고 매번 `base() + offset`으로 보이는 자리를 계산하므로,
+ * 도착한 뒤 `base`가 바뀌어도(갑판 이동·폭 변경·창 크기 변경) 옛 자리로 튀지 않는다.
  */
 
 export const AVATAR_HOP_MIN_MS = 340;
@@ -55,7 +57,7 @@ export interface AvatarHopOptions {
 }
 
 export interface AvatarHopStartOptions {
-  /** 출발 자리. 생략하면 지금 화면에 보이는 자리·크기(이동 중이면 포물선 높이 포함)에서 이어 출발한다. */
+  /** 출발 자리. 생략하면 지금 화면에 보이는 자리(`base() + 현재 이동량`)에서 이어 출발한다. */
   readonly from?: AvatarHopSpot | (() => AvatarHopSpot);
   /** 도착 자리. 함수면 매 프레임 다시 읽으며, `null`인 동안은 출발 자리에서 기다린다. */
   readonly to: AvatarHopTarget;
@@ -85,7 +87,7 @@ export interface AvatarHopHandle {
   reverse(options?: AvatarHopReverseOptions): void;
   /** 진행 중인 이동을 멈추고 `cancelled`를 한 번 알린다. 현재 보이는 자리와 크기는 유지한다. */
   cancel(): void;
-  /** 지금 화면에 보이는 자리. 시작 전이면 `null`. */
+  /** 지금 화면에 보이는 자리(`base() + 현재 이동량`). 시작 전이면 `null`. */
   current(): AvatarHopSpot | null;
   /** 이동 중이거나 도착 자리를 기다리는 중인지. */
   isActive(): boolean;
@@ -157,6 +159,14 @@ function distanceOf(a: AvatarHopSpot, b: AvatarHopSpot): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
+interface Offset {
+  readonly dx: number;
+  readonly dy: number;
+  readonly scale: number;
+}
+
+const ZERO_OFFSET: Offset = { dx: 0, dy: 0, scale: 1 };
+
 interface ActiveFlight {
   readonly from: AvatarHopSpot;
   readonly fromLineY: number;
@@ -182,15 +192,21 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
   const savedTransform = element.style.transform;
   const savedOrigin = element.style.transformOrigin;
   let styled = false;
+  let started = false;
   let disposed = false;
   let watchingHidden = false;
   let frameId: number | null = null;
   let active: ActiveFlight | null = null;
-  let shown: AvatarHopSpot | null = null;
-  let shownLineY: number | null = null;
-  let shownLift = 0;
+  let offset: Offset = ZERO_OFFSET;
+  let lift = 0;
   let pair: { readonly from: AvatarHopTarget; readonly to: AvatarHopTarget } | null = null;
   let lastSide: AvatarHopSide = "to";
+
+  const visibleSpot = (base: AvatarHopSpot): AvatarHopSpot => ({
+    x: base.x + offset.dx,
+    y: base.y + offset.dy,
+    size: base.size * offset.scale,
+  });
 
   const stopFrame = (): void => {
     if (frameId === null) return;
@@ -215,30 +231,30 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
   };
 
   const restoreStyle = (): void => {
+    offset = ZERO_OFFSET;
+    lift = 0;
     if (!styled) return;
     element.style.transform = savedTransform;
     element.style.transformOrigin = savedOrigin;
     styled = false;
   };
 
-  const applySpot = (spot: AvatarHopSpot, base: AvatarHopSpot, lineY = spot.y, lift = 0): void => {
-    shown = spot;
-    shownLineY = lineY;
-    shownLift = lift;
-    const tx = spot.x - base.x;
-    const ty = spot.y - base.y;
+  const applySpot = (spot: AvatarHopSpot, base: AvatarHopSpot, nextLift = 0): void => {
+    started = true;
+    const dx = spot.x - base.x;
+    const dy = spot.y - base.y;
     const scale = base.size > 0 ? spot.size / base.size : 1;
+    offset = { dx, dy, scale };
+    lift = nextLift;
     styled = true;
     element.style.transformOrigin = origin;
     element.style.transform = Math.abs(scale - 1) < SCALE_EPSILON
-      ? `translate(${tx}px, ${ty}px)`
-      : `translate(${tx}px, ${ty}px) scale(${scale})`;
+      ? `translate(${dx}px, ${dy}px)`
+      : `translate(${dx}px, ${dy}px) scale(${scale})`;
   };
 
   const applyRest = (spot: AvatarHopSpot, base: AvatarHopSpot, rest: AvatarHopRest): void => {
-    shown = spot;
-    shownLineY = spot.y;
-    shownLift = 0;
+    started = true;
     if (rest === "clear") {
       restoreStyle();
       return;
@@ -247,7 +263,7 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       restoreStyle();
       return;
     }
-    applySpot(spot, base);
+    applySpot(spot, base, 0);
   };
 
   const settle = (flight: ActiveFlight, outcome: AvatarHopOutcome, spot: AvatarHopSpot | null): void => {
@@ -288,7 +304,7 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       return;
     }
     flight.startTime = now;
-    applySpot(flight.from, base, flight.fromLineY, flight.fromLift);
+    applySpot(flight.from, base, flight.fromLift);
     setWatchingHidden(true);
     scheduleFrame();
   };
@@ -322,14 +338,14 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
     const k = cubicBezierEaseInOut(t);
     const far = Math.hypot(target.x - flight.from.x, target.y - flight.fromLineY);
     const up = computeAvatarHopArcPx(far);
-    const lift = hopLiftAt(k, up, flight.fromLift);
+    const nextLift = hopLiftAt(k, up, flight.fromLift);
     const lineY = flight.fromLineY + (target.y - flight.fromLineY) * k;
     const spot: AvatarHopSpot = {
       x: flight.from.x + (target.x - flight.from.x) * k,
-      y: lineY - lift,
+      y: lineY - nextLift,
       size: flight.from.size + (target.size - flight.from.size) * k,
     };
-    applySpot(spot, base, lineY, lift);
+    applySpot(spot, base, nextLift);
     scheduleFrame();
   };
 
@@ -340,11 +356,12 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
     fromSpot: AvatarHopSpot,
     fromLineY: number,
     fromLift: number,
+    nextPair: { readonly from: AvatarHopTarget; readonly to: AvatarHopTarget },
   ): void => {
     if (disposed) return;
     const previous = active;
-    if (previous) settle(previous, "cancelled", shown);
-    lastSide = at;
+    const previousSpot = previous && started ? visibleSpot(readSpot(options.base)) : null;
+    stopFrame();
     const flight: ActiveFlight = {
       from: fromSpot,
       fromLineY,
@@ -361,10 +378,15 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       lastTo: null,
       settled: false,
     };
+    // 이전 onDone 안에서 다시 start()/reverse()/cancel()을 불러도 안쪽 이동이 덮이지 않게 새 이동을 먼저 세운다.
     active = flight;
+    pair = nextPair;
+    lastSide = at;
+    if (previous) settle(previous, "cancelled", previousSpot);
+    if (flight.settled || active !== flight || disposed) return;
     const target = readTarget(flight.to);
     if (target === null) {
-      applySpot(flight.from, readSpot(options.base), flight.fromLineY, flight.fromLift);
+      applySpot(flight.from, readSpot(options.base), flight.fromLift);
       setWatchingHidden(true);
       scheduleFrame();
       return;
@@ -374,33 +396,55 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
 
   return {
     start(startOptions) {
+      const base = readSpot(options.base);
       const explicitFrom = startOptions.from !== undefined;
-      const fromSpot = explicitFrom ? readSpot(startOptions.from!) : shown ?? readSpot(options.base);
-      const fromLineY = explicitFrom ? fromSpot.y : shownLineY ?? fromSpot.y;
-      const fromLift = explicitFrom ? 0 : shownLift;
-      pair = { from: startOptions.from ?? fromSpot, to: startOptions.to };
-      launch(startOptions, startOptions.to, "to", fromSpot, fromLineY, fromLift);
+      const fromSpot = explicitFrom ? readSpot(startOptions.from!) : visibleSpot(base);
+      const fromLift = explicitFrom ? 0 : lift;
+      const fromLineY = fromSpot.y + fromLift;
+      const nextPair = { from: startOptions.from ?? fromSpot, to: startOptions.to };
+      launch(startOptions, startOptions.to, "to", fromSpot, fromLineY, fromLift, nextPair);
     },
     reverse(reverseOptions = {}) {
       if (!pair || disposed) return;
       const previous = active;
       const nextSide: AvatarHopSide = lastSide === "to" ? "from" : "to";
       const nextTarget = reverseOptions.to ?? pair[nextSide];
-      if (reverseOptions.to !== undefined) {
-        pair = nextSide === "from" ? { ...pair, from: reverseOptions.to } : { ...pair, to: reverseOptions.to };
-      }
+      const nextPair = reverseOptions.to !== undefined
+        ? (nextSide === "from" ? { ...pair, from: reverseOptions.to } : { ...pair, to: reverseOptions.to })
+        : pair;
+      const base = readSpot(options.base);
       // 아직 출발 자리를 떠나지 못한 대기 중이면 바로 반대쪽 도착으로 끝낸다.
       if (previous && previous.startTime === null) {
+        const previousSpot = started ? visibleSpot(base) : null;
         const land = readTarget(nextTarget) ?? previous.from;
-        settle(previous, "cancelled", shown);
+        const arrivedFlight: ActiveFlight = {
+          from: previous.from,
+          fromLineY: previous.fromLineY,
+          fromLift: previous.fromLift,
+          to: nextTarget,
+          at: nextSide,
+          kind: reverseOptions.kind ?? "fold",
+          durationMs: reverseOptions.durationMs,
+          rest: reverseOptions.rest ?? "auto",
+          reduced: true,
+          onDone: reverseOptions.onDone,
+          duration: 0,
+          startTime: null,
+          lastTo: land,
+          settled: false,
+        };
+        active = arrivedFlight;
+        pair = nextPair;
         lastSide = nextSide;
-        applyRest(land, readSpot(options.base), reverseOptions.rest ?? "auto");
-        reverseOptions.onDone?.({ outcome: "arrived", at: nextSide, spot: land });
+        settle(previous, "cancelled", previousSpot);
+        if (arrivedFlight.settled || active !== arrivedFlight || disposed) return;
+        applyRest(land, readSpot(options.base), arrivedFlight.rest);
+        settle(arrivedFlight, "arrived", land);
         return;
       }
-      const fromSpot = shown ?? readSpot(options.base);
-      const fromLineY = shownLineY ?? fromSpot.y;
-      const fromLift = shownLift;
+      const fromSpot = visibleSpot(base);
+      const fromLift = lift;
+      const fromLineY = fromSpot.y + fromLift;
       launch(
         { ...reverseOptions, kind: reverseOptions.kind ?? "fold" },
         nextTarget,
@@ -408,15 +452,17 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
         fromSpot,
         fromLineY,
         fromLift,
+        nextPair,
       );
     },
     cancel() {
       const previous = active;
       if (!previous) return;
-      settle(previous, "cancelled", shown);
+      const spot = started ? visibleSpot(readSpot(options.base)) : null;
+      settle(previous, "cancelled", spot);
     },
     current() {
-      return shown;
+      return started ? visibleSpot(readSpot(options.base)) : null;
     },
     isActive() {
       return active !== null;
@@ -425,9 +471,10 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       if (disposed) return;
       disposed = true;
       const previous = active;
+      const spot = started ? visibleSpot(readSpot(options.base)) : null;
       stopFrame();
       setWatchingHidden(false);
-      if (previous) settle(previous, "disposed", shown);
+      if (previous) settle(previous, "disposed", spot);
       restoreStyle();
     },
   };
