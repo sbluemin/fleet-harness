@@ -26,6 +26,7 @@ import {
   type SheetCrop,
   type SheetPlacement,
 } from "@fleet-console/ui/frame-sheet";
+import { onHiddenRest } from "@fleet-console/ui/hidden-rest";
 import { admiralLoopSec, computeLoopedAdmiralRig, withLoopedAdmiralRhythm } from "./admiral-loop.js";
 import { admiralWorkSlot, admiralWorkTime } from "../../the-world/shared/admiral-work-motion.js";
 import {
@@ -473,6 +474,7 @@ function ensureDocumentObservers(): void {
       scheduleLoop();
     }
   });
+  onHiddenRest(releaseSheets);
 
   if (typeof MutationObserver !== "undefined" && document.documentElement) {
     const observer = new MutationObserver((records) => {
@@ -859,6 +861,17 @@ let sheetWork: { readonly entry: MountedAdmiral; readonly builder: SheetBuilder;
 function dropSheetWork(): void {
   sheetWork?.builder.cancel();
   sheetWork = null;
+}
+
+/** 시트를 모두 놓는다. 캔버스에 남은 마지막 그림이 드러나고, 다시 보이는 첫 프레임에 지금 모습을 그린다. */
+function releaseSheets(): void {
+  dropSheetWork();
+  for (const entry of mounted.values()) {
+    if (entry.placement) resetEntryTrick(entry);
+    leaveSheet(entry);
+    entry.wantedSheet = null;
+  }
+  clearIdleSheets();
 }
 
 function drawSheetFrames(
