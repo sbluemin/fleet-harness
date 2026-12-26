@@ -67,7 +67,8 @@ import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./convers
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
-import { closeConversationSurface, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
+import { openTaskforceRequest } from "../../../commodore/client/taskforce/nav.js";
+import { closeConversationSurface, getTaskforceOrigin, setTaskforceOrigin, useTaskforceOrigin, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
@@ -80,7 +81,7 @@ import { getWorkbenchKey, isWorkbenchEntryShown, subscribeWorkbench, isWorkbench
 import { ContextRailHost } from "./context-rail/rail.js";
 import { setContextFlyout, useContextFlyout } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
-import { setSideBarConversationCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
+import { setSideBarConversationCompact, useSideBarContentCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { CommandBoardStage } from "../command-board/command-board.js";
 import {
   clearCommandBoardReturnOrigin,
@@ -145,7 +146,7 @@ const PlusGlyph = () => (
  */
 export function ConversationSideBarActions() {
   const t = useT();
-  const compact = useSideBarState().compact;
+  const compact = useSideBarContentCompact();
   const slots = useOptionalScreenSlots();
   const canAddServer = slots?.connections.manage !== null && slots !== null;
   // 좁은 열은 앰블럼만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
@@ -717,6 +718,10 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useEffect(() => onStageViewOpen(() => { theWorld.suspend(); }), [theWorld]);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
+  const origin = useTaskforceOrigin();
+  useEffect(() => {
+    if (origin && !surface && stageSubject && stageSubject.id !== origin.objectiveId) setTaskforceOrigin(null);
+  }, [origin, surface, stageSubject]);
   const commandBoardReturnTarget = useCommandBoardReturnTarget();
   const stageCovered = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen;
   const activeStageConversationId = useMemo<string | null>(() => {
@@ -1443,20 +1448,30 @@ function ConversationProfilePopover({ title, avatar, mark, onRename, subject = "
   );
 }
 
-/** 보드에서 진입한 대화의 머리 줄에 세우는 '← 목표 보드' 1클릭 복귀 칩. */
-function ConversationBoardReturnChip() {
+function ConversationReturnChip({ board }: { readonly board: boolean }) {
   const t = useT();
-  const aria = t("commandBoard.returnToBoardAria");
+  const origin = useTaskforceOrigin();
+  const [failed, setFailed] = useState<typeof origin>(null);
+  const label = board ? t("commandBoard.returnToBoard")
+    : origin && failed === origin ? t("commandBoard.sheet.requestUnavailable") : t("commandBoard.sheet.requestSource");
+  const aria = board ? t("commandBoard.returnToBoardAria") : label;
+  const goBack = async () => {
+    if (board) return openCommandBoard();
+    if (!origin) return;
+    const current = () => getTaskforceOrigin() === origin;
+    if (!await openTaskforceRequest(origin.taskforceId, origin.seq, current) && current()) setFailed(origin);
+  };
   return (
     <button
       type="button"
       className="conversation-board-return-chip"
+      hidden={!board && !origin}
       aria-label={aria}
       title={aria}
-      onClick={() => { openCommandBoard(); }}
+      onClick={goBack}
     >
       <span aria-hidden="true">←</span>
-      <span>{t("commandBoard.returnToBoard")}</span>
+      <span>{label}</span>
     </button>
   );
 }
@@ -1587,7 +1602,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        {showBoardReturn ? <ConversationBoardReturnChip /> : null}
+        <ConversationReturnChip board={showBoardReturn} />
         {surfaceHeaderConfig ? (
           <ConversationAvatarHeader
             config={surfaceHeaderConfig}
@@ -1873,7 +1888,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        {showBoardReturn ? <ConversationBoardReturnChip /> : null}
+        <ConversationReturnChip board={showBoardReturn} />
         {clusterHeaderConfig ? (
           <ConversationAvatarHeader
             config={clusterHeaderConfig}

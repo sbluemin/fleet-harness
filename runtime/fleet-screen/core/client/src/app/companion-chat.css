@@ -234,16 +234,6 @@
   white-space: nowrap;
 }
 
-/* The floating window keeps quick replies available even below the phone breakpoint. */
-.companion-admiral .commodore-decision-quick.is-option {
-  display: block;
-}
-
-/* 답이 줄어들면 무엇을 고르는지 알 수 없다. 그때는 제목을 눌러 펼친 카드에서 답한다. */
-.companion-admiral .commodore-decision-line[data-quick-cut] .commodore-decision-quick.is-option {
-  display: none;
-}
-
 .companion-admiral-stage {
   --admiral-chat-vh: 1cqh;
   position: relative;

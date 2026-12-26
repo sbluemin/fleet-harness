@@ -7,7 +7,7 @@ import { focusToolbarItemQuietly, ToolbarTipLayer } from "../../../../core/clien
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { getServerStorePresence, presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
+import { useSideBarContentCompact } from "../sidebar/objective-records-side-bar-store.js";
 import "./sidebar-presence-avatars.css";
 
 export function PresenceDeviceGlyph({ kind }: { readonly kind: PresenceDeviceKind }) {
@@ -90,7 +90,7 @@ export function SidebarPresenceAvatars({ rows, open, onOpenChange, children }: {
   readonly children: ReactNode;
 }) {
   const t = useT();
-  const { compact } = useSideBarState();
+  const compact = useSideBarContentCompact();
   const hostRef = useRef<HTMLSpanElement>(null);
   const stackRef = useRef<HTMLSpanElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);

@@ -122,6 +122,7 @@ import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
 import { createAgentProcessSpawner } from "./agent-process.js";
 import { createSystemFontsRouter, createSystemFontsService, type SystemFontsService } from "../shell/system-fonts.js";
+import { catalogEntry } from "../transport/catalog-entry.js";
 import { buildApiCatalog, type ApiCatalogEntry } from "../transport/api-catalog.js";
 import type { ConsoleHealth, ConsoleObserverStatus } from "../transport/console-contract-types.js";
 import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, startSseKeepaliveLifecycle, withSecurityHeaders } from "../transport/http-infra.js";
@@ -318,135 +319,87 @@ const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
 /** 브라우저 스트림의 제거 프레임 — 삭제 유예에 들어간 Objective 의 id 만 싣는다. */
 const OBJECTIVE_REMOVED_SSE_EVENT = "objective:removed";
+
+const observerGet = catalogEntry("Observer", "GET", "loopback");
+const observerPost = catalogEntry("Observer", "POST", "origin-write");
+const updateGet = catalogEntry("Update", "GET", "loopback");
+const updatePost = catalogEntry("Update", "POST", "origin-strict");
+const accessGet = catalogEntry("Access", "GET", "loopback");
+const accessDelete = catalogEntry("Access", "DELETE", "origin-write");
+const accessWritePost = catalogEntry("Access", "POST", "origin-write");
+const settingsStrictPost = catalogEntry("Settings", "POST", "origin-strict");
+const desktopLocalPost = catalogEntry("Desktop", "POST", "loopback");
+const desktopPreviewGet = catalogEntry("Desktop", "GET", "origin-write");
+const desktopLockedStream = catalogEntry("Desktop", "GET", "lock-token", "sse");
+const desktopRelayPost = catalogEntry("Desktop", "POST", "lock-token");
+const executionGet = catalogEntry("Console Execution", "GET", "origin-write");
+const executionStrictPost = catalogEntry("Console Execution", "POST", "origin-strict");
+
 export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: API_CONTRACT_PATH,
-    summary: "콘솔 API 계약 버전과 서버 식별 정보를 조회합니다.",
-    category: "Observer",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/status",
-    summary: "콘솔 관측 상태를 조회합니다.",
-    category: "Observer",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/settings/api-catalog",
-    summary: "백엔드 API 카탈로그를 조회합니다.",
-    category: "Observer",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/updates/release-notes",
-    summary: "Get the console release notes.",
-    category: "Update",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/deletions/:deletionId/restore",
-    summary: "유예 중인 목표 또는 Theater 삭제를 복구합니다.",
-    category: "Observer",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: CHAT_FILE_PREVIEW_PATH,
-    summary: "채팅에서 선택한 작전 구역 파일을 읽기 전용으로 미리 봅니다.",
-    category: "Observer",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/theaters/folder-listings",
-    summary: "Theater 폴더 선택 목록을 조회합니다.",
-    category: "Observer",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/theaters/folder-grants",
-    summary: "Theater 폴더 접근 grant를 발급합니다.",
-    category: "Observer",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/updates/progress",
-    summary: "Read the outcome of the update this console just came back from.",
-    category: "Update",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/updates/apply",
-    summary: "Request console update application.",
-    category: "Update",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/updates/check",
-    summary: "Re-check the registry for a newer console version now, bypassing the cached result.",
-    category: "Update",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/access-links",
-    summary: "Report the remote listener, its identity, its unused links, and the devices it has paired.",
-    category: "Access",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "DELETE",
-    path: "/api/v1/access-links/:linkId",
-    summary: "Revoke one unused remote access link.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "DELETE",
-    path: "/api/v1/access-sessions/:sessionHandle",
-    summary: "End one open remote session, leaving its pairing intact.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "DELETE",
-    path: "/api/v1/paired-devices/:deviceId",
-    summary: "Unpair one device so it cannot rejoin without a new access link.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/remote-identity/rotations",
-    summary: "Issue a new remote certificate, invalidating every link, pin, and session for the old one.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
+  observerGet(
+    API_CONTRACT_PATH,
+    "콘솔 API 계약 버전과 서버 식별 정보를 조회합니다.",
+  ),
+  observerGet(
+    "/api/v1/status",
+    "콘솔 관측 상태를 조회합니다.",
+  ),
+  observerGet(
+    "/api/v1/settings/api-catalog",
+    "백엔드 API 카탈로그를 조회합니다.",
+  ),
+  updateGet(
+    "/api/v1/updates/release-notes",
+    "Get the console release notes.",
+  ),
+  observerPost(
+    "/api/v1/deletions/:deletionId/restore",
+    "유예 중인 목표 또는 Theater 삭제를 복구합니다.",
+  ),
+  observerPost(
+    CHAT_FILE_PREVIEW_PATH,
+    "채팅에서 선택한 작전 구역 파일을 읽기 전용으로 미리 봅니다.",
+  ),
+  observerPost(
+    "/api/v1/theaters/folder-listings",
+    "Theater 폴더 선택 목록을 조회합니다.",
+  ),
+  observerPost(
+    "/api/v1/theaters/folder-grants",
+    "Theater 폴더 접근 grant를 발급합니다.",
+  ),
+  updateGet(
+    "/api/v1/updates/progress",
+    "Read the outcome of the update this console just came back from.",
+  ),
+  updatePost(
+    "/api/v1/updates/apply",
+    "Request console update application.",
+  ),
+  updatePost(
+    "/api/v1/updates/check",
+    "Re-check the registry for a newer console version now, bypassing the cached result.",
+  ),
+  accessGet(
+    "/api/v1/access-links",
+    "Report the remote listener, its identity, its unused links, and the devices it has paired.",
+  ),
+  accessDelete(
+    "/api/v1/access-links/:linkId",
+    "Revoke one unused remote access link.",
+  ),
+  accessDelete(
+    "/api/v1/access-sessions/:sessionHandle",
+    "End one open remote session, leaving its pairing intact.",
+  ),
+  accessDelete(
+    "/api/v1/paired-devices/:deviceId",
+    "Unpair one device so it cannot rejoin without a new access link.",
+  ),
+  accessWritePost(
+    "/api/v1/remote-identity/rotations",
+    "Issue a new remote certificate, invalidating every link, pin, and session for the old one.",
+  ),
   {
     method: "POST",
     path: "/api/v1/access-links",
@@ -463,22 +416,14 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "loopback",
     transport: "http",
   },
-  {
-    method: "GET",
-    path: "/api/v1/remote-hosts",
-    summary: "List the other consoles this one can jump to.",
-    category: "Access",
-    gate: "loopback",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/remote-hosts",
-    summary: "Remember another console from its access link, after confirming its certificate.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
+  accessGet(
+    "/api/v1/remote-hosts",
+    "List the other consoles this one can jump to.",
+  ),
+  accessWritePost(
+    "/api/v1/remote-hosts",
+    "Remember another console from its access link, after confirming its certificate.",
+  ),
   {
     method: "PATCH",
     path: "/api/v1/remote-hosts/:hostId",
@@ -487,76 +432,64 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "origin-write",
     transport: "http",
   },
-  {
-    method: "DELETE",
-    path: "/api/v1/remote-hosts/:hostId",
-    summary: "Forget a remembered console and its certificate pin.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: "/api/v1/remote-hosts/:hostId/probes",
-    summary: "Check whether a remembered console answers and still presents its pinned certificate.",
-    category: "Access",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/local-consoles",
-    summary: "List the consoles running on this machine that this one can point a window at.",
-    category: "Access",
-    gate: "loopback",
-    transport: "http",
-  },
+  accessDelete(
+    "/api/v1/remote-hosts/:hostId",
+    "Forget a remembered console and its certificate pin.",
+  ),
+  accessWritePost(
+    "/api/v1/remote-hosts/:hostId/probes",
+    "Check whether a remembered console answers and still presents its pinned certificate.",
+  ),
+  accessGet(
+    "/api/v1/local-consoles",
+    "List the consoles running on this machine that this one can point a window at.",
+  ),
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
-  { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: COMPUTER_USE_STOP_OPERATOR_PATH, summary: "Stop one current Computer Use operator. Available on loopback and full remote mobile sessions; monitoring sessions are refused and other remote sessions get 404.", category: "Settings", gate: "origin-strict", transport: "http" },
+  settingsStrictPost("/api/v1/computer-use/permission-request", "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently."),
+  settingsStrictPost("/api/v1/computer-use/stop", "Stop Computer Use and revoke session access."),
+  settingsStrictPost(COMPUTER_USE_STOP_OPERATOR_PATH, "Stop one current Computer Use operator. Available on loopback and full remote mobile sessions; monitoring sessions are refused and other remote sessions get 404."),
   { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
-  { method: "POST", path: DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, summary: "Capture a still of the current offscreen Computer Use window for the local Desktop.", category: "Desktop", gate: "loopback", transport: "http" },
-  { method: "POST", path: DESKTOP_REMOTE_PREVIEW_FRAME_PATH, summary: "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload.", category: "Desktop", gate: "loopback", transport: "http" },
-  { method: "GET", path: REMOTE_PREVIEW_STATE_PATH, summary: "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
-  { method: "GET", path: REMOTE_PREVIEW_FRAME_PATH, summary: "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser. Full remote mobile sessions also receive computerOperators without apps.", category: "Observer", gate: "loopback", transport: "http" },
+  desktopLocalPost(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, "Capture a still of the current offscreen Computer Use window for the local Desktop."),
+  desktopLocalPost(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload."),
+  desktopPreviewGet(REMOTE_PREVIEW_STATE_PATH, "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused."),
+  desktopPreviewGet(REMOTE_PREVIEW_FRAME_PATH, "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused."),
+  observerGet("/api/v1/objective-use", "List the Objectives currently using the computer or the browser. Full remote mobile sessions also receive computerOperators without apps."),
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
-  { method: "POST", path: DESKTOP_BROWSER_OPEN_PATH, summary: "Ask the connected managing Desktop to open Fleet Browser for a conversation from the local web view.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:spaceId/preview-frame", summary: "Read a participant's current tab frame for its Commodore chat on the managing Desktop or a remote full mobile app.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/screenshot", summary: "Capture the active tab of an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/tabs", summary: "Create, close or select a tab in an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/navigate", summary: "Navigate an Objective's browser tab as the user.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/viewport", summary: "Set the viewport preset or size of an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/inspect", summary: "Describe the page element under a viewport coordinate.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/favicon", summary: "Serve a tab's favicon through the Console (the page CSP allows no external images).", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/place", summary: "Tell the Desktop shell where an Objective's native browser view sits in the window.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  executionStrictPost(DESKTOP_BROWSER_OPEN_PATH, "Ask the connected managing Desktop to open Fleet Browser for a conversation from the local web view."),
+  executionGet("/api/v1/browser/objectives/:objectiveId/state", "Read an Objective's browser tab state; later changes arrive on the Objective event stream."),
+  executionGet("/api/v1/browser/objectives/:spaceId/preview-frame", "Read a participant's current tab frame for its Commodore chat on the managing Desktop or a remote full mobile app."),
+  executionGet("/api/v1/browser/objectives/:objectiveId/screenshot", "Capture the active tab of an Objective's browser."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/tabs", "Create, close or select a tab in an Objective's browser."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/navigate", "Navigate an Objective's browser tab as the user."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/viewport", "Set the viewport preset or size of an Objective's browser."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/inspect", "Describe the page element under a viewport coordinate."),
+  executionGet("/api/v1/browser/objectives/:objectiveId/favicon", "Serve a tab's favicon through the Console (the page CSP allows no external images)."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/place", "Tell the Desktop shell where an Objective's native browser view sits in the window."),
   { method: "GET", path: DESKTOP_BROWSER_PATH, summary: "Read native browser views for the single managing Desktop. Remote listeners and other shells are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
-  { method: "GET", path: DESKTOP_BROWSER_EVENTS_PATH, summary: "Stream native browser view snapshots to the managing Desktop only.", category: "Desktop", gate: "lock-token", transport: "sse" },
-  { method: "POST", path: DESKTOP_BROWSER_RELAY_PATH, summary: "Return CDP results, events, and view sizes from the managing Desktop's native browser views.", category: "Desktop", gate: "lock-token", transport: "http" },
-  { method: "GET", path: FLEET_CHROME_PATH, summary: "Stream Chrome commands to the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "sse" },
-  { method: "POST", path: FLEET_CHROME_PATH, summary: "Receive Chrome status and responses from the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/chrome/status", summary: "Read the Chrome extension connection status.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "GET", path: CHROME_PREVIEW_PATH, summary: "Read the controlled Chrome tab preview on the managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/chrome/setup", summary: "Prepare the Chrome extension on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/chrome/copy", summary: "Copy the prepared Chrome extension folder path on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "GET", path: DESKTOP_COMPUTER_USE_EVENTS_PATH, summary: "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process.", category: "Desktop", gate: "lock-token", transport: "sse" },
-  { method: "POST", path: DESKTOP_COMPUTER_USE_RELAY_PATH, summary: "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
-  { method: "POST", path: DESKTOP_BROWSER_FRAME_PATH, summary: "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload.", category: "Desktop", gate: "lock-token", transport: "http" },
-  { method: "GET", path: DESKTOP_BROWSER_VIEWER_PATH, summary: "Read the Fleet Browser projection (spaces, tabs, control, prompts, execution host) for a Desktop shell that does not manage this Console. Remote control is marked only for a qualified remote Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  desktopLockedStream(DESKTOP_BROWSER_EVENTS_PATH, "Stream native browser view snapshots to the managing Desktop only."),
+  desktopRelayPost(DESKTOP_BROWSER_RELAY_PATH, "Return CDP results, events, and view sizes from the managing Desktop's native browser views."),
+  desktopLockedStream(FLEET_CHROME_PATH, "Stream Chrome commands to the managing Desktop."),
+  desktopRelayPost(FLEET_CHROME_PATH, "Receive Chrome status and responses from the managing Desktop."),
+  executionGet("/api/v1/browser/chrome/status", "Read the Chrome extension connection status."),
+  executionGet(CHROME_PREVIEW_PATH, "Read the controlled Chrome tab preview on the managing Desktop."),
+  executionStrictPost("/api/v1/browser/chrome/setup", "Prepare the Chrome extension on the managing Desktop."),
+  executionStrictPost("/api/v1/browser/chrome/copy", "Copy the prepared Chrome extension folder path on the managing Desktop."),
+  desktopLockedStream(DESKTOP_COMPUTER_USE_EVENTS_PATH, "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process."),
+  desktopRelayPost(DESKTOP_COMPUTER_USE_RELAY_PATH, "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused."),
+  desktopRelayPost(DESKTOP_BROWSER_FRAME_PATH, "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload."),
+  executionGet(DESKTOP_BROWSER_VIEWER_PATH, "Read the Fleet Browser projection (spaces, tabs, control, prompts, execution host) for a Desktop shell that does not manage this Console. Remote control is marked only for a qualified remote Desktop."),
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
-  { method: "GET", path: "/api/v1/browser/viewer/frame", summary: "Long-poll the latest JPEG of one open tab for a view-only Desktop shell.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  executionGet("/api/v1/browser/viewer/frame", "Long-poll the latest JPEG of one open tab for a view-only Desktop shell."),
   { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: EVENTS_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the unified console real-time events stream.", category: "Observer", gate: "origin-strict", transport: "http" },
   { method: "GET", path: EVENTS_WS_PATH, summary: "Open the unified console real-time events WebSocket carrying objective, commodore, approval, settings, browser, and agent session events.", category: "Observer", gate: "one-use-ticket", transport: "websocket" },
   { method: "POST", path: REMOTE_STREAM_VIEWER_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the shared remote stream viewer transport.", category: "Desktop", gate: "origin-strict", transport: "http" },
   { method: "GET", path: REMOTE_STREAM_VIEWER_WS_PATH, summary: "Open the shared binary WebSocket remote stream transport for authorized viewers.", category: "Desktop", gate: "one-use-ticket", transport: "websocket" },
   { method: "GET", path: REMOTE_STREAM_PUBLISHER_WS_PATH, summary: "Open the loopback binary WebSocket remote stream publisher transport for the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "websocket" },
-  { method: "GET", path: "/api/v1/browser/import-sources", summary: "List the Google Chrome profiles on the attached Desktop whose cookies can be imported into an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/import", summary: "Import cookies from a Google Chrome profile on the attached Desktop into an Objective's browser session.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/profile", summary: "Choose whether an Objective's browser uses a temporary session or the persistent profile; open tabs close.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/clear-profile", summary: "Erase the persistent browser profile's cookies, site storage, HTTP and code caches, and browsing history on the attached Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  executionGet("/api/v1/browser/import-sources", "List the Google Chrome profiles on the attached Desktop whose cookies can be imported into an Objective's browser."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/import", "Import cookies from a Google Chrome profile on the attached Desktop into an Objective's browser session."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/profile", "Choose whether an Objective's browser uses a temporary session or the persistent profile; open tabs close."),
+  executionStrictPost("/api/v1/browser/objectives/:objectiveId/clear-profile", "Erase the persistent browser profile's cookies, site storage, HTTP and code caches, and browsing history on the attached Desktop."),
   {
     method: "GET",
     path: "/api/v1/health",

@@ -1,6 +1,6 @@
 import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
-import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, invalidTargetMessage, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
+import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, SCROLLING_GEOMETRY, invalidTargetMessage, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
@@ -288,14 +288,19 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const shot = await service.screenshot(objectiveId, { tabId, clip, format, signal });
     const mimeType = format === "png" ? "image/png" : "image/jpeg";
     const ext = format === "png" ? "png" : "jpg";
-    const pixelLine = shot.pixels ? `Image ${shot.pixels.width}x${shot.pixels.height} pixels; pixel-to-CSS scale [${shot.width / shot.pixels.width}, ${shot.height / shot.pixels.height}]. Geometry ${shot.geometryVersion}. Pass as geometry_version for coordinate input. Recapture after scrolling.` : "";
+    const scrolling = shot.geometryVersion === SCROLLING_GEOMETRY;
+    const guidance = scrolling
+      ? "Page scrolled during capture. Image only. Do not use these coordinates. Capture again after scrolling stops."
+      : "Pass as geometry_version for coordinate input. Recapture after scrolling.";
+    const pixelLine = shot.pixels ? `Image ${shot.pixels.width}x${shot.pixels.height} pixels; pixel-to-CSS scale [${shot.width / shot.pixels.width}, ${shot.height / shot.pixels.height}]. Geometry ${shot.geometryVersion}. ${guidance}` : "";
     const viewportLine = `Reported viewport ${shot.viewport.width}x${shot.viewport.height} (${shot.viewport.preset}${shot.viewport.followsPane ? ", follows pane" : ", emulated"}).`;
     const layoutLine = shot.layout ? `Page layout metrics ${shot.layout.width}x${shot.layout.height}.` : "Page layout metrics unavailable.";
     const stale = shot.staleViewport
       ? " WARNING: stored viewport disagreed with page layout before this capture — prior screenshot coordinates may be stale; take a fresh screenshot before clicking by coordinate."
       : "";
     const origin = clip ? `Capture offset in the viewport is [${clip.x}, ${clip.y}]; add this offset to points measured in the cropped image.` : "Capture offset in the viewport is [0, 0].";
-    const geometry = `Screenshot capture ${shot.width}x${shot.height} CSS px. ${pixelLine} ${viewportLine} ${layoutLine}${stale} ${origin} Coordinates for computer actions are CSS pixels relative to the top-left of the viewport, not the crop.`;
+    const coordinates = scrolling ? "" : ` ${origin} Coordinates for computer actions are CSS pixels relative to the top-left of the viewport, not the crop.`;
+    const geometry = `Screenshot capture ${shot.width}x${shot.height} CSS px. ${pixelLine} ${viewportLine} ${layoutLine}${stale}${coordinates}`;
     // 끊긴 호출은 파일을 남기지 않는다 — 브라우저를 거두면 이 호출은 그 자리에서 끊기고 회수도 이미 지나갔으므로,
     // 여기서 쓰면 사람이 거둔 페이지의 사본이 디렉터리를 되살리며 남는다. 결과 자체도 어차피 버려진다.
     if (signal.aborted) return [{ type: "text", text: geometry }];

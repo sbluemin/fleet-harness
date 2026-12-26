@@ -994,6 +994,8 @@ const CHROME_SURFACE = `(() => {
 
 /** 마지막 도구 호출 뒤 이만큼 조용하면 세션을 닫는다 — computer-use 와 같은 값. */
 const AGENT_SESSION_IDLE_MS = 5 * 60_000;
+/** 스크롤 중 찍은 이미지는 관찰에만 쓴다. 어느 시점의 geometryVersion과도 일치하지 않아야 한다. */
+export const SCROLLING_GEOMETRY = "scrolling";
 /** `handoff` 한 번이 기다리는 최대 시간. */
 export const BROWSER_HANDOFF_MAX_MS = 240_000;
 /** 사람이 제어 중일 때 조작 호출이 받는 말. 에이전트가 읽는 문구다 — '프롬프트 자문'을 거친 문구만 쓴다. */
@@ -6154,14 +6156,14 @@ export class BrowserService {
     const pixels = capturePixels(result.data);
     const after = this.layoutViewport(op, tab);
     const paneAfter = this.paneOfTab(tab);
-    if (scrollAfter !== scroll || !after || after.width !== layout.width || after.height !== layout.height || !paneAfter || paneAfter.width !== pane.width || paneAfter.height !== pane.height || paneAfter.scale !== pane.scale) {
+    if (!after || after.width !== layout.width || after.height !== layout.height || !paneAfter || paneAfter.width !== pane.width || paneAfter.height !== pane.height || paneAfter.scale !== pane.scale) {
       throw new BrowserPolicyError("browser_capture_changed", "Viewport changed during capture; capture again before coordinate input.");
     }
     const reportedViewport = this.viewportFor(op, tab);
     return {
       ...(verified ? { source } : {}),
       pixels,
-      geometryVersion: `${tab.id}:${layout.width}x${layout.height}:${pane.scale}:${scroll}`,
+      geometryVersion: scrollAfter !== scroll ? SCROLLING_GEOMETRY : `${tab.id}:${layout.width}x${layout.height}:${pane.scale}:${scroll}`,
       data: result.data,
       mimeType: format === "png" ? "image/png" : "image/jpeg",
       width: clip.width,

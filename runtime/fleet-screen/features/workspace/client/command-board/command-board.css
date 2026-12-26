@@ -2061,6 +2061,15 @@
   box-sizing: border-box;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .command-board-move-bar {
+    animation: command-board-toast-in var(--duration-base) var(--ease-spring);
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-move-bar[data-motion-state="closing"] {
+    animation: command-board-toast-out var(--duration-fast) var(--ease-glide) both;
+  }
+}
+
 .command-board-move-bar-head {
   display: flex;
   align-items: center;
@@ -2109,6 +2118,11 @@
   font-size: var(--t-xs);
   color: var(--text-secondary);
   line-height: 1.4;
+}
+
+.command-board-start-warning {
+  display: block;
+  color: var(--warn-ink);
 }
 
 .command-board-move-bar-error {
@@ -2611,6 +2625,11 @@
   align-items: baseline;
   gap: 6px;
   padding: 0 2px;
+}
+
+.command-board-swim-col-head > .command-board-popover-anchor {
+  margin-left: auto;
+  align-self: center;
 }
 
 .command-board-lanes {
@@ -3154,6 +3173,16 @@
   font-size: var(--t-sm);
   color: var(--text-secondary);
   line-height: 1.45;
+}
+
+.command-board-batch-targets {
+  max-height: 28vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.command-board-batch-targets strong {
+  color: var(--text-primary);
 }
 
 .command-board-modal-field {

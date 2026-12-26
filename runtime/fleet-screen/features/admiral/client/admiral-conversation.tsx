@@ -68,7 +68,6 @@ import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, ty
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
-  readonly quickAnswersWhenExpanded?: boolean;
   /** 사람이 직접 시킨 일의 질문도 같은 자리에서 답하게 할 때만 넘긴다. */
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
@@ -697,7 +696,7 @@ function AdmiralClearButton({
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널만 여기서 더한다.
  */
-export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();
@@ -754,7 +753,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     directAsks,
     language,
     requestedAsk: snap.requestedAsk,
-    quickAnswersWhenExpanded,
     onEnded: (message) => setAdmiralError(message),
   });
   const decisionShell = Conversation !== undefined && Conversation !== null;

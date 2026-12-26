@@ -222,6 +222,15 @@
   background: var(--conversation-side);
 }
 
+.console-body.is-conversation .objective-records-side-bar[data-overlay="true"] {
+  max-width: calc(100% - var(--space-8));
+  box-shadow: var(--shadow-floating);
+}
+
+.console-body.is-conversation .objective-records-side-bar.is-compact .side-bar-top-strip:has(.side-bar-overlay-toggle) {
+  gap: var(--space-1);
+}
+
 .console-body.is-conversation .right-rail {
   top: 0;
   right: 0;
@@ -881,7 +890,18 @@ html[data-window-drag="true"] .conversation-roster-popover {
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: color var(--duration-fast), box-shadow var(--duration-fast),
+    opacity var(--duration-fast), display var(--duration-fast) allow-discrete;
+}
+
+.conversation-board-return-chip[hidden] {
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@starting-style {
+  .conversation-board-return-chip { opacity: 0; }
 }
 
 :root:not([data-theme="light"]) .conversation-board-return-chip {

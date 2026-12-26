@@ -6,7 +6,7 @@ import { SentBubbleContext } from "../../execution/client/composer-primitives/se
 
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
-import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
+import { useConversationSurface, useTaskforceOrigin } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { taskforceAccent } from "./taskforce/taskforce-accent.js";
@@ -718,6 +718,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * (「지휘관 참조」)이다.
  */
 function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions, topSlot }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+  const origin = useTaskforceOrigin();
   const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
   const avatarAccent = useAvatarAccent(isTaskforce ? null : commodoreAvatarKey(theaterId));
@@ -952,7 +953,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         {...(!isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
         onSettingError={onFail}
         ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${theaterId}`}
-        placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? t("commodore.composer.placeholder")}
+        placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? (origin && cliGate ? t("commodore.composer.recipient", { name: commodoreName(theaterId, t) }) : t("commodore.composer.placeholder"))}
         ariaLabel={ariaLabel ?? t("commodore.composer.aria")}
         onChange={(next) => { setValue(next); clear.disarm(); if (draft.read().budgetNotice) setBudgetNotice(null); if (draft.attachments.read().notice) draft.attachments.clearNotice(); }}
         onCompositionStart={() => { composing.current = true; }}

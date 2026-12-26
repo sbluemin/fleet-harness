@@ -17,7 +17,26 @@
   caret-color: var(--conversation-accent);
 }
 
-.admiral-conversation-shell .commodore-decision-quick.is-primary,
+/* 기한과 영향도 질문을 고르는 자리에서 읽는다. */
+.admiral-conversation-shell .commodore-decision-card .group-card-handed {
+  display: block;
+  padding: 0;
+  background: none;
+  color: var(--text-secondary);
+}
+
+.admiral-conversation-shell .commodore-decision-card .group-card-handed-label {
+  display: none;
+}
+
+.admiral-conversation-shell .commodore-decision-title[aria-expanded="false"] .commodore-decision-title-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .admiral-conversation-shell .commodore-decision-card .group-card-choice.is-on {
   background: color-mix(in oklab, var(--conversation-accent) 12%, transparent);
   color: var(--conversation-accent);

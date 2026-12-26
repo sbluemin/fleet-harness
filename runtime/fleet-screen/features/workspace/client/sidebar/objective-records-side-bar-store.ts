@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
@@ -22,6 +22,8 @@ interface SideBarState {
   readonly compact: boolean;
   /** 대화 폭 요청을 제외한 창 자체의 compact 판정. 목록 위치의 순환을 끊는 기준이다. */
   readonly viewportCompact: boolean;
+  /** 브라우저 옆에서 대화 폭을 지키는 동안만 목록을 겹쳐 열 수 있다. */
+  readonly browserCompact: boolean;
   /** 사람이 사이드바를 끌어 임계 아래로 밀어 넣어 고른 좁은 열. 창 폭과 무관하게 기억된다. */
   readonly manualCompact: boolean;
 }
@@ -73,6 +75,7 @@ let sideBarState: SideBarState = {
   compactWidth: readCompactWidth(),
   compact: readCompact() || initialManualCompact,
   viewportCompact: readCompact(),
+  browserCompact: false,
   manualCompact: initialManualCompact,
 };
 
@@ -121,7 +124,7 @@ if (typeof window !== "undefined") {
         });
       }
     }
-    const viewportCompact = isCompactAreaWidth(nextWidth);
+    const viewportCompact = sideBarState.browserCompact || isCompactAreaWidth(nextWidth);
     if (sideBarState.viewportCompact === viewportCompact) return;
     sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
     notifyListeners();
@@ -164,6 +167,24 @@ export type SideBarStatus = "awaiting" | "running" | "idle" | "ended";
 
 export function useSideBarState(): SideBarState {
   return useSyncExternalStore(subscribeSideBarState, getSideBarState, getSideBarState);
+}
+
+// 겹쳐 연 목록 안에서만 펼친 모양을 쓴다. 대화와 패널은 계속 좁은 열의 점유 폭을 읽는다.
+export const SideBarOverlayContext = createContext(false);
+
+export function useSideBarContentCompact(): boolean {
+  const overlay = useContext(SideBarOverlayContext);
+  return useSideBarState().compact && !overlay;
+}
+
+export function setSideBarBrowserCompact(browserCompact: boolean): void {
+  if (sideBarState.browserCompact === browserCompact) return;
+  const viewportCompact = browserCompact || readCompact();
+  sideBarState = {
+    ...sideBarState, browserCompact, viewportCompact,
+    compact: viewportCompact || conversationCompact || sideBarState.manualCompact,
+  };
+  notifyListeners();
 }
 
 export function setSideBarWidth(width: number): void {
@@ -342,7 +363,7 @@ export function getSideBarState(): SideBarState {
   hydrateDevicePrefsIfNeeded();
   // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃·Console 영역을 붙일 수 있다. 첫 소비도 실제 값을 읽되 같으면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
-  const viewportCompact = readCompact();
+  const viewportCompact = sideBarState.browserCompact || readCompact();
   const compact = viewportCompact || conversationCompact || sideBarState.manualCompact;
   if (sideBarState.compactWidth !== compactWidth
     || sideBarState.viewportCompact !== viewportCompact
