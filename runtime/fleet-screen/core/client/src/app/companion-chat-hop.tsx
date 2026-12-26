@@ -127,7 +127,8 @@ function isAvatarPainted(container: Element | null): boolean {
   if (!container) return false;
   const canvas = container.querySelector<HTMLCanvasElement>("canvas");
   if (canvas && (canvas.width <= 0 || canvas.height <= 0)) return false;
-  return container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
+  return container.matches('[data-star-frames], [data-star-renderer="fallback"]')
+    || container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
 }
 
 const TARGET_WAIT_MS = 900;

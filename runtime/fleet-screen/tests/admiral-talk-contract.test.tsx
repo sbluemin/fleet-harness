@@ -272,9 +272,8 @@ describe("CompanionChatHop calm hidden-window handoff", () => {
     const shell = document.body.appendChild(document.createElement("div"));
     const header = shell.appendChild(document.createElement("div"));
     header.setAttribute("data-testid", "admiral-header-avatar");
+    header.setAttribute("data-star-frames", "1");
     header.getBoundingClientRect = () => ({ left: 200, top: 20, width: 80, height: 80, right: 280, bottom: 100, x: 200, y: 20, toJSON: () => ({}) });
-    const painted = header.appendChild(document.createElement("div"));
-    painted.setAttribute("data-star-frames", "1");
     const host = document.body.appendChild(document.createElement("div"));
     const root: Root = createRoot(host);
     const shellRef = { current: shell };
