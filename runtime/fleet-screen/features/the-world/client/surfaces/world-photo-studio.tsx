@@ -8,7 +8,7 @@ import {
   playEmoteSparkle,
   playPhotoShutter,
 } from "../engine/world-audio.js";
-import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { getWorldT } from "../i18n/index.js";
 import {
   clearPhotoSnapshotPreview,
   DEFAULT_PHOTO_FOV,
@@ -22,34 +22,11 @@ import {
   useWorldStore,
   type WorldPhotoSnapshotPreview,
 } from "../world-store.js";
-import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { WorldIcon } from "./world-icons.js";
+import { TIME_MODES, WEATHER_MODES } from "./world-panel-data.js";
 
 const FLASH_DURATION_MS = 350;
 const POLAROID_PREVIEW_MS = 5_500;
-
-const PHOTO_TIME_MODES: readonly {
-  readonly id: WorldTimeMode;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-}[] = [
-  { id: "realtime", key: "theWorld.hud.timeAuto", icon: "clock", tone: "cerulean" },
-  { id: "day", key: "theWorld.hud.timeDay", icon: "sun", tone: "amber" },
-  { id: "sunset", key: "theWorld.hud.timeSunset", icon: "sunset", tone: "rose" },
-  { id: "night", key: "theWorld.hud.timeNight", icon: "moon", tone: "indigo" },
-];
-
-const PHOTO_WEATHER_MODES: readonly {
-  readonly id: WorldWeatherMode;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-}[] = [
-  { id: "clear", key: "theWorld.weather.clear", icon: "sun", tone: "amber" },
-  { id: "sakura", key: "theWorld.weather.sakura", icon: "sakura", tone: "rose" },
-  { id: "rain", key: "theWorld.weather.rain", icon: "rain", tone: "cerulean" },
-  { id: "snow", key: "theWorld.weather.snow", icon: "snow", tone: "teal" },
-];
 
 export interface WorldPhotoStudioProps {
   readonly open: boolean;
@@ -373,7 +350,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
               role="group"
               aria-label={t("theWorld.photo.timeGroupAria")}
             >
-              {PHOTO_TIME_MODES.map((item) => {
+              {TIME_MODES.map((item) => {
                 const active = activeTime === item.id;
                 return (
                   <button
@@ -397,7 +374,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
               role="group"
               aria-label={t("theWorld.photo.weatherGroupAria")}
             >
-              {PHOTO_WEATHER_MODES.map((item) => {
+              {WEATHER_MODES.map((item) => {
                 const active = activeWeather === item.id;
                 return (
                   <button

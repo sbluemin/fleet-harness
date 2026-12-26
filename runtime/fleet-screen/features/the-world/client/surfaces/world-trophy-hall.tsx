@@ -1,7 +1,7 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import type { SelectOption } from "@fleet-console/ui/react";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorldActorSpec,
@@ -33,6 +33,8 @@ import {
   type TrophyTranslate,
 } from "./world-trophy-hall-i18n.js";
 import "./world-trophy-hall.css";
+import { WorldPanelSelect } from "./world-panel-controls.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 export interface WorldTrophyHallProps {
   readonly data: WorldQuestBoardData;
@@ -94,68 +96,6 @@ const ALL_SECTION_INITIAL_LIMITS: Readonly<Record<ProgressiveBucketKey, number>>
 const SINGLE_SECTION_INITIAL_LIMIT = 24;
 const ALL_SECTION_PAGE_STEP = 24;
 const SINGLE_SECTION_PAGE_STEP = 30;
-
-interface TrophyHallSelectProps {
-  readonly value: string;
-  readonly options: readonly SelectOption[];
-  readonly ariaLabel: string;
-  readonly dataAttr: "commodore" | "theater";
-  readonly onChange: (value: string) => void;
-}
-
-function TrophyHallSelect({
-  value,
-  options,
-  ariaLabel,
-  dataAttr,
-  onChange,
-}: TrophyHallSelectProps) {
-  const select = useSelect({
-    value,
-    options,
-    compact: true,
-    onChange,
-  });
-  const currentLabel = options.find((opt) => opt.value === value)?.label ?? "";
-  return (
-    <div
-      {...select.rootProps}
-      className={`${select.rootProps.className} fc-select--compact the-world-th-select-wrap`.trim()}
-      data-trophy-commodore-filter={dataAttr === "commodore" ? "true" : undefined}
-      data-trophy-theater-filter={dataAttr === "theater" ? "true" : undefined}
-    >
-      <button
-        {...select.triggerProps}
-        type="button"
-        className="the-world-th-select-btn"
-        aria-label={ariaLabel}
-      >
-        <span className="the-world-th-select-text">{currentLabel}</span>
-        <ChevronGlyph direction="down" className="the-world-th-select-chevron" />
-      </button>
-      <PopupPortal open={select.isOpen} mode="modal">
-        <ul
-          {...select.listboxProps}
-          className={`${select.listboxProps.className} the-world-th-select-popup`}
-          aria-label={ariaLabel}
-        >
-          {options.map((option, index) => (
-            <li
-              key={option.value}
-              {...select.getOptionProps(index)}
-              className="fc-select__option"
-              data-commodore-id={dataAttr === "commodore" && option.value !== "all" ? option.value : undefined}
-              data-theater-id={dataAttr === "theater" && option.value !== "all" ? option.value : undefined}
-            >
-              <span>{option.label}</span>
-              <MenuCheckGlyph className="fc-select__check" size={14} />
-            </li>
-          ))}
-        </ul>
-      </PopupPortal>
-    </div>
-  );
-}
 
 const SHORT_DATE_FORMATTERS: Partial<Record<"en" | "ko", Intl.DateTimeFormat>> = {};
 
@@ -1228,15 +1168,7 @@ function WorldTrophyHallInner({
     [trophyHall?.followupBatchGroups],
   );
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [actors]);
+  const actorByCommodoreId = useMemo(() => indexCommodoreActors(actors), [actors]);
 
   const villageByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldVillageSpec>();
@@ -1817,6 +1749,28 @@ function WorldTrophyHallInner({
     );
   }
 
+  function renderEmptyResult(key: "emptyPrs" | "emptyEvidences" | "emptyFollowups", icon: React.ReactNode) {
+    return (
+      <div className="the-world-th-empty">
+        {icon}
+        <span>
+          {normalizedSearch.length > 0
+            ? t("emptySearch", { query: searchQuery.trim() })
+            : t(key)}
+        </span>
+        {normalizedSearch.length > 0 ? (
+          <button
+            type="button"
+            className="the-world-th-btn"
+            onClick={() => setSearchQuery("")}
+          >
+            <span>{t("filterResetAll")}</span>
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="the-world-th-root" data-trophy-hall="true">
       {/* 검색 + 사령관·구역 드롭다운 필터 & 섹션 전환 통합 1행 */}
@@ -1896,7 +1850,8 @@ function WorldTrophyHallInner({
         </div>
 
         {commodoreOptions.length > 0 ? (
-          <TrophyHallSelect
+          <WorldPanelSelect
+            kind="trophy"
             value={selectedCommodoreId}
             options={commodoreSelectOptions}
             ariaLabel={t("filterCommodoreAria")}
@@ -1910,7 +1865,8 @@ function WorldTrophyHallInner({
         ) : null}
 
         {theaterOptions.length > 0 ? (
-          <TrophyHallSelect
+          <WorldPanelSelect
+            kind="trophy"
             value={effectiveTheaterId}
             options={theaterSelectOptions}
             ariaLabel={t("filterTheaterAria")}
@@ -2031,23 +1987,7 @@ function WorldTrophyHallInner({
             </div>
           )}
           {filteredPrs.length === 0 ? (
-            <div className="the-world-th-empty">
-              <WorldIcon name="flag" size={20} tone="plum" />
-              <span>
-                {normalizedSearch.length > 0
-                  ? t("emptySearch", { query: searchQuery.trim() })
-                  : t("emptyPrs")}
-              </span>
-              {normalizedSearch.length > 0 ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <span>{t("filterResetAll")}</span>
-                </button>
-              ) : null}
-            </div>
+            renderEmptyResult("emptyPrs", <WorldIcon name="flag" size={20} tone="plum" />)
           ) : (
             <>
               <div className="the-world-th-list">
@@ -2092,23 +2032,7 @@ function WorldTrophyHallInner({
             </h3>
           </div>
           {filteredEvidences.length === 0 && filteredArtifacts.length === 0 ? (
-            <div className="the-world-th-empty">
-              <WorldIcon name="camera" size={20} tone="cerulean" />
-              <span>
-                {normalizedSearch.length > 0
-                  ? t("emptySearch", { query: searchQuery.trim() })
-                  : t("emptyEvidences")}
-              </span>
-              {normalizedSearch.length > 0 ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <span>{t("filterResetAll")}</span>
-                </button>
-              ) : null}
-            </div>
+            renderEmptyResult("emptyEvidences", <WorldIcon name="camera" size={20} tone="cerulean" />)
           ) : (
             <>
               {filteredEvidences.length > 0 ? (
@@ -2192,23 +2116,7 @@ function WorldTrophyHallInner({
             </div>
           ) : null}
           {filteredFollowups.length === 0 && filteredFollowupBatchGroups.length === 0 ? (
-            <div className="the-world-th-empty">
-              <WorldIcon name="sparkle" size={20} tone="amber" />
-              <span>
-                {normalizedSearch.length > 0
-                  ? t("emptySearch", { query: searchQuery.trim() })
-                  : t("emptyFollowups")}
-              </span>
-              {normalizedSearch.length > 0 ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <span>{t("filterResetAll")}</span>
-                </button>
-              ) : null}
-            </div>
+            renderEmptyResult("emptyFollowups", <WorldIcon name="sparkle" size={20} tone="amber" />)
           ) : (
             <>
               {filteredFollowups.length > 0 ? (

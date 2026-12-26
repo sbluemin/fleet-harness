@@ -25,7 +25,7 @@ import { foldedPaper, turnedProfile } from "../facility-geometry.js";
 import { markSharedGeometry, markSharedMaterial } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE, HOLO_TABLE_RING_VERTEX } from "../meadow-shaders.js";
 import { createFlagClothGeometry } from "../world-prop-geometry.js";
-import { EMBERS_PER_FLAME } from "./scene-ambient.js";
+import { configureDynamicInstances, EMBERS_PER_FLAME } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
 import { ownMat } from "./scene-materials.js";
 import { getTerrainBaseHeight } from "./scene-terrain.js";
@@ -318,20 +318,14 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
   const { smokeGeo } = ctx.ambient;
 
   const crystalInst = (ctx.live.crystalInst = new InstancedMesh(unitGeos.octahedron, matCrystal, MAX_ANIM_CRYSTALS));
-  crystalInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  crystalInst.frustumCulled = false;
-  crystalInst.count = 0;
+  configureDynamicInstances(crystalInst);
   const crystalRingInst = (ctx.live.crystalRingInst = new InstancedMesh(unitGeos.torusXZ, matBrass, MAX_ANIM_CRYSTALS));
-  crystalRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  crystalRingInst.frustumCulled = false;
-  crystalRingInst.count = 0;
+  configureDynamicInstances(crystalRingInst);
   root.add(crystalInst, crystalRingInst);
 
   const routineRotorGeo = (ctx.live.routineRotorGeo = createMiniWindmillRotorGeometry());
   const routineRotorInst = (ctx.live.routineRotorInst = new InstancedMesh(routineRotorGeo, matCanvas, MAX_ROUTINE_WINDMILLS));
-  routineRotorInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  routineRotorInst.frustumCulled = false;
-  routineRotorInst.count = 0;
+  configureDynamicInstances(routineRotorInst);
 
   // 루틴 실행 중 은은한 등불 오라(풍차 창·등불 글로우 + 지면 링) 및 확인 필요 알림 표식 (InstancedMesh 저비용, 낮/밤 공용 가독)
   const matRoutineLanternGlow = ownMat(ctx, new MeshBasicMaterial({
@@ -353,17 +347,11 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
     depthWrite: false,
   }));
   const routineLanternGlowInst = (ctx.live.routineLanternGlowInst = new InstancedMesh(unitGeos.sphere, matRoutineLanternGlow, MAX_ROUTINE_WINDMILLS));
-  routineLanternGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  routineLanternGlowInst.frustumCulled = false;
-  routineLanternGlowInst.count = 0;
+  configureDynamicInstances(routineLanternGlowInst);
   const routineGroundAuraInst = (ctx.live.routineGroundAuraInst = new InstancedMesh(unitGeos.torusXZ, matRoutineGroundAura, MAX_ROUTINE_WINDMILLS));
-  routineGroundAuraInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  routineGroundAuraInst.frustumCulled = false;
-  routineGroundAuraInst.count = 0;
+  configureDynamicInstances(routineGroundAuraInst);
   const routineAttentionInst = (ctx.live.routineAttentionInst = new InstancedMesh(unitGeos.octahedron, matRoutineAttention, MAX_ROUTINE_WINDMILLS));
-  routineAttentionInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  routineAttentionInst.frustumCulled = false;
-  routineAttentionInst.count = 0;
+  configureDynamicInstances(routineAttentionInst);
   root.add(routineRotorInst, routineLanternGlowInst, routineGroundAuraInst, routineAttentionInst);
 
   // 경보·확인 필요 상태의 은은한 별빛 반딧불 표식 + 지면 오라 링 (평상시 작업 구역의 불투명 하늘색 다이아몬드 제거)
@@ -380,13 +368,9 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
     depthWrite: false,
   }));
   const statusBeaconInst = (ctx.live.statusBeaconInst = new InstancedMesh(unitGeos.octahedron, matStatusBeacon, MAX_STATUS_BEACONS));
-  statusBeaconInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  statusBeaconInst.frustumCulled = false;
-  statusBeaconInst.count = 0;
+  configureDynamicInstances(statusBeaconInst);
   const statusRingInst = (ctx.live.statusRingInst = new InstancedMesh(unitGeos.torusXZ, matStatusRing, MAX_STATUS_BEACONS));
-  statusRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  statusRingInst.frustumCulled = false;
-  statusRingInst.count = 0;
+  configureDynamicInstances(statusRingInst);
   root.add(statusBeaconInst, statusRingInst);
   const dispatchPoleGeo = (ctx.live.dispatchPoleGeo = markSharedGeometry(new CylinderGeometry(0.055, 0.075, 2.75, 8)));
   dispatchPoleGeo.translate(0, 1.375, 0);
@@ -408,17 +392,11 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
     depthWrite: false,
   }));
   const dispatchPoleInst = (ctx.live.dispatchPoleInst = new InstancedMesh(dispatchPoleGeo, matBrass, MAX_DISPATCH_FLAGS));
-  dispatchPoleInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  dispatchPoleInst.frustumCulled = false;
-  dispatchPoleInst.count = 0;
+  configureDynamicInstances(dispatchPoleInst);
   const dispatchPennantInst = (ctx.live.dispatchPennantInst = new InstancedMesh(dispatchPennantGeo, matDispatchPennant, MAX_DISPATCH_FLAGS));
-  dispatchPennantInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  dispatchPennantInst.frustumCulled = false;
-  dispatchPennantInst.count = 0;
+  configureDynamicInstances(dispatchPennantInst);
   const dispatchHaloInst = (ctx.live.dispatchHaloInst = new InstancedMesh(unitGeos.torusXZ, matDispatchHalo, MAX_DISPATCH_FLAGS));
-  dispatchHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  dispatchHaloInst.frustumCulled = false;
-  dispatchHaloInst.count = 0;
+  configureDynamicInstances(dispatchHaloInst);
   root.add(dispatchPoleInst, dispatchPennantInst, dispatchHaloInst);
   const notePinGeo = (ctx.live.notePinGeo = markSharedGeometry(foldedPaper(false)));
   const matNotePin = (ctx.live.matNotePin = ownMat(ctx, new MeshStandardMaterial({
@@ -429,9 +407,7 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
     metalness: 0.16,
   })));
   const notePinInst = (ctx.live.notePinInst = new InstancedMesh(notePinGeo, matNotePin, MAX_NOTE_PINS));
-  notePinInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  notePinInst.frustumCulled = false;
-  notePinInst.count = 0;
+  configureDynamicInstances(notePinInst);
   root.add(notePinInst);
 
   const holoTableBaseGeo = (ctx.live.holoTableBaseGeo = markSharedGeometry(turnedProfile(8, [
@@ -458,16 +434,10 @@ export function setupLiveStatusFx(ctx: SceneContext): void {
   holoTableInst.count = 0;
 
   const holoRingInst = (ctx.live.holoRingInst = new InstancedMesh(holoRingGeo, matHoloRing, MAX_HOLO_TABLES));
-  holoRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  holoRingInst.frustumCulled = false;
-  holoRingInst.renderOrder = 4;
-  holoRingInst.count = 0;
+  configureDynamicInstances(holoRingInst, 4);
 
   const activeSmokeInst = (ctx.live.activeSmokeInst = new InstancedMesh(smokeGeo, matSmoke, MAX_ACTIVE_SMOKE));
-  activeSmokeInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  activeSmokeInst.frustumCulled = false;
-  activeSmokeInst.renderOrder = 3;
-  activeSmokeInst.count = 0;
+  configureDynamicInstances(activeSmokeInst, 3);
   root.add(holoTableInst, holoRingInst, activeSmokeInst);
 }
 

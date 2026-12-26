@@ -498,8 +498,7 @@ export type WorldDeliverablePrErrorCode =
   | "invalid_response"
   | "lookup_failed";
 
-export interface WorldDeliverablePrItem {
-  readonly id: string;
+interface WorldDeliverableObjective {
   readonly objectiveId: string;
   readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
@@ -509,6 +508,10 @@ export interface WorldDeliverablePrItem {
   readonly commodoreTone: IdentityTone;
   readonly theaterId: string;
   readonly theaterLabel: string;
+}
+
+export interface WorldDeliverablePrItem extends WorldDeliverableObjective {
+  readonly id: string;
   readonly owner: string;
   readonly repo: string;
   readonly number: number;
@@ -523,18 +526,9 @@ export interface WorldDeliverablePrItem {
   readonly addedAt: number;
 }
 
-export interface WorldDeliverableEvidenceItem {
+export interface WorldDeliverableEvidenceItem extends WorldDeliverableObjective {
   readonly id: string;
   readonly evidenceId: string;
-  readonly objectiveId: string;
-  readonly executionMode?: ExecutionMode | undefined;
-  readonly objectiveTitle: string;
-  readonly commodoreId: string;
-  readonly commodoreActorId: string | null;
-  readonly commodoreName: string;
-  readonly commodoreTone: IdentityTone;
-  readonly theaterId: string;
-  readonly theaterLabel: string;
   readonly name: string;
   readonly label: string | null;
   readonly note: string | null;
@@ -550,17 +544,8 @@ export interface WorldDeliverableEvidenceItem {
   readonly mediaUrl: string;
 }
 
-export interface WorldDeliverableArtifactItem {
+export interface WorldDeliverableArtifactItem extends WorldDeliverableObjective {
   readonly id: string;
-  readonly objectiveId: string;
-  readonly executionMode?: ExecutionMode | undefined;
-  readonly objectiveTitle: string;
-  readonly commodoreId: string;
-  readonly commodoreActorId: string | null;
-  readonly commodoreName: string;
-  readonly commodoreTone: IdentityTone;
-  readonly theaterId: string;
-  readonly theaterLabel: string;
   readonly url: string;
   readonly label: string | null;
   readonly note: string | null;
@@ -652,16 +637,7 @@ export interface WorldFollowupBatchItemSummary {
   readonly error: string | null;
 }
 
-export interface WorldTrophyFollowupBatchGroup {
-  readonly objectiveId: string;
-  readonly executionMode?: ExecutionMode | undefined;
-  readonly objectiveTitle: string;
-  readonly commodoreId: string;
-  readonly commodoreActorId: string | null;
-  readonly commodoreName: string;
-  readonly commodoreTone: IdentityTone;
-  readonly theaterId: string;
-  readonly theaterLabel: string;
+export interface WorldTrophyFollowupBatchGroup extends WorldDeliverableObjective {
   readonly latestAt: number;
   readonly itemCount: number;
   readonly items: readonly WorldFollowupBatchItemSummary[];

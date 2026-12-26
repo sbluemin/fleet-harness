@@ -1,5 +1,4 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useMemo, useRef } from "react";
 
 import type { WorldActorSpec, WorldTaskforceSummary } from "../../shared/world-types.js";
@@ -8,6 +7,8 @@ import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-sto
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldIcon } from "./world-icons.js";
+import { useWorldPanelDismiss } from "./world-panel-controls.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 export interface WorldRoundtablePopoverProps {
   readonly open: boolean;
@@ -43,25 +44,9 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  usePopupDismiss({
-    open,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside" && event?.target !== backdropRef.current) return;
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(open, panelRef, backdropRef, onClose);
 
-  const commodoreById = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [actors]);
+  const commodoreById = useMemo(() => indexCommodoreActors(actors), [actors]);
 
   if (!open) return null;
 

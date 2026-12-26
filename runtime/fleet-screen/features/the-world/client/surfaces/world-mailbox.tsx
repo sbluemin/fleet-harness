@@ -1,7 +1,6 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
@@ -19,7 +18,7 @@ import type {
 import { normalizeWorldObjectiveId } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
-import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { getWorldT } from "../i18n/index.js";
 import {
   activateChat,
   markMailboxRead,
@@ -35,6 +34,8 @@ import {
 import { summarizeWorldDecisionCounts } from "../standup/standup-status-adapter.js";
 import { WorldIcon } from "./world-icons.js";
 import { hasSafeHttpLink, WorldInlineMarkdown } from "./world-inline-markdown.js";
+import { useWorldPanelDismiss } from "./world-panel-controls.js";
+import { indexCommodoreActors, formatRelativeTime } from "./world-panel-data.js";
 
 export interface WorldMailboxItem {
   readonly key: string;
@@ -246,20 +247,6 @@ export function computeMailboxUnreadCount(
   return computeMailboxCounts(questData, readKeys, reportItems, consoleReadWatermarks).unreadNews;
 }
 
-function formatRelativeTime(timestamp: number, t: Translate<TheWorldMessageKey>): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) {
-    return t("theWorld.mailbox.timeJustNow");
-  }
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSec < 60) return t("theWorld.mailbox.timeJustNow");
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return t("theWorld.mailbox.timeMinAgo", { count: diffMin });
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return t("theWorld.mailbox.timeHourAgo", { count: diffHr });
-  const diffDay = Math.floor(diffHr / 24);
-  return t("theWorld.mailbox.timeDayAgo", { count: diffDay });
-}
-
 /**
  * 다크 크리스탈 Starlight Glass 「함대 우체통」 모달 (`React.memo`).
  *
@@ -310,29 +297,7 @@ export const WorldMailbox = memo(function WorldMailbox({
     };
   }, [open, serverStore]);
 
-  usePopupDismiss({
-    open,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside") {
-        if (event?.target === backdropRef.current) onClose();
-        return;
-      }
-      if (reason === "escape") {
-        const target = event?.target instanceof HTMLElement ? event.target : null;
-        if (
-          target
-          && panelRef.current?.contains(target)
-          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
-        ) {
-          target.blur();
-          return;
-        }
-      }
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(open, panelRef, backdropRef, onClose, "blur-editable");
 
   const actorById = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -343,15 +308,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   }, [snapshot.actors]);
   const weatherMode = useWorldWeatherMode();
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [snapshot.actors]);
+  const actorByCommodoreId = useMemo(() => indexCommodoreActors(snapshot.actors), [snapshot.actors]);
 
   const villageByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldVillageSpec>();

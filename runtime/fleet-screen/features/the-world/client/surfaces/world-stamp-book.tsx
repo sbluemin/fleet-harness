@@ -1,5 +1,4 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { playDistrictHover, playDistrictSelect, playPondSplash } from "../engine/world-audio.js";
@@ -13,6 +12,7 @@ import {
   type WorldUnlockableCosmeticKind,
 } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { useWorldPanelDismiss } from "./world-panel-controls.js";
 
 export const WORLD_FISH_IDS = [
   "meadow_minnow",
@@ -238,15 +238,7 @@ export const WorldStampBook = memo(function WorldStampBook({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  usePopupDismiss({
-    open,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside" && event?.target !== backdropRef.current) return;
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(open, panelRef, backdropRef, onClose);
 
   if (!open) return null;
 

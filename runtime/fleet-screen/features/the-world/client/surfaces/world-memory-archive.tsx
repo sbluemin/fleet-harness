@@ -25,6 +25,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 /** 대량 기억 목록에서 WebGL2 캔버스 과생성을 막기 위해 상단 카드에만 아바타를 적용한다. */
 const MEMORY_CARD_AVATAR_CAP = 12;
@@ -366,15 +367,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     return map;
   }, [commodores]);
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, WorldSnapshot["actors"][number]>();
-    for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [snapshot.actors]);
+  const actorByCommodoreId = useMemo(() => indexCommodoreActors(snapshot.actors), [snapshot.actors]);
 
   const weatherMode = useWorldWeatherMode();
 

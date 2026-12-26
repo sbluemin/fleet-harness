@@ -437,6 +437,60 @@ export interface WorldLabelsOverlayProps {
   readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
 }
 
+interface OverlayBounds {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+function observeOverlayBounds(
+  labelsRootRef: React.RefObject<HTMLDivElement | null>,
+  rectRef: React.RefObject<OverlayBounds | null>,
+  selector: string,
+  active: boolean,
+): (() => void) | undefined {
+  if (!active) {
+    rectRef.current = null;
+    return;
+  }
+  const measure = () => {
+    const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+    const element = stageRoot?.querySelector<HTMLElement>(selector) ?? null;
+    if (!stageRoot || !element) {
+      rectRef.current = null;
+      return;
+    }
+    const stageRect = stageRoot.getBoundingClientRect();
+    const elementRect = element.getBoundingClientRect();
+    if (stageRect.width > 0 && elementRect.width > 0 && elementRect.height > 0) {
+      rectRef.current = {
+        left: elementRect.left - stageRect.left,
+        right: elementRect.right - stageRect.left,
+        top: elementRect.top - stageRect.top,
+        bottom: elementRect.bottom - stageRect.top,
+      };
+    } else {
+      rectRef.current = null;
+    }
+  };
+  measure();
+  const rafId = window.requestAnimationFrame(measure);
+  const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+  const element = stageRoot?.querySelector<HTMLElement>(selector) ?? null;
+  let ro: ResizeObserver | null = null;
+  if (element && typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(measure);
+    ro.observe(element);
+  }
+  window.addEventListener("resize", measure);
+  return () => {
+    window.cancelAnimationFrame(rafId);
+    ro?.disconnect();
+    window.removeEventListener("resize", measure);
+  };
+}
+
 export const WorldLabelsOverlay = memo(
   forwardRef<WorldLabelsOverlayHandle, WorldLabelsOverlayProps>(function WorldLabelsOverlay(
     {
@@ -540,18 +594,8 @@ export const WorldLabelsOverlay = memo(
     tacticalMapOpenRef.current = tacticalMapOpen;
     const chatActiveRef = useRef(chatActive);
     chatActiveRef.current = chatActive;
-    const flightBannerRectRef = useRef<{
-      readonly left: number;
-      readonly right: number;
-      readonly top: number;
-      readonly bottom: number;
-    } | null>(null);
-    const tacticalMapRectRef = useRef<{
-      readonly left: number;
-      readonly right: number;
-      readonly top: number;
-      readonly bottom: number;
-    } | null>(null);
+    const flightBannerRectRef = useRef<OverlayBounds | null>(null);
+    const tacticalMapRectRef = useRef<OverlayBounds | null>(null);
     const plazaLabelRef = useRef("");
     plazaLabelRef.current = t("theWorld.projection.plazaLabel");
     const meadowLabelRef = useRef("");
@@ -781,88 +825,12 @@ export const WorldLabelsOverlay = memo(
         window.removeEventListener("resize", measureDock);
       };
     }, [lifecycle, standupOpen, standupFocusedCommodoreId]);
-    useEffect(() => {
-      if (!overviewMode || lifecycle !== "open") {
-        flightBannerRectRef.current = null;
-        return;
-      }
-      const measureFlightBanner = () => {
-        const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
-        const bannerEl = stageRoot?.querySelector<HTMLElement>(".the-world-overview-banner") ?? null;
-        if (!stageRoot || !bannerEl) {
-          flightBannerRectRef.current = null;
-          return;
-        }
-        const stageRect = stageRoot.getBoundingClientRect();
-        const bannerRect = bannerEl.getBoundingClientRect();
-        if (stageRect.width > 0 && bannerRect.width > 0 && bannerRect.height > 0) {
-          flightBannerRectRef.current = {
-            left: bannerRect.left - stageRect.left,
-            right: bannerRect.right - stageRect.left,
-            top: bannerRect.top - stageRect.top,
-            bottom: bannerRect.bottom - stageRect.top,
-          };
-        } else {
-          flightBannerRectRef.current = null;
-        }
-      };
-      measureFlightBanner();
-      const rafId = window.requestAnimationFrame(measureFlightBanner);
-      const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
-      const bannerEl = stageRoot?.querySelector<HTMLElement>(".the-world-overview-banner") ?? null;
-      let ro: ResizeObserver | null = null;
-      if (bannerEl && typeof ResizeObserver !== "undefined") {
-        ro = new ResizeObserver(measureFlightBanner);
-        ro.observe(bannerEl);
-      }
-      window.addEventListener("resize", measureFlightBanner);
-      return () => {
-        window.cancelAnimationFrame(rafId);
-        ro?.disconnect();
-        window.removeEventListener("resize", measureFlightBanner);
-      };
-    }, [lifecycle, overviewMode]);
-    useEffect(() => {
-      if (!tacticalMapOpen || lifecycle !== "open") {
-        tacticalMapRectRef.current = null;
-        return;
-      }
-      const measureTacticalMap = () => {
-        const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
-        const mapEl = stageRoot?.querySelector<HTMLElement>(".the-world-minimap.is-expanded") ?? null;
-        if (!stageRoot || !mapEl) {
-          tacticalMapRectRef.current = null;
-          return;
-        }
-        const stageRect = stageRoot.getBoundingClientRect();
-        const mapRect = mapEl.getBoundingClientRect();
-        if (stageRect.width > 0 && mapRect.width > 0 && mapRect.height > 0) {
-          tacticalMapRectRef.current = {
-            left: mapRect.left - stageRect.left,
-            right: mapRect.right - stageRect.left,
-            top: mapRect.top - stageRect.top,
-            bottom: mapRect.bottom - stageRect.top,
-          };
-        } else {
-          tacticalMapRectRef.current = null;
-        }
-      };
-      measureTacticalMap();
-      const rafId = window.requestAnimationFrame(measureTacticalMap);
-      const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
-      const mapEl = stageRoot?.querySelector<HTMLElement>(".the-world-minimap.is-expanded") ?? null;
-      let ro: ResizeObserver | null = null;
-      if (mapEl && typeof ResizeObserver !== "undefined") {
-        ro = new ResizeObserver(measureTacticalMap);
-        ro.observe(mapEl);
-      }
-      window.addEventListener("resize", measureTacticalMap);
-      return () => {
-        window.cancelAnimationFrame(rafId);
-        ro?.disconnect();
-        window.removeEventListener("resize", measureTacticalMap);
-      };
-    }, [lifecycle, tacticalMapOpen]);
+    useEffect(() => observeOverlayBounds(
+      labelsRootRef, flightBannerRectRef, ".the-world-overview-banner", overviewMode && lifecycle === "open",
+    ), [lifecycle, overviewMode]);
+    useEffect(() => observeOverlayBounds(
+      labelsRootRef, tacticalMapRectRef, ".the-world-minimap.is-expanded", tacticalMapOpen && lifecycle === "open",
+    ), [lifecycle, tacticalMapOpen]);
     const initialArea = getConsoleAreaRect();
     const viewportSizeRef = useRef<{ width: number; height: number }>({
       width: initialArea.width || 1280,

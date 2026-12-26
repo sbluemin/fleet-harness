@@ -83,6 +83,7 @@ import {
   useApprovalClock,
 } from "./world-approval-card.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
+import { TIME_MODES, WEATHER_MODES } from "./world-panel-data.js";
 
 /**
  * 마우스·터치 클릭(`detail > 0`) 후 HUD 버튼에 포커스가 남아 글로벌 `Enter`(월드 채팅) 단축키를
@@ -94,18 +95,6 @@ function blurIfPointerClick(event: MouseEvent<HTMLButtonElement>): void {
   }
 }
 
-const TIME_MODES: readonly {
-  readonly id: WorldTimeMode;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-}[] = [
-  { id: "realtime", key: "theWorld.hud.timeAuto", icon: "clock", tone: "cerulean" },
-  { id: "day", key: "theWorld.hud.timeDay", icon: "sun", tone: "amber" },
-  { id: "sunset", key: "theWorld.hud.timeSunset", icon: "sunset", tone: "rose" },
-  { id: "night", key: "theWorld.hud.timeNight", icon: "moon", tone: "indigo" },
-];
-
 const CAMERA_MODES: readonly {
   readonly id: WorldCameraMode;
   readonly key: TheWorldMessageKey;
@@ -114,18 +103,6 @@ const CAMERA_MODES: readonly {
 }[] = [
   { id: "follow", key: "theWorld.hud.cameraFollow", icon: "cameraFollow", tone: "teal" },
   { id: "orbit", key: "theWorld.hud.cameraOrbit", icon: "cameraOrbit", tone: "moss" },
-];
-
-const WEATHER_MODES: readonly {
-  readonly id: WorldWeatherMode;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-}[] = [
-  { id: "clear", key: "theWorld.weather.clear", icon: "sun", tone: "amber" },
-  { id: "sakura", key: "theWorld.weather.sakura", icon: "sakura", tone: "rose" },
-  { id: "rain", key: "theWorld.weather.rain", icon: "rain", tone: "cerulean" },
-  { id: "snow", key: "theWorld.weather.snow", icon: "snow", tone: "teal" },
 ];
 
 export interface WorldWarpOptions {

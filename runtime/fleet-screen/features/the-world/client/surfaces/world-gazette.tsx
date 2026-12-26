@@ -1,5 +1,4 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -40,6 +39,8 @@ import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons
 const GAZETTE_ARTICLE_AVATAR_CAP = 16;
 import { WorldInlineMarkdown } from "./world-inline-markdown.js";
 import type { WorldMailboxItem } from "./world-mailbox.js";
+import { useWorldPanelDismiss } from "./world-panel-controls.js";
+import { formatRelativeTime } from "./world-panel-data.js";
 
 export interface WorldGazetteProps {
   readonly open?: boolean | undefined;
@@ -75,23 +76,6 @@ const TIME_META: Readonly<Record<WorldTimeMode, { readonly key: TheWorldMessageK
 
 function stripSpeechTag(text: string): string {
   return text.replace(/^\[[a-z_-]+\]\s*/i, "").trim();
-}
-
-function formatGazetteRelativeTime(
-  timestamp: number,
-  t: ReturnType<typeof getWorldT>,
-): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) {
-    return t("theWorld.mailbox.timeJustNow");
-  }
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSec < 60) return t("theWorld.mailbox.timeJustNow");
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return t("theWorld.mailbox.timeMinAgo", { count: diffMin });
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return t("theWorld.mailbox.timeHourAgo", { count: diffHr });
-  const diffDay = Math.floor(diffHr / 24);
-  return t("theWorld.mailbox.timeDayAgo", { count: diffDay });
 }
 
 function formatGazetteDate(locale: ConsoleLocale | undefined): string {
@@ -213,15 +197,7 @@ export const WorldGazette = memo(function WorldGazette({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  usePopupDismiss({
-    open,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside" && event?.target !== backdropRef.current) return;
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(open, panelRef, backdropRef, onClose);
 
   const dateLabel = useMemo(() => formatGazetteDate(locale), [locale]);
 
@@ -710,7 +686,7 @@ export const WorldGazette = memo(function WorldGazette({
                             </span>
                             {article.at ? (
                               <span className="the-world-gazette-dispatch-time">
-                                {formatGazetteRelativeTime(article.at, t)}
+                                {formatRelativeTime(article.at, t)}
                               </span>
                             ) : null}
                           </div>

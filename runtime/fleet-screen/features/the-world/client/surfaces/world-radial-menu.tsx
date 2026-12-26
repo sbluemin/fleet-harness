@@ -25,6 +25,7 @@ import {
   useWorldStore,
 } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { STATE_LABEL_KEY } from "./world-panel-data.js";
 
 interface RadialAction {
   readonly id: string;
@@ -39,19 +40,6 @@ const ROLE_LABEL_KEY: Record<WorldActorSpec["role"], TheWorldMessageKey> = {
   commodore: "theWorld.role.commodore",
   commander: "theWorld.role.commander",
   member: "theWorld.role.member",
-};
-
-const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
-  idle: "theWorld.state.idle",
-  fresh: "theWorld.state.fresh",
-  unseen: "theWorld.state.unseen",
-  running: "theWorld.state.running",
-  awaiting: "theWorld.state.awaiting",
-  decision: "theWorld.state.decision",
-  review: "theWorld.state.review",
-  done: "theWorld.state.done",
-  ended: "theWorld.state.ended",
-  error: "theWorld.state.error",
 };
 
 /**

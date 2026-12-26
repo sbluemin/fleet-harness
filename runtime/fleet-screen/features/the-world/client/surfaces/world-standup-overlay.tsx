@@ -1,9 +1,8 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { renderStandupRosterLabel } from "./world-standup-compact-bar.js";
 import type { WorldQuestApprovalSummary } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import {
@@ -950,31 +949,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                     onSelectCommodore(entry.commodoreId);
                   }}
                 >
-                  <span className="the-world-standup-roster-portrait" data-tone={entry.tone}>
-                    {entry.baseId !== undefined ? (
-                      <MongleAvatar
-                        base={entry.baseId}
-                        tone={entry.tone}
-                        role="commodore"
-                        state={entry.avatarState ?? "idle"}
-                        activity={entry.avatarActivity ?? null}
-                        hat={resolveEffectiveCommodoreHat(entry.avatarHat ?? null, weatherMode)}
-                        size={15}
-                        label={entry.name}
-                        hideBadge
-                        placement="transcript"
-                        decorative
-                      />
-                    ) : (
-                      <span className="the-world-tone-dot" data-tone={entry.tone} />
-                    )}
-                  </span>
-                  <span className="the-world-standup-roster-name">{entry.name}</span>
-                  {isCleared ? (
-                    <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
-                  ) : entry.attentionCount > 0 ? (
-                    <span className="the-world-standup-roster-count">{entry.attentionCount}</span>
-                  ) : null}
+                  {renderStandupRosterLabel(entry, isCleared, weatherMode)}
                 </button>
               );
             })}

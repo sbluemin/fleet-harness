@@ -32,6 +32,7 @@ import {
   type MinimapLabelNode,
   placeFaceLabel,
 } from "./world-minimap-labels.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 /**
  * 동화풍 플릿 레이더 미니맵 + 확장 전술 지도 (`React.memo` + `forwardRef`).
@@ -349,16 +350,7 @@ export const WorldMinimap = memo(
       return set;
     }, [pinnedDestinations, villages]);
 
-    const actorByCommodoreId = useMemo(() => {
-      const map = new Map<string, WorldActorSpec>();
-      if (!actors) return map;
-      for (const actor of actors) {
-        if (actor.role === "commodore" && actor.commodoreId) {
-          map.set(actor.commodoreId, actor);
-        }
-      }
-      return map;
-    }, [actors]);
+    const actorByCommodoreId = useMemo(() => indexCommodoreActors(actors), [actors]);
 
     const pendingApprovalCountByCommodoreId = useMemo(
       () => countPendingApprovalsByCommodore(pendingApprovals),

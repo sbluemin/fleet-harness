@@ -24,7 +24,7 @@ import type {
   WorldConversationInitialIntent,
 } from "../deps.js";
 import { playCompanionCall, playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
-import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore, resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
 import {
   addCompanionActorId,
@@ -56,19 +56,7 @@ import { blurStrandedHudControl } from "./use-world-shortcuts.js";
 import { useWorldDrawerComposerFocus } from "./world-drawer-composer-focus.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 import "./world-drawer-console.css";
-
-const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
-  idle: "theWorld.state.idle",
-  fresh: "theWorld.state.fresh",
-  unseen: "theWorld.state.unseen",
-  running: "theWorld.state.running",
-  awaiting: "theWorld.state.awaiting",
-  decision: "theWorld.state.decision",
-  review: "theWorld.state.review",
-  done: "theWorld.state.done",
-  ended: "theWorld.state.ended",
-  error: "theWorld.state.error",
-};
+import { STATE_LABEL_KEY } from "./world-panel-data.js";
 
 type DrawerStatusKind = "approval" | "attention" | "working" | "error" | "idle";
 type JumpFilterKind = "all" | "approval" | "attention" | "working";
