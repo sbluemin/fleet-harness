@@ -8,7 +8,7 @@
   font-size: var(--t-md);
   font-weight: var(--weight-medium);
 }
-.mobile-register-open { align-self: flex-start; color: var(--text-secondary); }
+.mobile-register-open { align-self: flex-start; background: var(--wash-selected); color: var(--text-secondary); }
 .mobile-register-open:is(:hover, :focus-visible), .mobile-register button:is(:hover, :focus-visible) {
   background: var(--wash-hover);
 }
