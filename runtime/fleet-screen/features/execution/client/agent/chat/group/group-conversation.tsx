@@ -200,7 +200,10 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   const commodore = snapshot.participants.find(({ speaker }) => speaker.kind === "commodore")?.speaker;
   const avatarKey = commanderId ? objectiveRecordAvatarKey(commanderId) : commodore?.commodoreId ? commodoreAvatarKey(commodore.commodoreId) : commodore ? commodoreKey : null;
   const accent = useAvatarAccent(inheritAccent ? null : avatarKey);
+  // 태스크포스는 가운데 화면이 아닌 창에도 선다. 가운데에 무엇이 열려 있든 자기 자리를 쓴다.
+  const taskforceId = presence?.scope === "group" ? presence.conversationId : null;
   const scrollKey = React.useMemo<string | null>(() => {
+    if (taskforceId) return `surface-chat:taskforce:${taskforceId}`;
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
     if (commodore?.commodoreId === "admiral") return "admiral-chat";
     if (givenCommodoreId) return `commodore-chat:${givenCommodoreId}`;
@@ -215,7 +218,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       return `surface-chat:${activeSurface.surfaceId}:${surfaceTarget}`;
     }
     return null;
-  }, [snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
+  }, [taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
   const scrollBindingId = activeServer && scrollKey ? `${activeServer.id}\0${scrollKey}` : null;
   const appliedScrollBindingRef = React.useRef<string | null>(null);
   const pendingScrollRestoreRef = React.useRef<{ readonly snapshot: ScrollSnapshot; initialGrowth: string | null } | null>(null);
