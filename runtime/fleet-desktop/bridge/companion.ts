@@ -185,7 +185,7 @@ export interface CompanionChatHopTarget {
 }
 
 export interface CompanionChatHopInput {
-  readonly phase: "drawn" | "landed" | "gone";
+  readonly phase: "leaving" | "drawn" | "landed" | "gone";
   readonly seq: number;
 }
 
@@ -527,9 +527,15 @@ function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {
 function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
   if (!isPlainRecord(raw)) return null;
   const { phase, seq } = raw;
-  if (phase !== "drawn" && phase !== "landed" && phase !== "gone") return null;
+  if (phase !== "leaving" && phase !== "drawn" && phase !== "landed" && phase !== "gone") return null;
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
   return { phase, seq };
+}
+
+function validateStoodArgs(raw: unknown): { readonly nonce: number } | null {
+  if (!isPlainRecord(raw)) return null;
+  const { nonce } = raw;
+  return typeof nonce === "number" && Number.isSafeInteger(nonce) && nonce >= 0 ? { nonce } : null;
 }
 
 function validateEnlargeChatArgs(raw: unknown): CompanionEnlargeChatInput | null {
@@ -790,7 +796,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-chat"],
     validate: validateEnlargeChatArgs,
   }),
-  /** 채팅 여닫기 아바타 이동의 단계(그림·도착·복귀 완료)를 알린다. */
+  /** 채팅 여닫기 아바타 이동의 단계(떠날 채비·그림·도착·복귀 완료)를 알린다. */
   chatHop: defineCompanionAction<"companion.chatHop", CompanionChatHopInput, { readonly ok: true }>({
     name: "companion.chatHop",
     budget: { capacity: 120, refillPerSecond: 60 },
@@ -925,6 +931,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateSelectDisplayArgs,
+  }),
+  /** 채팅으로 떠나려는 제독을 선 자세로 그렸다. */
+  stood: defineCompanionAction<"companion.stood", { readonly nonce: number }, { readonly ok: true }>({
+    name: "companion.stood",
+    budget: { capacity: 30, refillPerSecond: 20 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateStoodArgs,
   }),
   /** 옮겨 간 창에 제독을 그렸다. */
   displayDrawn: defineCompanionAction<"companion.displayDrawn", Record<string, never>, { readonly ok: true }>({

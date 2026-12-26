@@ -54,6 +54,15 @@ export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): Avatar
   return { x: anchor.x, y: anchor.y + actorSize * 0.42 + size * 0.26, size };
 }
 
+/**
+ * 선 자세로 돌아온 제독과 겹쳐 설 자리. 두 그림의 원근이 달라 `floatingAdmiralHopSpot`은 몸이 5%쯤 작고 조금 아래에 선다.
+ * 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
+ */
+export function standingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
+  const actorSize = anchor.actorSize ?? 45;
+  return { x: anchor.x, y: anchor.y + actorSize * 0.8, size: Math.round(actorSize * 1.707) };
+}
+
 function readReducedMotion(override: boolean | undefined): boolean {
   if (override === true) return true;
   if (typeof document !== "undefined" && document.documentElement.dataset.reduceMotion === "on") return true;
@@ -173,6 +182,13 @@ export interface CompanionChatHopProps {
   readonly admiralFace: AdmiralAvatarProps;
   /** 열기 비행이 그려질 때까지 세워 둘 모습. 있으면 거기서 뜬다. */
   readonly standRef?: RefObject<ChatHopStand | null> | undefined;
+  /** 떠 있던 제독의 자리에 비행 아바타를 세우는 법. 기본은 `floatingAdmiralHopSpot`이다. */
+  readonly homeSpot?: ((anchor: CompanionPlacementAnchor) => AvatarHopSpot) | undefined;
+  /**
+   * 열기 비행을 시작할 때 부른다. 약속을 돌려주면 떠 있던 제독이 선 자세로 돌아올 때까지 비행 아바타를 보이지 않는다.
+   * 겹쳐 선 둘이 다른 몸짓을 하면 제독이 둘로 보인다. 비행 아바타를 그리는 일은 그동안에도 이어진다.
+   */
+  readonly onLeaving?: (() => void | Promise<unknown>) | undefined;
   /**
    * 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다.
    * 약속을 돌려주면 떠 있던 제독이 내려갈 때까지 제자리에서 기다렸다가 떠난다.
@@ -189,6 +205,8 @@ export function CompanionChatHop({
   request,
   admiralFace,
   standRef,
+  homeSpot: spotOf = floatingAdmiralHopSpot,
+  onLeaving,
   onDrawn,
   onLanded,
   onGone,
@@ -204,8 +222,8 @@ export function CompanionChatHop({
   else if (calmNow && visible) setVisible(false);
   const layerVisible = !calmNow && visible;
 
-  const callbacksRef = useRef({ onDrawn, onLanded, onGone });
-  callbacksRef.current = { onDrawn, onLanded, onGone };
+  const callbacksRef = useRef({ onLeaving, onDrawn, onLanded, onGone });
+  callbacksRef.current = { onLeaving, onDrawn, onLanded, onGone };
   const anchorRef = useRef(request.anchor);
   anchorRef.current = request.anchor;
 
@@ -446,8 +464,8 @@ export function CompanionChatHop({
       return;
     }
 
-    const homeSpot = floatingAdmiralHopSpot(anchor);
-    const readHomeSpot = (): AvatarHopSpot | null => (anchorRef.current ? floatingAdmiralHopSpot(anchorRef.current) : null);
+    const homeSpot = spotOf(anchor);
+    const readHomeSpot = (): AvatarHopSpot | null => (anchorRef.current ? spotOf(anchorRef.current) : null);
     if (!calm && !hopRef.current) {
       placeActorBase({ x: homeSpot.x, y: homeSpot.y, size: MAX_ACTOR_CANVAS_PX });
       hopRef.current = createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
@@ -664,6 +682,18 @@ export function CompanionChatHop({
         });
       };
 
+      /** 떠 있던 제독이 아직 몸을 세우는 중이다. 다 서면 `leaveWhenStood`를 잇는다. */
+      let standingUp = false;
+      let leaveWhenStood: (() => void) | null = null;
+      const stood = reversing ? undefined : callbacksRef.current.onLeaving?.();
+      if (stood) {
+        standingUp = true;
+        void stood.then(() => {
+          standingUp = false;
+          leaveWhenStood?.();
+        });
+      }
+
       const startOpenFlight = (): void => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
         if (document.hidden) return;
@@ -678,10 +708,11 @@ export function CompanionChatHop({
           return;
         }
         setWaitingPaint(true);
+        leaveWhenStood = null;
         whenPainted(
           // 앉을 자리도 있어야 뜬다. 창의 속이나 3D 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로 한도를 두지 않는다.
           () => (readTarget() ? actorRef.current : null),
-          () => {
+          function leave() {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             if (document.hidden) {
               const onVis = (): void => {
@@ -690,6 +721,10 @@ export function CompanionChatHop({
               };
               document.addEventListener("visibilitychange", onVis);
               visibilityOffRef.current = () => document.removeEventListener("visibilitychange", onVis);
+              return;
+            }
+            if (standingUp) {
+              leaveWhenStood = leave;
               return;
             }
             launchOpenNow();

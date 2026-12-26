@@ -733,6 +733,52 @@ describe("desktop companion Admiral", () => {
     restored.syncAdmiral(makeAdmiral());
     expect(restored.getPose()!.x / area.width).toBeCloseTo(dropped.x / 1200, 2);
     expect(restored.getPose()!.y / area.height).toBeCloseTo(dropped.y / 800, 2);
+
+    // 채팅을 다른 창에 그리는 호스트에서는 떠나는 제독이 인사 없이 선 자세로 돌아온 뒤에 알린다. 하던 인사도 한 장에 끊지 않는다.
+    const drawn: { readonly liftY: number; readonly expression: string }[] = [];
+    const stood = vi.fn();
+    const calls: CompanionChatRequest[] = [];
+    const desktop = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000 },
+      createRendererAdapter: () => ({
+        ...adapter,
+        render(pose, context) {
+          if (pose) drawn.push({ liftY: pose.liftY, expression: pose.expression });
+          const result = adapter.render(pose, context);
+          return { ...result, projection: pose && { hitX: pose.hitX, hitY: pose.hitY - pose.liftY * 20, hitRadius: pose.hitRadius, restY: pose.hitY } };
+        },
+      }),
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      callbacks: { onOpenChat: (request) => calls.push(request) },
+      onStood: stood,
+    });
+    desktop.syncAdmiral(makeAdmiral());
+    clock.flushRaf(16);
+    const { restY } = desktop.getPerfStats().admiral!;
+    desktop.setSelected(true);
+    for (let i = 0; i < 12; i += 1) clock.flushRaf(17);
+    const greeting = drawn.at(-1)!;
+    expect(greeting).toMatchObject({ expression: "happy" });
+    expect(greeting.liftY).toBeGreaterThan(0.1);
+    // 뛰어오른 채 불려도 떠날 자리는 선 높이다.
+    desktop.openChat("chat");
+    expect(calls[0]!.anchor.y).toBe(Math.round(restY));
+    drawn.length = 0;
+    desktop.setSelected(true, true);
+    for (let i = 0; i < 20; i += 1) clock.flushRaf(17);
+    expect(stood).toHaveBeenCalledTimes(1);
+    expect(drawn.at(-1)).toEqual({ liftY: 0, expression: "normal" });
+    const drops = drawn.map(({ liftY }, i) => (drawn[i - 1]?.liftY ?? greeting.liftY) - liftY);
+    expect(Math.max(...drops)).toBeLessThan(greeting.liftY / 2);
+    desktop.dispose();
   });
 
   it("reads the Admiral's yarn texture once per change, drops late settings responses, and stays quiet while hidden", async () => {

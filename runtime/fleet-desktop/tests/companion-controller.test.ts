@@ -1135,7 +1135,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     }
   });
 
-  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", () => {
+  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", async () => {
     vi.useFakeTimers();
     try {
       const areas = [
@@ -1202,6 +1202,16 @@ describe("companion controller: default off, overlay visibility, click-through, 
       vi.advanceTimersByTime(32);
       expect(chat.ignoreCalls.at(-1)).toBe(true);
 
+      // The flight avatar waits for the desktop Admiral to stand, but not for one that never answers.
+      const answered = vi.fn();
+      void Promise.resolve(controller.chatHop({ phase: "leaving", seq: openSeq })).then(answered);
+      controller.stood(targets.at(-1)!.talk.selectionNonce - 1);
+      await Promise.resolve();
+      expect(answered).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(300);
+      await vi.waitFor(() => expect(answered).toHaveBeenCalled());
+      expect(controller.chatHop({ phase: "leaving", seq: openSeq })).toEqual({ ok: true });
+
       // Stale seq is ignored; drawn hides the overlay Admiral; landed clips Windows shape back to card.
       controller.chatHop({ phase: "drawn", seq: openSeq + 99 });
       expect(controller.getState().chatAvatarHeld).toBe(false);
@@ -1247,6 +1257,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
       chat.win.hide();
       vi.advanceTimersByTime(2_100);
       expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.talk({ event: { type: "close" } });
+
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const standing = controller.chatHop({ phase: "leaving", seq: targets.at(-1)!.hop!.seq });
+      controller.stood(targets.at(-1)!.talk.selectionNonce);
+      await expect(standing).resolves.toEqual({ ok: true });
       controller.talk({ event: { type: "close" } });
 
       // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
@@ -1550,6 +1566,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
+      "stood",
       "talk",
       "wordsShown",
     ]);

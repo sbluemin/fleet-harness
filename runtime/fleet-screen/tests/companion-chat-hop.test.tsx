@@ -58,10 +58,16 @@ it("waits at the place it leaves from, not where the flight before it ended", as
   const shellRef = { current: shell };
   const landed = vi.fn();
   const gone = vi.fn();
+  // The desktop Admiral is still getting back on its feet. Two Admirals in different poses must not share the spot.
+  let stand = () => undefined as void;
+  const leaving = vi.fn(() => new Promise<void>((resolve) => { stand = resolve; }));
   const show = (phase: "idle" | "open" | "close", seq: number, x: number) => act(() => root.render(
-    <CompanionChatHop shellRef={shellRef} request={{ phase, seq, anchor: { x, y: 300, actorSize: 58 } }} admiralFace={{ state: "idle" }} onLanded={landed} onGone={gone} />,
+    <CompanionChatHop shellRef={shellRef} request={{ phase, seq, anchor: { x, y: 300, actorSize: 58 } }} admiralFace={{ state: "idle" }} onLeaving={leaving} onLanded={landed} onGone={gone} />,
   ));
   show("open", 1, 900);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(shell.querySelector<HTMLElement>(".companion-chat-hop-actor")!.dataset.waitingPaint).toBe("true");
+  stand();
   await vi.waitFor(() => expect(landed).toHaveBeenCalled(), { timeout: 3_000 });
   show("idle", 1, 900);
   // Closing leaves from the seat only once the flight that brought the Admiral there has been put away.

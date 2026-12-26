@@ -107,6 +107,8 @@ const CONSOLE_HANDOFF_MS = 2_000;
 const DRAWN_MS = 34;
 /** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 2장 합성(DRAWN_MS)에 여유를 더한다. */
 const MAC_CHAT_SHOWN_MS = 68;
+/** 바탕화면의 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. 채팅을 열기로 한 때부터 잰다. */
+const STAND_LIMIT_MS = 300;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
 const WORDS_HANDOFF_MS = 200;
 /** 크게 펼친 카드가 화면에서 원래 크기로 다 줄어들기까지. 화면의 움직임(340ms)이 늦게 시작해도 넉넉하게 둔다. */
@@ -292,7 +294,7 @@ export interface CompanionController {
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
   /** 플로우를 보는 동안 채팅 카드를 잠시 키우거나 되돌린다. 저장하지 않는다. */
   enlargeChat(input: CompanionEnlargeChatInput): { readonly ok: true };
-  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
+  /** 채팅 여닫기 아바타 이동 단계(떠날 채비·그림·도착·복귀 완료)를 받는다. `leaving`의 답은 바탕화면의 제독이 선 자세로 돌아온 뒤에, `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
   chatHop(input: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }>;
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
@@ -305,6 +307,8 @@ export interface CompanionController {
   selectDisplay(displayId: number): { readonly ok: true };
   /** 끄는 제독을 따라 창을 다른 모니터로 옮긴다. 놓을 때(`savePosition`) 그 모니터를 기억한다. */
   dragToDisplay(displayId: number): { readonly ok: true };
+  /** 채팅으로 떠나려는 바탕화면의 제독이 선 자세로 그려졌다. */
+  stood(nonce: number): { readonly ok: true };
   /** 옮긴 창에 제독이 그려졌다. */
   displayDrawn(): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
@@ -556,6 +560,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatHopPhase: CompanionChatHopPhase = "idle";
   let chatHopSeq = 0;
   let chatHopDrawn = false;
+  /** 이번 이동을 시작한 `talk.selectionNonce`. 앞선 이동의 늦은 `stood`를 거른다. */
+  let standNonce = 0;
+  /** 제독이 몸을 세우는 동안의 한도. 서거나 한도가 지나면 null이다. */
+  let standTimer: ReturnType<typeof setTimeout> | null = null;
+  let standResolves: (() => void)[] = [];
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHoldTimer: ReturnType<typeof setTimeout> | null = null;
@@ -983,7 +992,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPlanning = talk.form === "deck";
   };
 
+  const finishStand = (): void => {
+    if (standTimer !== null) clearTimeout(standTimer);
+    standTimer = null;
+    const resolves = standResolves;
+    standResolves = [];
+    for (const resolve of resolves) resolve();
+  };
+
   const clearChatHopTimers = (): void => {
+    finishStand();
     if (chatHopTimer !== null) clearTimeout(chatHopTimer);
     chatHopTimer = null;
     if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
@@ -1043,6 +1061,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopPhase = "open";
     chatHopDrawn = held;
     chatAvatarHeld = held;
+    standNonce = talk.selectionNonce;
+    if (!held) standTimer = setTimeout(finishStand, STAND_LIMIT_MS);
     armChatHopTimer();
     if (platform === "win32" && chatOpen) startChatHits();
   };
@@ -2762,6 +2782,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }> {
       if (seq !== chatHopSeq) return { ok: true };
       const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      if (phase === "leaving") {
+        if (standTimer === null) return { ok: true };
+        return new Promise<{ readonly ok: true }>((resolve) => { standResolves.push(() => resolve({ ok: true })); });
+      }
       if (phase === "drawn") {
         if (talk.form === "chat" && !chatHopDrawn) {
           if (chatVisible) return completeChatHopDrawn(seq);
@@ -2894,6 +2918,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const target = deps.displays.getAllDisplays?.().find((display) => display.id === displayId);
       if (!target || target.id === activeDisplayId) return { ok: true };
       crossToDisplay(target);
+      return { ok: true };
+    },
+
+    stood(nonce: number): { readonly ok: true } {
+      if (nonce >= standNonce) finishStand();
       return { ok: true };
     },
 

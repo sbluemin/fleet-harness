@@ -117,6 +117,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
+    readonly stood?: ((args: { readonly nonce: number }) => Promise<unknown>) | undefined;
     readonly displayDrawn?: (() => Promise<unknown>) | undefined;
   };
   readonly connections?: {
@@ -343,6 +344,7 @@ export function mountCompanionOverlayDocument(
       theme: initialTheme,
       locale: initialLocale,
       talk: shownTalk(),
+      destination: talk.form,
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
@@ -379,6 +381,9 @@ export function mountCompanionOverlayDocument(
           void bridge.companion.savePosition?.({ ...position, anchor }).catch(() => {});
         },
         onDragToDisplay: dragToDisplay && ((displayId) => dragToDisplay({ displayId })),
+        onStood(nonce) {
+          void bridge.companion.stood?.({ nonce }).catch(() => {});
+        },
         onDisplayDrawn() {
           void bridge.companion.displayDrawn?.().catch(() => {});
         },
@@ -450,7 +455,7 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionChatTargetChanged((payload) => {
         talk = readAdmiralTalk(payload.talk);
         quickBounds = payload.quickBounds ?? null;
-        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true, placed: payload.deck?.placed ? payload.deck.anchor : null });
+        mount.update({ talk: shownTalk(), destination: talk.form, quickBounds, folding: payload.folding === true, placed: payload.deck?.placed ? payload.deck.anchor : null });
       }),
     );
   }

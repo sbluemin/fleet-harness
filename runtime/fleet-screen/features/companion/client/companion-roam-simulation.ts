@@ -1,3 +1,4 @@
+import { ADMIRAL_YAW } from "../../admiral/client/admiral-3d-glsl.js";
 import {
   actorLeisurePreset,
   advanceActorHopBoost,
@@ -117,9 +118,29 @@ interface AdmiralState {
   calmEmote: boolean;
   lastEmote: ActorEmoteKind | null;
   lastBeat: "move" | "emote" | "look" | null;
+  /** 채팅으로 떠나려고 선 자세로 돌아오는 중이거나 돌아왔다. */
+  leave: LeaveStand | null;
   reactionTimers: ActorReactionTimers;
   presentation: ActorPresentation;
 }
+
+interface LeaveStand {
+  readonly durationSec: number;
+  readonly elapsedSec: number;
+  readonly fromYaw: number;
+  readonly toYaw: number;
+  readonly fromLiftY: number;
+  readonly fromJumpVel: number;
+}
+
+/** 떠나기 전에 뛰거나 돌던 몸을 세우는 시간. 채팅 창이 비행 제독을 그리는 동안 끝난다. */
+const LEAVE_STAND_SEC = 0.14;
+/** 채팅의 제독 아바타가 늘 바라보는 쪽. 겹쳐 서는 동안 둘의 얼굴이 어긋나지 않게 맞춘다. */
+const LEAVE_YAW = -ADMIRAL_YAW;
+/** 몸은 이미 서 있고 고개만 돌리거나 마우스를 올린 강조만 걷을 때. */
+const LEAVE_CALM_SEC = 0.09;
+/** 쉬다가 처음 그리는 장은 앞 장과 멀다. 그 한 장에 다 돌아와 툭 떨어지지 않게 한다. */
+const LEAVE_MAX_STEP_SEC = 1 / 30;
 
 /** 자동 크기는 짧은 변의 4.4%다. */
 const AUTO_ACTOR_SIZE_RATIO = 0.044;
@@ -368,7 +389,10 @@ export interface CompanionRoamSimulation {
   setWorkArea(area: CompanionWorkArea, dragTo?: { readonly x: number; readonly y: number }): boolean;
   /** 제독의 최신 모습·상태를 반영한다. null이면 바탕화면에서 내린다. */
   syncAdmiral(spec: CompanionAdmiralSpec | null): boolean;
-  setSelected(selected: boolean): boolean;
+  /** `leaving`이면 인사하지 않고, 하던 몸짓을 이어서 접어 선 자세로 돌아온다. */
+  setSelected(selected: boolean, leaving?: boolean): boolean;
+  /** 떠나려는 제독이 선 자세로 돌아왔는지. */
+  hasStood(): boolean;
   setHovered(hovered: boolean): boolean;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): boolean;
   getBehaviorPreferences(): CompanionBehaviorPreferences;
@@ -481,7 +505,21 @@ export function createCompanionRoamSimulation(
     ? inBounds(savedPosition.xRatio * workArea.width, savedPosition.yRatio * workArea.height)
     : defaultPosition();
 
+  /** 돌아온 만큼(0..1). 떠나는 중이 아니면 null이다. */
+  const leaveProgress = ({ leave }: Pick<AdmiralState, "leave">): number | null => {
+    if (!leave) return null;
+    const t = leave.durationSec > 0 ? Math.min(1, leave.elapsedSec / leave.durationSec) : 1;
+    return t * t * (3 - 2 * t);
+  };
+  const isStandingUp = (a: AdmiralState): boolean => (leaveProgress(a) ?? 1) < 1;
+
   const syncLift = (a: AdmiralState): void => {
+    const stood = leaveProgress(a);
+    if (a.leave && stood !== null) {
+      a.liftY = a.leave.fromLiftY * (1 - stood);
+      a.jumpVel = a.leave.fromJumpVel * (1 - stood);
+      return;
+    }
     if (a.dragging) {
       a.liftY = DRAG_CARRY_LIFT_Y;
       a.jumpVel = 0;
@@ -498,8 +536,8 @@ export function createCompanionRoamSimulation(
     activity: a.spec.activity,
     workStep: a.spec.workStep,
     needsAttention: a.spec.needsAttention,
-    focused: selected && !a.dragging,
-    conversing: selected && !a.dragging,
+    focused: selected && !a.dragging && !a.leave,
+    conversing: selected && !a.dragging && !a.leave,
     moving: a.moving,
     sprinting: false,
     emoteKind: a.reactionTimers.emoteKind,
@@ -537,6 +575,30 @@ export function createCompanionRoamSimulation(
     halt(a);
     a.hoverResumeTimerSec = 0;
     a.hopBoost = 0;
+    sync(a);
+  };
+
+  /** 하던 것을 접고 선 자세로 돌아오기 시작한다. */
+  const standToLeave = (a: AdmiralState): void => {
+    if (a.leave) return;
+    const { yaw: fromYaw, liftY: fromLiftY, jumpVel: fromJumpVel } = a;
+    const stirred = a.moving || a.hopBoost > 0 || a.lookAroundTimer > 0 || a.settleTimer > 0
+      || hasActiveActorReactionTimers(a.reactionTimers) || Math.abs(fromYaw) > YAW_EPSILON_RAD || fromLiftY !== 0;
+    halt(a);
+    // 동작을 줄이면 비행 제독이 없어 겹쳐 서지 않는다. 고개를 돌릴 까닭도 없다.
+    const toYaw = reducedMotion ? 0 : LEAVE_YAW;
+    a.targetYaw = toYaw;
+    a.hopBoost = 0;
+    a.settleTimer = 0;
+    a.leave = {
+      durationSec: reducedMotion ? 0 : stirred ? LEAVE_STAND_SEC : LEAVE_CALM_SEC,
+      elapsedSec: 0,
+      fromYaw,
+      toYaw,
+      fromLiftY,
+      fromJumpVel,
+    };
+    if (!isStandingUp(a)) a.yaw = toYaw;
     sync(a);
   };
 
@@ -640,7 +702,7 @@ export function createCompanionRoamSimulation(
   };
 
   const canAct = (a: AdmiralState | null): a is AdmiralState =>
-    a !== null && !selected && !a.dragging && !a.hoverFrozen && !mustStand(a);
+    a !== null && !selected && !a.leave && !a.dragging && !a.hoverFrozen && !mustStand(a);
 
   const hasReaction = (a: AdmiralState): boolean => hasActiveActorReactionTimers(a.reactionTimers);
   const isTurning = (a: AdmiralState): boolean =>
@@ -739,6 +801,7 @@ export function createCompanionRoamSimulation(
           calmEmote: false,
           lastEmote: null,
           lastBeat: null,
+          leave: null,
           reactionTimers: createActorReactionTimers(),
         };
         admiral = { ...created, presentation: present(created) };
@@ -765,11 +828,25 @@ export function createCompanionRoamSimulation(
       return true;
     },
 
-    setSelected(next) {
-      if (selected === next) return false;
+    setSelected(next, leaving = false) {
+      const wasSelected = selected;
+      if (wasSelected === next && (admiral?.leave != null) === leaving) return false;
       selected = next;
       if (!admiral || admiral.dragging) return true;
+      if (leaving) {
+        admiral.hoverFrozen = false;
+        admiral.hoverResumeTimerSec = 0;
+        standToLeave(admiral);
+        return true;
+      }
+      // 돌아오던 중이면 마저 돌아온 뒤에 놓는다.
+      if (!isStandingUp(admiral)) admiral.leave = null;
       if (selected) {
+        if (wasSelected) {
+          sync(admiral);
+          return true;
+        }
+        admiral.leave = null;
         admiral.hoverFrozen = false;
         admiral.hoverResumeTimerSec = 0;
         // 채팅을 열면 걸음을 멈추고 공용 인사 이모트를 한 번 재생한다.
@@ -784,6 +861,10 @@ export function createCompanionRoamSimulation(
         sync(admiral);
       }
       return true;
+    },
+
+    hasStood() {
+      return admiral?.leave != null && !isStandingUp(admiral);
     },
 
     setHovered(next) {
@@ -855,7 +936,7 @@ export function createCompanionRoamSimulation(
     },
 
     triggerBehavior(action) {
-      if (!admiral || admiral.dragging || mustStand(admiral)) return false;
+      if (!admiral || admiral.dragging || admiral.leave || mustStand(admiral)) return false;
       if (action === "walk") return walk(admiral);
       if (action === "look-around") return lookAround(admiral);
       const preset = actorLeisurePreset(action, true);
@@ -874,6 +955,7 @@ export function createCompanionRoamSimulation(
     beginDrag(x, y) {
       if (!admiral) return false;
       halt(admiral);
+      admiral.leave = null;
       admiral.dragging = true;
       admiral.firmReturn = null;
       admiral.hoverFrozen = false;
@@ -984,6 +1066,17 @@ export function createCompanionRoamSimulation(
       if (dt <= 0 || !a) return false;
       if (a.dragging) return false;
 
+      if (a.leave && isStandingUp(a)) {
+        a.leave = { ...a.leave, elapsedSec: a.leave.elapsedSec + Math.min(dt, LEAVE_MAX_STEP_SEC) };
+        a.yaw = a.leave.fromYaw + (a.leave.toYaw - a.leave.fromYaw) * leaveProgress(a)!;
+        sync(a);
+        if (!selected && !isStandingUp(a)) {
+          a.leave = null;
+          sync(a);
+        }
+        return true;
+      }
+
       let changed = false;
       const hadMotionOrHop = a.moving || a.hopBoost > 0;
 
@@ -1071,7 +1164,7 @@ export function createCompanionRoamSimulation(
     hasActiveMotion() {
       const a = admiral;
       return a !== null && !a.dragging && (
-        a.moving || a.hoverResumeTimerSec > 0 || hasReaction(a) || a.hopBoost > 0
+        isStandingUp(a) || a.moving || a.hoverResumeTimerSec > 0 || hasReaction(a) || a.hopBoost > 0
         || a.lookAroundTimer > 0 || a.settleTimer > 0 || isTurning(a)
       );
     },
@@ -1087,7 +1180,7 @@ export function createCompanionRoamSimulation(
     hasHighRateMotion() {
       const a = admiral;
       if (!a || a.dragging) return false;
-      if (a.reactionTimers.surprisedTimer > 0) return true;
+      if (isStandingUp(a) || a.reactionTimers.surprisedTimer > 0) return true;
       if (a.calmEmote) return false;
       const { emoteKind, emoteTimer } = a.reactionTimers;
       return a.hopBoost > 0
@@ -1131,6 +1224,7 @@ export function createCompanionRoamSimulation(
         isHovered: hovered,
         dragging: a.dragging,
         workHeld: reducedMotion || a.dragging,
+        stand: leaveProgress(a) ?? undefined,
         behaviorKind: resolveBehaviorKind(a),
       };
     },

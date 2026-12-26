@@ -173,6 +173,8 @@ export interface CompanionActorPerfEntry {
   readonly y: number;
   readonly hitX: number;
   readonly hitY: number;
+  /** 뛰어오른 높이를 뺀 몸의 가운데. */
+  readonly restY: number;
   readonly hitRadius: number;
   readonly moving: boolean;
   readonly starState: CompanionAdmiralSpec["admiralStarState"];
@@ -241,6 +243,8 @@ export interface CompanionActorPoseState extends ActorPresentation {
   readonly dragging: boolean;
   /** 끌고 있거나 동작 줄이기를 켜서 일하는 몸짓을 접는다. 움직임 메뉴는 따르지 않는다. */
   readonly workHeld: boolean;
+  /** 채팅으로 떠나려고 선 자세로 돌아온 만큼(`0..1`). 떠나는 중이 아니면 없다. */
+  readonly stand?: number | undefined;
   readonly behaviorKind: CompanionBehaviorKind;
 }
 
@@ -283,6 +287,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onDragToDisplay?: ((displayId: number) => Promise<unknown>) | undefined;
   /** 옮겨 간 창에 제독을 그렸다. */
   readonly onDisplayDrawn?: (() => void) | undefined;
+  /** `destination`으로 떠나려는 제독을 선 자세로 그렸다. `nonce`는 그때의 `talk.selectionNonce`다. */
+  readonly onStood?: ((nonce: number) => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
   readonly onResetPosition?: (() => void) | undefined;

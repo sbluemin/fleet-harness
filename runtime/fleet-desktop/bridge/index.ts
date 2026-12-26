@@ -298,6 +298,7 @@ type NonMainActionName =
   | "companion.resetPosition"
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
+  | "companion.stood"
   | "companion.displayDrawn";
 type NonMainEventTopic =
   | "chrome.presenceEvent"

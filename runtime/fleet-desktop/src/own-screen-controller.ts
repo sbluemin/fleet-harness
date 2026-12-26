@@ -248,6 +248,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setPreferences"
   | "selectDisplay"
   | "dragToDisplay"
+  | "stood"
   | "displayDrawn"
   | "setPointerPassthrough"
   | "talk"
@@ -956,6 +957,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.dragToDisplay": ({ displayId }) => deps.companion?.dragToDisplay(displayId) ?? { ok: true as const },
+
+    "companion.stood": ({ nonce }) => deps.companion?.stood(nonce) ?? { ok: true as const },
 
     "companion.displayDrawn": () => deps.companion?.displayDrawn() ?? { ok: true as const },
 

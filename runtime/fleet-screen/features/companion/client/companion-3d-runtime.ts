@@ -118,6 +118,8 @@ export interface CompanionActorProjection {
   readonly hitY: number;
   readonly hitRadius: number;
   readonly topY?: number | undefined;
+  /** 뛰어오른 높이를 뺀 `hitY`. */
+  readonly restY?: number | undefined;
 }
 
 export interface CompanionSceneRendererAdapter {
@@ -185,6 +187,11 @@ export interface Companion3dRuntimeOptions {
     readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
   };
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  /**
+   * 채팅으로 떠나려는 제독을 선 자세로 그렸다. 주면 누른 것만으로는 인사하지 않고, 어디로 갈지 `setSelected`로 듣는다.
+   * 뛰는 중에 불려도 자리는 선 높이로 알린다.
+   */
+  readonly onStood?: (() => void) | undefined;
   readonly onOverlayMarkerChange?: ((marker: CompanionOverlayMarker | null) => void) | undefined;
   /** 그린 몸의 자리. 보이지 않으면 null이다. 몸만 포인터를 받는 호스트가 단추를 그 위에 둔다. */
   readonly onActorHitChange?: ((hit: CompanionActorProjection | null) => void) | undefined;
@@ -223,8 +230,8 @@ export interface Companion3dRuntimeHandle {
   setBadgeHovering(hovering: boolean): void;
   /** 마지막으로 안 커서 자리. 오버레이 밖이면 null이다. */
   getPointer(): { readonly x: number; readonly y: number } | null;
-  /** 채팅이 열려 있는지 알린다. */
-  setSelected(selected: boolean): void;
+  /** 채팅이 열려 있는지 알린다. `leaving`이면 인사하지 않고 선 자세로 돌아와 `onStood`를 부른다. */
+  setSelected(selected: boolean, leaving?: boolean): void;
   /** 제독의 자리를 기준으로 채팅을 연다. */
   /** 메뉴는 여는 방식을, 배지와 목록은 소식을 고른다. */
   openChat(open?: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null;
@@ -599,6 +606,7 @@ function createThreeCompanionRendererAdapter(
           admiralTrail: pose.spec.admiralStyle.trail,
           admiralWorkHeld: pose.workHeld,
           admiralWorkTimeSec: context.workTimeSec,
+          stand: pose.stand,
           lightBackground: !isDarkTheme,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
@@ -617,11 +625,13 @@ function createThreeCompanionRendererAdapter(
         const hitX = pose.x;
         const hitY = pose.y - centerScratch.y * 0.5 * height;
         const topY = pose.y - topScratch.y * 0.5 * height;
+        const restY = pose.y - topScratch.set(0, 0.62 * actorScale, 0).project(camera).y * 0.5 * height;
         projection = {
           hitX,
           hitY,
           hitRadius: pose.hitRadius,
           topY,
+          restY,
         };
         if (paint) rect = frameActor(pose.x, pose.y, hitX, hitY, pose.actorSizePx);
       }
@@ -726,6 +736,8 @@ export function createCompanion3dRuntime(
   let lastMarkerKey = "";
   let notices: readonly CompanionNotice[] = [];
   let showsFinished = false;
+  /** 선 자세로 그린 첫 장을 아직 알리지 않았다. */
+  let owesStood = false;
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
@@ -1094,11 +1106,13 @@ export function createCompanion3dRuntime(
   const requestChat = (open?: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null => {
     const pose = simulation.getPose();
     if (!pose) return null;
-    if (simulation.setSelected(true)) {
+    // 퀵 입력이 될지 채팅으로 떠날지 아직 모른다. 정해진 뒤에 인사하거나 떠난다.
+    if (!options.onStood && simulation.setSelected(true)) {
       dirty = true;
       ensureFrameScheduled();
     }
-    const hit = resolveHit(pose);
+    const drawn = resolveHit(pose);
+    const hit = options.onStood ? { ...drawn, hitY: drawn.restY ?? pose.hitY } : drawn;
     const notice = typeof open === "object" ? open : undefined;
     const openMode = notice ? notice.kind === "ask" ? "ask" : "chat" : open as CompanionChatOpenMode | undefined;
     const request: CompanionChatRequest = {
@@ -1354,6 +1368,10 @@ export function createCompanion3dRuntime(
     renderSingleFrame(sampleMs);
     const drawnPose = simulation.getPose();
     if (rendererAdapter.tape && drawnPose) remember({ at: sampleMs, elapsedSec, pose: drawnPose });
+    if (owesStood && simulation.hasStood()) {
+      owesStood = false;
+      options.onStood?.();
+    }
     if (updateHit && lastPointerPos !== null && activeGesture === null) {
       const onActor = updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
       if (externalPointerEarly && externalPointerInside && simulation.getPose()) {
@@ -1515,6 +1533,7 @@ export function createCompanion3dRuntime(
       y: round1(pose.y),
       hitX: round1(hit.hitX),
       hitY: round1(hit.hitY),
+      restY: round1(hit.restY ?? pose.hitY),
       hitRadius: round1(hit.hitRadius),
       moving: pose.moving,
       starState: pose.spec.admiralStarState,
@@ -1667,8 +1686,11 @@ export function createCompanion3dRuntime(
       yieldUntilMs = now() + TAPE_YIELD_MS;
     },
 
-    setSelected(selected) {
-      if (disposed || !simulation.setSelected(selected)) return;
+    setSelected(selected, leaving = false) {
+      if (disposed) return;
+      owesStood = leaving;
+      // 이미 서 있어도 한 장 그려야 알린다.
+      if (!simulation.setSelected(selected, leaving) && !leaving) return;
       emitOverlayMarker();
       dirty = true;
       ensureFrameScheduled();

@@ -47,7 +47,7 @@ import { refreshObjectiveArchive } from "../integration/objective-archive.js";
 import { matchesShortcutCommand } from "../integration/shortcut-bindings.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { pictureOf } from "./companion-partner-header.js";
-import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
+import { avatarSpotIn, CompanionChatHop, standingAdmiralHopSpot, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
@@ -202,7 +202,7 @@ export interface CompanionChatHopPlace {
 }
 
 export interface CompanionChatHopEvent {
-  readonly phase: "drawn" | "landed" | "gone";
+  readonly phase: "leaving" | "drawn" | "landed" | "gone";
   readonly seq: number;
 }
 
@@ -251,7 +251,7 @@ export interface CompanionChatOptions {
   readonly onMove?: (move: CompanionChatMoveEvent) => void;
   /** 플로우를 보는 동안 카드를 키우거나 되돌린다. */
   readonly onEnlarge?: (on: boolean) => void;
-  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. `drawn`은 떠 있던 제독을 내린 뒤에 끝나는 약속을 돌려줄 수 있다. */
+  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. `leaving`은 떠 있던 제독이 선 자세로 돌아온 뒤에, `drawn`은 내린 뒤에 끝나는 약속을 돌려줄 수 있다. */
   readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
@@ -1216,6 +1216,8 @@ function CompanionChatApp({
             request={hopRequest}
             admiralFace={lastAdmiralFaceRef.current}
             standRef={standRef}
+            homeSpot={standingAdmiralHopSpot}
+            onLeaving={() => onChatHop?.({ phase: "leaving", seq: hopPlace.seq })}
             onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
             onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}
             onGone={() => {
