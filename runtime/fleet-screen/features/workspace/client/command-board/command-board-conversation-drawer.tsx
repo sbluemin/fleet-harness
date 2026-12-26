@@ -289,6 +289,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       if (followTop.current !== null && prependHeight.current === null) followEnd(el);
     });
     observer.observe(content.current);
+    observer.observe(el); // 접수 안내·정지·초안이 늘어 목록 자체가 줄어들 때도 끝을 맞춘다.
     return () => observer.disconnect();
   }, [activated, open, decisionsOnly]);
 
