@@ -1884,7 +1884,7 @@ function ObjectiveDetailBody({
                 <ReviewEvidence objective={objective} t={ot} callbacks={() => viewerCallbacks(false)} />
               )}
               {reviewHold ? (
-                <div className="command-board-sheet-hold-inline" data-sheet-decision="review" tabIndex={-1}>
+                <div className="command-board-sheet-hold-inline" data-mobile-review={mobile || undefined} data-sheet-decision="review" tabIndex={-1}>
                   <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} />
                 </div>
               ) : null}

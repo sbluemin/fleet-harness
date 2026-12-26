@@ -1974,18 +1974,25 @@
 .command-board-sheet-return span,
 .command-board-sheet-review-dialog p { white-space: pre-wrap; }
 
+.command-board-sheet [data-mobile-review] .objectives-handed-actions > :first-child:is(span) {
+  flex-basis: 100%;
+}
+
 .command-board-sheet-review-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--space-2);
+  gap: var(--space-2);
+  padding-block: var(--space-1);
 }
 .command-board-sheet-review-links button,
 .command-board-sheet-review-dialog > button {
   min-height: 40px;
-  padding: 0 var(--space-1);
+  padding: 8px 13px;
   border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
+  border-radius: var(--radius-pill);
+  background: var(--wash-selected);
+  cursor: pointer;
+  font-size: var(--t-sm);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
@@ -1994,7 +2001,7 @@
   max-height: 86dvh;
   margin: auto;
   border: none;
-  padding: 0 14px 14px;
+  padding: 12px 14px 14px;
   border-radius: var(--radius-md);
   background: var(--surface-panel-raised);
   color: var(--text-primary);
@@ -2007,10 +2014,12 @@
   top: 0;
   z-index: 1;
   width: 100%;
-  text-align: left;
-  background: var(--surface-panel-raised);
+  margin-bottom: var(--space-2);
+  background: var(--brass);
+  color: var(--text-on-brass);
 }
 .command-board-sheet-review-links button:is(:hover, :focus-visible),
 .command-board-sheet-review-dialog > button:is(:hover, :focus-visible) {
-  background-color: var(--wash-hover);
+  background-color: var(--control-rest-hover);
+  color: var(--text-primary);
 }
