@@ -449,6 +449,8 @@ export function CompanionChatHop({
       placeActorBase({ x: homeSpot.x, y: homeSpot.y, size: MAX_ACTOR_CANVAS_PX });
       hopRef.current = createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
     }
+    // 앞 비행이 내려앉으며 숨긴 층이 그대로일 수 있다. 숨은 층의 아바타는 그려지지 않아 떠나지 못한다.
+    if (!calm) showLayer(true);
     const hop = hopRef.current;
     const reversing = (prevPhase === "open" && phase === "close") || (prevPhase === "close" && phase === "open");
 
