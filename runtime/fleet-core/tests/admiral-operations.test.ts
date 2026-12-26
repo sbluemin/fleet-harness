@@ -1634,6 +1634,10 @@ describe("Commodore speech on deck", () => {
     const save = (slug: string, title: string, how: string) => deck.store.memory.save("gull", { branch: "domain", topic: "pay", slug, title, description: title, why: "Seen before", how });
     save("e42", "E42 error", "The postcode box was empty.");
     for (const slug of ["refund", "coupon", "alarm", "batch"]) save(slug, `About ${slug}`, `Rule for ${slug}.`);
+    deck.store.transcriptAppend("gull", { kind: "message", text: "Cleared by the person" });
+    deck.store.transcriptClear("gull");
+    deck.store.transcriptAppend("gull", { kind: "message", text: "Ninth from last" });
+    for (let line = 0; line < 7; line += 1) deck.store.transcriptAppend("gull", { kind: "message", text: `Note ${line}` });
     deck.store.transcriptAppend("gull", { kind: "message", text: "Leave Friday alone" });
     const { speakOnDeck, isolated, costs, inOwnContext } = speech(deck, "claude-sonnet");
     const spoken = speakOnDeck("gull", turn(), new AbortController().signal);
@@ -1641,6 +1645,7 @@ describe("Commodore speech on deck", () => {
     expect(isolated[0]!.prompt).toContain("postcode box was empty");
     expect(isolated[0]!.prompt).not.toContain("Rule for");
     expect(isolated[0]!.prompt).toContain("The person: Leave Friday alone");
+    expect(isolated[0]!.prompt).not.toMatch(/Cleared by the person|Ninth from last/u);
     expect(isolated[0]!.options).toMatchObject({ autoMemoryEnabled: false, tools: { builtins: [], custom: [] } });
     isolated[0]!.settle();
     expect(await spoken).toBe("Address box first.");
