@@ -303,7 +303,9 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
   }
 
   function syncRecords(records: Readonly<Record<string, number>>): void {
-    applyVisibleCount(readStoneTowerCount(records));
+    const nextCount = readStoneTowerCount(records);
+    if (nextCount === visibleCount) return;
+    applyVisibleCount(nextCount);
   }
 
   function animatePlaceStone(newCount: number): void {

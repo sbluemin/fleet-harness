@@ -1,9 +1,11 @@
 .the-world-canyon-echo {
-  position: fixed;
-  left: 20px;
-  bottom: 20px;
+  position: absolute;
+  left: calc(var(--world-sidebar-inset, 0px) + var(--space-4));
+  bottom: 64px;
   z-index: 42;
-  width: min(360px, calc(100vw - 32px));
+  width: min(360px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;

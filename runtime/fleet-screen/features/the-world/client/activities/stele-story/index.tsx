@@ -92,18 +92,21 @@ function SteleStoryActivityOverlay({ session, ctx, onClose }: WorldActivityOverl
   const [saveFailed, setSaveFailed] = useState(false);
   const [isNewDiscovery, setIsNewDiscovery] = useState(false);
   const attemptedKeyRef = useRef<string | null>(null);
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
 
   useEffect(() => {
     const attemptKey = `${session.spotId}:${activeSlug}`;
     if (attemptedKeyRef.current === attemptKey) return;
     attemptedKeyRef.current = attemptKey;
 
-    if (isSteleDiscovered(ctx.storage.records, activeSlug)) {
+    const currentCtx = ctxRef.current;
+    if (isSteleDiscovered(currentCtx.storage.records, activeSlug)) {
       setSaving(false);
       setSaveFailed(false);
       setIsNewDiscovery(false);
       playSteleResonance(chapter.index, false, false);
-      ctx.sendEngineCommand("pulse", { slug: activeSlug, records: ctx.storage.records });
+      currentCtx.sendEngineCommand("pulse", { slug: activeSlug, records: currentCtx.storage.records });
       return;
     }
 
@@ -112,9 +115,13 @@ function SteleStoryActivityOverlay({ session, ctx, onClose }: WorldActivityOverl
     setSaveFailed(false);
     setIsNewDiscovery(false);
 
-    void commitSteleDiscovery(activeSlug, chapter.index, ctx.storage, {
+    void commitSteleDiscovery(activeSlug, chapter.index, currentCtx.storage, {
       onConfirmed: () => {
-        ctx.sendEngineCommand("pulse", { slug: activeSlug, records: ctx.storage.records });
+        const latestCtx = ctxRef.current;
+        latestCtx.sendEngineCommand("pulse", {
+          slug: activeSlug,
+          records: { ...latestCtx.storage.records, [chapter.recordId]: 1 },
+        });
       },
     }).then((res) => {
       if (cancelled) return;
@@ -130,7 +137,7 @@ function SteleStoryActivityOverlay({ session, ctx, onClose }: WorldActivityOverl
     return () => {
       cancelled = true;
     };
-  }, [activeSlug, chapter.index, ctx, session.spotId]);
+  }, [activeSlug, chapter.index, chapter.recordId, session.spotId]);
 
   return (
     <SteleStoryOverlay

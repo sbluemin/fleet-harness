@@ -1,12 +1,12 @@
 /* 유적의 숲 비석 이야기 오버레이 — theme.css 시맨틱 토큰만 소비한다. */
 
 .the-world-stele-panel {
-  position: fixed;
-  left: 50%;
-  bottom: 24px;
+  position: absolute;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  bottom: 64px;
   transform: translateX(-50%);
-  width: min(440px, calc(100vw - 32px));
-  max-height: min(68vh, 460px);
+  width: min(440px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
+  max-height: min(68%, 460px);
   display: flex;
   flex-direction: column;
   gap: 12px;

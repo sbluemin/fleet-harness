@@ -89,38 +89,42 @@ function CanyonEchoActivityOverlay({ session, ctx, onClose }: WorldActivityOverl
   const activeSlug = resolveEchoSlug(session);
   const [isNewDiscovery, setIsNewDiscovery] = useState(false);
   const attemptedRef = useRef<string | null>(null);
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
 
   useEffect(() => {
     const attemptKey = `${session.spotId}:${activeSlug}`;
     if (attemptedRef.current === attemptKey) return;
     attemptedRef.current = attemptKey;
 
-    if (isEchoSpotDiscovered(ctx.storage.records, activeSlug)) {
+    const currentCtx = ctxRef.current;
+    if (isEchoSpotDiscovered(currentCtx.storage.records, activeSlug)) {
       setIsNewDiscovery(false);
       return;
     }
 
     let cancelled = false;
     setIsNewDiscovery(false);
-    void recordCanyonEchoDiscovery(activeSlug, ctx.storage).then((res) => {
+    void recordCanyonEchoDiscovery(activeSlug, currentCtx.storage).then((res) => {
       if (cancelled) return;
       if (res.applied && res.isNewDiscovery) {
         setIsNewDiscovery(true);
-        ctx.sendEngineCommand("syncRecords", ctx.storage.records);
+        const latestCtx = ctxRef.current;
+        latestCtx.sendEngineCommand("syncRecords", {
+          ...latestCtx.storage.records,
+          [`echo:${activeSlug}`]: 1,
+        });
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [activeSlug, ctx, session.spotId]);
+  }, [activeSlug, session.spotId]);
 
-  const handleShout = useCallback(
-    (slug: CanyonEchoSlug, _shoutId: CanyonEchoShoutId) => {
-      ctx.sendEngineCommand("triggerEcho", { slug });
-    },
-    [ctx],
-  );
+  const handleShout = useCallback((slug: CanyonEchoSlug, _shoutId: CanyonEchoShoutId) => {
+    ctxRef.current.sendEngineCommand("triggerEcho", { slug });
+  }, []);
 
   return (
     <CanyonEchoOverlay
