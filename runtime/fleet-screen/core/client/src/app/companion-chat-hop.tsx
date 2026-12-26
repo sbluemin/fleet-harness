@@ -7,10 +7,11 @@ import { createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type Avata
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
+import { DRAWN_DELAY_FRAMES, isAvatarPainted, waitAnimationFrames, waitPaintedThen, waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import "./companion-chat-hop.css";
 
 export type ChatAvatarHopPhase = "idle" | "open" | "close";
-export type ChatAvatarHopTargetKind = "header" | "welcome" | "back";
+export type ChatAvatarHopTargetKind = "header" | "welcome" | "back" | "corner";
 
 export interface ChatAvatarHopRequest {
   readonly phase: ChatAvatarHopPhase;
@@ -45,12 +46,13 @@ export function claimChatOpenHopForWelcome(): boolean {
   return activeOpenHopCount > 0;
 }
 
-/** 떠 있던 제독 3D 아바타의 발 중앙 좌표와 캔버스 크기.
- * `AdmiralAvatar` 캔버스는 아래 여백이 있어, `anchor.y`(몸 중심)에서 `size * 0.26`만큼 더 내려야 실제 몸이 겹친다. */
+/**
+ * 떠 있던 제독의 선 자세와 겹쳐 설 발 중앙 좌표와 캔버스 크기.
+ * 두 그림은 여백과 원근이 다르다. 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
+ */
 export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
   const actorSize = anchor.actorSize ?? 45;
-  const size = Math.round(actorSize * 1.63);
-  return { x: anchor.x, y: anchor.y + actorSize * 0.42 + size * 0.26, size };
+  return { x: anchor.x, y: anchor.y + actorSize * 0.8, size: Math.round(actorSize * 1.707) };
 }
 
 function readReducedMotion(override: boolean | undefined): boolean {
@@ -62,7 +64,7 @@ function readReducedMotion(override: boolean | undefined): boolean {
 }
 
 /** 요소의 화면 사각형을 비행 층 기준 발 중앙·크기로 바꾼다. */
-function spotOfElement(element: Element, layer: HTMLElement): AvatarHopSpot | null {
+export function avatarSpotIn(element: Element, layer: HTMLElement): AvatarHopSpot | null {
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const layerRect = layer.getBoundingClientRect();
@@ -74,72 +76,75 @@ function spotOfElement(element: Element, layer: HTMLElement): AvatarHopSpot | nu
   };
 }
 
+/** 떠나온 자리가 먼저 사라질 때 그 자리에 세워 두는 제독의 모습. */
+export interface ChatHopStand {
+  readonly picture: HTMLElement;
+  /** 창 안의 자리(CSS px). */
+  readonly spot: AvatarHopSpot;
+}
+
 interface ResolvedSpot {
   readonly kind: ChatAvatarHopTargetKind;
   readonly element: Element;
   readonly spot: AvatarHopSpot;
 }
 
-/** 채팅 열기 이동의 도착 후보. 상단 제독, 도중 전환 시 왼쪽 작은 제독, 빈 첫 화면 가운데 제독 순서다. */
-function findOpenTarget(shell: HTMLElement | null, layer: HTMLElement): ResolvedSpot | null {
-  if (!shell) return null;
-  const backStar = shell.querySelector(".companion-partner-side.is-back .admiral-avatar");
-  if (backStar) {
-    const spot = spotOfElement(backStar, layer);
-    if (spot) return { kind: "back", element: backStar, spot };
-  }
-  const headerAdmiral = shell.querySelector('[data-testid="admiral-header-avatar"]');
-  if (headerAdmiral) {
-    const spot = spotOfElement(headerAdmiral, layer);
-    if (spot) return { kind: "header", element: headerAdmiral, spot };
-  }
-  const welcomeAdmiral = shell.querySelector(".admiral-welcome-avatar-float .admiral-avatar");
-  if (welcomeAdmiral) {
-    const spot = spotOfElement(welcomeAdmiral, layer);
-    if (spot) return { kind: "welcome", element: welcomeAdmiral, spot };
+/** 제독이 창 안에 서는 두 자리. `chat`은 상단이나 첫 화면, `corner`는 플로우의 왼쪽 아래다. */
+export type ChatSeat = "chat" | "corner";
+
+/** 대화에서 제독이 선 자리. 사령관·단체방이면 왼쪽 작은 제독, 아니면 상단, 빈 첫 화면이면 가운데다. */
+export function findChatAdmiral(shell: HTMLElement): { readonly kind: ChatAvatarHopTargetKind; readonly element: HTMLElement } | null {
+  const seats: readonly [ChatAvatarHopTargetKind, string][] = [
+    ["back", ".companion-partner-side.is-back .admiral-avatar"],
+    ["header", '[data-testid="admiral-header-avatar"]'],
+    ["welcome", ".admiral-welcome-avatar-float .admiral-avatar"],
+  ];
+  for (const [kind, selector] of seats) {
+    const element = shell.querySelector<HTMLElement>(selector);
+    if (element && element.getBoundingClientRect().width > 0) return { kind, element };
   }
   return null;
 }
 
-/** 채팅 닫기 이동의 출발 후보. 사령관·단체방 상태는 왼쪽 작은 제독에서 출발한다. */
-function findCloseSource(shell: HTMLElement | null, layer: HTMLElement): ResolvedSpot | null {
+function findSeat(shell: HTMLElement | null, layer: HTMLElement, seat: ChatSeat): ResolvedSpot | null {
   if (!shell) return null;
-  const backStar = shell.querySelector(".companion-partner-side.is-back .admiral-avatar");
-  if (backStar) {
-    const spot = spotOfElement(backStar, layer);
-    if (spot) return { kind: "back", element: backStar, spot };
-  }
-  const headerAdmiral = shell.querySelector('[data-testid="admiral-header-avatar"]');
-  if (headerAdmiral) {
-    const spot = spotOfElement(headerAdmiral, layer);
-    if (spot) return { kind: "header", element: headerAdmiral, spot };
-  }
-  const welcomeAdmiral = shell.querySelector(".admiral-welcome-avatar-float .admiral-avatar");
-  if (welcomeAdmiral) {
-    const spot = spotOfElement(welcomeAdmiral, layer);
-    if (spot) return { kind: "welcome", element: welcomeAdmiral, spot };
-  }
-  return null;
+  const corner = shell.querySelector<HTMLElement>(".companion-flow-admiral > .admiral-avatar");
+  const hit = seat === "corner" ? corner && { kind: "corner" as const, element: corner } : findChatAdmiral(shell);
+  const spot = hit && avatarSpotIn(hit.element, layer);
+  return hit && spot ? { ...hit, spot } : null;
 }
 
-/** 3D 캔버스 또는 폴백 2D 캔버스가 최소 한 장 그려졌는지 확인한다. */
-function isAvatarPainted(container: Element | null): boolean {
-  if (!container) return false;
-  const canvas = container.querySelector<HTMLCanvasElement>("canvas");
-  if (canvas && (canvas.width <= 0 || canvas.height <= 0)) return false;
-  return container.matches('[data-star-frames], [data-star-renderer="fallback"]')
-    || container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
+/** 지금 제독이 보이는(또는 보일) 자리. 창을 여닫는 이동의 도착과 출발이다. */
+function findShownSeat(shell: HTMLElement | null, layer: HTMLElement): ResolvedSpot | null {
+  const corner = shell?.dataset.flowSeat ? shell.dataset.flowSeat === "corner" : shell?.dataset.chatScene === "flow";
+  return (corner ? findSeat(shell, layer, "corner") : null) ?? findSeat(shell, layer, "chat");
+}
+
+/** 플로우를 여닫을 때 창 안에서 자리를 옮기는 이동. 언제 어디로 갈지는 거두고 펼치는 시간축이 정한다. */
+export interface ChatSeatFlight {
+  readonly to: ChatSeat;
+  readonly durationMs: number;
+  /** 비행 아바타가 그 자리에 겹쳐 그려졌다. 이제 앉아 있던 제독을 숨긴다. */
+  readonly onLeft: () => void;
+  /** 도착했다. 앉은 제독을 보인 뒤 `release`를 부르면 비행 아바타를 내린다. */
+  readonly onLanded: (release: () => void) => void;
+}
+
+const seatPilots = new WeakMap<HTMLElement, (flight: ChatSeatFlight) => boolean>();
+
+/** 창 안에서 제독을 옮긴다. 날 수 없으면 `false`이고, 부른 쪽이 자리만 바꾼다. */
+export function flyChatSeat(shell: HTMLElement, flight: ChatSeatFlight): boolean {
+  return seatPilots.get(shell)?.(flight) ?? false;
 }
 
 const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
-/** 창을 열 때. 3D의 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로, 그려지기 전에는 넘겨받지 않는다. */
-const OPEN_PAINT_WAIT_MS = Number.POSITIVE_INFINITY;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
+/** 숨어 있던 캔버스는 드러낸 뒤에도 몇 장 늦게 화면에 오른다. 그동안 비행 아바타가 같은 자리에 겹쳐 서 있는다. */
+const LANDED_HOLD_MS = 150;
 /** 대형 창 합성이 한 장 멈칫해도 비행 궤적이 건너뛰지 않도록 프레임당 최대 진행 시각을 제한한다. */
 const CHAT_HOP_MAX_STEP_MS = 34;
-const DRAWN_DELAY_FRAMES = 2;
 const MAX_ACTOR_CANVAS_PX = 112;
 
 function setShellHopState(
@@ -151,10 +156,14 @@ function setShellHopState(
   },
 ): void {
   if (!shell) return;
+  delete shell.dataset.hopLeaving;
   if (state.target) shell.dataset.avatarHopTarget = state.target;
   else delete shell.dataset.avatarHopTarget;
   if (state.opening) shell.dataset.hopOpening = "true";
-  else delete shell.dataset.hopOpening;
+  else {
+    delete shell.dataset.hopOpening;
+    delete shell.dataset.hopFlying;
+  }
   if (state.closing) shell.dataset.hopClosing = "true";
   else delete shell.dataset.hopClosing;
 }
@@ -163,6 +172,15 @@ export interface CompanionChatHopProps {
   readonly shellRef: RefObject<HTMLElement | null>;
   readonly request: ChatAvatarHopRequest;
   readonly admiralFace: AdmiralAvatarProps;
+  /** 열기 비행이 그려질 때까지 세워 둘 모습. 있으면 거기서 뜬다. */
+  readonly standRef?: RefObject<ChatHopStand | null> | undefined;
+  /** 떠 있던 제독이 다른 창에 있다. 두 창은 따로 화면에 오르므로 이 창의 그림이 오른 것을 확인하고 넘겨준다. */
+  readonly acrossWindows?: boolean | undefined;
+  /**
+   * 열기 비행을 시작할 때 부른다. 약속을 돌려주면 떠 있던 제독이 선 자세로 돌아올 때까지 비행 아바타를 보이지 않는다.
+   * 겹쳐 선 둘이 다른 몸짓을 하면 제독이 둘로 보인다. 비행 아바타를 그리는 일은 그동안에도 이어진다.
+   */
+  readonly onLeaving?: (() => void | Promise<unknown>) | undefined;
   /**
    * 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다.
    * 약속을 돌려주면 떠 있던 제독이 내려갈 때까지 제자리에서 기다렸다가 떠난다.
@@ -178,6 +196,9 @@ export function CompanionChatHop({
   shellRef,
   request,
   admiralFace,
+  standRef,
+  acrossWindows = false,
+  onLeaving,
   onDrawn,
   onLanded,
   onGone,
@@ -193,8 +214,8 @@ export function CompanionChatHop({
   else if (calmNow && visible) setVisible(false);
   const layerVisible = !calmNow && visible;
 
-  const callbacksRef = useRef({ onDrawn, onLanded, onGone });
-  callbacksRef.current = { onDrawn, onLanded, onGone };
+  const callbacksRef = useRef({ onLeaving, onDrawn, onLanded, onGone });
+  callbacksRef.current = { onLeaving, onDrawn, onLanded, onGone };
   const anchorRef = useRef(request.anchor);
   anchorRef.current = request.anchor;
 
@@ -204,20 +225,19 @@ export function CompanionChatHop({
   const releaseOpenFlagRef = useRef<(() => void) | null>(null);
   const drawnSentForSeqRef = useRef(-1);
   const waitTimerRef = useRef(0);
-  const paintTimerRef = useRef(0);
-  const paintFrameRef = useRef(0);
-  const drawnFrameRef = useRef(0);
+  const cancelPaintRef = useRef<(() => void) | null>(null);
+  const cancelFramesRef = useRef<(() => void) | null>(null);
   const visibilityOffRef = useRef<(() => void) | null>(null);
+  /** 창 안에서 자리를 옮기는 중. `flying`이 되기 전에는 비행 아바타가 출발 자리에 겹쳐 그려지기를 기다린다. */
+  const insideRef = useRef<{ readonly flight: ChatSeatFlight; flying: boolean } | null>(null);
 
   const clearTimers = (): void => {
     if (waitTimerRef.current) window.clearTimeout(waitTimerRef.current);
     waitTimerRef.current = 0;
-    if (paintTimerRef.current) window.clearTimeout(paintTimerRef.current);
-    paintTimerRef.current = 0;
-    if (paintFrameRef.current) window.cancelAnimationFrame(paintFrameRef.current);
-    paintFrameRef.current = 0;
-    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
-    drawnFrameRef.current = 0;
+    cancelPaintRef.current?.();
+    cancelPaintRef.current = null;
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = null;
     visibilityOffRef.current?.();
     visibilityOffRef.current = null;
   };
@@ -234,8 +254,15 @@ export function CompanionChatHop({
     releaseOpenFlagRef.current = null;
   };
 
+  const dropStand = (): void => {
+    if (!standRef?.current) return;
+    standRef.current.picture.remove();
+    standRef.current = null;
+  };
+
   const hideHop = (clearShell = true): void => {
     clearTimers();
+    dropStand();
     releaseOpenFlag();
     setWaitingPaint(false);
     lastTargetRef.current = null;
@@ -253,62 +280,161 @@ export function CompanionChatHop({
     actor.style.top = `${spot.y - spot.size}px`;
   };
 
-  const waitPaintedThen = (container: () => Element | null, done: () => void, deadlineMs: number): void => {
-    if (paintTimerRef.current) window.clearTimeout(paintTimerRef.current);
-    if (paintFrameRef.current) window.cancelAnimationFrame(paintFrameRef.current);
-    const deadline = performance.now() + deadlineMs;
-    const poll = (): void => {
-      paintFrameRef.current = 0;
-      if (isAvatarPainted(container()) || performance.now() >= deadline) {
-        // 한 프레임을 더 기다려 실제 화면에 오른 뒤에 이전 아바타를 내린다.
-        paintFrameRef.current = window.requestAnimationFrame(() => {
-          paintFrameRef.current = 0;
-          done();
-        });
-        return;
-      }
-      paintTimerRef.current = window.setTimeout(() => {
-        paintTimerRef.current = 0;
-        paintFrameRef.current = window.requestAnimationFrame(poll);
-      }, 16);
-    };
-    paintFrameRef.current = window.requestAnimationFrame(poll);
+  /** `timeoutMs`가 없으면 그려질 때까지 기다린다. */
+  const whenPainted = (container: () => Element | null, done: () => void, timeoutMs?: number): void => {
+    cancelPaintRef.current?.();
+    cancelPaintRef.current = waitPaintedThen(container, done, { timeoutMs });
   };
 
-  const waitFramesThen = (frames: number, done: () => void): void => {
-    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
-    let left = frames;
-    const step = (): void => {
-      drawnFrameRef.current = 0;
-      left -= 1;
-      if (left <= 0) {
-        done();
-        return;
-      }
-      drawnFrameRef.current = window.requestAnimationFrame(step);
-    };
-    drawnFrameRef.current = window.requestAnimationFrame(step);
+  const afterFrames = (frames: number, done: () => void): void => {
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = waitAnimationFrames(frames, done);
   };
+
+  /** 비행 아바타의 지금 모습이 화면에 오른 뒤에 잇는다. */
+  const afterShown = (done: () => void): void => {
+    const actor = actorRef.current;
+    if (!acrossWindows || !actor) {
+      afterFrames(DRAWN_DELAY_FRAMES, done);
+      return;
+    }
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = waitPresentedThen(actor, done);
+  };
+
+  const showLayer = (shown: boolean): void => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    // 앉은 제독을 숨기는 것과 같은 장에 보여야 하므로 다음 그리기를 기다리지 않고 바로 적는다.
+    layer.style.visibility = shown ? "visible" : "hidden";
+    if (shown) delete layer.dataset.avatarOccluded;
+    else layer.dataset.avatarOccluded = "true";
+    setVisible(shown);
+  };
+
+  const openRetargetRef = useRef<(() => void) | null>(null);
+  const flyInside = (flight: ChatSeatFlight): boolean => {
+    const layer = layerRef.current;
+    const actor = actorRef.current;
+    const shell = shellRef.current;
+    if (!layer || !actor || !shell || document.hidden || readReducedMotion(undefined)) return false;
+    if (lastPhaseRef.current !== "idle" && !insideRef.current) {
+      // 창이 열리는 중에 플로우를 여닫았다. 열기 이동이 지금 자리에서 새 자리로 방향을 튼다.
+      if (lastPhaseRef.current === "open" && hopRef.current?.isActive()) openRetargetRef.current?.();
+      return false;
+    }
+    const before = insideRef.current;
+    clearTimers();
+    if (before && !before.flying && before.flight.to !== flight.to) {
+      // 아직 뜨지 않았다. 앉아 있던 자리에 그대로 둔다.
+      insideRef.current = null;
+      setWaitingPaint(false);
+      hopRef.current?.cancel();
+      showLayer(false);
+      flight.onLanded(() => undefined);
+      return true;
+    }
+    const own = { flight, flying: before?.flying ?? false };
+    const release = (): void => {
+      if (insideRef.current !== own) return;
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
+        if (insideRef.current !== own) return;
+        insideRef.current = null;
+        hopRef.current?.cancel();
+        showLayer(false);
+      });
+    };
+    const go = (): void => {
+      hopRef.current?.start({
+        to: () => findSeat(shellRef.current, layer, flight.to)?.spot ?? null,
+        durationMs: flight.durationMs,
+        rest: "hold",
+        reducedMotion: false,
+        onDone: (result) => {
+          if (result.outcome !== "arrived" || insideRef.current !== own) return;
+          whenPainted(
+            () => findSeat(shellRef.current, layer, flight.to)?.element ?? null,
+            () => { if (insideRef.current === own) flight.onLanded(release); },
+            SEAT_PAINT_WAIT_MS,
+          );
+        },
+      });
+    };
+    if (own.flying) {
+      insideRef.current = own;
+      flight.onLeft();
+      go();
+      return true;
+    }
+    const source = findSeat(shell, layer, flight.to === "corner" ? "chat" : "corner");
+    if (!source) return false;
+    insideRef.current = own;
+    placeActorBase({ x: source.spot.x, y: source.spot.y, size: MAX_ACTOR_CANVAS_PX });
+    hopRef.current ??= createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
+    hopRef.current.start({ from: source.spot, to: () => null, rest: "hold", reducedMotion: false });
+    setWaitingPaint(true);
+    showLayer(true);
+    whenPainted(() => actorRef.current, () => {
+      if (insideRef.current !== own) return;
+      setWaitingPaint(false);
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
+        if (insideRef.current !== own) return;
+        own.flying = true;
+        flight.onLeft();
+        go();
+      });
+    }, SEAT_PAINT_WAIT_MS);
+    return true;
+  };
+  const flyInsideRef = useRef(flyInside);
+  flyInsideRef.current = flyInside;
+  const [pilot] = useState(() => (flight: ChatSeatFlight): boolean => flyInsideRef.current(flight));
+  const pilotedRef = useRef<HTMLElement | null>(null);
+  // 처음 붙을 때는 창의 껍데기가 아직 없을 수 있어 그릴 때마다 본다. 한 번 맡은 창을 다른 층이 이어받았으면 되찾지 않는다.
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || pilotedRef.current === shell) return;
+    pilotedRef.current = shell;
+    seatPilots.set(shell, pilot);
+  });
 
   useLayoutEffect(() => {
     return () => {
+      // 컴패니언은 채팅을 닫으면 이 층만 내린다. 남겨 두면 다시 연 창이 내려간 층에 묻는다.
+      const shell = pilotedRef.current;
+      pilotedRef.current = null;
+      if (shell && seatPilots.get(shell) === pilot) seatPilots.delete(shell);
+      insideRef.current = null;
       clearTimers();
       releaseOpenFlag();
       hopRef.current?.dispose();
       hopRef.current = null;
       setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
     };
-  }, [shellRef]);
+  }, [pilot, shellRef]);
 
   useLayoutEffect(() => {
     const layer = layerRef.current;
     const actor = actorRef.current;
-    const { phase, seq, anchor, from, reducedMotion } = request;
+    const { phase, seq, anchor, reducedMotion } = request;
+    const from = standRef?.current?.spot ?? request.from;
     if (phase === "idle") {
       if (lastPhaseRef.current !== "idle") {
+        const landing = lastPhaseRef.current === "open" && layer !== null && layer.style.visibility === "visible";
         lastPhaseRef.current = "idle";
         lastSeqRef.current = seq;
+        // 내려앉은 비행 아바타가 아직 겹쳐 서 있다. 스스로 걷힌다.
+        if (insideRef.current) return;
         hopRef.current?.cancel();
+        const seat = landing ? findShownSeat(shellRef.current, layer) : null;
+        if (seat && !isAvatarPainted(seat.element)) {
+          // 창을 가진 쪽이 기다리다 먼저 끝냈지만 앉을 제독이 아직 비어 있다. 그려질 때까지 비행 아바타가 자리를 지킨다.
+          clearTimers();
+          releaseOpenFlag();
+          setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
+          whenPainted(() => findShownSeat(shellRef.current, layer!)?.element ?? null, () => hideHop(), SEAT_PAINT_WAIT_MS);
+          return;
+        }
         hideHop();
       }
       return;
@@ -320,6 +446,10 @@ export function CompanionChatHop({
     }
     if (lastSeqRef.current === seq && lastPhaseRef.current === phase) return;
     const prevPhase = lastPhaseRef.current;
+    /** 창 안에서 날던 중이다. 앉은 자리로 튀지 않고 지금 보이는 곳에서 이어 난다. */
+    const inFlight = insideRef.current?.flying === true;
+    insideRef.current = null;
+    openRetargetRef.current = null;
     lastSeqRef.current = seq;
     lastPhaseRef.current = phase;
     clearTimers();
@@ -343,6 +473,8 @@ export function CompanionChatHop({
       placeActorBase({ x: homeSpot.x, y: homeSpot.y, size: MAX_ACTOR_CANVAS_PX });
       hopRef.current = createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
     }
+    // 앞 비행이 내려앉으며 숨긴 층이 그대로일 수 있다. 숨은 층의 아바타는 그려지지 않아 떠나지 못한다.
+    if (!calm) showLayer(true);
     const hop = hopRef.current;
     const reversing = (prevPhase === "open" && phase === "close") || (prevPhase === "close" && phase === "open");
 
@@ -355,19 +487,22 @@ export function CompanionChatHop({
         return callbacksRef.current.onDrawn?.();
       };
       /** 떠 있던 제독을 내려 달라고 알리고, 내려간 뒤에 잇는다. */
+      let handingOver = false;
       const handOver = (next: () => void): void => {
         const lowered = notifyDrawnOnce();
         if (!lowered) {
           next();
           return;
         }
+        handingOver = true;
         void lowered.then(() => {
+          handingOver = false;
           if (layerRef.current === layer && lastSeqRef.current === seq && lastPhaseRef.current === "open") next();
         });
       };
 
       const readTarget = (): AvatarHopSpot | null => {
-        const hit = findOpenTarget(shellRef.current, layer);
+        const hit = findShownSeat(shellRef.current, layer);
         if (!hit) return null;
         if (lastTargetRef.current !== hit.kind) {
           lastTargetRef.current = hit.kind;
@@ -376,10 +511,18 @@ export function CompanionChatHop({
         return hit.spot;
       };
 
+      const stand = standRef?.current;
+      if (stand) {
+        const { x, y, size } = stand.spot;
+        // 움직임을 줄이면 이 층은 숨어 있다. 그래도 세워 둔 모습은 보인다.
+        stand.picture.style.cssText = `position: absolute; left: ${x - size / 2}px; top: ${y - size}px; width: ${size}px; height: ${size}px; visibility: visible;`;
+        layer.append(stand.picture);
+      }
+
       if (calm) {
         hop?.cancel();
         setVisible(false);
-        const initialHit = findOpenTarget(shellRef.current, layer);
+        const initialHit = findShownSeat(shellRef.current, layer);
         lastTargetRef.current = initialHit?.kind ?? null;
         // 도착 아바타가 첫 장을 그릴 때까지 대상 아바타만 숨겨 두 제독이 겹쳐 보이는 구간을 없앤다.
         setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
@@ -392,9 +535,9 @@ export function CompanionChatHop({
             window.clearTimeout(waitTimerRef.current);
             waitTimerRef.current = 0;
           }
-          waitPaintedThen(
+          whenPainted(
             () => {
-              const hit = findOpenTarget(shellRef.current, layer);
+              const hit = findShownSeat(shellRef.current, layer);
               if (hit && lastTargetRef.current !== hit.kind) {
                 lastTargetRef.current = hit.kind;
                 setShellHopState(shellRef.current, { target: hit.kind, opening: true, closing: false });
@@ -409,13 +552,12 @@ export function CompanionChatHop({
               }
               // 바탕화면 제독을 내리는 신호를 먼저 보내고 한 프레임 뒤 대상 아바타를 드러내 콘솔의 두 프레임 겹침을 막는다.
               releaseOpenFlag();
-              handOver(() => waitFramesThen(1, () => {
+              handOver(() => afterFrames(1, () => {
                 if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
                 hideHop();
                 callbacksRef.current.onLanded?.();
               }));
             },
-            OPEN_PAINT_WAIT_MS,
           );
         };
         const armCalmHiddenWait = (): void => {
@@ -466,18 +608,38 @@ export function CompanionChatHop({
         releaseOpenFlag();
         setWaitingPaint(false);
         // 도착 자리의 캔버스가 아직 첫 장을 안 그렸으면 잠깐 비행 아바타를 남겨 빈 순간을 막는다.
-        waitPaintedThen(
-          () => findOpenTarget(shellRef.current, layer)?.element ?? null,
+        whenPainted(
+          () => findShownSeat(shellRef.current, layer)?.element ?? null,
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             notifyDrawnOnce();
-            hideHop();
+            dropStand();
+            const own = { flight: { to: lastTargetRef.current === "corner" ? "corner" as const : "chat" as const, durationMs: 0, onLeft: () => undefined, onLanded: () => undefined }, flying: true };
+            insideRef.current = own;
+            lastTargetRef.current = null;
+            setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
+            waitTimerRef.current = window.setTimeout(() => {
+              waitTimerRef.current = 0;
+              if (insideRef.current !== own) return;
+              insideRef.current = null;
+              hopRef.current?.cancel();
+              showLayer(false);
+            }, LANDED_HOLD_MS);
             callbacksRef.current.onLanded?.();
           },
           SEAT_PAINT_WAIT_MS,
         );
       };
 
+      openRetargetRef.current = () => {
+        // 아직 떠나지 않았다. 떠날 때 새 자리를 읽는다.
+        if (handingOver) return;
+        if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+        hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
+      };
+
+      /** 플로우의 카드는 제독이 떠난 이때부터 센다. */
+      const markFlying = (): void => { if (shellRef.current) shellRef.current.dataset.hopFlying = "true"; };
       const launchOpenNow = (): void => {
         setWaitingPaint(false);
         const targetNow = readTarget();
@@ -485,7 +647,7 @@ export function CompanionChatHop({
           waitTimerRef.current = window.setTimeout(() => {
             waitTimerRef.current = 0;
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-            if (findOpenTarget(shellRef.current, layer)) return;
+            if (findShownSeat(shellRef.current, layer)) return;
             hop.cancel();
             notifyDrawnOnce();
             hideHop();
@@ -494,10 +656,12 @@ export function CompanionChatHop({
         }
         if (reversing && hop.isActive()) {
           notifyDrawnOnce();
+          markFlying();
           hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
           return;
         }
         const fly = (): void => {
+          markFlying();
           hop.start({
             to: readTarget,
             kind: "hop",
@@ -512,13 +676,26 @@ export function CompanionChatHop({
           fly();
           return;
         }
-        // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
+        // 비행 아바타가 화면에 오른 다음에 떠 있던 제독을 내려 빈 프레임을 막는다.
         // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
-        waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+        afterShown(() => {
           if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
+          dropStand();
           handOver(fly);
         });
       };
+
+      /** 떠 있던 제독이 아직 몸을 세우는 중이다. 다 서면 `leaveWhenStood`를 잇는다. */
+      let standingUp = false;
+      let leaveWhenStood: (() => void) | null = null;
+      const stood = reversing ? undefined : callbacksRef.current.onLeaving?.();
+      if (stood) {
+        standingUp = true;
+        void stood.then(() => {
+          standingUp = false;
+          leaveWhenStood?.();
+        });
+      }
 
       const startOpenFlight = (): void => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
@@ -534,10 +711,11 @@ export function CompanionChatHop({
           return;
         }
         setWaitingPaint(true);
-        waitPaintedThen(
-          // 앉을 자리도 있어야 뜬다. 창의 속이나 3D 첫 장이 늦어도 떠나기 전의 제독이 서 있는다.
+        leaveWhenStood = null;
+        whenPainted(
+          // 앉을 자리도 있어야 뜬다. 창의 속이나 3D 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로 한도를 두지 않는다.
           () => (readTarget() ? actorRef.current : null),
-          () => {
+          function leave() {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             if (document.hidden) {
               const onVis = (): void => {
@@ -548,9 +726,12 @@ export function CompanionChatHop({
               visibilityOffRef.current = () => document.removeEventListener("visibilitychange", onVis);
               return;
             }
+            if (standingUp) {
+              leaveWhenStood = leave;
+              return;
+            }
             launchOpenNow();
           },
-          OPEN_PAINT_WAIT_MS,
         );
       };
 
@@ -583,12 +764,20 @@ export function CompanionChatHop({
 
     // phase === "close"
     releaseOpenFlag();
+    dropStand();
     const handleCloseDone = (result: AvatarHopResult): void => {
       if (result.outcome !== "arrived") return;
       clearTimers();
       setWaitingPaint(false);
       // 창이 숨겨질 때까지 `data-hop-closing`과 도착한 비행 아바타를 남겨 카드 번쩍임과 빈 프레임을 막는다.
-      callbacksRef.current.onGone?.();
+      if (!acrossWindows) {
+        callbacksRef.current.onGone?.();
+        return;
+      }
+      // 다른 창의 제독이 먼저 화면에 오르면 아직 날아오는 비행 아바타와 둘로 보인다.
+      afterShown(() => {
+        if (lastSeqRef.current === seq && lastPhaseRef.current === "close") callbacksRef.current.onGone?.();
+      });
     };
 
     if (calm) {
@@ -600,6 +789,13 @@ export function CompanionChatHop({
 
     if (!hop) return;
 
+    if (inFlight) {
+      setWaitingPaint(false);
+      setShellHopState(shellRef.current, { target: null, opening: false, closing: true });
+      hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
+      return;
+    }
+
     if (reversing && hop.isActive()) {
       setWaitingPaint(false);
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: false, closing: true });
@@ -607,7 +803,7 @@ export function CompanionChatHop({
       return;
     }
 
-    const start = findCloseSource(shellRef.current, layer);
+    const start = findShownSeat(shellRef.current, layer);
     if (!start) {
       hop.cancel();
       hideHop();
@@ -618,19 +814,12 @@ export function CompanionChatHop({
       lastTargetRef.current = latestStart.kind;
       placeActorBase({ x: latestStart.spot.x, y: latestStart.spot.y, size: MAX_ACTOR_CANVAS_PX });
       setWaitingPaint(false);
-      hop.start({
-        from: latestStart.spot,
-        to: readHomeSpot,
-        kind: "fold",
-        rest: "hold",
-        reducedMotion: false,
-        maxStepMs: CHAT_HOP_MAX_STEP_MS,
-        onDone: handleCloseDone,
-      });
-      // 비행 아바타를 두 프레임 먼저 합성한 뒤에 실제 상단·첫 화면 아바타를 숨겨 빈 프레임을 막는다.
-      waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+      hop.start({ from: latestStart.spot, to: () => null, rest: "hold", reducedMotion: false });
+      // 비행 아바타를 두 프레임 먼저 합성한 뒤에 실제 상단·첫 화면 아바타를 숨겨 빈 프레임을 막는다. 떠나는 것도 숨긴 다음이다.
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
         setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
+        hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
       });
     };
     if (reversing && isAvatarPainted(actorRef.current)) {
@@ -641,12 +830,14 @@ export function CompanionChatHop({
     placeActorBase({ x: start.spot.x, y: start.spot.y, size: MAX_ACTOR_CANVAS_PX });
     // 비행 아바타의 첫 장을 기다리는 동안에는 이전 열기 표시를 걷어 실제 상단·첫 화면 아바타가 숨지 않게 한다.
     setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
+    // 이제부터는 이 이동이 제독을 맡는다. 거두고 펼치던 시간축은 앉은 자리를 더 바꾸지 않는다.
+    if (shellRef.current) shellRef.current.dataset.hopLeaving = "true";
     setWaitingPaint(true);
-    waitPaintedThen(
+    whenPainted(
       () => actorRef.current,
       () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
-        startCloseNow(findCloseSource(shellRef.current, layer) ?? start);
+        startCloseNow(findShownSeat(shellRef.current, layer) ?? start);
       },
       PAINT_WAIT_MS,
     );

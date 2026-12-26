@@ -2,10 +2,6 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import type { ArchiveSectionDescriptor } from "../../../execution/shared/archive-surfaces.js";
 
-import { ArchiveGlyph } from "../components/archive-glyph.js";
-import { useT } from "../../../../core/client/src/i18n/index.js";
-import { openConsoleArchive } from "../../../settings/client/settings-door.js";
-import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { readCommodoreList } from "../../../commodore/client/commodore-list.js";
 
@@ -33,22 +29,4 @@ export function useArchiveSections(query = "", theaterIds?: readonly string[]): 
   const counts = useSyncExternalStore(subscribe, snapshot, snapshot);
   const values = counts ? counts.split(",").map(Number) : [];
   return archiveSections.map((section, index) => ({ section, count: values[index] ?? 0 }));
-}
-
-/** 보관함 전체 수 — 보관한 Objective과 플러그인 칸의 수를 더한다. */
-function useArchiveTotal(): { readonly total: number; readonly sections: readonly ArchiveSectionCount[] } {
-  const { total } = useObjectiveArchive();
-  const sections = useArchiveSections();
-  return { total: total + sections.reduce((sum, entry) => sum + entry.count, 0), sections };
-}
-
-/** 「목표」 행에서 설정의 보관함을 바로 연다. */
-export function ArchiveInlineButton() {
-  const t = useT();
-  const { total } = useArchiveTotal();
-  const label = t("archive.entryAria", { count: total });
-  return <button type="button" className="side-bar-archive-inline" aria-label={label} title={t("archive.title")} aria-haspopup="dialog" onClick={openConsoleArchive}>
-    <ArchiveGlyph />
-    {total > 0 ? <span className="side-bar-archive-inline-count" aria-hidden="true">{total}</span> : null}
-  </button>;
 }

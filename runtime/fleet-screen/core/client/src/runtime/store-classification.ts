@@ -57,6 +57,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/mobile/mobile-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:mobile-nav" },
   { path: "core/client/src/chrome/pane/pane-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:pane" },
   { path: "core/client/src/chrome/expanded-surface/store.ts", category: "per-server", owner: "skeleton", retainKey: "core:expanded-surface" },
+  { path: "core/client/src/app/flow-world-return.ts", category: "per-server", owner: "skeleton", retainKey: "flow:world-return", note: "플로우를 닫으면 돌아갈 월드" },
   { path: "core/client/src/integration/palette-recent.ts", category: "per-server", owner: "skeleton", retainKey: "core:palette-recent" },
   { path: "core/client/src/runtime/scroll-memory.ts", category: "per-server", owner: "skeleton", retainKey: "core:scroll-memory" },
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },

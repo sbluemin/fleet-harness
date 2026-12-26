@@ -2013,6 +2013,8 @@ export interface MongleActorRig {
     /** 발밑 땅의 기울기: +x, +z로 1m 갈 때 오르는 높이. 넘기지 않으면 접지 음영은 수평이다. */
     readonly groundSlopeX?: number | undefined;
     readonly groundSlopeZ?: number | undefined;
+    /** 하던 몸짓과 강조를 걷고 선 자세로 돌아온 만큼(`0..1`). 넘기는 동안 넘기기 직전의 자세에서 이어진다. */
+    readonly stand?: number | undefined;
   }): void;
   /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
   isHoverTransitioning(): boolean;
@@ -2331,6 +2333,21 @@ function createEmptyActorRig(): ActorAnimRig {
     blushAdd: 0,
     exprMode: 0,
   };
+}
+
+/** 앞선 자세에서 선 자세로 잇는다. 한 바퀴 도는 몸짓은 되감지 않고 가까운 쪽으로 선다. */
+function blendTowardStand(from: ActorAnimRig, rig: ActorAnimRig, k: number): void {
+  for (const key of Object.keys(rig) as (keyof ActorAnimRig)[]) {
+    if (key === "exprMode") {
+      if (k < 0.5) rig.exprMode = from.exprMode;
+      continue;
+    }
+    let start = from[key];
+    if (key === "roll" || key === "yawAdd" || key === "pitchAdd") {
+      start -= Math.round((start - rig[key]) / (Math.PI * 2)) * Math.PI * 2;
+    }
+    rig[key] = mixNum(start, rig[key], k);
+  }
 }
 
 function clampNum(x: number, lo: number, hi: number): number {
@@ -3219,6 +3236,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let lastPoseElapsed = -1;
   let hoverAlpha = 0.0;
   let hoverTarget = 0.0;
+  /** 선 자세로 돌아오기 시작한 순간의 모습. `stand`를 넘기지 않는 곳에서는 늘 비어 있다. */
+  let standFrom: { readonly rig: ActorAnimRig; readonly hover: number; readonly blush: number } | null = null;
   const workPose = createAdmiralWorkPose();
   let workGain = 0;
   let workGesture = 1;
@@ -3324,6 +3343,11 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const nextWorldAnimCode = baseAnim ? WORLD_ANIM_CODE[baseAnim] : 0;
 
       const isFirstPose = !poseInitialized;
+      if (opts.stand === undefined) standFrom = null;
+      else if (!standFrom && !isFirstPose) {
+        // `rigCurr`에는 아직 앞서 그린 자세가 남아 있다.
+        standFrom = { rig: { ...rigCurr }, hover: hoverAlpha, blush: mat.uniforms["uBlush"]!.value as number };
+      }
       if (isFirstPose) {
         poseInitialized = true;
         currWorldAnimCode = nextWorldAnimCode;
@@ -3367,6 +3391,15 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         if (Math.abs(hoverTarget - hoverAlpha) < 0.004) {
           hoverAlpha = hoverTarget;
         }
+      }
+      if (opts.stand !== undefined) {
+        hoverTarget = 0;
+        hoverAlpha = (standFrom?.hover ?? 0) * (1 - opts.stand);
+        // 아래에서 앞선 자세와 한 번에 섞는다. 걷기를 멈추는 블렌드가 겹치면 정한 때에 서지 못한다.
+        animBlend = 1.0;
+        prevWorldAnimCode = currWorldAnimCode;
+        prevStateCode = currStateCode;
+        prevActivityCode = currActivityCode;
       }
       mat.uniforms["uHover"]!.value = hoverAlpha;
       if (animBlend < 1.0) {
@@ -3513,6 +3546,12 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         }
       }
 
+      let blush = opts.blush ?? 0;
+      if (standFrom && opts.stand !== undefined && opts.stand < 1) {
+        blendTowardStand(standFrom.rig, rigCurr, opts.stand);
+        blush = mixNum(standFrom.blush, blush, opts.stand);
+      }
+
       rig0.set(rigCurr.offX, rigCurr.offY, rigCurr.offZ, rigCurr.roll);
       rig1.set(rigCurr.scaleX, rigCurr.scaleY, rigCurr.scaleZ, rigCurr.yawAdd);
       rig2.set(rigCurr.pitchAdd, rigCurr.eyeX, rigCurr.eyeY, rigCurr.eyeBlink);
@@ -3533,7 +3572,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       mat.uniforms["uAnimPhase"]!.value = animPhase;
       mat.uniforms["uMoveSpeed"]!.value = moveSpeed;
       mat.uniforms["uJumpVel"]!.value = jumpVel;
-      mat.uniforms["uBlush"]!.value = opts.blush ?? 0;
+      mat.uniforms["uBlush"]!.value = blush;
       mat.uniforms["uPropPasses"]!.value = propPasses;
       mat.uniforms["uPropScaleIn"]!.value = propScaleIn;
       mat.uniforms["uPropScaleOut"]!.value = propScaleOut;

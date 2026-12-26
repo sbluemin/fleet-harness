@@ -26,7 +26,6 @@ import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes,
 import type { ConsoleState, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationStage, SideBarRosterFailureBar, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
-import { closeCommandBoard } from "./command-board/command-board-store.js";
 import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
 import { closeStageView } from "./conversation/stage-view-store.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
@@ -238,7 +237,6 @@ export function ObjectiveRecordsDesktop({
 
 function focusDesktopConversationObjective(objectiveRecord: ObjectiveRecord): void {
   revealObjectiveStage();
-  closeCommandBoard();
   closeStageView();
   closeConversationSurface();
   setActiveObjective(objectiveRecord.id);

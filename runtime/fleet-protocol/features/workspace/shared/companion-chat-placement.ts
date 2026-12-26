@@ -272,6 +272,25 @@ export function resizeCompanionBounds(
   return { x, y, width, height };
 }
 
+/** 크게 펼친 플로우. 네 열이 한꺼번에 선다. */
+const ENLARGED_CHAT = { width: 1180, height: 820, margin: 24, gain: 80 } as const;
+
+/** 채팅창을 잠시 키운 자리. 오른쪽 아래를 붙들고 커지며, 별로 커지지 않으면 `null`이다. */
+export function enlargeCompanionBounds(area: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds | null {
+  const { margin } = ENLARGED_CHAT;
+  const width = Math.min(ENLARGED_CHAT.width, area.width - margin * 2);
+  const height = Math.min(ENLARGED_CHAT.height, area.height - margin * 2);
+  if (width - bounds.width < ENLARGED_CHAT.gain) return null;
+  const place = (end: number, size: number, start: number, room: number): number =>
+    Math.min(Math.max(end - size, start + margin), start + room - size - margin);
+  return {
+    x: place(bounds.x + bounds.width, width, area.x, area.width),
+    y: place(bounds.y + bounds.height, height, area.y, area.height),
+    width,
+    height,
+  };
+}
+
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;

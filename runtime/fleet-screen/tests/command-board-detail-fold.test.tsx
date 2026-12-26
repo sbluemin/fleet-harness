@@ -188,7 +188,7 @@ it("opens a card's latest decision in the existing drawer and keeps consultation
   document.body.append(node);
   const root = createRoot(node);
   cleanups.push(() => { act(() => root.unmount()); node.remove(); });
-  act(() => root.render(createElement(CommandBoardStage)));
+  act(() => root.render(createElement(CommandBoardStage, { navigation: { openCommodore: () => undefined, openObjective: () => undefined, openArchive: () => undefined } })));
 
   const summary = (id: string) => node.querySelector<HTMLButtonElement>(`[data-command-board-card="${id}"] .command-board-card-conversation`);
   const drawer = () => node.querySelector('.command-board-chat-layer[data-open="true"]');
@@ -209,6 +209,24 @@ it("opens a card's latest decision in the existing drawer and keeps consultation
   expect(drawer()?.textContent).toContain("Advice?");
   act(() => node.querySelector<HTMLButtonElement>('[data-command-board-card="decision"] .command-board-card-title')!.click());
   expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("opens a related goal that is not on the board through the window that shows Flow", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never]);
+  upsertObjectiveLocally(makeObjective("elsewhere", { commodoreId: "cmd-unlisted", title: "First goal" }));
+  upsertObjectiveLocally(makeObjective("next", { origin: { objectiveId: "elsewhere", title: "First goal", followupIds: [] } }));
+  const openObjective = vi.fn();
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  act(() => root.render(createElement(CommandBoardStage, { navigation: { openCommodore: () => undefined, openObjective, openArchive: () => undefined } })));
+
+  act(() => node.querySelector<HTMLButtonElement>('[data-command-board-card="next"] .command-board-card-title')!.click());
+  act(() => node.querySelector<HTMLButtonElement>(".command-board-sheet-origin button")!.click());
+  expect(openObjective.mock.calls).toEqual([["cmd-unlisted", "elsewhere"]]);
 });
 
 describe("objective detail phone handoff picker", () => {

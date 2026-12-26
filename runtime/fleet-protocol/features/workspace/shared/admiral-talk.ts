@@ -29,6 +29,8 @@ export interface AdmiralTalk {
   readonly openAsk: boolean;
   /** 작전 입안을 고른 채 연다. */
   readonly openPlan: boolean;
+  /** 플로우를 고른 채 연다. */
+  readonly openFlow: boolean;
   /** 바로 말을 걸려고 열었다. 소식이나 입안을 골랐으면 거짓이다. */
   readonly openComposer: boolean;
   /** 고를 때마다 는다. 같은 것을 다시 골라도 화면이 다시 옮겨 간다. */
@@ -42,6 +44,8 @@ export type AdmiralTalkEvent =
   | { readonly type: "summon" }
   /** 메뉴, 링크, 알림이 채팅을 골랐다. */
   | { readonly type: "chat"; readonly openAsk?: boolean; readonly mode?: "chat" | "ask" | "plan"; readonly notice?: AdmiralTalkNotice }
+  /** 갈래나 링크가 플로우를 골랐다. 플로우는 채팅창 안에 선다. */
+  | { readonly type: "flow" }
   /** 팝오버의 채팅 열기·닫기. */
   | { readonly type: "toggle-chat" }
   /** 팝오버가 펴지거나 접혔다. */
@@ -79,11 +83,12 @@ export const ADMIRAL_TALK_AWAY: AdmiralTalk = {
   notice: null,
   openAsk: false,
   openPlan: false,
+  openFlow: false,
   openComposer: false,
   selectionNonce: 0,
 };
 
-type Selection = Partial<Pick<AdmiralTalk, "notice" | "openAsk" | "openPlan" | "openComposer">>;
+type Selection = Partial<Pick<AdmiralTalk, "notice" | "openAsk" | "openPlan" | "openFlow" | "openComposer">>;
 
 function open(talk: AdmiralTalk, form: "quick" | "chat" | "deck", selection: Selection): AdmiralTalk {
   return {
@@ -93,6 +98,7 @@ function open(talk: AdmiralTalk, form: "quick" | "chat" | "deck", selection: Sel
     notice: null,
     openAsk: false,
     openPlan: false,
+    openFlow: false,
     openComposer: false,
     ...selection,
     selectionNonce: talk.selectionNonce + 1,
@@ -112,6 +118,7 @@ function close(talk: AdmiralTalk, kept: boolean): AdmiralTalk {
     notice: null,
     openAsk: false,
     openPlan: false,
+    openFlow: false,
     openComposer: false,
     words: words === null || words.phase === "sent" ? words : kept && !words.seen ? { phase: "passed", seen: false } : null,
   };
@@ -133,6 +140,8 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
         openComposer: event.mode === undefined,
       });
     }
+    case "flow":
+      return open(talk, "chat", { openFlow: true });
     case "toggle-chat":
       return talk.form === "chat" ? close(talk, false) : open(talk, "chat", { openComposer: true });
     case "pick":
@@ -154,7 +163,7 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
       return talk.ways ? { ...talk, ways: false } : close(talk, false);
     case "server":
       // 입안은 서버마다 따로다. 다른 서버의 갑판을 이어 보이지 않는다.
-      return { ...(talk.form === "deck" ? close(talk, false) : talk), notice: null, openAsk: false, openPlan: false, openComposer: false, words: null };
+      return { ...(talk.form === "deck" ? close(talk, false) : talk), notice: null, openAsk: false, openPlan: false, openFlow: false, openComposer: false, words: null };
     case "sent": {
       if (talk.form === "deck") return talk;
       const waiting: AdmiralTalk = { ...talk, words: { phase: "sent", seen: false } };
@@ -191,7 +200,7 @@ export function admiralTalkReturnsFocus(event: AdmiralTalkEvent): boolean {
 }
 
 const PLAIN_EVENTS: ReadonlySet<string> = new Set([
-  "press", "summon", "toggle-chat", "shown", "words", "console", "outside", "close", "server", "sent", "replied", "silent", "seen", "passed", "launched",
+  "press", "summon", "flow", "toggle-chat", "shown", "words", "console", "outside", "close", "server", "sent", "replied", "silent", "seen", "passed", "launched",
 ]);
 const NOTICE_ID = /^[\w:.-]{1,200}$/u;
 
@@ -239,6 +248,7 @@ export function readAdmiralTalk(raw: unknown): AdmiralTalk {
     notice: readNotice(value.notice),
     openAsk: value.openAsk === true,
     openPlan: value.openPlan === true,
+    openFlow: value.openFlow === true,
     openComposer: value.openComposer === true,
     selectionNonce: count(value.selectionNonce),
   };

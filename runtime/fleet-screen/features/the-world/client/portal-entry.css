@@ -152,7 +152,7 @@
   }
 }
 
-/* 포그라운드 열림(open): 콘솔 표준 사이드바 선택 행(.side-bar-command-board-row.is-active) 톤만 유지한다.
+/* 포그라운드 열림(open): 콘솔 표준 사이드바 선택 행 톤만 유지한다.
    종료(closed)·백그라운드 상주(suspended)는 컬러 배경·테두리 없이 일반 사이드바 기본 행을 유지하고,
    상태 변화는 20면체 글리프(.the-world-glyph)로만 표현한다. */
 .the-world-portal-btn.is-active {

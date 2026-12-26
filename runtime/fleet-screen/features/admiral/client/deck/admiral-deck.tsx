@@ -20,7 +20,7 @@ import {
 import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { MongleAvatar } from "../../../../foundation/ui/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { AdmiralWaysBox, createAdmiralWaysTracker, type AdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
+import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";
 import { getCompanionT } from "../../../companion/client/i18n.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
@@ -86,6 +86,8 @@ export interface AdmiralDeckProps {
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 접는 움직임이 끝났다. 화면 위의 제독이 이어 선다. */
   readonly onGone: () => void;
+  /** 접으면서 채팅으로 넘어간다. 제독은 제자리로 뛰지 않고 서서 기다리다가(`waits`), 비행 아바타가 이어받으면(`taken`) 숨는다. */
+  readonly handover?: "waits" | "taken" | undefined;
   readonly onOpenFlow?: (() => void) | undefined;
   readonly onOpenConsole?: (() => void) | undefined;
   /**
@@ -150,7 +152,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen, handover }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -271,6 +273,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   }, []);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
+  const handoverRef = useRef(handover);
+  handoverRef.current = handover;
   useEffect(() => {
     if (open) {
       focusAdmiralComposer();
@@ -279,7 +283,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     setPane(null);
     // 접은 뒤의 퀵 입력은 제독과의 보통 대화다.
     if (kept.current) setAdmiralComposing("chat");
-    if (homeSpotRef.current()) {
+    if (!handoverRef.current && homeSpotRef.current()) {
       hopRef.current?.start({ to: () => homeSpotRef.current(), kind: "fold", rest: "hold", reducedMotion: calm });
     }
     const timer = window.setTimeout(() => goneRef.current(), calm ? 0 : AVATAR_HOP_FOLD_MS);
@@ -511,32 +515,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
 
   // ── 제독에게서 펴지는 두 갈래 ── 콘솔과 바탕화면의 제독과 같은 규칙이다.
   const waysBox = useRef<HTMLDivElement | null>(null);
-  const ways = useRef<AdmiralWaysTracker | null>(null);
-  useEffect(() => {
-    const tracker = createAdmiralWaysTracker({
-      onChange: setWaysOpen,
-      mayOpen: () => !starDrag.current?.moving,
-      box: () => waysBox.current?.getBoundingClientRect() ?? null,
-    });
-    ways.current = tracker;
-    const onMovePointer = (event: globalThis.PointerEvent): void => {
-      if (event.pointerType === "touch" && event.buttons === 0) return;
-      const onStar = event.target instanceof Node && starRef.current?.contains(event.target) === true;
-      tracker.move({ x: event.clientX, y: event.clientY }, onStar, event.buttons !== 0);
-    };
-    const onUp = (): void => tracker.release();
-    const onLeave = (): void => tracker.leave();
-    window.addEventListener("pointermove", onMovePointer, { passive: true });
-    window.addEventListener("pointerup", onUp);
-    document.documentElement.addEventListener("mouseleave", onLeave);
-    return () => {
-      window.removeEventListener("pointermove", onMovePointer);
-      window.removeEventListener("pointerup", onUp);
-      document.documentElement.removeEventListener("mouseleave", onLeave);
-      tracker.dispose();
-      ways.current = null;
-    };
-  }, []);
+  const ways = useAdmiralWaysTracker(starRef, waysBox, setWaysOpen, () => !starDrag.current?.moving);
   const chooseWay = (run: () => void) => (): void => {
     ways.current?.close(true);
     run();
@@ -717,7 +696,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         data-testid="admiral-deck-star"
         data-talking={talker === "admiral" || undefined}
         aria-label={t("fold")}
-        style={{ left: spot.star.x - spot.x - starSize / 2, width: starSize, height: starSize, marginBottom: -Math.round(starSize * 0.26), "--lean": `${lean("admiral")}deg` } as CSSProperties}
+        style={{ left: spot.star.x - spot.x - starSize / 2, width: starSize, height: starSize, marginBottom: -Math.round(starSize * 0.26), visibility: handover === "taken" ? "hidden" : undefined, "--lean": `${lean("admiral")}deg` } as CSSProperties}
         onPointerDown={onStarDown}
         onPointerMove={onStarMove}
         onPointerUp={onStarUp}
@@ -739,7 +718,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
               t={companionT}
               boxRef={waysBox}
               onChat={chooseWay(() => onTalk({ type: "toggle-chat" }))}
-              onFlow={onOpenFlow ? chooseWay(() => { onTalk({ type: "console" }); onOpenFlow(); }) : undefined}
+              onFlow={onOpenFlow ? chooseWay(onOpenFlow) : undefined}
               onConsole={onOpenConsole ? chooseWay(() => { onTalk({ type: "console" }); onOpenConsole(); }) : undefined}
               onLeave={() => { ways.current?.close(true); starRef.current?.focus({ preventScroll: true }); }}
             />

@@ -16,6 +16,7 @@ import {
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
+  enlargeCompanionBounds,
   fitCompanionBounds,
   resizeCompanionBounds,
   type AdmiralWaysPlacement,
@@ -44,6 +45,7 @@ import {
   type CompanionPickedImages,
   type CompanionPointerInput,
   type CompanionChatHopInput,
+  type CompanionEnlargeChatInput,
   type CompanionChatHopPhase,
   type CompanionChatHopTarget,
   type CompanionDeckInput,
@@ -105,8 +107,12 @@ const CONSOLE_HANDOFF_MS = 2_000;
 const DRAWN_MS = 34;
 /** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 2장 합성(DRAWN_MS)에 여유를 더한다. */
 const MAC_CHAT_SHOWN_MS = 68;
+/** 바탕화면의 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. 채팅을 열기로 한 때부터 잰다. */
+const STAND_LIMIT_MS = 300;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
 const WORDS_HANDOFF_MS = 200;
+/** 크게 펼친 카드가 화면에서 원래 크기로 다 줄어들기까지. 화면의 움직임(340ms)이 늦게 시작해도 넉넉하게 둔다. */
+const CHAT_SHRINK_MS = 500;
 /** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
 const ENTER_PREPARE_MS = 600;
 /** 높이를 들은 뒤 카드가 그려졌다는 소식을 기다리는 한도. */
@@ -286,7 +292,9 @@ export interface CompanionController {
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   /** 채팅 카드를 끌어 옮기고 있다. */
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
-  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
+  /** 플로우를 보는 동안 채팅 카드를 잠시 키우거나 되돌린다. 저장하지 않는다. */
+  enlargeChat(input: CompanionEnlargeChatInput): { readonly ok: true };
+  /** 채팅 여닫기 아바타 이동 단계(떠날 채비·그림·도착·복귀 완료)를 받는다. `leaving`의 답은 바탕화면의 제독이 선 자세로 돌아온 뒤에, `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
   chatHop(input: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }>;
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
@@ -299,6 +307,8 @@ export interface CompanionController {
   selectDisplay(displayId: number): { readonly ok: true };
   /** 끄는 제독을 따라 창을 다른 모니터로 옮긴다. 놓을 때(`savePosition`) 그 모니터를 기억한다. */
   dragToDisplay(displayId: number): { readonly ok: true };
+  /** 채팅으로 떠나려는 바탕화면의 제독이 선 자세로 그려졌다. */
+  stood(nonce: number): { readonly ok: true };
   /** 옮긴 창에 제독이 그려졌다. */
   displayDrawn(): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
@@ -542,9 +552,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
   let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
+  /** 크게 펼치기 전의 카드. 화면 좌표이고, 펼치지 않았으면 `null`이다. */
+  let chatHome: CompanionBounds | null = null;
+  /** 줄어드는 중인 카드의 앞 자리. 창 안의 좌표이고, Windows에서 창 모양이 카드보다 먼저 작아져 그림을 자르지 않게 한다. */
+  let chatShrinkFrom: CompanionBounds | null = null;
+  let chatShrinkTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHopPhase: CompanionChatHopPhase = "idle";
   let chatHopSeq = 0;
   let chatHopDrawn = false;
+  /** 이번 이동을 시작한 `talk.selectionNonce`. 앞선 이동의 늦은 `stood`를 거른다. */
+  let standNonce = 0;
+  /** 제독이 몸을 세우는 동안의 한도. 서거나 한도가 지나면 null이다. */
+  let standTimer: ReturnType<typeof setTimeout> | null = null;
+  let standResolves: (() => void)[] = [];
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHoldTimer: ReturnType<typeof setTimeout> | null = null;
@@ -824,6 +844,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const placeDeck = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     const { width, height } = workArea;
+    // 갑판에서 돌아온 창은 보통 크기로 선다.
+    chatHome = null;
     fillWorkArea(chatWindow);
     roomSize = { width, height };
     cardInRoom = { x: 0, y: 0, width, height };
@@ -863,7 +885,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatWindow.setShape?.(shown);
         return;
       }
-      const visible = roomAround(chatHitBounds(cardInRoom, chatOverflow));
+      const card = chatHitBounds(cardInRoom, chatOverflow);
+      const visible = roomAround(chatShrinkFrom ? unionBounds(card, chatShrinkFrom) : card);
       const { width, height } = roomSize;
       const x = Math.max(0, visible.x);
       const y = Math.max(0, visible.y);
@@ -884,6 +907,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (passes === chatPassthrough) return;
     chatPassthrough = passes;
     chatWindow.setIgnoreMouseEvents(passes, { forward: true });
+  };
+
+  const endChatShrink = (): void => {
+    if (chatShrinkTimer !== null) clearTimeout(chatShrinkTimer);
+    chatShrinkTimer = null;
+    chatShrinkFrom = null;
   };
 
   const stopChatHits = (): void => {
@@ -963,7 +992,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPlanning = talk.form === "deck";
   };
 
+  const finishStand = (): void => {
+    if (standTimer !== null) clearTimeout(standTimer);
+    standTimer = null;
+    const resolves = standResolves;
+    standResolves = [];
+    for (const resolve of resolves) resolve();
+  };
+
   const clearChatHopTimers = (): void => {
+    finishStand();
     if (chatHopTimer !== null) clearTimeout(chatHopTimer);
     chatHopTimer = null;
     if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
@@ -1015,18 +1053,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }, CHAT_HOP_LIMIT_MS);
   };
 
-  const startOpenChatHop = (resumingClose: boolean): void => {
+  /** `held`면 제독이 이미 채팅 창 안에 서 있다. 바탕화면의 제독은 그사이 나서지 않는다. */
+  const startOpenChatHop = (held: boolean): void => {
     clearChatHopTimers();
     closeReleases = false;
     chatHopSeq += 1;
     chatHopPhase = "open";
-    if (!resumingClose) {
-      chatHopDrawn = false;
-      chatAvatarHeld = false;
-    } else {
-      chatHopDrawn = true;
-      chatAvatarHeld = true;
-    }
+    chatHopDrawn = held;
+    chatAvatarHeld = held;
+    standNonce = talk.selectionNonce;
+    if (!held) standTimer = setTimeout(finishStand, STAND_LIMIT_MS);
     armChatHopTimer();
     if (platform === "win32" && chatOpen) startChatHits();
   };
@@ -1038,6 +1074,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(deckFrom ? { from: deckFrom } : {}),
   });
 
+  const chatEnlarge = (): Pick<CompanionChatTarget, "enlarge"> => {
+    if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
+    if (chatHome !== null) return { enlarge: "on" };
+    const card = cardBounds();
+    return enlargeCompanionBounds(workAreaAround(card), card) ? { enlarge: "can" } : {};
+  };
+
   const currentChatTarget = (): CompanionChatTarget => ({
     talk,
     connectionId: chatConnectionId ?? serverConnectionId(),
@@ -1048,6 +1091,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
     ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
     ...(talk.form === "chat" || chatHopPhase === "close" ? { hop: chatHopTarget() } : {}),
+    ...chatEnlarge(),
   });
 
   const emitStateChanged = (): void => {
@@ -1359,6 +1403,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, prevArea, next);
       placeOverlay();
       if (chatOpen) {
+        chatHome = null;
         if (talk.form === "deck") placeDeck();
         else placeCard(chatBoundsAfterDisplayChange(activeDisplayId === prevDisplayId), true);
         emitChatTargetChanged();
@@ -1482,7 +1527,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatAnchor = null;
     resizeStart = null;
     moveStart = null;
+    chatHome = null;
     chatPlaced = null;
+    endChatShrink();
   };
 
   const ensureOverlayWindow = (): void => {
@@ -2223,7 +2270,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
     else if (!wasOpen && before.form === "away" && !resumingClose) chatAnchor = null;
     if (next.form === "chat" && before.form !== "chat") {
-      if (overlayVisible && !snoozed && chatAnchor !== null) startOpenChatHop(resumingClose);
+      if (overlayVisible && !snoozed && chatAnchor !== null) startOpenChatHop(resumingClose || (before.form === "deck" && deckDrawn));
       else endChatHop();
     } else if (next.form !== "chat") {
       endChatHop();
@@ -2654,6 +2701,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resizeChat({ edge, dx, dy, phase }: CompanionResizeChatInput): { readonly ok: true } {
       if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       if (phase === "start") {
+        // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
+        chatHome = null;
         resizeStart = cardBounds();
         applyChatHits();
         return { ok: true };
@@ -2675,8 +2724,28 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
+    enlargeChat({ on }: CompanionEnlargeChatInput): { readonly ok: true } {
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
+      const card = cardBounds();
+      const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
+      if (!next) return { ok: true };
+      chatHome = on ? card : null;
+      endChatShrink();
+      if (!on && platform === "win32") {
+        chatShrinkFrom = cardInRoom;
+        chatShrinkTimer = setTimeout(() => {
+          endChatShrink();
+          applyChatHits();
+        }, CHAT_SHRINK_MS);
+      }
+      placeCard(next);
+      emitChatTargetChanged();
+      return { ok: true };
+    },
+
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      // 크게 펼친 카드는 돌아갈 자리가 있어 옮기지 않는다.
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || chatHome !== null) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
@@ -2713,6 +2782,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }> {
       if (seq !== chatHopSeq) return { ok: true };
       const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      if (phase === "leaving") {
+        if (standTimer === null) return { ok: true };
+        return new Promise<{ readonly ok: true }>((resolve) => { standResolves.push(() => resolve({ ok: true })); });
+      }
       if (phase === "drawn") {
         if (talk.form === "chat" && !chatHopDrawn) {
           if (chatVisible) return completeChatHopDrawn(seq);
@@ -2830,6 +2903,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       crossedDisplay = false;
       if (anchor && chatOpen && talk.form !== "deck") {
         chatAnchor = anchor;
+        chatHome = null;
         chatPlaced = null;
         placeCard(chatBounds(), true);
         emitChatTargetChanged();
@@ -2844,6 +2918,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const target = deps.displays.getAllDisplays?.().find((display) => display.id === displayId);
       if (!target || target.id === activeDisplayId) return { ok: true };
       crossToDisplay(target);
+      return { ok: true };
+    },
+
+    stood(nonce: number): { readonly ok: true } {
+      if (nonce >= standNonce) finishStand();
       return { ok: true };
     },
 

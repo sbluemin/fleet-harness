@@ -33,6 +33,32 @@
   -webkit-app-region: no-drag;
 }
 
+/* 숨긴 제독의 창이 닫힌다. */
+@keyframes console-admiral-fade { to { opacity: 0; } }
+.companion-chat-card.console-admiral-popover[data-fading] { animation: console-admiral-fade 180ms ease-out forwards; }
+
+/* 제독이 없는 서버에서 플로우를 여는 단추. */
+.console-flow-door {
+  position: absolute;
+  right: var(--space-4);
+  /* 오른쪽 패널의 입력창과 그 단추를 가리지 않는 높이. */
+  bottom: 88px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--popover-face);
+  box-shadow: var(--popover-shadow);
+  color: var(--text-primary);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.console-flow-door:hover { background: color-mix(in oklab, var(--text-primary) 8%, var(--popover-face)); }
+.console-flow-door:focus-visible { outline: none; box-shadow: var(--focus-face); }
+
 .console-admiral-hop-actor {
   position: absolute;
   left: 0;
@@ -48,7 +74,8 @@
 }
 
 @media (forced-colors: active) {
-  .console-admiral-popover { border: 1px solid CanvasText; }
+  .console-admiral-popover,
+  .console-flow-door { border: 1px solid CanvasText; }
 }
 
 /* ── 월드 위의 대화창 ──

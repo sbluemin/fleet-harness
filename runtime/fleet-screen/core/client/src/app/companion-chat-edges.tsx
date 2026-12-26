@@ -11,12 +11,14 @@ export interface CompanionChatResize {
 }
 
 /** 두 창에서 닫기와 크기 조절은 서버 연결이 끊겼을 때도 쓸 수 있다. */
-export function CompanionChatControls({ language, onClose, onResize }: {
+export function CompanionChatControls({ language, label: named, onClose, onResize }: {
   readonly language: AdmiralLanguage;
+  /** 닫으면 다른 곳으로 돌아갈 때의 이름. */
+  readonly label?: string | undefined;
   readonly onClose: () => void;
   readonly onResize: (resize: CompanionChatResize) => void;
 }) {
-  const label = getAdmiralT(language)("admiral.popover.close");
+  const label = named ?? getAdmiralT(language)("admiral.popover.close");
   const start = (edge: CompanionChatEdge, event: PointerEvent<HTMLElement>): void => {
     event.stopPropagation();
     if (event.button !== 0) return;

@@ -17,7 +17,7 @@ import type {
 import { HARNESS_HOME_CONNECTION_ID } from "./transport";
 
 export interface HarnessBridgeSnapshot {
-  readonly lastConsoleTarget: { readonly connectionId?: string; readonly surface?: "admiral" | "flow" } | null;
+  readonly lastConsoleTarget: { readonly connectionId?: string; readonly surface?: "admiral" } | null;
   readonly talks: readonly Parameters<CompanionOverlayBridgeApi["companion"]["talk"]>[0][];
   readonly talk: AdmiralTalk;
   readonly pointerPassthrough: boolean;

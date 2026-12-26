@@ -8,6 +8,7 @@ import {
 import {
   type AdmiralTalk,
   type AdmiralTalkEvent,
+  type AdmiralTalkForm,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
@@ -312,6 +313,11 @@ export interface CompanionOverlayMountState {
   readonly locale: string;
   /** 제독과 말하는 자리의 상태. 대화 창이 다른 앱 뒤에 있으면 호스트가 접힌 것으로 알린다. */
   readonly talk: AdmiralTalk;
+  /**
+   * 제독이 향하는 곳. 대화 창이 아직 그려지지 않아 `talk`를 접힌 것으로 알리는 쪽만 따로 주고, 없으면 `talk.form`이다.
+   * 제독은 여기 남는 퀵 입력에만 인사하고, 떠날 때는 선 자세로 돌아와 `onStood`로 알린다.
+   */
+  readonly destination?: AdmiralTalkForm | undefined;
   /** 말풍선과 접은 입안이 설 영역. 오른쪽 패널이 열렸을 때만 좁혀 준다. 없으면 `workArea` 전체다. */
   readonly bubbleArea?: CompanionWorkArea | undefined;
   /** 퀵 입력이 차지한 자리. 작업 영역 왼쪽 위에서 잰다. */
@@ -726,6 +732,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
+      onStood: () => latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce),
       onExternalPointer: (point, onActor) => {
         externalPointer.current = point !== null;
         if (point) waysRef.current?.move(point, onActor, false);
@@ -737,7 +744,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         if (hit) {
           const next: CompanionPlacementAnchor = {
             x: Math.round(hit.hitX),
-            y: Math.round(hit.hitY),
+            y: Math.round(hit.restY ?? hit.hitY),
             actorSize: runtimeRef.current?.getPerfStats().admiral?.actorSizePx,
           };
           anchorRef.current = next;
@@ -768,7 +775,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     });
     runtimeRef.current = runtime;
     latestPropsRef.current.onRuntimeReady?.(runtime);
-    if (initial.talk.form !== "away") runtime.setSelected(true);
 
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
@@ -1207,9 +1213,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setPaused(paused);
   }, [paused]);
 
+  const { destination = talk.form } = props;
+  const calling = destination !== "away";
+  const leaving = destination === "chat" || destination === "deck";
+  // 접었다가 곧바로 다시 열면 떠나는 것도 새로 시작한다.
+  const leaveNonce = leaving ? talk.selectionNonce : 0;
   useEffect(() => {
-    runtimeRef.current?.setSelected(chatOpen);
-  }, [chatOpen]);
+    runtimeRef.current?.setSelected(calling, leaving);
+  }, [calling, leaving, leaveNonce]);
 
   useEffect(() => {
     runtimeRef.current?.setBehaviorPreferences(preferences);
@@ -1442,8 +1453,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
           onFlow={callbacks?.onOpenFlow && (() => chooseWay(() => {
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-            tell({ type: "console" });
-            if (connectionId) callbacks.onOpenFlow?.(connectionId);
+            const at = anchorRef.current;
+            if (connectionId && at) callbacks.onOpenFlow?.({ connectionId, anchor: at });
           }))}
           onConsole={callbacks?.onOpenConsoleWindow && (() => chooseWay(() => {
             tell({ type: "console" });

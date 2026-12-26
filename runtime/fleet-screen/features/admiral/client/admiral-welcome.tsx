@@ -72,7 +72,8 @@ export function AdmiralWelcomeHero({
   onSelectPrompt,
 }: AdmiralWelcomeHeroProps) {
   const t = getAdmiralT(language);
-  const create = useAdmiralNavigation()?.createFirstCommodore;
+  const navigation = useAdmiralNavigation();
+  const create = navigation?.createFirstCommodore;
   const reducedMotion = useReducedMotionPreference();
   const [index, setIndex] = useState(0);
   const [swapping, setSwapping] = useState(false);
@@ -110,6 +111,16 @@ export function AdmiralWelcomeHero({
 
   const activeIndex = reducedMotion ? 0 : index;
   const hint = t("admiral.welcome.thoughtHint");
+  const avatar = (
+    <AdmiralAvatar
+      state={starState}
+      attentionTone={attentionTone}
+      size={112}
+      decorative
+      testId="admiral-welcome-avatar"
+      className="admiral-welcome-avatar"
+    />
+  );
 
   return (
     <section
@@ -157,14 +168,7 @@ export function AdmiralWelcomeHero({
         <div className="admiral-welcome-avatar-slot">
           <span className="admiral-welcome-aura" aria-hidden="true" />
           <div className="admiral-welcome-avatar-float" ref={avatarRef}>
-            <AdmiralAvatar
-              state={starState}
-              attentionTone={attentionTone}
-              size={112}
-              decorative
-              testId="admiral-welcome-avatar"
-              className="admiral-welcome-avatar"
-            />
+            {navigation?.welcomeSeat ? navigation.welcomeSeat(avatar) : avatar}
           </div>
         </div>
       </div>

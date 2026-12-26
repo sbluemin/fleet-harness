@@ -248,6 +248,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setPreferences"
   | "selectDisplay"
   | "dragToDisplay"
+  | "stood"
   | "displayDrawn"
   | "setPointerPassthrough"
   | "talk"
@@ -258,6 +259,7 @@ export type OwnScreenCompanionPort = Pick<
   | "wordsShown"
   | "resizeChat"
   | "moveChat"
+  | "enlargeChat"
   | "chatHop"
   | "chatReady"
   | "savePosition"
@@ -863,6 +865,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.moveChat": (input) => deps.companion?.moveChat(input) ?? { ok: true as const },
 
+    "companion.enlargeChat": (input) => deps.companion?.enlargeChat(input) ?? { ok: true as const },
     "companion.chatHop": (input) => deps.companion?.chatHop(input) ?? { ok: true as const },
 
     "companion.chatReady": () => {
@@ -954,6 +957,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.dragToDisplay": ({ displayId }) => deps.companion?.dragToDisplay(displayId) ?? { ok: true as const },
+
+    "companion.stood": ({ nonce }) => deps.companion?.stood(nonce) ?? { ok: true as const },
 
     "companion.displayDrawn": () => deps.companion?.displayDrawn() ?? { ok: true as const },
 

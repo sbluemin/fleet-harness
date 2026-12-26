@@ -15,7 +15,6 @@ import { setMobileDestination, takeMobileConversationDestination } from "../../.
 import { ObjectiveBodyPool, type ObjectiveBodyConfig } from "../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { resolveConsoleLanguage } from "../../updates/client/whatsnew-i18n.js";
-import { closeCommandBoard } from "./command-board/command-board-store.js";
 import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
 import { closeStageView } from "./conversation/stage-view-store.js";
 import { setConversationObjectiveRename } from "./conversation/conversation-slots.js";
@@ -188,7 +187,6 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
 
 function focusConversationObjective(objectiveRecord: ObjectiveRecord): void {
   revealObjectiveStage();
-  closeCommandBoard();
   closeStageView();
   closeConversationSurface();
   setActiveObjective(objectiveRecord.id);

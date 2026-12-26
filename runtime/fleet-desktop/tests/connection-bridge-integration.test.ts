@@ -744,6 +744,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.chatReady",
       "companion.displayDrawn",
       "companion.dragToDisplay",
+      "companion.enlargeChat",
       "companion.enter",
       "companion.getState",
       "companion.moveChat",
@@ -762,6 +763,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setQuickSize",
       "companion.setShortcut",
       "companion.setSnoozed",
+      "companion.stood",
       "companion.summonChat",
       "companion.talk",
       "companion.wordsShown",
@@ -1572,7 +1574,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { displayId: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
-    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}]] as const) {
+    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.stood", { nonce: 1 }]] as const) {
       exercisedActions.add(action);
       const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value });
@@ -1625,6 +1627,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { x: 10, y: 20, phase: "start" },
     );
     documentBoundSamples.push({ label: "action:companion.moveChat", value: moveChatResult });
+    exercisedActions.add("companion.enlargeChat");
+    const enlargeChatResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.enlargeChat", { on: true });
+    documentBoundSamples.push({ label: "action:companion.enlargeChat", value: enlargeChatResult });
     exercisedActions.add("companion.chatHop");
     const chatHopResult = await ipc.invokeCall(
       companionChatDoc.contents,

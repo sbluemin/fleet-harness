@@ -6432,7 +6432,9 @@ describe("commodore supervisor", () => {
       for (let i = 0; i < 400; i += 1) {
         if (fn()) return;
         await vi.advanceTimersByTimeAsync(20);
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        // The fake clock covers the send delay within milliseconds. Files are still read in real time, so later laps wait for that too.
+        const lapEnds = performance.now() + (i < 160 ? 0 : 10);
+        do await new Promise<void>((resolve) => setImmediate(resolve)); while (performance.now() < lapEnds);
       }
       throw new Error(`timeout ${label}`);
     };

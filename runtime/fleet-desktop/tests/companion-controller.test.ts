@@ -1008,7 +1008,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       let saved: CompanionPrefs = { enabled: true };
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown } }[] = [];
+      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly hop?: { readonly seq: number } }[] = [];
       const restoreFrontmostApp = vi.fn();
       const controller = createCompanionController({
         platform: "darwin",
@@ -1110,6 +1110,15 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.45, yRatio: 0.5 } });
       expect(state()).toEqual([true, true]);
 
+      // Going from the deck to Flow never sends the Admiral back to the desktop on the way.
+      controller.talk({ event: { type: "flow" } });
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", openFlow: true }, hop: { phase: "open" } });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
+      controller.talk({ event: { type: "planning", on: true } });
+      drawn();
+      expect(state()).toEqual([true, true]);
+
       // Launching ends the same way, with the Admiral's word left beside it.
       controller.talk({ event: { type: "launched" } });
       controller.setDeck({ rects: [], moving: false, gone: true });
@@ -1126,7 +1135,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     }
   });
 
-  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", () => {
+  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", async () => {
     vi.useFakeTimers();
     try {
       const areas = [
@@ -1149,8 +1158,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
       };
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: Array<{ talk: AdmiralTalk; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
+      const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; enlarge?: string; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
       let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
+      const showMainWindow = vi.fn();
       const controller = createCompanionController({
         platform: "win32",
         store: { load: () => saved, save: (next) => { saved = next; } },
@@ -1170,7 +1180,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
           return fake.win;
         },
         hideMainWindow: vi.fn(),
-        showMainWindow: vi.fn(),
+        showMainWindow,
         getBridge: () => ({
           attach: () => () => undefined,
           emit: (topic: string, payload: unknown) => {
@@ -1191,6 +1201,16 @@ describe("companion controller: default off, overlay visibility, click-through, 
       cursor = { x: 10, y: 10 };
       vi.advanceTimersByTime(32);
       expect(chat.ignoreCalls.at(-1)).toBe(true);
+
+      // The flight avatar waits for the desktop Admiral to stand, but not for one that never answers.
+      const answered = vi.fn();
+      void Promise.resolve(controller.chatHop({ phase: "leaving", seq: openSeq })).then(answered);
+      controller.stood(targets.at(-1)!.talk.selectionNonce - 1);
+      await Promise.resolve();
+      expect(answered).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(300);
+      await vi.waitFor(() => expect(answered).toHaveBeenCalled());
+      expect(controller.chatHop({ phase: "leaving", seq: openSeq })).toEqual({ ok: true });
 
       // Stale seq is ignored; drawn hides the overlay Admiral; landed clips Windows shape back to card.
       controller.chatHop({ phase: "drawn", seq: openSeq + 99 });
@@ -1239,6 +1259,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.talk({ event: { type: "close" } });
 
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const standing = controller.chatHop({ phase: "leaving", seq: targets.at(-1)!.hop!.seq });
+      controller.stood(targets.at(-1)!.talk.selectionNonce);
+      await expect(standing).resolves.toEqual({ ok: true });
+      controller.talk({ event: { type: "close" } });
+
       // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
       controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
       const lateDrawnSeq = targets.at(-1)!.hop!.seq;
@@ -1270,6 +1296,35 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.talk({ event: { type: "close" } });
       controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
       vi.advanceTimersByTime(100);
+
+      // Flow opens inside the chat window without waking the Console, and enlarging it never replaces the size the person chose.
+      controller.talk({ event: { type: "flow" }, connectionId: "home", anchor: { x: 1200, y: 760, actorSize: 45 } });
+      const flow = targets.at(-1)!;
+      expect(flow).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can", hop: { phase: "open" } });
+      controller.enlargeChat({ on: true });
+      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
+      controller.enlargeChat({ on: false });
+      expect(targets.at(-1)!.card).toEqual(flow.card);
+      expect(saved.chatSize).toBeUndefined();
+      // Windows clips what is drawn outside the window shape, so the shape waits for the card to finish shrinking on screen.
+      controller.chatHop({ phase: "drawn", seq: flow.hop!.seq });
+      controller.chatHop({ phase: "landed", seq: flow.hop!.seq });
+      vi.advanceTimersByTime(1_000);
+      const small = lastShape();
+      controller.enlargeChat({ on: true });
+      const large = lastShape();
+      expect(large![0]!.width).toBeGreaterThan(small![0]!.width);
+      controller.enlargeChat({ on: false });
+      expect(lastShape()).toEqual(large);
+      vi.advanceTimersByTime(340);
+      expect(lastShape()).toEqual(large);
+      vi.advanceTimersByTime(1_000);
+      expect(lastShape()).toEqual(small);
+      controller.enlargeChat({ on: true });
+      controller.talk({ event: { type: "planning", on: true } });
+      controller.talk({ event: { type: "flow" } });
+      expect(targets.at(-1)!).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can" });
+      expect(showMainWindow).not.toHaveBeenCalled();
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -1511,6 +1566,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
+      "stood",
       "talk",
       "wordsShown",
     ]);
@@ -1540,6 +1596,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "chatHop",
       "chatReady",
+      "enlargeChat",
       "getState",
       "moveChat",
       "openExternal",

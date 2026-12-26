@@ -1,0 +1,85 @@
+import { useSyncExternalStore } from "react";
+
+import { enterTheWorld, getWorldStoreSnapshot, subscribeWorldStore, suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { getActiveStageViewId, subscribeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { getState, subscribe } from "../integration/store.js";
+import { createServerBucket } from "../runtime/server-bucket.js";
+
+/** 지금 가운데에 선 화면. 사람이 그사이 다른 곳으로 옮겼는지 견준다. */
+export const readCenterScreen = (): string => JSON.stringify([
+  location.pathname, getActiveStageViewId(), getConversationSurface(), getState().activeObjectiveId,
+]);
+
+interface WorldReturn {
+  /** 플로우를 열 때 가운데에 서 있던 화면. 돌아갈 길이 없으면 `null`이다. */
+  screen: string | null;
+  stop: (() => void) | null;
+}
+
+function release(bucket: WorldReturn): void {
+  bucket.screen = null;
+  bucket.stop?.();
+  bucket.stop = null;
+}
+
+/**
+ * 더 월드에서 연 플로우의 돌아갈 길. 창을 닫으면 월드로 돌아가지만, 그사이 콘솔의 다른 화면으로 옮겼거나
+ * 스스로 월드에 들어갔으면 끌고 가지 않는다. 한 번 놓은 길은 다시 잇지 않는다.
+ */
+const worldReturn = createServerBucket<WorldReturn>({
+  key: "flow:world-return",
+  create: () => ({ screen: null, stop: null }),
+  dispose: release,
+});
+const listeners = new Set<() => void>();
+
+function drop(bucket: WorldReturn): void {
+  if (bucket.screen === null) return;
+  release(bucket);
+  for (const listener of [...listeners]) listener();
+}
+
+// 서버를 바꾸면 채팅창은 대화부터 보인다. 돌아와도 예전 월드로 끌고 가지 않는다.
+worldReturn.subscribeActive((next, _reason, previous) => {
+  if (previous && previous !== next) drop(worldReturn.current(previous));
+}, { immediate: false });
+
+/** 월드를 잠시 내리고 돌아갈 길을 남긴다. */
+export function leaveWorldForFlow(): void {
+  suspendTheWorld();
+  const bucket = worldReturn.current();
+  release(bucket);
+  const screen = readCenterScreen();
+  bucket.screen = screen;
+  const watch = (): void => {
+    if (readCenterScreen() !== screen || getWorldStoreSnapshot().lifecycle !== "suspended") drop(bucket);
+  };
+  const stops = [subscribeConversationSurface(watch), subscribeStageView(watch), subscribe(watch), subscribeWorldStore(watch)];
+  window.addEventListener("popstate", watch);
+  bucket.stop = () => {
+    window.removeEventListener("popstate", watch);
+    for (const stop of stops) stop();
+  };
+  for (const listener of [...listeners]) listener();
+}
+
+/** 창이 다 물러난 뒤에 부른다. 돌아갈 길이 남아 있으면 월드로 돌아간다. */
+export function returnToWorldFromFlow(): void {
+  const bucket = worldReturn.current();
+  if (bucket.screen === null) return;
+  drop(bucket);
+  if (getWorldStoreSnapshot().lifecycle !== "suspended") return;
+  enterTheWorld({ reducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true });
+}
+
+export function useReturnsToWorld(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    () => worldReturn.current().screen !== null,
+    () => false,
+  );
+}

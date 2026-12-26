@@ -7,7 +7,7 @@ import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/works
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 import { getState } from "../../../core/client/src/integration/store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { openCommandBoard, useCommandBoardReturnTarget } from "../../workspace/client/command-board/command-board-store.js";
+import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { CaptionTipHost, CaptionWorldGlyph } from "../../workspace/client/components/caption-actions.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
@@ -257,11 +257,6 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
     });
     return () => cancelAnimationFrame(frame);
   }, [searchTarget, titleReady]);
-  const commandBoardReturnTarget = useCommandBoardReturnTarget();
-  const showTopBoardReturn = surface !== null
-    && commandBoardReturnTarget?.kind === "surface"
-    && commandBoardReturnTarget.surfaceId === surface.surfaceId
-    && commandBoardReturnTarget.nonce === surface.nonce;
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
   const pending = loadState.objectiveId !== objectiveId || loadState.pending;
@@ -318,16 +313,14 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                   </span>
                 ) : null}
               </div>
-              {showTopBoardReturn ? null : (
-                <button
-                  type="button"
-                  className="objectives-fresh-board-link"
-                  onClick={() => openCommandBoard()}
-                >
-                  <span aria-hidden="true">←</span>
-                  <span>{t("objectives.fresh.backToBoard")}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className="objectives-fresh-board-link"
+                onClick={() => openCommandBoard()}
+              >
+                <span aria-hidden="true">←</span>
+                <span>{t("objectives.fresh.backToBoard")}</span>
+              </button>
             </div>
             <h2 ref={titleRef} tabIndex={-1} className="objectives-fresh-title"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
           </header>

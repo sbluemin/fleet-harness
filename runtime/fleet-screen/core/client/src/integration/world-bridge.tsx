@@ -229,7 +229,6 @@ import { CommandBoardCardSheet } from "../../../../features/workspace/client/com
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import {
   clearCommandBoardWorldReturn,
-  closeCommandBoard,
   openCommandBoard,
 } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
@@ -2676,7 +2675,6 @@ export function acknowledgeAdmiralInWorld(): Promise<void> {
 
 export function openAdmiralInConsole(): void {
   clearCommandBoardWorldReturn();
-  closeCommandBoard();
   closeStageView();
   suspendTheWorld();
   openAdmiralConversation();
@@ -2742,7 +2740,6 @@ export function syncSelectedObjectiveInConsole(commodoreId: string | null, objec
     openCommanderConversation(resolvedCommodoreId, objectiveId);
     return;
   }
-  closeCommandBoard();
   closeStageView();
   const theaterId = existing?.theaterId ?? "";
   openFreshConversation(objectiveId, theaterId || undefined, resolvedCommodoreId || undefined);
@@ -2808,13 +2805,8 @@ export function openCommandBoardInConsole(commodoreId?: string): void {
   openCommandBoard(commodoreId ? { commodoreId } : undefined);
 }
 
-export function closeCommandBoardInConsole(): void {
-  closeCommandBoard();
-}
-
 export function openObjectiveDetailInConsole(request: WorldOpenObjectiveDetailRequest): void {
   clearCommandBoardWorldReturn();
-  closeCommandBoard();
   closeStageView();
   const live = findAnyObjective(request.objectiveId);
   const commodoreId = request.commodoreId ?? live?.commodoreId ?? undefined;
@@ -2868,7 +2860,6 @@ export function createOpenCommodoreInboxInConsole(
 ): (request: WorldOpenCommodoreInboxRequest) => void {
   return (request) => {
     clearCommandBoardWorldReturn();
-    closeCommandBoard();
     closeStageView();
     const address = resolveTheaterInboxAddress(getTheaterContributions(), request.commodoreId, request.pageId);
     setZoneCommodore(request.commodoreId);

@@ -290,6 +290,7 @@ type NonMainActionName =
   | "companion.wordsShown"
   | "companion.resizeChat"
   | "companion.moveChat"
+  | "companion.enlargeChat"
   | "companion.chatHop"
   | "companion.savePosition"
   | "companion.chatReady"
@@ -297,6 +298,7 @@ type NonMainActionName =
   | "companion.resetPosition"
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
+  | "companion.stood"
   | "companion.displayDrawn";
 type NonMainEventTopic =
   | "chrome.presenceEvent"

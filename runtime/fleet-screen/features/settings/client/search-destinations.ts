@@ -2,7 +2,6 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { openModelsPage } from "../../models/client/models-page-nav.js";
 import { openCommodoreTheaterSettings } from "../../commodore/client/commodore-conversation-nav.js";
 import { GLOBAL_PLUGINS_STAGE_ID } from "../../commodore/client/commodore-plugins.js";
-import { closeCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { closeStageView, openStageView } from "../../workspace/client/conversation/stage-view-store.js";
 import { makeItem } from "./settings-search-index.js";
 
@@ -19,9 +18,8 @@ export function searchDestinations(locale: ConsoleLocale, owners: readonly { com
     ...owners.map(({ commodoreId, alias, label }) => destination("folders-" + commodoreId,
       ko ? "작업 폴더" : "Working folder", (alias || label) + (ko ? " › 작전 구역" : " › Theaters"),
       ["작업 폴더", "작전 구역", "폴더", "working folder", "workspace", "theater"], () => {
-        // An already selected conversation can still be covered by Models, Plugins or Flow.
+        // An already selected conversation can still be covered by Models or Plugins.
         closeStageView();
-        closeCommandBoard();
         openCommodoreTheaterSettings(commodoreId);
       })),
   ];
