@@ -117,7 +117,8 @@ describe("objectiveRecord browser screenshots", () => {
   });
 
   it("supports explicit lossless PNG capture (file, inline, and browser_batch) while keeping JPEG default and rejecting invalid formats", async () => {
-    const desktop = createStubDesktop({ layout: { width: 1440, height: 900 } });
+    const options: StubOptions = { layout: { width: 1440, height: 900 } };
+    const desktop = createStubDesktop(options);
     const service = createService(desktop);
     const { screenshots } = store();
     try {
@@ -139,9 +140,19 @@ describe("objectiveRecord browser screenshots", () => {
       expect(pngShot.isError).toBe(false);
       expect(pngShot.content[0]?.text).toMatch(/shot-0002\.png$/);
 
-      const inlinePng = await inlineCapture.execute({ tabId, format: "png" }, ctx) as { isError: boolean; content: { type: string; mimeType?: string }[] };
+      // 스크롤 중에도 이미지를 돌려주되 캡처 전후 어느 위치에서도 그 좌표로 입력하지 않는다.
+      options.onCapture = () => { desktop.scroll.pageY = 100; };
+      const inlinePng = await inlineCapture.execute({ tabId, format: "png" }, ctx) as { isError: boolean; content: { type: string; mimeType?: string; text?: string }[] };
       expect(inlinePng.isError).toBe(false);
       expect(inlinePng.content).toContainEqual(expect.objectContaining({ type: "image", mimeType: "image/png" }));
+
+      const moving = /Geometry (\S+)\./.exec(inlinePng.content[0]?.text ?? "")?.[1];
+      expect(moving).toBeTruthy();
+      const computer = fileSpecs.find((spec) => spec.id === "computer")!;
+      const click = (geometry_version: string) => computer.execute({ tabId, action: "left_click", coordinate: [20, 20], geometry_version }, ctx);
+      await expect(click(moving!)).resolves.toMatchObject({ isError: true });
+      desktop.scroll.pageY = 0;
+      await expect(click(moving!)).resolves.toMatchObject({ isError: true });
 
       const batchPng = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "png" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(batchPng.isError).toBe(false);
@@ -154,8 +165,7 @@ describe("objectiveRecord browser screenshots", () => {
       // 같은 크기와 배율에서도 스크롤 전 좌표로 다른 대상을 누르지 않는다.
       const geometry_version = await service.geometryVersion(OBJECTIVE, tabId);
       desktop.scroll.pageY = 300.5;
-      const computer = fileSpecs.find((spec) => spec.id === "computer")!;
-      const stale = await computer.execute({ tabId, action: "left_click", coordinate: [20, 20], geometry_version }, ctx) as { isError: boolean; content: { text: string }[] };
+      const stale = await click(geometry_version) as { isError: boolean; content: { text: string }[] };
       expect(stale.isError).toBe(true);
       expect(stale.content[0]?.text).toContain("browser_viewport_stale");
       expect(desktop.cdpCalls.some(call => call.method === "Input.dispatchMouseEvent")).toBe(false);
@@ -597,6 +607,7 @@ describe("objectiveRecord browser service contracts", () => {
       const tab = await service.createTab(OBJECTIVE, null, "user", { show: true });
       expect((await capture()).source).toBeUndefined();
       commit();
+      options.onCapture = () => { desktop.scroll.pageY = 100; };
       const first = (await capture()).source;
       expect(first).toEqual({ tabId: tab.id, spaceId: tab.spaceId, documentId: expect.any(String) });
       expect(first!.documentId).not.toBe(frame.loaderId);
