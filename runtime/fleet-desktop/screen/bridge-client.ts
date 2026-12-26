@@ -79,6 +79,8 @@ import {
   type BridgeWindowState,
   type BridgeWslDistro,
   type BridgeWslInspection,
+  type BridgeManagedSshListResult,
+  type BridgeSshJob,
   type CompanionAnchor,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
@@ -161,6 +163,8 @@ export {
   type BridgeWindowState,
   type BridgeWslDistro,
   type BridgeWslInspection,
+  type BridgeManagedSshListResult,
+  type BridgeSshJob,
   type CompanionAnchor,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
@@ -253,6 +257,12 @@ export interface DesktopBridgeClient {
     managedTakeOver(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedMaintenance(input: { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRemove(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedSshList(): Promise<BridgeManagedSshListResult>;
+    managedSshConnect(input: { readonly address: string }): Promise<{ readonly job: BridgeSshJob | null }>;
+    managedSshTrust(input: { readonly address: string; readonly fingerprint: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedSshDismiss(input: { readonly address: string }): Promise<{ readonly ok: true }>;
+    managedSetAutostart(input: { readonly target: string; readonly on: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedUninstall(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedOpenLogsFolder(input?: { readonly target?: string }): Promise<{ readonly ok: true }>;
   };
   readonly popups: {
@@ -304,6 +314,7 @@ export interface DesktopBridgeClient {
     windowStateChanged(listener: (payload: BridgeWindowState) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
+    managedSshJobsChanged(listener: (payload: { readonly jobs: readonly BridgeSshJob[] }) => void): BridgeUnsubscribe;
     managedDetailsChanged(listener: (payload: BridgeManagedDetailsChangedEvent) => void): BridgeUnsubscribe;
     openBrowserHandoff(listener: (payload: BridgeBrowserOpenHandoffEvent) => void): BridgeUnsubscribe;
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
@@ -430,6 +441,12 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedTakeOver",
     "managedMaintenance",
     "managedRemove",
+    "managedSshList",
+    "managedSshConnect",
+    "managedSshTrust",
+    "managedSshDismiss",
+    "managedSetAutostart",
+    "managedUninstall",
     "managedOpenLogsFolder",
   ] as const satisfies readonly (keyof DesktopBridgeClient["shell"])[]),
   connections: Object.freeze([
@@ -539,6 +556,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "titleBarCutoutsChanged", preloadMethod: "shellTitleBarCutoutsChanged" },
   { clientMethod: "storagePrefixRemoved", preloadMethod: "shellStoragePrefixRemoved" },
   { clientMethod: "managedTargetsChanged", preloadMethod: "shellManagedTargetsChanged" },
+  { clientMethod: "managedSshJobsChanged", preloadMethod: "shellManagedSshJobsChanged" },
   { clientMethod: "managedDetailsChanged", preloadMethod: "shellManagedDetailsChanged" },
   { clientMethod: "openBrowserHandoff", preloadMethod: "shellOpenBrowserHandoff" },
   { clientMethod: "connectionsChanged", preloadMethod: "connectionsChanged" },
@@ -1123,6 +1141,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const windowStateChanged = createTopicEmitter<BridgeWindowState>();
   const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
   const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
+  const managedSshJobsChanged = createTopicEmitter<{ readonly jobs: readonly BridgeSshJob[] }>();
   const managedDetailsChanged = createTopicEmitter<BridgeManagedDetailsChangedEvent>();
   const openBrowserHandoff = createTopicEmitter<BridgeBrowserOpenHandoffEvent>();
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
@@ -1657,6 +1676,30 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         managedDetailsChanged.emit({ target: input.target, details: null });
         return { ok: true };
       },
+      async managedSshList() {
+        record("shell.managedSshList", {});
+        return { candidates: [], jobs: [] };
+      },
+      async managedSshConnect(input) {
+        record("shell.managedSshConnect", input);
+        return { job: { address: input.address, step: "check", stepStartedAt: Date.now(), result: null } };
+      },
+      async managedSshTrust(input) {
+        record("shell.managedSshTrust", input);
+        return { ok: true };
+      },
+      async managedSshDismiss(input) {
+        record("shell.managedSshDismiss", input);
+        return { ok: true };
+      },
+      async managedSetAutostart(input) {
+        record("shell.managedSetAutostart", input);
+        return { ok: true };
+      },
+      async managedUninstall(input) {
+        record("shell.managedUninstall", input);
+        return { ok: true };
+      },
       async managedOpenLogsFolder(input) {
         record("shell.managedOpenLogsFolder", input ?? {});
         openedLogsTargets.push(input?.target ?? null);
@@ -1931,6 +1974,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       windowStateChanged: windowStateChanged.subscribe,
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       managedTargetsChanged: managedTargetsChanged.subscribe,
+      managedSshJobsChanged: managedSshJobsChanged.subscribe,
       managedDetailsChanged: managedDetailsChanged.subscribe,
       openBrowserHandoff: openBrowserHandoff.subscribe,
       storagePrefixRemoved: storagePrefixRemoved.subscribe,

@@ -225,6 +225,12 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedRemove", args });
           return { ok: false, reason: "not_managed" };
         },
+        async managedSshList() { return { candidates: [], jobs: [] }; },
+        async managedSshConnect() { return { job: null }; },
+        async managedSshTrust() { return { ok: true }; },
+        async managedSshDismiss() { return { ok: true }; },
+        async managedSetAutostart() { return { ok: true }; },
+        async managedUninstall() { return { ok: true }; },
         async managedOpenLogsFolder(args) {
           realCalls.push({ method: "managedOpenLogsFolder", args });
           return { ok: true };
@@ -437,6 +443,7 @@ describe("Diagnostic screen", () => {
         },
         shellStoragePrefixRemoved: () => () => {},
         shellManagedTargetsChanged: () => () => {},
+        shellManagedSshJobsChanged: () => () => {},
         shellManagedDetailsChanged: () => () => {},
         shellOpenBrowserHandoff: () => () => {},
         connectionsChanged: () => () => {},

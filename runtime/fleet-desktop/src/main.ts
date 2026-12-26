@@ -12,7 +12,7 @@ import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
-import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
+import { FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
@@ -39,8 +39,11 @@ import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHo
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
-import { isWslConnectionKey, wslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
+import { isWslConnectionKey, wslConnectionKey, WslConsoleManager, type MaintenanceOffer } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
+import { createSshHost, readSshConfigHosts } from "./ssh-host.js";
+import { SshConsoleManager } from "./ssh-console-manager.js";
+import { createServerBundle, npmCliBeside } from "./runtime/server-bundle.js";
 import { findAccessLinkArgument, FLEET_PROTOCOL, isFleetProtocolLink, isRemoteConsoleOrigin } from "./console-links.js";
 import { releaseFetchBody } from "./remote-access.js";
 import { browserDocumentUserAgent, installRequestGuard, setRequestGuardStripShellUserAgent } from "./request-guard.js";
@@ -71,7 +74,7 @@ import { createBrowserOpenHandoffCoordinator, routeFleetProtocolLink } from "./b
 import { createManagedBrowserHost } from "./browser-host.js";
 import { createRecorder } from "./recorder.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
-import { browserJsonHeaders, managedBrowserHeaders, shellPublishHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
+import { browserJsonHeaders, isSshConnectionKey, managedBrowserHeaders, shellPublishHeaders, sshConnectionKey, type ManagedBrowserConnection } from "./browser-connection.js";
 import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
@@ -121,7 +124,7 @@ import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-sh
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
 import { createRemoteStreamPublisher, type RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
-import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
+import { createManagedLifecycleBridge, createManagedSshPort, createManagedWslPort, joinManagedPorts } from "./managed-lifecycle-bridge.js";
 import {
   createOwnScreenController,
   createOwnScreenStartNavigationHandler,
@@ -726,7 +729,7 @@ async function boot(): Promise<void> {
     auth: () => ({ token: connection.token, ownerId: connection.ownerId }),
     hostLabel: browserHostLabel,
     ...(browserPlatform ? { platform: browserPlatform } : {}),
-    accessPath: connection.accessPath,
+    ...(connection.accessPath === "ssh" ? {} : { accessPath: connection.accessPath }),
     captureViewerFrame,
     createRecorder,
     fetch: consoleFetch,
@@ -855,6 +858,8 @@ async function boot(): Promise<void> {
       ? await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup())
       : null;
     if (wslLookup) results.push(wslLookup);
+    const sshLookup = await lookupManaged(isSshConnectionKey, () => sshConsoles.managedBrowserLookup());
+    results.push(sshLookup);
     if (quitting || generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
     const { connections: next, kept } = managedConnections.settle(results);
@@ -872,20 +877,25 @@ async function boot(): Promise<void> {
         await ownScreenHomeObserveHook(null);
       }
     }
-    if (ownScreenWslObserveHook && wslLookup && wslLookup.entries !== "failed") {
-      const provenWsl = wslLookup.entries
+    if (ownScreenWslObserveHook) {
+      // A list wsl.exe could not give says nothing about those Consoles, so they stay as they were.
+      const seen = [wslLookup, sshLookup].flatMap((lookup) => lookup && lookup.entries !== "failed" ? lookup.entries : []);
+      const provenWsl = seen
         .filter((entry): entry is Extract<ManagedLookupEntry, { readonly kind: "proven" }> => entry.kind === "proven")
         .map((entry) => entry.connection);
       const unverifiedWslKeys = new Set(
-        wslLookup.entries
+        seen
           .filter((entry): entry is Extract<ManagedLookupEntry, { readonly kind: "unverified" }> => entry.kind === "unverified")
           .map((entry) => entry.key),
       );
+      if (wslLookup?.entries === "failed") for (const { key } of next) if (isWslConnectionKey(key)) unverifiedWslKeys.add(key);
       await ownScreenWslObserveHook(provenWsl, unverifiedWslKeys);
     }
     if (quitting || generation !== appliedManagedSyncGeneration) return;
-    computerUseHost?.sync(next);
-    chromeConnection?.sync(next);
+    // Computer Use and Chrome act on this computer itself. A Console on another computer does not get them.
+    const onThisComputer = next.filter(({ key }) => !isSshConnectionKey(key));
+    computerUseHost?.sync(onThisComputer);
+    chromeConnection?.sync(onThisComputer);
     if (!open()) return;
     await browserHost.sync(next, shownOrigin, open);
     ownScreenStreamPublisher?.syncManagedConnections(next);
@@ -894,8 +904,8 @@ async function boot(): Promise<void> {
     if (isRemoteConsoleOrigin(origin)) return null;
     const home = await supervisor.managedBrowser();
     if (home?.origin === origin) return home;
-    if (wslConsoles === null) return null;
-    return (await wslConsoles.managedBrowsers()).find((connection) => connection.origin === origin) ?? null;
+    const elsewhere = await Promise.all([wslConsoles?.managedBrowsers() ?? [], sshConsoles.managedBrowsers()]);
+    return elsewhere.flat().find((connection) => connection.origin === origin) ?? null;
   };
   let refreshNativeUpdateActions: (() => void) | null = null;
   let ownScreenZoomAppliedHook: ((zoom: number) => void) | null = null;
@@ -963,11 +973,12 @@ async function boot(): Promise<void> {
    */
   const wslHost = createWslHost();
   const wslCache = path.join(app.getPath("userData"), "wsl-runtime-cache");
-  const readTarball = async (file: string) => {
-    // Windows에서 메타데이터만 읽는다. 확인만으로 패키지 코드를 실행하지 않는다.
-    const { stdout } = await promisify(execFile)(path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32", "tar.exe"), ["-xOf", file, "package/package.json"], { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
+  const readTarball = async (file: string, packageName = PACKAGE_NAME) => {
+    // 이 컴퓨터에서 메타데이터만 읽는다. 확인만으로 패키지 코드를 실행하지 않는다.
+    const tar = process.platform === "win32" ? path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+    const { stdout } = await promisify(execFile)(tar, ["-xOf", file, "package/package.json"], { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
     const metadata = JSON.parse(stdout) as { name?: unknown; version?: unknown; fleetConsoleCapabilities?: unknown };
-    if (metadata.name !== PACKAGE_NAME || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
+    if (metadata.name !== packageName || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
     return { version: metadata.version, capable: Array.isArray(metadata.fleetConsoleCapabilities) && metadata.fleetConsoleCapabilities.includes(CONSOLE_UPDATE_CAPABILITY) };
   };
   const wslConsoleTarget = async () => {
@@ -987,6 +998,67 @@ async function boot(): Promise<void> {
     const release = decision.release;
     return { version: release.version, tarball: (directory = wslCache) => downloadVerifiedConsoleTarball(release, { directory }) };
   };
+  const verifyPackage = (packageName: string) => async (file: string, version: string, artifact: DelegatedUpdate["artifact"]): Promise<void> => {
+    if (artifact) {
+      const hash = createHash("sha256");
+      for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+      if ((await fs.promises.stat(file)).size !== artifact.size || hash.digest("hex") !== artifact.sha256) throw new Error("checksum_mismatch");
+    }
+    const metadata = await readTarball(file, packageName);
+    if (metadata.version !== version || !metadata.capable) throw new Error("target_changed");
+  };
+  /**
+   * Consoles on Linux servers over the person's own SSH login. They run `fleet-core`, the package without the screen. A
+   * development run keeps runtime and data apart on the server too, and takes its package from FLEET_DESKTOP_SSH_CORE_TARBALL.
+   */
+  const sshCache = path.join(app.getPath("userData"), "ssh-runtime-cache");
+  const coreReleases = createReleaseChecker({ timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS, assets: FLEET_CORE_RELEASE_ASSETS });
+  const sshConsoleTarget = async () => {
+    const local = isPackaged ? undefined : process.env.FLEET_DESKTOP_SSH_CORE_TARBALL;
+    if (local !== undefined || !isPackaged) {
+      if (!local || !path.isAbsolute(local)) throw new Error("ssh_core_tarball_unset");
+      return { version: (await readTarball(local, FLEET_CORE_PACKAGE_NAME)).version, tarball: async () => local };
+    }
+    const decision = selectPackagedConsoleProcurement(await coreReleases.check(""), null);
+    if (decision.action !== "install") throw new Error("core_release_unavailable");
+    const release = decision.release;
+    return { version: release.version, tarball: (directory = sshCache) => downloadVerifiedConsoleTarball(release, { directory }) };
+  };
+  const sshHost = createSshHost({
+    targets: () => sshConsoles.addresses(),
+    log: (message) => logger.info(message),
+    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+    ...(isPackaged || !process.env.FLEET_DESKTOP_SSH_CONFIG ? {} : { extraArguments: ["-F", process.env.FLEET_DESKTOP_SSH_CONFIG] }),
+  });
+  const sshConsoles: SshConsoleManager = new SshConsoleManager({
+    host: sshHost,
+    ownerId: environment.ownerId,
+    registryFile: path.join(app.getPath("userData"), "ssh-consoles.json"),
+    cacheDirectory: sshCache,
+    fleetDirectory: isPackaged ? ".fleet" : `.fleet-dev/${environment.ownerId.slice(0, 8)}`,
+    isolatedData: !isPackaged,
+    desktopVersion: app.getVersion(),
+    development: !isPackaged,
+    packageName: FLEET_CORE_PACKAGE_NAME,
+    systemCa: process.env.FLEET_CONSOLE_NO_SYSTEM_CA !== "1",
+    nodeManifest: () => JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest,
+    consoleTarget: sshConsoleTarget,
+    consoleTarball: async () => (await sshConsoleTarget()).tarball(),
+    verifyCandidate: verifyPackage(FLEET_CORE_PACKAGE_NAME),
+    confirmMaintenance: (label, offer) => confirmMaintenance(label, offer),
+    bundle: (tarball, arch) => createServerBundle({ tarball, arch, directory: sshCache, node: desktopResources.nodePath, npmCli: npmCliBeside(fs.realpathSync(desktopResources.nodePath)) }),
+    ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_SSH_CONSOLE_ENV) }),
+    log: logger,
+    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+  });
+  const confirmMaintenance = async (label: string, offer: MaintenanceOffer): Promise<boolean> => {
+    const ko = entryLanguage === "ko";
+    const name = offer.kind === "node-only" ? "Node.js" : "Fleet Console";
+    const result = await dialog.showMessageBox({ type: "warning", defaultId: 0, cancelId: 0,
+      buttons: ko ? ["취소", "업데이트"] : ["Cancel", "Update"], message: `${label} · ${name} ${offer.installed} → ${offer.target}`,
+      detail: ko ? "이 Console의 세션을 종료하고 다시 시작합니다." : "Sessions on this Console will end and the Console will restart." });
+    return result.response === 1;
+  };
   let ownScreenWslSyncHook: (() => void) | null = null;
   let ownScreenHomeDetailsHook: (() => void) | null = null;
   let ownScreenUpdateEmitHook: ((state: BridgeAppUpdateState) => void) | null = null;
@@ -1004,23 +1076,8 @@ async function boot(): Promise<void> {
     systemCa: process.env.FLEET_CONSOLE_NO_SYSTEM_CA !== "1",
     nodeManifest: () => JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest,
     consoleTarget: wslConsoleTarget,
-    verifyCandidate: async (file, version, artifact) => {
-      if (artifact) {
-        const hash = createHash("sha256");
-        for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
-        if ((await fs.promises.stat(file)).size !== artifact.size || hash.digest("hex") !== artifact.sha256) throw new Error("checksum_mismatch");
-      }
-      const metadata = await readTarball(file);
-      if (metadata.version !== version || !metadata.capable) throw new Error("target_changed");
-    },
-    confirmMaintenance: async (label, offer) => {
-      const ko = entryLanguage === "ko";
-      const name = offer.kind === "node-only" ? "Node.js" : "Fleet Console";
-      const result = await dialog.showMessageBox({ type: "warning", defaultId: 0, cancelId: 0,
-        buttons: ko ? ["취소", "업데이트"] : ["Cancel", "Update"], message: `${label} · ${name} ${offer.installed} → ${offer.target}`,
-        detail: ko ? "이 WSL Console의 세션을 종료하고 다시 시작합니다." : "Sessions on this WSL Console will end and the Console will restart." });
-      return result.response === 1;
-    },
+    verifyCandidate: verifyPackage(PACKAGE_NAME),
+    confirmMaintenance,
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
@@ -1099,10 +1156,12 @@ async function boot(): Promise<void> {
           finally { homeUpdating = false; }
         });
       } else {
-        if (!wslConsoles || !isWslConnectionKey(key)) throw new Error("target_changed");
-        origin = await wslConsoles.update(key.slice("wsl:".length), intent);
+        if (isSshConnectionKey(key)) origin = await sshConsoles.update(key.slice(sshConnectionKey("").length), intent);
+        else if (wslConsoles && isWslConnectionKey(key)) origin = await wslConsoles.update(key.slice("wsl:".length), intent);
+        else throw new Error("target_changed");
       }
-      const info = await readManagedContract(origin);
+      const updated = isSshConnectionKey(key) ? await managedConnectionFor(origin) : null;
+      const info = await readManagedContract(origin, undefined, updated ? managedBrowserHeaders(updated) : {});
       if (info.server.id !== intent.serverId || info.server.version !== intent.targetVersion || !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) throw new Error("version_mismatch");
       await recoverUpdate?.(key, origin);
       await syncManagedBrowsers(currentShownConsoleOrigin());
@@ -1115,6 +1174,8 @@ async function boot(): Promise<void> {
     browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
     browserSyncTimer.unref?.();
     wslConsoles?.watch(15_000);
+    sshConsoles.watch(15_000);
+    sshConsoles.connectAll();
   };
   startManagedObservation();
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
@@ -1194,7 +1255,7 @@ async function boot(): Promise<void> {
       }
     };
     const handleManagedRelayEvent = (event: ManagedRelayLifecycleEvent): void => {
-      const key = wslConnectionKey(event.managedKey);
+      const key = sshConsoles.has(event.managedKey) ? sshConnectionKey(event.managedKey) : wslConnectionKey(event.managedKey);
       if (event.kind === "disconnected") {
         ownScreenHomeRepublisher?.onManagedWslRelayDisconnected(key, event.origin);
       } else {
@@ -1366,6 +1427,7 @@ async function boot(): Promise<void> {
       },
       log: (message) => logger.info(message),
     });
+    const sshPort = createManagedSshPort(sshConsoles, () => readSshConfigHosts());
     const ownScreenManagedLifecycle = createManagedLifecycleBridge({
       registry: ownScreenRegistry,
       managedHome: {
@@ -1386,9 +1448,8 @@ async function boot(): Promise<void> {
         version: () => readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot),
         permissions: () => readMacOsPermissions(),
       },
-      ...(wslConsoles === null ? {} : {
-        managedWsl: createManagedWslPort(wslConsoles),
-      }),
+      managedWsl: joinManagedPorts(wslConsoles === null ? null : createManagedWslPort(wslConsoles), sshPort),
+      managedSsh: sshPort,
       powerMonitor,
       emitWake: (event) => {
         screenBridge?.emit("connections.wake", event);
@@ -1431,7 +1492,12 @@ async function boot(): Promise<void> {
       },
       log: (message) => logger.info(message),
     });
-    ownScreenWslSyncHook = () => { void ownScreenManagedLifecycle.syncManagedWsl(); };
+    ownScreenWslSyncHook = () => {
+      void ownScreenManagedLifecycle.syncManagedWsl().then(() => screenBridge?.emit("shell.managedSshJobsChanged", { jobs: ownScreenManagedLifecycle.sshJobs() }));
+    };
+    // The first list pass above also registers servers restored from the last run.
+    const wakeServers = (): void => sshConsoles.wake();
+    powerMonitor.on("resume", wakeServers);
     recoverUpdate = async (key, origin) => {
       if (key === HOME_CONNECTION_KEY) {
         ownScreenRelay.cancelConnection(HOME_CONNECTION_ID);
@@ -1439,7 +1505,7 @@ async function boot(): Promise<void> {
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "update");
         void publishShellHome(origin);
       } else {
-        const id = ownScreenRegistry.findByManagedKey(key.slice("wsl:".length))?.id;
+        const id = ownScreenRegistry.findByManagedKey(key.slice(key.indexOf(":") + 1))?.id;
         if (id) ownScreenRelay.cancelConnection(id);
         await ownScreenManagedLifecycle.syncManagedWsl();
       }
@@ -2460,8 +2526,8 @@ async function boot(): Promise<void> {
     ownScreenBrowserOpenHandoffHook = (payload) => ownScreenBrowserOpenHandoff.enqueue(payload);
     ownScreenResolveManagedConnectionIdHook = (connection) => {
       if (connection.key === HOME_CONNECTION_KEY) return ownScreenRegistry.homeId();
-      if (isWslConnectionKey(connection.key)) {
-        const wslId = ownScreenRegistry.findByManagedKey(connection.key.slice("wsl:".length))?.id;
+      if (isWslConnectionKey(connection.key) || isSshConnectionKey(connection.key)) {
+        const wslId = ownScreenRegistry.findByManagedKey(connection.key.slice(connection.key.indexOf(":") + 1))?.id;
         if (wslId) return wslId;
       }
       return ownScreenRegistry.listInternal().find((entry) => entry.origin === connection.origin)?.id ?? null;
@@ -2526,6 +2592,7 @@ async function boot(): Promise<void> {
       ownScreenChrome = null;
       ownScreenDetachedShells.clear();
       ownScreenPageSlots.dispose();
+      powerMonitor.removeListener("resume", wakeServers);
       powerMonitor.removeListener("lock-screen", handleCompanionPowerPause);
       powerMonitor.removeListener("unlock-screen", handleCompanionPowerResume);
       powerMonitor.removeListener("suspend", handleCompanionPowerPause);
@@ -2897,6 +2964,7 @@ async function boot(): Promise<void> {
         },
         async () => { await homeTransition?.catch(() => {}); await supervisor.stop(); },
         () => wslConsoles?.stopAll(),
+        () => sshConsoles.stopAll(),
         persistOpenProfileSessionCookies,
       ];
       const settled = await Promise.allSettled(tasks.map(async (run) => run()));
@@ -2927,11 +2995,12 @@ async function boot(): Promise<void> {
       if (browserSyncTimer) clearInterval(browserSyncTimer);
       browserSyncTimer = null;
       wslConsoles?.beginQuit();
+      sshConsoles.beginQuit();
       managedUpdates.pause();
       companionControllerRef?.prepareForQuit();
     },
     onQuitPreparationFailed: async () => {
-      await Promise.allSettled([homeTransition, wslConsoles?.recoverFromFailedQuit()]);
+      await Promise.allSettled([homeTransition, wslConsoles?.recoverFromFailedQuit(), sshConsoles.recoverFromFailedQuit()]);
       computerUseHost ??= startComputerUseHost();
       chromeConnection ??= startChrome();
       managedUpdates.resume();

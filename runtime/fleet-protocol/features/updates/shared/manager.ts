@@ -7,7 +7,7 @@ export const UPDATE_MANAGER_RENEW_MS = 10_000;
 export const UPDATE_MANAGER_CLAIM_MS = 15_000;
 export const UPDATE_MANAGER_COMMIT_MS = 5_000;
 export const UPDATE_MANAGER_STOP_ACK_MS = 3_000;
-export type UpdateManagerRole = "home" | "wsl";
+export type UpdateManagerRole = "home" | "wsl" | "ssh";
 export interface UpdateManagerLease {
   leaseId: string;
   generation: string;

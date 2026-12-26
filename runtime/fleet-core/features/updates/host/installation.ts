@@ -31,8 +31,8 @@ export function classifyUpdateInstallation(packageRoot: string | undefined, desk
   try {
     const root = fs.realpathSync(packageRoot);
     if (desktop) {
-      if (root !== desktop.resourceRoot || hint !== undefined && hint !== "home-v1" && hint !== "wsl-v1") return unknown;
-      return { protected: true, verified: true, role: hint === "home-v1" ? "home" : hint === "wsl-v1" ? "wsl" : null,
+      if (root !== desktop.resourceRoot || hint !== undefined && hint !== "home-v1" && hint !== "wsl-v1" && hint !== "ssh-v1") return unknown;
+      return { protected: true, verified: true, role: hint === "home-v1" ? "home" : hint === "wsl-v1" ? "wsl" : hint === "ssh-v1" ? "ssh" : null,
         homeSource: hasDesktopGithubReleaseConsoleSource(env) };
     }
     if ([DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION_ENV, UPDATE_MANAGER_ENV]

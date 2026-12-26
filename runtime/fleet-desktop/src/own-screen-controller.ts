@@ -58,6 +58,8 @@ export function toCompanionConnections(
     const kind =
       entry.kind === "home"
         ? "home"
+        : details?.path === "ssh" || entry.accessPath === "ssh"
+          ? "remote"
         : (details?.path === "wsl" || (reg.managedKey !== null && reg.managedKey !== HOME_CONNECTION_ID))
           ? "wsl"
           : "remote";
@@ -181,6 +183,12 @@ export interface OwnScreenConnectionsPorts {
     | "wslList"
     | "wslInspect"
     | "wslAdd"
+    | "sshList"
+    | "sshConnect"
+    | "sshTrust"
+    | "sshDismiss"
+    | "setAutostart"
+    | "uninstall"
     | "takeOver"
     | "maintenance"
     | "remove"
@@ -602,6 +610,24 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return deps.connections.managedLifecycle.remove(target);
     },
 
+    "shell.managedSshList": () => deps.connections?.managedLifecycle.sshList() ?? { candidates: [], jobs: [] },
+
+    "shell.managedSshConnect": ({ address }) => ({ job: deps.connections?.managedLifecycle.sshConnect(address) ?? null }),
+
+    "shell.managedSshTrust": async ({ address, fingerprint }) =>
+      deps.connections?.managedLifecycle.sshTrust(address, fingerprint) ?? { ok: false, reason: "not_managed" },
+
+    "shell.managedSshDismiss": ({ address }) => {
+      deps.connections?.managedLifecycle.sshDismiss(address);
+      return { ok: true as const };
+    },
+
+    "shell.managedSetAutostart": async ({ target, on }) =>
+      deps.connections?.managedLifecycle.setAutostart(target, on) ?? { ok: false, reason: "not_managed" },
+
+    "shell.managedUninstall": async ({ target }) =>
+      deps.connections?.managedLifecycle.uninstall(target) ?? { ok: false, reason: "not_managed" },
+
     "shell.managedOpenLogsFolder": async ({ target }) => {
       if (deps.connections) {
         return deps.connections.managedLifecycle.openLogsFolder(target);
@@ -977,6 +1003,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
               : [];
           }) ?? [],
           canAddManaged: platform === "win32",
+          canAddServers: true,
           canRequestPermission: platform === "darwin",
           canCaptureWindow: platform === "darwin" || platform === "win32",
         },

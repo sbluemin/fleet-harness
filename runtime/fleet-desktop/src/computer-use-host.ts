@@ -372,7 +372,7 @@ async function runChannel(
       void flush({
         relayVersion: DESKTOP_COMPUTER_USE_RELAY_VERSION, platform: options.platform, osRelease: release(),
         ...(canRecord ? { recording: true } : {}),
-        hostLabel: options.hostLabel() || null, accessPath: connection.accessPath,
+        hostLabel: options.hostLabel() || null, accessPath: connection.accessPath === "wsl" ? "wsl" : "loopback",
         helper: { available: options.helper.executable !== undefined, platformVersion: options.helper.platformVersion },
       });
     } else if (!ready) {

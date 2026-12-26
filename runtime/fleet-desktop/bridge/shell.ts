@@ -164,6 +164,30 @@ export type BridgeManagedWslAddResult =
   | { readonly ok: true; readonly target: string }
   | { readonly ok: false; readonly error: "unusable" | "failed" };
 
+/** One server the add window can offer. `address` is what `managedSshConnect` takes back. */
+export interface BridgeSshCandidate { readonly address: string; readonly detail: string | null; }
+export type BridgeSshConnectStep = "check" | "install" | "start" | "tunnel";
+/**
+ * Why a server did not connect. `fingerprint` is the key the person compares; `command` is one line for them to run in
+ * a terminal. Both are shown, never executed or stored by the screen.
+ */
+export interface BridgeSshFailure {
+  readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
+    | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+  readonly detail?: string;
+  readonly fingerprint?: string;
+  readonly command?: string;
+}
+export interface BridgeSshJob {
+  readonly address: string;
+  readonly step: BridgeSshConnectStep;
+  readonly stepStartedAt: number;
+  readonly result: null
+    | { readonly ok: true; readonly target: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
+    | { readonly ok: false; readonly failure: BridgeSshFailure };
+}
+export interface BridgeManagedSshListResult { readonly candidates: readonly BridgeSshCandidate[]; readonly jobs: readonly BridgeSshJob[]; }
+
 export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
 export type BridgeManagedPhase = ConsoleManagedPhase;
 export type BridgeManagedUnmanage = "allowed" | "stop-first" | null;
@@ -171,7 +195,7 @@ export type BridgeManagedCheckToolsResult =
   | { readonly ok: true; readonly missingTools: readonly string[] }
   | { readonly ok: false };
 export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
-export type BridgeManagedPath = "loopback" | "wsl";
+export type BridgeManagedPath = "loopback" | "wsl" | "ssh";
 export type BridgeManagedFailure =
   | "build-tools"
   | "download"
@@ -211,6 +235,8 @@ export interface BridgeManagedConsoleDetails {
   readonly failure: BridgeManagedFailure | null;
   readonly unverified: boolean;
   readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
+  /** Only for a server reached over SSH. `link` says why it is not connected; `autostart` is null where the server cannot. */
+  readonly ssh?: { readonly link: BridgeSshFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
   readonly permissions?: {
     readonly screenRecording: BridgeOsPermissionStatus;
     readonly accessibility: BridgeOsPermissionStatus;
@@ -228,6 +254,7 @@ export interface BridgeBrowserOpenHandoffEvent {
   readonly objectiveId?: string;
 }
 
+const MAX_SSH_ADDRESS_LENGTH = 400;
 export const MAX_WSL_DISTRO_NAME_LENGTH = 128;
 
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -398,6 +425,12 @@ function validateManagedWslDistroArgs(raw: unknown): { readonly distro: string }
     return null;
   }
   return { distro };
+}
+
+function validateSshAddressArgs(raw: unknown): { readonly address: string } | null {
+  if (!isPlainRecord(raw) || Object.keys(raw).length !== 1 || typeof raw.address !== "string") return null;
+  const address = raw.address.trim();
+  return address.length > 0 && address.length <= MAX_SSH_ADDRESS_LENGTH && !/[\u0000-\u001f\u007f]/u.test(address) ? { address } : null;
 }
 
 function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: string } | null {
@@ -624,6 +657,50 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
+  managedSshList: defineShellAction<"shell.managedSshList", Record<string, never>, BridgeManagedSshListResult>({
+    name: "shell.managedSshList",
+    budget: { capacity: 6, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  managedSshConnect: defineShellAction<"shell.managedSshConnect", { readonly address: string }, { readonly job: BridgeSshJob | null }>({
+    name: "shell.managedSshConnect",
+    budget: { capacity: 6, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateSshAddressArgs,
+  }),
+  managedSshTrust: defineShellAction<"shell.managedSshTrust", { readonly address: string; readonly fingerprint: string }, BridgeManagedRunResult>({
+    name: "shell.managedSshTrust",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate(raw) {
+      if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.fingerprint !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(raw.fingerprint)) return null;
+      const target = validateSshAddressArgs({ address: raw.address });
+      return target ? { ...target, fingerprint: raw.fingerprint } : null;
+    },
+  }),
+  managedSshDismiss: defineShellAction<"shell.managedSshDismiss", { readonly address: string }, { readonly ok: true }>({
+    name: "shell.managedSshDismiss",
+    budget: { capacity: 8, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateSshAddressArgs,
+  }),
+  managedSetAutostart: defineShellAction<"shell.managedSetAutostart", { readonly target: string; readonly on: boolean }, BridgeManagedRunResult>({
+    name: "shell.managedSetAutostart",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate(raw) {
+      if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.on !== "boolean") return null;
+      const target = validateManagedTargetArgs({ target: raw.target });
+      return target ? { target: target.target, on: raw.on } : null;
+    },
+  }),
+  managedUninstall: defineShellAction<"shell.managedUninstall", { readonly target: string }, BridgeManagedRunResult>({
+    name: "shell.managedUninstall",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
   managedOpenLogsFolder: defineShellAction<
     "shell.managedOpenLogsFolder",
     { readonly target?: string },
@@ -667,6 +744,11 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellManagedDetailsChanged",
     BridgeManagedDetailsChangedEvent
   >("shell.managedDetailsChanged", "shellManagedDetailsChanged", { audience: "main" }),
+  "shell.managedSshJobsChanged": defineEvent<
+    "shell.managedSshJobsChanged",
+    "shellManagedSshJobsChanged",
+    { readonly jobs: readonly BridgeSshJob[] }
+  >("shell.managedSshJobsChanged", "shellManagedSshJobsChanged", { audience: "main" }),
   "shell.openBrowserHandoff": defineEvent<
     "shell.openBrowserHandoff",
     "shellOpenBrowserHandoff",

@@ -8,7 +8,8 @@ export interface ManagedBrowserConnection {
   readonly origin: string;
   readonly token: string;
   readonly ownerId: string;
-  readonly accessPath: DesktopBrowserAccessPath;
+  /** `ssh` stays here: the browser relay names only paths on this computer, and older viewers refuse any other. */
+  readonly accessPath: DesktopBrowserAccessPath | "ssh";
 }
 
 /** 락 토큰과 소유자 헤더. 원격·비관리 콘솔에는 붙이지 않는다. */
@@ -32,4 +33,13 @@ export function shellPublishHeaders(origin: string, managed: ManagedBrowserConne
   const headers = browserJsonHeaders(origin);
   if (managed !== null && managed.origin === origin) Object.assign(headers, managedBrowserHeaders(managed));
   return headers;
+}
+
+/** The managed-connection key of a Console on a server reached over SSH. */
+export function sshConnectionKey(id: string): string {
+  return `ssh:${id}`;
+}
+
+export function isSshConnectionKey(key: string): boolean {
+  return key.startsWith("ssh:");
 }
