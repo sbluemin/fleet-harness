@@ -457,6 +457,7 @@ export const DispatchAlertNote = React.memo(function DispatchAlertNote({
 }) {
   const t = getGroupT(language);
   const time = formatTime(entry.at, language);
+  if (entry.render !== undefined) return <div data-entry-id={entry.id}>{entry.render}</div>;
   return (
     <div className="dispatch-alert is-warn" data-entry-id={entry.id} role="status">
       <div className="dispatch-alert-head">

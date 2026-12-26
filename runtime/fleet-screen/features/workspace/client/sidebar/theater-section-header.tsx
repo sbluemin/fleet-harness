@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useCommodoreNeedsRetry } from "../../../commodore/client/commodore-state.js";
+import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { TheaterInfo } from "../../../../core/client/src/integration/types.js";
 import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
 import { openBrowserHandoffTab, useCommodoreBrowserHandoff } from "../../../browser/client/browser-surface.js";
@@ -129,6 +131,8 @@ export function TheaterSectionHeader({
   const browsing = presentation?.browsing ?? localBrowsing;
   // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
   const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
+  const locale = useConsoleLocale();
+  const retryLabel = useCommodoreNeedsRetry(localCommodoreId) ? getCommodoreT(locale)("commodore.retry.needed") : null;
   const browserHandoff = useCommodoreBrowserHandoff(localCommodoreId);
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const computing = useCommodoreComputerUse(localCommodoreId);
@@ -265,7 +269,7 @@ export function TheaterSectionHeader({
             ref={activateRef}
             type="button"
             className="side-bar-theater-activate"
-            aria-label={rowToolLabel ? `${displayName}, ${rowToolLabel}` : displayName}
+            aria-label={[displayName, rowToolLabel, retryLabel].filter(Boolean).join(", ")}
             aria-haspopup="dialog"
             onClick={select}
             onKeyDown={handleKeyDown}
@@ -297,6 +301,7 @@ export function TheaterSectionHeader({
                   {t("sidebar.row.browserNeedsYou")}
                 </button>
               ) : null}
+              {retryLabel ? <span className="side-bar-cluster-row-lead is-warn" style={{ marginLeft: "auto" }}>{retryLabel}</span> : null}
               {accessory}
             </span>
             {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}
