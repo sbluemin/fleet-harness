@@ -1307,6 +1307,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in overlayApi.connections!).toBe(false);
     expect("add" in overlayApi.connections!).toBe(false);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
+      "displayDrawn",
+      "dragToDisplay",
       "getState",
       "openMainWindow",
       "pointerPressed",
@@ -1694,6 +1696,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(overlays[0]?.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
     expect(saved.displayId).toBe(1);
     expect(displayListener).not.toBeNull();
+
+    // Carrying the Admiral across moves the window but only the drop decides: it outranks the menu's choice and is remembered.
+    controller.dragToDisplay(2);
+    expect(overlays[0]?.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+    expect(saved.displayId).toBe(1);
+    controller.savePosition({ xRatio: 0.5, yRatio: 0.5, anchor: { x: 960, y: 540, actorSize: 40 } });
+    expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.5, yRatio: 0.5 } });
+    expect(saved.position).not.toHaveProperty("anchor");
 
     // D1: tray toggle builds companion menu items and disables cleanly.
     const trayTemplates: unknown[] = [];

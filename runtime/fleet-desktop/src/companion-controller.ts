@@ -35,6 +35,7 @@ import {
   type CompanionChatTarget,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
+  type CompanionDropInput,
   type CompanionMainWindowSurface,
   type CompanionModelsSection,
   type CompanionOpenMainWindowInput,
@@ -104,6 +105,8 @@ const QUICK_DRAWN_TIMEOUT_MS = 150;
 const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
 const QUICK_DEFAULT_HEIGHT = 92;
+/** 모니터를 넘긴 창이 그려졌다는 소식을 기다리는 한도. */
+const DISPLAY_DRAWN_TIMEOUT_MS = 250;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
 /** 전체 화면으로 드나드는 연출이 끝난 뒤의 창 배치를 한 번 더 확인한다. */
 const MACOS_FULLSCREEN_SETTLE_MS = 700;
@@ -127,6 +130,7 @@ export interface CompanionOverlayWindowLike {
   getContentBounds?(): CompanionBounds;
   setBounds(bounds: CompanionBounds): void;
   setShape?(rects: CompanionBounds[]): void;
+  setOpacity?(opacity: number): void;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
   setVisibleOnAllWorkspaces?(
@@ -174,6 +178,7 @@ export interface CompanionDisplayInfo {
   readonly label?: string;
   readonly primary: boolean;
   readonly workArea: CompanionWorkArea;
+  readonly bounds?: CompanionBounds;
 }
 
 export interface CompanionDisplaySource {
@@ -273,9 +278,13 @@ export interface CompanionController {
   wordsShown(): { readonly ok: true };
   /** 새로 만든 채팅 창이 글을 받을 준비가 됐다. */
   chatReady(): { readonly ok: true };
-  savePosition(position: CompanionSavedPosition): { readonly ok: true };
+  savePosition(position: CompanionDropInput): { readonly ok: true };
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   selectDisplay(displayId: number): { readonly ok: true };
+  /** 끄는 제독을 따라 창을 다른 모니터로 옮긴다. 놓을 때(`savePosition`) 그 모니터를 기억한다. */
+  dragToDisplay(displayId: number): { readonly ok: true };
+  /** 옮긴 창에 제독이 그려졌다. */
+  displayDrawn(): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
@@ -471,6 +480,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let overlayPassthrough = true;
   let overlayHasShape = false;
   let overlayVisible = false;
+  /** 모니터를 넘긴 창을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
+  let overlayVeilTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 이번에 끄는 동안 모니터를 넘었다. */
+  let crossedDisplay = false;
   let hiddenByFullScreen = false;
   let fullScreenPollTimer: ReturnType<typeof setTimeout> | null = null;
   let fullScreenCheckInFlight = false;
@@ -572,6 +585,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         id: display.id,
         label: `${baseLabel}${suffix} — ${Math.round(display.workArea.width)}×${Math.round(display.workArea.height)}`,
         active: display.id === currentId,
+        ...(display.bounds ? { bounds: display.bounds } : {}),
       };
     });
   };
@@ -1102,6 +1116,25 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const placeOverlay = (): void => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    const { x, y, width, height } = workArea;
+    overlayWindow.setBounds({ x, y, width, height });
+    if (platform !== "win32") return;
+    // 배율이 다른 모니터로 옮기면 Windows가 옛 배율로 잰 크기를 다시 제안한다. 옮긴 뒤 한 번 더 맞춘다.
+    const placed = overlayWindow.getBounds?.();
+    if (placed && (placed.x !== x || placed.y !== y || placed.width !== width || placed.height !== height)) {
+      overlayWindow.setBounds({ x, y, width, height });
+    }
+  };
+
+  const unveilOverlay = (): void => {
+    if (overlayVeilTimer === null) return;
+    clearTimeout(overlayVeilTimer);
+    overlayVeilTimer = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.setOpacity?.(1);
+  };
+
   const handleDisplayMetricsChanged = (): void => {
     const next = resolveActiveWorkArea(false);
     const changed = !sameWorkArea(workArea, next);
@@ -1109,14 +1142,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
       workArea = next;
-      if (overlayWindow && !overlayWindow.isDestroyed()) {
-        overlayWindow.setBounds({
-          x: workArea.x,
-          y: workArea.y,
-          width: workArea.width,
-          height: workArea.height,
-        });
-      }
+      placeOverlay();
       if (chatOpen) {
         if (talk.form === "deck") placeDeck();
         else placeCard(chatBounds(), true);
@@ -1200,6 +1226,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearPendingSelection();
     stopOverlayPointerSync();
     stopFullScreenMonitor(false);
+    unveilOverlay();
+    crossedDisplay = false;
     const target = overlayWindow;
     const contents = overlayContents;
     overlayWindow = null;
@@ -1239,12 +1267,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ensureDisplaySubscription();
 
     if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.setBounds({
-        x: workArea.x,
-        y: workArea.y,
-        width: workArea.width,
-        height: workArea.height,
-      });
+      placeOverlay();
       if (!overlayVisible && !hiddenByFullScreen) {
         applyOverlayPassthrough(true, true);
         overlayWindow.showInactive();
@@ -2298,9 +2321,45 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    savePosition(next: CompanionSavedPosition): { readonly ok: true } {
+    savePosition({ anchor, ...next }: CompanionDropInput): { readonly ok: true } {
       position = next;
+      // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
+      if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) pinnedDisplayId = activeDisplayId;
       savePrefs();
+      if (!crossedDisplay) return { ok: true };
+      crossedDisplay = false;
+      if (anchor && chatOpen && !chatPlanning) {
+        chatAnchor = anchor;
+        placeCard(chatBounds(), true);
+        emitChatTargetChanged();
+      }
+      // 끄는 동안 창을 숨기면 손에서 놓친다. 넘어간 모니터의 전체 화면은 놓은 뒤에 본다.
+      if (platform === "darwin") syncFullScreenMonitor();
+      return { ok: true };
+    },
+
+    dragToDisplay(displayId: number): { readonly ok: true } {
+      if (!sessionActive || quitting || disposed || !overlayWindow || overlayWindow.isDestroyed()) return { ok: true };
+      const target = deps.displays.getAllDisplays?.().find((display) => display.id === displayId);
+      if (!target || target.id === activeDisplayId) return { ok: true };
+      crossedDisplay = true;
+      activeDisplayId = target.id;
+      // 끄는 중에 화면 구성이 바뀌어도 앞서 고른 모니터로 되돌아가지 않는다.
+      pinnedDisplayId = target.id;
+      workArea = normalizeWorkArea(target.workArea);
+      // 옮긴 직후 한 장은 옛 자리로 그린 그림이다. 새 자리에 그릴 때까지 비춰 보이지 않게 한다.
+      if (overlayVeilTimer !== null) clearTimeout(overlayVeilTimer);
+      overlayWindow.setOpacity?.(0);
+      overlayVeilTimer = setTimeout(unveilOverlay, DISPLAY_DRAWN_TIMEOUT_MS);
+      placeOverlay();
+      emitDisplayChanged();
+      lastEmittedPointer = null;
+      deps.onStateChanged?.();
+      return { ok: true };
+    },
+
+    displayDrawn(): { readonly ok: true } {
+      unveilOverlay();
       return { ok: true };
     },
 
@@ -2536,6 +2595,9 @@ export function createElectronCompanionDisplaySource(
     ...(typeof display.label === "string" && display.label.length > 0 ? { label: display.label } : {}),
     primary: display.id === primaryId,
     workArea: toWorkArea(display),
+    ...(display.bounds
+      ? { bounds: { x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height } }
+      : {}),
   });
   const readPrimary = (): CompanionWorkArea => toWorkArea(screenApi.getPrimaryDisplay());
   return {

@@ -7,7 +7,7 @@ import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
+import { type DesktopRecordCommand, type DesktopRecordReply, DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
 import { GLOBAL_BROWSER_OWNER_ID, type BrowserCaller, type BrowserService } from "./service.js";
 import { BROWSER_MCP_INSTRUCTIONS, browserMcpInstructions, createBrowserToolSpecs, describeArgumentIssue, normalizeBrowserToolArgs, type BrowserToolCtx, type BrowserToolDeps } from "./tools.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
@@ -118,7 +118,10 @@ export interface BrowserPluginOptions {
   readonly enabled: () => boolean;
 }
 
+export type ChromeRecording = (command: DesktopRecordCommand, signal?: AbortSignal) => Promise<DesktopRecordReply>;
+
 export interface BrowserPluginConnection {
+  chromeRecording?(tabId?: string): ChromeRecording;
   recordCaller(): (BrowserCaller & { readonly browserId: string }) | null;
   readonly embeddedServer: ClaudeMcpServer;
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
@@ -130,6 +133,7 @@ export interface BrowserPluginConnection {
 }
 
 export interface BrowserMcpConnection extends AdmiralMcpSession {
+  chromeRecording?(label: string, tabId?: string): ChromeRecording;
   recordCaller(label: string): (BrowserCaller & { readonly browserId: string }) | null;
   cancelSession(label: string): void;
   dispose(): Promise<void>;

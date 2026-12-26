@@ -108,11 +108,13 @@ export interface CompanionOverlayBridgeApi {
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
-    readonly savePosition?: ((args: CompanionSavedPosition) => Promise<unknown>) | undefined;
+    readonly savePosition?: ((args: CompanionSavedPosition & { readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly resetPosition?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
+    readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
+    readonly displayDrawn?: (() => Promise<unknown>) | undefined;
   };
   readonly connections?: {
     readonly socketOpen: (args: {
@@ -319,7 +321,7 @@ export function mountCompanionOverlayDocument(
   };
 
   let workArea = normalizeWorkArea(bootstrap.workArea);
-  const { openMainWindow, setSnoozed, setPreferences, selectDisplay } = bridge.companion;
+  const { openMainWindow, setSnoozed, setPreferences, selectDisplay, dragToDisplay } = bridge.companion;
   let passes = true;
   const shape = bootstrap.platform === "win32"
     ? watchOverlayShape(rootEl, () => workArea, (rects) => bridge.companion.setPointerPassthrough({ passthrough: passes, shape: rects }))
@@ -366,8 +368,12 @@ export function mountCompanionOverlayDocument(
           void bridge.companion.wordsShown?.().catch(() => {});
         },
         isPointerPressed: bridge.companion.pointerPressed && (async () => (await bridge.companion.pointerPressed!()).pressed),
-        onPositionChange(position) {
-          void bridge.companion.savePosition?.(position).catch(() => {});
+        onPositionChange(position, anchor) {
+          void bridge.companion.savePosition?.({ ...position, anchor }).catch(() => {});
+        },
+        onDragToDisplay: dragToDisplay && ((displayId) => dragToDisplay({ displayId })),
+        onDisplayDrawn() {
+          void bridge.companion.displayDrawn?.().catch(() => {});
         },
         onResetPosition() {
           void bridge.companion.resetPosition?.({}).catch(() => {});

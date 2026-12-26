@@ -43,6 +43,8 @@ export interface CompanionDisplayDescriptor {
   readonly id: number;
   readonly label: string;
   readonly active: boolean;
+  /** 모니터 전체의 화면 좌표. 제독을 끌고 넘어갈 이웃을 찾는 데 쓴다. */
+  readonly bounds?: Pick<CompanionWorkArea, "x" | "y" | "width" | "height"> | undefined;
 }
 
 /** 제독의 키(CSS px). `auto`는 화면 크기에 맞춘 30~45다. */
@@ -271,7 +273,14 @@ export interface CompanionOverlayHostCallbacks {
   readonly onWordsShown?: (() => void) | undefined;
   /** 이 화면이 모르는 곳에서 마우스 단추를 누르고 있는가. 화면 밖의 앱 위에도 뜨는 쪽만 준다. */
   readonly isPointerPressed?: (() => Promise<boolean>) | undefined;
-  readonly onPositionChange?: ((position: CompanionSavedPosition) => void) | undefined;
+  readonly onPositionChange?: ((position: CompanionSavedPosition, anchor: CompanionAnchorPoint) => void) | undefined;
+  /**
+   * 끄는 커서가 다른 모니터로 넘어갔다. 호스트는 창을 그 모니터로 옮기고 새 작업 영역을 준다.
+   * 주지 않으면 제독은 지금 자리를 벗어나지 않는다.
+   */
+  readonly onDragToDisplay?: ((displayId: number) => Promise<unknown>) | undefined;
+  /** 옮겨 간 창에 제독을 그렸다. */
+  readonly onDisplayDrawn?: (() => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
   readonly onResetPosition?: (() => void) | undefined;

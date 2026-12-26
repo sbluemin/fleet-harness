@@ -267,6 +267,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.selectDisplay": () => ({ ok: true }),
+    "companion.dragToDisplay": () => ({ ok: true }),
+    "companion.displayDrawn": () => ({ ok: true }),
   };
 }
 

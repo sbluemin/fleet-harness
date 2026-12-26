@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Fleet Chrome",
   "description": "Connects your Chrome session to Fleet Console.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "icons": {
     "16": "icon-16.png",
     "32": "icon-32.png",

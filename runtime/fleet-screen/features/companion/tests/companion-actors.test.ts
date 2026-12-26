@@ -1051,13 +1051,24 @@ describe("desktop companion Admiral", () => {
       clientY: number,
       pointerId = 1,
     ): MouseEvent => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
+      const event = new MouseEvent(type, {
+        bubbles: true, cancelable: true, button: 0, clientX, clientY,
+        screenX: workArea.x + clientX * activeZoom, screenY: workArea.y + clientY * activeZoom,
+      });
       Object.defineProperty(event, "pointerId", { value: pointerId });
       act(() => {
         target.dispatchEvent(event);
       });
       return event;
     };
+
+    // A second display to the left, so its coordinates are negative.
+    const leftArea: CompanionWorkArea = { x: -1920, y: 30, width: 1920, height: 1050, scaleFactor: 1 };
+    const displaysAt = (activeId: number) => [
+      { id: 1, label: "Main", active: activeId === 1, bounds: { x: 0, y: 0, width: 2560, height: 1440 } },
+      { id: 2, label: "Left", active: activeId === 2, bounds: { x: -1920, y: 0, width: 1920, height: 1080 } },
+    ];
+    const drops: { readonly position: CompanionSavedPosition; readonly anchor: CompanionChatRequest["anchor"] }[] = [];
 
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -1106,6 +1117,12 @@ describe("desktop companion Admiral", () => {
               },
               onTalk(event, { anchor }) {
                 selections.push({ event, anchor });
+              },
+              onPositionChange(position, anchor) {
+                drops.push({ position, anchor });
+              },
+              async onDragToDisplay(displayId) {
+                act(() => mounted.update({ workArea: leftArea, displays: displaysAt(displayId) }));
               },
             },
           },
@@ -1229,6 +1246,35 @@ describe("desktop companion Admiral", () => {
       dispatchPointer(window, "pointermove", 24 * 1.2, 24 * 1.2, 3);
       expect(runtimeHandle!.getPerfStats().admiral?.hovered).toBe(false);
       expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(true);
+
+      // 4) With no display beside it the Admiral stops at the edge; with one, the drag carries it across and it stays where it is let go.
+      const toCss = (value: number): number => value * 1.2;
+      const dragTo = async (screenX: number): Promise<void> => {
+        dispatchPointer(window, "pointermove", toCss(screenX), toCss(600), 4);
+        await act(async () => {});
+        for (let i = 0; i < 4; i += 1) flushFrame(16);
+      };
+      const grab = (): void => {
+        const at = runtimeHandle!.getPerfStats().admiral!;
+        dispatchPointer(canvas!, "pointerdown", toCss(at.hitX), toCss(at.hitY), 4);
+      };
+      grab();
+      await dragTo(-300);
+      expect(runtimeHandle!.getPerfStats().admiral!.x).toBeGreaterThan(0);
+      dispatchPointer(window, "pointerup", toCss(-300), toCss(600), 4);
+      flushFrame(16);
+      expect(drops.at(-1)!.position.xRatio).toBeGreaterThan(0);
+
+      act(() => mounted.update({ displays: displaysAt(1) }));
+      grab();
+      await dragTo(-300);
+      const carried = runtimeHandle!.getPerfStats().admiral!;
+      expect(carried.dragging).toBe(true);
+      expect(Math.abs(carried.x - (leftArea.width - 300))).toBeLessThanOrEqual(30);
+      dispatchPointer(window, "pointerup", toCss(-300), toCss(600), 4);
+      flushFrame(16);
+      expect(drops.at(-1)!.position.xRatio).toBeCloseTo((leftArea.width - 300) / leftArea.width, 1);
+      expect(Math.abs(drops.at(-1)!.anchor.x - (leftArea.width - 300))).toBeLessThanOrEqual(30);
 
       await act(async () => {
         mounted.unmount();
