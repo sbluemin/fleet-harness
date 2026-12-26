@@ -280,6 +280,22 @@ function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
   window.getSelection()?.collapse(...editorPoint(root, targetOffset));
 }
 
+// 직접 복원한 커서와 IME 확정 위치는 브라우저가 자동으로 보여 주지 않을 수 있다.
+// 입력창 높이가 바뀐 뒤 대화 목록은 그대로 두고 편집기 안에서만 스크롤한다.
+function revealCaretAfterLayout(root: HTMLElement): void {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== root || root.scrollHeight <= root.clientHeight) return;
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed || !selection.rangeCount || !root.contains(selection.anchorNode)) return;
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    if (!caret.height) return;
+    const top = root.getBoundingClientRect().top + root.clientTop;
+    const bottom = top + root.clientHeight;
+    if (caret.bottom > bottom) root.scrollTop += Math.ceil(caret.bottom - bottom);
+    else if (caret.top < top) root.scrollTop -= Math.ceil(top - caret.top);
+  });
+}
+
 function ensureTrailingSentinelBr(root: HTMLElement): void {
   const last = root.lastChild;
   const needsSentinel = Boolean(last && isRealNewlineBr(last));
@@ -350,7 +366,10 @@ function renderNodesToDom(root: HTMLElement, nodes: readonly ComposerEditorNode[
   }
   ensureTrailingSentinelBr(root);
   root.classList.toggle("is-empty", isEditorEmpty(nodes));
-  if (typeof caretOffset === "number") restoreCaretOffset(root, caretOffset);
+  if (typeof caretOffset === "number") {
+    restoreCaretOffset(root, caretOffset);
+    revealCaretAfterLayout(root);
+  }
 }
 
 function dropRangeFromPoint(x: number, y: number): Range | null {
@@ -946,6 +965,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       composingRef.current = false;
       compositionDirtyNotifiedRef.current = false;
       const nodes = emitFromDom();
+      if (rootRef.current) revealCaretAfterLayout(rootRef.current);
       rememberSelection();
       latest.current.onCompositionEnd?.();
       const pending = pendingImeCommitRef.current;
