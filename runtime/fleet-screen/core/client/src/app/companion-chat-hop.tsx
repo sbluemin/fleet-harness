@@ -527,7 +527,6 @@ export function CompanionChatHop({
       lastTargetRef.current = latestStart.kind;
       placeActorBase({ x: latestStart.spot.x, y: latestStart.spot.y, size: MAX_ACTOR_CANVAS_PX });
       setWaitingPaint(false);
-      setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
       hop.start({
         from: latestStart.spot,
         to: readHomeSpot,
@@ -535,6 +534,11 @@ export function CompanionChatHop({
         rest: "hold",
         reducedMotion: false,
         onDone: handleCloseDone,
+      });
+      // 비행 아바타를 두 프레임 먼저 합성한 뒤에 실제 상단·첫 화면 아바타를 숨겨 빈 프레임을 막는다.
+      waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+        if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
+        setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
       });
     };
     if (reversing && isAvatarPainted(actorRef.current)) {
