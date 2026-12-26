@@ -38,6 +38,7 @@ import { registerAdmiralContextRail } from "../../../../features/admiral/client/
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { prewarmAdmiral3D } from "../../../../features/admiral/client/admiral-3d-renderer.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
@@ -241,8 +242,8 @@ export interface CompanionChatOptions {
   readonly onResize?: (resize: CompanionChatResize) => void;
   /** 카드를 끌어 옮기고 있다. */
   readonly onMove?: (move: CompanionChatMoveEvent) => void;
-  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. */
-  readonly onChatHop?: (hop: CompanionChatHopEvent) => void;
+  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. `drawn`은 떠 있던 제독을 내린 뒤에 끝나는 약속을 돌려줄 수 있다. */
+  readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -774,7 +775,7 @@ function CompanionChatApp({
   readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
   readonly onResize: ((resize: CompanionChatResize) => void) | undefined;
   readonly onMove: ((move: CompanionChatMoveEvent) => void) | undefined;
-  readonly onChatHop: ((hop: CompanionChatHopEvent) => void) | undefined;
+  readonly onChatHop: ((hop: CompanionChatHopEvent) => void | Promise<unknown>) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
@@ -1716,6 +1717,14 @@ export function mountCompanionChat(
     ...descriptor,
     id: `${quotaClient.id}:${descriptor.id}`,
   }));
+
+  // 숨긴 채 미리 만들어 둔 채팅 창에서 3D 셰이더·GPU 파이프라인을 1회 예열해 첫 열기 대기 시간을 줄인다.
+  if (typeof window !== "undefined") {
+    const prewarmTimer = window.setTimeout(() => {
+      if (!unmounted) prewarmAdmiral3D();
+    }, 0);
+    cleanups.push(() => window.clearTimeout(prewarmTimer));
+  }
 
   const reactRoot: Root = createRoot(root);
   reactRoot.render(

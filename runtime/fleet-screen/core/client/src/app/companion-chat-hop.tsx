@@ -133,6 +133,12 @@ function isAvatarPainted(container: Element | null): boolean {
 
 const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
+/** 창을 열 때. 3D의 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로, 그려지기 전에는 넘겨받지 않는다. */
+const OPEN_PAINT_WAIT_MS = Number.POSITIVE_INFINITY;
+/** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
+const SEAT_PAINT_WAIT_MS = 5_000;
+/** 대형 창 합성이 한 장 멈칫해도 비행 궤적이 건너뛰지 않도록 프레임당 최대 진행 시각을 제한한다. */
+const CHAT_HOP_MAX_STEP_MS = 34;
 const DRAWN_DELAY_FRAMES = 2;
 const MAX_ACTOR_CANVAS_PX = 112;
 
@@ -157,8 +163,11 @@ export interface CompanionChatHopProps {
   readonly shellRef: RefObject<HTMLElement | null>;
   readonly request: ChatAvatarHopRequest;
   readonly admiralFace: AdmiralAvatarProps;
-  /** 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다. */
-  readonly onDrawn?: (() => void) | undefined;
+  /**
+   * 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다.
+   * 약속을 돌려주면 떠 있던 제독이 내려갈 때까지 제자리에서 기다렸다가 떠난다.
+   */
+  readonly onDrawn?: (() => void | Promise<unknown>) | undefined;
   /** 열기 이동이 도착해 실제 아바타가 드러났다. */
   readonly onLanded?: (() => void) | undefined;
   /** 닫기 이동이 원래 자리까지 끝났다. */
@@ -340,10 +349,21 @@ export function CompanionChatHop({
     if (phase === "open") {
       releaseOpenFlag();
       releaseOpenFlagRef.current = trackOpenHop(true);
-      const notifyDrawnOnce = (): void => {
-        if (drawnSentForSeqRef.current === seq || document.hidden) return;
+      const notifyDrawnOnce = (): void | Promise<unknown> => {
+        if (drawnSentForSeqRef.current === seq || document.hidden) return undefined;
         drawnSentForSeqRef.current = seq;
-        callbacksRef.current.onDrawn?.();
+        return callbacksRef.current.onDrawn?.();
+      };
+      /** 떠 있던 제독을 내려 달라고 알리고, 내려간 뒤에 잇는다. */
+      const handOver = (next: () => void): void => {
+        const lowered = notifyDrawnOnce();
+        if (!lowered) {
+          next();
+          return;
+        }
+        void lowered.then(() => {
+          if (layerRef.current === layer && lastSeqRef.current === seq && lastPhaseRef.current === "open") next();
+        });
       };
 
       const readTarget = (): AvatarHopSpot | null => {
@@ -389,14 +409,13 @@ export function CompanionChatHop({
               }
               // 바탕화면 제독을 내리는 신호를 먼저 보내고 한 프레임 뒤 대상 아바타를 드러내 콘솔의 두 프레임 겹침을 막는다.
               releaseOpenFlag();
-              notifyDrawnOnce();
-              waitFramesThen(1, () => {
+              handOver(() => waitFramesThen(1, () => {
                 if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
                 hideHop();
                 callbacksRef.current.onLanded?.();
-              });
+              }));
             },
-            TARGET_WAIT_MS,
+            OPEN_PAINT_WAIT_MS,
           );
         };
         const armCalmHiddenWait = (): void => {
@@ -431,7 +450,7 @@ export function CompanionChatHop({
 
       if (!hop) return;
 
-      const firstTarget = readTarget();
+      readTarget();
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
       if (!reversing) {
         const startSpot = from ?? homeSpot;
@@ -452,7 +471,7 @@ export function CompanionChatHop({
             hideHop();
             callbacksRef.current.onLanded?.();
           },
-          PAINT_WAIT_MS,
+          SEAT_PAINT_WAIT_MS,
         );
       };
 
@@ -472,24 +491,30 @@ export function CompanionChatHop({
         }
         if (reversing && hop.isActive()) {
           notifyDrawnOnce();
-          hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
+          hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
           return;
         }
-        hop.start({
-          ...(reversing ? {} : { from: from ?? homeSpot }),
-          to: readTarget,
-          kind: "hop",
-          rest: "hold",
-          reducedMotion: false,
-          onDone: handleOpenDone,
-        });
-        // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
-        if (drawnSentForSeqRef.current !== seq) {
-          waitFramesThen(DRAWN_DELAY_FRAMES, () => {
-            if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
-            notifyDrawnOnce();
+        const fly = (): void => {
+          hop.start({
+            to: readTarget,
+            kind: "hop",
+            rest: "hold",
+            reducedMotion: false,
+            maxStepMs: CHAT_HOP_MAX_STEP_MS,
+            onDone: handleOpenDone,
           });
+        };
+        if (!reversing) hop.start({ from: from ?? homeSpot, to: () => null, rest: "hold", reducedMotion: false });
+        if (drawnSentForSeqRef.current === seq) {
+          fly();
+          return;
         }
+        // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
+        // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
+        waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
+          handOver(fly);
+        });
       };
 
       const startOpenFlight = (): void => {
@@ -497,13 +522,18 @@ export function CompanionChatHop({
         if (document.hidden) return;
         visibilityOffRef.current?.();
         visibilityOffRef.current = null;
+        if (waitTimerRef.current) {
+          window.clearTimeout(waitTimerRef.current);
+          waitTimerRef.current = 0;
+        }
         if (reversing && hop.isActive()) {
           launchOpenNow();
           return;
         }
         setWaitingPaint(true);
         waitPaintedThen(
-          () => actorRef.current,
+          // 앉을 자리도 있어야 뜬다. 창의 속이나 3D 첫 장이 늦어도 떠나기 전의 제독이 서 있는다.
+          () => (readTarget() ? actorRef.current : null),
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             if (document.hidden) {
@@ -517,7 +547,7 @@ export function CompanionChatHop({
             }
             launchOpenNow();
           },
-          PAINT_WAIT_MS,
+          OPEN_PAINT_WAIT_MS,
         );
       };
 
@@ -544,17 +574,6 @@ export function CompanionChatHop({
         return;
       }
 
-      if (!firstTarget) {
-        waitTimerRef.current = window.setTimeout(() => {
-          waitTimerRef.current = 0;
-          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-          if (findOpenTarget(shellRef.current, layer)) return;
-          hop.cancel();
-          notifyDrawnOnce();
-          hideHop();
-          callbacksRef.current.onLanded?.();
-        }, TARGET_WAIT_MS);
-      }
       startOpenFlight();
       return;
     }
@@ -581,7 +600,7 @@ export function CompanionChatHop({
     if (reversing && hop.isActive()) {
       setWaitingPaint(false);
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: false, closing: true });
-      hop.reverse({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, onDone: handleCloseDone });
+      hop.reverse({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleCloseDone });
       return;
     }
 
@@ -602,6 +621,7 @@ export function CompanionChatHop({
         kind: "fold",
         rest: "hold",
         reducedMotion: false,
+        maxStepMs: CHAT_HOP_MAX_STEP_MS,
         onDone: handleCloseDone,
       });
       // 비행 아바타를 두 프레임 먼저 합성한 뒤에 실제 상단·첫 화면 아바타를 숨겨 빈 프레임을 막는다.

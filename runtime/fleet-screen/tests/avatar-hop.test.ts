@@ -273,4 +273,44 @@ describe("createAvatarHop", () => {
     expect(hop.current()).toEqual({ x: 400, y: 0, size: 40 });
     hop.dispose();
   });
+
+  it("preserves exact wall-clock behavior without maxStepMs, clamps hitches with maxStepMs, and finishes at the wall cap", () => {
+    const frames = createFakeFrames();
+    const elDefault = document.createElement("div");
+    const elClamped = document.createElement("div");
+    document.body.append(elDefault, elClamped);
+    const defaultResults: AvatarHopResult[] = [];
+    const clampedResults: AvatarHopResult[] = [];
+    const home: AvatarHopSpot = { x: 0, y: 0, size: 40 };
+    const dest: AvatarHopSpot = { x: 400, y: 0, size: 80 };
+
+    const hopDefault = createAvatarHop(elDefault, { base: home });
+    const hopClamped = createAvatarHop(elClamped, { base: home });
+
+    // Without maxStepMs: a 500ms hitch advances the full wall-clock duration and jumps near/to arrival.
+    hopDefault.start({ from: home, to: dest, durationMs: 500, reducedMotion: false, onDone: (r) => defaultResults.push(r) });
+    // With maxStepMs: the same 500ms hitch advances only 34ms of flight progress.
+    hopClamped.start({ from: home, to: dest, durationMs: 500, maxStepMs: 34, reducedMotion: false, onDone: (r) => clampedResults.push(r) });
+
+    frames.step(500);
+    expect(defaultResults).toEqual([{ outcome: "arrived", at: "to", spot: dest }]);
+    expect(clampedResults).toEqual([]);
+    const afterHitch = hopClamped.current()!;
+    expect(afterHitch.x).toBeGreaterThan(0);
+    expect(afterHitch.x).toBeLessThan(40);
+
+    // Normal 16ms frames advance smoothly without skipping.
+    frames.step(16);
+    const nextSpot = hopClamped.current()!;
+    expect(nextSpot.x).toBeGreaterThan(afterHitch.x);
+    expect(nextSpot.x).toBeLessThan(80);
+
+    // Prolonged stalls still settle cleanly at the wall-clock safety cap (duration * 2.5 = 1250ms).
+    frames.step(800);
+    expect(clampedResults).toEqual([{ outcome: "arrived", at: "to", spot: dest }]);
+    expect(hopClamped.current()).toEqual(dest);
+
+    hopDefault.dispose();
+    hopClamped.dispose();
+  });
 });

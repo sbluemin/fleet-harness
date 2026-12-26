@@ -413,6 +413,77 @@ describe("CompanionChatHop calm hidden-window handoff", () => {
       await act(async () => { vi.advanceTimersByTime(1000); });
       expect(onDrawn).not.toHaveBeenCalled();
       expect(onLanded).toHaveBeenCalledTimes(1);
+
+      // 3. 3D 불가(jsdom 폴백) + 모션 활성: prewarmAdmiral3D가 안전히 무시되고 폴백 아바타가 onDrawn 약속을 기다린 뒤 출발·착지한다.
+      const { prewarmAdmiral3D } = await import("../features/admiral/client/admiral-3d-renderer.js");
+      expect(() => prewarmAdmiral3D()).not.toThrow();
+      delete document.documentElement.dataset.reduceMotion;
+      hidden = false;
+      onDrawn.mockClear();
+      onLanded.mockClear();
+      let resolveLowered: (() => void) | null = null;
+      onDrawn.mockImplementation(() => new Promise<void>((resolve) => { resolveLowered = resolve; }));
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "open", seq: 3, anchor: { x: 400, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+          />,
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(32);
+        flushRafs(6);
+      });
+      expect(onDrawn).toHaveBeenCalledTimes(1);
+      expect(onLanded).not.toHaveBeenCalled();
+      await act(async () => {
+        resolveLowered?.();
+        await Promise.resolve();
+        for (let step = 0; step < 30; step += 1) {
+          vi.advanceTimersByTime(32);
+          flushRafs(2);
+        }
+      });
+      expect(onLanded).toHaveBeenCalledTimes(1);
+
+      // 4. 앉을 자리가 끝내 없는 창(연결 끊김 등): 대기 중 바탕화면 제독을 내리지 않고, 나중에 자리가 생기면 비로소 출발한다.
+      header.remove();
+      onDrawn.mockReset();
+      onLanded.mockClear();
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "open", seq: 4, anchor: { x: 400, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+          />,
+        );
+      });
+      await act(async () => {
+        for (let step = 0; step < 150; step += 1) {
+          vi.advanceTimersByTime(16);
+          flushRafs(1);
+        }
+      });
+      expect(onDrawn).not.toHaveBeenCalled();
+      expect(onLanded).not.toHaveBeenCalled();
+
+      // 연결이 돌아와 상단 아바타가 나타나면 대기하던 이동이 출발해 착지한다.
+      shell.appendChild(header);
+      await act(async () => {
+        for (let step = 0; step < 40; step += 1) {
+          vi.advanceTimersByTime(32);
+          flushRafs(2);
+        }
+      });
+      expect(onDrawn).toHaveBeenCalledTimes(1);
+      expect(onLanded).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());
       shell.remove();
