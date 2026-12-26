@@ -154,6 +154,8 @@ function AdmiralReportGlyph() {
 }
 
 function AdmiralDelegationEntry({
+  compact,
+  taskTitle,
   entry,
   liveDelegation,
   recovery,
@@ -161,6 +163,8 @@ function AdmiralDelegationEntry({
   receivedAt,
   language,
 }: {
+  readonly compact: boolean;
+  readonly taskTitle: string | undefined;
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
   readonly liveDelegation: AdmiralDelegation | undefined;
   readonly recovery: "recovered" | "superseded" | null;
@@ -242,6 +246,12 @@ function AdmiralDelegationEntry({
           <span className="admiral-delegation-strip-summary">{summaryText}</span>
         ) : null}
       </div>
+      {compact && liveDelegation?.request ? (
+        <details className="admiral-request">
+          <summary>{taskTitle && <strong>{taskTitle} · </strong>}{t("admiral.conversation.request")}</summary>
+          <div>{liveDelegation.request}</div>
+        </details>
+      ) : null}
       <div className="admiral-delegation-actions">
         {openAsks.length > 0 ? (
           <button
@@ -265,7 +275,7 @@ function AdmiralDelegationEntry({
               ? t("admiral.rail.action.openObjective")
               : isTaskforce
                 ? t("admiral.rail.action.openTaskforce")
-                : t("admiral.rail.action.openCommodore")}
+                : t(compact ? "admiral.conversation.chat" : "admiral.rail.action.openCommodore")}
         </button>
       </div>
     </div>
@@ -388,6 +398,43 @@ function formatApprovalError(code: string, language: AdmiralLanguage): string {
     return t("admiral.approval.error.target_missing");
   }
   return t("admiral.approval.error.failed");
+}
+
+function MobileApprovals({ approvals, language }: {
+  readonly approvals: readonly AdmiralApproval[];
+  readonly language: AdmiralLanguage;
+}) {
+  const t = getAdmiralT(language);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const index = approvals.findIndex((item) => item.id === selected);
+  const current = approvals[index];
+  const label = t("admiral.approval.pending", { n: approvals.length });
+  // 처리된 자리에서 다음 건을 잘못 누르지 않도록 목록이 바뀌어도 번호 대신 승인 ID를 유지한다.
+  useEffect(() => {
+    if (current && !dialog.current?.open) dialog.current?.showModal();
+    else if (!current) dialog.current?.close();
+  }, [current?.id]);
+
+  return (
+    <div className="admiral-mobile-approvals">
+      <button type="button" aria-haspopup="dialog" onClick={() => setSelected(approvals[0]!.id)}>
+        {label}
+      </button>
+      {!current && <AdmiralApprovalDeck approvals={approvals} language={language} />}
+      <dialog ref={dialog} aria-label={label} onClose={() => setSelected(null)}>
+        <div className="admiral-approval-nav">
+          <button type="button" onClick={() => dialog.current?.close()}>{t("admiral.approval.close")}</button>
+          {approvals.length > 1 && <>
+            <button type="button" disabled={index <= 0} onClick={() => setSelected(approvals[index - 1]!.id)}>{t("admiral.approval.previous")}</button>
+            <span aria-live="polite">{index + 1}/{approvals.length}</span>
+            <button type="button" disabled={index >= approvals.length - 1} onClick={() => setSelected(approvals[index + 1]!.id)}>{t("admiral.approval.next")}</button>
+          </>}
+        </div>
+        {current && <AdmiralApprovalDeck approvals={[current]} language={language} />}
+      </dialog>
+    </div>
+  );
 }
 
 /** 제독의 위임 승인 — 제독 대화와 승인 목록이 같은 카드를 쓴다. */
@@ -668,6 +715,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     () => new Map(delegations.map((item) => [item.id, item] as const)),
     [delegations],
   );
+  const taskTitles = useMemo(() => new Map(state?.tasks.map((task) => [task.id, task.title])), [state?.tasks]);
   const linkOpen = useLinkOpenChoice({ commodoreId: "", language });
   const onLinkClick = useMemo(
     () => createChatLinkInterceptor(linkOpen.choose, () => false),
@@ -762,6 +810,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           break;
         case "delegation": {
           const entryId = `a${entry.seq}`;
+          const live = delegationsById.get(entry.delegationId);
           const formattedSummary = formatAdmiralAttentionReason(entry.summary, language) ?? entry.summary;
           out.push({
             kind: "note",
@@ -770,9 +819,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
             text: `${entry.commodoreAlias} · ${formattedSummary}`,
             render: (
               <AdmiralDelegationEntry
+                compact={compact}
                 entry={entry}
-                liveDelegation={delegationsById.get(entry.delegationId)}
-                recovery={delegationRecoveryStatus(delegationsById.get(entry.delegationId) ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}
+                taskTitle={live ? taskTitles.get(live.taskId) : undefined}
+                liveDelegation={live}
+                recovery={delegationRecoveryStatus(live ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}
                 taskforces={state?.taskforces}
                 receivedAt={getAdmiralEntryReceivedAt(entryId)}
                 language={language}
@@ -823,7 +874,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     }
 
     return out;
-  }, [snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+  }, [compact, taskTitles, snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
@@ -916,7 +967,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       onClick={handlePlanPick}
     >
       {serverPlan.name ? <strong>〈{serverPlan.name}〉</strong> : null}
-      <span>{t("admiral.plan.resume")}</span>
+      <span>{t(compact && serverPlan.proposal?.options.length ? "admiral.plan.answer" : "admiral.plan.resume")}</span>
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>
   ) : null;
@@ -932,7 +983,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         />
       ) : null}
       {pendingApprovals.length > 0 ? (
-        <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
+        compact ? <MobileApprovals approvals={pendingApprovals} language={language} />
+          : <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
       ) : null}
       {/* 선택지는 입력창과 한 몸으로 붙으므로 표시는 그 위에 둔다. */}
       {planResumeNode}
@@ -948,6 +1000,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         </div>
       ) : null}
       <AdmiralComposer
+        compact={compact}
         composer={composer}
         language={language}
         slashCommands={composerOnly ? undefined : slashCommands}
@@ -974,6 +1027,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       className="objectives-commodore-conversation admiral-conversation-shell"
       style={admiralAccent}
       data-chat-width={chatWidth}
+      data-compact={compact || undefined}
       data-testid="admiral-shell"
     >
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
