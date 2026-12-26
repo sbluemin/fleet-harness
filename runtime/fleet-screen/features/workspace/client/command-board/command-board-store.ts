@@ -17,7 +17,7 @@ import { setContextFlyout } from "../conversation/context-rail/store.js";
  * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
  * `bindFlowWindow`로 묶인 쪽이 맡는다. 가운데 칸은 건드리지 않는다.
  *
- * - `open`·`selectedCommodores`·대화 표면 nonce 기준선은 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
+ * - `open`·`selectedCommodores`는 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
  */
 

@@ -14,7 +14,6 @@ import { leaveWorldForFlow, readCenterScreen } from "./flow-world-return.js";
 const ConsoleAdmiralLayer = lazy(() => import("./console-admiral-layer.js"));
 const ConsoleFlowDoor = lazy(() => import("./console-flow-door.js"));
 
-
 /**
  * 콘솔 안의 제독. 바탕화면 컴패니언의 아바타와 대화창을 콘솔 화면 위에 그대로 세운다.
  * 콘솔 창이 떠 있는 동안 바탕화면 컴패니언은 스스로 숨는다.

@@ -409,13 +409,13 @@ function CompanionAdmiralStageContent({
   const partnerName = useCommodoreName(commodoreId ?? "", ct);
   const memberSessions = useTaskforceContextSessions(partner?.members, language === "ko" ? "ko" : "en", turnTo);
   const session: ContextRailSession = partnerId === null
-    ? admiralContextSession(t("admiral.name"), snap.state?.run.context, language)
+    ? admiralContextSession(admiralName, snap.state?.run.context, language)
     : commodoreId === null
       ? { id: UNIFIED_CONTEXT_KEY, name: partner?.name ?? "", role: "commodore", measure: peakSessionOf(memberSessions).measure, focus: false }
       : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
   const star = snap.state?.star;
   const admiralFace = readAdmiralFace(snap);
-  const backName = partner?.name ?? t("admiral.name");
+  const backName = partner?.name ?? admiralName;
   useLayoutEffect(() => { onWayBack({ name: backName, go: () => backToChat(partnerId) }); }, [backName, backToChat, onWayBack, partnerId]);
   const partnerRail = useMemo<ContextRailScope>(() => partnerId === null
     ? ADMIRAL_RAIL_SCOPE

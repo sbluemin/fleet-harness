@@ -1434,7 +1434,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   readonly theme: ConversationSurfaceContext["theme"];
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
-  /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, tail 은 알림 종 바로 오른쪽에 선다. */
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1608,7 +1607,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly browserSurfaceOpen: boolean;
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
-  /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 선다. */
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {

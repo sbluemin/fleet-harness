@@ -213,8 +213,7 @@ export function ObjectiveRecordsSideBar({
     registry.theWorld.getContext,
   );
   const activeStageViewId = useActiveStageViewId();
-  const stageViewOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
-  const stageOverlayOpen = stageViewOpen;
+  const stageOverlayOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
   const panel = useObjectivePanelState(surfaceOwner);
   const selectedObjectiveFor = (owner: string) => {
     if (stageOverlayOpen) return null;
@@ -622,7 +621,7 @@ export function ObjectiveRecordsSideBar({
     if (!consumed) return;
     clearCommandBoardWorldReturn(activeServerStore);
     registry.theWorld.unload();
-    if (stageViewOpen) closeStageView();
+    if (stageOverlayOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
       if (targetRecord?.commodoreId === consumed.commodoreId) {
@@ -638,7 +637,7 @@ export function ObjectiveRecordsSideBar({
     if (targetCommodore) {
       openCommodoreConversation(targetCommodore.commodoreId);
     }
-  }, [activeServerStore, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
+  }, [activeServerStore, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageOverlayOpen]);
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];

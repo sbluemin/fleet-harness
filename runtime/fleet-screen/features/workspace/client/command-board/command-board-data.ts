@@ -632,7 +632,7 @@ export function useCommandBoardData(hydrate = true): {
   return { commodores, sectionBuckets, items, openAsks: openAsksList, personObjectiveIds, counts };
 }
 
-/** 좌측 사이드바 고정 행이 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). */
+/** 모바일 도구와 더 월드가 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). */
 export function useCommandBoardCounts(): CommandBoardCounts {
   return useCommandBoardData(false).counts;
 }
