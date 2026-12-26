@@ -74,12 +74,19 @@
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .admiral-composer-input-row {
   position: relative;
+  align-items: center;
   min-height: 48px;
-  padding: 6px 8px 6px 52px;
+  padding: 6px 6px 6px 46px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-chat .fc-composer-capsule .fc-composer-plus {
+  width: 44px;
 }
 
 :root[data-view-mode="mobile"] .mobile-admiral-chat .fc-composer-input {
+  field-sizing: content;
   min-height: 24px;
+  padding: 2px 0;
   line-height: 1.4;
-  font-size: var(--m-fs-list);
+  font-size: var(--m-fs-secondary);
 }

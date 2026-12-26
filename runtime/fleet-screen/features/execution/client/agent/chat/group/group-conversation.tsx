@@ -1264,7 +1264,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   const topEntriesHere = composerTopEntries && !desktopDock;
   const keepWorkingChip = desktopDock && inlineWorking && inlineWorkingRow === "persistent"
     && workingCapsule === "commodore" && snapshot.working.length > 0 && !decisionInTop;
-  const topRowHere = !desktopDock || composerLead !== null || snapshot.working.length > 0;
+  const topRowHere = composerLead !== null || snapshot.working.length > 0;
 
   const renderItemAt = (index: number): React.ReactNode => {
     const item = items[index]!;

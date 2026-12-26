@@ -16,6 +16,7 @@ import { useComposerAttachmentInput } from "../../composer-primitives/attachment
 
 import { useComposerPlusMenu } from "./use-composer-plus-menu.js";
 import { getT } from "../i18n/index.js";
+import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
 import type { AgentChatCatalog, AgentChatQueueEntry } from "./chat-events.js";
 import { ChatComposerDeck, renderComposerSpans } from "./composer-deck-view.js";
 import { applyDeckPick, buildDeckSections, flattenDeckRows, readConsoleCommand, readDeckToken, readResolvedTokenRanges } from "./composer-deck.js";
@@ -473,6 +474,8 @@ export function AgentChatComposer({
     ? `${t("terminal.chat.composerHintQueue")} · ${t("terminal.chat.composerHintStop")} · ${t("terminal.chat.composerHintNewline")}`
     : `${t("terminal.chat.composerHintEnter")} · ${t("terminal.chat.composerHintNewline")}`;
 
+  // 모바일 독: 좌표(모델·강도 알약)는 상자 안 아래 줄로 내려가고, 표시줄에는 알림과 작업 선반만 남는다.
+  const mobileSurface = useMobileSurface();
   const attachmentEntry = (
     <span className="agent-chat-composer-plus-root" ref={plusRootRef}>
       {menuOpen ? (
@@ -495,14 +498,25 @@ export function AgentChatComposer({
   const ledgeNode = ledge !== undefined ? ledge(notice !== null) : null;
   return (
     <div className="agent-chat-composer" ref={composerRef}>
-      {/* 표시줄 — 상자 밖 한 줄. 좌표(읽기 전용 표식)와 백그라운드 작업 선반이 선다; 오류 알림은
-          좌표 자리를 잠시 빌린다. */}
-      <div className="agent-chat-composer-meta">
-        {notice !== null ? (
-          <span className="agent-chat-composer-error" role="alert">{notice}</span>
-        ) : coordinate}
-        {ledgeNode ?? <span className="agent-chat-composer-gap" aria-hidden="true" />}
-      </div>
+      {mobileSurface ? (
+        notice !== null || ledgeNode !== null ? (
+          <div className="agent-chat-composer-meta">
+            {notice !== null ? <span className="agent-chat-composer-error" role="alert">{notice}</span> : null}
+            {ledgeNode}
+          </div>
+        ) : null
+      ) : (
+        <>
+          {/* 표시줄 — 상자 밖 한 줄. 좌표(읽기 전용 표식)와 백그라운드 작업 선반이 선다; 오류 알림은
+              좌표 자리를 잠시 빌린다. */}
+          <div className="agent-chat-composer-meta">
+            {notice !== null ? (
+              <span className="agent-chat-composer-error" role="alert">{notice}</span>
+            ) : coordinate}
+            {ledgeNode ?? <span className="agent-chat-composer-gap" aria-hidden="true" />}
+          </div>
+        </>
+      )}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
         ref={frameRef}
@@ -577,7 +591,7 @@ export function AgentChatComposer({
           <ComposerQuoteTray store={draftState.quotes} t={ct} disabled={disabled || sending} onDone={() => inputRef.current?.focus()} />
           <ComposerAttachmentTray store={draftState.attachments} t={ct} disabled={disabled || sending} />
           <div className="agent-chat-composer-row">
-            {attachmentEntry}
+            {mobileSurface ? null : attachmentEntry}
             <span className="agent-chat-composer-input-wrap">
                 {highlightSpans.length > 0 ? (
                 <div className="agent-chat-composer-highlight" ref={highlightRef} aria-hidden="true">
@@ -643,6 +657,7 @@ export function AgentChatComposer({
                 onBlur={() => { rememberSelection(); setFocused(false); }}
               />
             </span>
+            {mobileSurface ? null : (
             <span className="agent-chat-composer-actions">
               {turnRunning ? (
                 // 중지와 다음 지시는 서로 배타적이지 않다. 현재 턴을 끊는 문과 그 뒤에 실행할 지시를
@@ -676,7 +691,36 @@ export function AgentChatComposer({
                 />
               )}
             </span>
+            )}
           </div>
+          {mobileSurface ? (
+            <div className="agent-chat-composer-tools">
+              {attachmentEntry}
+              {coordinate}
+              <span className="agent-chat-composer-gap" aria-hidden="true" />
+              {turnRunning ? (
+                <button
+                  type="button"
+                  className="agent-chat-composer-stop"
+                  disabled={stopping}
+                  onClick={() => { void stop(); }}
+                  aria-label={t("terminal.mobile.stop")}
+                >
+                  <MobileGlyph name="stop" />
+                </button>
+              ) : null}
+              {!turnRunning || canSend ? (
+                <ComposerSubmitButton
+                  className={`agent-chat-composer-send${turnRunning ? " is-queue" : ""}${canSend ? " is-armed" : ""}`}
+                  aria-disabled={!canSend || undefined}
+                  onClick={() => { if (canSend) void send(); else inputRef.current?.focus(); }}
+                  aria-label={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : t(turnRunning ? "terminal.mobile.queue" : "terminal.mobile.send")}
+                >
+                  <MobileGlyph name="send" strokeWidth={2.2} />
+                </ComposerSubmitButton>
+              ) : null}
+            </div>
+          ) : null}
         </ComposerField>
       </div>
     </div>

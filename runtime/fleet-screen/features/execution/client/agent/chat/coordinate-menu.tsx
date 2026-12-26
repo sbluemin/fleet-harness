@@ -17,7 +17,9 @@ import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromMod
 import { EffortTrack, resolveRowEffort } from "../../composer-primitives/effort-track.js";
 import { cancelAgentChatCoordinates, changeAgentChatCoordinates } from "../api.js";
 import { getT } from "../i18n/index.js";
+import { useMobileSurface } from "../mobile-surface.js";
 import type { AgentChatCoordinatePair } from "./chat-events.js";
+import { MobileCoordinateSheet } from "./mobile-coordinate-sheet.js";
 import { readAgentChatSessionCoordinates, type AgentChatSessionCoordinates } from "./session-coordinates.js";
 
 /** `/model`은 모델 목록부터, `/effort`와 좌표 클릭은 지금 모델의 강도 트랙부터 연다. */
@@ -86,6 +88,7 @@ export function SessionCoordinateMenu({
   const activeServerRef = React.useRef(activeServer);
   activeServerRef.current = activeServer;
   const t = getT(language);
+  const mobile = useMobileSurface();
   const [open, setOpen] = React.useState(false);
   const [stage, setStage] = React.useState<CoordinateMenuStage>("effort");
   const [groups, setGroups] = React.useState<readonly LaunchGroup[] | null>(null);
@@ -274,7 +277,7 @@ export function SessionCoordinateMenu({
         ref={triggerRef}
         type="button"
         className="agent-chat-coord is-control"
-        aria-haspopup="menu"
+        aria-haspopup={mobile ? "dialog" : "menu"}
         aria-expanded={open}
         aria-label={t("terminal.chat.coordMenuAria", { model, effort })}
         {...(coordinates.title ? { title: coordinates.title } : {})}
@@ -307,7 +310,22 @@ export function SessionCoordinateMenu({
           </button>
         </span>
       ) : null}
-      <PopupPortal open={open} layerId={layerId} mode="modal">
+      {open && mobile ? (
+        <MobileCoordinateSheet
+          groups={groups}
+          target={target}
+          current={current}
+          occupied={occupied}
+          working={working}
+          failed={failed}
+          language={language}
+          formatTokens={formatTokens}
+          onApply={(next) => { void apply(next); }}
+          onCompact={onCompact}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+      <PopupPortal open={open && !mobile} layerId={layerId} mode="modal">
         <div
           ref={menuRef}
           className={`agent-chat-coord-pop${showEffort ? " is-focused" : ""}`}

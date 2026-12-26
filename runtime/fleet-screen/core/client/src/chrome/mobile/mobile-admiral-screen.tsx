@@ -62,13 +62,13 @@ export function MobileAdmiralRosterRow({
   const preview = lastEntry && "text" in lastEntry && typeof lastEntry.text === "string" && lastEntry.text.trim()
     ? lastEntry.text.trim()
     : admiralStatusText(snap, t);
-  const avatarSize = compact ? 38 : 44;
+  const avatarSize = compact ? 38 : 48;
 
-  return (
+  const button = (
     <button
       type="button"
       data-press="r1"
-      className={`mobile-conv-row mobile-admiral-row${compact ? " mobile-fold-list-person" : ""}`}
+      className={`mobile-conv-row mobile-admiral-row${compact ? " mobile-fold-list-person" : " is-commodore"}`}
       data-admiral-row=""
       aria-current={selected ? "true" : undefined}
       onClick={onSelect}
@@ -88,6 +88,12 @@ export function MobileAdmiralRosterRow({
       </span>
       {!compact ? <MobileIcon name="right" size={16} className="mobile-home-chip-caret" /> : null}
     </button>
+  );
+  if (compact) return button;
+  return (
+    <article className={`mobile-home-commodore${selected ? " is-selected" : ""}`}>
+      {button}
+    </article>
   );
 }
 
@@ -131,6 +137,14 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
     checkedRef.current = true;
     if (planning && !snap.state.planning && snap.planWaitingSince === null) setPlanning(false);
   }, [planning, snap.planWaitingSince, snap.state]);
+
+  // 작전 입안 모드에서 메시지를 보내면 갑판을 바로 연다.
+  const prevPlanWaitingRef = useRef<number | null>(snap.planWaitingSince);
+  useEffect(() => {
+    const prev = prevPlanWaitingRef.current;
+    prevPlanWaitingRef.current = snap.planWaitingSince;
+    if (prev === null && snap.planWaitingSince !== null) setPlanning(true);
+  }, [snap.planWaitingSince]);
 
   // 뒤로가기가 갑판부터 닫도록 뒤로 층에 올린다.
   useEffect(() => (planning ? pushBackLayer(() => setPlanning(false)) : undefined), [planning]);

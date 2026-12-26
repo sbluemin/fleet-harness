@@ -11,6 +11,9 @@ import { BrowserActivityLines } from "../../../../browser/client/browser-activit
 
 import { getT } from "../i18n/index.js";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
+import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "../../../../workspace/client/avatar-accent.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { StreamedMarkdown } from "../streamed-markdown.js";
@@ -48,9 +51,13 @@ import { SentBubbleContext, useSentBubble } from "../../composer-primitives/sent
 import { CliFailureCard } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
 import { isGroupConversationRoot, subscribeGroupClusters } from "./group-timeline-store.js";
+import { LiveSpeakerMark, SpeakerMark, SpeakerName } from "./group/speaker-mark.js";
+import { getGroupT } from "./group/group-chat-i18n.js";
+import { getState as getConsoleState, subscribe as subscribeConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../core/client/src/runtime/scroll-memory.js";
+import type { ConversationSpeaker } from "../../../shared/conversation/types.js";
 import "@fleet-console/markdown/styles.css";
 import "./chat.css";
 import "./chat-pending.css";
@@ -64,6 +71,39 @@ import "./chat-pending.css";
  * 팔로우가 곧바로 되돌려 깜빡임만 남는다.
  */
 const HISTORY_PEEK_PX = 56;
+const MOBILE_TIME_BREAK_GAP_MS = 5 * 60_000;
+const MOBILE_TIME_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
+  ko: new Intl.DateTimeFormat("ko", { hour: "2-digit", minute: "2-digit" }),
+};
+const MOBILE_DATE_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
+  ko: new Intl.DateTimeFormat("ko", { month: "long", day: "numeric" }),
+};
+
+function chatTurnTimestamp(turn: AgentChatTurn): number | null {
+  return turn.dispatch?.at ?? turn.startedAt ?? null;
+}
+
+function shouldShowMobileTimeBreak(turn: AgentChatTurn, previous: AgentChatTurn | undefined): boolean {
+  const at = chatTurnTimestamp(turn);
+  if (at === null) return false;
+  if (!previous) return true;
+  const prevAt = chatTurnTimestamp(previous);
+  if (prevAt === null) return true;
+  return at - prevAt > MOBILE_TIME_BREAK_GAP_MS || new Date(at).toDateString() !== new Date(prevAt).toDateString();
+}
+
+function formatMobileTimeBreak(at: number, now: number, language: "en" | "ko"): string {
+  const time = MOBILE_TIME_FORMATS[language].format(new Date(at));
+  const atDay = new Date(at).toDateString();
+  if (atDay === new Date(now).toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const t = getGroupT(language);
+  if (atDay === yesterday.toDateString()) return t("group.time.yesterday", { time });
+  return t("group.time.dated", { date: MOBILE_DATE_FORMATS[language].format(new Date(at)), time });
+}
 
 /**
  * Chat Mode의 Objective 본문 — 지휘 로그.
@@ -106,7 +146,11 @@ export function AgentChatView({
   const openUIDraft = objectiveCommander ? draftOpenUI : undefined;
   // 대화 중심 화면의 1:1 대화 — 목표가 아닌 일반 채팅은 그룹 대화와 같은 문법(말풍선·캡슐 입력)으로 선다(지휘관은 구성원이
   // 없어도 그룹 대화가 선다). 기능(도구 단계·생각·변경·첨부·예약·모델·중지)은 이 본문이 그대로 진다 — 바뀌는 것은 모양뿐이다.
+  const mobileSurface = useMobileSurface() || useViewMode().effective === "mobile";
   const conversationStyle = !isMember;
+  const accent = useAvatarAccent(mobileSurface && conversationStyle ? objectiveRecordAvatarKey(context.objectiveId) : null);
+  const wholeThread = mobileSurface && conversationStyle;
+  const speaker = useMobileConversationSpeaker(context.objectiveId, context.language ?? "en", wholeThread);
   // 현재 작업 여부의 권위는 호스트가 쥔 런타임 축 하나다 — 이 뷰가 따로 축을 주장하면 열려 있는
   // 동안만 정직해지고, 패널을 닫는 순간 사이드바가 다시 휴면으로 돌아간다. 축이 degraded면 호스트가
   // null 을 건네므로 진행 중이라고 주장하지 않는다(그 사실은 전역 배너가 말한다).
@@ -141,7 +185,6 @@ export function AgentChatView({
   /** 이 패널의 뿌리 — 어떤 키가 이 패널 안에서 났는지 가리는 좌표다. */
   const panelRef = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
-  const mobileSurface = useViewMode().effective === "mobile";
   React.useLayoutEffect(() => {
     const body = bodyRef.current;
     const panel = panelRef.current;
@@ -697,7 +740,7 @@ export function AgentChatView({
       /* 구성원 모드에서만 초점을 받을 수 있다 — tabIndex=-1이라 패널 안을 누르면 브라우저가
          초점을 준다. Tab 순서에는 들지 않는다. 일반 모드에는 속성을 두지 않는다. */
       {...(isMember ? { tabIndex: -1 } : {})}
-      style={{ "--agent-chat-font": "var(--font-code)" } as React.CSSProperties}
+      style={(mobileSurface && accent ? { ...accent, "--agent-chat-font": "var(--font-code)" } : { "--agent-chat-font": "var(--font-code)" }) as React.CSSProperties}
       aria-label={t("terminal.chat.aria")}
       onKeyDown={onPanelKeyDown}
       onClick={onCodeCopyClick}
@@ -764,43 +807,62 @@ export function AgentChatView({
           펼친 높이는 전부 현재 문답 **위**에 생기므로 스크롤은 그만큼 따라가야 한다. 그러지 않으면
           같은 좌표가 세션의 첫 질문을 가리키게 되어, 보던 자리를 잃는다. 위 레이아웃 효과가 바닥
           까지의 거리로 그 자리를 지킨다. */}
-      <HistoryBand
-        count={turns.length - 1}
-        open={historyOpen}
-        onToggle={toggleHistory}
-        label={t(historyOpen ? "terminal.chat.historyBandOpen" : "terminal.chat.historyBand", { count: turns.length - 1 })}
-      />
-      <div className="agent-chat-history" hidden={!historyOpen}>
-        {turns.slice(0, -1).map((turn, index) => (
-          <ChatTurn
-            key={index}
-            turn={turn}
-            language={language}
-            timeFormat={timeFormat}
-            streaming={false}
-            onAnswer={state.answerAsk}
-            openui={objectiveCommander}
-            {...(openUISend ? { onOpenUISend: openUISend } : {})}
-            {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
-          />
-        ))}
-      </div>
-      {turns.length > 0 ? (
-        <ChatTurn
-          key={turns.length - 1}
-          turn={turns[turns.length - 1]!}
-          language={language}
-          timeFormat={timeFormat}
-          streaming={turns[turns.length - 1]!.state === "working"}
-          onAnswer={state.answerAsk}
-          openui={objectiveCommander}
-          {...(openUISend ? { onOpenUISend: openUISend } : {})}
-          {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
+      {wholeThread ? null : (
+        <HistoryBand
+          count={turns.length - 1}
+          open={historyOpen}
+          onToggle={toggleHistory}
+          label={t(historyOpen ? "terminal.chat.historyBandOpen" : "terminal.chat.historyBand", { count: turns.length - 1 })}
         />
-      ) : null}
+      )}
+      <div className="agent-chat-history" hidden={!wholeThread && !historyOpen}>
+        {turns.slice(0, -1).map((turn, index) => {
+          const at = wholeThread && shouldShowMobileTimeBreak(turn, turns[index - 1]) ? chatTurnTimestamp(turn) : null;
+          return (
+            <React.Fragment key={index}>
+              {at !== null ? <div className="agent-chat-time-break">{formatMobileTimeBreak(at, Date.now(), language)}</div> : null}
+              <ChatTurn
+                turn={turn}
+                language={language}
+                timeFormat={timeFormat}
+                streaming={false}
+                onAnswer={state.answerAsk}
+                speaker={speaker}
+                openui={objectiveCommander}
+                {...(openUISend ? { onOpenUISend: openUISend } : {})}
+                {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
+              />
+            </React.Fragment>
+          );
+        })}
+      </div>
+      {turns.length > 0 ? (() => {
+        const lastTurn = turns[turns.length - 1]!;
+        const lastAt = wholeThread && shouldShowMobileTimeBreak(lastTurn, turns[turns.length - 2]) ? chatTurnTimestamp(lastTurn) : null;
+        return (
+          <>
+            {lastAt !== null ? <div className="agent-chat-time-break">{formatMobileTimeBreak(lastAt, Date.now(), language)}</div> : null}
+            <ChatTurn
+              key={turns.length - 1}
+              turn={lastTurn}
+              language={language}
+              timeFormat={timeFormat}
+              streaming={lastTurn.state === "working"}
+              onAnswer={state.answerAsk}
+              speaker={speaker}
+              liveSpeaker
+              openui={objectiveCommander}
+              {...(openUISend ? { onOpenUISend: openUISend } : {})}
+              {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
+              {...(mobileSurface && retryText !== null && !working ? { onRetry: retry } : {})}
+            />
+          </>
+        );
+      })() : null}
       {/* 예약된 사람 말 — 컴포저 위 목록은 취소 자리로 남고, 대화에는 아직 처리 전인 말로 선다.
           서버가 시작·취소 때 큐를 통째로 바꾸므로, 처리가 시작되면 이 자리는 걷히고 확정 말이 잇는다. */}
       <PendingPrompts queue={state.queue} language={language} />
+      {mobileSurface && turns.length > 0 ? <p className="agent-chat-end-note">{t("terminal.mobile.endNote")}</p> : null}
       {cliFailure !== null
         ? <CliFailureCard t={getCommodoreT(language)} cause={cliFailure} {...(readObjectiveLaunch(context.objectiveRecord).model ? { model: readObjectiveLaunch(context.objectiveRecord).model } : {})} canResend={retryText !== null} onResend={retry} />
         : state.errorCode === "chat_model_unsupported"
@@ -1142,10 +1204,16 @@ const ChatTurn = React.memo(function ChatTurn({
   timeFormat,
   streaming,
   onAnswer,
+  speaker = null,
+  liveSpeaker = false,
+  onRetry,
   openui = false,
   onOpenUISend,
   onOpenUIDraft,
 }: {
+  readonly speaker?: MobileConversationSpeaker | null;
+  readonly liveSpeaker?: boolean;
+  readonly onRetry?: () => void;
   readonly openui?: boolean;
   /** 사람이 누른 OpenUI 답을 이 표면의 기존 전송 경로로 보낸다. */
   readonly onOpenUISend?: (reply: string) => void;
@@ -1158,6 +1226,7 @@ const ChatTurn = React.memo(function ChatTurn({
   readonly onAnswer: AgentChatViewState["answerAsk"];
 }) {
   const t = getT(language);
+  const mobileSurface = useMobileSurface();
   const view = splitAgentChatTurn(turn);
   const working = turn.state === "working";
   const [changesOpened, setChangesOpened] = React.useState(false);
@@ -1227,32 +1296,40 @@ const ChatTurn = React.memo(function ChatTurn({
                 : null;
             })}
             {view.streamingText !== null ? (
-              <StreamedMarkdown
-                className="agent-chat-stream markdown-body"
-                siteLinks
-                text={view.streamingText}
-                streaming={working && streaming}
-                language={language}
-                openui={openui}
-                {...(openui && onOpenUISend ? { onOpenUISend } : {})}
-                {...(openui && onOpenUIDraft ? { onOpenUIDraft } : {})}
-              />
-            ) : null}
-            {!working && view.answer !== null ? (
-              <div className="agent-chat-answer">
-                <div className="agent-chat-answer-kicker">{t("terminal.chat.answerLabel")}</div>
+              <SpeakerRow speaker={speaker} live={liveSpeaker} named>
                 <StreamedMarkdown
-                  className="agent-chat-answer-body markdown-body"
+                  className="agent-chat-stream markdown-body"
                   siteLinks
-                  text={view.answer}
-                  streaming={false}
+                  text={view.streamingText}
+                  streaming={working && streaming}
                   language={language}
                   openui={openui}
                   {...(openui && onOpenUISend ? { onOpenUISend } : {})}
                   {...(openui && onOpenUIDraft ? { onOpenUIDraft } : {})}
                 />
-              </div>
+              </SpeakerRow>
             ) : null}
+            {!working && view.answer !== null ? (
+              <SpeakerRow speaker={speaker} live={liveSpeaker} named={view.streamingText === null}>
+                <div className="agent-chat-answer">
+                  <div className="agent-chat-answer-kicker">{t("terminal.chat.answerLabel")}</div>
+                  <StreamedMarkdown
+                    className="agent-chat-answer-body markdown-body"
+                    siteLinks
+                    text={view.answer}
+                    streaming={false}
+                    language={language}
+                    openui={openui}
+                    {...(openui && onOpenUISend ? { onOpenUISend } : {})}
+                    {...(openui && onOpenUIDraft ? { onOpenUIDraft } : {})}
+                  />
+                  {mobileSurface && !speaker ? <AnswerActions text={view.answer} language={language} {...(onRetry ? { onRetry } : {})} /> : null}
+                </div>
+              </SpeakerRow>
+            ) : null}
+            {!working && view.answer !== null && mobileSurface && speaker
+              ? <AnswerActions text={view.answer} language={language} {...(onRetry ? { onRetry } : {})} />
+              : null}
           </div>
         </div>
       ) : null}
@@ -1260,10 +1337,93 @@ const ChatTurn = React.memo(function ChatTurn({
   );
 });
 
+interface MobileConversationSpeaker {
+  readonly speaker: ConversationSpeaker;
+  readonly named: boolean;
+}
+
 /** 목표 대화(보드)의 뿌리, 곧 지휘관 Objective 인가 — 조합 루트가 묶은 클러스터 원천의 기존 판정을 그대로 구독한다. */
 function useObjectiveCommander(objectiveId: string): boolean {
   const read = React.useCallback(() => isGroupConversationRoot(objectiveId), [objectiveId]);
   return React.useSyncExternalStore(subscribeGroupClusters, read, read);
+}
+
+function useMobileConversationSpeaker(objectiveId: string, language: "en" | "ko", enabled: boolean): MobileConversationSpeaker | null {
+  const subscribe = React.useCallback((listener: () => void) => {
+    const disposeClusters = subscribeGroupClusters(listener);
+    const disposeConsole = subscribeConsoleState(listener);
+    return () => { disposeClusters(); disposeConsole(); };
+  }, []);
+  const read = React.useCallback(
+    () => isGroupConversationRoot(objectiveId) || getConsoleState().nestedObjectiveRecords.some((objectiveRecord) => objectiveRecord.parentObjectiveId === objectiveId),
+    [objectiveId],
+  );
+  const groupRoot = React.useSyncExternalStore(subscribe, read, read);
+  return React.useMemo(() => {
+    if (!enabled) return null;
+    return {
+      speaker: { kind: "commander", name: getGroupT(language)("group.commander"), objectiveId },
+      named: groupRoot,
+    };
+  }, [enabled, groupRoot, language, objectiveId]);
+}
+
+function SpeakerRow({ speaker, live, named, children }: {
+  readonly speaker: MobileConversationSpeaker | null;
+  readonly live: boolean;
+  readonly named: boolean;
+  readonly children: React.ReactNode;
+}) {
+  if (!speaker) return <>{children}</>;
+  return (
+    <div className="agent-chat-speaker-row">
+      <span className="agent-chat-speaker-mark">
+        {live ? <LiveSpeakerMark speaker={speaker.speaker} participants={[]} /> : <SpeakerMark speaker={speaker.speaker} />}
+      </span>
+      <div className="agent-chat-speaker-box">
+        {speaker.named && named ? <SpeakerName speaker={speaker.speaker} className="agent-chat-speaker-name" avatarTone /> : null}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function AnswerActions({ text, language, onRetry }: { readonly text: string; readonly language: "en" | "ko"; readonly onRetry?: () => void }) {
+  const t = getT(language);
+  const [copy, setCopy] = React.useState<{ readonly state: "idle" | "copied" | "failed"; readonly seq: number }>({ state: "idle", seq: 0 });
+  React.useEffect(() => {
+    if (copy.state === "idle") return;
+    const timer = window.setTimeout(() => setCopy((current) => ({ state: "idle", seq: current.seq })), copy.state === "copied" ? 1600 : 3000);
+    return () => window.clearTimeout(timer);
+  }, [copy]);
+  const requestRef = React.useRef(0);
+  const doCopy = () => {
+    requestRef.current += 1;
+    const request = requestRef.current;
+    const settle = (state: "copied" | "failed") => {
+      if (request !== requestRef.current) return;
+      setCopy((current) => ({ state, seq: current.seq + 1 }));
+    };
+    const clipboard = navigator.clipboard as Clipboard | undefined;
+    if (!clipboard || typeof clipboard.writeText !== "function") { settle("failed"); return; }
+    let write: Promise<void>;
+    try { write = clipboard.writeText(text); } catch { settle("failed"); return; }
+    void write.then(() => settle("copied"), () => settle("failed"));
+  };
+  const label = copy.state === "copied" ? t("terminal.mobile.copied") : copy.state === "failed" ? t("terminal.mobile.copyFailed") : t("terminal.mobile.copy");
+  return (
+    <div className="agent-chat-answer-actions">
+      <button type="button" className="agent-chat-answer-action" aria-label={label} onClick={doCopy}>
+        <MobileGlyph name={copy.state === "copied" ? "check" : copy.state === "failed" ? "info" : "copy"} size={18} />
+      </button>
+      {onRetry ? (
+        <button type="button" className="agent-chat-answer-action" aria-label={t("terminal.mobile.retry")} onClick={onRetry}>
+          <MobileGlyph name="retry" size={18} />
+        </button>
+      ) : null}
+      <span className="agent-chat-sr-only" aria-live="polite">{copy.state === "idle" ? "" : label}</span>
+    </div>
+  );
 }
 
 /** 진행 중 턴 헤드의 라이브 티커 — 시각 전용이라 라이브 리전이 아니다(매초 재낭독 방지).
@@ -1516,6 +1676,7 @@ function AskCard({
   const [note, setNote] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
+  const mobileSurface = useMobileSurface();
 
   if (ask.outcome !== undefined) return <AskSettled ask={ask} language={language} />;
 
@@ -1598,8 +1759,8 @@ function AskCard({
     return (picks[index] ?? []).join(", ");
   });
   const complete = values.every((value) => value.length > 0);
-  // 다중 선택은 값이 생긴 뒤에도 더 고를 수 있어야 하므로 자동 전송에서 뺀다.
-  const autoSend = !ask.questions.some((question) => question.multiSelect);
+  // 다중 선택은 값이 생긴 뒤에도 더 고를 수 있어야 하므로 자동 전송에서 뺀다. 모바일은 고른 뒤 「답 보내기」로 확정한다.
+  const autoSend = !mobileSurface && !ask.questions.some((question) => question.multiSelect);
 
   const submit = (next: readonly string[]): void => {
     void send({ askId: ask.id, answers: [...next] });
@@ -1634,6 +1795,8 @@ function AskCard({
           free={free[index] ?? ""}
           disabled={pending}
           language={language}
+          mobile={mobileSurface}
+          onClearPicks={() => { setPicks(picks.map((entry, at) => (at === index ? [] : entry))); }}
           onChoose={(label) => { choose(index, label, question.multiSelect); }}
           onType={(value) => { setFree(free.map((entry, at) => (at === index ? value : entry))); }}
         />
@@ -1672,6 +1835,8 @@ function AskQuestion({
   free,
   disabled,
   language,
+  mobile = false,
+  onClearPicks,
   onChoose,
   onType,
 }: {
@@ -1682,10 +1847,73 @@ function AskQuestion({
   readonly free: string;
   readonly disabled: boolean;
   readonly language: "en" | "ko";
+  readonly mobile?: boolean;
+  readonly onClearPicks?: () => void;
   readonly onChoose: (label: string) => void;
   readonly onType: (value: string) => void;
 }) {
   const t = getT(language);
+  const [ownOpen, setOwnOpen] = React.useState(false);
+  const own = mobile && (ownOpen || free.length > 0);
+  if (mobile) {
+    return (
+      <div className="agent-chat-ask-question">
+        <div className="agent-chat-ask-head">
+          <span className="agent-chat-ask-badge">
+            <span className="agent-chat-ask-dot" aria-hidden="true" />
+            {t("terminal.chat.ask.questionBadge")}
+          </span>
+          {total > 1 ? <span className="agent-chat-ask-counter">{t("terminal.chat.ask.counter", { index: index + 1, total })}</span> : null}
+        </div>
+        {question.header ? <p className="agent-chat-ask-caption">{question.header}</p> : null}
+        <p className="agent-chat-ask-text">{question.question}</p>
+        {question.multiSelect ? <p className="agent-chat-ask-multi">{t("terminal.mobile.multiHint")}</p> : null}
+        <div className="agent-chat-ask-options">
+          {question.options.map((option) => {
+            const chosen = !own && picks.includes(option.label);
+            return (
+              <button
+                key={option.label}
+                type="button"
+                className="agent-chat-ask-option"
+                disabled={disabled}
+                aria-pressed={chosen}
+                onClick={() => {
+                  if (own) { setOwnOpen(false); onType(""); }
+                  onChoose(option.label);
+                }}
+              >
+                <span className={`agent-chat-ask-radio${question.multiSelect ? " is-multi" : ""}`} aria-hidden="true" />
+                <span className="agent-chat-ask-option-label">{option.label}</span>
+                {option.description ? <span className="agent-chat-ask-option-desc">{option.description}</span> : null}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="agent-chat-ask-option"
+            disabled={disabled}
+            aria-pressed={own}
+            onClick={() => { setOwnOpen(true); onClearPicks?.(); }}
+          >
+            <span className={`agent-chat-ask-radio${question.multiSelect ? " is-multi" : ""}`} aria-hidden="true" />
+            <span className="agent-chat-ask-option-label">{t("terminal.mobile.ownAnswer")}</span>
+          </button>
+        </div>
+        {own ? (
+          <textarea
+            className="agent-chat-ask-input agent-chat-ask-own"
+            value={free}
+            disabled={disabled}
+            rows={3}
+            placeholder={t("terminal.chat.ask.freePlaceholder")}
+            aria-label={t("terminal.chat.ask.freeAria")}
+            onChange={(event) => { onType(event.target.value); }}
+          />
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="agent-chat-ask-question">
       <div className="agent-chat-ask-head">
@@ -1742,6 +1970,7 @@ function AskSettled({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
+  const mobileSurface = useMobileSurface();
   const settled = ask.outcome === "answered" || ask.outcome === "approved";
   const rows = ask.answers && ask.answers.length > 0
     ? ask.answers
@@ -1749,6 +1978,15 @@ function AskSettled({
       header: ask.form === "plan" ? t("terminal.chat.ask.planBadge") : t("terminal.chat.ask.questionBadge"),
       value: t(`terminal.chat.ask.outcome.${ask.outcome ?? "dismissed"}` as Parameters<typeof t>[0]),
     }];
+  if (mobileSurface) {
+    return (
+      <>
+        {rows.map((row, index) => (
+          <p key={index} className="agent-chat-ask-settled-line">{t("terminal.mobile.answered", { value: row.value })}</p>
+        ))}
+      </>
+    );
+  }
   return (
     <>
       {rows.map((row, index) => (

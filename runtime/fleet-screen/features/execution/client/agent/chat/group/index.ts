@@ -3,4 +3,4 @@
  * 스냅숏은 `../group-timeline-store.js` 의 `useGroupTimeline` 이 준다. 이 표면은 연결을 소유하지 않는다.
  */
 export { GroupConversation, GroupWorkingLine, type BoardActionRecordRequest, type GroupConversationProps } from "./group-conversation.js";
-export { installGroupConversationSurface } from "./install.js";
+export { installGroupConversationSurface, MobileGroupConversation } from "./install.js";
