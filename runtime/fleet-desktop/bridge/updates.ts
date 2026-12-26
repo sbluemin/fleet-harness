@@ -5,7 +5,8 @@
  * - 모든 동작은 화면 문서(`role: "main"`)에서만 허용되며, 떼어낸 브라우저 창에서는 거절된다.
  */
 
-import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+import type { BridgeEventSpec } from "./shell.js";
+import { defineAction, validateEmptyObject } from "./spec.js";
 
 export type BridgeAppUpdateState =
   | { readonly phase: "idle" }
@@ -14,36 +15,20 @@ export type BridgeAppUpdateState =
   | { readonly phase: "ready"; readonly version: string }
   | { readonly phase: "failed"; readonly reason: string };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function validateEmptyObject(raw: unknown): Record<string, never> | null {
-  if (raw === undefined) return {};
-  if (!isPlainRecord(raw)) return null;
-  return Object.keys(raw).length === 0 ? {} : null;
-}
-
-function defineUpdatesAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
 export const UPDATES_BRIDGE_ACTIONS = {
-  check: defineUpdatesAction<"updates.check", Record<string, never>, { readonly ok: true }>({
+  check: defineAction<"updates.check", Record<string, never>, { readonly ok: true }>({
     name: "updates.check",
     budget: { capacity: 4, refillPerSecond: 0.25 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  download: defineUpdatesAction<"updates.download", Record<string, never>, { readonly ok: true }>({
+  download: defineAction<"updates.download", Record<string, never>, { readonly ok: true }>({
     name: "updates.download",
     budget: { capacity: 3, refillPerSecond: 0.2 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  install: defineUpdatesAction<"updates.install", Record<string, never>, { readonly ok: true }>({
+  install: defineAction<"updates.install", Record<string, never>, { readonly ok: true }>({
     name: "updates.install",
     budget: { capacity: 2, refillPerSecond: 0.2 },
     detachedAllowed: false,

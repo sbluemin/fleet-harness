@@ -5,6 +5,7 @@
  * Restricted strictly to the registered main screen document (`allowedRoles: ["main"]`,
  * `detachedAllowed: false`). Carries zero server origins, hosts, ports, lock tokens, or cookies.
  */
+import { defineAction, isPlainRecord } from "./spec.js";
 
 import {
   REMOTE_STREAM_ENVELOPE_HEADER_BYTES,
@@ -21,7 +22,7 @@ import {
 } from "@fleet-console/protocol/foundation/remote-stream/contract";
 
 import { isValidConnectionId } from "./connections.js";
-import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+import type { BridgeEventSpec } from "./shell.js";
 
 export const MAX_STREAM_KEY_LENGTH = 128;
 export const MAX_SYNCED_COMPUTER_TARGETS = 32;
@@ -132,10 +133,6 @@ export type BridgeStreamSenderCommand =
       readonly streamKey: string;
     };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isValidStreamKey(value: unknown): value is string {
   return typeof value === "string" && value.length <= MAX_STREAM_KEY_LENGTH && STREAM_KEY_PATTERN.test(value);
 }
@@ -224,12 +221,6 @@ function validateAckFrameArgs(raw: unknown): BridgeStreamSenderAckFrameInput | n
   };
 }
 
-function defineStreamSenderAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
 function defineStreamSenderEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
   topic: TTopic,
   subscribeMethod: TSubscribeMethod,
@@ -242,7 +233,7 @@ function defineStreamSenderEvent<TTopic extends string, TSubscribeMethod extends
 }
 
 export const STREAM_SENDER_BRIDGE_ACTIONS = {
-  reportCapabilities: defineStreamSenderAction<
+  reportCapabilities: defineAction<
     "streamSender.reportCapabilities",
     { readonly capabilities: RemoteStreamCapabilities },
     { readonly ok: true }
@@ -253,7 +244,7 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateReportCapabilitiesArgs,
   }),
-  syncComputerTargets: defineStreamSenderAction<
+  syncComputerTargets: defineAction<
     "streamSender.syncComputerTargets",
     BridgeStreamSenderSyncComputerTargetsInput,
     { readonly ok: true }
@@ -264,7 +255,7 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateSyncComputerTargetsArgs,
   }),
-  sendPacket: defineStreamSenderAction<
+  sendPacket: defineAction<
     "streamSender.sendPacket",
     BridgeStreamSenderSendPacketInput,
     { readonly ok: boolean }
@@ -275,7 +266,7 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateSendPacketArgs,
   }),
-  reportTargetEvent: defineStreamSenderAction<
+  reportTargetEvent: defineAction<
     "streamSender.reportTargetEvent",
     BridgeStreamSenderTargetEvent,
     { readonly ok: true }
@@ -286,7 +277,7 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateReportTargetEventArgs,
   }),
-  ackFrame: defineStreamSenderAction<
+  ackFrame: defineAction<
     "streamSender.ackFrame",
     BridgeStreamSenderAckFrameInput,
     { readonly ok: true }

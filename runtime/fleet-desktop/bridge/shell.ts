@@ -8,6 +8,7 @@
  */
 
 import type { ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
+import { defineAction, defineEvent, isPlainRecord, validateEmptyObject } from "./spec.js";
 
 export interface BridgeRateBudget {
   /** 토큰 버킷 최대 용량(순간 버스트 허용 수). */
@@ -305,16 +306,6 @@ export function computeStorageBytes(entries: Readonly<Record<string, string>>): 
   return total;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function validateEmptyObject(raw: unknown): Record<string, never> | null {
-  if (raw === undefined) return {};
-  if (!isPlainRecord(raw)) return null;
-  return Object.keys(raw).length === 0 ? {} : null;
-}
-
 export function isSrgbHexColor(value: unknown): value is string {
   return typeof value === "string" && SRGB_HEX_COLOR_PATTERN.test(value);
 }
@@ -446,98 +437,74 @@ function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: st
   return null;
 }
 
-function defineShellAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
-function defineEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
-  topic: TTopic,
-  subscribeMethod: TSubscribeMethod,
-  policy: {
-    readonly audience?: BridgeEventAudience;
-    readonly windowScoped?: boolean;
-    readonly surfaceScoped?: boolean;
-  } = {},
-): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
-  return {
-    topic,
-    subscribeMethod,
-    ...(policy.audience !== undefined ? { audience: policy.audience } : {}),
-    ...(policy.windowScoped !== undefined ? { windowScoped: policy.windowScoped } : {}),
-    ...(policy.surfaceScoped !== undefined ? { surfaceScoped: policy.surfaceScoped } : {}),
-  };
-}
-
 /**
  * `shell` 도메인 고정 동작 목록.
  * 처리기가 구현된 동작만 올린다(처리기가 없는 동작은 목록에 넣지 않는다).
  * 키 이름은 `window.fleetDesktop.shell.<method>`와 1:1로 대응한다.
  */
 export const SHELL_BRIDGE_ACTIONS = {
-  signalReady: defineShellAction<"shell.signalReady", Record<string, never>, { readonly ok: true }>({
+  signalReady: defineAction<"shell.signalReady", Record<string, never>, { readonly ok: true }>({
     name: "shell.signalReady",
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  setLocale: defineShellAction<"shell.setLocale", { readonly locale: string }, { readonly ok: true }>({
+  setLocale: defineAction<"shell.setLocale", { readonly locale: string }, { readonly ok: true }>({
     name: "shell.setLocale",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validateLocaleArgs,
   }),
-  setAppearance: defineShellAction<"shell.setAppearance", BridgeAppearanceInput, { readonly ok: true }>({
+  setAppearance: defineAction<"shell.setAppearance", BridgeAppearanceInput, { readonly ok: true }>({
     name: "shell.setAppearance",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     validate: validateAppearanceArgs,
   }),
-  storageSet: defineShellAction<"shell.storageSet", BridgeStorageSetInput, BridgeStorageSetResult>({
+  storageSet: defineAction<"shell.storageSet", BridgeStorageSetInput, BridgeStorageSetResult>({
     name: "shell.storageSet",
     budget: { capacity: 60, refillPerSecond: 60 },
     detachedAllowed: false,
     validate: validateStorageSetArgs,
   }),
-  openLocalPath: defineShellAction<"shell.openLocalPath", { readonly path: string }, BridgeOpenExternalResult>({
+  openLocalPath: defineAction<"shell.openLocalPath", { readonly path: string }, BridgeOpenExternalResult>({
     name: "shell.openLocalPath",
     budget: { capacity: 3, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: (raw) => isPlainRecord(raw) && typeof raw.path === "string" && raw.path.length > 0 && raw.path.length <= 4096
       ? { path: raw.path } : null,
   }),
-  openExternal: defineShellAction<"shell.openExternal", { readonly url: string }, BridgeOpenExternalResult>({
+  openExternal: defineAction<"shell.openExternal", { readonly url: string }, BridgeOpenExternalResult>({
     name: "shell.openExternal",
     budget: { capacity: 5, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validateOpenExternalArgs,
   }),
-  windowMinimize: defineShellAction<"shell.windowMinimize", Record<string, never>, { readonly ok: true }>({
+  windowMinimize: defineAction<"shell.windowMinimize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowMinimize",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: true,
     validate: validateEmptyObject,
   }),
-  windowToggleMaximize: defineShellAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
+  windowToggleMaximize: defineAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowToggleMaximize",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: true,
     validate: validateEmptyObject,
   }),
-  windowClose: defineShellAction<"shell.windowClose", Record<string, never>, { readonly ok: true }>({
+  windowClose: defineAction<"shell.windowClose", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowClose",
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: true,
     validate: validateEmptyObject,
   }),
-  titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
+  titleBarSetBand: defineAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
     name: "shell.titleBarSetBand",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     validate: validateTitleBarSetBandArgs,
   }),
-  titleBarSetBackdropTransparent: defineShellAction<
+  titleBarSetBackdropTransparent: defineAction<
     "shell.titleBarSetBackdropTransparent",
     { readonly transparent: boolean },
     { readonly ok: true }
@@ -547,13 +514,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateTitleBarSetBackdropTransparentArgs,
   }),
-  managedRun: defineShellAction<"shell.managedRun", BridgeManagedRunInput, BridgeManagedRunResult>({
+  managedRun: defineAction<"shell.managedRun", BridgeManagedRunInput, BridgeManagedRunResult>({
     name: "shell.managedRun",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedRunArgs,
   }),
-  managedRequestPermission: defineShellAction<
+  managedRequestPermission: defineAction<
     "shell.managedRequestPermission",
     BridgeManagedPermissionInput,
     { readonly ok: boolean }
@@ -563,7 +530,7 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedPermissionArgs,
   }),
-  managedPrepareCapture: defineShellAction<
+  managedPrepareCapture: defineAction<
     "shell.managedPrepareCapture",
     BridgeManagedPrepareCaptureInput,
     BridgeManagedPrepareCaptureResult
@@ -573,7 +540,7 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedPrepareCaptureArgs,
   }),
-  managedClearCapture: defineShellAction<
+  managedClearCapture: defineAction<
     "shell.managedClearCapture",
     Record<string, never>,
     { readonly ok: true }
@@ -583,13 +550,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  chooseStartupConsole: defineShellAction<"shell.chooseStartupConsole", Record<string, never>, { readonly target: string | null }>({
+  chooseStartupConsole: defineAction<"shell.chooseStartupConsole", Record<string, never>, { readonly target: string | null }>({
     name: "shell.chooseStartupConsole",
     budget: { capacity: 2, refillPerSecond: 0.2 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  managedWslList: defineShellAction<
+  managedWslList: defineAction<
     "shell.managedWslList",
     Record<string, never>,
     BridgeManagedWslListResult
@@ -599,7 +566,7 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  managedWslInspect: defineShellAction<
+  managedWslInspect: defineAction<
     "shell.managedWslInspect",
     { readonly distro: string },
     BridgeManagedWslInspectResult
@@ -609,13 +576,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedWslDistroArgs,
   }),
-  managedWslAdd: defineShellAction<"shell.managedWslAdd", { readonly distro: string }, BridgeManagedWslAddResult>({
+  managedWslAdd: defineAction<"shell.managedWslAdd", { readonly distro: string }, BridgeManagedWslAddResult>({
     name: "shell.managedWslAdd",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedWslDistroArgs,
   }),
-  managedGetDetails: defineShellAction<
+  managedGetDetails: defineAction<
     "shell.managedGetDetails",
     { readonly target: string },
     { readonly details: BridgeManagedConsoleDetails | null }
@@ -625,7 +592,7 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedCheckTools: defineShellAction<
+  managedCheckTools: defineAction<
     "shell.managedCheckTools",
     { readonly target: string },
     BridgeManagedCheckToolsResult
@@ -635,13 +602,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedTakeOver: defineShellAction<"shell.managedTakeOver", { readonly target: string }, BridgeManagedRunResult>({
+  managedTakeOver: defineAction<"shell.managedTakeOver", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedTakeOver",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedMaintenance: defineShellAction<"shell.managedMaintenance", { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }, BridgeManagedRunResult>({
+  managedMaintenance: defineAction<"shell.managedMaintenance", { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }, BridgeManagedRunResult>({
     name: "shell.managedMaintenance",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
@@ -651,25 +618,25 @@ export const SHELL_BRIDGE_ACTIONS = {
       return { target: target.target, kind: raw.kind };
     },
   }),
-  managedRemove: defineShellAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({
+  managedRemove: defineAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedRemove",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedSshList: defineShellAction<"shell.managedSshList", Record<string, never>, BridgeManagedSshListResult>({
+  managedSshList: defineAction<"shell.managedSshList", Record<string, never>, BridgeManagedSshListResult>({
     name: "shell.managedSshList",
     budget: { capacity: 6, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  managedSshConnect: defineShellAction<"shell.managedSshConnect", { readonly address: string }, { readonly job: BridgeSshJob | null }>({
+  managedSshConnect: defineAction<"shell.managedSshConnect", { readonly address: string }, { readonly job: BridgeSshJob | null }>({
     name: "shell.managedSshConnect",
     budget: { capacity: 6, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateSshAddressArgs,
   }),
-  managedSshTrust: defineShellAction<"shell.managedSshTrust", { readonly address: string; readonly fingerprint: string }, BridgeManagedRunResult>({
+  managedSshTrust: defineAction<"shell.managedSshTrust", { readonly address: string; readonly fingerprint: string }, BridgeManagedRunResult>({
     name: "shell.managedSshTrust",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
@@ -679,13 +646,13 @@ export const SHELL_BRIDGE_ACTIONS = {
       return target ? { ...target, fingerprint: raw.fingerprint } : null;
     },
   }),
-  managedSshDismiss: defineShellAction<"shell.managedSshDismiss", { readonly address: string }, { readonly ok: true }>({
+  managedSshDismiss: defineAction<"shell.managedSshDismiss", { readonly address: string }, { readonly ok: true }>({
     name: "shell.managedSshDismiss",
     budget: { capacity: 8, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateSshAddressArgs,
   }),
-  managedSetAutostart: defineShellAction<"shell.managedSetAutostart", { readonly target: string; readonly on: boolean }, BridgeManagedRunResult>({
+  managedSetAutostart: defineAction<"shell.managedSetAutostart", { readonly target: string; readonly on: boolean }, BridgeManagedRunResult>({
     name: "shell.managedSetAutostart",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
@@ -695,13 +662,13 @@ export const SHELL_BRIDGE_ACTIONS = {
       return target ? { target: target.target, on: raw.on } : null;
     },
   }),
-  managedUninstall: defineShellAction<"shell.managedUninstall", { readonly target: string }, BridgeManagedRunResult>({
+  managedUninstall: defineAction<"shell.managedUninstall", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedUninstall",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedOpenLogsFolder: defineShellAction<
+  managedOpenLogsFolder: defineAction<
     "shell.managedOpenLogsFolder",
     { readonly target?: string },
     { readonly ok: true }

@@ -17,10 +17,10 @@ import {
 } from "@fleet-console/protocol/foundation/presence/contract";
 import {
   utf8ByteLength,
-  type BridgeActionSpec,
   type BridgeEventAudience,
   type BridgeEventSpec,
 } from "./shell.js";
+import { defineAction, isPlainRecord } from "./spec.js";
 
 /**
  * 메인이 발급하는 불투명 연결 id 규칙의 단일 정의.
@@ -232,10 +232,6 @@ export interface BridgeSocketClosedEvent {
 
 // ─── Pure Argument Validators ─────────────────────────────────────────────────
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSafeOpaqueToken(value: unknown, maxLength: number): value is string {
   return typeof value === "string"
     && value.length > 0
@@ -379,12 +375,6 @@ function validateSocketCloseArgs(raw: unknown): BridgeSocketCloseInput | null {
   };
 }
 
-function defineConnectionsAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
 function defineConnectionsEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
   topic: TTopic,
   subscribeMethod: TSubscribeMethod,
@@ -405,19 +395,19 @@ function defineConnectionsEvent<TTopic extends string, TSubscribeMethod extends 
  * 키 이름은 `window.fleetDesktop.connections.<method>`와 1:1로 대응한다.
  */
 export const CONNECTIONS_BRIDGE_ACTIONS = {
-  add: defineConnectionsAction<"connections.add", { readonly accessLink: string }, BridgeAddConnectionResult>({
+  add: defineAction<"connections.add", { readonly accessLink: string }, BridgeAddConnectionResult>({
     name: "connections.add",
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateAddArgs,
   }),
-  forget: defineConnectionsAction<"connections.forget", { readonly id: string }, { readonly ok: true }>({
+  forget: defineAction<"connections.forget", { readonly id: string }, { readonly ok: true }>({
     name: "connections.forget",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validateForgetArgs,
   }),
-  rename: defineConnectionsAction<
+  rename: defineAction<
     "connections.rename",
     { readonly id: string; readonly label: string },
     { readonly ok: true }
@@ -427,7 +417,7 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateRenameArgs,
   }),
-  join: defineConnectionsAction<
+  join: defineAction<
     "connections.join",
     { readonly id: string; readonly cause: BridgeJoinCause },
     BridgeJoinOutcome
@@ -437,7 +427,7 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateJoinArgs,
   }),
-  setClosed: defineConnectionsAction<
+  setClosed: defineAction<
     "connections.setClosed",
     { readonly id: string; readonly closed: true },
     { readonly ok: true }
@@ -447,40 +437,40 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateSetClosedArgs,
   }),
-  cancelRelay: defineConnectionsAction<"connections.cancelRelay", { readonly relayId: string }, { readonly ok: true }>({
+  cancelRelay: defineAction<"connections.cancelRelay", { readonly relayId: string }, { readonly ok: true }>({
     name: "connections.cancelRelay",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     validate: validateCancelRelayArgs,
   }),
-  socketOpen: defineConnectionsAction<"connections.socketOpen", BridgeSocketOpenInput, BridgeSocketOpenResult>({
+  socketOpen: defineAction<"connections.socketOpen", BridgeSocketOpenInput, BridgeSocketOpenResult>({
     name: "connections.socketOpen",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateSocketOpenArgs,
   }),
-  socketSend: defineConnectionsAction<"connections.socketSend", BridgeSocketSendInput, { readonly ok: boolean }>({
+  socketSend: defineAction<"connections.socketSend", BridgeSocketSendInput, { readonly ok: boolean }>({
     name: "connections.socketSend",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
     validate: validateSocketSendArgs,
   }),
-  socketSendPresence: defineConnectionsAction<"connections.socketSendPresence", BridgeSocketSendInput, { readonly ok: boolean }>({
+  socketSendPresence: defineAction<"connections.socketSendPresence", BridgeSocketSendInput, { readonly ok: boolean }>({
     name: "connections.socketSendPresence",
     budget: { capacity: 40, refillPerSecond: 24 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validatePresenceSend,
   }),
-  socketAck: defineConnectionsAction<"connections.socketAck", BridgeSocketAckInput, { readonly ok: true }>({
+  socketAck: defineAction<"connections.socketAck", BridgeSocketAckInput, { readonly ok: true }>({
     name: "connections.socketAck",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
     allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateSocketAckArgs,
   }),
-  socketClose: defineConnectionsAction<"connections.socketClose", BridgeSocketCloseInput, { readonly ok: true }>({
+  socketClose: defineAction<"connections.socketClose", BridgeSocketCloseInput, { readonly ok: true }>({
     name: "connections.socketClose",
     budget: { capacity: 30, refillPerSecond: 10 },
     detachedAllowed: false,
