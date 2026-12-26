@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
@@ -9,6 +10,7 @@ import type { TheaterInfo } from "../../../../core/client/src/integration/types.
 import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
 import { openBrowserHandoffTab, useCommodoreBrowserHandoff } from "../../../browser/client/browser-surface.js";
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
+import { focusStageDraft } from "../conversation/conversation-composer-focus.js";
 import { useLongPress } from "../long-press.js";
 import { useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
 import { SidebarToolUseTitle } from "./tool-use-title.js";
@@ -198,21 +200,36 @@ export function TheaterSectionHeader({
     if (dragging) suppressClickRef.current = true;
   };
 
+  const popup = usePopupLayer();
+  // 키보드로 목록을 탐색하거나 터치로 대화를 열면 입력창으로 이동하지 않는다.
+  const resumeDraft = (event: MouseEvent<HTMLElement>, opener: HTMLElement | null) => {
+    const click = event.nativeEvent;
+    if (!localCommodoreId || !opener || event.detail !== 1 || !("pointerType" in click) || click.pointerType !== "mouse") return;
+    const doc = opener.ownerDocument;
+    requestAnimationFrame(() => {
+      if (!doc.hasFocus() || doc.activeElement !== opener || popup?.getModalCount()) return;
+      focusStageDraft(`commodore:${localCommodoreId}`);
+    });
+  };
+
   // 표식 단추는 자기 클릭을 끝까지 처리하고 버블을 멈춘다 — 활성 사령관 재선택은 캡처 단계에서 먼저 알린다.
   const markClickCapture = (event: MouseEvent<HTMLSpanElement>) => {
-    if (event.target instanceof Element && event.target.closest("button")) {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    if (button) {
+      resumeDraft(event, button);
       onReselect?.();
       onMarkSelect?.();
     }
   };
 
   // 이름은 사령관의 대화를 연다.
-  const select = () => {
+  const select = (event: MouseEvent<HTMLElement>) => {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       return;
     }
     activateRef.current?.focus({ preventScroll: true });
+    resumeDraft(event, activateRef.current);
     onOpenInbox(theater, activateRef.current);
   };
   const avatarAnchor = (tick: boolean) => (
@@ -248,7 +265,7 @@ export function TheaterSectionHeader({
         <span
           className="side-bar-theater-anchor side-bar-theater-mark"
           onClickCapture={markClickCapture}
-          onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button"))) select(); }}
+          onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button"))) select(event); }}
         >
           {mark}
           {showStatusLiveTick ? <span className="side-bar-status-axis-live-tick" aria-hidden="true" /> : null}

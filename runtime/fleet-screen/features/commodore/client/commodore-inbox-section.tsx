@@ -787,6 +787,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     handledFocus.current = focusRequest;
   }, [focusRequest, sending, clear.busy]);
   useRegisterStageComposer({
+    hasDraftText: () => draft.read().text.trim().length > 0,
     focus: () => {
       if (sending || clear.busy) return false;
       const element = inputRef.current?.getElement() ?? null;
