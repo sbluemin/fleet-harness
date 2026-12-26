@@ -627,13 +627,27 @@ export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: 
     [objectiveId, ...references.map(outgoingReference)], { threadObjectiveId: objectiveId });
 }
 
-/** 완료 목표가 있는 각 사령관에게 목표 멘션 없이 정리 지시 프롬프트를 한 건씩 전송한다. */
-export async function dispatchBatchDonePrompt(items: readonly CommandBoardCardItem[], rawText: string): Promise<number> {
-  const clean = rawText.split(CONVERSATION_REFERENCE_MARK).join("").trim();
-  if (!clean) throw new Error("empty_prompt");
-  const commodoreIds = [...new Set(items.map((item) => item.commodoreId))];
-  for (const commodoreId of commodoreIds) {
-    await messageCommodore(commodoreId, clean);
+/** 사령관별 확인 문구와 실제 발송 대상이 같도록, 멘션 대신 제목을 세 개까지만 표시한다. */
+export function batchDoneTargets(items: readonly CommandBoardCardItem[], t: ReturnType<typeof useT>) {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const titles = groups.get(item.commodoreId) ?? [];
+    titles.push(item.title.replaceAll(CONVERSATION_REFERENCE_MARK, "").replace(/\s+/g, " "));
+    groups.set(item.commodoreId, titles);
   }
-  return commodoreIds.length;
+  return Array.from(groups, ([commodoreId, titles]) => {
+    const shown = titles.slice(0, 3);
+    const more = titles.length - shown.length;
+    const summary = shown.join(", ") + (more ? ` ${t("commandBoard.sheet.moreCount", { n: more })}` : "");
+    return { commodoreId, summary };
+  });
+}
+
+export async function dispatchBatchDonePrompt(targets: ReturnType<typeof batchDoneTargets>, rawText: string): Promise<number> {
+  const clean = rawText.replaceAll(CONVERSATION_REFERENCE_MARK, "").trim();
+  if (!clean) throw new Error("empty_prompt");
+  for (const { commodoreId, summary } of targets) {
+    await messageCommodore(commodoreId, `${clean}\n${summary}`);
+  }
+  return targets.length;
 }
