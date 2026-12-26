@@ -2,7 +2,7 @@ import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
@@ -371,6 +371,20 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   }
 
   const cardRef = useRef<HTMLElement | null>(null);
+  // 좁은 창에서는 상단 HUD가 두 줄로 접힌다. 그 아래에서 시작해야 구역 이름이 가리지 않는다.
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const hud = card?.closest(".the-world-root")?.querySelector<HTMLElement>(".the-world-hud-cluster");
+    if (!card || !hud || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const parent = card.offsetParent;
+      if (!parent) return;
+      const bottom = Math.ceil(hud.getBoundingClientRect().bottom - parent.getBoundingClientRect().top);
+      card.style.setProperty("--district-hud-bottom", `${bottom}px`);
+    });
+    observer.observe(hud);
+    return () => observer.disconnect();
+  }, []);
   const opFlagInputRef = useRef<HTMLInputElement | null>(null);
 
   usePopupDismiss({
