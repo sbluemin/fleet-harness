@@ -948,4 +948,92 @@ describe("unified @ and / composer contracts", () => {
     act(() => { ref.current!.finishComposition([]); });
     expect(edEl.textContent).toBe("");
   });
+
+  it("keeps composing text visible in GroupComposer when submitBoard ends failed or held and clears on done", async () => {
+    const commodoreId = "c-board-submit";
+    const objId = "obj-board-submit";
+    const run = vi.fn<NonNullable<GroupConversationActions["board"]>["run"]>()
+      .mockResolvedValueOnce({ outcome: "failed" })
+      .mockResolvedValueOnce({ outcome: "held" })
+      .mockResolvedValueOnce({ outcome: "done" });
+    const snapshot: GroupTimelineSnapshot = {
+      rootObjectiveId: objId,
+      entries: [],
+      participants: [
+        { speaker: { kind: "commander", name: "Commander", objectiveId: objId }, activity: "idle" },
+      ],
+      working: [],
+      decision: null,
+      holds: [],
+      preview: null,
+      loading: false,
+      truncated: false,
+      unavailableObjectiveIds: [],
+    };
+    const host = mount(
+      createElement(GroupComposer, {
+        rootObjectiveId: objId,
+        snapshot,
+        actions: {
+          commodoreId,
+          send: async () => ({ targets: [] }),
+          stopAll: async () => ({ targets: [] }),
+          board: {
+            suggestions: [{
+              id: "steer",
+              label: "지시",
+              glyph: "steer",
+              context: {
+                required: true,
+                maxLength: 500,
+                placeholder: "지시 입력",
+              },
+            }],
+            run,
+          },
+        },
+        language: "ko",
+        onStopOne: async () => undefined,
+      }),
+    );
+
+    // Seat the board action chip
+    const chip = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((btn) => btn.textContent?.includes("지시"))!;
+    act(() => { chip.click(); });
+    const field = host.querySelector<HTMLDivElement>(".group-composer-input")!;
+    field.focus();
+
+    // 1. Single composing jamo (no deferred change) + failed -> text must stay visible in DOM and store
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "ㄱ";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(1, "steer", "ㄱ");
+    expect(field.textContent).toBe("ㄱ");
+    expect(getGroupComposerDraft(objId).read().text).toBe("ㄱ");
+
+    // 2. Deferred composing word + held -> full composing word sent and preserved in DOM
+    act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    field.textContent = "가나다";
+    act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(2, "steer", "가나다");
+    expect(field.textContent).toBe("가나다");
+    expect(getGroupComposerDraft(objId).read().text).toBe("가나다");
+
+    // 3. Done -> settle clears both draft store and DOM
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+      await Promise.resolve();
+    });
+    expect(run).toHaveBeenNthCalledWith(3, "steer", "가나다");
+    expect(getGroupComposerDraft(objId).read().text).toBe("");
+    expect(field.textContent).toBe("");
+  });
 });

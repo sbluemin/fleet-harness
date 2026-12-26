@@ -764,7 +764,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (attachments.length > 0) { setNotice({ tone: "warn", text: t("group.board.noImages") }); return; }
     if (action.unavailable) { setNotice({ tone: "warn", text: local(action.unavailable) }); return; }
     if (action.context?.required && currentText.length === 0) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); editorRef.current?.focus(); return; }
-    editorRef.current?.finishComposition([]);
+    editorRef.current?.finishComposition();
     void runBoard(action, currentText, true);
   };
 
