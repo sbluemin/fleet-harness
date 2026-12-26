@@ -34,7 +34,7 @@
   --companion-chat-drop: 0 10px 28px rgba(0, 0, 0, 0.14);
 }
 
-/* 닫기 단추와 서버 전환은 같은 줄에 두고, 오른쪽 카드 열은 창을 끄는 영역에서 뺀다. */
+/* 오른쪽 카드 열은 창을 끄는 영역에서 뺀다. */
 .companion-admiral.conversation-column {
   --conversation-overlay-top: 40px;
   --context-rail-top: 4px;
@@ -406,6 +406,14 @@
   max-height: max(var(--decision-cap, calc(40 * var(--admiral-chat-vh, 1vh))), calc(100 * var(--admiral-chat-vh, 1vh) - 238px));
 }
 
+/* 여러 서버가 연결돼도 창 위쪽 가운데는 잡을 수 있도록 서버 단추를 아래에 둔다. */
+.companion-admiral:has(.companion-server-switch) { --conversation-overlay-top: 56px; }
+.companion-chat-handle:has(.companion-server-switch) {
+  box-sizing: border-box;
+  align-items: flex-end;
+  padding-bottom: 6px;
+}
+
 .companion-server-switch {
   display: flex;
   gap: 4px;
@@ -543,8 +551,8 @@
   box-shadow: var(--focus-face);
 }
 
-/* 입안 무대에는 '대화로'가 있고, 실수로 닫지 않도록 닫기 단추를 두지 않는다. */
-.companion-chat-card:has(.admiral-stage-root) > .companion-chat-close {
+/* 작전 서랍은 자체 닫기 단추를, 입안 무대는 '대화로'를 쓴다. */
+.companion-chat-card:has(.admiral-stage-root, .companion-chat-body.is-drawer-open) > .companion-chat-close {
   display: none;
 }
 
