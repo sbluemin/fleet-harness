@@ -248,3 +248,92 @@ describe("Single-Admiral handoff with The World", () => {
     expect(given.stage?.visible).toBe(false);
   });
 });
+
+describe("CompanionChatHop calm hidden-window handoff", () => {
+  it("waits for visibility and target paint before sending onDrawn, and omits onDrawn if still hidden at timeout", async () => {
+    const { CompanionChatHop } = await import("../core/client/src/app/companion-chat-hop.js");
+    vi.useFakeTimers();
+    const rafQueue: Array<FrameRequestCallback> = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => { rafQueue.push(cb); return rafQueue.length; }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = (() => undefined) as typeof window.cancelAnimationFrame;
+    let hidden = true;
+    const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    const origReduce = document.documentElement.dataset.reduceMotion;
+    document.documentElement.dataset.reduceMotion = "on";
+    const flushRafs = (rounds: number) => {
+      for (let i = 0; i < rounds; i += 1) {
+        const batch = rafQueue.splice(0);
+        for (const cb of batch) cb(performance.now());
+      }
+    };
+    const shell = document.body.appendChild(document.createElement("div"));
+    const header = shell.appendChild(document.createElement("div"));
+    header.setAttribute("data-testid", "admiral-header-avatar");
+    header.getBoundingClientRect = () => ({ left: 200, top: 20, width: 80, height: 80, right: 280, bottom: 100, x: 200, y: 20, toJSON: () => ({}) });
+    const painted = header.appendChild(document.createElement("div"));
+    painted.setAttribute("data-star-frames", "1");
+    const host = document.body.appendChild(document.createElement("div"));
+    const root: Root = createRoot(host);
+    const shellRef = { current: shell };
+    const onDrawn = vi.fn();
+    const onLanded = vi.fn();
+    try {
+      // 1. 숨긴 채 calm(lightMotion) 열기: 보이기 전에는 onDrawn/onLanded를 보내지 않는다.
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "open", seq: 1, anchor: { x: 400, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+          />,
+        );
+      });
+      expect(onDrawn).not.toHaveBeenCalled();
+      expect(onLanded).not.toHaveBeenCalled();
+
+      // 창이 보이고 도착 아바타가 그려진 뒤 두 프레임이 지나면 onDrawn과 onLanded를 함께 보낸다.
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        flushRafs(5);
+      });
+      expect(onDrawn).toHaveBeenCalledTimes(1);
+      expect(onLanded).toHaveBeenCalledTimes(1);
+
+      // 2. 끝내 숨어 있으면 시간 초과 시 onDrawn 없이 onLanded로 끝내 바탕화면 제독을 유지한다.
+      onDrawn.mockClear();
+      onLanded.mockClear();
+      hidden = true;
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "open", seq: 2, anchor: { x: 400, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+          />,
+        );
+      });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(onDrawn).not.toHaveBeenCalled();
+      expect(onLanded).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      shell.remove();
+      host.remove();
+      if (origReduce === undefined) delete document.documentElement.dataset.reduceMotion;
+      else document.documentElement.dataset.reduceMotion = origReduce;
+      if (origHidden) Object.defineProperty(document, "hidden", origHidden);
+      else delete (document as { hidden?: boolean }).hidden;
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      vi.useRealTimers();
+    }
+  });
+});

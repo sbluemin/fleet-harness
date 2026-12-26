@@ -316,7 +316,7 @@ export function CompanionChatHop({
       hopRef.current?.cancel();
       hideHop();
       if (phase === "open") {
-        callbacksRef.current.onDrawn?.();
+        if (!document.hidden) callbacksRef.current.onDrawn?.();
         callbacksRef.current.onLanded?.();
       } else {
         callbacksRef.current.onGone?.();
@@ -337,7 +337,7 @@ export function CompanionChatHop({
       releaseOpenFlag();
       releaseOpenFlagRef.current = trackOpenHop(true);
       const notifyDrawnOnce = (): void => {
-        if (drawnSentForSeqRef.current === seq) return;
+        if (drawnSentForSeqRef.current === seq || document.hidden) return;
         drawnSentForSeqRef.current = seq;
         callbacksRef.current.onDrawn?.();
       };
@@ -352,6 +352,69 @@ export function CompanionChatHop({
         return hit.spot;
       };
 
+      if (calm) {
+        setWaitingPaint(true);
+        setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
+        const finishCalmOpen = (): void => {
+          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+          if (document.hidden) return;
+          visibilityOffRef.current?.();
+          visibilityOffRef.current = null;
+          if (waitTimerRef.current) {
+            window.clearTimeout(waitTimerRef.current);
+            waitTimerRef.current = 0;
+          }
+          waitPaintedThen(
+            () => findOpenTarget(shellRef.current, layer)?.element ?? null,
+            () => {
+              if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+              if (document.hidden) {
+                armCalmHiddenWait();
+                return;
+              }
+              // 도착 아바타가 두 프레임 합성된 뒤에 바탕화면 제독을 내려 빈 프레임 없이 한 번에 바꾼다.
+              waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+                if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
+                clearTimers();
+                releaseOpenFlag();
+                notifyDrawnOnce();
+                hideHop();
+                callbacksRef.current.onLanded?.();
+              });
+            },
+            TARGET_WAIT_MS,
+          );
+        };
+        const armCalmHiddenWait = (): void => {
+          visibilityOffRef.current?.();
+          const onVisible = (): void => {
+            if (document.hidden) return;
+            finishCalmOpen();
+          };
+          document.addEventListener("visibilitychange", onVisible);
+          visibilityOffRef.current = () => document.removeEventListener("visibilitychange", onVisible);
+          if (waitTimerRef.current) window.clearTimeout(waitTimerRef.current);
+          waitTimerRef.current = window.setTimeout(() => {
+            waitTimerRef.current = 0;
+            if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+            if (!document.hidden) {
+              finishCalmOpen();
+              return;
+            }
+            // 끝내 숨어 있으면 drawn을 보내지 않고 끝맺어 바탕화면 제독을 유지한다.
+            hop.cancel();
+            hideHop();
+            callbacksRef.current.onLanded?.();
+          }, TARGET_WAIT_MS);
+        };
+        if (document.hidden) {
+          armCalmHiddenWait();
+          return;
+        }
+        finishCalmOpen();
+        return;
+      }
+
       const firstTarget = readTarget();
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
       if (!reversing) {
@@ -364,30 +427,18 @@ export function CompanionChatHop({
         clearTimers();
         releaseOpenFlag();
         setWaitingPaint(false);
-        if (calm) {
-          notifyDrawnOnce();
-          hideHop();
-          callbacksRef.current.onLanded?.();
-          return;
-        }
         // 도착 자리의 캔버스가 아직 첫 장을 안 그렸으면 잠깐 비행 아바타를 남겨 빈 순간을 막는다.
         waitPaintedThen(
           () => findOpenTarget(shellRef.current, layer)?.element ?? null,
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-            if (!document.hidden) notifyDrawnOnce();
+            notifyDrawnOnce();
             hideHop();
             callbacksRef.current.onLanded?.();
           },
           PAINT_WAIT_MS,
         );
       };
-
-      if (calm) {
-        setWaitingPaint(false);
-        hop.start({ from: from ?? homeSpot, to: firstTarget ?? homeSpot, kind: "hop", rest: "hold", reducedMotion: true, onDone: handleOpenDone });
-        return;
-      }
 
       const launchOpenNow = (): void => {
         setWaitingPaint(false);
