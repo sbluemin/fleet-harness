@@ -967,7 +967,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           runtime.handlePointerCancel(pointerId);
         });
       }
-      if (carry) return;
+      // 앞서 놓은 제독이 아직 옮겨 가는 중이다.
+      if (carry?.left) return;
       const hit = runtime.handlePointerDown(...localPoint(event), event.pointerId);
       if (hit && latestPropsRef.current.callbacks?.onDragToDisplay) {
         const area = latestPropsRef.current.workArea;
