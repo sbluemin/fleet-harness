@@ -1601,9 +1601,9 @@ export function getFallbackAdmiralRun() {
 }
 
 // 글과 함께 남긴 '작전 입안' 선택을 되살린다.
-subscribeActiveServer((server) => {
-  if (server?.isOpen() && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
-});
+subscribeActiveServer((_server, reason) => {
+  if (reason === "switch" && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
+}, { immediate: false });
 
 registerConnectionSwitchReset("admiral:state", () => {
   transcriptRevision += 1;
