@@ -1,3 +1,4 @@
+import { BrowserFrameTargets } from "./browser-frame-targets.js";
 import { randomUUID } from "node:crypto";
 import type { HandlerDetails, Rectangle, Session, WebContents, WebContentsView } from "electron";
 import {
@@ -526,6 +527,8 @@ interface HeldPromptDialog {
 }
 
 interface LiveView {
+  readonly frames: BrowserFrameTargets;
+  agentChooser?: boolean;
   readonly view: WebContentsView;
   readonly spec: DesktopBrowserView;
   readonly session: Session | undefined;
@@ -808,7 +811,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const entry = live.get(id);
     if (!entry || !entry.attached || entry.view.webContents.isDestroyed()) return;
     if (typeof entry.view.webContents.debugger?.sendCommand !== "function") return;
-    void entry.view.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled }).catch(() => undefined);
+    void entry.view.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: enabled || !!entry.agentChooser }).catch(() => undefined);
   };
   const stopRemoteWatch = (id: string): void => {
     if (!remoteWatched.delete(id)) return;
@@ -1402,6 +1405,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const contents = view.webContents;
     const contentsId = typeof contents?.id === "number" ? contents.id : undefined;
     const entry: LiveView = {
+      frames: new BrowserFrameTargets(view.webContents.debugger),
       view,
       spec,
       session: contents?.session,
@@ -1592,6 +1596,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         void contents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: BROWSER_PROMPT_INSTALL_SCRIPT }).catch(() => undefined);
       }
       contents.debugger.on("message", (_event, method, params, sessionId) => {
+        if (entry.frames.event(method, params ?? {})) return;
         // 하위 타깃(iframe·워커)의 세션 이벤트는 콘솔이 다루지 않는다 — 페이지 세션의 것만 올린다.
         if (sessionId) return;
         // 시청 스크린캐스트 프레임은 화면 스트림으로만 쓴다 — Console 이벤트 릴레이로 base64 를 보내지 않는다.
@@ -1980,6 +1985,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         }
       }
       let effectiveParams = params;
+      if (method === "Page.setInterceptFileChooserDialog") {
+        // 원격 보기와 에이전트 업로드 중 한쪽이 끝나도 다른 쪽의 가로채기는 유지한다.
+        entry.agentChooser = params.enabled === true;
+        effectiveParams = { enabled: entry.agentChooser || remoteWatched.has(command.viewId) };
+      }
       if (method === "Emulation.setDeviceMetricsOverride") {
         const baseParams: Record<string, unknown> = { ...params };
         delete baseParams.viewport;
@@ -2008,7 +2018,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
             "desktop_command_timeout",
           ),
         )
-        : await entry.view.webContents.debugger.sendCommand(method, effectiveParams);
+        : await entry.frames.send(method, effectiveParams);
       if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
       if (live.get(command.viewId) === entry) {

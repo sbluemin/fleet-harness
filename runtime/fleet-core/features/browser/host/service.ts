@@ -593,6 +593,8 @@ interface Tab {
   lastAgentActionAt?: number;
   /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
   refFrames: Map<number, string>;
+  frameOwners?: Map<string, number>;
+  agentChooser?: (frame: unknown, node: number | null, multiple: boolean) => void;
   /** A2: 사람 제어 반환 시 무효화된 이전 ref 집합 — 재관찰 전까지 쓰기/조작에 쓰면 browser_ref_stale_after_user_control 로 차단한다. */
   staleAfterUserControlRefs: Set<string>;
   /** A2: 마지막으로 관찰(observe/read_page/find)하여 ref를 발급했을 때의 탭 URL. */
@@ -4724,6 +4726,10 @@ export class BrowserService {
       }
       case "Page.fileChooserOpened": {
         const backendNodeId = typeof p.backendNodeId === "number" && Number.isSafeInteger(p.backendNodeId) && p.backendNodeId > 0 ? p.backendNodeId : null;
+        if (tab.agentChooser) {
+          tab.agentChooser(p.frameId, backendNodeId, p.mode === "selectMultiple");
+          return;
+        }
         if (!backendNodeId) return;
         const id = `fc-${++this.fileChooserSerial}`;
         const multiple = p.mode === "selectMultiple";
@@ -4796,6 +4802,7 @@ export class BrowserService {
         }
         this.clearTabRefsOnNavigation(op, tab, previousUrl);
         tab.refFrames.clear();
+        tab.frameOwners?.clear();
         this.emitState(op);
         if (this.isPresenceProbeEligible(op, tab) && !tab.loading) {
           this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
@@ -5630,10 +5637,10 @@ export class BrowserService {
             };
             const candidates = [];
             const seen = new Set();
-            const pushRect = (rect) => {
+            const pushRect = (rect, u = 0.5, v = 0.5) => {
               if (!rect || rect.width < 1 || rect.height < 1) return;
-              const cx = rect.left + rect.width / 2;
-              const cy = rect.top + rect.height / 2;
+              const cx = rect.left + rect.width * u;
+              const cy = rect.top + rect.height * v;
               const key = Math.round(cx * 2) + ',' + Math.round(cy * 2);
               if (seen.has(key)) return;
               seen.add(key);
@@ -5647,6 +5654,7 @@ export class BrowserService {
             };
             collect(el);
             for (const lbl of associatedLabels) collect(lbl);
+            ${BUTTON_POINTS}
             if (!candidates.length) return false;
             const roots = [];
             for (let root = el.getRootNode ? el.getRootNode() : null; root && root.host; root = root.host.getRootNode ? root.host.getRootNode() : null) roots.unshift(root);
@@ -5715,10 +5723,13 @@ export class BrowserService {
           throw new BrowserPolicyError("browser_ref_unknown", "Target changed before action dispatch; observe again and retry.", { ref });
         }
       }
+      const frameId = tab.refFrames.get(backendNodeId);
+      const local = !!frameId && !!tab.frameOwners?.has(frameId);
       const probe = await client.send<{ result: { value?: { ok: boolean; reason?: string; x: number; y: number; scale?: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
         functionDeclaration: HIT_TEST_FUNCTION,
+        arguments: [{ value: local }],
       }, tab.sessionId);
       const value = probe.result.value;
       if (!value) throw new BrowserPolicyError("browser_ref_unresolved", `${ref} could not be hit-tested. Call observe, read_page, or find again and use a fresh ref.`);
@@ -5726,6 +5737,10 @@ export class BrowserService {
       if (value.reason === "disabled" || value.disabled) throw new BrowserPolicyError("browser_ref_disabled", `${ref} is disabled.`, { ref, hit: value.hit });
       if (value.reason === "occluded" || value.reason === "no_hit") throw new BrowserPolicyError("browser_ref_occluded", `${ref} is not the topmost element at its center${value.hit ? ` (hit ${value.hit.selector || value.hit.tag})` : ""}.`, { ref, hit: value.hit, x: value.x, y: value.y });
       if (!value.ok) throw new BrowserPolicyError("browser_ref_unresolved", `${ref} could not be clicked (${value.reason ?? "unknown"}).`, { ref });
+      if (local) {
+        const point = await this.framePoint(client, tab, frameId, value.x, value.y);
+        return { ...point, hit: value.hit };
+      }
       const x = Number.isFinite(value.x) ? value.x : (center?.x ?? 0);
       const y = Number.isFinite(value.y) ? value.y : (center?.y ?? 0);
       const vvScale = typeof value.scale === "number" && Number.isFinite(value.scale) && value.scale > 0 ? value.scale : 1;
@@ -5734,7 +5749,52 @@ export class BrowserService {
     } catch (error) {
       this.rethrowStaleRef(ref, error);
       throw error;
+    } finally {
+      void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
     }
+  }
+
+  // 교차 출처 자식의 window.frameElement는 null이다. 소유 문서에서 경계마다 다시 가림을 검사한다.
+  private async framePoint(client: CdpClient, tab: Tab, frameId: string, x: number, y: number) {
+    for (let depth = 0; depth < 8; depth++) {
+      const backendNodeId = tab.frameOwners?.get(frameId);
+      if (backendNodeId === undefined) break;
+      const owner = await client.send<{ node: { frameId?: string } }>("DOM.describeNode", { backendNodeId }, tab.sessionId);
+      if (owner.node.frameId !== frameId) break;
+      const { object } = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId);
+      try {
+        const { result } = await client.send<{ result: { value?: { x: number; y: number; scale: number } } }>("Runtime.callFunctionOn", {
+          objectId: object.objectId, returnByValue: true, arguments: [{ value: x }, { value: y }],
+          functionDeclaration: `function(x, y) {
+            if (!this.isConnected || !this.offsetWidth || !this.offsetHeight) return null;
+            const r = this.getBoundingClientRect();
+            x = r.left + (x + this.clientLeft) * r.width / this.offsetWidth;
+            y = r.top + (y + this.clientTop) * r.height / this.offsetHeight;
+            let hit = this.ownerDocument.elementFromPoint(x, y);
+            const roots = [];
+            for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) roots.unshift(root);
+            for (const root of roots) {
+              if (hit !== root.host) return null;
+              hit = root.elementFromPoint(x, y);
+            }
+            if (hit !== this) return null;
+            const vv = window.visualViewport;
+            return { x: x - (vv?.offsetLeft || 0), y: y - (vv?.offsetTop || 0), scale: vv?.scale || 1 };
+          }`,
+        }, tab.sessionId);
+        const point = result.value;
+        if (!point) throw new BrowserPolicyError("browser_ref_occluded", "The containing frame is not topmost at the target point.");
+        x = point.x;
+        y = point.y;
+        const parent = tab.refFrames.get(backendNodeId);
+        if (parent === tab.frameId) return { x, y, pointerAt: point.scale === 1 ? undefined : { x: x * point.scale, y: y * point.scale } };
+        if (!parent) break;
+        frameId = parent;
+      } finally {
+        void client.send("Runtime.releaseObject", { objectId: object.objectId }, tab.sessionId).catch(() => undefined);
+      }
+    }
+    throw new BrowserPolicyError("browser_ref_unknown", "The containing frame changed. Observe again before acting.");
   }
 
   /** A2: ref 호버 — 가시성·연결 확인 → 필요 시 스크롤 → 실제 CDP 마우스 이동. */
@@ -5842,7 +5902,13 @@ export class BrowserService {
       }, tab.sessionId);
       const prepVal = prep?.result?.value;
       if (prepVal?.connected === false) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
-      if (prepVal?.visible === false) throw new BrowserPolicyError("browser_ref_not_visible", `${ref} is not visible.`, { ref });
+      if (prepVal?.visible === false || tab.frameOwners?.has(tab.refFrames.get(backendNodeId) ?? "")) {
+        void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+        const point = await this.resolveRefActionPoint(objectiveId, ref, options, tabId);
+        this.throwIfAborted(signal);
+        await this.mouse(objectiveId, { type: "move", x: point.x, y: point.y, pointerAt: point.pointerAt }, tabId);
+        return { dispatched: true, ref, method: "hover", x: Math.round(point.x), y: Math.round(point.y) };
+      }
       this.throwIfAborted(signal);
       let x = prepVal?.x ?? 0;
       let y = prepVal?.y ?? 0;
@@ -6185,14 +6251,14 @@ export class BrowserService {
     return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}\n…(truncated)` : text;
   }
 
-  /** A1/A3/A10: 메인 프레임과 동일 출처 <iframe>(재귀 중첩 포함)의 AX 트리를 병합하고, 교차 출처 <iframe>(OOPIF 포함)의 출처·위치 메타를 수집한다. */
+  /** A1/A3/A10: 프레임별 AX 트리를 소유 요소 아래에 붙인다. 읽지 못한 교차 출처 프레임에도 출처와 위치는 남긴다. */
   private async collectFullAXTree(client: CdpClient, tab: Tab): Promise<{
     nodes: AxNode[];
-    crossOriginByBackend: ReadonlyMap<number, { readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>;
+    crossOriginByBackend: ReadonlyMap<number, { readonly readable?: boolean; readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>;
   }> {
     const mainTree = await client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", {}, tab.sessionId);
     const nodes: AxNode[] = mainTree.nodes.map((node) => ({ ...node, ...(node.childIds ? { childIds: [...node.childIds] } : {}) }));
-    const crossOriginByBackend = new Map<number, { readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>();
+    const crossOriginByBackend = new Map<number, { readonly readable?: boolean; readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>();
     interface FrameTreeNode { frame: { id: string; url?: string; securityOrigin?: string }; childFrames?: FrameTreeNode[] }
     const frameTreeRes = await client.send<{ frameTree?: FrameTreeNode }>("Page.getFrameTree", {}, tab.sessionId).catch(() => null);
     const rootFrame = frameTreeRes?.frameTree;
@@ -6216,66 +6282,37 @@ export class BrowserService {
     const isInheritedFrame = (url?: string): boolean => !url || url === "about:blank" || url === "about:srcdoc";
     const mainOrigin = originOf(rootFrame?.frame) ?? originOf({ url: tab.url });
 
-    const sameOriginFrames: { id: string; parentFrameId: string }[] = [];
-    const crossOriginFrames: { id: string; origin: string }[] = [];
-    const walkFrames = (parent: FrameTreeNode, depth: number) => {
-      if (depth > 8 || sameOriginFrames.length + crossOriginFrames.length >= 32) return;
-      for (const child of parent.childFrames ?? []) {
-        if (sameOriginFrames.length + crossOriginFrames.length >= 32) break;
-        const childOrigin = originOf(child.frame);
-        const sameOrigin = isInheritedFrame(child.frame.url) || (mainOrigin !== null && childOrigin === mainOrigin);
-        if (!sameOrigin) {
-          crossOriginFrames.push({ id: child.frame.id, origin: (childOrigin ?? "null").slice(0, 200) });
-          continue;
+    const byBackend = new Map<number, AxNode>();
+    for (const node of nodes) if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
+    const owners = new Set<number>();
+    const roots = new Map<string, AxNode>();
+    const mainRoot = nodes.find((node) => !node.parentId) ?? nodes[0];
+    if (mainRoot && mainFrameId) roots.set(mainFrameId, mainRoot);
+    const appendFrame = async (id: string, owner: number, parentId?: string): Promise<boolean> => {
+      const target = byBackend.get(owner) ?? (parentId ? roots.get(parentId) : undefined);
+      if (!target || roots.has(id)) return false;
+      const tree = await client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", { frameId: id }, tab.sessionId).catch(() => null);
+      if (!tree?.nodes?.length || tree.nodes.some((node) => node.backendDOMNodeId === owner)) return false;
+      const prefix = (key: string) => id + ":" + key;
+      const children = tree.nodes.map((node) => ({
+        ...node, nodeId: prefix(node.nodeId),
+        ...(node.parentId ? { parentId: prefix(node.parentId) } : {}),
+        ...(node.childIds ? { childIds: node.childIds.map(prefix) } : {}),
+      }));
+      const root = children.find((node) => !node.parentId) ?? children[0]!;
+      root.parentId = target.nodeId;
+      target.childIds = [...(target.childIds ?? []), root.nodeId];
+      roots.set(id, root);
+      (tab.frameOwners ??= new Map()).set(id, owner);
+      for (const node of children) {
+        nodes.push(node);
+        if (node.backendDOMNodeId !== undefined) {
+          byBackend.set(node.backendDOMNodeId, node);
+          tab.refFrames.set(node.backendDOMNodeId, id);
         }
-        sameOriginFrames.push({ id: child.frame.id, parentFrameId: parent.frame.id });
-        walkFrames(child, depth + 1);
       }
+      return true;
     };
-    if (rootFrame?.childFrames?.length) walkFrames(rootFrame, 0);
-
-    const sameOriginOwnerBackends = new Set<number>();
-    if (sameOriginFrames.length > 0 && rootFrame) {
-      const byBackend = new Map<number, AxNode>();
-      for (const node of nodes) if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
-      const frameRootNodeId = new Map<string, string>();
-      const mainRoot = nodes.find((node) => !node.parentId) ?? nodes[0];
-      if (mainRoot) frameRootNodeId.set(rootFrame.frame.id, mainRoot.nodeId);
-      const byNodeId = new Map<string, AxNode>(nodes.map((node) => [node.nodeId, node]));
-
-      for (const child of sameOriginFrames) {
-        const [childTree, owner] = await Promise.all([
-          client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", { frameId: child.id }, tab.sessionId).catch(() => null),
-          client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null),
-        ]);
-        if (owner?.backendNodeId !== undefined) sameOriginOwnerBackends.add(owner.backendNodeId);
-        if (!childTree?.nodes?.length) continue;
-        const prefix = `${child.id}:`;
-        const prefixedNodes: AxNode[] = childTree.nodes.map((node) => ({
-          ...node,
-          nodeId: `${prefix}${node.nodeId}`,
-          ...(node.parentId ? { parentId: `${prefix}${node.parentId}` } : {}),
-          ...(node.childIds ? { childIds: node.childIds.map((cid) => `${prefix}${cid}`) } : {}),
-        }));
-        const childRoot = prefixedNodes.find((node) => !node.parentId) ?? prefixedNodes[0]!;
-        const attachTarget = (owner?.backendNodeId !== undefined ? byBackend.get(owner.backendNodeId) : undefined)
-          ?? (frameRootNodeId.get(child.parentFrameId) ? byNodeId.get(frameRootNodeId.get(child.parentFrameId)!) : undefined)
-          ?? mainRoot;
-        if (attachTarget) {
-          childRoot.parentId = attachTarget.nodeId;
-          attachTarget.childIds = [...(attachTarget.childIds ?? []), childRoot.nodeId];
-        }
-        frameRootNodeId.set(child.id, childRoot.nodeId);
-        for (const node of prefixedNodes) {
-          nodes.push(node);
-          byNodeId.set(node.nodeId, node);
-          if (node.backendDOMNodeId !== undefined) {
-            byBackend.set(node.backendDOMNodeId, node);
-            tab.refFrames.set(node.backendDOMNodeId, child.id);
-          }
-        }
-      }
-    }
 
     const readBoxRect = async (backendNodeId: number): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null> => {
       const box = await client.send<{ model?: { border?: number[]; content?: number[] } }>("DOM.getBoxModel", { backendNodeId }, tab.sessionId).catch(() => null);
@@ -6292,24 +6329,35 @@ export class BrowserService {
       return null;
     };
 
-    for (const child of crossOriginFrames) {
-      const owner = await client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null);
-      if (owner?.backendNodeId === undefined) continue;
-      const rect = await readBoxRect(owner.backendNodeId);
-      crossOriginByBackend.set(owner.backendNodeId, { origin: child.origin, rect });
-    }
+    const walkFrames = async (parent: FrameTreeNode, depth: number): Promise<void> => {
+      if (depth > 8) return;
+      for (const child of parent.childFrames ?? []) {
+        if (owners.size >= 32) break;
+        const id = child.frame.id;
+        const owner = await client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: id }, tab.sessionId).catch(() => null);
+        if (owner?.backendNodeId === undefined) continue;
+        owners.add(owner.backendNodeId);
+        const readable = await appendFrame(id, owner.backendNodeId, parent.frame.id);
+        const origin = originOf(child.frame);
+        if (!isInheritedFrame(child.frame.url) && (!mainOrigin || origin !== mainOrigin)) {
+          crossOriginByBackend.set(owner.backendNodeId, { origin: (origin ?? "null").slice(0, 200), rect: await readBoxRect(owner.backendNodeId), readable });
+        }
+        if (readable) await walkFrames(child, depth + 1);
+      }
+    };
+    if (rootFrame) await walkFrames(rootFrame, 0);
 
     // A10: Chromium Site Isolation 환경에서 교차 출처 OOPIF는 Page.getFrameTree의 childFrames에 나타나지 않는다.
     // AX 트리의 미병합 Iframe 노드를 DOM으로 직접 확인해 출처와 뷰포트 위치를 수집한다.
     const unattachedIframes: number[] = [];
     for (const node of nodes) {
-      if (crossOriginByBackend.size + unattachedIframes.length >= 32) break;
+      if (owners.size + unattachedIframes.length >= 32) break;
       if (node.ignored) continue;
       const role = (node.role?.value ?? "").toLowerCase();
       if (role !== "iframe" && role !== "iframepresentational") continue;
       const backendNodeId = node.backendDOMNodeId;
       if (backendNodeId === undefined) continue;
-      if (sameOriginOwnerBackends.has(backendNodeId) || crossOriginByBackend.has(backendNodeId)) continue;
+      if (owners.has(backendNodeId)) continue;
       if (!unattachedIframes.includes(backendNodeId)) unattachedIframes.push(backendNodeId);
     }
 
@@ -6400,7 +6448,10 @@ export class BrowserService {
       if (!isCrossOrigin) continue;
       const origin = (inspected.opaqueSandbox ? "null" : (inspected.srcOrigin ?? "null")).slice(0, 200);
       const rect = inspected.rect ?? await readBoxRect(backendNodeId);
-      crossOriginByBackend.set(backendNodeId, { origin, rect });
+      const owner = await client.send<{ node?: { frameId?: string } }>("DOM.describeNode", { backendNodeId }, tab.sessionId).catch(() => null);
+      const id = owner?.node?.frameId;
+      const readable = !!id && await appendFrame(id, backendNodeId);
+      crossOriginByBackend.set(backendNodeId, { origin, rect, readable });
     }
     return { nodes, crossOriginByBackend };
   }
@@ -6661,7 +6712,7 @@ export class BrowserService {
         }).map((prop) => `${prop.name}=${String(prop.value?.value)}`);
         const rowTagForInteractive = rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
         const crossOriginTag = crossOrigin
-          ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use coordinate click/type via computer or handoff for user input]`
+          ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}${crossOrigin.readable ? "" : "; use coordinate click/type via computer or handoff for user input"}]`
           : "";
         const displayName = rawName || liveMsg;
         const suffix = `${ref ? ` [${ref}]` : ""}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
@@ -7044,7 +7095,7 @@ export class BrowserService {
       }
     } else {
       const tree = await this.collectFullAXTree(client, tab);
-      const scopeAx = scope && target.within?.cells ? tree.nodes.find((node) => node.backendDOMNodeId === scope.backendNodeId) : undefined;
+      const scopeAx = scope && (target.within?.cells || scope.backendNodeId < 0) ? tree.nodes.find((node) => node.backendDOMNodeId === scope.backendNodeId) : undefined;
       let scopeSubtreeIds: Set<string> | null = null;
       if (scopeAx) {
         const byId = new Map(tree.nodes.map((node) => [node.nodeId, node]));
@@ -7068,7 +7119,7 @@ export class BrowserService {
       const axByBackend = new Map<number, AxNode>();
       for (const n of matchedAx) if (n.backendDOMNodeId !== undefined && !axByBackend.has(n.backendDOMNodeId)) axByBackend.set(n.backendDOMNodeId, n);
       nodes = [...axByBackend.keys()];
-      if (scope && nodes.length > 0) {
+      if (scope && !(scopeAx && scope.backendNodeId < 0) && nodes.length > 0) {
         const checks = await Promise.all(nodes.map(async (backendNodeId) => {
           const resolved = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId).catch(() => null);
           const resolvedObjectId = resolved?.object?.objectId;
@@ -7214,7 +7265,7 @@ export class BrowserService {
       const inputType=(el.type||'').toLowerCase();
       const editable=Boolean((el.isContentEditable||tag==='textarea'||(tag==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden'].includes(inputType)))&&!el.readOnly);
       const fullText=el.innerText||'';
-      return {tag, type:el.type||null, editable, connected:el.isConnected, visible:el.isConnected&&r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none', enabled:!(el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"]')), checked:typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')===null?null:el.getAttribute('aria-checked')==='true', value:el.type==='password'?null:typeof el.value==='string'?el.value:null, text:fullText.slice(0,2000), attributes:Object.fromEntries(attrs.map(a=>[a,el.type==='password'&&a==='value'?null:el.getAttribute(a)])), ...(matchText!==null?{textMatches:fullText.trim()===matchText.trim()}:{}), ...(matchTextContains!==null?{textContainsMatches:fullText.includes(matchTextContains)}:{})};
+      return {tag, type:el.type||null, editable, connected:el.isConnected, visible:el.isConnected&&((r.width>0&&r.height>0)||(${BUTTON_RECTS})(el).length>0)&&style.visibility!=='hidden'&&style.display!=='none', enabled:!(el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"]')), checked:typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')===null?null:el.getAttribute('aria-checked')==='true', value:el.type==='password'?null:typeof el.value==='string'?el.value:null, text:fullText.slice(0,2000), attributes:Object.fromEntries(attrs.map(a=>[a,el.type==='password'&&a==='value'?null:el.getAttribute(a)])), ...(matchText!==null?{textMatches:fullText.trim()===matchText.trim()}:{}), ...(matchTextContains!==null?{textContainsMatches:fullText.includes(matchTextContains)}:{})};
     }`,
       }, tab.sessionId);
     } finally {
@@ -7478,6 +7529,46 @@ export class BrowserService {
     return this.deps.allowedUploadRoots?.(caller) ?? [];
   }
 
+  private async chooseUploadInput(client: CdpClient, op: ObjectiveBrowser, tab: Tab, ref: string, signal?: AbortSignal) {
+    const generation = tab.documentGeneration;
+    if (tab.agentChooser || this.pendingFileChooser?.tabId === tab.id) {
+      throw new BrowserPolicyError("browser_control_invalid", "A file chooser is already pending in this tab.");
+    }
+    const frameId = tab.frameId;
+    type Choice = { backendNodeId: number; multiple: boolean } | null;
+    let accept!: (choice: Choice) => void;
+    const result = new Promise<Choice>((resolve) => { accept = resolve; });
+    // 탭마다 클릭 직후 한 번만 받는다. 원격 사용자의 선택 요청과 섞지 않는다.
+    let armed = false;
+    tab.agentChooser = (frame, node, multiple) => {
+      accept(armed && node && frameId && frame === frameId ? { backendNodeId: node, multiple } : null);
+    };
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => accept(null);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      await client.send("Page.setInterceptFileChooserDialog", { enabled: true }, tab.sessionId);
+      const point = await this.resolveRefActionPoint(op.objectiveId, ref, { signal }, tab.id);
+      this.throwIfAborted(signal);
+      this.guardInput(op, tab);
+      if (generation !== tab.documentGeneration) throw new BrowserPolicyError("browser_ref_unknown", "The page changed before upload.");
+      armed = true;
+      await this.click(op.objectiveId, point.x, point.y, { pointerAt: point.pointerAt }, tab.id);
+      timeout = setTimeout(cancel, 1500);
+      const input = await result;
+      this.throwIfAborted(signal);
+      if (!input || generation !== tab.documentGeneration || op.tabs.get(tab.id) !== tab) {
+        throw new BrowserPolicyError("browser_control_invalid", "The button was clicked once but no file chooser was found in this document.");
+      }
+      return input;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      clearTimeout(timeout);
+      await client.send("Page.setInterceptFileChooserDialog", { enabled: false }, tab.sessionId).catch(() => undefined);
+      delete tab.agentChooser;
+    }
+  }
+
   /**
    * F1: Theater·Objective shared/ 허용 루트 안의 정규화(realpath)된 일반 파일만 <input type="file">에 첨부한다.
    * 심볼릭 링크 탈출·허용 루트 밖 민감 경로·비일반 파일·개수/크기 초과는 fail-closed로 거절한다.
@@ -7488,31 +7579,44 @@ export class BrowserService {
     ref: string,
     files: readonly string[],
     tabId?: string | null,
+    signal?: AbortSignal,
   ): Promise<{ readonly dispatched: true; readonly ref: string; readonly method: "upload"; readonly count: number; readonly files: readonly string[] }> {
     const canonicalFiles = await validateBrowserUploadFiles(files, this.allowedUploadRoots(caller));
 
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
-    const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
-    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
+    const generation = tab.documentGeneration;
+    let { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
     try {
+      await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
       this.guardInput(op, tab);
-      const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
+      const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; isButton: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
         functionDeclaration: `function(){
         const el = this;
         if (!el || !el.isConnected) return { connected: false, isFileInput: false, multiple: false, disabled: false };
         const tag = el.tagName ? el.tagName.toLowerCase() : "";
-        return { connected: true, isFileInput: tag === "input" && el.type === "file", multiple: Boolean(el.multiple), disabled: Boolean(el.disabled) };
+        return { connected: true, isFileInput: tag === "input" && el.type === "file", isButton: tag === "button" || el.getAttribute("role") === "button", multiple: Boolean(el.multiple), disabled: Boolean(el.disabled) };
       }`,
       }, tab.sessionId);
       const info = check.result?.value;
       if (!info?.connected) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
-      if (!info.isFileInput) throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.', { ref });
       if (info.disabled) throw new BrowserPolicyError("browser_ref_disabled", `${ref} is disabled.`, { ref });
-      if (canonicalFiles.length > 1 && !info.multiple) {
+      let multiple = info.multiple;
+      if (!info.isFileInput) {
+        if (!info.isButton || (tab.refFrames.get(backendNodeId) ?? tab.frameId) !== tab.frameId) {
+          throw new BrowserPolicyError("browser_control_invalid", "Upload requires a file input or a file chooser button in the main frame.", { ref });
+        }
+        const chooser = await this.chooseUploadInput(client, op, tab, ref, signal);
+        const input = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId: chooser.backendNodeId }, tab.sessionId);
+        void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+        objectId = input.object.objectId;
+        backendNodeId = chooser.backendNodeId;
+        multiple = chooser.multiple;
+      }
+      if (canonicalFiles.length > 1 && !multiple) {
         throw new BrowserPolicyError("browser_upload_invalid", "Target <input type=\"file\"> does not allow multiple files.", { ref });
       }
       this.guardInput(op, tab);
@@ -7555,6 +7659,8 @@ export class BrowserService {
       }
       try {
         this.guardInput(op, tab);
+        this.throwIfAborted(signal);
+        if (generation !== tab.documentGeneration || op.tabs.get(tab.id) !== tab) throw new BrowserPolicyError("browser_ref_unknown", "The upload document changed.");
         await client.send("DOM.setFileInputFiles", { backendNodeId, files: targetFiles }, tab.sessionId);
         if (stagedId) {
           this.cleanupStagedWhere((entry) => entry.tabId === tab.id && entry.backendNodeId === backendNodeId);
@@ -8127,8 +8233,35 @@ const matchingRowsForCells = (wanted) => {
   return matched;
 };`;
 
+// 크기가 없는 버튼은 넘쳐 그려진 자손에만 포인터가 닿을 수 있다. 다른 컨트롤은 대신 누르지 않는다.
+const BUTTON_RECTS = `(el) => {
+  if (el.tagName !== 'BUTTON') return [];
+  const box = el.getBoundingClientRect();
+  if (box.width >= 1 && box.height >= 1) return [];
+  const rects = [];
+  const children = el.getElementsByTagName('*');
+  for (let i = 0; i < Math.min(children.length, 64); i++) {
+    const node = children[i];
+    const r = node.getBoundingClientRect();
+    if (r.width >= 1 && r.height >= 1 && node.closest('button,a,input,select,textarea,[role="button"]') === el
+        && getComputedStyle(node).visibility === 'visible') rects.push(r);
+  }
+  return rects;
+}`;
+
+// 중앙을 가리는 형제를 허용하지 않는다. 같은 버튼 안에서 실제로 닿는 지점만 후보에 추가한다.
+const BUTTON_POINTS = `if (tag === 'button') {
+  for (const rect of (${BUTTON_RECTS})(el)) pushRect(rect);
+  const r = el.getBoundingClientRect();
+  if (r.width >= 8 && r.height >= 8) {
+    for (const [u,v] of [[0.1,0.5],[0.9,0.5],[0.5,0.1],[0.5,0.9]]) {
+      pushRect(r, u, v);
+    }
+  }
+}`;
+
 /** ref 클릭 직전 — getClientRects() 유효 사각형 중심과 연결된 <label>을 순차 탐색해 가려지지 않은 점을 찾는다. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
-const HIT_TEST_FUNCTION = `function () {
+const HIT_TEST_FUNCTION = `function (local) {
   const el = this.nodeType === 3 ? this.parentElement : this;
   if (!el || !el.getBoundingClientRect) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled: false, hit: null };
   const desc = (node) => {
@@ -8171,10 +8304,10 @@ const HIT_TEST_FUNCTION = `function () {
   };
   const candidates = [];
   const seenPoints = new Set();
-  const pushRect = (rect) => {
+  const pushRect = (rect, u = 0.5, v = 0.5) => {
     if (!rect || rect.width < 1 || rect.height < 1) return;
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
+    const cx = rect.left + rect.width * u;
+    const cy = rect.top + rect.height * v;
     const key = Math.round(cx * 2) + ',' + Math.round(cy * 2);
     if (seenPoints.has(key)) return;
     seenPoints.add(key);
@@ -8188,6 +8321,7 @@ const HIT_TEST_FUNCTION = `function () {
   };
   collectRects(el);
   for (const lbl of associatedLabels) collectRects(lbl);
+  ${BUTTON_POINTS}
   if (!candidates.length) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled, hit: null };
   const doc = el.ownerDocument || document;
   const roots = [];
@@ -8207,7 +8341,7 @@ const HIT_TEST_FUNCTION = `function () {
     let x = cand.localX, y = cand.localY;
     let curWin = doc.defaultView || window;
     let frameFailure = null;
-    while (curWin && curWin !== window.top) {
+    while (!local && curWin && curWin !== window.top) {
       let frameEl = null;
       try { frameEl = curWin.frameElement; } catch { break; }
       if (!frameEl) break;
@@ -8241,7 +8375,8 @@ const HIT_TEST_FUNCTION = `function () {
       if (!firstFailure) firstFailure = { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
       continue;
     }
-    const within = el === top || el.contains(top) || isAssociatedLabelHit(top);
+    const within = el === top || isAssociatedLabelHit(top) || (el.contains(top)
+      && (tag !== 'button' || top.closest('button,a,input,select,textarea,[role="button"]') === el));
     const hit = desc(top);
     if (!within) {
       if (!firstFailure) firstFailure = { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };

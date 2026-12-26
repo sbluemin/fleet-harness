@@ -228,9 +228,6 @@ export async function actOnBrowser(
   };
   if (input.action === "upload") {
     if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
-    if (state.tag !== "input" || state.type !== "file") {
-      throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.');
-    }
     if (!Array.isArray(input.files) || input.files.length === 0) {
       throw new BrowserPolicyError("browser_upload_invalid", "files is required for upload (1 to 10 file paths).");
     }
@@ -239,7 +236,7 @@ export async function actOnBrowser(
     }
     await reverifyTarget();
     if (signal.aborted) throw new Error("browser_call_interrupted");
-    return service.uploadFiles(objectiveId, input.caller, ref, input.files, input.tabId);
+    return service.uploadFiles(objectiveId, input.caller, ref, input.files, input.tabId, signal);
   }
   // 고칠 것 #2: click·hover 경로에서도 DOM.getBoxModel 호출 전에 가시성을 검사해 display:none 요소에 구조화 오류를 반환한다.
   if (!state.visible) throw new BrowserPolicyError("browser_ref_not_visible", "Element is not visible.", { ref });
