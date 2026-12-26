@@ -484,6 +484,21 @@
   border-radius: 14px;
 }
 
+/* 서버 줄과 입안 무대 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다. */
+.companion-chat-card[data-form="chat"] {
+  box-shadow: var(--companion-chat-drop);
+}
+
+.companion-chat-card[data-form="chat"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 62;
+  border-radius: inherit;
+  box-shadow: var(--companion-chat-rim);
+  pointer-events: none;
+}
+
 /* 움직임을 줄이면 전역 규칙이 모든 전환을 한 장짜리로 남긴다. 그러면 처음 서는 카드의 높이가 한두 장 늦는다. */
 .companion-chat-shell.companion-chat-card { transition: none; }
 
