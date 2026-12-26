@@ -14,6 +14,15 @@ import type { ActiveRegion } from "./region-field.js";
 const NEAR_SHOW_DISTANCE = 120;
 /** 경계에서 켜짐과 꺼짐이 반복되지 않도록 더 멀어진 뒤에 숨긴다. */
 const NEAR_HIDE_DISTANCE = 150;
+/** 비행 고도에 도달했을 때 모서리 원경 가시거리에 더하는 여유(m). */
+const FLIGHT_FAR_EXTRA_DISTANCE = 270;
+/** 원경이 가장자리에서 서서히 솟아오르는 거리 폭(m). */
+const FAR_RISE_BAND = 36;
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
 
 export interface RegionStagesFrame {
   readonly dt: number;
@@ -25,6 +34,8 @@ export interface RegionStagesFrame {
   readonly quality: WorldGraphicsQuality;
   readonly cameraX: number;
   readonly cameraZ: number;
+  readonly cameraY?: number;
+  readonly flightAlt?: number;
 }
 
 export interface RegionStages {
@@ -119,9 +130,20 @@ export function createRegionStages(
         if (slot.far) {
           if (p.farHideDistance !== undefined) {
             const { root } = slot.far;
-            const limit = root.visible ? p.farHideDistance + 20 : p.farHideDistance;
+            const elevT = Math.max(
+              smoothstep(12, 19, frame.cameraY ?? 0),
+              smoothstep(1.2, 5.5, frame.flightAlt ?? 0),
+            );
+            const farLimit = p.farHideDistance + elevT * FLIGHT_FAR_EXTRA_DISTANCE;
+            const limit = root.visible ? farLimit + 20 : farLimit;
             root.visible = edgeDistance <= limit;
-            if (root.visible) slot.far.update?.(regionFrame);
+            if (root.visible) {
+              const rise = smoothstep(farLimit, Math.max(0, farLimit - FAR_RISE_BAND), edgeDistance);
+              root.scale.y = 0.02 + 0.98 * rise;
+              slot.far.update?.(regionFrame);
+            } else {
+              root.scale.y = 1;
+            }
           } else {
             slot.far.update?.(regionFrame);
           }

@@ -11,12 +11,15 @@ export function addGrove(b: InstancedBucketBuilder, ctx: RegionStageContext, far
   const tint = new Color();
   for (const [i, tree] of TREES.entries()) {
     const { x, z, yaw, scale, color } = tree;
-    if (far && scale < 0.8) continue;
     const ground = ctx.groundHeight(x, z);
     b.withFrame(x, ground, z, yaw, scale, () => {
       if (far) {
-        b.addSphere(m.foliage, [0, 5.95, 0], [8.8, 7.04, 8.54], undefined, { color, low: true });
-        b.addOctahedron(m.accent, [0, 2.1, 0], [1.5, 6.9, 1.5], undefined, { color: 0x6d3821 });
+        b.addSphere(m.foliage, [0, 6.85, 0], [7.8, 5.6, 7.6], undefined, { color, low: true });
+        tint.setHex(color).lerp(highlight, 0.14);
+        b.addSphere(m.foliage, [2.35, 5.15, 0.9], [5.4, 4.3, 5.2], undefined, { color: tint, low: true });
+        tint.setHex(color).lerp(shade, 0.14);
+        b.addSphere(m.foliage, [-2.25, 4.95, -1.05], [5.2, 4.1, 5.1], undefined, { color: tint, low: true });
+        b.addOctahedron(m.accent, [0, 2.1, 0], [1.4, 6.4, 1.4], undefined, { color: 0x6d3821 });
         return;
       }
       b.add("treeBough", m.treeBark, [0, 1.8, 0], [0.93, 4.6, 0.94], [0, 0, -0.1], shadow);
