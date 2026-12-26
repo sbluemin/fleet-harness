@@ -9,18 +9,12 @@ import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-hig
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
+import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
+import { useOsReducedMotion } from "./use-os-reduced-motion.js";
 import "./the-world-intro.css";
 
-interface TheWorldIntroCopy {
-  readonly eyebrow: string;
+interface TheWorldIntroCopy extends IntroCardCopy {
   readonly badge: string;
-  readonly title: string;
-  readonly bodyPre: string;
-  readonly bodyEm1: string;
-  readonly bodyMid: string;
-  readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly link: string;
   readonly rosterBtn: string;
   readonly clickHint: string;
   readonly flight: string;
@@ -156,20 +150,6 @@ function createInitialDiorama(): DioramaState {
       ph: i * 0.9,
     })),
   };
-}
-
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
 }
 
 const lerp = (a: number, b: number, u: number): number => a + (b - a) * u;
@@ -893,12 +873,7 @@ export function TheWorldIntroCard({ titleId }: FeatureCardContentProps): React.J
   };
 
   return (
-    <>
-      <div className="tfi-head">
-        <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
-      </div>
-      <h2 id={titleId} className="tfi-title">{copy.title}</h2>
+    <IntroCard titleId={titleId} copy={copy}>
       <div className={`twi-stage${reduced ? " is-reduced" : ""}`}>
         <canvas ref={canvasRef} className="twi-canvas" aria-hidden="true" onClick={handleCanvasClick} />
 
@@ -997,14 +972,7 @@ export function TheWorldIntroCard({ titleId }: FeatureCardContentProps): React.J
           </div>
         ) : null}
       </div>
-      <p className="tfi-body">
-        {copy.bodyPre}
-        <strong>{copy.bodyEm1}</strong>
-        {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
-      </p>
-    </>
+    </IntroCard>
   );
 }
 
@@ -1016,9 +984,5 @@ export function TheWorldIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.
     openSettingsSurface("experiments");
     requestTheWorldRowHighlight();
   };
-  return (
-    <button type="button" className="tfi-link" onClick={goSettings}>
-      {copy.link} <span aria-hidden="true">→</span>
-    </button>
-  );
+  return <IntroLink label={copy.link} onClick={goSettings} />;
 }

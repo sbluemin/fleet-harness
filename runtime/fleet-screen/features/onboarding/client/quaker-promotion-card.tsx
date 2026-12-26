@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
@@ -7,18 +7,12 @@ import { requestCommodoreCreate } from "../../commodore/client/commodore-create-
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
+import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
+import { useOsReducedMotion } from "./use-os-reduced-motion.js";
 import "./quaker-promotion-card.css";
 
-interface QuakerPromotionCopy {
-  readonly eyebrow: string;
+interface QuakerPromotionCopy extends IntroCardCopy {
   readonly badge: string;
-  readonly title: string;
-  readonly bodyPre: string;
-  readonly bodyEm1: string;
-  readonly bodyMid: string;
-  readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly link: string;
   readonly replay: string;
   readonly dori: string;
   readonly tori: string;
@@ -61,20 +55,6 @@ function promotionCopy(locale: ConsoleLocale): QuakerPromotionCopy {
   return locale === "ko" ? copyKo : copyEn;
 }
 
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
-
 function StarBadge({ className }: { readonly className: string }) {
   return (
     <svg className={className} viewBox="0 0 40 40" aria-hidden="true">
@@ -98,12 +78,7 @@ export function QuakerPromotionCard({ titleId }: FeatureCardContentProps): React
   const [replayKey, setReplayKey] = useState(0);
 
   return (
-    <>
-      <div className="tfi-head">
-        <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
-      </div>
-      <h2 id={titleId} className="tfi-title">{copy.title}</h2>
+    <IntroCard titleId={titleId} copy={copy}>
       <div className={`qpc-stage${reduced ? " is-reduced" : ""}`}>
         <div key={replayKey} className="qpc-stage-inner">
           {/* 별빛 반짝이 */}
@@ -166,14 +141,7 @@ export function QuakerPromotionCard({ titleId }: FeatureCardContentProps): React
           </button>
         )}
       </div>
-      <p className="tfi-body">
-        {copy.bodyPre}
-        <strong>{copy.bodyEm1}</strong>
-        {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
-      </p>
-    </>
+    </IntroCard>
   );
 }
 
@@ -184,9 +152,5 @@ export function QuakerPromotionLink({ onLeave }: FeatureCardLinkProps): React.JS
     onLeave();
     requestCommodoreCreate();
   };
-  return (
-    <button type="button" className="tfi-link" onClick={goPick}>
-      {copy.link} <span aria-hidden="true">→</span>
-    </button>
-  );
+  return <IntroLink label={copy.link} onClick={goPick} />;
 }
