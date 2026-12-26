@@ -328,15 +328,15 @@ export function CompanionChatHop({
         if (!hit) return null;
         if (lastTargetRef.current !== hit.kind) {
           lastTargetRef.current = hit.kind;
-          setShellHopState(shellRef.current, { target: hit.kind, opening: !reversing, closing: false });
+          setShellHopState(shellRef.current, { target: hit.kind, opening: true, closing: false });
         }
         return hit.spot;
       };
 
       const firstTarget = readTarget();
+      setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
       if (!reversing) {
         const startSpot = from ?? homeSpot;
-        setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
         placeActorBase({ x: startSpot.x, y: startSpot.y, size: MAX_ACTOR_CANVAS_PX });
       }
 
@@ -370,11 +370,44 @@ export function CompanionChatHop({
         return;
       }
 
+      const launchOpenNow = (): void => {
+        setWaitingPaint(false);
+        notifyDrawnOnce();
+        const targetNow = readTarget();
+        if (!targetNow && !waitTimerRef.current) {
+          waitTimerRef.current = window.setTimeout(() => {
+            waitTimerRef.current = 0;
+            if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+            if (findOpenTarget(shellRef.current, layer)) return;
+            hop.cancel();
+            notifyDrawnOnce();
+            hideHop();
+            callbacksRef.current.onLanded?.();
+          }, TARGET_WAIT_MS);
+        }
+        if (reversing && hop.isActive()) {
+          hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
+        } else {
+          hop.start({
+            ...(reversing ? {} : { from: from ?? homeSpot }),
+            to: readTarget,
+            kind: "hop",
+            rest: "hold",
+            reducedMotion: false,
+            onDone: handleOpenDone,
+          });
+        }
+      };
+
       const startOpenFlight = (): void => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
         if (document.hidden) return;
         visibilityOffRef.current?.();
         visibilityOffRef.current = null;
+        if (reversing && hop.isActive()) {
+          launchOpenNow();
+          return;
+        }
         setWaitingPaint(true);
         waitPaintedThen(
           () => actorRef.current,
@@ -389,32 +422,7 @@ export function CompanionChatHop({
               visibilityOffRef.current = () => document.removeEventListener("visibilitychange", onVis);
               return;
             }
-            setWaitingPaint(false);
-            notifyDrawnOnce();
-            const targetNow = readTarget();
-            if (!targetNow && !waitTimerRef.current) {
-              waitTimerRef.current = window.setTimeout(() => {
-                waitTimerRef.current = 0;
-                if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-                if (findOpenTarget(shellRef.current, layer)) return;
-                hop.cancel();
-                notifyDrawnOnce();
-                hideHop();
-                callbacksRef.current.onLanded?.();
-              }, TARGET_WAIT_MS);
-            }
-            if (reversing && hop.isActive()) {
-              hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
-            } else {
-              hop.start({
-                ...(reversing ? {} : { from: from ?? homeSpot }),
-                to: readTarget,
-                kind: "hop",
-                rest: "hold",
-                reducedMotion: false,
-                onDone: handleOpenDone,
-              });
-            }
+            launchOpenNow();
           },
           PAINT_WAIT_MS,
         );
