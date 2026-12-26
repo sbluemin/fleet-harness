@@ -1356,6 +1356,44 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(card("quiet")!.querySelector(".command-board-awaiting-tag")).toBeTruthy();
   });
 
+  it("shows the cards of Flow at once when no Admiral stands in the window", async () => {
+    // Without `animate` the board would skip its opening altogether.
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: () => ({ currentTime: 0, cancel: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null }) });
+    try {
+      const home = createFakeServerConnection({
+        id: "home", kind: "home", label: "Home", status: "open", access: "full",
+        onRequest: async (path) => {
+          if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: false } }));
+          if (path === "/api/v1/commodore/list") {
+            return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
+          }
+          if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+          if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [{ ...reviewObjective([]), id: "goal", title: "Goal" }], launch: { available: true } });
+          if (path === "/api/v1/objectives/records") {
+            return jsonResponse({ objectiveRecords: [{ id: "goal", commodoreId: COMMODORE_B, theaterId: THEATER_B, title: "Goal", ts: { createdAt: 1, updatedAt: 1 } }] });
+          }
+          if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+          if (path === "/api/v1/agent/sessions") return jsonResponse({ sessions: [] });
+          return jsonResponse({ error: "not_found" }, 404);
+        },
+      });
+      const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+      act(() => {
+        target = openTarget("home");
+        handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      });
+      act(() => tell({ type: "flow" }));
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector('[data-command-board-card="goal"]')).toBeTruthy();
+      }, { timeout: 5_000 });
+      expect(root.querySelector(".companion-flow-admiral")).toBeNull();
+      expect(root.querySelector("[data-flow-moving]")).toBeNull();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({

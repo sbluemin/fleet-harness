@@ -55,7 +55,7 @@ it("clears the copies only after the real screen beneath them has been shown", a
   Reflect.deleteProperty(HTMLElement.prototype, "animate");
 });
 
-it("deals the cards only once the Admiral has left, however late that is", async () => {
+it("deals the cards once the Admiral has left, and without it when it never leaves", async () => {
   vi.useFakeTimers();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 80));
   const animate = vi.fn(() => ({ currentTime: 0, cancel: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null }));
@@ -75,7 +75,7 @@ it("deals the cards only once the Admiral has left, however late that is", async
   };
 
   const late = open("data-hop-opening");
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(1_500);
   expect(late.dealt()).toBe(0);
   expect(late.shell.dataset.flowMoving).toBe("wait");
   late.shell.dataset.hopFlying = "true";
@@ -83,6 +83,12 @@ it("deals the cards only once the Admiral has left, however late that is", async
   // The row that shows more finished goals travels with the cards.
   expect(late.dealt()).toBe(2);
   late.motion.stop();
+
+  // The companion keeps waiting for an Admiral that cannot be drawn. The board does not.
+  const stuck = open("data-hop-opening");
+  await vi.advanceTimersByTimeAsync(2_100);
+  expect(stuck.dealt()).toBe(2);
+  stuck.motion.stop();
 
   // A flight that is called off must not leave the board empty.
   const calledOff = open("data-hop-opening");
