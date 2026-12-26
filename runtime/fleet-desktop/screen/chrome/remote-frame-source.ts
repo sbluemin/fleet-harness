@@ -11,12 +11,7 @@
  * `RemoteStreamTargetSession` state machine and `<canvas>` renderer used by Computer Use.
  */
 
-import type {
-  RemoteStreamCapabilities,
-  RemoteStreamFallbackReason,
-  RemoteStreamKeyframeReason,
-  RemoteStreamVideoCodec,
-} from "@fleet-console/protocol/foundation/remote-stream/contract";
+import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createRemoteStreamPacketSplitter,
   createRemoteStreamTargetSession,
@@ -25,7 +20,7 @@ import {
   type RemoteStreamTargetSession,
 } from "@fleet-console/screen/remote-stream";
 
-import type { ChromeBridgeClient, ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
+import type { ChromeBridgeClient, ChromeRemoteFrameTicket, ChromeRemoteStreamControlInput, ChromeSurfaceRef } from "../../bridge/chrome.js";
 import type { RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
 
 export const CHROME_FRAME_STREAM_PATH_PREFIX = "/chrome-frames/";
@@ -35,27 +30,7 @@ export const CHROME_REMOTE_FRAME_TAB_HEADER = "x-fleet-frame-tab-id";
 const RETRY_BASE_MS = 250;
 const RETRY_MAX_MS = 4_000;
 
-export type ChromeRemoteStreamControlInput =
-  | {
-      readonly surface: ChromeSurfaceRef;
-      readonly tabId: string;
-      readonly action: "capabilities";
-      readonly capabilities: RemoteStreamCapabilities;
-    }
-  | {
-      readonly surface: ChromeSurfaceRef;
-      readonly tabId: string;
-      readonly action: "request-keyframe";
-      readonly reason: RemoteStreamKeyframeReason;
-    }
-  | {
-      readonly surface: ChromeSurfaceRef;
-      readonly tabId: string;
-      readonly action: "fallback-request";
-      readonly reason: RemoteStreamFallbackReason;
-      readonly codec?: RemoteStreamVideoCodec;
-    };
-
+export type { ChromeRemoteStreamControlInput } from "../../bridge/chrome.js";
 export type ChromeRemoteStreamControlFn = (input: ChromeRemoteStreamControlInput) => Promise<void>;
 
 /** Extract `chrome.remoteStreamControl` when exposed by the Desktop bridge without duplicating bridge declarations. */

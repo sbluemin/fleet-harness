@@ -13,14 +13,17 @@ import type { ChromeTranslator } from "../messages.js";
 import { DialogSheet } from "./DialogSheet.js";
 import type { ViewportRect } from "./geometry.js";
 
-export interface ProfileSwitchDialogProps {
+interface ProfileDialogProps {
   readonly state: ChromeSnapshot;
-  readonly targetProfile: "default" | null;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly pageRect: ViewportRect | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly onClose: () => void;
+}
+
+export interface ProfileSwitchDialogProps extends ProfileDialogProps {
+  readonly targetProfile: "default" | null;
 }
 
 export function ProfileSwitchDialog({
@@ -79,14 +82,7 @@ export function ProfileSwitchDialog({
   );
 }
 
-export interface ClearProfileDialogProps {
-  readonly state: ChromeSnapshot;
-  readonly t: ChromeTranslator;
-  readonly actions: ChromeBridgeClient;
-  readonly pageRect: ViewportRect | null;
-  readonly returnFocusTo?: RefObject<HTMLElement | null>;
-  readonly onClose: () => void;
-}
+export interface ClearProfileDialogProps extends ProfileDialogProps {}
 
 export function ClearProfileDialog({
   state,
@@ -141,14 +137,8 @@ export function ClearProfileDialog({
   );
 }
 
-export interface ChromeImportDialogProps {
-  readonly state: ChromeSnapshot;
+export interface ChromeImportDialogProps extends ProfileDialogProps {
   readonly sources: ChromeImportSources;
-  readonly t: ChromeTranslator;
-  readonly actions: ChromeBridgeClient;
-  readonly pageRect: ViewportRect | null;
-  readonly returnFocusTo?: RefObject<HTMLElement | null>;
-  readonly onClose: () => void;
 }
 
 export function ChromeImportDialog({

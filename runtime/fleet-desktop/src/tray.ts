@@ -4,24 +4,11 @@ import {
   buildCompanionMenuItems,
   buildUpdateMenuItems,
   resolveNativeMenuLabels,
-  type NativeCompanionMenuActions,
+  type ApplicationMenuActions,
 } from "./menu.js";
 import type { DesktopResourcePaths } from "./resource-paths.js";
-import type { NativeUpdateActions } from "./update-controller.js";
 
-export interface TrayActions {
-  readonly show: () => void;
-  readonly quit: () => void;
-  readonly diagnostics: () => void;
-  readonly zoomIn: () => void;
-  readonly zoomOut: () => void;
-  readonly actualSize: () => void;
-  readonly reloadConsole: () => void;
-  readonly consoleReady: () => boolean;
-  readonly updates: NativeUpdateActions;
-  readonly companion?: NativeCompanionMenuActions;
-  readonly getLocale?: () => string;
-}
+export interface TrayActions extends ApplicationMenuActions {}
 
 export interface TrayConstructor {
   new (image: string): Tray;

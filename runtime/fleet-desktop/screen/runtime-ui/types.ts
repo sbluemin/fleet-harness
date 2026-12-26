@@ -1,14 +1,3 @@
-import type {
-  BridgeManagedConsoleDetails,
-  BridgeManagedFailure,
-  BridgeManagedLifecycle,
-  BridgeManagedPath,
-  BridgeManagedRelation,
-  BridgeOsPermissionStatus,
-  BridgeWslDistro,
-  BridgeWslInspection,
-} from "../bridge-client.js";
-
 export type {
   BridgeManagedConsoleDetails,
   BridgeManagedFailure,
@@ -18,7 +7,7 @@ export type {
   BridgeOsPermissionStatus,
   BridgeWslDistro,
   BridgeWslInspection,
-};
+} from "../bridge-client.js";
 
 export type RuntimeUiLocale = "en" | "ko";
 
