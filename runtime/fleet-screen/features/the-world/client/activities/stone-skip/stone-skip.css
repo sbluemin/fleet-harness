@@ -1,0 +1,208 @@
+.the-world-stone-skip-hud {
+  position: absolute;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  z-index: 12;
+  width: min(410px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-panel);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px));
+  border: 1px solid color-mix(in oklab, var(--world-ink-teal, var(--aurora-ink)) 42%, var(--surface-capsule-rim));
+  box-shadow: var(--shadow-floating);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  pointer-events: auto;
+}
+
+.the-world-stone-skip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-stone-skip-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.the-world-stone-skip-title {
+  margin: 0;
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.the-world-stone-skip-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-hover);
+  border: 1px solid color-mix(in oklab, var(--world-ink-amber, var(--warn-ink)) 38%, var(--surface-capsule-rim));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.the-world-stone-skip-presets {
+  display: flex;
+  gap: 6px;
+}
+
+.the-world-stone-skip-preset {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-capsule-rim);
+  background: var(--surface-capsule);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-stone-skip-preset:hover {
+  background: var(--wash-hover);
+}
+
+.the-world-stone-skip-preset:focus-visible {
+  outline: none;
+  background: var(--focus-face);
+}
+
+.the-world-stone-skip-preset.is-active {
+  background: var(--wash-selected);
+  border-color: color-mix(in oklab, var(--world-ink-teal, var(--aurora-ink)) 56%, var(--surface-capsule-rim));
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-stone-skip-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-stone-skip-meter {
+  position: relative;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-deep);
+  border: 1px solid var(--surface-capsule-rim);
+  overflow: hidden;
+}
+
+.the-world-stone-skip-meter-good {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in oklab, var(--world-ink-teal, var(--aurora-ink)) 32%, transparent);
+}
+
+.the-world-stone-skip-meter-sweet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in oklab, var(--world-ink-amber, var(--warn-ink)) 58%, transparent);
+}
+
+.the-world-stone-skip-meter-cursor {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 6px;
+  margin-left: -3px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--text-primary) 70%, transparent);
+}
+
+.the-world-stone-skip-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.the-world-stone-skip-result {
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.the-world-stone-skip-new-best {
+  color: var(--world-ink-amber, var(--warn-ink));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-stone-skip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.the-world-stone-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-capsule-rim);
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-stone-skip-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-stone-skip-btn:focus-visible {
+  outline: none;
+  background: var(--focus-face);
+}
+
+.the-world-stone-skip-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.the-world-stone-skip-btn.is-primary {
+  flex: 1 1 auto;
+  background: color-mix(in oklab, var(--world-ink-teal, var(--aurora-ink)) 26%, var(--surface-capsule));
+  border-color: color-mix(in oklab, var(--world-ink-teal, var(--aurora-ink)) 58%, var(--surface-capsule-rim));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-stone-skip-btn.is-primary:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+@media (forced-colors: active) {
+  .the-world-stone-skip-preset:focus-visible,
+  .the-world-stone-skip-btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
