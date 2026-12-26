@@ -1647,9 +1647,18 @@
 }
 
 .admiral-conversation-shell[data-compact] .admiral-delegation-actions { flex-wrap: wrap; }
-.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn { min-height: 40px; }
+.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn,
+.admiral-request > summary {
+  min-height: 40px;
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  border-radius: var(--radius-md);
+}
+
+.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:is(:hover, :focus-visible),
+.admiral-request > summary:is(:hover, :focus-visible) { background: var(--wash-selected); }
 .admiral-request { color: var(--text-secondary); font-size: var(--t-sm); }
-.admiral-request > summary { padding-block: 10px; cursor: pointer; }
+.admiral-request > summary { padding: 10px; cursor: pointer; }
 .admiral-request > div { white-space: pre-wrap; }
 
 .admiral-mobile-approvals > .admiral-approval-deck {
@@ -1677,7 +1686,21 @@
   cursor: pointer;
 }
 
-.admiral-mobile-approvals > button { display: none; width: 100%; color: var(--warn-ink); }
+.admiral-mobile-approvals > button {
+  display: none;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel-raised);
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-approval-nav button { background: var(--wash-selected); }
 .admiral-mobile-approvals > button:is(:hover, :focus-visible),
 .admiral-approval-nav button:is(:hover, :focus-visible) { background: var(--wash-hover); }
 .admiral-approval-nav button:disabled { color: var(--text-tertiary); }
@@ -1694,6 +1717,8 @@
 
 .admiral-approval-nav {
   display: flex;
+  gap: 4px;
+  padding-block: 6px;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -1701,7 +1726,7 @@
 }
 
 @container commodore-conv (max-height: 500px) {
-  .admiral-mobile-approvals > button { display: block; }
+  .admiral-mobile-approvals > button { display: flex; }
   .admiral-mobile-approvals > .admiral-approval-deck { display: none; }
   .admiral-conversation-shell[data-compact] .admiral-composer-input-row .fc-composer-input {
     max-height: clamp(42px, 18cqh, 80px);

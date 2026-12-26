@@ -155,6 +155,7 @@ function AdmiralReportGlyph() {
 
 function AdmiralDelegationEntry({
   compact,
+  sending,
   taskTitle,
   entry,
   liveDelegation,
@@ -164,6 +165,7 @@ function AdmiralDelegationEntry({
   language,
 }: {
   readonly compact: boolean;
+  readonly sending: boolean;
   readonly taskTitle: string | undefined;
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
   readonly liveDelegation: AdmiralDelegation | undefined;
@@ -203,7 +205,10 @@ function AdmiralDelegationEntry({
       : admiralSummaryLine(liveDelegation?.attentionReason, language)
         || admiralSummaryLine(liveDelegation?.summary, language)
         || admiralSummaryLine(entry.summary, language);
-  const summaryText = rawSummary && rawSummary !== stateInfo.label ? rawSummary : "";
+  const repeatedTitle = compact && liveDelegation?.request && rawSummary === taskTitle?.trim();
+  const summaryText = rawSummary !== stateInfo.label && !repeatedTitle ? rawSummary : "";
+  const canRequestCancel = compact && liveDelegation && !excluded && !recovery && !liveDelegation.recoveredBy
+    && (status === "queued" || status === "working" || status === "waiting_input");
 
   const openTarget = () => {
     if (objectives.length > 1) {
@@ -253,6 +258,19 @@ function AdmiralDelegationEntry({
         </details>
       ) : null}
       <div className="admiral-delegation-actions">
+        {canRequestCancel && (
+          <button
+            type="button"
+            className="admiral-delegation-drill-btn"
+            disabled={sending}
+            onClick={() => void sendAdmiralMessage(t("admiral.conversation.cancelMessage", {
+              id: entry.delegationId,
+              alias: entry.commodoreAlias,
+            }), language)}
+          >
+            {t("admiral.conversation.cancelRequest")}
+          </button>
+        )}
         {openAsks.length > 0 ? (
           <button
             type="button"
@@ -419,7 +437,8 @@ function MobileApprovals({ approvals, language }: {
   return (
     <div className="admiral-mobile-approvals">
       <button type="button" aria-haspopup="dialog" onClick={() => setSelected(approvals[0]!.id)}>
-        {label}
+        <span>{label}</span>
+        <span>{t("admiral.approval.review")} <span aria-hidden="true">›</span></span>
       </button>
       {!current && <AdmiralApprovalDeck approvals={approvals} language={language} />}
       <dialog ref={dialog} aria-label={label} onClose={() => setSelected(null)}>
@@ -821,6 +840,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
               <AdmiralDelegationEntry
                 compact={compact}
                 entry={entry}
+                sending={sending}
                 taskTitle={live ? taskTitles.get(live.taskId) : undefined}
                 liveDelegation={live}
                 recovery={delegationRecoveryStatus(live ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}
@@ -874,7 +894,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     }
 
     return out;
-  }, [compact, taskTitles, snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+  }, [compact, sending, taskTitles, snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
