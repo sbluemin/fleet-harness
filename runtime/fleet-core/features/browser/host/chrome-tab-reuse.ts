@@ -4,11 +4,11 @@ type Input = Record<string, unknown>;
 type Run = (action: string, input: Input) => Promise<FleetChromeResult>;
 interface Step { readonly name: string; readonly input: Input }
 interface OpenTab { readonly id: string; readonly title: string; readonly url: string; readonly groupTitle: string | null; readonly busy: boolean }
-interface Listing { readonly tabs: readonly OpenTab[]; readonly currentTabId: string | null; readonly activeGroup: string | null }
+interface Listing { readonly tabs: readonly OpenTab[]; readonly currentTabId: string | null; readonly previousTabId?: string; readonly activeGroup: string | null }
 
 const MAX_RELATED_TABS = 10;
 const RELOADED_NOTE = "This tab was already open, but Chrome had unloaded it or it had failed to load, so it was reloaded.";
-const REUSED_NOTE = "This tab was already open and was not reloaded. It may hold earlier input or outdated content. To refresh it, call navigate with url \"reload\".";
+const REUSED_NOTE = "This tab was already open and was not reloaded. It may hold earlier input or outdated content. Ask before refreshing. To refresh it, call navigate with url \"reload\".";
 /** These steps leave the selection as it is, so a later navigate still starts without a tab. */
 const KEEPS_SELECTION: ReadonlySet<string> = new Set(["tabs_context", "compare_tabs"]);
 /** Someone took, moved or closed the tab after it was listed. */
@@ -35,8 +35,9 @@ function readListing(result: FleetChromeResult): Listing | null {
 
 /** A listing can include tabs the person dragged out of the group. Those are theirs now. */
 function reusableTab(listing: Listing, url: URL): OpenTab | undefined {
-  return listing.tabs.find((tab) => !tab.busy && listing.activeGroup !== null && tab.groupTitle === listing.activeGroup
+  const matches = listing.tabs.filter((tab) => !tab.busy && listing.activeGroup !== null && tab.groupTitle === listing.activeGroup
     && webUrl(tab.url)?.href === url.href);
+  return matches.find((tab) => tab.id === listing.previousTabId) ?? matches[0];
 }
 
 /**
@@ -71,25 +72,30 @@ function describeOpened(listing: Listing, step: Step, value: unknown, closed: Re
 export async function runWithTabReuse(run: Run, action: string, input: Input): Promise<FleetChromeResult> {
   const batch = action === "browser_batch";
   const steps = batch ? input.actions as readonly Step[] : [{ name: action, input }];
-  if (!steps.some(openingUrl)) return run(action, input);
+  if (!steps.some(({ name, input }) => (name === "navigate" || name === "tabs_create") && webUrl(input.url))) return run(action, input);
   const listing = readListing(await run("tabs_context", {}));
   if (!listing) return run(action, input);
 
   const first = steps.findIndex((step) => !KEEPS_SELECTION.has(step.name));
   const step = steps[first]!;
-  const url = step.name === "navigate" && listing.currentTabId === null ? openingUrl(step) : null;
+  const url = step.name === "navigate" ? webUrl(step.input.url) : null;
   if (!url) return describe(await run(action, input));
 
   const { groupTitle } = step.input;
-  const tab = reusableTab(listing, url);
+  const target = step.input.tabId ?? listing.currentTabId;
+  const tab = target
+    ? listing.tabs.find((candidate) => candidate.id === target && webUrl(candidate.url)?.href === url.href)
+    : reusableTab(listing, url);
+  if (target && !tab) return describe(await run(action, input));
   const select = { tabId: tab?.id, ...(groupTitle ? { groupTitle } : {}) };
   // Selecting first claims the tab, so a race with another participant is settled before the batch runs.
   const selected = tab ? await run("tabs_select", select) : null;
-  if (selected?.error && !NO_LONGER_REUSABLE.has(selected.error)) return selected;
+  if (selected?.error && (target || !NO_LONGER_REUSABLE.has(selected.error))) return selected;
   const page = selected?.error ? null : record(selected?.value);
   // The tab may have moved to another page after it was listed, for example to a sign-in page.
   const claimed = page && webUrl(page.url)?.href === url.href ? page : null;
-  const reload = claimed !== null && needsReload(claimed);
+  if (target && !claimed) return { error: "chrome_tab_changed" };
+  const reload = !target && claimed !== null && needsReload(claimed);
   if (reload) {
     const reloaded = await run("navigate", { tabId: select.tabId, url: "reload" });
     if (reloaded.error) return reloaded;

@@ -17,7 +17,7 @@ import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_CONTEXT, MAX_MISSION_TEXT, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, MAX_CRITERION_REASON, MAX_VOYAGE_CRITERIA, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
-import { criterionEvidenceSchema, memberAddSchema, memberLaunchSchema, followupSelectionSchema, patchObjectiveSchema, voyageCriterionSchema } from "./schemas/types.js";
+import { toolTitle, boardBrief, criterionEvidenceSchema, memberAddSchema, memberLaunchSchema, followupSelectionSchema, patchObjectiveSchema, voyageCriterionSchema } from "./schemas/types.js";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
@@ -82,14 +82,7 @@ const criteriaSettleHint = (advice: ReturnType<typeof criteriaSettleAdvice>, act
 };
 
 const dueDate = patchObjectiveSchema.shape.dueDate.unwrap().describe("YYYY-MM-DD; null clears the due date.");
-/** 사령관·보드 도구 전용 제목 상한(문자 단위). 사람이 화면에서 쓰는 MAX_TITLE(120)은 건드리지 않는다. */
-export const MAX_TOOL_TITLE = 20;
 const TITLE_TOO_LONG_HINT = "Shorten the title.";
-const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
-  if (Array.from(value).length > MAX_TOOL_TITLE) {
-    ctx.addIssue({ code: "too_big", origin: "string", maximum: MAX_TOOL_TITLE, inclusive: true, input: value });
-  }
-}).describe("Max 20 chars.");
 const scope = { commodoreId: ids.optional() };
 const rows = { ...scope, offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
 const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS);
@@ -120,7 +113,7 @@ const listActions = {
     archived: { kind: "read", input: z.object({ ...rows, archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first.") }) },
     // 목표를 하나씩 열지 않고 기록(보관 포함)에서 찾는다. 지휘관·구성원의 objective_search 와 같은 핵심·같은 입력. searchInputShape 은 지휘관·구성원 서버와 공유하므로 그대로 둔다.
     search: { kind: "read", input: z.object({ ...scope, ...searchInputShape }) },
-    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), criteria: voyageCriteria.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("Automatic. For TaskForce, give id and starting seq."), note: z.string().max(20_000).optional().describe("Brief with request, purpose and detailed conditions.") }) },
+    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), criteria: voyageCriteria.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("Automatic. For TaskForce, give id and starting seq."), note: boardBrief.optional().describe("Brief with request, purpose and detailed conditions.") }) },
     archive: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     remove: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     merge: { kind: "write", input: z.object({ into: ids.describe("Target receiving brief and criteria."), from: tidyIds.describe("Unstarted incomplete objectives. Sources stay only in the target record; no independent restore."), reason }) },

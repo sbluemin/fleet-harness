@@ -59,6 +59,7 @@ interface AdmiralComposerSharedProps {
 }
 
 interface AdmiralComposerProps extends AdmiralComposerSharedProps {
+  readonly compact?: boolean;
   /** 작전 입안을 골랐다. 고른 모드를 켜거나 다른 자리로 넘기는 것은 부르는 쪽이 정한다. */
   readonly onPlanPick: () => void;
   /** 입안의 말을 보내기 시작했다. 넘기지 않으면 입안을 이 자리에서 쓰지 않으며, 늘 보통 말로 보내고 테두리 눈금과 금줄도 그리지 않는다. */
@@ -168,7 +169,7 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
 }
 
 /** 모드 캡슐까지 갖춘 입력창. */
-export function AdmiralComposer({ composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
+export function AdmiralComposer({ compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const { draft, value } = useAdmiralDraft();
@@ -230,11 +231,9 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
     : mode === "plan"
       ? t("admiral.composer.placeholderPlan")
       : t("admiral.composer.placeholder");
-  const modeNoteText = mode === "full"
-    ? t("admiral.composer.modeNoteFull")
-    : mode === "plan"
-      ? t("admiral.composer.modeNotePlan")
-      : t("admiral.composer.modeNoteAsk");
+  const modeNoteText = compact
+    ? t(mode === "full" ? "admiral.composer.mobileFull" : mode === "plan" ? "admiral.composer.mobilePlan" : "admiral.composer.mobileAsk")
+    : t(mode === "full" ? "admiral.composer.modeNoteFull" : mode === "plan" ? "admiral.composer.modeNotePlan" : "admiral.composer.modeNoteAsk");
 
   const ring = onPlanSend && mode !== "ask" ? (
     <Suspense fallback={null}>

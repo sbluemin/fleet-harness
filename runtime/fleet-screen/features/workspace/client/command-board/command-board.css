@@ -1826,6 +1826,18 @@
 }
 
 /* 검토 대기(일반) vs 내 차례(personHold) — 보라 채움 제거, 2px 좌측선 + 보라 글자·이유·바로가기 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) :is(.command-board-holds-stack, .command-board-dispatch-bar, .command-board-empty-card.is-requested) {
+    animation: command-board-fade-in var(--duration-base) ease;
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-holds-stack[data-motion="closing"] {
+    animation: command-board-fade-out var(--duration-fast) ease both;
+  }
+}
+
+.command-board-card .command-board-review-pill.is-decision.is-stopped { color: var(--text-secondary); }
+.command-board-holds-stack:has(.is-stopped) { border-left-color: var(--surface-rule-soft); }
+
 .command-board-holds-stack {
   margin-top: var(--space-2);
   display: flex;
@@ -1951,6 +1963,10 @@
   line-height: 1.35;
 }
 
+.command-board-dispatch-bar[data-sent="true"] {
+  color: var(--text-secondary);
+}
+
 .command-board-dispatch-text {
   min-width: 0;
   flex: 1 1 auto;
@@ -2061,6 +2077,15 @@
   box-sizing: border-box;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .command-board-move-bar {
+    animation: command-board-toast-in var(--duration-base) var(--ease-spring);
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-move-bar[data-motion-state="closing"] {
+    animation: command-board-toast-out var(--duration-fast) var(--ease-glide) both;
+  }
+}
+
 .command-board-move-bar-head {
   display: flex;
   align-items: center;
@@ -2109,6 +2134,11 @@
   font-size: var(--t-xs);
   color: var(--text-secondary);
   line-height: 1.4;
+}
+
+.command-board-start-warning {
+  display: block;
+  color: var(--warn-ink);
 }
 
 .command-board-move-bar-error {
@@ -2611,6 +2641,11 @@
   align-items: baseline;
   gap: 6px;
   padding: 0 2px;
+}
+
+.command-board-swim-col-head > .command-board-popover-anchor {
+  margin-left: auto;
+  align-self: center;
 }
 
 .command-board-lanes {
@@ -3156,6 +3191,16 @@
   line-height: 1.45;
 }
 
+.command-board-batch-targets {
+  max-height: 28vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.command-board-batch-targets strong {
+  color: var(--text-primary);
+}
+
 .command-board-modal-field {
   display: flex;
   flex-direction: column;
@@ -3326,6 +3371,9 @@
   gap: 10px;
   max-width: 380px;
 }
+
+.command-board-empty-card.is-requested { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.command-board-empty-card.is-requested [title] { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 .command-board-empty-card.is-triage-empty {
   margin: var(--space-6) auto;

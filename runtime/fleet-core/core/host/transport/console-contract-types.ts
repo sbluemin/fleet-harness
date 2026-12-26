@@ -46,32 +46,6 @@ export interface ConsoleHealth {
   readonly stopRequest?: number;
 }
 
-export interface ConsoleObservedWorkspace {
-  readonly tenantId: string;
-  readonly tenantLabel: string;
-  readonly createdAt: number;
-  readonly sessions: number;
-  readonly status: "live" | "closed" | "dormant";
-  readonly cliRunId: string;
-  readonly registrationId: string;
-  readonly theaterId: string;
-}
-
-export interface ConsoleTheaterInfo {
-  readonly id: string;
-  readonly label: string;
-  readonly createdAt: string;
-  readonly lastOpenedAt: string;
-  readonly order?: number;
-  readonly activeAdmiralCount: number;
-}
-
-export interface ConsoleAgentCliMetadata {
-  readonly id: string;
-  readonly label: string;
-}
-
-
 export interface ConsoleObserverStatus extends ConsoleUpdateStatus {
   /** 이 콘솔이 스스로를 부르는 이름. 액세스 링크의 label과 같은 값이라 양쪽에서 같게 읽힌다. */
   readonly name: string;
@@ -83,57 +57,6 @@ export interface ConsoleObserverStatus extends ConsoleUpdateStatus {
   readonly requestedPort: number | null;
   readonly effectivePort: number;
   readonly portHonored: boolean;
-}
-
-export interface ConsoleObserverTheatersResponse {
-  readonly theaters: readonly ConsoleTheaterInfo[];
-  readonly agentClis?: readonly ConsoleAgentCliMetadata[];
-}
-
-export interface CreateTheaterCancelledResponse {
-  readonly cancelled: true;
-}
-
-export interface CreateTheaterResponse extends ConsoleTheaterInfo {}
-
-export type ConsoleAgentSessionStatus = "starting" | "registered" | "closed" | "error" | "dormant";
-
-// Agent CLI 턴(host 처리) 상태. "none"=턴 이력 없음(신규), "running"=처리중, "ended"=종료(유휴).
-export type ConsoleTurnState = "none" | "running" | "ended";
-
-export interface ConsoleAgentSessionInfo {
-  readonly sessionId: string;
-  readonly cwdLabel: string;
-  readonly label?: string;
-  readonly accent?: string;
-  readonly status: ConsoleAgentSessionStatus;
-  readonly turnState: ConsoleTurnState;
-  readonly createdAt: number;
-  readonly theaterId: string;
-  readonly resumeAvailable: boolean;
-}
-
-export interface ConsoleSessionUpdatedEvent {
-  readonly type: "session:updated";
-  readonly session: ConsoleAgentSessionInfo;
-}
-
-// Notification hook의 notification_type. idle_prompt만 캐리어 출격 중 억제 대상이고,
-// 권한 요청·elicitation 등과 부재(예: AskUserQuestion=PreToolUse)는 실제 입력 대기로 간주한다.
-export type ConsoleAttentionReason =
-  | "idle_prompt"
-  | "permission_prompt"
-  | "auth_success"
-  | "elicitation_dialog"
-  | "elicitation_complete"
-  | "elicitation_response";
-
-// Agent CLI가 사용자 입력을 기다리며 중단된 transient 신호(턴 상태는 "running" 유지). session:updated와 달리
-// 세션 메타를 갱신하지 않고 1회성 알림만 흘린다. reason은 출격 중 오탐(idle_prompt)을 구분하기 위한 신호다.
-export interface ConsoleSessionAttentionEvent {
-  readonly type: "session:attention";
-  readonly session: ConsoleAgentSessionInfo;
-  readonly reason?: ConsoleAttentionReason;
 }
 
 export interface ConsoleTheaterFolderListEntry {
@@ -151,82 +74,7 @@ export interface ConsoleTheaterFolderListResponse {
   readonly truncated?: true;
 }
 
-export interface ConsoleTheaterFolderGrantResponse {
-  readonly folderGrantId: string;
-}
-
-export interface ListAgentSessionsResponse {
-  readonly sessions: readonly ConsoleAgentSessionInfo[];
-}
-
-export interface ConsoleObservedEvent {
-  readonly id: number;
-  readonly tenantId: string;
-  readonly jobId?: string;
-  readonly type: string;
-  readonly at: number;
-  readonly event: Record<string, unknown>;
-}
-
-export interface ConsoleObservedJob {
-  readonly jobId: string;
-  readonly status: string;
-  readonly updatedAt: number;
-  readonly events: readonly ConsoleObservedEvent[];
-}
-
-export interface ConsoleObserverTruncation {
-  readonly droppedCount: number;
-  readonly droppedBeforeId?: number;
-}
-
-export interface ConsoleObserverWorkspaceJobs {
-  readonly tenantId: string;
-  readonly tenantLabel?: string;
-  readonly jobs: readonly ConsoleObservedJob[];
-  readonly truncation: ConsoleObserverTruncation;
-}
-
-export interface ConsoleObserverAggregateJobsResponse {
-  readonly tenants: readonly ConsoleObserverWorkspaceJobs[];
-}
-
-export interface ConsoleObserverWorkspacesResponse {
-  readonly tenants: readonly ConsoleObservedWorkspace[];
-}
-
 export type { ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateApplyError, ConsoleUpdateProgressResponse } from "@fleet-console/protocol/features/updates/shared/contract";
-
-export interface ConsoleObjectiveGeometry {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly zIndex: number;
-}
-
-export interface ConsoleObjectiveRecord {
-  readonly id: string;
-  readonly theaterId: string;
-  readonly order?: number;
-  readonly type: string;
-  readonly pluginId: string;
-  readonly title: string;
-  readonly payload: Record<string, unknown>;
-  readonly geometry: ConsoleObjectiveGeometry | null;
-  readonly ts: {
-    readonly createdAt: number;
-    readonly updatedAt: number;
-  };
-}
-
-export interface ConsoleObjectiveRecordsResponse {
-  readonly objectiveRecords: readonly ConsoleObjectiveRecord[];
-}
-
-export interface ConsoleObjectiveResponse {
-  readonly objectiveRecord: ConsoleObjectiveRecord;
-}
 
 // 브라우저로 나가는 General 설정 DTO. console-settings.ts의 ConsoleSettingsData에서
 // 내부 격리 키(version)를 제외하고 flat으로 변환해 표면화한다.

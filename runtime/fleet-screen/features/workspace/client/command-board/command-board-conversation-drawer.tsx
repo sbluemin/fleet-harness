@@ -22,7 +22,7 @@ import { getT } from "../../../objectives/client/i18n/index.js";
 import { LinkText } from "../../../objectives/client/link-text.js";
 import { projectObjectiveConversation, type ConversationDecision } from "./command-board-conversation.js";
 import { dispatchObjectivePrompt } from "./command-board-data.js";
-import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
+import { cardDraftKey, recordCardInstruction, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
 import "./command-board-conversation-drawer.css";
 
 function DecisionRow({ item, objective, language, time, expanded, toggle, visit }: {
@@ -276,7 +276,10 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     drawer.setOpen(true, { decisionsOnly: false });
     input.current?.focus({ preventScroll: true });
     try {
-      await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, id, body); }), preset);
+      await draft.send(onDispatch ?? (async (body) => {
+        const receipt = await dispatchObjectivePrompt(commodoreId, id, body);
+        recordCardInstruction(cardDraftKey(commodoreId, id), receipt, server);
+      }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
       followEnd(list.current);
     } catch (caught) {
@@ -380,13 +383,14 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         }} />}
       </section>
     </div>
-    <ConversationComposer objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
+    <ConversationComposer recipient={name} objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
       panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
+function ConversationComposer({ recipient, objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
+  recipient: string;
   objective: Objective;
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
   footer: RefObject<HTMLElement | null>; input: RefObject<CommodoreReferenceInputHandle | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
@@ -398,6 +402,7 @@ function ConversationComposer({ objective, draft, open, seen, footer, input, lis
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { text, sending } = value;
   const [settingError, setSettingError] = useState<string | null>(null);
+  const placeholder = t("commandBoard.chat.recipient", { name: recipient });
   const showDot = !open && (pending || (!seen && hasMessages));
   return (
     <footer ref={footer} className="command-board-sheet-footer">
@@ -409,7 +414,7 @@ function ConversationComposer({ objective, draft, open, seen, footer, input, lis
           className="command-board-sheet-input" value={value}
           onChange={(next) => { setSettingError(null); draft.edit(next); }}
           onSettingError={(caught) => setSettingError(ct("commodore.failed", { code: caught instanceof Error ? caught.message : "failed" }))}
-          placeholder={ct("commodore.panel.composerPlaceholder")} ariaLabel={ct("commodore.panel.composerPlaceholder")}
+          placeholder={placeholder} ariaLabel={placeholder}
           onFocus={() => { if (!open) draft.drawer.setOpen(true); }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;

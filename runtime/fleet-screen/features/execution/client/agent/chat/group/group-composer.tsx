@@ -389,6 +389,17 @@ export function fillGroupComposerDraft(rootObjectiveId: string, text: string, ta
   for (const listener of [...(bucket.focusListeners.get(rootObjectiveId) ?? [])]) listener();
 }
 
+/** 구성원에게 요청할 때 빈 초안에만 수신자를 넣는다. 이미 쓰던 말과 받는 사람은 바꾸지 않는다. */
+export function addressGroupMember(rootObjectiveId: string, member: { id: string; role: string }, server: ServerStore | null): void {
+  const draft = groupDraft(rootObjectiveId, server);
+  const current = draft.read();
+  if (!current.busy && !current.nodes.length && !current.target && !current.mode && !draft.attachments.read().items.length) {
+    const nodes: ComposerEditorNode[] = [{ type: "mention", ref: { kind: "member", id: member.id, label: member.role, iconKey: "person" } }];
+    draft.update({ nodes, text: nodesToPlainText(nodes), textRevision: current.textRevision + 1, notice: null });
+  }
+  for (const listener of getGroupDraftsBucket(server).focusListeners.get(rootObjectiveId) ?? []) listener();
+}
+
 export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?: ServerStore | null): string {
   return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
 }
@@ -745,6 +756,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (skipped.length > 0) lines.push(t("group.notice.skipped", { names: skipped.join(", ") }));
     if (result.commanderNotified === false && sentTo?.kind === "member") lines.push(t("group.notice.noCopy", { name: sentTo.speaker.name }));
     if (lines.length > 0) return { tone: "warn", text: lines.join(" ") };
+    if (sentTo?.kind === "member" && result.targets.some((entry) => entry.outcome === "sent")) return { tone: "info", text: t("group.notice.toMember", { name: sentTo.speaker.name }) };
     if (sentTo?.kind === "commodore") return { tone: "info", text: t("group.notice.toCommodore") };
     return null;
   };

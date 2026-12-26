@@ -37,7 +37,11 @@ export function CommodoreCreateModal() {
   return <CommodoreCreateDialog onClose={() => { open = false; emit(); }} />;
 }
 
-export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
+export function CommodoreCreateDialog({ onClose, onCreated }: {
+  readonly onClose: () => void;
+  /** A host with its own navigation can enter the new conversation directly. */
+  readonly onCreated?: (commodoreId: string) => void;
+}) {
   const t = useT();
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
   const layerId = usePopupLayerId();
@@ -129,6 +133,11 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
       await refreshCommodoreList(originServer);
       if (originServer !== null) refreshServerAttentionRoster(originServer);
       if (originServer !== null && getActiveServer() !== originServer) return;
+      if (onCreated) {
+        onCreated(commodoreId);
+        onClose();
+        return;
+      }
       setZoneCommodore(commodoreId);
       openCommodoreConversation(commodoreId);
       // 첫 사령관은 설정을 거치지 않고 바로 대화를 시작한다.

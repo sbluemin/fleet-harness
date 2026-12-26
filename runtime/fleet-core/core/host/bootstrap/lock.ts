@@ -19,7 +19,6 @@ import {
   observeConsoleLockFileUntil,
   readConsoleLockFile,
   type ConsoleLockFileInstance,
-  type ConsoleLockFileObservation,
 } from "@fleet-console/lifecycle";
 
 import type { ConsoleLockPayload } from "../transport/console-contract-types.js";
@@ -52,7 +51,6 @@ export interface ConsoleLockHandle {
 
 /** One published lock instance, as `observeConsoleLockFile` read it: its exact bytes identify it. */
 export type ConsoleLockInstance = ConsoleLockFileInstance<ConsoleLockPayload>;
-export type ConsoleLockObservation = ConsoleLockFileObservation<ConsoleLockPayload>;
 
 export type ConsoleLockReclaimResult =
   | { readonly kind: "removed" }

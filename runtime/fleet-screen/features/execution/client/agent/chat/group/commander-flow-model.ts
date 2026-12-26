@@ -1,3 +1,4 @@
+import { isChromeContention } from "../../../../../browser/client/chrome-contention.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
@@ -1007,6 +1008,7 @@ export function buildCommanderFlow(
         continue;
       }
 
+      if (entry.kind === "session-error" && isChromeContention(entry.code)) continue;
       if (entry.kind === "session-error" && entry.code === CHROME_DISCONNECTED_CODE) {
         // 세션 고장이 아니라 도구 하나가 플릿 크롬 끊김으로 거절된 자리다 — 지휘관·구성원을 실패로 칠하지 않고
         // 경고 카드 한 장만 세운다(카드가 설정 → 브라우저 바로가기를 단다).

@@ -168,7 +168,15 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
         if (!job) throw new Error("record_not_started");
         const result = await job.stop(ctx.signal);
         if (ctx.session.aborted || ctx.lifetime.aborted || ctx.signal.aborted) throw new Error("record_cancelled");
-        return save(deps, ctx, result);
+        if (result.status !== "stopped" || !result.previousSegments) return save(deps, ctx, result);
+        if (!isDesktopRecordReply(result)) throw new Error("record_invalid_result");
+        const segments = [];
+        for (const clip of [...result.previousSegments, result]) {
+          segments.push(await save(deps, ctx, clip));
+        }
+        return { ...segments[0], segments, reason: result.truncated
+          ? "Recording limit reached. Only earlier segments were saved."
+          : "Capture dimensions changed. Files are in chronological order." };
       },
     },
     {

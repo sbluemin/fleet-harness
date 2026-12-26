@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
+import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralAvatar, type AdmiralAttentionTone } from "./admiral-avatar.js";
 import { getAdmiralT, type AdmiralLanguage, type AdmiralMessageKey } from "./i18n.js";
 
@@ -56,6 +57,7 @@ export function AdmiralWelcomeHero({
   onSelectPrompt,
 }: AdmiralWelcomeHeroProps) {
   const t = getAdmiralT(language);
+  const create = useAdmiralNavigation()?.createFirstCommodore;
   const reducedMotion = useReducedMotionPreference();
   const [index, setIndex] = useState(0);
   const [swapping, setSwapping] = useState(false);
@@ -148,6 +150,7 @@ export function AdmiralWelcomeHero({
       <p className="admiral-welcome-body">
         {t("admiral.welcome.body")}
       </p>
+      {create && <button type="button" className="admiral-welcome-create" onClick={create.open}>{create.label}</button>}
     </section>
   );
 }

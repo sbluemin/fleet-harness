@@ -50,21 +50,23 @@ export function isAgentLocked(state: Pick<ChromeSnapshot, "control">): boolean {
  * Checks `space.activeActions` first so finishing one parallel worker never hides another worker's chip.
  */
 export function backgroundActiveActionOf(
-  space: DesktopBrowserChromeSpace | null | undefined,
-  activeTabId: string | null | undefined,
-): DesktopBrowserActiveAction | null {
-  if (!space) return null;
-  if (space.activeActions && space.activeActions.length > 0) {
-    for (let i = space.activeActions.length - 1; i >= 0; i -= 1) {
-      const candidate = space.activeActions[i]!;
-      if (candidate.tabId !== activeTabId) return candidate;
-    }
-    return null;
-  }
-  if (space.activeAction && space.activeAction.tabId !== activeTabId) {
-    return space.activeAction;
-  }
-  return null;
+  state: Pick<ChromeSnapshot, "chrome" | "spaceId">,
+): { action: DesktopBrowserActiveAction; count: number; number: number } | null {
+  const space = shownSpaceOf(state);
+  if (!space || !state.chrome) return null;
+  const { activeTabId, tabs } = state.chrome;
+  const actions = space.activeActions?.length ? space.activeActions : space.activeAction ? [space.activeAction] : [];
+  const candidates = new Set(tabs.filter((tab) => tab.spaceId === space.id && tab.id !== activeTabId).map((tab) => tab.id));
+  const working = actions.filter((action) => candidates.has(action.tabId));
+  const action = working.at(-1);
+  if (!action) return null;
+  const target = tabs.find((tab) => tab.id === action.tabId)!;
+  if (!target.displayNumber) resolveDuplicateTabNumbers(tabs, defaultTabNumberRegistry);
+  return {
+    action,
+    count: new Set(working.map((item) => item.tabId)).size,
+    number: target.displayNumber ?? defaultTabNumberRegistry.assigned.get(action.tabId)!,
+  };
 }
 
 /** Formats 1 or more working agent names (e.g., `"Worker A"` or `"Worker A +1"` / `"작업자 A 외 1명"`). */
@@ -276,7 +278,7 @@ export interface AddressBarModel {
   /** C3: Active tab or space viewport set by an agent (for persistent reset chip). */
   readonly agentViewport: { readonly width: number; readonly height: number; readonly preset: string } | null;
   /** C2: Agent is actively working in another tab of the currently viewed space. */
-  readonly bgActiveAction: { readonly tabId: string; readonly actor: string; readonly summary: string } | null;
+  readonly bgActiveAction: { readonly count: number; readonly number: number; readonly tabId: string; readonly actor: string; readonly summary: string } | null;
   /** V2/Defect #8: Windows docked chrome needs visual separation from OS window captions. */
   readonly winDockedCloseSep: boolean;
 }
@@ -330,8 +332,8 @@ export interface AddressBarOverflowInput {
   readonly hasViewportChip?: boolean;
 }
 
-const BG_CHIP_FULL_PX = 148;
-const BG_CHIP_COMPACT_PX = 44;
+const BG_CHIP_FULL_PX = 164;
+const BG_CHIP_COMPACT_PX = 66;
 const VIEWPORT_CHIP_FULL_PX = 168;
 const VIEWPORT_CHIP_COMPACT_PX = 78;
 
@@ -424,7 +426,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     showViewMark: input.showViewMark,
   });
 
-  // V1: Compress background-action chip to `• →` and viewport chip to `WxH ×` whenever the full
+  // V1: Compress background-action chip to the count and destination and viewport chip to `WxH ×` whenever the full
   // chips would force Tier 2+ collapse or crowd out the URL host in narrow docked panes (960x720).
   const rawMainPx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
   const compactViewportChip = Boolean(input.hasViewportChip)
@@ -620,12 +622,14 @@ export function deriveAddressBarModel(
           preset: effectiveViewport.preset,
         }
       : null;
-  const bgAction = backgroundActiveActionOf(space, chrome?.activeTabId ?? null);
+  const bgAction = backgroundActiveActionOf(state);
   const bgActiveAction = bgAction
     ? {
-        tabId: bgAction.tabId,
-        actor: bgAction.actor,
-        summary: formatActiveActionStatus(bgAction, t),
+        count: bgAction.count,
+        number: bgAction.number,
+        tabId: bgAction.action.tabId,
+        actor: bgAction.action.actor,
+        summary: formatActiveActionStatus(bgAction.action, t),
       }
     : null;
   const showClose = state.mode === "pane" || viewing;

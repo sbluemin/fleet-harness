@@ -1,3 +1,4 @@
+import { assertControl, reviewComplete } from "./handoff.js";
 // Fleet Chrome extension page action runner (MV3 ESM).
 // Called by tabs.js with a real numeric Chrome tabId.
 // Returns a JSON-serializable value or throws Error(code).
@@ -28,7 +29,7 @@ function getTabState(tabId) {
       networkOrder: [],
       inFlight: new Set(),
       lastNetworkActivityAt: Date.now(),
-      dialogs: [],
+      dialog: null,
       obsCounter: 0,
       observations: [],
       lastObs: null,
@@ -140,13 +141,13 @@ function registerChromeListeners() {
           entry.durationMs = Date.now() - entry.startedAt;
         }
       } else if (method === "Page.javascriptDialogOpening") {
-        state.dialogs.push({
+        state.dialog = {
           id: `dlg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           type: String(params?.type ?? "alert"),
-          defaultPrompt: typeof params?.defaultPrompt === "string" ? params.defaultPrompt : undefined,
-        });
+        };
+        state.onDialog?.();
       } else if (method === "Page.javascriptDialogClosed") {
-        state.dialogs.shift();
+        state.dialog = null;
       }
     });
   }
@@ -157,6 +158,7 @@ function registerChromeListeners() {
         const state = tabStates.get(source.tabId);
         if (state) {
           state.attached = false;
+          state.dialog = null;
           clearTimeout(state.render?.timer);
           state.render = state.focus = undefined;
           stopPreview(source.tabId);
@@ -358,6 +360,7 @@ function domBuildSnapshot(opts) {
     maxChars = 12000,
     withinTarget = null,
     formErrorsOnly = false,
+    cellQuery = "",
   } = opts || {};
 
   const INTERACTIVE_TAGS = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "OPTION"]);
@@ -399,17 +402,20 @@ function domBuildSnapshot(opts) {
   }
 
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    const labelledBy = el.getAttribute("aria-labelledby");
-    if (labelledBy) {
-      const parts = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
-      if (parts.length) return parts.join(" ").replace(/\s+/g, " ").slice(0, 120);
-    }
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const placeholder = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && placeholder?.trim()) {
       return placeholder.trim().slice(0, 120);
@@ -482,6 +488,7 @@ function domBuildSnapshot(opts) {
   if (!window.__fleetChromeRefs) window.__fleetChromeRefs = new Map();
   let nextRefNum = window.__fleetChromeRefCounter || 0;
   const lines = [];
+  const exactRows = [];
   // Reuse a ref only while the exact element is still alive in this document.
   const byElement = window.__fleetChromeElements ??= new WeakMap();
   const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
@@ -499,7 +506,11 @@ function domBuildSnapshot(opts) {
     const role = inferRole(el);
     const interactive = isInteractive(el, role);
     const name = accessibleName(el);
-    const include = filter === "all" ? (interactive || role === "heading" || role === "row" || (el.children.length === 0 && name.length > 0)) : interactive;
+    const status = role === "status" || role === "alert" || el.tagName === "OUTPUT";
+    const leaf = !el.children.length && name.length > 0;
+    const include = interactive || (status && !el.querySelector("input,textarea,select,[contenteditable]")) ||
+      (withinTarget && el === root && leaf) ||
+      (filter === "all" && (role === "heading" || role === "row" || leaf));
 
     if (include) {
       let refStr = "";
@@ -511,6 +522,7 @@ function domBuildSnapshot(opts) {
         refStr = ` [ref=${refId}]`;
       }
       const extras = [];
+      if (document.activeElement === el) extras.push("focused");
       if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.type !== "password" && el.value) {
         extras.push(`value=${JSON.stringify(String(el.value).slice(0, 60))}`);
       }
@@ -526,6 +538,18 @@ function domBuildSnapshot(opts) {
         truncated = true;
         return;
       }
+      if (cellQuery && role === "row" && el.cells && exactRows.length < 50) {
+        const exact = Array.from(el.cells).some((cell) => isVisible(cell) &&
+          cell.innerText.trim().replace(/\s+/g, " ").toLowerCase() === cellQuery);
+        if (exact) {
+          const table = el.closest("table");
+          const header = table?.tHead?.rows[0] ?? table?.rows[0];
+          const columns = Array.from(header?.cells ?? []).slice(0, 32)
+            .map((cell) => cell.tagName === "TH" && isVisible(cell) ? cell.innerText.trim().slice(0, 100) : "");
+          exactRows.push({ index: lines.length, columns });
+        }
+      }
+      if (interactive) window.__fleetHandoff?.remember(el);
       lines.push(line);
       totalChars += line.length + 1;
     }
@@ -542,6 +566,7 @@ function domBuildSnapshot(opts) {
   return {
     url: location.href,
     title: document.title,
+    exactRows,
     lines,
     text: lines.join("\n"),
     truncated,
@@ -549,7 +574,7 @@ function domBuildSnapshot(opts) {
 }
 
 // Runs inside the page via chrome.scripting.executeScript.
-function domResolveAndReadElement(target, attributes, textCheck) {
+function domResolveAndReadElement(target, attributes, textCheck, observed = false) {
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     const style = window.getComputedStyle(el);
@@ -576,12 +601,20 @@ function domResolveAndReadElement(target, attributes, textCheck) {
     return tag.toLowerCase();
   }
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const ph = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
     return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
@@ -624,6 +657,7 @@ function domResolveAndReadElement(target, attributes, textCheck) {
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
   const el = matches[0];
   const rect = el.getBoundingClientRect();
+  if (observed) window.__fleetHandoff?.remember(el);
   const attrs = {};
   for (const name of Array.isArray(attributes) ? attributes : []) {
     attrs[name] = el.getAttribute(name);
@@ -638,6 +672,7 @@ function domResolveAndReadElement(target, attributes, textCheck) {
     role: inferRole(el),
     name: accessibleName(el),
     visible: isVisible(el),
+    focused: document.activeElement === el,
     enabled: !el.disabled,
     checked: typeof el.checked === "boolean" ? el.checked : null,
     value: el.value !== undefined && el.type !== "password" ? String(el.value) : null,
@@ -677,12 +712,20 @@ function domPerformAction(opts) {
     return tag.toLowerCase();
   }
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const ph = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
     return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
@@ -723,9 +766,28 @@ function domPerformAction(opts) {
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
 
   const el = matches[0];
+  const guard = window.__fleetHandoff;
+  const blocked = guard?.check(el);
+  if (blocked) return { error: blocked };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
   const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+
+  // Read a short control name before dispatch, never text entered into the field.
+  function previewLabel() {
+    if (action === "fill") {
+      if (el.tagName !== "TEXTAREA" && !(el.tagName === "INPUT" && ["text", "search"].includes(el.type))) return;
+      if (!el.labels?.length && !el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby")) return;
+    } else if (action !== "click" || !["BUTTON", "A"].includes(el.tagName) || el.querySelector("input,textarea,[contenteditable]")) return;
+    const name = accessibleName(el);
+    if (!name || name.length > 20 || !/^[\p{L}\p{M} '’()-]+$/u.test(name)) return;
+    if (/password|passcode|one-time|verification|security code|auth.?code|otp|pin\b|비밀|인증|보안.?코드|일회용/i.test(
+      [el.autocomplete, el.id, el.getAttribute("name"), name].join(" ")
+    )) return;
+    if (action === "fill" && (name === el.value || name === value)) return;
+    return name;
+  }
+  const activityLabel = previewLabel();
 
   function dispatchKey(keyName) {
     const init = { key: keyName, bubbles: true, cancelable: true };
@@ -746,7 +808,8 @@ function domPerformAction(opts) {
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.click();
-      return { ok: true, action: "click", x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
+      guard?.trackFocus();
+      return { ok: true, action: "click", activityLabel, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
     case "hover":
       el.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: center.x, clientY: center.y }));
@@ -762,8 +825,9 @@ function domPerformAction(opts) {
       else el.value = next;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+      guard?.remember(el);
       if (submitKey) dispatchKey(String(submitKey));
-      return { ok: true, action: "fill", x: center.x, y: center.y, submitted: Boolean(submitKey) };
+      return { ok: true, action: "fill", activityLabel, x: center.x, y: center.y, submitted: Boolean(submitKey) };
     }
     case "select": {
       const want = String(value ?? "");
@@ -773,6 +837,7 @@ function domPerformAction(opts) {
       el.value = option.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+      guard?.remember(el);
       return { ok: true, action: "select", value: option.value, x: center.x, y: center.y };
     }
     case "check":
@@ -784,6 +849,7 @@ function domPerformAction(opts) {
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
+        guard?.remember(el);
         return { ok: true, action, checked: el.checked, x: center.x, y: center.y };
       }
       return { error: "chrome_target_invalid", message: "Element is not a checkbox/radio" };
@@ -812,7 +878,7 @@ async function handleObserve(tabId, input) {
 
   if (input.target) {
     if (input.since) throw new Error("chrome_target_invalid");
-    const res = await runScript(tabId, domResolveAndReadElement, [input.target, input.attributes ?? []]);
+    const res = await runScript(tabId, domResolveAndReadElement, [input.target, input.attributes ?? [], null, true]);
     if (res?.error) throw new Error(res.error);
     return res;
   }
@@ -875,15 +941,25 @@ async function handleFind(tabId, input) {
     return { ref, ...res };
   }
 
-  const snap = await runScript(tabId, domBuildSnapshot, [{ filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS }]);
+  const words = query.toLowerCase().split(/\s+/);
+  const snap = await runScript(tabId, domBuildSnapshot, [{
+    filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS, cellQuery: words.join(" "),
+  }]);
   if (snap?.error) throw new Error(snap.error);
   const saved = saveObservation(tabId, snap.url, snap.title, snap.lines, snap.text);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = snap.lines.filter((line) => {
+  const exact = new Set(snap.exactRows.map((row) => row.index));
+  const matches = snap.exactRows.map((row) => snap.lines[row.index]);
+  for (const [index, line] of snap.lines.entries()) {
+    if (matches.length >= 50) break;
+    if (exact.has(index)) continue;
     const lower = line.toLowerCase();
-    return words.every((w) => lower.includes(w));
-  }).slice(0, 50);
-  return { observationId: saved.id, query, matches, total: matches.length };
+    if (words.every((word) => lower.includes(word))) matches.push(line);
+  }
+  return {
+    observationId: saved.id, title: snap.title, url: snap.url, query, matches, total: matches.length,
+    exactCellRows: snap.exactRows.map(({ columns }, matchIndex) => ({ matchIndex, columns })),
+    truncated: snap.truncated,
+  };
 }
 
 async function handleGetPageText(tabId) {
@@ -988,7 +1064,7 @@ async function handleGetPageText(tabId) {
   return res;
 }
 
-async function handleNavigate(tabId, input) {
+async function handleNavigate(tabId, input, current) {
   const url = String(input.url ?? "").trim();
   if (!url) throw new Error("chrome_arguments_invalid");
 
@@ -1000,6 +1076,11 @@ async function handleNavigate(tabId, input) {
     await chrome.tabs.reload(tabId);
   } else {
     if (!/^https?:\/\//i.test(url)) throw new Error("chrome_restricted_url");
+    // Later steps in a batch can select a tab after Console checked the URL.
+    if (URL.parse(url)?.href === current.url && !current.pendingUrl && !current.discarded) {
+      return { ok: true, tab: { url: current.url, title: current.title ?? "" }, reused: true,
+        note: "Page preserved. Ask before refreshing with url 'reload'." };
+    }
     await chrome.tabs.update(tabId, { url });
   }
   const tab = await waitForTabLoad(tabId, 15000);
@@ -1090,6 +1171,38 @@ async function handleWaitFor(tabId, input) {
   return result;
 }
 
+export function pendingDialog(tabId) {
+  const dialog = tabStates.get(tabId)?.dialog;
+  if (!dialog) return null;
+  return {
+    dialog: { ...dialog, status: "pending" },
+    retryInput: false,
+    agentInstruction: "A dialog is open. Check the user's intent before computer accept_dialog or dismiss_dialog. Then verify the page without repeating the input.",
+  };
+}
+
+// Chrome can hold the script or mouse release until the dialog closes.
+// Return control to the caller without waiting for that blocked response.
+async function watchClick(tabId, click) {
+  let state;
+  try {
+    state = await ensureDebugger(tabId);
+  } catch (err) {
+    // DOM clicks still work when another debugger owns the tab.
+    if (err.message.startsWith("chrome_debugger_error:")) return click();
+    throw err;
+  }
+  if (state.dialog) return pendingDialog(tabId);
+  const opened = new Promise(resolve => {
+    state.onDialog = () => resolve(pendingDialog(tabId));
+  });
+  try {
+    return await Promise.race([opened, click()]);
+  } finally {
+    delete state.onDialog;
+  }
+}
+
 async function handleAct(tabId, input, hooks) {
   const action = String(input.action ?? "");
   const target = input.target;
@@ -1106,17 +1219,20 @@ async function handleAct(tabId, input, hooks) {
     const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
     const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
     if (!node?.nodeId) throw new Error("chrome_target_not_found");
+    await assertControl(tabId);
     await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: node.nodeId, files });
     const out = { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
     return out;
   }
 
-  const res = await runScript(tabId, domPerformAction, [{
+  const perform = () => runScript(tabId, domPerformAction, [{
     action,
     target,
     value: input.value,
     submitKey: input.submit_key,
   }]);
+  const res = action === "click" ? await watchClick(tabId, perform) : await perform();
+  if (res?.dialog) return res;
   if (res?.error) throw new Error(res.error);
 
   if (typeof res?.x === "number" && typeof res?.y === "number") {
@@ -1141,9 +1257,11 @@ async function handleAct(tabId, input, hooks) {
     }
   }
 
-  const out = { input: res, verification, retryInput: false };
+  const { activityLabel, ...result } = res;
+  const out = { input: result, verification, retryInput: false };
   if (typeof res?.x === "number" && typeof res?.y === "number") {
     out.__cursor = {
+      activityLabel,
       x: res.x,
       y: res.y,
       kind: action === "click" ? "click" : "move",
@@ -1626,6 +1744,17 @@ async function dispatchMouse(tabId, params) {
   }
 }
 
+async function checkFocus(tabId) {
+  await assertControl(tabId);
+  const error = await runScript(tabId, () => window.__fleetHandoff?.check(document.activeElement, true));
+  if (typeof error === "string") throw new Error(error);
+}
+
+async function trackFocus(tabId, afterKey = false) {
+  // A click or Enter may have already navigated the document.
+  await runScript(tabId, (key) => window.__fleetHandoff?.trackFocus(key), [afterKey]).catch(() => {});
+}
+
 async function handleComputer(tabId, input, hooks) {
   const action = String(input.action ?? "");
   if (action === "screenshot") return handleCapture(tabId, {});
@@ -1645,11 +1774,16 @@ async function handleComputer(tabId, input, hooks) {
   await ensureDebugger(tabId);
   if (action === "accept_dialog" || action === "dismiss_dialog") {
     const accept = action === "accept_dialog";
-    await cdpSend(tabId, "Page.handleJavaScriptDialog", {
-      accept,
-      ...(accept && typeof input.prompt_text === "string" ? { promptText: input.prompt_text } : {}),
-    });
-    return { ok: true, action };
+    try {
+      await cdpSend(tabId, "Page.handleJavaScriptDialog", {
+        accept,
+        ...(accept && typeof input.prompt_text === "string" ? { promptText: input.prompt_text } : {}),
+      });
+    } catch (err) {
+      if (/No dialog is showing/i.test(err.message)) throw new Error("chrome_dialog_closed");
+      throw err;
+    }
+    return { ok: true, action, accepted: accept };
   }
 
   if (action === "left_click" || action === "right_click" || action === "double_click" || action === "triple_click") {
@@ -1658,8 +1792,12 @@ async function handleComputer(tabId, input, hooks) {
     const clickCount = action === "double_click" ? 2 : action === "triple_click" ? 3 : 1;
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
     await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
+    await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
-    await dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount });
+    const result = await watchClick(tabId, () =>
+      dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount }));
+    if (result?.dialog) return result;
+    await trackFocus(tabId);
     return {
       ok: true,
       action,
@@ -1716,12 +1854,22 @@ async function handleComputer(tabId, input, hooks) {
         }));
       }
       if (!parts) {
+        await checkFocus(tabId);
         const { key, modifiers } = await dispatchKeyChord(tabId, text);
+        await trackFocus(tabId, true);
         return { ok: true, action, key, modifiers };
       }
       for (let i = 0; i < parts.length; i += 1) {
-        if (parts[i]) await cdpSend(tabId, "Input.insertText", { text: parts[i] });
-        if (i < parts.length - 1) await dispatchKeyChord(tabId, "Return");
+        await checkFocus(tabId);
+        if (parts[i]) {
+          await cdpSend(tabId, "Input.insertText", { text: parts[i] });
+          await trackFocus(tabId, true);
+        }
+        if (i < parts.length - 1) {
+          await checkFocus(tabId);
+          await dispatchKeyChord(tabId, "Return");
+          await trackFocus(tabId, true);
+        }
       }
       return { ok: true, action, length: text.length };
     } finally {
@@ -1879,6 +2027,7 @@ async function handleJavaScript(tabId, input) {
 
 async function handleResizeWindow(tabId, input) {
   await ensureDebugger(tabId);
+  let device = null;
   const presets = { mobile: [375, 812], tablet: [768, 1024] };
   if (input.preset === "desktop" && typeof input.width !== "number" && typeof input.height !== "number") {
     await cdpSend(tabId, "Emulation.clearDeviceMetricsOverride");
@@ -1886,6 +2035,7 @@ async function handleResizeWindow(tabId, input) {
     const [pw, ph] = presets[input.preset] ?? [1280, 720];
     const width = clampInt(input.width, 200, 4096, pw);
     const height = clampInt(input.height, 200, 4096, ph);
+    device = { width, height };
     await cdpSend(tabId, "Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -1900,7 +2050,21 @@ async function handleResizeWindow(tabId, input) {
   } else if (input.colorScheme === "system") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", { features: [] });
   }
-  return { ok: true, preset: input.preset ?? null, width: input.width ?? null, height: input.height ?? null };
+  // A page without a mobile viewport may lay out at desktop width even after emulation.
+  const page = await runScript(tabId, () => ({
+    width: window.innerWidth, height: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    hasViewportMeta: !!document.querySelector('meta[name="viewport" i]'),
+  })).catch(() => null);
+  const mismatch = device && page && Math.abs(page.width - device.width) > 1;
+  return {
+    ok: true, preset: input.preset ?? null, width: device?.width ?? null, height: device?.height ?? null,
+    requested: { width: input.width ?? null, height: input.height ?? null, colorScheme: input.colorScheme ?? null },
+    page,
+    recordingHint: "If recording, resizing does not stop capture. A change in captured pixel dimensions starts a new segment. Call stop to save all segments.",
+    ...(mismatch ? { hint: "Page CSS width differs from device width. Check the viewport meta tag and browser zoom." } : {}),
+  };
 }
 
 async function handlePageDimensions(tabId) {
@@ -1915,11 +2079,19 @@ async function handlePageDimensions(tabId) {
 
 export async function runAction(tabId, action, input = {}, hooks = {}) {
   registerChromeListeners();
-  await getTabInfo(tabId);
+  const current = await getTabInfo(tabId);
 
+  if (["navigate", "act", "form_input", "javascript_tool", "resize_window"].includes(action)
+      || (action === "computer" && !["wait", "zoom", "screenshot"].includes(input.action))) {
+    await assertControl(tabId);
+  }
   switch (action) {
-    case "navigate": return handleNavigate(tabId, input);
-    case "observe": return handleObserve(tabId, input);
+    case "navigate": return handleNavigate(tabId, input, current);
+    case "observe": {
+      const result = await handleObserve(tabId, input);
+      if (!input.form_errors && !input.target && !input.within) await reviewComplete(tabId);
+      return result;
+    }
     case "read_page": return handleReadPage(tabId, input);
     case "find": return handleFind(tabId, input);
     case "get_page_text": return handleGetPageText(tabId);

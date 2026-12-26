@@ -211,7 +211,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "navigate",
-    description: "Navigate the selected Chrome tab. If none is selected, continues your group's free tab at the same URL without reloading (reused:true), otherwise opens a grouped tab. relatedTabs lists tabs already open on that site.",
+    description: "Navigate the target tab, keeping its document at the same URL. Ask before refreshing and use url 'reload' explicitly. Without a target or selection, reuse a free group tab at that URL or open a grouped tab. relatedTabs lists tabs already open on that site.",
     parameters: {
       type: "object",
       properties: {
@@ -340,7 +340,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "resize_window",
-    description: "Emulate viewport/colorScheme on one Chrome tab via CDP.",
+    description: "Emulate viewport/colorScheme on one Chrome tab via CDP. Compare device width/height with page CSS dimensions. Chrome recordings split when captured pixel dimensions change.",
     parameters: {
       type: "object",
       properties: {
@@ -447,17 +447,21 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
 ];
 
-type ChromeRefusal = "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
+type ChromeRefusal = "tab_in_use" | "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
 const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   caller_unresolved: "This session has no active Console binding, so fleet-chrome cannot answer. Do not retry.",
-  chrome_disconnected: "Fleet Chrome extension is disconnected. Do NOT switch to fleet-browser or retry automatically; inform the user.",
+  tab_discarded: "Ask the user to open the sleeping tab. After loading, call tabs_context, confirm the intended tab, reselect it and verify earlier results before continuing.",
+  chrome_restricted_url: "Chrome blocks access to this page. Ask the user to check the relevant information directly. Do not retry or bypass the restriction.",
+  chrome_dialog_closed: "The dialog is already closed. Check the page for the outcome. Do not repeat the click.",
+  chrome_disconnected: "Fleet Chrome is not connected. Do NOT switch to fleet-browser or retry automatically; show the user the setup or reconnection instructions in message.",
+  tab_in_use: "Another participant is using this tab. Wait until tabs_context shows busy:false for that tab, then retry tabs_select. Do not repeat earlier actions.",
   tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
   tab_not_found: "Fleet Chrome does not recognize this tabId; Chrome is still connected. Call tabs_context and confirm the intended tab before acting. Do not substitute another tab.",
   tab_required: "No tab is selected; Chrome is still connected. Selection resets each turn and when the selected tab closes. Call tabs_context, confirm the intended target and any earlier result, then pass its id as tabId or call tabs_select. Do not repeat an action already done.",
-  chrome_shared_in_use: "Your mode is unchanged. Do not open a competing session elsewhere. Coordinate with the participant named in holder or wait before retrying tabs_context with shared:true. There is no queue. retryAfterSeconds is the minimum wait for takeover due to inactivity. Each call by the holder restarts the 10-minute timer. Release or session end can allow an earlier claim.",
+  chrome_shared_in_use: "Your mode is unchanged. Do not open a competing session elsewhere. Coordinate with the participant named in holder or wait before retrying tabs_context with shared:true. There is no queue. retryAfterSeconds is only the minimum wait for takeover due to inactivity. Each call by the holder restarts the 10-minute timer. A turn ending does not release the claim. Ask the holder to call tabs_context with shared:false when done. Release or session end can allow an earlier claim. A notice does not reserve the group; recheck with shared:true.",
   chrome_shared_lost: "To unblock fleet-chrome, call tabs_context with shared:true to reclaim the shared group or shared:false to return to your default group if you no longer need the shared session. Check the returned tabs and current page state before acting.",
 };
 
@@ -466,7 +470,8 @@ const DISCONNECT_CODES: ReadonlySet<string> = new Set(["chrome_disconnected", "d
 
 function refusalForError(error: string): ChromeRefusal | null {
   if (DISCONNECT_CODES.has(error)) return "chrome_disconnected";
-  return error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
+  if (error === "tab_discarded" || error === "chrome_restricted_url" || error === "chrome_dialog_closed") return error;
+  return error === "tab_in_use" || error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
 }
 
 const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
@@ -475,8 +480,24 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
     ko: "이 세션에는 활성 Fleet Chrome 연결이 없습니다.",
   },
   chrome_disconnected: {
-    en: "Fleet Chrome is disconnected. Ask the user to reconnect Chrome in Settings -> Browser.",
-    ko: "Fleet Chrome 연결이 끊어졌습니다. 설정 → 브라우저에서 크롬을 다시 연결하도록 안내하세요.",
+    en: "Open Fleet Desktop → Settings → Browser → Fleet Chrome. Choose Set up for the first connection or Reconnect for an existing one.",
+    ko: "Fleet Desktop → 설정 → 브라우저 → 플릿 크롬에서 처음이라면 ‘설정 시작’을, 연결한 적이 있다면 ‘다시 연결’을 누르세요.",
+  },
+  tab_discarded: {
+    en: "This tab is sleeping. Open it once. After it loads, reselect it and check the previous result.",
+    ko: "절전 중인 탭을 한 번 열어 주세요. 로드가 끝나면 탭을 다시 선택하고 이전 결과부터 확인하세요.",
+  },
+  chrome_restricted_url: {
+    en: "Chrome restricts access to this page. Please check the relevant details directly in Chrome.",
+    ko: "Chrome에서 접근을 제한한 페이지입니다. 필요한 내용을 Chrome에서 직접 확인해 주세요.",
+  },
+  chrome_dialog_closed: {
+    en: "The dialog has already closed. Check the page for the result before continuing.",
+    ko: "대화 상자가 이미 닫혔습니다. 다시 누르지 말고 페이지에서 결과를 확인하세요.",
+  },
+  tab_in_use: {
+    en: "Another participant is using this tab. Select it again when the busy indicator clears in the tab list.",
+    ko: "다른 참여자가 사용 중입니다. 탭 목록에서 사용 중 표시가 사라지면 다시 선택하세요.",
   },
   tab_closed: {
     en: "The tab closed while Fleet Chrome was working. Check the open tabs and what was already done.",
@@ -509,7 +530,7 @@ function refuse(reason: ChromeRefusal, language: "en" | "ko", details?: { readon
       text: JSON.stringify({
         error: reason,
         reason,
-        retryable: details !== undefined,
+        retryable: reason === "tab_in_use" || details !== undefined,
         ...details,
         agentInstruction: REFUSAL_INSTRUCTION[reason],
         message: REFUSAL_MESSAGE[reason][language],
@@ -627,6 +648,18 @@ async function sanitizeChromeInput(
   return input;
 }
 
+// Read the JPEG frame header, including for older extensions that only return CSS geometry.
+function jpegGeometry(data: string): string {
+  const bytes = Buffer.from(data.slice(0, 65536), "base64");
+  for (let i = 2; i + 9 <= bytes.length && bytes[i] === 0xff;) {
+    const marker = bytes[i + 1];
+    if (marker === 0xc0 || marker === 0xc2) return ` JPEG ${bytes.readUInt16BE(i + 7)}x${bytes.readUInt16BE(i + 5)} px.`;
+    if (marker === 0xda) break;
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return "";
+}
+
 function formatChromeValue(
   deps: ChromeMcpDeps,
   toolId: string,
@@ -644,7 +677,7 @@ function formatChromeValue(
   ) {
     const shot = value as { data: string; background?: boolean; mimeType?: string; width?: number; height?: number; viewport?: { width: number; height: number }; offset?: [number, number] };
     const hint = shot.background ? " Background tab. If content is missing, retry capture with render:true to let it paint without switching tabs." : "";
-    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].${hint}`;
+    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].${jpegGeometry(shot.data)}${hint}`;
     if (signal?.aborted) return { content: [{ type: "text", text: geometry }], isError: false };
     if (screenshotDelivery === "inline") {
       return { content: [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }], isError: false };
@@ -730,10 +763,16 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     }
   }
 
-  // Best-effort release must not throw.
+  // Older extensions clear the selection only after removing the overlay. Keep
+  // the next turn behind all outstanding releases for this participant.
+  const pendingReleases = new Map<string, Promise<unknown>>();
   const releaseTabs = async (owner: string, participant: string, reason: string) => {
     if (!deps.chrome.connected()) return;
-    await deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => undefined);
+    const release = deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => undefined);
+    const pending = Promise.all([pendingReleases.get(participant), release]);
+    pendingReleases.set(participant, pending);
+    await pending;
+    if (pendingReleases.get(participant) === pending) pendingReleases.delete(participant);
   };
 
   const fireRelease = (owner: string, participant: string, reason = "turn") => {
@@ -790,6 +829,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     activeCalls.set(call, caller);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
+      const pending = pendingReleases.get(caller.participant);
+      if (pending) await pending;
+      combinedSignal.throwIfAborted();
       let sanitizedInput: Record<string, unknown>;
       try {
         sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, args);
@@ -1101,6 +1143,15 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     endAgentSession(objectiveId: string): void {
       const scope = scopeOf(deps, objectiveId);
       fireRelease(scope.contextId, scope.participantId, "turn");
+    },
+
+    sharedNotice(scope: string, at: number) {
+      if (disposed || !deps.chrome.connected()) return null;
+      if (scope === "admiral") return sharedGroup.notice(`admiral-session:${ADMIRAL_BROWSER_SCOPE_ID}`, at);
+      if (scope.startsWith("commodore:")) return sharedGroup.notice(`commodore-session:${scope}`, at);
+      if (!scope.startsWith("objective:")) return null;
+      const caller = resolveObjectiveCaller(deps, `chat:${scope.slice("objective:".length)}`);
+      return caller ? sharedGroup.notice(caller.participant, at) : null;
     },
 
     toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),

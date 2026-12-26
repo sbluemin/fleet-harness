@@ -89,10 +89,15 @@ export interface BrowserNavigationFailureInfo {
   readonly url: string;
 }
 
+/** Console의 탭 id와 네이티브 뷰 id는 다르다. 표시 중인 뷰의 수신 상태만 크롬에 얹는다. */
+export interface ManagedBrowserChrome extends DesktopBrowserChrome {
+  readonly incomplete?: boolean;
+}
+
 /** 브라우저 표면(칸·독립 창)과 그 크롬을 그리는 쪽. 페이지가 놓일 자리는 이 표면이 정한다 — 서버나 Console 이 아니다. */
 export interface BrowserSurfaceHost {
   /** `viewOnly` 는 보기 전용 셸이 자기 표면을 세울 때만 싣는다 — 관리 세션은 싣지 않는다. */
-  apply(surface: DesktopBrowserSurface | null, chrome: DesktopBrowserChrome | null, origin: string | null, viewOnly?: ChromeViewOnly | null): void;
+  apply(surface: DesktopBrowserSurface | null, chrome: ManagedBrowserChrome | null, origin: string | null, viewOnly?: ChromeViewOnly | null): void;
   /** 표시 탭의 페이지가 서야 할 창과 자리(그 창의 콘텐츠 좌표, DIP), 그리고 1:1 확대 팬 오프셋(DIP). 표면이 없으면 null. */
   target(): { readonly host: PageHost; readonly page: Rectangle; readonly pan?: { readonly x: number; readonly y: number } } | null;
   /** 표면이 마지막으로 가졌던 페이지 크기 — 표면이 닫힌 동안 새로 만든 뷰도 한 브라우저의 한 크기를 따르게 한다. 한 번도 열리지 않았으면 null. */
@@ -527,6 +532,7 @@ interface HeldPromptDialog {
 }
 
 interface LiveView {
+  incompleteUrl: string | null;
   readonly frames: BrowserFrameTargets;
   agentChooser?: boolean;
   readonly view: WebContentsView;
@@ -753,6 +759,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   let generation = -1;
   /** 마지막 스냅샷의 크롬 투영 — 고정 뷰포트 에뮬레이션 시 중앙 배치 계산에 쓴다. */
   let lastChrome: DesktopBrowserChrome | null = null;
+  let lastSurface: DesktopBrowserSurface | null = null;
+  let visibleViewId: string | null = null;
+  const publishSurface = (): void => {
+    const incomplete = visibleViewId !== null && live.get(visibleViewId)?.incompleteUrl != null;
+    deps.surface.apply(lastSurface, lastChrome && { ...lastChrome, incomplete }, origin);
+  };
   /** 마지막 스냅샷을 낸 Console 프로세스의 수명 표. 싣지 않는 옛 Console 이면 null. */
   let epoch: string | null = null;
   let registeredShortcuts = new Set<string>();
@@ -1405,6 +1417,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const contents = view.webContents;
     const contentsId = typeof contents?.id === "number" ? contents.id : undefined;
     const entry: LiveView = {
+      incompleteUrl: null,
       frames: new BrowserFrameTargets(view.webContents.debugger),
       view,
       spec,
@@ -1514,8 +1527,21 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       void contents.loadURL(details.url).catch(() => undefined);
       return { action: "deny" };
     });
+    // 응답을 받은 뒤 끊긴 문서는 뷰와 함께 보관한다. 같은 주소의 재시도는 끝까지 받아야 해제한다.
+    let receivingUrl: string | null = null;
+    const setIncomplete = (url: string | null): void => {
+      if (live.get(spec.id) !== entry || entry.incompleteUrl === url) return;
+      entry.incompleteUrl = url;
+      if (visibleViewId === spec.id) publishSurface();
+    };
+    contents.on("did-finish-load", () => {
+      if (receivingUrl !== null) setIncomplete(null);
+      receivingUrl = null;
+    });
     // 새 문서가 자리잡을 때마다 다시 넣는다 — 삽입한 스타일은 그 문서에만 산다.
-    contents.on("did-navigate", (_event: unknown, url: unknown) => {
+    contents.on("did-navigate", (_event: unknown, url: unknown, status: unknown) => {
+      receivingUrl = typeof url === "string" && typeof status === "number" && status > 0 ? url : null;
+      if (url !== entry.incompleteUrl) setIncomplete(null);
       void contents.insertCSS(PAGE_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
       const current = live.get(spec.id);
       if (current?.presented && typeof url === "string" && !url.startsWith("chrome-error://") && !url.startsWith("about:blank")) {
@@ -1531,6 +1557,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       const url = typeof validatedURL === "string" ? validatedURL : "";
       if (url.startsWith("chrome-error://")) return;
       const current = live.get(spec.id);
+      if (receivingUrl !== null && receivingUrl === url) {
+        receivingUrl = null;
+        setIncomplete(url);
+        return;
+      }
       if (!current?.presented || deps.surface.inputLocked()) return;
       deps.surface.navigationFailed?.({ errorCode: code, errorDescription: description, url });
     });
@@ -2053,7 +2084,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       registeredShortcuts = new Set(snapshot.shortcuts);
     }
     lastChrome = snapshot.chrome ?? null;
-    deps.surface.apply(snapshot.surface ?? null, snapshot.chrome ?? null, origin);
+    lastSurface = snapshot.surface ?? null;
+    visibleViewId = snapshot.views.find((view) => view.visible)?.id ?? null;
+    publishSurface();
     popupsAccepted = snapshot.popups === true;
     tabOpens = snapshot.tabOpens ? { full: new Set(snapshot.tabOpens.full) } : null;
     const wanted = new Set(snapshot.views.map((view) => view.id));
@@ -2199,6 +2232,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     generation = -1;
     epoch = null;
     lastChrome = null;
+    lastSurface = null;
+    visibleViewId = null;
     outbox = emptyOutbox();
     if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
   }

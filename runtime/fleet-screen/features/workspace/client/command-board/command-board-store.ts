@@ -5,6 +5,7 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
+import type { CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
 import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
@@ -57,6 +58,8 @@ export type CommandBoardReturnTarget =
   | { readonly kind: "objective"; readonly objectiveId: string };
 
 export interface CommandBoardStoreState {
+  readonly firstRequest: { commodoreId: string; name: string; text: string; receipt: CommodoreMessageReceipt | undefined } | null;
+  readonly instructions: ReadonlyMap<string, { acceptedAt: number; receipt: CommodoreMessageReceipt | undefined }>;
   readonly moves: ReadonlyMap<string, CommandBoardPendingDispatch>;
   readonly open: boolean;
   readonly viewMode: CommandBoardViewMode;
@@ -181,6 +184,8 @@ export function getQuickDraft(key: string, server: ServerStore | null) {
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
   readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
+  firstRequest: CommandBoardStoreState["firstRequest"];
+  instructions: CommandBoardStoreState["instructions"];
   moves: CommandBoardStoreState["moves"];
   open: boolean;
   selectedCommodores: ReadonlySet<string>;
@@ -203,6 +208,8 @@ interface CommandBoardBucket {
 }
 
 interface CommandBoardBucketPatch {
+  firstRequest?: CommandBoardStoreState["firstRequest"];
+  instructions?: CommandBoardStoreState["instructions"];
   moves?: CommandBoardStoreState["moves"];
   open?: boolean;
   selectedCommodores?: ReadonlySet<string>;
@@ -222,6 +229,8 @@ function makeSnapshot(
   bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "suspendedForWorld" | "keptConditions" | "lastSurfaceNonce" | "snapshot">,
 ): CommandBoardStoreState {
   return {
+    firstRequest: bucket.firstRequest,
+    instructions: bucket.instructions,
     moves: bucket.moves,
     open: bucket.open,
     viewMode: bucket.unifiedOnEntry ? "unified" : deviceViewMode,
@@ -242,6 +251,8 @@ function makeSnapshot(
 function createBucket(server: ServerStore | null): CommandBoardBucket {
   const base = {
     unifiedOnEntry: false,
+    firstRequest: null,
+    instructions: new Map<string, { acceptedAt: number; receipt: CommodoreMessageReceipt | undefined }>(),
     moves: new Map<string, CommandBoardPendingDispatch>(),
     open: false,
     selectedCommodores: EMPTY_SET,
@@ -266,6 +277,8 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
 function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.unifiedOnEntry = false;
   bucket.quickDrafts.clear();
+  bucket.firstRequest = null;
+  bucket.instructions = new Map();
   bucket.moves = new Map();
   bucket.open = false;
   bucket.selectedCommodores = EMPTY_SET;
@@ -315,6 +328,8 @@ function updateBucket(
   bucket: CommandBoardBucket,
   patch: CommandBoardBucketPatch,
 ): void {
+  if (patch.firstRequest !== undefined) bucket.firstRequest = patch.firstRequest;
+  if (patch.instructions) bucket.instructions = patch.instructions;
   if (patch.moves) bucket.moves = patch.moves;
   if (patch.open !== undefined) {
     bucket.open = patch.open;
@@ -376,6 +391,16 @@ onStageViewOpen(() => {
   updateBucket(bucket, { open: false, returnTarget: null });
 });
 
+export function setFirstObjectiveRequest(request: CommandBoardStoreState["firstRequest"], server: ServerStore | null): void {
+  updateBucket(resolveBucket(server), { firstRequest: request });
+}
+
+/** 이동과 별도로 카드마다 마지막 지시의 대화 위치만 보존한다. */
+export function recordCardInstruction(key: string, receipt: CommodoreMessageReceipt | undefined, server: ServerStore | null): void {
+  const bucket = resolveBucket(server);
+  updateBucket(bucket, { instructions: new Map(bucket.instructions).set(key, { acceptedAt: Date.now(), receipt }) });
+}
+
 /** 전송을 시작한 서버의 세션에만 이동 영수증을 남긴다. 대화 전환이나 필터 변경은 접수를 취소하지 않는다. */
 export function recordCommandBoardMove(key: string, move: CommandBoardPendingDispatch, server: ServerStore | null): void {
   const bucket = resolveBucket(server);
@@ -385,6 +410,7 @@ export function recordCommandBoardMove(key: string, move: CommandBoardPendingDis
 /** 사이드바가 관찰한 전이도 반영한다. 수화 중 목록에 잠시 없는 카드는 완료 근거가 아니다. */
 export function reconcileCommandBoardMoves(items: readonly CommandBoardCardItem[], server?: ServerStore | null): void {
   const bucket = resolveBucket(server);
+  if (bucket.firstRequest && items.some((item) => !item.objective.archived)) setFirstObjectiveRequest(null, bucket.server);
   if (!bucket.moves.size) return;
   let next: Map<string, CommandBoardPendingDispatch> | undefined;
   for (const item of items) {
@@ -445,7 +471,7 @@ export function useCommandBoardAsk(commodoreId: string) {
 }
 
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string; readonly clearCommodoreFilter?: boolean },
+  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
@@ -460,10 +486,13 @@ export function openCommandBoard(
   if (commodoreId) {
     // 사령관 목표 목록에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
     bucket.unifiedOnEntry = true;
+    const searchQuery = options?.searchQuery?.trim() ?? "";
     updateBucket(bucket, {
       open: true,
       selectedCommodores: new Set([commodoreId]),
       ...EMPTY_BOARD_CONDITIONS,
+      searchQuery,
+      searchOpen: !!searchQuery,
       selectedCardId: null,
       returnTarget: null,
     });

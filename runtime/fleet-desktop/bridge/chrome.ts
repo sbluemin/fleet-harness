@@ -277,6 +277,8 @@ export interface ChromeViewOnly {
  * Contains no password plaintext and no raw server network coordinates.
  */
 export interface ChromeSnapshot {
+  /** The displayed native page stopped receiving its main document after commit. */
+  readonly incomplete?: boolean;
   readonly surface: ChromeSurfaceRef;
   readonly lang: ChromeLang;
   readonly platform: string;
@@ -430,6 +432,15 @@ function defineAction<TName extends string, TArgs, TResult = void>(
   return spec;
 }
 
+interface ChromeControlArgs {
+  readonly surface: ChromeSurfaceRef;
+  readonly control: "take" | "return" | "stop" | "extend";
+  readonly extendMs?: number;
+  readonly outcome?: DesktopBrowserHandoffOutcome;
+  readonly participantId?: string;
+  readonly spaceId?: string;
+}
+
 export const CHROME_BRIDGE_ACTIONS = {
   navigate: defineAction({
     name: "chrome.navigate",
@@ -443,7 +454,7 @@ export const CHROME_BRIDGE_ACTIONS = {
     },
   }),
 
-  newTab: defineAction({
+  newTab: defineAction<"chrome.newTab", { readonly surface: ChromeSurfaceRef }, string | void>({
     name: "chrome.newTab",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: true,
@@ -863,18 +874,11 @@ export const CHROME_BRIDGE_ACTIONS = {
     },
   }),
 
-  setControl: defineAction({
+  setControl: defineAction<"chrome.setControl", ChromeControlArgs, "tab" | "space" | void>({
     name: "chrome.setControl",
     budget: { capacity: 10, refillPerSecond: 3 },
     detachedAllowed: true,
-    validate: (raw): {
-      readonly surface: ChromeSurfaceRef;
-      readonly control: "take" | "return" | "stop" | "extend";
-      readonly extendMs?: number;
-      readonly outcome?: DesktopBrowserHandoffOutcome;
-      readonly participantId?: string;
-      readonly spaceId?: string;
-    } | null => {
+    validate: (raw) => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
       if (

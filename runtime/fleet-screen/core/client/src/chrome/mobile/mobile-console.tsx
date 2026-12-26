@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -14,13 +14,16 @@ import { getT as getCommodoreT } from "../../../../../features/commodore/client/
 import { CommodoreChatPane } from "../../../../../features/commodore/client/commodore-chat-pane.js";
 import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../../../features/commodore/client/commodore-header.js";
-import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
+import { useCommodore } from "../../../../../features/commodore/client/commodore-state.js";
+import { CommodoreCreateDialog } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { commodoreSectionLabel, useCommodoreList, useCommodoreListLoaded, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CommandBoardCardSheet } from "../../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import { MobileRegister } from "./mobile-register.js";
 import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
 
@@ -42,14 +45,36 @@ function Face({ id, size }: { id: string; size: number }) {
   return <CommodoreAvatar commodoreId={id} size={size} state={state} label="" decorative />;
 }
 
+function ReplyCount({ id }: { id: string }) {
+  const t = useT();
+  const { view } = useCommodore(id);
+  const count = view?.state.asks?.filter(ask => !ask.settled).length ?? 0;
+  return count ? <small className="mobile-replies">{t("mobile.needsReply", { count })}</small> : null;
+}
+
+function RoomTitle({ name }: { name: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const t = useT();
+  const chars = Array.from(name);
+  if (chars.length <= 10) return <span>{name}</span>;
+  return (
+    <button className="mobile-room-title" aria-expanded={expanded}
+      aria-label={name} title={t("mobile.showName")} onClick={() => setExpanded(value => !value)}>
+      {expanded ? name : <><span>{chars.slice(0, -5).join("")}</span><span>{chars.slice(-5).join("")}</span></>}
+    </button>
+  );
+}
+
 function CommodoreChat({ id, openObjective, openCommodore }: {
   id: string; openObjective: (id: string) => void; openCommodore: (id: string) => void;
 }) {
   const language = useConsoleLocale();
   const openUIOpen = useCommodoreOpenUIPort(id, openObjective, openCommodore);
+  const owner = useCommodoreList().find(entry => entry.commodoreId === id);
   return (
     <CommodoreChatPane commodoreId={id} language={language} openUIOpen={openUIOpen}
       onOpenReportObjective={openObjective}
+      beforeComposer={owner && <MobileRegister key={id} owner={owner} openObjective={openObjective} />}
       openBoardAction={{
         label: getCommodoreT(language)("commodore.trail.open"),
         open: entry => { if (entry.objectiveId) openObjective(entry.objectiveId); },
@@ -72,6 +97,7 @@ export default function MobileConsole() {
     return [...listed].sort((a, b) => rank(a.commodoreId) - rank(b.commodoreId));
   }, [listed, sidebarOrder]);
   const loaded = useCommodoreListLoaded();
+  const [creating, setCreating] = useState(false);
   const goals = useAllObjectives();
   const star = useAdmiralSnapshot().state?.star.state ?? "idle";
   const location = useLocation();
@@ -124,7 +150,14 @@ export default function MobileConsole() {
   }, [deck, location.pathname, location.search, navigate]);
   const openObjective = (id: string) => show({ kind: "objective", id });
   const openCommodore = (id: string) => show({ kind: "commodore", id });
-  const navigation = { openCommodore, openObjective };
+  const navigation = {
+    openCommodore, openObjective,
+    createFirstCommodore: loaded && !owners.length ? { label: t("mobile.createFirst"), open: () => setCreating(true) } : undefined,
+  };
+
+  useLayoutEffect(() => {
+    if (split) drawer.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [split, page.kind, owner?.commodoreId, selectedGoal?.id]);
 
   // Fold the drawer into the permanent list without leaving a ghost Back step.
   useEffect(() => {
@@ -152,20 +185,27 @@ export default function MobileConsole() {
         </button>
         <div className="mobile-section">
           {commodore}
-          <button className="mobile-icon" aria-label={t("mobile.add")} onClick={requestCommodoreCreate}><PlusGlyph /></button>
+          <button className="mobile-icon" aria-label={t("mobile.add")} onClick={() => setCreating(true)}><PlusGlyph /></button>
         </div>
         {owners.map(o => (
           <div key={o.commodoreId} className="mobile-owner">
             <button className="mobile-row" aria-current={owner === o} onClick={() => openCommodore(o.commodoreId)}>
-              <Face id={o.commodoreId} size={30} /><span>{commodoreSectionLabel(o, commodore)}</span>
+              <Face id={o.commodoreId} size={30} /><span>{commodoreSectionLabel(o, commodore)}<ReplyCount id={o.commodoreId} /></span>
             </button>
             {grouped.get(o.commodoreId)?.map(g => {
+              const prefix = commodoreSectionLabel(o, commodore) + " · ";
+              const title = g.title.startsWith(prefix) ? g.title.slice(prefix.length).trim() || g.title : g.title;
               const status = liveObjectiveEntityState(g);
               const { badge } = objectiveEntityBadge(g, status, language);
               return (
                 <button key={g.id} className="mobile-row mobile-goal" aria-current={page.kind === "objective" && page.id === g.id}
                   onClick={() => openObjective(g.id)}>
-                  <span><SwarmGlyph mode={g.executionMode} />{g.title}<small data-status={status}>{badge ?? t("mobile.fresh")}</small></span>
+                  <span><SwarmGlyph mode={g.executionMode} />{title}
+                    <small data-status={status}>
+                      {livePersonHold(g, "criteria") ? t("mobile.criteria") : badge ?? t("mobile.fresh")}
+                      {g.done && <time dateTime={new Date(g.done.at).toISOString()}> · {new Date(g.done.at).toLocaleString(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>}
+                    </small>
+                  </span>
                 </button>
               );
             })}
@@ -182,7 +222,8 @@ export default function MobileConsole() {
             </button>}
             <h1>
               {owner && <Face id={owner.commodoreId} size={27} />}
-              <span>{owner ? commodoreSectionLabel(owner, commodore) : page.kind === "admiral" ? admiral : commodore}</span>
+              {owner ? <RoomTitle key={owner.commodoreId} name={commodoreSectionLabel(owner, commodore)} /> :
+                <span>{page.kind === "admiral" ? admiral : commodore}</span>}
             </h1>
           </header>
         )}
@@ -202,6 +243,7 @@ export default function MobileConsole() {
           </CommodoreLinkNavigation.Provider>
         </div>
       </section>
+      {creating && <CommodoreCreateDialog onClose={() => setCreating(false)} onCreated={openCommodore} />}
     </div>
   );
 }

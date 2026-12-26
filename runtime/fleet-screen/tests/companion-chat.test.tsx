@@ -258,14 +258,23 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     await vi.waitFor(async () => {
       await flushUi(20);
-      expect(root.querySelector('[data-testid="admiral-quick-option-yes"]')).toBeTruthy();
+      expect(root.querySelector(".group-card-choice-pick")).toBeTruthy();
     });
     const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
     expect(root.querySelector('[data-testid="admiral-decision-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
-    click('[data-testid="admiral-quick-option-yes"]');
+    const choices = [...root.querySelectorAll('[data-testid="admiral-decision-shell"] button')];
+    expect(choices.filter((button) => button.textContent?.endsWith("Yes"))).toHaveLength(1);
+    click(".group-card-choice-pick");
+    const condition = root.querySelector<HTMLInputElement>(".group-card-own")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(condition, "Only for the preview");
+      condition.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(answers).toEqual([]);
+    click(".group-card-send");
     await flushUi();
     expect(answers).toEqual([{
-      delegationId: "branch", askId: "ask", answers: [{ questionId: "choice", selectedOptionIds: ["yes"], text: "" }],
+      delegationId: "branch", askId: "ask", answers: [{ questionId: "choice", selectedOptionIds: ["yes"], text: "Only for the preview" }],
     }]);
     // Planning stays in this window: choosing it never opens the main window.
     click('[data-testid="admiral-mode-plan"]');

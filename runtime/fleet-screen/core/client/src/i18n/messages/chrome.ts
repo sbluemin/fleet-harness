@@ -1,4 +1,8 @@
 export const chromeEn = {
+  "mobile.createFirst": "Create your first Commodore",
+  "mobile.needsReply": "Needs a reply · {count}",
+  "mobile.criteria": "Approve criteria",
+  "mobile.showName": "Show full name",
   "mobile.unavailable": "Commodore unavailable.",
   "mobile.open": "Open menu",
   "mobile.close": "Close menu",
@@ -462,7 +466,7 @@ export const chromeEn = {
   "archive.loading": "Loading…",
   "archive.loadFailed": "Couldn't load the archive.",
   "archive.emptyTitle": "No archived Objectives.",
-  "archive.emptyGuide": "Objectives you put away with the panel's archive button or context menu collect here.",
+  "archive.emptyGuide": "Right-click an objective in a Commodore's objective list and choose Archive.",
   "archive.emptyDormant": "Restoring keeps conversations intact. Chats continue with your next message.",
   "archive.search": "Search by title, Commodore, or session",
   "archive.searchClear": "Clear search",
@@ -805,6 +809,10 @@ export const chromeEn = {
 } as const;
 
 export const chromeKo: Record<keyof typeof chromeEn, string> = {
+  "mobile.createFirst": "첫 사령관 만들기",
+  "mobile.needsReply": "답변 필요 {count}",
+  "mobile.criteria": "기준 승인",
+  "mobile.showName": "전체 이름 보기",
   "mobile.unavailable": "사령관을 찾을 수 없어요.",
   "mobile.open": "메뉴 열기",
   "mobile.close": "메뉴 닫기",
@@ -1260,7 +1268,7 @@ export const chromeKo: Record<keyof typeof chromeEn, string> = {
   "archive.loading": "불러오는 중…",
   "archive.loadFailed": "보관함을 불러오지 못했어요.",
   "archive.emptyTitle": "보관한 목표가 없어요.",
-  "archive.emptyGuide": "패널 머리의 보관 단추나 우클릭 메뉴로 치운 목표가 여기 모여요.",
+  "archive.emptyGuide": "사령관의 목표 목록에서 목표를 우클릭하고 ‘보관’을 선택하면 여기에 모여요.",
   "archive.emptyDormant": "복원해도 대화는 그대로예요. 채팅은 다음 메시지로 이어져요.",
   "archive.search": "제목·사령관·세션으로 찾기",
   "archive.searchClear": "검색어 지우기",

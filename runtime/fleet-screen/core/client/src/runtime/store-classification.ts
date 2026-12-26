@@ -39,6 +39,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "features/commodore/client/commodore-map/webgl/map-webgl-renderer.ts": "지도 WebGL 렌더러 클래스(모듈 전역 스토어 아님)",
   "features/execution/client/agent/chat/chat-store.ts": "모듈 가변 상태 없는 채팅 소켓 훅·세션 팩토리",
   "features/execution/client/composer-primitives/attachment-store.ts": "모듈 가변 상태 없는 첨부 상태 팩토리(인스턴스는 서버별 초안 스토어 소유)",
+  "features/objectives/client/member-run-state.ts": "목표와 구성원의 현재 활동을 받아 표시 상태만 계산하는 순수 함수",
   "features/the-world/client/village-aura-state.ts": "마을 작업 상태 오라 순수 팔레트·분류 유틸리티(모듈 가변 상태 없음)",
   "features/updates/client/release-state.ts": "릴리스 노트 키 순수 계산 함수(상태는 core:console-state 보유)",
 };

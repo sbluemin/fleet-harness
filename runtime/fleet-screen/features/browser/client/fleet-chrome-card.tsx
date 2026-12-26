@@ -334,6 +334,16 @@ export function FleetChromeCard() {
   const connectedClean = isConnected && !updateAvailable;
   const activeStep: FleetChromeGuideStep | null = isConnected ? null : guideStep;
 
+  const stepTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    stepTitle.current?.focus();
+  }, [activeStep]);
+
+  function openFolderStep() {
+    setFleetChromeGuideStep(3);
+    void copyFleetChromeFolder();
+  }
+
   let statusText: string;
   if (loading) statusText = t("terminal.browser.chrome.status.loading");
   else if (unavailable || status === null) statusText = t("terminal.browser.chrome.status.unavailable");
@@ -359,7 +369,7 @@ export function FleetChromeCard() {
   }
   const hint = isConnected || activeStep !== null
     ? metaParts.join(" · ")
-    : [t("terminal.browser.chrome.intro"), ...metaParts].join(" · ");
+    : [t(updateAvailable ? "terminal.browser.chrome.reconnect.update" : "terminal.browser.chrome.intro"), ...metaParts].join(" · ");
 
   const feedbackText = feedback === null
     ? null
@@ -492,6 +502,16 @@ export function FleetChromeCard() {
       {activeStep !== null ? (
         <div className="fc-chrome-guide" aria-label={t("terminal.browser.chrome.guide.aria")}>
           <div className="fc-chrome-progress">
+            {activeStep > 1 ? (
+              <button
+                type="button"
+                className="fc-chrome-link-btn"
+                disabled={busy}
+                onClick={() => setFleetChromeGuideStep((activeStep - 1) as FleetChromeGuideStep)}
+              >
+                {t("terminal.browser.chrome.action.back")}
+              </button>
+            ) : null}
             <div className="fc-chrome-progress-track">
               {GUIDE_STEPS.map((step) => {
                 const isDone = step < activeStep;
@@ -515,10 +535,10 @@ export function FleetChromeCard() {
           </div>
 
           <div className="fc-chrome-step-copy">
-            <p className="fc-chrome-step-title">
+            <h4 ref={stepTitle} tabIndex={-1} className="fc-chrome-step-title">
               {activeStep === 4 ? <span className="fc-chrome-status-dot is-waiting" aria-hidden="true" /> : null}
               {t(`terminal.browser.chrome.guide.step${activeStep}.title`)}
-            </p>
+            </h4>
             <p className="fc-chrome-step-hint">
               {activeStep === 3
                 ? renderKeyHint(step3Template, step3Keys)
@@ -543,6 +563,20 @@ export function FleetChromeCard() {
             </ol>
           ) : null}
 
+          {activeStep === 4 ? (
+            <div className="fc-chrome-missing">
+              <span>{t("terminal.browser.chrome.reconnect.missing")}</span>
+              <button
+                type="button"
+                className="fc-chrome-secondary-btn"
+                disabled={copying || busy}
+                onClick={openFolderStep}
+              >
+                {t("terminal.browser.chrome.action.recopyFolder")}
+              </button>
+            </div>
+          ) : null}
+
           {feedbackText !== null ? (
             <p className={`fc-chrome-feedback${feedbackIsError ? " is-error" : ""}`} role={feedbackIsError ? "alert" : "status"}>
               {feedbackText}
@@ -550,17 +584,6 @@ export function FleetChromeCard() {
           ) : null}
 
           <div className="fc-chrome-guide-foot">
-            {activeStep > 1 ? (
-              <button
-                type="button"
-                className="fc-chrome-link-btn"
-                disabled={busy}
-                onClick={() => setFleetChromeGuideStep((activeStep - 1) as FleetChromeGuideStep)}
-              >
-                {t("terminal.browser.chrome.action.back")}
-              </button>
-            ) : <span />}
-
             <div className="fc-chrome-guide-actions">
               {activeStep === 1 ? (
                 <button
@@ -585,7 +608,7 @@ export function FleetChromeCard() {
                   <button
                     type="button"
                     className="fc-chrome-primary-btn"
-                    onClick={() => { setFleetChromeGuideStep(3); void copyFleetChromeFolder(); }}
+                    onClick={openFolderStep}
                   >
                     {t("terminal.browser.chrome.action.devModeDone")}
                   </button>
