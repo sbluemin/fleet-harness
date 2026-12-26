@@ -44,6 +44,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionCommodoreBody, CompanionTaskforceBody } from "./companion-commodore.js";
 import {
   CompanionNoticeCards,
+  useApprovalOwners,
   useCompanionApprovals,
   useCompanionDirectAsks,
   useCompanionReviews,
@@ -134,11 +135,13 @@ function CompanionAdmiralStageContent({
   const [picked, setPicked] = useState<string | null>(null);
   const chatting = enabled && snap.installed && talk.form === "chat";
   if (picked !== null && !chatting) setPicked(null);
+  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const cancelFocus = useRef<() => void>(() => undefined);
   useEffect(() => () => cancelFocus.current(), []);
   const turnTo = useCallback((id: string | null): void => {
     cancelFocus.current();
     setPicked(id);
+    setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
   }, [stage]);
   const partners = useCompanionPartners(picked);
@@ -174,7 +177,6 @@ function CompanionAdmiralStageContent({
   }, [askNonce, branches, directAsks, enabled]);
 
   const launches = snap.state?.approvals ?? [];
-  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const unfold = useCallback((section: CompanionNoticeFocus["section"], id: string) => {
     setNoticeFocus((current) => ({ section, id, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
@@ -352,12 +354,15 @@ function CompanionAdmiralStageContent({
     : taskforceId === null
       ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }
       : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [partnerId, taskforceId]);
-  // 고른 사령관의 검토는 그 대화의 입력창 위에 선다. 두 번 나오지 않게 여기서는 뺀다.
-  const otherReviews = useMemo(() => reviews.items.filter((objective) => objective.commodoreId !== partnerId), [partnerId, reviews.items]);
-  const showLaunch = useCallback(() => {
-    setPicked(null);
-    if (launches[0]) unfold("launch", launches[0].id);
-  }, [launches, unfold]);
+  // 다른 상대와 말하는 동안에는 그 사령관이 요청한 승인만 보인다. 검토는 그 대화의 입력창 위에 이미 있다.
+  // 나머지는 제독의 줄에서 기다리고, 돌아가는 별이 알린다.
+  const approvalOwners = useApprovalOwners(approvals.items);
+  const ownApprovals = commodoreId === null ? [] : approvals.items.filter(({ id }) => approvalOwners.get(id) === commodoreId);
+  const admiralWaiting = launches.length > 0
+    || approvals.items.length > ownApprovals.length
+    || reviews.items.some((objective) => objective.commodoreId !== commodoreId)
+    || star?.state === "complete"
+    || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
   const panelOpen = isAdmiralRailVisible(snap, isDrawerViewport);
   const panelHost = useMemo<CommodorePanelHost | null>(() => partnerId === null ? null : {
     open: panelOpen,
@@ -371,7 +376,6 @@ function CompanionAdmiralStageContent({
     openCommodore: turnTo,
     openFlow: openFlow && ((searchQuery) => openFlow(partnerId, searchQuery)),
   }, [areaWidth, dockStageWidth, isDrawerViewport, navigation, openFlow, panelOpen, partnerId, turnTo]);
-
 
   return (
     <AdmiralNavigationContext.Provider value={planNavigation}>
@@ -397,7 +401,7 @@ function CompanionAdmiralStageContent({
                 session={session}
                 memberSessions={taskforceId === null ? undefined : memberSessions}
                 admiralFace={admiralFace}
-                admiralWaiting={launches.length > 0 || taskforceId !== null && approvals.items.length + reviews.items.length > 0 || star?.state === "complete" || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length}
+                admiralWaiting={admiralWaiting}
                 onPick={pickPartner}
               />
             </div>
@@ -411,19 +415,18 @@ function CompanionAdmiralStageContent({
               {enabled && snap.installed ? (
                 <>
                   {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
-                  {/* 제독의 줄이다. 여럿이 듣는 단체방에서는 빼고 돌아가는 별에 표시만 남긴다. */}
-                  {taskforceId === null ? <CompanionNoticeCards
-                    approvals={approvals.items}
+                  <CompanionNoticeCards
+                    key={`notices:${partnerId ?? "admiral"}`}
+                    approvals={partnerId === null ? approvals.items : ownApprovals}
                     onApprovalAnswered={answered}
-                    launches={launches.length}
-                    reviews={partnerId === null ? reviews.items : otherReviews}
+                    launches={partnerId === null ? launches.length : 0}
+                    reviews={partnerId === null ? reviews.items : []}
                     focus={noticeFocus}
-                    folded={quick || partnerId !== null}
-                    onLaunch={partnerId === null ? undefined : showLaunch}
+                    folded={quick}
                     language={language}
                     host={host}
                     openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
-                  /> : null}
+                  />
                   {partnerId === null
                     ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
                     : taskforceId !== null

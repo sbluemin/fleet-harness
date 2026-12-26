@@ -1,5 +1,6 @@
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useConsoleState } from "../hooks/use-store.js";
 import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
@@ -89,6 +90,18 @@ export function useCompanionApprovals(server: ServerStore, events: CompanionChat
     ...state,
     answered: (id) => setState((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })),
   };
+}
+
+/** 승인마다 그 일을 요청한 사령관. 알 수 없으면 비운다. */
+export function useApprovalOwners(items: readonly ApprovalItem[]): ReadonlyMap<string, string> {
+  const objectives = useAllObjectives();
+  const { objectiveRecords } = useConsoleState();
+  return useMemo(() => new Map(items.flatMap(({ id, payload }) => {
+    const { objectiveId, proposerId } = payload;
+    const owner = typeof proposerId === "string" ? proposerId : typeof objectiveId !== "string" ? undefined
+      : objectives.find((objective) => objective.id === objectiveId)?.commodoreId ?? objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId;
+    return owner ? [[id, owner] as const] : [];
+  })), [items, objectiveRecords, objectives]);
 }
 
 function useCommodoreIds(): { readonly key: string; readonly loaded: boolean } {
@@ -223,7 +236,7 @@ const openQuestion = (root: HTMLElement | null): HTMLElement | null =>
  * 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다.
  * 맡기기와 질문은 입력창 위의 제자리에 서고, 여기서는 무엇을 펼지만 정한다.
  */
-export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, focus, folded, onLaunch, language, host, openObjective }: {
+export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, focus, folded, language, host, openObjective }: {
   readonly approvals: readonly ApprovalItem[];
   readonly onApprovalAnswered: (id: string) => void;
   readonly launches: number;
@@ -231,8 +244,6 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
   readonly focus: CompanionNoticeFocus | null;
   /** 고르기 전에는 한 줄로 접어 둔다. 퀵 입력에서는 말을 거는 것이 먼저다. */
   readonly folded: boolean;
-  /** 맡기기 카드가 이 대화에 없을 때 그 카드가 있는 곳으로 가는 길. */
-  readonly onLaunch?: (() => void) | undefined;
   readonly language: AdmiralLanguage;
   readonly host: "desktop" | "console";
   readonly openObjective: (objective: Objective) => void;
@@ -246,8 +257,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
   const applied = useRef(0);
   const cards = approvals.length + reviews.length;
   const has = { cards: cards > 0, launch: launches > 0, ask: true };
-  const wanted = chosen !== undefined && (chosen === null || has[chosen]) ? chosen : folded ? null : has.cards ? "cards" : has.launch ? "launch" : null;
-  const open = wanted === "launch" && onLaunch ? null : wanted;
+  const open = chosen !== undefined && (chosen === null || has[chosen]) ? chosen : folded ? null : has.cards ? "cards" : has.launch ? "launch" : null;
 
   const choose = (next: NoticeSection | null): void => {
     if (next !== "ask") openQuestion(rootRef.current)?.click();
@@ -298,7 +308,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
       type="button"
       className="companion-notice-cards-head"
       aria-expanded={open === section}
-      onClick={() => { if (section === "launch" && onLaunch) onLaunch(); else choose(open === section ? null : section); }}
+      onClick={() => choose(open === section ? null : section)}
     >
       <span>{label}</span>
       <ChevronGlyph direction={open === section ? "up" : "down"} />

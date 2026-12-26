@@ -271,7 +271,7 @@
   box-sizing: border-box;
 }
 
-.companion-notice-cards ~ .admiral-conversation-shell {
+.companion-notice-cards ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) {
   --conversation-overlay-top: 0px;
   flex: 1 1 0;
   height: auto;
@@ -356,8 +356,8 @@
   mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-list-fade, 0px));
 }
 
-/* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. */
-.companion-notice-cards[data-open="cards"][data-squeezed] ~ .admiral-conversation-shell .group-chat-log { visibility: hidden; }
+/* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. 여백이 입력창을 창 밖으로 밀지도 않는다. */
+.companion-notice-cards[data-open="cards"][data-squeezed] ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) .group-chat-log { padding-block: 0; visibility: hidden; }
 
 .companion-notice-cards-list .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .companion-notice-cards-list .group-card-route { flex: 1 1 140px; }
