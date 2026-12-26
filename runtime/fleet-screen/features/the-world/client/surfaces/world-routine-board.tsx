@@ -1,6 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -13,7 +12,6 @@ import {
   type WorldRoutinePresetId,
 } from "../../shared/world-routine-commands.js";
 import type {
-  WorldActorSpec,
   WorldRoutineItem,
   WorldRoutineSchedule,
   WorldSnapshot,
@@ -24,6 +22,8 @@ import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js"
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { useWorldPanelDismiss, WorldPanelSelect } from "./world-panel-controls.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 export type RoutineTimelineBucket = "all" | "next24h" | "running" | "attention" | "recent" | "paused";
 
@@ -74,69 +74,6 @@ function toDatetimeLocalValue(epochMs: number): string {
   const d = new Date(epochMs);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-interface WorldRoutineSelectProps {
-  readonly value: string;
-  readonly options: readonly SelectOption[];
-  readonly ariaLabel: string;
-  readonly testId: string;
-  readonly disabled?: boolean | undefined;
-  readonly className?: string | undefined;
-  readonly onChange: (value: string) => void;
-}
-
-function WorldRoutineSelect({
-  value,
-  options,
-  ariaLabel,
-  testId,
-  disabled = false,
-  className = "",
-  onChange,
-}: WorldRoutineSelectProps) {
-  const select = useSelect({
-    value,
-    options,
-    compact: true,
-    disabled,
-    onChange,
-  });
-  const currentLabel = options.find((opt) => opt.value === value)?.label ?? "";
-  return (
-    <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact the-world-rh-select-wrap ${className}`.trim()}>
-      <button
-        {...select.triggerProps}
-        type="button"
-        className="the-world-rh-select-btn"
-        aria-label={ariaLabel}
-        data-testid={testId}
-        disabled={disabled}
-      >
-        <span className="the-world-rh-select-text">{currentLabel}</span>
-        <ChevronGlyph direction="down" className="the-world-rh-select-chevron" />
-      </button>
-      <PopupPortal open={select.isOpen} mode="modal">
-        <ul
-          {...select.listboxProps}
-          className={`${select.listboxProps.className} the-world-rh-select-popup`}
-          aria-label={ariaLabel}
-        >
-          {options.map((option, index) => (
-            <li
-              key={option.value}
-              {...select.getOptionProps(index)}
-              className="fc-select__option"
-              data-testid={`${testId}-opt-${option.value}`}
-            >
-              <span>{option.label}</span>
-              <MenuCheckGlyph className="fc-select__check" size={14} />
-            </li>
-          ))}
-        </ul>
-      </PopupPortal>
-    </div>
-  );
 }
 
 export interface WorldRoutineHubContentProps {
@@ -313,13 +250,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     return map;
   }, [snapshot.villages]);
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const a of snapshot.actors) {
-      if (a.role === "commodore" && a.commodoreId) map.set(a.commodoreId, a);
-    }
-    return map;
-  }, [snapshot.actors]);
+  const actorByCommodoreId = useMemo(() => indexCommodoreActors(snapshot.actors), [snapshot.actors]);
 
   const districtOptions = useMemo(() => {
     const byTheaterId = new Map<string, { readonly theaterId: string; readonly label: string }>();
@@ -711,7 +642,8 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
             ) : null}
           </div>
 
-          <WorldRoutineSelect
+          <WorldPanelSelect
+            kind="routine"
             value={selectedCommodoreId}
             ariaLabel={t("theWorld.routines.filterCommodoreAria")}
             testId="world-routine-filter-commodore"
@@ -735,7 +667,8 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
           />
 
           {districtOptions.length > 0 ? (
-            <WorldRoutineSelect
+            <WorldPanelSelect
+              kind="routine"
               value={selectedDistrictId}
               ariaLabel={t("theWorld.routines.filterDistrictAria")}
               testId="world-routine-filter-district"
@@ -866,7 +799,8 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
           <div className="the-world-rh-form-grid">
             <div className="the-world-rh-field">
               <span>{t("theWorld.routines.fieldCommodore")}</span>
-              <WorldRoutineSelect
+              <WorldPanelSelect
+                kind="routine"
                 className="is-full"
                 value={formCommodoreId}
                 ariaLabel={t("theWorld.routines.fieldCommodore")}
@@ -886,7 +820,8 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
             {!editingRoutine ? (
               <div className="the-world-rh-field">
                 <span>{t("theWorld.routines.fieldDistrict")}</span>
-                <WorldRoutineSelect
+                <WorldPanelSelect
+                  kind="routine"
                   className="is-full"
                   value={formDistrictId}
                   ariaLabel={t("theWorld.routines.fieldDistrict")}
@@ -1369,29 +1304,7 @@ export const WorldRoutineBoardModal = memo(function WorldRoutineBoardModal({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  usePopupDismiss({
-    open: true,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside") {
-        if (event?.target === backdropRef.current) onClose();
-        return;
-      }
-      if (reason === "escape") {
-        const target = event?.target instanceof HTMLElement ? event.target : null;
-        if (
-          target
-          && panelRef.current?.contains(target)
-          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")
-        ) {
-          target.blur();
-          return;
-        }
-      }
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(true, panelRef, backdropRef, onClose, "blur-controls");
 
   const focusVillage = initialCommodoreId
     ? snapshot.villages.find((v) => v.commodoreId === initialCommodoreId) ?? null

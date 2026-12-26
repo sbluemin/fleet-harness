@@ -65,13 +65,15 @@ const ADMIRAL_TONE_LABEL_KEYS: Readonly<Record<IdentityTone, TheWorldMessageKey>
   rose: "theWorld.admiral.tone.rose",
 };
 
-const ADMIRAL_HATS: readonly {
-  readonly id: WorldAdmiralHat;
+interface CosmeticOption<T extends string> {
+  readonly id: T;
   readonly key: TheWorldMessageKey;
   readonly icon: WorldIconName;
   readonly tone: WorldIconTone;
   readonly requiredStamps?: number | undefined;
-}[] = [
+}
+
+const ADMIRAL_HATS: readonly CosmeticOption<WorldAdmiralHat>[] = [
   { id: "admiral", key: "theWorld.admiral.hat.admiral", icon: "hat", tone: "cerulean" },
   { id: "crown", key: "theWorld.admiral.hat.crown", icon: "crown", tone: "amber" },
   { id: "explorer", key: "theWorld.admiral.hat.explorer", icon: "compass", tone: "moss" },
@@ -85,13 +87,7 @@ const ADMIRAL_HATS: readonly {
   { id: "none", key: "theWorld.admiral.hat.none", icon: "close", tone: "inherit" },
 ];
 
-const ADMIRAL_CAPES: readonly {
-  readonly id: WorldAdmiralCape;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-  readonly requiredStamps?: number | undefined;
-}[] = [
+const ADMIRAL_CAPES: readonly CosmeticOption<WorldAdmiralCape>[] = [
   { id: "starlight", key: "theWorld.admiral.cape.starlight", icon: "cape", tone: "indigo" },
   { id: "hero", key: "theWorld.admiral.cape.hero", icon: "cape", tone: "rose" },
   { id: "forest", key: "theWorld.admiral.cape.forest", icon: "cape", tone: "moss" },
@@ -105,13 +101,7 @@ const ADMIRAL_CAPES: readonly {
   { id: "none", key: "theWorld.admiral.cape.none", icon: "close", tone: "inherit" },
 ];
 
-const ADMIRAL_TRAILS: readonly {
-  readonly id: WorldAdmiralTrail;
-  readonly key: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-  readonly requiredStamps?: number | undefined;
-}[] = [
+const ADMIRAL_TRAILS: readonly CosmeticOption<WorldAdmiralTrail>[] = [
   { id: "stardust", key: "theWorld.admiral.trail.stardust", icon: "sparkle", tone: "amber" },
   { id: "sakura", key: "theWorld.admiral.trail.sakura", icon: "sakura", tone: "rose" },
   {
@@ -200,6 +190,60 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
     outsidePolicy: "topmost",
     onDismiss: onClose,
   });
+
+  function renderCosmetics<T extends string>(
+    label: TheWorldMessageKey,
+    groupAria: TheWorldMessageKey,
+    options: readonly CosmeticOption<T>[],
+    selected: T,
+    onSelect: (id: T) => void,
+  ) {
+    return (
+      <div className="the-world-admiral-section">
+        <span className="the-world-district-section-label">{t(label)}</span>
+        <div
+          className="the-world-admiral-hats"
+          role="group"
+          aria-label={t(groupAria)}
+        >
+          {options.map((option) => {
+            const active = selected === option.id;
+            const locked = !isCosmeticUnlocked(unlockedStampCount, option.id);
+            const lockedHint = locked && option.requiredStamps
+              ? t("theWorld.stamps.lockedHint", { count: option.requiredStamps })
+              : undefined;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={`the-world-admiral-hat-pill${active ? " is-active" : ""}${locked ? " is-locked" : ""}`}
+                aria-pressed={active}
+                aria-label={lockedHint ? `${t(option.key)} · ${lockedHint}` : undefined}
+                title={lockedHint}
+                onClick={() => {
+                  if (locked && option.requiredStamps) {
+                    handleLockedCosmeticClick(option.requiredStamps);
+                    return;
+                  }
+                  playDistrictSelect();
+                  onSelect(option.id);
+                }}
+              >
+                <WorldIcon name={option.icon} size={14} tone={active ? "amber" : option.tone} />
+                <span className="the-world-admiral-hat-label">{t(option.key)}</span>
+                {locked && option.requiredStamps ? (
+                  <span className="the-world-admiral-lock-badge" aria-hidden="true">
+                    <WorldIcon name="trophy" size={10} tone="amber" />
+                    <span>{Math.min(unlockedStampCount, option.requiredStamps)}/{option.requiredStamps}</span>
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   const handleGiftSelect = (commodoreId: string, hat: WorldAdmiralHat | null, commodoreName: string) => {
     playDistrictSelect();
@@ -321,142 +365,40 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
           </div>
 
           {/* 모자 선택 (스탬프 보상 들꽃 화관 포함) */}
-          <div className="the-world-admiral-section">
-            <span className="the-world-district-section-label">{t("theWorld.admiral.hatLabel")}</span>
-            <div
-              className="the-world-admiral-hats"
-              role="group"
-              aria-label={t("theWorld.admiral.hatGroupAria")}
-            >
-              {ADMIRAL_HATS.map((hat) => {
-                const active = style.hat === hat.id;
-                const locked = !isCosmeticUnlocked(unlockedStampCount, hat.id);
-                const lockedHint = locked && hat.requiredStamps
-                  ? t("theWorld.stamps.lockedHint", { count: hat.requiredStamps })
-                  : undefined;
-                return (
-                  <button
-                    key={hat.id}
-                    type="button"
-                    className={`the-world-admiral-hat-pill${active ? " is-active" : ""}${locked ? " is-locked" : ""}`}
-                    aria-pressed={active}
-                    aria-label={lockedHint ? `${t(hat.key)} · ${lockedHint}` : undefined}
-                    title={lockedHint}
-                    onClick={() => {
-                      if (locked && hat.requiredStamps) {
-                        handleLockedCosmeticClick(hat.requiredStamps);
-                        return;
-                      }
-                      playDistrictSelect();
-                      onChangeStyle({ hat: hat.id });
-                      onPreviewChange?.("front");
-                    }}
-                  >
-                    <WorldIcon name={hat.icon} size={14} tone={active ? "amber" : hat.tone} />
-                    <span className="the-world-admiral-hat-label">{t(hat.key)}</span>
-                    {locked && hat.requiredStamps ? (
-                      <span className="the-world-admiral-lock-badge" aria-hidden="true">
-                        <WorldIcon name="trophy" size={10} tone="amber" />
-                        <span>{Math.min(unlockedStampCount, hat.requiredStamps)}/{hat.requiredStamps}</span>
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {renderCosmetics(
+            "theWorld.admiral.hatLabel",
+            "theWorld.admiral.hatGroupAria",
+            ADMIRAL_HATS,
+            style.hat,
+            (hat) => {
+              onChangeStyle({ hat });
+              onPreviewChange?.("front");
+            },
+          )}
 
           {/* 망토 선택 (스탬프 보상 오로라 망토 포함) */}
-          <div className="the-world-admiral-section">
-            <span className="the-world-district-section-label">{t("theWorld.admiral.capeLabel")}</span>
-            <div
-              className="the-world-admiral-hats"
-              role="group"
-              aria-label={t("theWorld.admiral.capeGroupAria")}
-            >
-              {ADMIRAL_CAPES.map((cape) => {
-                const active = style.cape === cape.id;
-                const locked = !isCosmeticUnlocked(unlockedStampCount, cape.id);
-                const lockedHint = locked && cape.requiredStamps
-                  ? t("theWorld.stamps.lockedHint", { count: cape.requiredStamps })
-                  : undefined;
-                return (
-                  <button
-                    key={cape.id}
-                    type="button"
-                    className={`the-world-admiral-hat-pill${active ? " is-active" : ""}${locked ? " is-locked" : ""}`}
-                    aria-pressed={active}
-                    aria-label={lockedHint ? `${t(cape.key)} · ${lockedHint}` : undefined}
-                    title={lockedHint}
-                    onClick={() => {
-                      if (locked && cape.requiredStamps) {
-                        handleLockedCosmeticClick(cape.requiredStamps);
-                        return;
-                      }
-                      playDistrictSelect();
-                      onChangeStyle({ cape: cape.id });
-                      onPreviewChange?.("back");
-                    }}
-                  >
-                    <WorldIcon name={cape.icon} size={14} tone={active ? "amber" : cape.tone} />
-                    <span className="the-world-admiral-hat-label">{t(cape.key)}</span>
-                    {locked && cape.requiredStamps ? (
-                      <span className="the-world-admiral-lock-badge" aria-hidden="true">
-                        <WorldIcon name="trophy" size={10} tone="amber" />
-                        <span>{Math.min(unlockedStampCount, cape.requiredStamps)}/{cape.requiredStamps}</span>
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {renderCosmetics(
+            "theWorld.admiral.capeLabel",
+            "theWorld.admiral.capeGroupAria",
+            ADMIRAL_CAPES,
+            style.cape,
+            (cape) => {
+              onChangeStyle({ cape });
+              onPreviewChange?.("back");
+            },
+          )}
 
           {/* 발걸음 궤적 선택 (스탬프 보상 무지개 별똥별 포함) */}
-          <div className="the-world-admiral-section">
-            <span className="the-world-district-section-label">{t("theWorld.admiral.trailLabel")}</span>
-            <div
-              className="the-world-admiral-hats"
-              role="group"
-              aria-label={t("theWorld.admiral.trailGroupAria")}
-            >
-              {ADMIRAL_TRAILS.map((trail) => {
-                const active = style.trail === trail.id;
-                const locked = !isCosmeticUnlocked(unlockedStampCount, trail.id);
-                const lockedHint = locked && trail.requiredStamps
-                  ? t("theWorld.stamps.lockedHint", { count: trail.requiredStamps })
-                  : undefined;
-                return (
-                  <button
-                    key={trail.id}
-                    type="button"
-                    className={`the-world-admiral-hat-pill${active ? " is-active" : ""}${locked ? " is-locked" : ""}`}
-                    aria-pressed={active}
-                    aria-label={lockedHint ? `${t(trail.key)} · ${lockedHint}` : undefined}
-                    title={lockedHint}
-                    onClick={() => {
-                      if (locked && trail.requiredStamps) {
-                        handleLockedCosmeticClick(trail.requiredStamps);
-                        return;
-                      }
-                      playDistrictSelect();
-                      onChangeStyle({ trail: trail.id });
-                      onPreviewChange?.();
-                    }}
-                  >
-                    <WorldIcon name={trail.icon} size={14} tone={active ? "amber" : trail.tone} />
-                    <span className="the-world-admiral-hat-label">{t(trail.key)}</span>
-                    {locked && trail.requiredStamps ? (
-                      <span className="the-world-admiral-lock-badge" aria-hidden="true">
-                        <WorldIcon name="trophy" size={10} tone="amber" />
-                        <span>{Math.min(unlockedStampCount, trail.requiredStamps)}/{trail.requiredStamps}</span>
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {renderCosmetics(
+            "theWorld.admiral.trailLabel",
+            "theWorld.admiral.trailGroupAria",
+            ADMIRAL_TRAILS,
+            style.trail,
+            (trail) => {
+              onChangeStyle({ trail });
+              onPreviewChange?.();
+            },
+          )}
         </div>
       ) : (
         <div className="the-world-customizer-body">

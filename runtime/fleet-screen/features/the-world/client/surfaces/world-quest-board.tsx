@@ -1,6 +1,5 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
+import type { SelectOption } from "@fleet-console/ui/react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -30,6 +29,8 @@ import { resolveWorldActorEffectiveHat, suspendTheWorld, useWorldWeatherMode } f
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldTrophyHall } from "./world-trophy-hall.js";
+import { useWorldPanelDismiss, WorldPanelSelect } from "./world-panel-controls.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 type VisibleQuestBoardTab = Exclude<WorldQuestBoardTab, "routines">;
 type ActiveOpsView = "running" | "dormant";
@@ -53,67 +54,6 @@ function matchesSearchTokens(fields: readonly (string | null | undefined)[], tok
     if (!hay.includes(tokens[i]!)) return false;
   }
   return true;
-}
-
-interface QuestBoardSelectProps {
-  readonly value: string;
-  readonly options: readonly SelectOption[];
-  readonly triggerLabel?: string | undefined;
-  readonly ariaLabel: string;
-  readonly testId: string;
-  readonly optionTestIdPrefix: string;
-  readonly onChange: (value: string) => void;
-}
-
-function QuestBoardSelect({
-  value,
-  options,
-  triggerLabel,
-  ariaLabel,
-  testId,
-  optionTestIdPrefix,
-  onChange,
-}: QuestBoardSelectProps) {
-  const select = useSelect({
-    value,
-    options,
-    compact: true,
-    onChange,
-  });
-  const currentLabel = triggerLabel ?? options.find((opt) => opt.value === value)?.label ?? "";
-  return (
-    <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact the-world-qb-select-wrap`.trim()}>
-      <button
-        {...select.triggerProps}
-        type="button"
-        className="the-world-qb-select-btn"
-        aria-label={ariaLabel}
-        data-testid={testId}
-      >
-        <span className="the-world-qb-select-text">{currentLabel}</span>
-        <ChevronGlyph direction="down" className="the-world-qb-select-chevron" />
-      </button>
-      <PopupPortal open={select.isOpen} mode="modal">
-        <ul
-          {...select.listboxProps}
-          className={`${select.listboxProps.className} the-world-qb-select-popup`}
-          aria-label={ariaLabel}
-        >
-          {options.map((option, index) => (
-            <li
-              key={option.value}
-              {...select.getOptionProps(index)}
-              className="fc-select__option"
-              data-testid={`${optionTestIdPrefix}-${option.value}`}
-            >
-              <span>{option.label}</span>
-              <MenuCheckGlyph className="fc-select__check" size={14} />
-            </li>
-          ))}
-        </ul>
-      </PopupPortal>
-    </div>
-  );
 }
 
 function resolveApprovalCommodoreName(
@@ -243,39 +183,9 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  usePopupDismiss({
-    open: true,
-    surfaceRef: panelRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason, event) => {
-      if (reason === "outside") {
-        if (event?.target === backdropRef.current) onClose();
-        return;
-      }
-      if (reason === "escape") {
-        const target = event?.target instanceof HTMLElement ? event.target : null;
-        if (
-          target
-          && panelRef.current?.contains(target)
-          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
-        ) {
-          target.blur();
-          return;
-        }
-      }
-      onClose();
-    },
-  });
+  useWorldPanelDismiss(true, panelRef, backdropRef, onClose, "blur-editable");
 
-  const commodoreActorById = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [actors]);
+  const commodoreActorById = useMemo(() => indexCommodoreActors(actors), [actors]);
 
   // 긴급 처리 사령관별 집계(승인·질문·검토) — 유형·사령관 필터 칩 및 건수 산출용
   const urgentCommodores = useMemo(() => {
@@ -881,13 +791,13 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                     ) : null}
                   </div>
 
-                  <QuestBoardSelect
+                  <WorldPanelSelect
+                    kind="quest"
                     value={urgentTypeFilter}
                     options={urgentTypeOptions}
                     triggerLabel={isDefaultUrgentView ? t("theWorld.questBoard.urgentFilterAll") : undefined}
                     ariaLabel={t("theWorld.questBoard.urgentFilterTypeAria")}
                     testId="world-quest-filter-type"
-                    optionTestIdPrefix="world-quest-filter-type"
                     onChange={(val) => {
                       playDistrictSelect();
                       setUrgentTypeFilter(val as UrgentFilterType);
@@ -895,13 +805,13 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   />
 
                   {urgentCommodores.length > 0 ? (
-                    <QuestBoardSelect
+                    <WorldPanelSelect
+                      kind="quest"
                       value={effectiveUrgentCommodoreId ?? "all"}
                       options={urgentCommodoreOptions}
                       triggerLabel={isDefaultUrgentView ? t("theWorld.questBoard.urgentFilterAllCommodores") : undefined}
                       ariaLabel={t("theWorld.questBoard.urgentFilterCommodoreAria")}
                       testId="world-quest-filter-commodore"
-                      optionTestIdPrefix="world-quest-filter-commodore"
                       onChange={(val) => {
                         playDistrictSelect();
                         setUrgentCommodoreId(val === "all" ? null : val);

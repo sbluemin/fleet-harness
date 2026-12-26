@@ -1281,6 +1281,24 @@ interface MemoryConsolidationAuraSlot {
   seed: number;
 }
 
+const TRANSPARENT_FX = {
+  glslVersion: GLSL3,
+  transparent: true,
+  depthWrite: false,
+} as const;
+
+const DOUBLE_SIDED_FX = {
+  ...TRANSPARENT_FX,
+  side: DoubleSide,
+  blending: NormalBlending,
+} as const;
+
+const ADDITIVE_FX = {
+  ...TRANSPARENT_FX,
+  blending: AdditiveBlending,
+  side: DoubleSide,
+} as const;
+
 function createFxMaterial(opacity: number, blending: Blending, color = 0xffffff): MeshBasicMaterial {
   return new MeshBasicMaterial({
     color,
@@ -1321,11 +1339,7 @@ export function createLivingWorkflowFx(
   const lanternHaloGeo = new PlaneGeometry(3.7, 3.7);
   lanternHaloGeo.rotateX(-Math.PI * 0.5);
   const lanternHaloMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
@@ -1338,11 +1352,7 @@ export function createLivingWorkflowFx(
   const lanternMistGeo = new CylinderGeometry(0.74, 1.32, 1.92, 22, 1, true);
   lanternMistGeo.translate(0, 0.96, 0);
   const lanternMistMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
@@ -1354,9 +1364,7 @@ export function createLivingWorkflowFx(
 
   const attentionFireflyGeo = new SphereGeometry(0.072, 7, 6);
   const attentionFireflyMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     blending: NormalBlending,
     uniforms: {
       uNight: { value: 0 },
@@ -1375,9 +1383,7 @@ export function createLivingWorkflowFx(
   const aerialBeaconGeo = new CylinderGeometry(0.36, 0.78, 11.0, 22, 1, true);
   aerialBeaconGeo.translate(0, 5.5, 0);
   const aerialBeaconMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     side: FrontSide,
     blending: NormalBlending,
     uniforms: {
@@ -1412,9 +1418,7 @@ export function createLivingWorkflowFx(
   // 4. 하늘 순찰 반투명 금빛·민트빛 성운 별빛 링 8기 (부드러운 프레넬·가장자리 페이드, 비행 중에만 활성화)
   const skyRingOuterGeo = new TorusGeometry(2.78, 0.115, 12, 40);
   const skyRingOuterMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
@@ -1429,9 +1433,7 @@ export function createLivingWorkflowFx(
 
   const skyRingCoreGeo = new TorusGeometry(2.44, 0.048, 8, 36);
   const skyRingCoreMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
@@ -1456,11 +1458,7 @@ export function createLivingWorkflowFx(
   archSegFadeAttr.setUsage(DynamicDrawUsage);
   archSegGeo.setAttribute("aSegFade", archSegFadeAttr);
   const archSegMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uNight: { value: 0 },
     },
@@ -1476,11 +1474,7 @@ export function createLivingWorkflowFx(
   sharedArcFadeAttr.setUsage(DynamicDrawUsage);
   sharedArcSegGeo.setAttribute("aSegFade", sharedArcFadeAttr);
   const sharedArcSegMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uNight: { value: 0 },
     },
@@ -1571,11 +1565,7 @@ export function createLivingWorkflowFx(
 
   const mailboxHaloGeo = new PlaneGeometry(1.52, 1.52);
   const mailboxHaloMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
@@ -1588,9 +1578,7 @@ export function createLivingWorkflowFx(
   // 7. 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 (2 InstancedMesh 풀, 0-GC)
   const workHoloRingGeo = new TorusGeometry(0.92, 0.024, 8, 32);
   const workHoloRingMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
@@ -1651,11 +1639,7 @@ export function createLivingWorkflowFx(
   const opRingGeo = new PlaneGeometry(4.4, 4.4);
   opRingGeo.rotateX(-Math.PI * 0.5);
   const opRingMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide,
+    ...ADDITIVE_FX,
     uniforms: {
       uTime: { value: 0 },
       uAccentColor: { value: new Color(0xfbbf24) },
@@ -1678,11 +1662,7 @@ export function createLivingWorkflowFx(
   const landingRingGeo = new PlaneGeometry(6.4, 6.4);
   landingRingGeo.rotateX(-Math.PI * 0.5);
   const landingRingMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide,
+    ...ADDITIVE_FX,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -1702,11 +1682,7 @@ export function createLivingWorkflowFx(
   const landingBeamGeo = new CylinderGeometry(0.16, 0.78, 6.8, 16, 1, true);
   landingBeamGeo.translate(0, 3.4, 0);
   const landingBeamMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide,
+    ...ADDITIVE_FX,
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 0 },
@@ -1730,9 +1706,7 @@ export function createLivingWorkflowFx(
   memoryFireflyFadeAttr.setUsage(DynamicDrawUsage);
   memoryFireflyGeo.setAttribute("aFade", memoryFireflyFadeAttr);
   const memoryFireflyMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
+    ...TRANSPARENT_FX,
     blending: NormalBlending,
     uniforms: {
       uNight: { value: 0 },
@@ -1748,11 +1722,7 @@ export function createLivingWorkflowFx(
   memoryBookmarkFadeAttr.setUsage(DynamicDrawUsage);
   memoryBookmarkGeo.setAttribute("aFade", memoryBookmarkFadeAttr);
   const memoryBookmarkMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uNight: { value: 0 },
     },
@@ -1763,11 +1733,7 @@ export function createLivingWorkflowFx(
 
   const memoryWindowGlowGeo = new PlaneGeometry(1.48, 1.48);
   const memoryWindowGlowMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
+    ...DOUBLE_SIDED_FX,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },

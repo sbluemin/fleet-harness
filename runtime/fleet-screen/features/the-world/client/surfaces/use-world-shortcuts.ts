@@ -216,6 +216,14 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".avatar-editor-popover:not([hidden])",
 ].join(", ");
 
+function isPlainShortcut(event: KeyboardEvent): boolean {
+  return !event.isComposing
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey;
+}
+
 function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Document | null): boolean {
   if (document.documentElement.hasAttribute("data-modal-open")) return true;
   if (
@@ -395,11 +403,7 @@ export function useWorldShortcuts({
       // C: 시네마 관전(작업 동반자) 모드 토글
       if (
         event.code === "KeyC"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (snap.cinemaMode) {
           event.preventDefault();
@@ -422,11 +426,7 @@ export function useWorldShortcuts({
         && !anyModalOpen
         && !snap.chatActive
         && !snap.photoMode
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (event.key === "ArrowLeft" && onStepCinemaSpotlight) {
           event.preventDefault();
@@ -448,11 +448,7 @@ export function useWorldShortcuts({
       // M: 원형 플릿 레이더 미니맵 접기/펼치기 (사령관/지휘관 드로어 오픈 중에는 백그라운드 순환 차단)
       if (
         event.code === "KeyM"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (
           onToggleMinimap
@@ -492,11 +488,7 @@ export function useWorldShortcuts({
       // B: 별 제독 방사형 이모트 휠 토글
       if (
         event.code === "KeyB"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (snap.emoteWheelOpen) {
           event.preventDefault();
@@ -513,11 +505,7 @@ export function useWorldShortcuts({
 
       if (
         event.code === "KeyP"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.cinemaMode) {
           event.preventDefault();
@@ -529,11 +517,7 @@ export function useWorldShortcuts({
 
       if (
         event.key === "Enter"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         const targetEl = event.target instanceof HTMLElement ? event.target : null;
         const isWorldInteractive =
@@ -581,11 +565,7 @@ export function useWorldShortcuts({
       // F: 별빛 상공 자유 비행 이륙/착지 토글 (항상 에이스 추격 시점)
       if (
         event.code === "KeyF"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
       ) {
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
@@ -631,11 +611,7 @@ export function useWorldShortcuts({
       // 주의: 비행 중(`snap.overviewMode === true`)에는 `player-controller.ts`가 `KeyE`(상승)/`KeyQ`(하강)를 소유하므로 지상 상호작용 완전 차단.
       if (
         event.code === "KeyE"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
+        && isPlainShortcut(event)
         && !anyModalOpen
         && !snap.photoMode
         && !snap.cinemaMode

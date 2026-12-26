@@ -45,6 +45,7 @@ import {
 } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
+import { indexCommodoreActors } from "./world-panel-data.js";
 
 export interface WorldWarRoomProps {
   readonly snapshot: WorldSnapshot;
@@ -409,15 +410,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     },
   });
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, (typeof snapshot.actors)[number]>();
-    for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [snapshot.actors]);
+  const actorByCommodoreId = useMemo(() => indexCommodoreActors(snapshot.actors), [snapshot.actors]);
 
   const pendingApprovalCountByCommodoreId = useMemo(
     () => countPendingApprovalsByCommodore(questData?.pendingApprovals),

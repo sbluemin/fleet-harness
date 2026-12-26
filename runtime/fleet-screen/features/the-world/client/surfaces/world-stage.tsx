@@ -329,6 +329,69 @@ function useFallbackObjectiveSnapshots(): Readonly<Record<string, import("../dep
   return EMPTY_OBJECTIVE_SNAPSHOTS;
 }
 
+function readDistrictObjectives(
+  source: WorldDistrictSpec | WorldUniqueTheaterEntry,
+  deps: TheWorldClientDeps,
+  objectiveSnapshots: typeof EMPTY_OBJECTIVE_SNAPSHOTS,
+): readonly WorldDistrictLinkedObjective[] {
+  const records = deps.readObjectiveRecords();
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const clusters = deps.clusters.get();
+  const clusterById = new Map<string, (typeof clusters)[number]>();
+  for (const cluster of clusters) {
+    if (cluster.row?.commodore) continue;
+    clusterById.set(cluster.id, cluster);
+    if (cluster.root) clusterById.set(cluster.root, cluster);
+    if (cluster.avatarObjectiveId) clusterById.set(cluster.avatarObjectiveId, cluster);
+  }
+
+  function describe(
+    normalizedId: string,
+    owner: Pick<WorldDistrictSpec, "commodoreId" | "commodoreName">,
+    rec: (typeof records)[number] | undefined,
+    cluster: (typeof clusters)[number] | undefined,
+  ): WorldDistrictLinkedObjective {
+    const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? normalizedId;
+    const live = objectiveSnapshots[resolvedId] ?? objectiveSnapshots[normalizedId];
+    const clusterStatus = cluster?.row?.glyph === "done"
+      ? "done"
+      : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
+        ? "review"
+        : cluster?.row?.glyph === "fresh"
+          ? "fresh"
+          : cluster
+            ? "active"
+            : undefined;
+    return {
+      id: resolvedId,
+      executionMode: rec?.executionMode ?? cluster?.executionMode,
+      title: rec?.title ?? cluster?.title ?? normalizedId.slice(0, 8),
+      status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
+      commodoreId: owner.commodoreId,
+      commodoreName: owner.commodoreName,
+      ...(live ? {
+        progressDone: live.doneMissions,
+        progressTotal: live.totalMissions,
+        pendingCriteria: live.pendingCriteria,
+      } : {}),
+    };
+  }
+
+  if ("linkedObjectiveIds" in source) {
+    return source.linkedObjectiveIds.map((rawId) => {
+      const normalizedId = rawId.startsWith("objective:") ? rawId.slice("objective:".length) : rawId;
+      const rec = byId.get(rawId) ?? byId.get(normalizedId);
+      const cluster = clusterById.get(rawId) ?? clusterById.get(normalizedId);
+      return describe(normalizedId, source, rec, cluster);
+    });
+  }
+  return source.linkedObjectives.map((ref) => {
+    const rec = byId.get(ref.objectiveId);
+    const cluster = clusterById.get(ref.objectiveId) ?? clusterById.get(`objective:${ref.objectiveId}`);
+    return describe(ref.objectiveId, ref, rec, cluster);
+  });
+}
+
 function WorldWarpVeilCanvas({
   mode,
   reducedMotion,
@@ -1544,10 +1607,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setLiveEventChip(null);
   }, []);
 
-  const handleClickLiveEventChip = useCallback(() => {
-    if (!liveEventChip) return;
-    const { kind, village } = liveEventChip;
-    dismissLiveEventChip();
+  const visitEventVillage = useCallback((kind: WorldRecapDeltaItem["kind"], village: WorldVillageSpec) => {
     if (kind === "ask") {
       const actor = actorsRef.current.find(
         (a) => a.role === "commodore" && a.commodoreId === village.commodoreId,
@@ -1570,33 +1630,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeActorInteraction();
     selectDistrict(null);
     requestWorldTeleport(village.x, village.z);
-  }, [approachActorAndArrive, dismissLiveEventChip, liveEventChip]);
+  }, [approachActorAndArrive]);
+
+  const handleClickLiveEventChip = useCallback(() => {
+    if (!liveEventChip) return;
+    const { kind, village } = liveEventChip;
+    dismissLiveEventChip();
+    visitEventVillage(kind, village);
+  }, [dismissLiveEventChip, liveEventChip, visitEventVillage]);
 
   const handleSelectRecapItem = useCallback((item: WorldRecapDeltaItem) => {
     setRecapItems([]);
-    if (item.kind === "ask") {
-      const actor = actorsRef.current.find(
-        (a) => a.role === "commodore" && a.commodoreId === item.village.commodoreId,
-      );
-      if (actor) {
-        approachActorAndArrive(actor.id, {
-          openMode: "chat",
-          greet: "emote",
-          impactSound: "select",
-        });
-        return;
-      }
-    }
-    playWarp();
-    const wasFlying = getWorldStoreSnapshot().overviewMode;
-    if (wasFlying) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
-    closeActorInteraction();
-    selectDistrict(null);
-    requestWorldTeleport(item.village.x, item.village.z);
-  }, [approachActorAndArrive]);
+    visitEventVillage(item.kind, item.village);
+  }, [visitEventVillage]);
 
   const handleDismissRecap = useCallback(() => {
     setRecapItems([]);
@@ -5127,87 +5173,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const districtLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedDistrict || selectedDistrict.linkedObjectiveIds.length === 0) return [];
-    const records = deps.readObjectiveRecords();
-    const byId = new Map(records.map((r) => [r.id, r]));
-    const clusters = deps.clusters.get();
-    const clusterById = new Map<string, (typeof clusters)[number]>();
-    for (const cluster of clusters) {
-      if (cluster.row?.commodore) continue;
-      clusterById.set(cluster.id, cluster);
-      if (cluster.root) clusterById.set(cluster.root, cluster);
-      if (cluster.avatarObjectiveId) clusterById.set(cluster.avatarObjectiveId, cluster);
-    }
-    return selectedDistrict.linkedObjectiveIds.map((rawId) => {
-      const normalizedId = rawId.startsWith("objective:") ? rawId.slice("objective:".length) : rawId;
-      const rec = byId.get(rawId) ?? byId.get(normalizedId);
-      const cluster = clusterById.get(rawId) ?? clusterById.get(normalizedId);
-      const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? normalizedId;
-      const live = objectiveSnapshots[resolvedId] ?? objectiveSnapshots[normalizedId];
-      const clusterStatus = cluster?.row?.glyph === "done"
-        ? "done"
-        : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
-          ? "review"
-          : cluster?.row?.glyph === "fresh"
-            ? "fresh"
-            : cluster
-              ? "active"
-              : undefined;
-      return {
-        id: resolvedId,
-        executionMode: rec?.executionMode ?? cluster?.executionMode,
-        title: rec?.title ?? cluster?.title ?? normalizedId.slice(0, 8),
-        status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
-        commodoreId: selectedDistrict.commodoreId,
-        commodoreName: selectedDistrict.commodoreName,
-        ...(live ? {
-          progressDone: live.doneMissions,
-          progressTotal: live.totalMissions,
-          pendingCriteria: live.pendingCriteria,
-        } : {}),
-      };
-    });
+    return readDistrictObjectives(selectedDistrict, deps, objectiveSnapshots);
   }, [deps, objectiveSnapshots, selectedDistrict]);
 
   const sharedDistrictLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedSharedTheater || selectedSharedTheater.linkedObjectives.length === 0) return [];
-    const records = deps.readObjectiveRecords();
-    const byId = new Map(records.map((r) => [r.id, r]));
-    const clusters = deps.clusters.get();
-    const clusterById = new Map<string, (typeof clusters)[number]>();
-    for (const cluster of clusters) {
-      if (cluster.row?.commodore) continue;
-      clusterById.set(cluster.id, cluster);
-      if (cluster.root) clusterById.set(cluster.root, cluster);
-      if (cluster.avatarObjectiveId) clusterById.set(cluster.avatarObjectiveId, cluster);
-    }
-    return selectedSharedTheater.linkedObjectives.map((ref) => {
-      const rec = byId.get(ref.objectiveId);
-      const cluster = clusterById.get(ref.objectiveId) ?? clusterById.get(`objective:${ref.objectiveId}`);
-      const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? ref.objectiveId;
-      const live = objectiveSnapshots[resolvedId] ?? objectiveSnapshots[ref.objectiveId];
-      const clusterStatus = cluster?.row?.glyph === "done"
-        ? "done"
-        : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
-          ? "review"
-          : cluster?.row?.glyph === "fresh"
-            ? "fresh"
-            : cluster
-              ? "active"
-              : undefined;
-      return {
-        id: resolvedId,
-        executionMode: rec?.executionMode ?? cluster?.executionMode,
-        title: rec?.title ?? cluster?.title ?? ref.objectiveId.slice(0, 8),
-        status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
-        commodoreId: ref.commodoreId,
-        commodoreName: ref.commodoreName,
-        ...(live ? {
-          progressDone: live.doneMissions,
-          progressTotal: live.totalMissions,
-          pendingCriteria: live.pendingCriteria,
-        } : {}),
-      };
-    });
+    return readDistrictObjectives(selectedSharedTheater, deps, objectiveSnapshots);
   }, [deps, objectiveSnapshots, selectedSharedTheater]);
 
   const locale = deps.commodore.language();

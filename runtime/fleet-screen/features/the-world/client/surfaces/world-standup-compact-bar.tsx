@@ -8,6 +8,42 @@ import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js
 import { useWorldWeatherMode } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 
+export function renderStandupRosterLabel(
+  entry: StandupCommodoreEntry,
+  isCleared: boolean,
+  weatherMode: ReturnType<typeof useWorldWeatherMode>,
+) {
+  return (
+    <>
+      <span className="the-world-standup-roster-portrait" data-tone={entry.tone}>
+        {entry.baseId !== undefined ? (
+          <MongleAvatar
+            base={entry.baseId}
+            tone={entry.tone}
+            role="commodore"
+            state={entry.avatarState ?? "idle"}
+            activity={entry.avatarActivity ?? null}
+            hat={resolveEffectiveCommodoreHat(entry.avatarHat ?? null, weatherMode)}
+            size={15}
+            label={entry.name}
+            hideBadge
+            placement="transcript"
+            decorative
+          />
+        ) : (
+          <span className="the-world-tone-dot" data-tone={entry.tone} />
+        )}
+      </span>
+      <span className="the-world-standup-roster-name">{entry.name}</span>
+      {isCleared ? (
+        <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
+      ) : entry.attentionCount > 0 ? (
+        <span className="the-world-standup-roster-count">{entry.attentionCount}</span>
+      ) : null}
+    </>
+  );
+}
+
 export interface WorldStandupCompactBarProps {
   readonly open: boolean;
   readonly entries: readonly StandupCommodoreEntry[];
@@ -107,31 +143,7 @@ export const WorldStandupCompactBar = memo(function WorldStandupCompactBar({
                 className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${hasApproval ? " has-approval" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                 onClick={() => onSelectCommodore(entry.commodoreId)}
               >
-                <span className="the-world-standup-roster-portrait" data-tone={entry.tone}>
-                  {entry.baseId !== undefined ? (
-                    <MongleAvatar
-                      base={entry.baseId}
-                      tone={entry.tone}
-                      role="commodore"
-                      state={entry.avatarState ?? "idle"}
-                      activity={entry.avatarActivity ?? null}
-                      hat={resolveEffectiveCommodoreHat(entry.avatarHat ?? null, weatherMode)}
-                      size={15}
-                      label={entry.name}
-                      hideBadge
-                      placement="transcript"
-                      decorative
-                    />
-                  ) : (
-                    <span className="the-world-tone-dot" data-tone={entry.tone} />
-                  )}
-                </span>
-                <span className="the-world-standup-roster-name">{entry.name}</span>
-                {isCleared ? (
-                  <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
-                ) : entry.attentionCount > 0 ? (
-                  <span className="the-world-standup-roster-count">{entry.attentionCount}</span>
-                ) : null}
+                {renderStandupRosterLabel(entry, isCleared, weatherMode)}
               </button>
             );
           })}

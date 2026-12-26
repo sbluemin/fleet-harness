@@ -5352,18 +5352,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     });
   };
 
-  const onContextLost = (event: Event) => {
-    event.preventDefault();
-    if (disposed || contextLost) return;
-    contextLost = true;
-    bootGeneration += 1;
-    stopLoop();
-    cancelBootTimers();
-    flushRetainedPrewarmDisposables();
-    prewarmCompleted = false;
-    initialBuildingsReady = false;
-    firstFrameNotified = false;
-    bloomPrewarmed = false;
+  function disposeEnvironmentAndBloom(): void {
     scene.environment = null;
     if (envRT) {
       envRT.dispose();
@@ -5381,6 +5370,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       bloomPipeline.composer.dispose();
       bloomPipeline = null;
     }
+  }
+
+  const onContextLost = (event: Event) => {
+    event.preventDefault();
+    if (disposed || contextLost) return;
+    contextLost = true;
+    bootGeneration += 1;
+    stopLoop();
+    cancelBootTimers();
+    flushRetainedPrewarmDisposables();
+    prewarmCompleted = false;
+    initialBuildingsReady = false;
+    firstFrameNotified = false;
+    bloomPrewarmed = false;
+    disposeEnvironmentAndBloom();
     if (!rendererDisposedForContextLoss) {
       // Three.js WebGLObjects.dispose()는 InstancedMesh의 onInstancedMeshDispose 리스너를 제거하지 않으므로,
       // 컨텍스트 유실 상태(gl.isContextLost() === true, delete* no-op)에서 먼저 구 세대 GPU 바인딩만 해제한다.
@@ -7104,23 +7108,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerCtrl.dispose();
       meadow.dispose();
       skyLighting.dispose();
-      scene.environment = null;
-      if (envRT) {
-        envRT.dispose();
-        envRT = null;
-      }
-      if (pmremGenerator) {
-        pmremGenerator.dispose();
-        pmremGenerator = null;
-      }
-      if (bloomPipeline) {
-        bloomPipeline.renderPass.dispose();
-        bloomPipeline.bloomPass.dispose();
-        bloomPipeline.outputPass.dispose();
-        bloomPipeline.msaaTarget.dispose();
-        bloomPipeline.composer.dispose();
-        bloomPipeline = null;
-      }
+      disposeEnvironmentAndBloom();
       releaseSharedMongleRigResources();
       releaseUnitGeometries();
       if (!rendererDisposedForContextLoss) {
