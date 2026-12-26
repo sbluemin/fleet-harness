@@ -4,6 +4,7 @@ import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATT
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
+import { closedObject } from "./tool-schema.js";
 import { BROWSER_SCREENSHOT_KEEP_LIMIT, type BrowserScreenshotStore } from "./screenshot-store.js";
 
 const css = z.string().trim().min(1).max(200);
@@ -192,18 +193,6 @@ export function describeArgumentIssue(args: unknown, issue: { code: string; path
     return `${path.join(".")}: ${invalidTargetMessage(value, last === "within" && path.at(-2) === "target")}`;
   }
   return `${path.join(".")}: ${issue.message}`;
-}
-
-function closedObject<const P extends Record<string, unknown>>(
-  properties: P,
-  required?: readonly (keyof P & string)[],
-) {
-  return {
-    type: "object",
-    properties,
-    ...(required ? { required } : {}),
-    additionalProperties: false,
-  } as const;
 }
 
 function selectorProperties() {

@@ -13,6 +13,7 @@ import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admir
 import { z } from "zod";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
+import { closedObject } from "./tool-schema.js";
 import { BROWSER_SCREENSHOT_KEEP_LIMIT } from "./screenshot-store.js";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, validateBrowserUploadFiles } from "./service.js";
 import {
@@ -67,18 +68,6 @@ export const CHROME_MCP_INSTRUCTIONS = [
 
 const TAB_ID = { type: "string" } as const;
 const GROUP_TITLE = { type: "string", maxLength: 80 } as const;
-
-function closedObject<const P extends Record<string, unknown>>(
-  properties: P,
-  required?: readonly (keyof P & string)[],
-) {
-  return {
-    type: "object",
-    properties,
-    ...(required ? { required } : {}),
-    additionalProperties: false,
-  } as const;
-}
 
 function targetProperties() {
   return {
