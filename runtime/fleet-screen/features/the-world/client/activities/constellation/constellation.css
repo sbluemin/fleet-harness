@@ -4,7 +4,7 @@
  */
 
 .the-world-constellation-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
@@ -20,7 +20,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-4);
-  max-width: min(940px, 100%);
+  max-width: min(860px, 100%);
   width: 100%;
 }
 
@@ -34,13 +34,13 @@
 }
 
 .the-world-constellation-scope-ring {
-  width: min(468px, calc(100vh - 180px), calc(100vw - 400px));
-  min-width: 280px;
+  width: min(420px, calc(100vh - 190px), 100%);
+  min-width: 240px;
   aspect-ratio: 1;
   border-radius: 50%;
   padding: 6px;
-  border: 2px solid color-mix(in oklab, var(--world-ink-amber, var(--warn)) 45%, var(--hairline-strong));
-  background: rgba(12, 14, 20, 0.56);
+  border: 2px solid color-mix(in oklab, var(--world-ink-amber, var(--warn)) 45%, white);
+  background: rgba(12, 14, 20, 0.66);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
 }
 
@@ -52,46 +52,46 @@
 }
 
 .the-world-constellation-aperture-bg {
-  fill: rgba(11, 13, 20, 0.58);
+  fill: rgba(11, 13, 20, 0.72);
 }
 
 .the-world-constellation-reticle {
   fill: none;
-  stroke: color-mix(in oklab, var(--text-primary) 16%, transparent);
+  stroke: rgba(255, 255, 255, 0.2);
   stroke-width: 1;
   stroke-dasharray: 3 5;
 }
 
 .the-world-constellation-bg-star {
-  fill: var(--text-primary);
+  fill: rgba(255, 255, 255, 0.85);
   pointer-events: none;
 }
 
 .the-world-constellation-saved-line {
-  stroke: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 74%, var(--text-primary));
-  stroke-width: 2;
+  stroke: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 62%, white);
+  stroke-width: 2.2;
   stroke-linecap: round;
-  opacity: 0.78;
+  opacity: 0.92;
   pointer-events: none;
 }
 
 .the-world-constellation-saved-name {
-  fill: var(--text-primary);
+  fill: rgba(255, 255, 255, 0.96);
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   pointer-events: none;
 }
 
 .the-world-constellation-draft-line {
-  stroke: var(--world-ink-amber, var(--warn));
-  stroke-width: 2.6;
+  stroke: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 74%, white);
+  stroke-width: 2.8;
   stroke-linecap: round;
   pointer-events: none;
 }
 
 .the-world-constellation-preview-line {
-  stroke: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 80%, var(--text-primary));
-  stroke-width: 1.6;
+  stroke: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 65%, white);
+  stroke-width: 1.8;
   stroke-dasharray: 4 4;
   pointer-events: none;
 }
@@ -109,35 +109,36 @@
 }
 
 .the-world-constellation-star-halo {
-  fill: color-mix(in oklab, var(--text-primary) 20%, transparent);
+  fill: rgba(255, 255, 255, 0.26);
   transition: opacity 140ms ease;
 }
 
 .the-world-constellation-star:hover .the-world-constellation-star-halo,
 .the-world-constellation-star.is-connected .the-world-constellation-star-halo {
-  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 36%, transparent);
+  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 55%, white);
+  opacity: 0.55;
 }
 
 .the-world-constellation-star-ring {
   fill: none;
-  stroke: var(--world-ink-cerulean, var(--aurora));
-  stroke-width: 1.6;
+  stroke: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 55%, white);
+  stroke-width: 1.8;
 }
 
 .the-world-constellation-star-core {
-  fill: var(--text-primary);
+  fill: white;
 }
 
 .the-world-constellation-star.is-tint-gold .the-world-constellation-star-core {
-  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 55%, var(--text-primary));
+  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 46%, white);
 }
 
 .the-world-constellation-star.is-tint-blue .the-world-constellation-star-core {
-  fill: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 55%, var(--text-primary));
+  fill: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 42%, white);
 }
 
 .the-world-constellation-star.is-tint-warm .the-world-constellation-star-core {
-  fill: color-mix(in oklab, var(--world-ink-rose, var(--coral)) 40%, var(--text-primary));
+  fill: color-mix(in oklab, var(--world-ink-rose, var(--coral)) 38%, white);
 }
 
 .the-world-constellation-sky-caption {

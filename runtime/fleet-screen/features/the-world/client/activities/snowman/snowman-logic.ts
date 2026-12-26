@@ -143,7 +143,7 @@ export const SNOWMAN_TEXT = {
   sectionArms: { ko: "팔", en: "Arms" },
   sectionShells: { ko: "조개 장식", en: "Shell Ornaments" },
   shellEmptyHint: {
-    ko: "항구 해변에서 조개(shell)를 주우면 눈사람 단추나 브로치로 달 수 있어요.",
+    ko: "항구 해변에서 조개를 주우면 눈사람 단추나 브로치로 달 수 있어요.",
     en: "Collect shells at the Harbor beach to pin them onto your snowman.",
   },
   clearSlot: { ko: "장식 빼기", en: "Clear slot" },

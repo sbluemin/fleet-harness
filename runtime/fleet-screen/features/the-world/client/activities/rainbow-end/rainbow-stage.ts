@@ -56,13 +56,13 @@ uniform float uTime;
 uniform float uReachedBoost;
 
 vec3 spectrum(float t) {
-  vec3 c0 = vec3(0.76, 0.58, 0.99);
-  vec3 c1 = vec3(0.54, 0.68, 1.00);
-  vec3 c2 = vec3(0.46, 0.88, 1.00);
-  vec3 c3 = vec3(0.54, 0.95, 0.72);
-  vec3 c4 = vec3(1.00, 0.95, 0.52);
-  vec3 c5 = vec3(1.00, 0.74, 0.46);
-  vec3 c6 = vec3(1.00, 0.56, 0.66);
+  vec3 c0 = vec3(0.66, 0.42, 0.96);
+  vec3 c1 = vec3(0.36, 0.56, 0.98);
+  vec3 c2 = vec3(0.24, 0.80, 0.96);
+  vec3 c3 = vec3(0.32, 0.88, 0.54);
+  vec3 c4 = vec3(0.99, 0.88, 0.28);
+  vec3 c5 = vec3(0.99, 0.58, 0.26);
+  vec3 c6 = vec3(0.96, 0.36, 0.46);
   float x = clamp(t, 0.0, 1.0) * 6.0;
   if (x < 1.0) return mix(c0, c1, x);
   if (x < 2.0) return mix(c1, c2, x - 1.0);
@@ -74,15 +74,15 @@ vec3 spectrum(float t) {
 
 void main() {
   // vUv.x: 0(멀리 뜬 발) -> 1(초원 끝자락), vUv.y: 0(안쪽 보라) -> 1(바깥쪽 코랄)
-  float bandFade = smoothstep(0.03, 0.22, vUv.y) * smoothstep(0.97, 0.78, vUv.y);
-  float startFade = smoothstep(0.0, 0.16, vUv.x);
+  float bandFade = smoothstep(0.03, 0.20, vUv.y) * smoothstep(0.97, 0.80, vUv.y);
+  float startFade = smoothstep(0.0, 0.14, vUv.x);
   float endSoft = smoothstep(1.0, 0.94, vUv.x);
-  float shimmer = 0.88 + 0.12 * sin(uTime * 2.1 - vUv.x * 14.0 + vUv.y * 5.0);
-  float boost = 1.0 + uReachedBoost * 0.42;
-  float alpha = bandFade * startFade * endSoft * shimmer * uAlpha * 0.62 * boost;
+  float shimmer = 0.90 + 0.10 * sin(uTime * 2.1 - vUv.x * 14.0 + vUv.y * 5.0);
+  float boost = 1.0 + uReachedBoost * 0.28;
+  float alpha = bandFade * startFade * endSoft * shimmer * uAlpha * 0.72 * boost;
   if (alpha < 0.004) discard;
-  vec3 col = spectrum(smoothstep(0.06, 0.94, vUv.y)) * (1.05 + uReachedBoost * 0.28);
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+  vec3 col = spectrum(smoothstep(0.06, 0.94, vUv.y)) * (1.0 + uReachedBoost * 0.18);
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
 }
 `;
 
@@ -218,7 +218,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   group.name = "activity-rainbow-end";
   group.visible = false;
 
-  // 1. 초원 무지개 아치 (1 draw call)
+  // 1. 초원 무지개 아치 (1 draw call — 밝은 낮 하늘에 더하면 하얗게 타므로 일반 알파로 섞는다)
   const archGeo = createRainbowArchGeometry();
   const archMat = new ShaderMaterial({
     uniforms: {
@@ -230,8 +230,8 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
     fragmentShader: LOCAL_RAINBOW_FRAG,
     transparent: true,
     depthWrite: false,
+    fog: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
   });
   const archMesh = new Mesh(archGeo, archMat);
   archMesh.renderOrder = 3;
@@ -251,7 +251,6 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
     fragmentShader: PRISM_HALO_FRAG,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
   });
   const haloMesh = new Mesh(haloGeo, haloMat);
   haloMesh.renderOrder = 4;
@@ -303,6 +302,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
   let cachedEndY = 0;
   let reachedBoost = 0;
   let skyRainbowSuppressed = false;
+  let suppressedWeatherKey: string | null = null;
 
   function syncSkyRainbowSuppression(suppressed: boolean): void {
     if (skyRainbowSuppressed === suppressed) return;
@@ -373,19 +373,33 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
         group.visible = false;
         placedKey = null;
         reachedBoost = 0;
-        syncSkyRainbowSuppression(false);
-        return;
-      }
-
-      const alpha = computeRainbowVisibilityAlpha(session, nowMs);
-      if (alpha <= 0.008) {
-        group.visible = false;
-        syncSkyRainbowSuppression(false);
+        const currentTriggerKey =
+          frame.weather === "clear" && frame.previousWeather === "rain"
+            ? `rain-clear:${frame.weatherChangedAt}`
+            : null;
+        const keepSuppressedForFinishedTrigger =
+          currentTriggerKey !== null
+          && suppressedWeatherKey === currentTriggerKey
+          && frame.rainbowActive;
+        if (keepSuppressedForFinishedTrigger) {
+          syncSkyRainbowSuppression(true);
+        } else {
+          suppressedWeatherKey = null;
+          syncSkyRainbowSuppression(false);
+        }
         return;
       }
 
       // 초원 착지점이 확보된 첫 프레임부터 원경 하늘 무지개를 즉시 억제해 이중 표시를 막는다.
+      suppressedWeatherKey = session.key;
       syncSkyRainbowSuppression(true);
+
+      const alpha = computeRainbowVisibilityAlpha(session, nowMs);
+      if (alpha <= 0.008) {
+        group.visible = false;
+        return;
+      }
+
       group.visible = true;
       if (placedKey !== session.key) {
         placeSessionMeshes(session);
@@ -403,7 +417,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
       haloMat.uniforms["uTime"]!.value = frame.elapsed;
       haloMat.uniforms["uReachedBoost"]!.value = reachedBoost;
 
-      pillarMat.opacity = alpha * (0.16 + reachedBoost * 0.22) * (0.88 + 0.12 * Math.sin(frame.elapsed * 2.4));
+      pillarMat.opacity = alpha * (0.11 + reachedBoost * 0.16) * (0.88 + 0.12 * Math.sin(frame.elapsed * 2.4));
       moteMat.opacity = alpha * (0.78 + reachedBoost * 0.22);
 
       // 프리즘 입자 24개가 무지개 끝자락 주위를 나선형으로 떠오른다.
@@ -426,6 +440,7 @@ export function createRainbowEndStage(deps: RainbowStageDeps): RainbowEndStageHa
       motes.instanceMatrix.needsUpdate = true;
     },
     dispose() {
+      suppressedWeatherKey = null;
       syncSkyRainbowSuppression(false);
       archGeo.dispose();
       archMat.dispose();
