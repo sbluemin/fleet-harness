@@ -6058,11 +6058,21 @@ export class BrowserService {
 
   // ---------- 관찰 ----------
 
+  private async scrollPosition(client: CdpClient, tab: Tab): Promise<string> {
+    // 페이지 스크립트 대신 엔진에서 최상위 뷰포트의 CSS 좌표를 읽는다. 소수점 이동도 보존한다.
+    const { cssVisualViewport } = await client.send<{ cssVisualViewport?: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, tab.sessionId);
+    if (!cssVisualViewport || !Number.isFinite(cssVisualViewport.pageX) || !Number.isFinite(cssVisualViewport.pageY)) {
+      throw new BrowserPolicyError("browser_capture_not_ready", "Page scroll position unavailable. Capture again before coordinate input.");
+    }
+    return `${cssVisualViewport.pageX},${cssVisualViewport.pageY}`;
+  }
+
   async geometryVersion(objectiveId: string, tabId?: string | null): Promise<string> {
     const op = this.objectiveRecord(objectiveId), tab = this.tab(op, tabId), client = await this.engineClient();
+    const scroll = await this.scrollPosition(client, tab);
     const layout = this.layoutViewport(op, tab);
     if (!layout) throw new BrowserPolicyError("browser_capture_not_ready", "Page geometry unavailable.");
-    return `${tab.id}:${layout.width}x${layout.height}:${this.paneOfTab(tab)?.scale ?? this.spaceOfTab(op, tab).viewport.scale}`;
+    return `${tab.id}:${layout.width}x${layout.height}:${this.paneOfTab(tab)?.scale ?? this.spaceOfTab(op, tab).viewport.scale}:${scroll}`;
   }
 
   /** 이벤트 전달이 늦어도 캡처 양쪽에서 엔진의 실제 메인 문서와 대조한다. */
@@ -6112,6 +6122,7 @@ export class BrowserService {
     // 캡처 clip 은 요청 탭의 layout 만 쓴다 — 다른 활성 탭 pane 과 섞지 않는다.
     const clip = options.clip ?? { x: 0, y: 0, width: layout.width, height: layout.height };
     this.throwIfAborted(options.signal);
+    const scroll = await this.scrollPosition(client, tab);
     const verifiedBefore = source && await this.matchesCaptureDocument(client, tab);
     this.throwIfAborted(options.signal);
     let result: { data: string };
@@ -6127,17 +6138,19 @@ export class BrowserService {
     const verified = source && verifiedBefore && await this.matchesCaptureDocument(client, tab)
       && !tab.loading && tab.documentGeneration === generation
       && op.tabs.get(tab.id) === tab && tab.spaceId === source.spaceId && tab.documentId === source.documentId;
+    const scrollAfter = await this.scrollPosition(client, tab);
+    this.throwIfAborted(options.signal);
     const pixels = capturePixels(result.data);
     const after = this.layoutViewport(op, tab);
     const paneAfter = this.paneOfTab(tab);
-    if (!after || after.width !== layout.width || after.height !== layout.height || !paneAfter || paneAfter.width !== pane.width || paneAfter.height !== pane.height || paneAfter.scale !== pane.scale) {
+    if (scrollAfter !== scroll || !after || after.width !== layout.width || after.height !== layout.height || !paneAfter || paneAfter.width !== pane.width || paneAfter.height !== pane.height || paneAfter.scale !== pane.scale) {
       throw new BrowserPolicyError("browser_capture_changed", "Viewport changed during capture; capture again before coordinate input.");
     }
     const reportedViewport = this.viewportFor(op, tab);
     return {
       ...(verified ? { source } : {}),
       pixels,
-      geometryVersion: `${tab.id}:${layout.width}x${layout.height}:${pane.scale}`,
+      geometryVersion: `${tab.id}:${layout.width}x${layout.height}:${pane.scale}:${scroll}`,
       data: result.data,
       mimeType: format === "png" ? "image/png" : "image/jpeg",
       width: clip.width,
@@ -7285,12 +7298,11 @@ export class BrowserService {
     const scopeRef = within ? await this.targetRef(objectiveId, within, tabId) : null;
     const scope = scopeRef ? await this.resolveRef(client, tab, scopeRef) : null;
     const limit = 20;
-    const reasons = ["valueMissing", "typeMismatch", "patternMismatch", "tooShort", "tooLong", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"];
     // 표시 이름과 정해진 오류 유형만 페이지 밖으로 보낸다. 메시지·입력값이 라벨에 반복될 수도 있다.
     const inspectFn = `function(hasScope){
       ${QUERY_DEEP_HELPER}
       if (hasScope && !this.isConnected) return null;
-      const reasons = ${JSON.stringify(reasons)};
+      const reasons = ${JSON.stringify(VALIDITY_REASONS)};
       const clean = value => String(value ?? '').replace(/\\s+/g, ' ').trim();
       const ids = (el, attr) => clean(el.getAttribute(attr)).split(' ').filter(Boolean);
       const labelOf = el => {
@@ -7339,7 +7351,7 @@ export class BrowserService {
         : await client.send<Result>("Runtime.evaluate", { expression: `(${inspectFn})(false)`, returnByValue: true }, tab.sessionId);
       const value = response.result.value;
       if (response.exceptionDetails || !Array.isArray(value?.errors)) throw new BrowserPolicyError("browser_ref_unknown", "Form state unavailable; observe again.");
-      const allowed = new Set([...reasons, "invalid", "aria-invalid"]);
+      const allowed = new Set([...VALIDITY_REASONS, "invalid", "aria-invalid"]);
       const errors = value.errors.slice(0, limit).map(({ label, reason }) => ({
         label: typeof label === "string" ? label.slice(0, 80) : "field", reason: allowed.has(reason) ? reason : "invalid",
       }));
@@ -7400,17 +7412,18 @@ export class BrowserService {
 
   async scrollToRef(objectiveId: string, ref: string, tabId?: string | null): Promise<void> { await this.refCenter(objectiveId, ref, tabId); }
 
-  async formInput(objectiveId: string, ref: string, value: string | number | boolean, tabId?: string | null): Promise<string> {
+  async formInput(objectiveId: string, ref: string, value: string | number | boolean, tabId?: string | null): Promise<FormInputResult> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
     await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
-    let result: { result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    type Reply = { result?: { value?: { browserValidity?: FormInputResult["browserValidity"]; status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    let result: Reply;
     try {
       // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
       this.guardInput(op, tab);
-      result = await client.send<{ result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
+      result = await client.send<Reply>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
       const el = this; const tag = el.tagName ? el.tagName.toLowerCase() : "";
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       let pt = {};
@@ -7429,6 +7442,21 @@ export class BrowserService {
         pt = { x: Math.round(vx), y: Math.round(vy) };
       }
       const fire = () => { el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); };
+      const success = status => {
+        const out = { status, ...pt };
+        // 입력 직후의 네이티브 제약만 읽는다. checkValidity()는 invalid 이벤트를 일으킨다.
+        if (!el.isConnected || !el.willValidate || !el.validity) return out;
+        const valid = el.validity.valid;
+        const browserValidity = { valid };
+        if (!valid) {
+          browserValidity.reason = ${JSON.stringify(VALIDITY_REASONS)}.find(key => el.validity[key]) || 'invalid';
+          const hint = el.type !== 'password' && el.placeholder?.trim();
+          if (hint && ![el.value, el.validationMessage].some(text => text && hint.toLowerCase().includes(text.toLowerCase()))) {
+            browserValidity.placeholder = hint.slice(0, 160);
+          }
+        }
+        return { ...out, browserValidity };
+      };
       if (tag === 'select') {
         const options = Array.from(el.options);
         const opt = options.find(o => o.value === String(v) || o.text === String(v));
@@ -7449,10 +7477,10 @@ export class BrowserService {
             : ' Select has no options.';
           return { status: 'option not found: ' + JSON.stringify(String(v)) + '.' + avail, invalid: true, ...pt };
         }
-        el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt };
+        el.value = opt.value; fire(); return success('selected ' + opt.text);
       }
       if (tag === 'input' && el.type === 'file') { return { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true, ...pt }; }
-      if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) { const next = typeof v === 'boolean' ? v : String(v) === 'true'; if (el.checked !== next) { el.click(); } return { status: (el.checked ? 'checked' : 'unchecked'), ...pt }; }
+      if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) { const next = typeof v === 'boolean' ? v : String(v) === 'true'; if (el.checked !== next) { el.click(); } return success(el.checked ? 'checked' : 'unchecked'); }
       if (tag === 'input' || tag === 'textarea') {
         const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
         const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
@@ -7500,7 +7528,7 @@ export class BrowserService {
         if (wanted !== '' && afterFire === '') {
           return { status: 'value ' + JSON.stringify(wanted) + ' was cleared after input on <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '>', invalid: true, ...pt };
         }
-        return { status: 'set', ...pt };
+        return success('set');
       }
       if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
       return { status: 'element is not a form control', invalid: true, ...pt };
@@ -7522,7 +7550,17 @@ export class BrowserService {
     if (typeof out?.x === "number" && typeof out?.y === "number") {
       this.notePointer(op, tab, "type", { x: out.x, y: out.y });
     }
-    return out?.status ?? "set";
+    const outcome: FormInputResult = { result: out?.status ?? "set" };
+    const validity = out?.browserValidity;
+    if (typeof validity?.valid === "boolean") {
+      outcome.browserValidity = { valid: validity.valid };
+      if (!validity.valid) {
+        const { reason, placeholder } = validity;
+        outcome.browserValidity.reason = reason && VALIDITY_REASONS.includes(reason) ? reason : "invalid";
+        if (typeof placeholder === "string") outcome.browserValidity.placeholder = placeholder.slice(0, 160);
+      }
+    }
+    return outcome;
   }
 
   allowedUploadRoots(caller: BrowserCaller): readonly string[] {
@@ -8109,6 +8147,13 @@ function deviceCaptureScale(deviceScale: number, clip: { width: number; height: 
   const byPixels = Math.sqrt(DEVICE_CAPTURE_MAX_PIXELS / Math.max(1, clip.width * clip.height));
   return Math.max(1, Math.min(deviceScale, DEVICE_CAPTURE_MAX_SCALE, byPixels));
 }
+
+const VALIDITY_REASONS = ["valueMissing", "typeMismatch", "patternMismatch", "tooShort", "tooLong", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"];
+
+type FormInputResult = {
+  result: string;
+  browserValidity?: { valid: boolean; reason?: string; placeholder?: string };
+};
 
 /** A1: Open Shadow DOM과 동일 출처 <iframe>(재귀 중첩 포함)을 안전하게 가로지르는 페이지 내 탐색 헬퍼. */
 const QUERY_DEEP_HELPER = `const topDocOf = () => { try { return window.top && window.top.document ? window.top.document : document; } catch { return document; } };

@@ -729,7 +729,7 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
     const service = makeBaseService({
       targetRef: async () => "ref_btn",
       clickRef: async () => ({ dispatched: true, x: 10, y: 20, button: "left", clickCount: 1, ref: "ref_btn", hit: null, note: null }),
-      formInput: async () => "set",
+      formInput: async () => ({ result: "set" }),
       captureSideEffectBaseline: () => ({ tabIds: new Set(["tab-1"]), consoleErrors: 0, existingRequestIds: new Set(), existingFailedIds: new Set() }),
       collectSideEffects: async () => nextSideEffects,
     });
@@ -1078,7 +1078,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       clickRef: async () => { calls.push("clickRef"); return { dispatched: true, x: 1, y: 1, button: "left", clickCount: 1, ref: "ref_target", hit: null, note: null }; },
       hoverRef: async (_op: string, ref: string) => { calls.push(`hoverRef:${ref}`); return { dispatched: true, ref, method: "hover", x: 12, y: 34 }; },
       focusRef: async (_op: string, ref: string) => { calls.push(`focusRef:${ref}`); },
-      formInput: async (_op: string, ref: string, value: unknown) => { calls.push(`formInput:${ref}:${String(value)}`); return "set"; },
+      formInput: async (_op: string, ref: string, value: unknown) => { calls.push(`formInput:${ref}:${String(value)}`); return { result: "set" }; },
       keyChord: async (_op: string, chord: string) => { calls.push(`keyChord:${chord}`); },
     });
     const specs = createBrowserToolSpecs({ service: service as never, screenshots: {} as never });
@@ -3392,7 +3392,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     const service = makeBaseService({
       targetRef: async () => "ref_btn",
       clickRef: async (_op: string, ref: string) => { dispatched.push(`click:${ref}`); return { dispatched: true, x: 10, y: 10, button: "left", clickCount: 1, ref, hit: null, note: null }; },
-      formInput: async (_op: string, ref: string, value: unknown) => { dispatched.push(`form:${ref}:${String(value)}`); return "set"; },
+      formInput: async (_op: string, ref: string, value: unknown) => { dispatched.push(`form:${ref}:${String(value)}`); return { result: "set" }; },
       navigate: async (_op: string, url: string) => { dispatched.push(`nav:${url}`); return { ok: true, error: null, tab: { id: "tab-1", url, title: "" } }; },
       readPage: async () => { dispatched.push("readPage"); return { text: "", observationId: "o1" }; },
       agentTabs: () => ({ space: { id: "default", label: "" }, currentTabId: "tab-1", tabs: [], viewport: { width: 1280, height: 800, preset: "responsive" } }),
@@ -3563,8 +3563,10 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       // Valid date + intentional empty-string clear + browser-normalized datetime-local all succeed
       const okDate = await formTool.execute({ ref: "ref_date", value: "2026-12-22", tabId: tab.id }, ctx) as { isError: boolean };
       expect(okDate.isError).toBe(false);
-      const okClear = await formTool.execute({ ref: "ref_date", value: "", tabId: tab.id }, ctx) as { isError: boolean };
+      Object.assign(elements.obj_date!, { isConnected: true, willValidate: true, validity: { valid: false, valueMissing: true } });
+      const okClear = await formTool.execute({ ref: "ref_date", value: "", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
       expect(okClear.isError).toBe(false);
+      expect(parseJson(okClear)).toMatchObject({ result: "set", browserValidity: { valid: false, reason: "valueMissing" } });
       const okDt = await formTool.execute({ ref: "ref_dt", value: "2026-12-22T12:30:00", tabId: tab.id }, ctx) as { isError: boolean };
       expect(okDt.isError).toBe(false);
       expect(elements.obj_dt!.value).toBe("2026-12-22T12:30");

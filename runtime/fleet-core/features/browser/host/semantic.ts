@@ -272,15 +272,15 @@ export async function actOnBrowser(
   if (input.value === undefined) throw new BrowserPolicyError("browser_value_required", "value is required.");
   await reverifyTarget();
   if (signal.aborted) throw new Error("browser_call_interrupted");
-  const result = await service.formInput(objectiveId, ref, input.value, input.tabId);
-  if (!/^(set|selected )/.test(result)) throw new BrowserPolicyError("browser_control_invalid", result);
+  const outcome = await service.formInput(objectiveId, ref, input.value, input.tabId);
+  if (!/^(set|selected )/.test(outcome.result)) throw new BrowserPolicyError("browser_control_invalid", outcome.result);
   const submitKey = input.action === "fill" && typeof input.submitKey === "string" ? input.submitKey.trim() : "";
   if (submitKey) {
     if (signal.aborted) throw new Error("browser_call_interrupted");
     await service.keyChord(objectiveId, submitKey, input.tabId);
-    return { dispatched: true, ref, method: "form_input", result, submittedWith: submitKey };
+    return { dispatched: true, ref, method: "form_input", ...outcome, submittedWith: submitKey };
   }
-  return { dispatched: true, ref, method: "form_input", result };
+  return { dispatched: true, ref, method: "form_input", ...outcome };
 }
 
 /** A2: 접근성 트리 한 줄에서 role·name·ref를 분리한다. 이름/역할 검색이 ref 번호에 오일치하지 않게 한다. */
