@@ -37,7 +37,11 @@ export interface SnowmanStageFrame {
   readonly dt: number;
   readonly elapsed: number;
   readonly weather: WorldWeatherMode;
+  readonly playerX: number;
+  readonly playerZ: number;
 }
+
+const SNOWMAN_NEARBY_TOAST_RADIUS = 18;
 
 export interface SnowmanStageHandle {
   readonly group: Group;
@@ -422,10 +426,11 @@ export function createSnowmanStage(deps: SnowmanStageDeps): SnowmanStageHandle {
     },
     update(frame) {
       const step = stepSnowmanLifecycle(frame.weather, frame.dt);
-      if (step.startedMelting) {
+      const isPlayerNearby = Math.hypot(frame.playerX - baseX, frame.playerZ - baseZ) <= SNOWMAN_NEARBY_TOAST_RADIUS;
+      if (step.startedMelting && isPlayerNearby) {
         deps.onMeltingStarted?.();
       }
-      if (step.finishedMelting) {
+      if (step.finishedMelting && isPlayerNearby) {
         deps.onMeltingFinished?.();
       }
 

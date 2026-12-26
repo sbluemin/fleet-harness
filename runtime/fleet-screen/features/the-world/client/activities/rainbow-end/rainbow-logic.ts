@@ -44,16 +44,16 @@ export function pickRainbowText(text: RainbowLocalizedText, locale: string | und
 }
 
 /**
- * 중앙 광장 주변의 열린 초원 후보지(비가 갠 뒤 걷기 좋은 들판).
+ * 중앙 광장 주변의 열린 초원 후보지(비가 갠 뒤 60~90m 거리에서 따라가기 좋은 들판).
  * 시냇물·광장 건물·마을 자리를 피한 기본 폴백 좌표다.
  */
 const FALLBACK_MEADOW_GLADES: readonly (readonly [x: number, z: number])[] = [
-  [22, -26],
-  [-24, -24],
-  [30, -6],
-  [-28, -4],
-  [20, -44],
-  [-22, -46],
+  [44, -56],
+  [-46, -54],
+  [68, -22],
+  [-68, -22],
+  [36, -74],
+  [-38, -74],
 ];
 
 export interface RainbowSession {
@@ -78,7 +78,7 @@ function seededFraction(seed: number): number {
 }
 
 /**
- * 플레이어 근처 초원(약 20~30m)에서 걸어갈 수 있고 물 위가 아닌 무지개 끝 좌표를 고른다.
+ * 카메라가 바라보는 앞쪽 초원(약 60~90m)에서 걸어갈 수 있고 물 위가 아닌 무지개 끝 좌표를 고른다.
  * 명소 내부(`currentRegionId !== null`)이거나 주변에 걸어갈 수 있는 초원 착지점이 없으면 `null`을 돌려주어
  * 기존 원경 무지개가 그대로 보이게 둔다.
  */
@@ -88,16 +88,24 @@ export function resolveRainbowTouchdown(
   seed: number,
   checks?: RainbowPlacementChecks,
   preferredYaw?: number,
+  cameraX?: number,
+  cameraZ?: number,
 ): { readonly endX: number; readonly endZ: number; readonly arcStartX: number; readonly arcStartZ: number } | null {
   const maxR = WORLD_PLAY_RADIUS - 36;
-  // 플레이어가 바라보는 방향(playerYaw: +sin(yaw), +cos(yaw) 전방) 앞쪽 초원을 우선 탐색해
-  // 비가 갠 즉시 시야 안에서 무지개가 펼쳐지도록 유도한다.
+  // 제독 몸의 방향이 아니라 카메라가 바라보는 방향(camera -> player 전방)을 우선 사용해
+  // 몸과 카메라가 반대일 때도 비가 갠 즉시 화면 정면 초원에 무지개가 펼쳐지게 한다.
+  const hasCamera =
+    typeof cameraX === "number" && Number.isFinite(cameraX)
+    && typeof cameraZ === "number" && Number.isFinite(cameraZ)
+    && Math.hypot(playerX - cameraX, playerZ - cameraZ) >= 0.25;
   const hasYaw = typeof preferredYaw === "number" && Number.isFinite(preferredYaw);
-  const forwardAngle = hasYaw
-    ? Math.atan2(Math.cos(preferredYaw), Math.sin(preferredYaw))
-    : seededFraction(seed) * Math.PI * 2;
-  const yawOffsets = [0, 0.38, -0.38, 0.78, -0.78, 1.22, -1.22, 1.7, -1.7, 2.25, -2.25, Math.PI] as const;
-  const distances = [20, 25, 18, 30] as const;
+  const forwardAngle = hasCamera
+    ? Math.atan2(playerZ - cameraZ!, playerX - cameraX!)
+    : hasYaw
+      ? Math.atan2(Math.cos(preferredYaw!), Math.sin(preferredYaw!))
+      : seededFraction(seed) * Math.PI * 2;
+  const yawOffsets = [0, 0.16, -0.16, 0.34, -0.34, 0.56, -0.56, 0.85, -0.85, 1.2, -1.2] as const;
+  const distances = [68, 78, 62, 86] as const;
 
   let endX: number | null = null;
   let endZ: number | null = null;
@@ -109,8 +117,8 @@ export function resolveRainbowTouchdown(
       const cx = playerX + Math.cos(ang) * dist;
       const cz = playerZ + Math.sin(ang) * dist;
       if (Math.hypot(cx, cz) > maxR) continue;
-      // 광장 정중앙(반경 15m)은 피해서 초원 쪽으로 착지시킨다.
-      if (Math.hypot(cx, cz) < 16) continue;
+      // 광장 정중앙(반경 18m)은 피해서 초원 쪽으로 착지시킨다.
+      if (Math.hypot(cx, cz) < 18) continue;
       if (checks) {
         if (checks.getWaterLevel(cx, cz) !== null) continue;
         if (!checks.isWalkable(cx, cz, 1.4)) continue;
@@ -123,10 +131,11 @@ export function resolveRainbowTouchdown(
 
   if (endX === null || endZ === null) {
     // 광장 근처에 있을 때만 근접 열린 초원 후보지를 추가로 탐색한다.
-    if (Math.hypot(playerX, playerZ) <= 55) {
+    if (Math.hypot(playerX, playerZ) <= 65) {
       const startIdx = Math.floor(seededFraction(seed + 17) * FALLBACK_MEADOW_GLADES.length);
       for (let i = 0; i < FALLBACK_MEADOW_GLADES.length; i += 1) {
         const [fx, fz] = FALLBACK_MEADOW_GLADES[(startIdx + i) % FALLBACK_MEADOW_GLADES.length]!;
+        if (Math.hypot(fx - playerX, fz - playerZ) < 55) continue;
         if (!checks || (checks.getWaterLevel(fx, fz) === null && checks.isWalkable(fx, fz, 1.2))) {
           endX = fx;
           endZ = fz;
@@ -140,14 +149,14 @@ export function resolveRainbowTouchdown(
     return null;
   }
 
-  // 무지개 아치의 반대쪽 발은 끝점에서 바깥 초원 방향(약 62m)에 세워
-  // 플레이어 시야에 넓은 무지개 호가 초원으로 내려앉는 구도를 만든다.
+  // 무지개 아치의 반대쪽 발은 끝점에서 바깥 초원 방향(약 96m)에 세워
+  // 60~90m 거리에서도 시야에 넓은 무지개 호와 끝자락 착지점이 뚜렷하게 보이게 한다.
   const dx = endX - playerX;
   const dz = endZ - playerZ;
   const len = Math.hypot(dx, dz);
   const toEndAngle = len > 0.5 ? Math.atan2(dz, dx) : forwardAngle;
-  const spanAngle = toEndAngle + (seededFraction(seed + 41) > 0.5 ? 1.15 : -1.15);
-  const arcSpan = 62;
+  const spanAngle = toEndAngle + (seededFraction(seed + 41) > 0.5 ? 1.18 : -1.18);
+  const arcSpan = 96;
   const arcStartX = endX + Math.cos(spanAngle) * arcSpan;
   const arcStartZ = endZ + Math.sin(spanAngle) * arcSpan;
 
@@ -171,6 +180,8 @@ export interface RainbowWeatherSnapshot {
   readonly playerX: number;
   readonly playerZ: number;
   readonly playerYaw?: number | undefined;
+  readonly cameraX?: number | undefined;
+  readonly cameraZ?: number | undefined;
   readonly nowMs?: number | undefined;
 }
 
@@ -251,6 +262,8 @@ export function syncRainbowSession(
     seed,
     checks,
     snap.playerYaw,
+    snap.cameraX,
+    snap.cameraZ,
   );
   if (!coords) {
     lastNotifiedKey = triggerKey;

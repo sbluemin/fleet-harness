@@ -9,7 +9,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-4);
+  padding: 58px var(--space-4) 54px calc(var(--world-sidebar-inset, 0px) + var(--space-4));
+  box-sizing: border-box;
   background: radial-gradient(circle at 38% 50%, rgba(10, 12, 18, 0.22), rgba(8, 10, 15, 0.62) 72%);
   z-index: 46;
   pointer-events: auto;
@@ -20,8 +21,9 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-4);
-  max-width: min(860px, 100%);
+  max-width: min(820px, 100%);
   width: 100%;
+  min-width: 0;
 }
 
 .the-world-constellation-scope-wrap {
@@ -34,8 +36,8 @@
 }
 
 .the-world-constellation-scope-ring {
-  width: min(420px, calc(100vh - 190px), 100%);
-  min-width: 240px;
+  width: min(400px, calc(100vh - 200px), 100%);
+  min-width: 180px;
   aspect-ratio: 1;
   border-radius: 50%;
   padding: 6px;
@@ -167,9 +169,10 @@
 /* ── 우측 성도 컨트롤 패널 ── */
 
 .the-world-constellation-panel {
-  width: 344px;
+  width: min(332px, 44%);
+  min-width: 260px;
   flex-shrink: 0;
-  max-height: calc(100vh - 96px);
+  max-height: calc(100vh - 120px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -474,4 +477,29 @@
 
 .the-world-constellation-exit-btn:hover {
   background: var(--wash-hover);
+}
+
+@media (max-width: 900px) {
+  .the-world-constellation-layout {
+    flex-direction: column;
+    justify-content: flex-start;
+    max-height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .the-world-constellation-scope-wrap {
+    flex: 0 0 auto;
+  }
+
+  .the-world-constellation-scope-ring {
+    width: min(280px, calc(100vh - 380px), 100%);
+    min-width: 180px;
+  }
+
+  .the-world-constellation-panel {
+    width: min(380px, 100%);
+    min-width: 0;
+    max-height: none;
+  }
 }

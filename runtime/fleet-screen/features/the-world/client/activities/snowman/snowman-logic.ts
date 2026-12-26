@@ -1,4 +1,5 @@
 import type { WorldWeatherMode } from "../../../shared/world-types.js";
+import { BEACH_FINDS, type BeachFindMeshKind, type BeachFindSpec } from "../shell-snack-share/catalog.js";
 
 export interface SnowmanLocalizedText {
   readonly ko: string;
@@ -67,13 +68,12 @@ export const SCARF_OPTIONS: readonly {
   readonly id: SnowmanScarfTone;
   readonly label: SnowmanLocalizedText;
   readonly hex: number;
-  readonly cssToken: string;
 }[] = [
-  { id: "crimson", label: { ko: "빨강", en: "Crimson" }, hex: 0xd63a4a, cssToken: "var(--world-ink-rose, var(--coral))" },
-  { id: "sky", label: { ko: "하늘", en: "Sky" }, hex: 0x4ca3e0, cssToken: "var(--world-ink-cerulean, var(--aurora))" },
-  { id: "amber", label: { ko: "꿀빛", en: "Amber" }, hex: 0xe2a036, cssToken: "var(--world-ink-amber, var(--warn))" },
-  { id: "pine", label: { ko: "솔잎", en: "Pine" }, hex: 0x358f5e, cssToken: "var(--world-ink-moss, var(--positive))" },
-  { id: "lavender", label: { ko: "라벤더", en: "Lavender" }, hex: 0x9b72cf, cssToken: "var(--world-ink-plum, var(--apex))" },
+  { id: "crimson", label: { ko: "빨강", en: "Crimson" }, hex: 0xd63a4a },
+  { id: "sky", label: { ko: "하늘", en: "Sky" }, hex: 0x4ca3e0 },
+  { id: "amber", label: { ko: "꿀빛", en: "Amber" }, hex: 0xe2a036 },
+  { id: "pine", label: { ko: "솔잎", en: "Pine" }, hex: 0x358f5e },
+  { id: "lavender", label: { ko: "라벤더", en: "Lavender" }, hex: 0x9b72cf },
 ];
 
 export const HAT_OPTIONS: readonly { readonly id: SnowmanHatKind; readonly label: SnowmanLocalizedText }[] = [
@@ -91,7 +91,7 @@ export const NOSE_OPTIONS: readonly { readonly id: SnowmanNoseKind; readonly lab
 
 export const ARM_OPTIONS: readonly { readonly id: SnowmanArmKind; readonly label: SnowmanLocalizedText }[] = [
   { id: "twig", label: { ko: "나뭇가지", en: "Twigs" } },
-  { id: "mitten", label: { ko: "벙어리장갑", en: "Mittens" } },
+  { id: "mitten", label: { ko: "손모아장갑", en: "Mittens" } },
 ];
 
 export const SHELL_SLOT_OPTIONS: readonly {
@@ -102,6 +102,14 @@ export const SHELL_SLOT_OPTIONS: readonly {
   { id: "brooch", label: { ko: "모자 브로치", en: "Hat Brooch" } },
   { id: "cheeks", label: { ko: "볼 장식", en: "Cheek Pins" } },
 ];
+
+export function hasKoreanBatchim(word: string): boolean {
+  const trimmed = word.trim();
+  if (!trimmed) return false;
+  const code = trimmed.charCodeAt(trimmed.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) return false;
+  return (code - 0xac00) % 28 !== 0;
+}
 
 export const SNOWMAN_TEXT = {
   buildPrompt: { ko: "눈사람 만들기", en: "Build snowman" },
@@ -125,7 +133,7 @@ export const SNOWMAN_TEXT = {
     en: "The snowman melted into a shimmering puddle. Build a fresh one next snow!",
   },
   shellAttachedToast: (shellName: string, slotName: string): SnowmanLocalizedText => ({
-    ko: `${shellName}을(를) 눈사람 ${slotName}에 달았어요!`,
+    ko: `${shellName}${hasKoreanBatchim(shellName) ? "을" : "를"} 눈사람 ${slotName}에 달았어요!`,
     en: `Added ${shellName} to the snowman's ${slotName}!`,
   }),
   shellRemovedToast: {
@@ -162,31 +170,19 @@ export function pickSnowmanText(text: SnowmanLocalizedText, locale: string | und
   return locale?.toLowerCase().startsWith("en") ? text.en : text.ko;
 }
 
-interface KnownShellCatalogEntry {
-  readonly label: SnowmanLocalizedText;
-  readonly colorHex: number;
-  readonly meshKind: ShellMeshKind;
-}
+const BEACH_FIND_BY_ID: ReadonlyMap<string, BeachFindSpec> = new Map(
+  BEACH_FINDS.map((spec) => [spec.id, spec]),
+);
 
-const KNOWN_SHELL_CATALOG: Readonly<Record<string, KnownShellCatalogEntry>> = {
-  scallop: { label: { ko: "가리비 조개", en: "Scallop Shell" }, colorHex: 0xf6c3b6, meshKind: "fan" },
-  pink_scallop: { label: { ko: "분홍 가리비", en: "Pink Scallop" }, colorHex: 0xf9a8c4, meshKind: "fan" },
-  conch: { label: { ko: "소라 껍데기", en: "Conch Shell" }, colorHex: 0xf4cfa0, meshKind: "spiral" },
-  spiral: { label: { ko: "고둥 소라", en: "Spiral Shell" }, colorHex: 0xe7c697, meshKind: "spiral" },
-  turban: { label: { ko: "뿔소라", en: "Turban Shell" }, colorHex: 0xdab894, meshKind: "spiral" },
-  pearl: { label: { ko: "진주 조개", en: "Pearl Shell" }, colorHex: 0xf2f4ff, meshKind: "pearl" },
-  pearl_oyster: { label: { ko: "진주 굴조개", en: "Pearl Oyster" }, colorHex: 0xedf2ff, meshKind: "pearl" },
-  clam: { label: { ko: "바지락 조개", en: "Clam Shell" }, colorHex: 0xd9e6f2, meshKind: "fan" },
-  white_clam: { label: { ko: "하얀 조개", en: "White Clam" }, colorHex: 0xf5f7fa, meshKind: "fan" },
-  star: { label: { ko: "별조개", en: "Star Shell" }, colorHex: 0xffe08a, meshKind: "star" },
-  starfish: { label: { ko: "불가사리 장식", en: "Sea Star" }, colorHex: 0xffb38a, meshKind: "star" },
-  coral: { label: { ko: "산호 조각", en: "Coral Piece" }, colorHex: 0xff8c82, meshKind: "star" },
-  abalone: { label: { ko: "전복 껍데기", en: "Abalone Shell" }, colorHex: 0x7fd8d0, meshKind: "pearl" },
-  mussel: { label: { ko: "홍합 조개", en: "Blue Mussel" }, colorHex: 0x6f89b8, meshKind: "fan" },
-  sea_glass: { label: { ko: "바다 유리", en: "Sea Glass" }, colorHex: 0x8be2e8, meshKind: "pearl" },
-  seaglass: { label: { ko: "바다 유리", en: "Sea Glass" }, colorHex: 0x8be2e8, meshKind: "pearl" },
-  driftwood: { label: { ko: "바다 유목", en: "Driftwood" }, colorHex: 0xb9916d, meshKind: "spiral" },
-  bottle: { label: { ko: "유리병 조각", en: "Sea Bottle" }, colorHex: 0x9ae6c5, meshKind: "pearl" },
+const BEACH_MESH_TO_SNOWMAN_KIND: Readonly<Record<BeachFindMeshKind, ShellMeshKind>> = {
+  scallop: "fan",
+  conch: "spiral",
+  pearl_clam: "pearl",
+  starfish: "star",
+  sea_glass: "pearl",
+  amber_kelp: "fan",
+  driftwood: "spiral",
+  message_bottle: "pearl",
 };
 
 const FALLBACK_SHELL_COLORS = [0xf6c3b6, 0x9ce3df, 0xffe094, 0xd8c2ff, 0xf2f4ff, 0xffb5a7] as const;
@@ -209,7 +205,7 @@ function humanizeSlug(slug: string): string {
 
 /**
  * `shell:<slug>` 또는 `drift:<slug>` ID를 눈사람 장식 정보로 해석한다.
- * e85e4000이 추가하는 어떤 새로운 `shell:*` 슬러그도 자동으로 색·모양·이름을 얻는다.
+ * 이름은 항구 공용 카탈로그(`BEACH_FINDS`)에서 그대로 가져오고, 눈사람 쪽은 모양과 색만 매핑한다.
  */
 export function describeSnowmanShell(id: string, count = 1): SnowmanShellInfo | null {
   let slug = "";
@@ -222,33 +218,16 @@ export function describeSnowmanShell(id: string, count = 1): SnowmanShellInfo | 
   }
   if (!slug) return null;
 
-  const known = KNOWN_SHELL_CATALOG[slug];
-  if (known) {
+  const beachSpec = BEACH_FIND_BY_ID.get(id);
+  if (beachSpec) {
     return {
       id,
       slug,
       count,
-      label: known.label,
-      colorHex: known.colorHex,
-      meshKind: known.meshKind,
+      label: beachSpec.name,
+      colorHex: beachSpec.colorHex,
+      meshKind: BEACH_MESH_TO_SNOWMAN_KIND[beachSpec.meshKind],
     };
-  }
-
-  // 부분 키워드 일치(예: `golden_scallop`, `moon_conch`, `harbor_pearl`)
-  for (const [key, entry] of Object.entries(KNOWN_SHELL_CATALOG)) {
-    if (slug.includes(key)) {
-      return {
-        id,
-        slug,
-        count,
-        label: {
-          ko: `${entry.label.ko} (${slug.replace(/[_-]+/g, " ")})`,
-          en: humanizeSlug(slug),
-        },
-        colorHex: entry.colorHex,
-        meshKind: entry.meshKind,
-      };
-    }
   }
 
   const h = hashSlug(slug);

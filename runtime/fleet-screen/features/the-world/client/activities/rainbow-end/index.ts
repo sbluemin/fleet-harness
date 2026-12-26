@@ -58,9 +58,6 @@ function createStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage 
     triggerPlayerEmote: ctx.triggerPlayerEmote,
     playSfx: ctx.playSfx,
     setSkyRainbowSuppressed: ctx.setSkyRainbowSuppressed,
-    onRainbowAppeared: () => {
-      ctx.pushToast(RAINBOW_TEXT.appearedToast);
-    },
   });
 
   return {

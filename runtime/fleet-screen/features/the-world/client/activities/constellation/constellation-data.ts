@@ -225,8 +225,8 @@ export const CONSTELLATION_TEXT = {
     en: "No saved constellations yet. Connect two or more stars to chart your first.",
   },
   edgeCountLabel: (count: number): ConstellationLocalizedText => ({
-    ko: `이은 별선 ${count}개`,
-    en: `${count} star line${count === 1 ? "" : "s"}`,
+    ko: `이은 선 ${count}개`,
+    en: `${count} line${count === 1 ? "" : "s"}`,
   }),
   needEdgesToast: {
     ko: "별을 두 개 이상 이어야 별자리를 새길 수 있어요.",

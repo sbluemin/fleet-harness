@@ -167,7 +167,7 @@ export function SnowmanOverlay({
                 >
                   <span
                     className="the-world-snowman-swatch"
-                    style={{ backgroundColor: opt.cssToken }}
+                    style={{ backgroundColor: `#${opt.hex.toString(16).padStart(6, "0")}` }}
                     aria-hidden="true"
                   />
                   <span>{t(opt.label)}</span>

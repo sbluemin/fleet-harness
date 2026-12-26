@@ -48,8 +48,11 @@ function createStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage 
     },
     onCommand(command, payload) {
       if (command === "enter-telescope") {
+        stage.setTelescopeOverlayOpen(true);
         const groundY = ctx.getGroundHeight(scopeWorldX, scopeWorldZ);
         ctx.setCameraOverride(computeTelescopeCameraSpec(mapleOrigin, groundY));
+      } else if (command === "exit-telescope") {
+        stage.setTelescopeOverlayOpen(false);
       } else if (command === "sync-sky" && payload && typeof payload === "object") {
         const p = payload as {
           readonly notes?: Readonly<Record<string, string>>;
@@ -70,14 +73,18 @@ function createStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage 
 function ConstellationActivityOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
   const setCameraOverrideRef = useRef(ctx.setCameraOverride);
   setCameraOverrideRef.current = ctx.setCameraOverride;
+  const sendCommandRef = useRef(ctx.sendEngineCommand);
+  sendCommandRef.current = ctx.sendEngineCommand;
 
   useEffect(() => {
     return () => {
+      sendCommandRef.current("exit-telescope");
       setCameraOverrideRef.current(null);
     };
   }, []);
 
   const handleClose = () => {
+    sendCommandRef.current("exit-telescope");
     setCameraOverrideRef.current(null);
     onClose();
   };
