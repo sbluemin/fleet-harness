@@ -17,6 +17,7 @@ import {
 import { MongleAvatar } from "../../../../foundation/ui/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { AdmiralWaysBox, createAdmiralWaysTracker, type AdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
+import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";
 import { getCompanionT } from "../../../companion/client/i18n.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { AdmiralAvatar } from "../admiral-avatar.js";
@@ -26,13 +27,15 @@ import {
   editAdmiralPlan,
   focusAdmiralComposer,
   launchAdmiralPlan,
+  sendAdmiralMessage,
+  setAdmiralComposing,
   undoAdmiralPlan,
   useAdmiralSnapshot,
 } from "../admiral-state.js";
-import { formatAdmiralTurnFailure, type AdmiralLanguage } from "../i18n.js";
-import { AdmiralComposerRing, type AdmiralComposerRingHandle } from "../stage/admiral-composer-ring.js";
+import { formatAdmiralTurnFailure, getAdmiralT, needsAdmiralSignIn, type AdmiralLanguage } from "../i18n.js";
+import { AdmiralComposerRing, type AdmiralComposerRingHandle } from "../ring/admiral-composer-ring.js";
 import { deckT, type DeckCopyKey } from "./deck-copy.js";
-import { crewIdOf, deckQuestion, deckRound, deckTalk, deckWaves, deckWidth, heldShips, HELD, PLUS, withoutQuestion, type DeckColumn } from "./deck-model.js";
+import { crewIdOf, deckFailure, deckQuestion, deckRound, deckTalk, deckWaves, deckWidth, heldShips, HELD, isOlderPlan, PLUS, withoutQuestion, type DeckColumn } from "./deck-model.js";
 import { DeckSail } from "./deck-sail.js";
 import { usePlanCrew, type PlanCrew } from "./use-plan-crew.js";
 import "./admiral-deck.css";
@@ -160,9 +163,10 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const sailing = launching !== null && launching.step !== "ask";
   const waitingFirst = snap.sending || snap.planWaitingSince !== null;
   useEffect(() => {
-    // 다른 화면에서 취소하거나 개시했다.
-    if (open && snap.loaded && !live && !launching && !waitingFirst) onTalk({ type: "planning", on: false });
-  }, [launching, live, onTalk, open, snap.loaded, waitingFirst]);
+    if (!open || !snap.loaded || live || launching || waitingFirst) return;
+    // 첫 줄이 가지 못했으면 쓰던 입력창으로 돌아가 까닭과 글을 보인다. 아니면 다른 화면에서 취소하거나 개시한 것이다.
+    onTalk(snap.error && !kept.current ? { type: "chat", mode: "plan" } : { type: "planning", on: false });
+  }, [launching, live, onTalk, open, snap.error, snap.loaded, waitingFirst]);
 
   const [hint, setHint] = useState<readonly AdmiralPlanShip[] | null>(null);
   const [pane, setPane] = useState<Pane | null>(null);
@@ -172,6 +176,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const waves = useMemo(() => deckWaves(ships), [ships]);
   const talk = useMemo(() => deckTalk(plan, snap.transcript), [plan, snap.transcript]);
   const question = deckQuestion(plan, talk);
+  /** 1.374 이하의 서버는 사령관에게 직접 말하기와 부르기를 모른다. 둘 다 제독에게 말로 부탁한다. */
+  const older = plan !== null && isOlderPlan(plan);
   const options = plan?.proposal?.options ?? [];
   useEffect(() => { setHint(null); }, [plan?.rev, plan?.proposal?.id]);
 
@@ -237,6 +243,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       return undefined;
     }
     setPane(null);
+    // 접은 뒤의 퀵 입력은 제독과의 보통 대화다.
+    if (kept.current) setAdmiralComposing("chat");
     hopRef.current(true);
     const timer = window.setTimeout(() => goneRef.current(), calm ? 0 : FOLD_MS);
     return () => window.clearTimeout(timer);
@@ -328,7 +336,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     setGone((current) => [...current, ...left]);
     window.setTimeout(() => setGone((current) => current.filter((item) => !left.includes(item))), 420);
   });
-  const maxTalk = Math.max(80, Math.min(330, spot.y - 60));
+  // 맨 위의 말은 창 제목이나 월드의 메뉴 줄에 닿기 전에 흐려진다.
+  const maxTalk = Math.max(80, Math.min(330, spot.y - 100));
   useLayoutEffect(() => { if (talkRef.current) talkRef.current.scrollTop = talkRef.current.scrollHeight; }, [lines.length, streaming, maxTalk, centers]);
 
   // ── 하는 일 ──
@@ -530,15 +539,20 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const lean = (id: string): number => !talker || talker === id || centers[talker] === undefined || centers[id] === undefined ? 0 : Math.sign(centers[talker] - centers[id]) * 5;
   const goalsOf = (own: readonly AdmiralPlanShip[]): string => own.map((ship) => ship.goalOpen ? t("goalOpen") : ship.goal).join(", ");
   const taskCount = (columns: readonly DeckColumn[]): number => columns.reduce((sum, column) => sum + column.ships.length, 0);
-  const waveNote = (wave: number): string => wave > 1 ? t("waveAfter", { prev: wave - 1 }) : t(waves.length > 1 ? "waveFirst" : "waveAll");
-  const errorKey = snap.planStageError ? ERRORS[snap.planStageError] : undefined;
-  const alert = snap.planStageError
-    ? errorKey ? t(errorKey) : formatAdmiralTurnFailure(snap.planStageError, undefined, language)
+  const waveNote = (wave: number): string => wave > 1 ? t("waveAfter", { prev: wave - 1 }) : t(waves.length > 1 ? "waveFirst" : crewCount > 1 ? "waveAll" : "waveOne");
+  // 제독이 답하지 못하고 끝나면 까닭과 할 일을 여기서 보인다. 바탕화면과 월드에는 대화 기록이 함께 보이지 않는다.
+  const failure = open && !busy && !sailing && !streaming ? deckFailure(plan, snap.transcript) : null;
+  const failed = failure ? formatAdmiralTurnFailure(failure.entry.error, failure.entry.detail, language) : null;
+  const retrying = failure?.entry.undelivered?.retrying === true;
+  const errorKey = snap.planError ? ERRORS[snap.planError] : undefined;
+  const alert = snap.planError
+    ? errorKey ? t(errorKey) : formatAdmiralTurnFailure(snap.planError, undefined, language)
+    : failed ? retrying ? getAdmiralT(language)("admiral.conversation.turnRetrying", { reason: failed.replace(/\.$/u, "") }) : failed
     : slow ? t("slow")
       : open && live && live.ships.length === 0 && !busy && talk.length > 0 && question === null && crew.list.length > 0 ? t("retry") : null;
   const aboard = new Set((plan?.ships ?? []).map(crewIdOf));
   const free = crew.list.filter(({ id }) => !aboard.has(id));
-  const talkingTo = pane?.kind === "ship" && paneShip && !setAside && paneShip.commodoreId ? paneShip.commodoreId : undefined;
+  const talkingTo = !older && pane?.kind === "ship" && paneShip && !setAside && paneShip.commodoreId ? paneShip.commodoreId : undefined;
   const steps = pane?.kind === "log" && plan ? [
     ...talk.flatMap((line) => line.status === "thinking" ? [] : [{ at: line.at, line, move: null }]),
     ...plan.moves.map((move) => ({ at: move.at, line: null, move })),
@@ -621,6 +635,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
           <AdmiralComposerRing
             hostRef={hullRef}
             mode="plan"
+            light={tone === "light"}
             working={busy && !calm}
             ready={ready}
             userTurn={question !== null}
@@ -802,7 +817,14 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
                       return pickCrew(
                         id,
                         aside ? t(aside.how === "drop" ? "callDropped" : "callHeld", { goal: aside.goal }) : role,
-                        () => edit(aside ? { op: "recall", shipId: aside.id } : { op: "add", ...targetOf(id) }),
+                        () => {
+                          if (aside) edit({ op: "recall", shipId: aside.id });
+                          else if (!older) edit({ op: "add", ...targetOf(id) });
+                          else {
+                            setPane(null);
+                            void sendAdmiralMessage(t("callAsk", { name: crewName(id) }), language, { plan: true });
+                          }
+                        },
                       );
                     })}
                   </ul>
@@ -917,7 +939,23 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
           </div>
         ) : null}
 
-        {alert ? <p className="admiral-deck-alert" role={snap.planStageError ? "alert" : "status"}>{alert}</p> : null}
+        {alert ? (
+          <div className="admiral-deck-alert" role={snap.planError || failed ? "alert" : "status"}>
+            <span>{alert}</span>
+            {failure && !snap.planError ? (
+              <>
+                {needsAdmiralSignIn(failure.entry.error, failure.entry.detail) ? (
+                  <button type="button" data-testid="admiral-deck-sign-in" onClick={() => {
+                    window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section: "providers" } }));
+                    // 로그인하는 화면을 가리지 않는다.
+                    onTalk({ type: "close" });
+                  }}>{t("signIn")}</button>
+                ) : null}
+                {retrying ? null : <button type="button" data-testid="admiral-deck-again" onClick={() => void sendAdmiralMessage(failure.said, language, { plan: true })}>{t("again")}</button>}
+              </>
+            ) : null}
+          </div>
+        ) : null}
         <AdmiralComposerNotices language={language} />
         <div className="admiral-deck-helm">
           <div className="fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes">

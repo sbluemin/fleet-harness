@@ -89,7 +89,14 @@
 .mobile-pane { isolation: isolate; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .mobile-top { display: flex; align-items: center; padding: 6px; min-height: 44px; }
 .mobile-top h1 { display: flex; align-items: center; gap: 9px; font-size: var(--t-lg); font-weight: var(--weight-bold); margin: 0 10px; flex: 1; min-width: 0; }
-.mobile-content > .objectives-commodore-conversation { min-height: 0; flex: 1; }
+.mobile-content > .objectives-commodore-conversation,
+.mobile-admiral,
+.mobile-admiral-chat,
+.mobile-admiral-chat > .objectives-commodore-conversation { min-height: 0; flex: 1; }
+.mobile-admiral { position: relative; display: flex; overflow: hidden; }
+.mobile-admiral-chat { display: flex; min-width: 0; flex-direction: column; transition: opacity 200ms; }
+/* 갑판의 말이 뒤의 대화와 섞여 읽히지 않게 한다. */
+.mobile-admiral[data-planning] > .mobile-admiral-chat { opacity: 0.25; }
 @keyframes mobile-enter {
   from { opacity: .3; transform: translateX(var(--mobile-offset, 24px)); }
 }

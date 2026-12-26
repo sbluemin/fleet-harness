@@ -50,6 +50,20 @@ type OlderPlan = Omit<AdmiralPlan, "talk" | "consults"> & {
   readonly consults?: readonly { readonly id: string; readonly commodoreId: string; readonly status: string; readonly at: number; readonly approach?: string; readonly fallback?: string; readonly check?: string }[];
 };
 
+type ResultEntry = Extract<AdmiralTranscriptEntry, { readonly kind: "result" }>;
+/** 마지막 말에 답하지 못하고 끝난 제독의 턴. 그 뒤에 제독이 말했거나 사람이 다시 말했으면 지난 일이다. */
+export function deckFailure(plan: AdmiralPlan | null, transcript: readonly AdmiralTranscriptEntry[]): { readonly entry: ResultEntry; readonly said: string } | null {
+  if (!plan) return null;
+  const at = transcript.findLastIndex((entry) => entry.kind === "result" || entry.kind === "message" || (entry.kind === "text" && entry.planId === plan.id));
+  const entry = transcript[at];
+  if (entry?.kind !== "result" || entry.outcome !== "error") return null;
+  const asked = transcript.slice(0, at).findLast((row) => row.kind === "message");
+  // 입안과 무관한 대화의 실패는 그 대화에 보인다.
+  return asked?.kind === "message" && asked.at >= plan.createdAt - 1_000 ? { entry, said: asked.text } : null;
+}
+
+export const isOlderPlan = (plan: AdmiralPlan): boolean => (plan as OlderPlan).talk === undefined;
+
 export function deckTalk(plan: AdmiralPlan | null, transcript: readonly AdmiralTranscriptEntry[]): readonly AdmiralPlanLine[] {
   if (!plan) return [];
   const { id, talk, consults = [] } = plan as OlderPlan;

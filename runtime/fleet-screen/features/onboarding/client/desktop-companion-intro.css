@@ -132,7 +132,7 @@
 
 .dci-attention-badge.is-approval {
   border-radius: 5px;
-  background: var(--admiral-stage-gold-top);
+  background: var(--admiral-composer-gold-top);
 }
 
 /* 상단 경량 HUD 컨트롤 */
@@ -244,8 +244,8 @@
 }
 
 .dci-preview-kind.is-approval {
-  background: color-mix(in srgb, var(--admiral-stage-gold-top) 24%, transparent);
-  color: color-mix(in srgb, var(--admiral-stage-gold-top) 60%, var(--text-primary));
+  background: color-mix(in srgb, var(--admiral-composer-gold-top) 24%, transparent);
+  color: color-mix(in srgb, var(--admiral-composer-gold-top) 60%, var(--text-primary));
 }
 
 .dci-preview-kind.is-chat {

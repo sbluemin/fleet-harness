@@ -9,7 +9,7 @@ wght=900 정적 인스턴스를 추출한 뒤 다음 두 계층으로 .woff2 부
      unicode-range 조각으로 분할해 화면에 실제로 나타난 글자가 든 조각만 브라우저가 내려받는다.
 
 실행:
-  uvx --with 'fonttools[woff]' python3 runtime/fleet-screen/features/admiral/client/stage/fonts/build-display-font.py
+  uvx --with 'fonttools[woff]' python3 runtime/fleet-screen/features/admiral/client/fonts/build-display-font.py
 """
 from __future__ import annotations
 

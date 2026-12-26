@@ -59,8 +59,6 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "features/execution/client/composer-primitives/rich-inline-editor.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
   "features/workspace/client/conversation/conversation-shell.tsx",
-  // 팝업 아님: 작전 입안 무대가 대화 본문·머리·활동 패널을 함께 덮도록 대화 자리(`ConversationDockHost`)에 꽂는다. 겹침 순서와 닫기는 무대가 갖는다.
-  "features/admiral/client/admiral-conversation.tsx",
 ]);
 
 interface Finding {

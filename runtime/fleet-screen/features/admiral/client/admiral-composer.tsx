@@ -20,10 +20,10 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
-import { LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
+import { LazyAdmiralComposerRing } from "./ring/lazy.js";
 import {
   clearAdmiralPendingDraft,
-  clearAdmiralPlanStageError,
+  clearAdmiralPlanError,
   loadAdmiralState,
   readAdmiralSnapshot,
   sendAdmiralMessage,
@@ -34,7 +34,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import type { AdmiralComposerRingHandle } from "./stage/index.js";
+import type { AdmiralComposerRingHandle } from "./ring/admiral-composer-ring.js";
 
 type AdmiralComposerMode = "ask" | "full" | "plan";
 
@@ -316,7 +316,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
-  const { state, sending: snapSending, planStageError } = useAdmiralSnapshot();
+  const { state, sending: snapSending, planError } = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
   const { draft, value: draftValue } = useAdmiralDraft();
@@ -369,9 +369,9 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const handleChange = useCallback((next: CommodoreReferenceValue) => {
     draft.set(next);
     if (attachments.notice) draft.attachments.clearNotice();
-    if (planStageError) clearAdmiralPlanStageError();
+    if (planError) clearAdmiralPlanError();
     onType();
-  }, [attachments.notice, draft, onType, planStageError]);
+  }, [attachments.notice, draft, onType, planError]);
 
   const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
   const slashOverrides = useMemo<SlashCommandOverrides>(() => ({

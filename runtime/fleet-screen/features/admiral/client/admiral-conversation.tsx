@@ -1,6 +1,5 @@
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ADMIRAL_API_PATHS,
   DELEGATION_FIELD_KEYS,
@@ -8,18 +7,14 @@ import {
   type AdmiralApproval,
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
-  type AdmiralPlan,
-  type AdmiralPlanEdit,
-  type AdmiralPlanOption,
-  type AdmiralPlanShip,
   type AdmiralTask,
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentChatReferenceHost, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
@@ -29,8 +24,6 @@ import { focusComposerDomElement, useRegisterStageComposer } from "../../workspa
 import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { admiralSummaryLine } from "./admiral-summary-line.js";
-import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
-import { useCommodoreEffectiveHats } from "../../the-world/client/world-store.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -40,42 +33,34 @@ import { commodoreConversationRenderer } from "../../commodore/client/commodore-
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
-import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openCommandBoard, setCommandBoardSelectedCardId } from "../../workspace/client/command-board/command-board-store.js";
 import { findAnyObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
-import { AdmiralComposer, AdmiralComposerNotices, AdmiralComposerRow, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
+import { AdmiralComposer, AdmiralComposerNotices, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
 import { useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
-import { admiralStageComponent } from "./admiral-stage-lazy.js";
-import type { StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
   clearAdmiralLastRecall,
   clearAdmiralTranscript,
-  closeAdmiralPlan,
   decideAdmiralApproval,
-  editAdmiralPlan,
   enterAdmiralPlanning,
   fillAdmiralComposerDraft,
   focusAdmiralAsk,
-  focusAdmiralComposer,
   getAdmiralEntryReceivedAt,
   isAdmiralRailVisible,
-  launchAdmiralPlan,
-  leaveAdmiralPlanStage,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
+  openAdmiralPlanning,
   openAdmiralRailOverview,
   sendAdmiralMessage,
   setAdmiralError,
   setAdmiralRailOpen,
-  undoAdmiralPlan,
   useAdmiralSnapshot,
   type AdmiralRecallNotice,
 } from "./admiral-state.js";
@@ -636,21 +621,10 @@ function AdmiralClearButton({
   );
 }
 
-/** 등장 연출은 무대가 뜰 때 정하고, 떠 있는 동안에는 바꾸지 않는다. 도중에 바뀌면 연출이 끊긴 채 멈춘다. */
-function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof admiralStageComponent>>, "skipEntry"> & { readonly fresh: boolean }) {
-  const [skipEntry] = useState(!fresh);
-  const [Stage] = useState(admiralStageComponent);
-  return (
-    <Suspense fallback={null}>
-      <Stage {...stage} skipEntry={skipEntry} />
-    </Suspense>
-  );
-}
-
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
- * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널과 입안 무대만 여기서 더한다.
+ * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널만 여기서 더한다.
  */
 export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
@@ -665,11 +639,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const composer = useAdmiralComposer(language);
   const { inputRef } = composer;
   const dockRef = useRef<HTMLElement | null>(null);
-  const [launchingPlan, setLaunchingPlan] = useState<AdmiralPlan | null>(null);
-  const [previewShips, setPreviewShips] = useState<readonly AdmiralPlanShip[] | null>(null);
-  const [ringPulseKey, setRingPulseKey] = useState(0);
-  const [ringPulseSend, setRingPulseSend] = useState(0);
-  const [waitingClock, setWaitingClock] = useState(0);
   useConversationDockHeight(dockRef);
 
   useEffect(() => {
@@ -705,40 +674,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     [linkOpen.choose],
   );
   const nav = useAdmiralNavigation();
-  const stageHost = useContext(ConversationDockHost);
-  const avatarBook = useAvatarBook();
-  const stageCommodoreIds = useMemo(
-    () => (state?.commodores ?? []).map((c) => c.commodoreId),
-    [state?.commodores],
-  );
-  const stageCommodoreHats = useCommodoreEffectiveHats(stageCommodoreIds);
-  const stageCrew = useMemo(() => {
-    const list: StageCrewInfo[] = [];
-    for (const c of state?.commodores ?? []) {
-      const look = resolveMongleLook(avatarBook, commodoreAvatarKey(c.commodoreId));
-      list.push({
-        id: c.commodoreId,
-        kind: "commodore",
-        name: c.alias || c.label,
-        base: look.base,
-        tone: look.tone ?? mongleBase(look.base).tone,
-        hat: stageCommodoreHats[c.commodoreId] ?? null,
-      });
-    }
-    for (const tf of state?.taskforces ?? []) {
-      const leadId = tf.members[0]?.commodoreId;
-      const key = leadId ? commodoreAvatarKey(leadId) : `theater:taskforce:${tf.taskforceId}`;
-      const look = resolveMongleLook(avatarBook, key);
-      list.push({
-        id: tf.taskforceId,
-        kind: "taskforce",
-        name: tf.name,
-        base: look.base,
-        tone: look.tone ?? mongleBase(look.base).tone,
-      });
-    }
-    return { list, byId: new Map(list.map((c) => [c.id, c] as const)) };
-  }, [avatarBook, stageCommodoreHats, state?.commodores, state?.taskforces]);
+  const ringHost = useContext(ConversationDockHost);
   const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
@@ -889,33 +825,13 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     return out;
   }, [snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
 
-  const canOpenInlineStage = !nav?.openPlanning;
   const serverPlan = state?.planning ?? null;
-  const activePlan = canOpenInlineStage ? (launchingPlan ?? (snap.planStage !== null ? serverPlan : null)) : null;
-
-  const planStageShown = activePlan !== null;
-  const onPlanStage = nav?.onPlanStage;
-  useLayoutEffect(() => {
-    onPlanStage?.(planStageShown);
-    return () => { if (planStageShown) onPlanStage?.(false); };
-  }, [onPlanStage, planStageShown]);
-
-  // 대화창을 닫으면 무대에서도 나온다. 다시 열었을 때 대화부터 보인다.
-  useEffect(() => canOpenInlineStage ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage]);
-
+  // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
+  const openPlanning = nav?.openPlanning ?? openAdmiralPlanning;
   const handlePlanPick = useCallback(() => {
-    void enterAdmiralPlanning().then((entered) => { if (entered && serverPlan) nav?.openPlanning?.(); });
+    void enterAdmiralPlanning().then((entered) => { if (entered && serverPlan) openPlanning(); });
     if (!serverPlan) inputRef.current?.focus({ preventScroll: true });
-  }, [inputRef, nav, serverPlan]);
-
-  const handlePlanSend = useCallback(() => {
-    setRingPulseSend((n) => n + 1);
-    setPreviewShips(null);
-    // 첫 줄은 이 자리에서 쓰고, 보내는 순간 제독이 선 자리에서 잇는다.
-    nav?.openPlanning?.();
-  }, [nav]);
-
-  const handleStageType = useCallback(() => { setRingPulseKey((n) => n + 1); }, []);
+  }, [inputRef, openPlanning, serverPlan]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -982,203 +898,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
 
-  // 입안 무대의 응답 대기 경과 시간(1분 넘게 늦어지면 안내 문구를 바꾼다).
-  const activePlanId = activePlan?.id ?? null;
-  const pendingConsults = useMemo(
-    () => (activePlan ? activePlan.consults.filter((c) => c.status === "pending") : []),
-    [activePlan],
-  );
-  const stageNeedsWaitClock = Boolean(
-    activePlan
-    && !launchingPlan
-    && (snap.planWaitingSince !== null || isTurning || pendingConsults.length > 0),
-  );
-  const stageWaitStartRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!stageNeedsWaitClock) {
-      stageWaitStartRef.current = null;
-      return;
-    }
-    if (snap.planWaitingSince !== null) {
-      stageWaitStartRef.current = snap.planWaitingSince;
-    } else if (stageWaitStartRef.current === null) {
-      stageWaitStartRef.current = Date.now();
-    }
-    setWaitingClock(Date.now());
-    const id = window.setInterval(() => setWaitingClock(Date.now()), 5000);
-    return () => window.clearInterval(id);
-  }, [snap.planWaitingSince, stageNeedsWaitClock]);
-
-  // 입안 무대의 대화·실시간 말·오류·기다림 상태 계산
-  const stageDialog = useMemo(() => {
-    if (!activePlan) {
-      return {
-        lastUserText: null as string | null,
-        talkCount: 0,
-        admiralSpeech: null as StageSpeechBubble | null,
-        errorMessage: null as string | null,
-        waiting: null as StageWaitingStatus | null,
-      };
-    }
-    let lastMsg: Extract<AdmiralTranscriptEntry, { readonly kind: "message" }> | null = null;
-    let lastText: Extract<AdmiralTranscriptEntry, { readonly kind: "text" }> | null = null;
-    let lastErr: Extract<AdmiralTranscriptEntry, { readonly kind: "result" }> | null = null;
-    let planMsgCount = 0;
-    for (const entry of snap.transcript) {
-      if (entry.kind === "message" && entry.planId === activePlan.id) {
-        lastMsg = entry;
-        planMsgCount += 1;
-      } else if (entry.kind === "text" && entry.planId === activePlan.id && !entry.reportDelegationIds?.length && entry.text.trim()) {
-        lastText = entry;
-      } else if (entry.kind === "result" && entry.outcome === "error") {
-        lastErr = entry;
-      }
-    }
-
-    const liveForPlan = snap.live.text && snap.live.planId === activePlan.id && !snap.live.reportDelegationIds?.length;
-    let admiralSpeech: StageSpeechBubble | null = null;
-    if (liveForPlan) {
-      admiralSpeech = { text: snap.live.text, streaming: true };
-    } else if (lastText && (!lastMsg || lastText.seq > lastMsg.seq || (!isTurning && !sending && snap.planWaitingSince === null))) {
-      admiralSpeech = { text: lastText.text, streaming: false };
-    }
-
-    let errorMessage: string | null = null;
-    if (snap.planStageError) {
-      if (snap.planStageError === "plan_changed") errorMessage = t("admiral.plan.error.plan_changed");
-      else if (snap.planStageError === "proposal_expired") errorMessage = t("admiral.plan.error.proposal_expired");
-      else if (snap.planStageError === "plan_empty") errorMessage = t("admiral.plan.error.plan_empty");
-      else if (snap.planStageError === "nothing_to_undo") errorMessage = t("admiral.plan.error.nothing_to_undo");
-      else errorMessage = formatAdmiralTurnFailure(snap.planStageError, undefined, language);
-    } else if (
-      !liveForPlan
-      && !isTurning
-      && lastErr
-      && lastMsg
-      && lastErr.seq > lastMsg.seq
-      && (!lastText || lastErr.seq > lastText.seq)
-    ) {
-      errorMessage = formatAdmiralTurnFailure(lastErr.error, lastErr.detail, language);
-    }
-
-    let waiting: StageWaitingStatus | null = null;
-    if (!launchingPlan && !errorMessage) {
-      const waitSince = snap.planWaitingSince ?? stageWaitStartRef.current ?? waitingClock;
-      const slow = waitSince > 0 && waitingClock - waitSince >= 60_000;
-      if (pendingConsults.length > 0) {
-        const consultingIds = pendingConsults.map((c) => c.commodoreId);
-        const names = consultingIds
-          .map((id) => stageCrew.byId.get(id)?.name ?? id)
-          .join(", ");
-        waiting = {
-          kind: slow ? "slow" : "consulting",
-          detail: language === "ko"
-            ? `${names} 사령관에게 방법과 확인 시점을 묻고 있어요`
-            : `Checking approach and milestones with ${names}`,
-          consultingIds,
-        };
-      } else if (
-        !liveForPlan
-        && (isTurning || sending || snap.planWaitingSince !== null)
-      ) {
-        waiting = { kind: slow ? "slow" : "thinking" };
-      }
-    }
-
-    // 턴이 끝났는데 말도 배도 없으면 무한 기다림 대신 다시 이어 갈 안내를 띄운다.
-    if (!admiralSpeech && !waiting && !errorMessage && activePlan.ships.length === 0 && stageCrew.list.length > 0) {
-      admiralSpeech = { text: t("admiral.plan.emptyTurnRetry"), streaming: false };
-    }
-
-    const formattedLastMsg = lastMsg
-      ? referencePlainText(lastMsg.text, toConversationReferences(lastMsg.references))
-      : null;
-
-    return {
-      // 시안처럼 제독·사령관 응답이 나오면 방금 한 말 칩은 내려 사령관 말풍선을 가리지 않는다.
-      lastUserText: waiting ? formattedLastMsg : null,
-      talkCount: Math.max(0, planMsgCount - 1),
-      admiralSpeech,
-      errorMessage,
-      waiting,
-    };
-  }, [
-    activePlan,
-    isTurning,
-    language,
-    launchingPlan,
-    pendingConsults,
-    snap.live.planId,
-    snap.live.reportDelegationIds,
-    snap.live.text,
-    snap.planStageError,
-    snap.planWaitingSince,
-    sending,
-    snap.transcript,
-    stageCrew.byId,
-    stageCrew.list.length,
-    t,
-    waitingClock,
-  ]);
-
-  // 입안이 바뀌면 고스트 미리보기 초기화
-  useEffect(() => {
-    setPreviewShips(null);
-  }, [activePlanId, activePlan?.rev]);
-
-  const handleStageSelectOption = useCallback((proposalId: string, option: AdmiralPlanOption) => {
-    if (!activePlan) return;
-    setPreviewShips(null);
-    setRingPulseSend((n) => n + 1);
-    void editAdmiralPlan(activePlan.id, activePlan.rev, {
-      op: "option",
-      proposalId,
-      optionId: option.id,
-    });
-    // 키보드로 답 단추를 고른 뒤 제안이 사라져 초점이 body로 빠지지 않도록 입력창으로 옮긴다.
-    inputRef.current?.focus({ preventScroll: true });
-    requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    });
-  }, [activePlan, inputRef]);
-
-  const handleStageEdit = useCallback((edit: AdmiralPlanEdit) => {
-    if (!activePlan) return;
-    setPreviewShips(null);
-    void editAdmiralPlan(activePlan.id, activePlan.rev, edit);
-  }, [activePlan]);
-
-  const handleStageUndo = useCallback((moveId?: string) => {
-    if (!activePlan) return;
-    setPreviewShips(null);
-    void undoAdmiralPlan(activePlan.id, moveId);
-  }, [activePlan]);
-
-  const handleStageLaunch = useCallback(async (): Promise<boolean> => {
-    if (!activePlan || activePlan.ships.length === 0) return false;
-    const planSnapshot = activePlan;
-    // 서버가 응답 전에 op:"plan", plan:null 을 먼저 방송하므로 요청 직전에 편성을 잡아 깜빡임을 막는다.
-    setLaunchingPlan(planSnapshot);
-    const res = await launchAdmiralPlan(planSnapshot.id, planSnapshot.rev);
-    if (!res.ok) {
-      setLaunchingPlan(null);
-      return false;
-    }
-    return true;
-  }, [activePlan]);
-
-  const handleStageLaunchComplete = useCallback(() => {
-    setLaunchingPlan(null);
-    setPreviewShips(null);
-    focusAdmiralComposer();
-  }, []);
-
-  const handleStageClosePlan = useCallback(() => {
-    if (!activePlan) return;
-    setPreviewShips(null);
-    void closeAdmiralPlan(activePlan.id).then((closed) => { if (closed) focusAdmiralComposer(); });
-  }, [activePlan]);
-
   const handleOpenRecallObjective = useCallback((objectiveId: string, commodoreId?: string) => {
     if (nav?.openObjective) {
       nav.openObjective(objectiveId, commodoreId ?? null);
@@ -1189,7 +908,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
 
   const pendingApprovals = state?.approvals ?? [];
 
-  const planResumeNode = serverPlan !== null && activePlan === null ? (
+  const planResumeNode = serverPlan !== null ? (
     <button
       type="button"
       className="admiral-plan-resume"
@@ -1202,7 +921,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     </button>
   ) : null;
 
-  const composerNode = activePlan !== null ? null : (
+  const composerNode = (
     <footer ref={dockRef} className="objectives-commodore-foot">
       <AdmiralComposerNotices language={language} />
       {snap.lastRecall ? (
@@ -1244,50 +963,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           </>
         )}
         onPlanPick={handlePlanPick}
-        onPlanSend={handlePlanSend}
-        ringHost={composerOnly ? stageHost : null}
+        onPlanSend={openPlanning}
+        ringHost={composerOnly ? ringHost : null}
       />
     </footer>
   );
-
-  const stageOverlayNode = activePlan ? (
-    <PlanStage
-      plan={activePlan}
-      language={language}
-      crewById={stageCrew.byId}
-      crewList={stageCrew.list}
-      admiralSpeech={stageDialog.admiralSpeech}
-      waiting={stageDialog.waiting}
-      lastUserText={stageDialog.lastUserText}
-      talkCount={stageDialog.talkCount}
-      errorMessage={stageDialog.errorMessage}
-      previewShips={previewShips}
-      typing={draftValue.text.trim().length > 0}
-      ringPulseKey={ringPulseKey}
-      ringPulseSend={ringPulseSend}
-      composerSlot={(
-        <AdmiralComposerRow
-          composer={composer}
-          language={language}
-          slashCommands={slashCommands}
-          placeholder={t("admiral.composer.placeholderStage")}
-          plan
-          onType={handleStageType}
-          onSend={handlePlanSend}
-        />
-      )}
-      onHoverOption={(opt) => setPreviewShips(opt?.ships ?? null)}
-      onSelectOption={handleStageSelectOption}
-      onEdit={handleStageEdit}
-      onUndo={handleStageUndo}
-      onLaunch={handleStageLaunch}
-      onLeave={leaveAdmiralPlanStage}
-      onClosePlan={handleStageClosePlan}
-      onLaunchComplete={handleStageLaunchComplete}
-      onCreateCommodore={requestCommodoreCreate}
-      fresh={snap.planStage === "fresh"}
-    />
-  ) : null;
 
   return (
     <div
@@ -1349,7 +1029,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           {linkOpen.card}
         </div>
       </div>
-      {stageOverlayNode ? (stageHost ? createPortal(stageOverlayNode, stageHost) : stageOverlayNode) : null}
     </div>
   );
 }

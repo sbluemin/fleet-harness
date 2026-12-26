@@ -244,16 +244,6 @@
   display: none;
 }
 
-.companion-admiral-stage > .admiral-stage-root {
-  -webkit-app-region: no-drag;
-}
-
-/* The planning stage covers the chat header, so its own title bar moves the window. */
-.companion-admiral-stage .admiral-stage-helm {
-  -webkit-app-region: var(--companion-chat-drag, no-drag);
-  user-select: none;
-}
-
 .companion-admiral-stage {
   --admiral-chat-vh: 1cqh;
   position: relative;
@@ -484,7 +474,7 @@
   border-radius: 14px;
 }
 
-/* 서버 줄과 입안 무대 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다. */
+/* 서버 줄 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다. */
 .companion-chat-card[data-form="chat"] {
   box-shadow: var(--companion-chat-drop);
 }
@@ -568,8 +558,8 @@
   box-shadow: var(--focus-face);
 }
 
-/* 작전 서랍은 자체 닫기 단추를, 입안 무대는 '대화로'를 쓴다. */
-.companion-chat-card:has(.admiral-stage-root, .companion-chat-body.is-drawer-open) > .companion-chat-close {
+/* 작전 서랍은 자체 닫기 단추를 쓴다. */
+.companion-chat-card:has(.companion-chat-body.is-drawer-open) > .companion-chat-close {
   display: none;
 }
 
@@ -578,7 +568,7 @@
 }
 
 .companion-chat-edge {
-  /* 대화와 입안 무대의 머리 위에서도 창 이동보다 크기 조절이 먼저다. */
+  /* 대화의 머리 위에서도 창 이동보다 크기 조절이 먼저다. */
   -webkit-app-region: no-drag;
   position: absolute;
   z-index: 61;
@@ -697,7 +687,7 @@
 }
 
 /* 금줄과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
-.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-composer-ring) {
   margin-top: 0;
   border-top-left-radius: 0;
   border-top-right-radius: 0;

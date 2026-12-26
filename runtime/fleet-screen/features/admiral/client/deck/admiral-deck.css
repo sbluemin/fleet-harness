@@ -1,3 +1,5 @@
+@import "../fonts/display-font.css";
+
 /* 작전 입안의 갑판. 콘솔, 바탕화면, 더 월드 위에 같은 모양으로 선다.
    어떤 화면 위에도 뜨므로 면을 스스로 가진다. 색은 모두 theme.css의 토큰만 쓰고, 선택자는 .admiral-deck 아래에 둔다. */
 .admiral-deck {
@@ -413,7 +415,9 @@
 .admiral-deck-aside li { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--admiral-deck-accent); }
 .admiral-deck :is(.admiral-deck-log, .admiral-deck-aside) button { flex: none; min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-deck-strong); font-size: var(--t-sm); }
 
-.admiral-deck-alert { margin: 0; padding: 6px 18px 0; color: var(--admiral-deck-mid); font-size: var(--t-sm); }
+.admiral-deck-alert { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; padding: 6px 18px 0; color: var(--admiral-deck-mid); font-size: var(--t-sm); }
+.admiral-deck .admiral-deck-alert button { min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-deck-strong); font-weight: var(--weight-bold); }
+.admiral-deck .admiral-deck-alert button:hover { background: var(--admiral-deck-wash); }
 .admiral-deck-alert[role="alert"] { color: var(--admiral-deck-accent); }
 .admiral-deck-body > .objectives-commodore-failure { margin: 6px 18px 0; }
 

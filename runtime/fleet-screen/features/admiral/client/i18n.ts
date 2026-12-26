@@ -97,7 +97,6 @@ const EN = {
   "admiral.composer.placeholder": "Ask Admiral anything…",
   "admiral.composer.placeholderFull": "Describe what to delegate — Admiral will act right away…",
   "admiral.composer.placeholderPlan": "One line on what you want to achieve is enough…",
-  "admiral.composer.placeholderStage": "Write what you want to change or ask…",
   "admiral.composer.aria": "Message Admiral",
   "admiral.composer.modesAria": "Command mode",
   "admiral.composer.modeAsk": "Chat",
@@ -107,12 +106,6 @@ const EN = {
   "admiral.composer.modeNoteFull": "Plans and delegates without asking first",
   "admiral.composer.modeNotePlan": "One line and Admiral drafts the fleet first",
   "admiral.plan.resume": "Resume planning",
-  "admiral.plan.resumeInConsole": "Resume planning in Console",
-  "admiral.plan.emptyTurnRetry": "No ships are drafted yet. Tell me again what you want to achieve.",
-  "admiral.plan.error.plan_changed": "The fleet changed while you were looking. Review the updated plan and try again.",
-  "admiral.plan.error.proposal_expired": "That suggestion is outdated. Check the latest options or type a reply.",
-  "admiral.plan.error.plan_empty": "Assign at least one ship before launching.",
-  "admiral.plan.error.nothing_to_undo": "There is nothing to undo yet.",
   "admiral.approval.regionAria": "Pending delegation approvals",
   "admiral.approval.badge": "Awaiting approval",
   "admiral.approval.approve": "Approve & send",
@@ -290,7 +283,6 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.composer.placeholder": "제독에게 요청을 입력하세요…",
   "admiral.composer.placeholderFull": "맡길 일을 적으면 바로 움직여요…",
   "admiral.composer.placeholderPlan": "이루고 싶은 것 한 줄이면 돼요…",
-  "admiral.composer.placeholderStage": "하고 싶은 말을 그대로 적으세요…",
   "admiral.composer.aria": "제독에게 메시지 보내기",
   "admiral.composer.modesAria": "명령 방식",
   "admiral.composer.modeAsk": "대화",
@@ -300,12 +292,6 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.composer.modeNoteFull": "작전을 세우고 맡기는 일을 묻지 않고 처리해요",
   "admiral.composer.modeNotePlan": "한 줄만 적으면 제독이 첫 계획을 그려 와요",
   "admiral.plan.resume": "이어서 입안하기",
-  "admiral.plan.resumeInConsole": "콘솔에서 이어서 입안하기",
-  "admiral.plan.emptyTurnRetry": "아직 편성이 비어 있어요. 이루고 싶은 내용을 다시 한번 말씀해 주세요.",
-  "admiral.plan.error.plan_changed": "방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요.",
-  "admiral.plan.error.proposal_expired": "지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요.",
-  "admiral.plan.error.plan_empty": "떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.",
-  "admiral.plan.error.nothing_to_undo": "되돌릴 수 있는 변경이 없어요.",
   "admiral.approval.regionAria": "승인 대기 중인 위임",
   "admiral.approval.badge": "승인 대기",
   "admiral.approval.approve": "승인하고 보내기",
@@ -591,6 +577,10 @@ export function formatAdmiralTurnFailure(
   return formatAdmiralAttentionReason("admiral_turn_failed", language)
     ?? getAdmiralT(language)("admiral.conversation.turnError");
 }
+
+/** 로그인하기 전에는 다시 보내도 같은 까닭으로 실패한다. */
+export const needsAdmiralSignIn = (error: string | undefined, detail: string | undefined): boolean =>
+  (classifyAdmiralTurnFailureCode(error) ?? classifyAdmiralTurnFailureCode(detail)) === "agent_signed_out";
 
 export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage, now = Date.now()): string {
   const t = getAdmiralT(language);

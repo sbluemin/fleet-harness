@@ -29,7 +29,6 @@ import {
   installAdmiralState,
   isAdmiralRailVisible,
   launchAdmiralPlan,
-  leaveAdmiralPlanStage,
   loadAdmiralStyle,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
@@ -1157,47 +1156,39 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(await enterAdmiralPlanning()).toBe(true);
     expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", state: { command: "ask" } });
 
-    // 2. A plan started elsewhere never covers the chat, even after choosing planning or a failed first message
-    expect(readAdmiralSnapshot().planStage).toBeNull();
+    // 2. A first message that fails leaves the choice and says why where it was written
     expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(false);
-    // Without a plan the stage is not there to show the failure, so the chat does
-    expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", planStageError: null, error: expect.any(String) });
+    expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", planError: null, error: expect.any(String) });
     emit({ op: "plan", plan: { ...basePlan, id: "plan-other" } });
-    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, state: { planning: { id: "plan-other" } } });
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-other");
     emit({ op: "plan", plan: null });
 
-    // Sending the first planning message sends plan: true and enters with the entrance
+    // Sending the first planning message sends plan: true
     messageFails = false;
     calls.length = 0;
     expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(true);
     const msgCall = calls.find((c) => c.path === "/admiral/message");
     expect(msgCall?.body).toEqual({ text: "결제 열어 줘", language: "ko", plan: true });
-    expect(readAdmiralSnapshot().planStage).toBe("fresh");
 
-    // 3. op:"plan" hydrates state.planning and keeps the stage; live delta with planId stays isolated from normal chat visibility
+    // 3. op:"plan" hydrates state.planning; live delta with planId stays isolated from normal chat visibility
     emit({ op: "plan", plan: basePlan });
-    expect(readAdmiralSnapshot()).toMatchObject({ planStage: "fresh", state: { planning: { id: "plan-1" } } });
+    expect(readAdmiralSnapshot()).toMatchObject({ state: { planning: { id: "plan-1" } } });
     emit({ op: "live", event: { kind: "text-delta", turnId: "t-plan", planId: "plan-1", text: "함대를 편성했어요" } });
     expect(readAdmiralSnapshot().live.planId).toBe("plan-1");
     expect(hasVisibleAdmiralTranscript(readAdmiralSnapshot())).toBe(false);
 
-    // 4. Leaving the Admiral screen returns to the chat, keeps server planning and re-enters without the entrance
+    // 4. Closing the Admiral screen never closes the plan
     const host = document.createElement("div");
     const root = createRoot(host);
     act(() => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
-    expect(host.querySelector('[data-testid="admiral-composer-input"]')).toBeNull();
     act(() => { root.unmount(); });
-    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, composing: "chat", state: { planning: { id: "plan-1" } } });
-    expect(await enterAdmiralPlanning()).toBe(true);
-    expect(readAdmiralSnapshot().planStage).toBe("resume");
-    leaveAdmiralPlanStage();
-    expect(readAdmiralSnapshot().planStage).toBeNull();
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
     expect(await enterAdmiralPlanning()).toBe(true);
 
     // 5. Option edit sends single plan-edit call and records 409 proposal_expired cleanly
     const editRes = await editAdmiralPlan("plan-1", 2, { op: "option", proposalId: "p1", optionId: "o1" });
     expect(editRes).toEqual({ ok: false, error: "proposal_expired" });
-    expect(readAdmiralSnapshot().planStageError).toBe("proposal_expired");
+    expect(readAdmiralSnapshot().planError).toBe("proposal_expired");
 
     // 6. Launch rejects 409 plan_changed without clearing planning, then succeeds on matching rev
     const conflictRes = await launchAdmiralPlan("plan-1", 1);
@@ -1208,7 +1199,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const okRes = await launchAdmiralPlan("plan-1", 2);
     expect(okRes).toEqual({ ok: true, taskId: "task_plan-1" });
     expect(readAdmiralSnapshot().state?.planning).toBeUndefined();
-    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, composing: "chat" });
+    expect(readAdmiralSnapshot()).toMatchObject({ planWaitingSince: null, composing: "chat" });
   });
 
   it("handles approvals events, approval decisions/limits, recall results (including 0/0), and delegation_recalled copy", async () => {
@@ -1502,9 +1493,6 @@ describe("admiral client state, ask answering, proactive report, and @-reference
         ),
       );
     });
-
-    // Stage must NOT mount inline inside hosted surface
-    expect(host.querySelector('[data-testid="admiral-stage"]')).toBeNull();
 
     // The resume line above the composer delegates to openPlanning
     const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-btn"]');

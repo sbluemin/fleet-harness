@@ -3,13 +3,12 @@
  */
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { createComposerRing, type ComposerRingController, type ComposerRingMode } from "./composer-ring.js";
-import { isLightThemeDocument, subscribeLightTheme } from "./stage-theme.js";
-import "./admiral-stage.css";
+import { isLightThemeDocument, subscribeLightTheme } from "./ring-theme.js";
+import "./composer-ring.css";
 
 export interface AdmiralComposerRingHandle {
   pulseKey: () => void;
   pulseSend: () => void;
-  pulseMorse: () => void;
   pulseDeed: () => void;
   pulseBlast: () => void;
   setHeat: (heat: number) => void;
@@ -22,6 +21,8 @@ export interface AdmiralComposerRingProps {
   readonly ready?: boolean;
   readonly userTurn?: boolean;
   readonly progress?: number;
+  /** 뒤에 깔린 화면이 밝은가. 월드에서는 콘솔 테마와 다를 수 있다. 없으면 문서의 테마를 따른다. */
+  readonly light?: boolean | undefined;
   readonly ringRef?: Ref<AdmiralComposerRingHandle>;
 }
 
@@ -32,6 +33,7 @@ export function AdmiralComposerRing({
   ready = false,
   userTurn = false,
   progress = 0,
+  light,
   ringRef,
 }: AdmiralComposerRingProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -48,7 +50,6 @@ export function AdmiralComposerRing({
     return {
       pulseKey: () => poke((ctrl) => ctrl.pulseKey()),
       pulseSend: () => poke((ctrl) => ctrl.pulseSend()),
-      pulseMorse: () => poke((ctrl) => ctrl.pulseMorse()),
       pulseDeed: () => poke((ctrl) => ctrl.pulseDeed()),
       pulseBlast: () => poke((ctrl) => ctrl.pulseBlast()),
       setHeat: (h: number) => poke((ctrl) => { ctrl.heat = h; }),
@@ -60,7 +61,7 @@ export function AdmiralComposerRing({
     const canvas = canvasRef.current;
     if (!host || !canvas) return;
 
-    let day = isLightThemeDocument();
+    let day = light ?? isLightThemeDocument();
     let rafId = 0;
     let lastMs = 0;
     let stopped = false;
@@ -80,7 +81,7 @@ export function AdmiralComposerRing({
     ctrl.setProgress(progress);
 
     const offTheme = subscribeLightTheme((next) => {
-      day = next;
+      day = light ?? next;
       wake();
     });
 
@@ -111,7 +112,7 @@ export function AdmiralComposerRing({
     };
     // hostRef는 안정 ref이며, 상태 속성은 아래 effect에서 즉시 동기화한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hostRef]);
+  }, [hostRef, light]);
 
   useEffect(() => {
     const ctrl = ctrlRef.current;
@@ -124,5 +125,5 @@ export function AdmiralComposerRing({
     wakeRef.current();
   }, [mode, progress, ready, userTurn, working]);
 
-  return <canvas ref={canvasRef} className="admiral-stage-ring" aria-hidden="true" />;
+  return <canvas ref={canvasRef} className="admiral-composer-ring" aria-hidden="true" />;
 }

@@ -1,3 +1,5 @@
+@import "../../admiral/client/fonts/display-font.css";
+
 /* 접어 둔 작전 입안. 갑판과 같은 면이라 다시 펴면 이어진 것으로 보인다. */
 .companion-admiral-berth {
   position: absolute;

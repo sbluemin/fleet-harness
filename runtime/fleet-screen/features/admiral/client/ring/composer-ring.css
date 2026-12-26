@@ -1,0 +1,7 @@
+/* 입력창과 갑판의 둘레를 도는 눈금과 금줄. 그림은 캔버스가 그리고, 누르는 것은 아래의 것이 받는다. */
+.admiral-composer-ring {
+  position: absolute;
+  left: -35px;
+  top: -35px;
+  pointer-events: none;
+}

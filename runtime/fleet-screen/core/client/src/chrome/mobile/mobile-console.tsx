@@ -6,8 +6,6 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { cardDraftKey, getQuickDraft } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import { AdmiralConversationBody } from "../../../../../features/admiral/client/admiral-conversation.js";
-import { AdmiralNavigationContext } from "../../../../../features/admiral/client/admiral-nav-context.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
 import { CommodoreLinkNavigation } from "../../../../../features/commodore/client/commodore-link-navigation.js";
@@ -23,6 +21,7 @@ import { useAllObjectives } from "../../../../../features/objectives/client/obje
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CommandBoardCardSheet } from "../../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
 
 type Page = { kind: "admiral" } | { kind: "commodore" | "objective"; id: string };
@@ -184,9 +183,7 @@ export default function MobileConsole() {
         <div className="mobile-content" key={pageKey(page)} data-back={returning}>
           <CommodoreLinkNavigation.Provider value={navigation}>
             {page.kind === "admiral" ? (
-              <AdmiralNavigationContext.Provider value={navigation}>
-                <AdmiralConversationBody language={language} compact />
-              </AdmiralNavigationContext.Provider>
+              <MobileAdmiral navigation={navigation} />
             ) : page.kind === "commodore" ? (
               loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
               <CommodoreChat id={page.id} {...navigation} />

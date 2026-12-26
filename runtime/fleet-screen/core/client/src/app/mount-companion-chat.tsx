@@ -559,8 +559,23 @@ function useQuickOverflow(
 const scaled = <T extends { readonly x: number; readonly y: number }>(box: T, zoom: number): T =>
   Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value / zoom : value])) as T;
 
+/** 이 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다. 모델 칩의 「라우팅 풀 열기」와 갑판의 로그인이 쓴다. */
+function useModelsInMainWindow(connectionId: string, onOpenMainWindow: OpenMainWindow): void {
+  useEffect(() => {
+    const onOpenModels = (event: Event): void => {
+      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
+      onOpenMainWindow({
+        connectionId,
+        screen: { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) },
+      });
+    };
+    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+  }, [onOpenMainWindow, connectionId]);
+}
+
 /** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
-function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenFlow }: {
+function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenMainWindow }: {
   readonly store: ServerStore;
   readonly place: CompanionDeckPlace;
   readonly open: boolean;
@@ -572,8 +587,9 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
   readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onGone: () => void;
-  readonly onOpenFlow: () => void;
+  readonly onOpenMainWindow: OpenMainWindow;
 }) {
+  useModelsInMainWindow(store.id, onOpenMainWindow);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const rects = useCallback((): CompanionBounds[] => {
     const found = [
@@ -641,7 +657,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
         open={open}
         onTalk={onTalk}
         onGone={onGone}
-        onOpenConsole={onOpenFlow}
+        onOpenConsole={() => onOpenMainWindow({ connectionId: store.id, screen: { surface: "flow" } })}
         onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...scaled(anchor, 1 / zoom), x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
     </div>
@@ -883,7 +899,7 @@ function CompanionChatApp({
                   setDeckPlace(null);
                   onDeck?.({ rects: [], moving: false, gone: true });
                 }}
-                onOpenFlow={() => onOpenMainWindow({ connectionId: deckPlace.server.id, screen: { surface: "flow" } })}
+                onOpenMainWindow={onOpenMainWindow}
               />
             </ConversationPresenceSurface.Provider>
           ) : null}
@@ -942,18 +958,7 @@ function CompanionServerBody({
   const strings = companionStrings(locale);
   const connectionId = store.id;
 
-  // 모델 칩의 「라우팅 풀 열기」: 이 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
-  useEffect(() => {
-    const onOpenModels = (event: Event): void => {
-      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
-      onOpenMainWindow({
-        connectionId,
-        screen: { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) },
-      });
-    };
-    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-  }, [onOpenMainWindow, connectionId]);
+  useModelsInMainWindow(connectionId, onOpenMainWindow);
 
   const navigation = useMemo(() => ({
     openCommodore: (commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => {
