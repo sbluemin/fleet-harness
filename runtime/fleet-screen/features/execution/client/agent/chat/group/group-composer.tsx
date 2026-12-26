@@ -43,6 +43,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { useComposerPlusMenu } from "../use-composer-plus-menu.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
+import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
@@ -407,6 +408,7 @@ function deliveryNodes({ text, data }: DeliveryDraft) {
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
   const activeServer = useOptionalActiveServerStore();
+  const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
   const t = getGroupT(language);
   const cliT = getCommodoreT(language);
@@ -528,11 +530,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   }, activeServer ?? undefined), [rootObjectiveId, draft, ct, activeServer]);
 
   React.useEffect(() => subscribeGroupDraftFocus(rootObjectiveId, () => {
+    if (phone) return;
     window.requestAnimationFrame(() => {
       editorRef.current?.focus({ preventScroll: true });
       editorRef.current?.placeCaretAtEnd();
     });
-  }, activeServer ?? undefined), [rootObjectiveId, activeServer]);
+  }, activeServer ?? undefined), [rootObjectiveId, phone, activeServer]);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);
@@ -1078,9 +1081,9 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
-      {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
+      {!phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       {suggest || topEntries || workingLine ? (
-        <div className={`group-composer-top${workingLine ? " is-unified" : ""}${suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
+        <div className={`group-composer-top${workingLine ? " is-unified" : ""}${!phone && suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
           {workingLine}
           {suggest ? (
             <div className="group-composer-suggest">
@@ -1116,6 +1119,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
           {topEntries ? <div className="group-composer-top-summary">{topEntries}</div> : null}
         </div>
       ) : null}
+      {phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
         ref={capsuleRef}
         className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}

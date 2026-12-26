@@ -1493,6 +1493,10 @@
   font-size: var(--m-fs-caption);
 }
 
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-speaker {
+  padding-left: var(--space-1);
+}
+
 :root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body {
   --m-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
   width: fit-content;

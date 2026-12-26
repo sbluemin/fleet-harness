@@ -146,7 +146,9 @@ export function AgentChatView({
   const openUIDraft = objectiveCommander ? draftOpenUI : undefined;
   // 대화 중심 화면의 1:1 대화 — 목표가 아닌 일반 채팅은 그룹 대화와 같은 문법(말풍선·캡슐 입력)으로 선다(지휘관은 구성원이
   // 없어도 그룹 대화가 선다). 기능(도구 단계·생각·변경·첨부·예약·모델·중지)은 이 본문이 그대로 진다 — 바뀌는 것은 모양뿐이다.
-  const mobileSurface = useMobileSurface() || useViewMode().effective === "mobile";
+  const inMobileSurface = useMobileSurface();
+  const viewMode = useViewMode();
+  const mobileSurface = inMobileSurface || viewMode.effective === "mobile";
   const conversationStyle = !isMember;
   const accent = useAvatarAccent(mobileSurface && conversationStyle ? objectiveRecordAvatarKey(context.objectiveId) : null);
   const wholeThread = mobileSurface && conversationStyle;

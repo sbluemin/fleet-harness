@@ -201,6 +201,7 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  container: models / inline-size;
 }
 
 .models-mobile-stats {

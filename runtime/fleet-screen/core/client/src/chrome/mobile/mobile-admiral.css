@@ -36,16 +36,59 @@
 }
 .mobile-admiral-screen .admiral-deck[data-short] :is(.admiral-deck-roll, footer) { display: none; }
 
-@media (max-width: 360px) {
+@media (max-width: 420px) {
+  .mobile-admiral-screen .admiral-deck .admiral-deck-helm {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 12px 4px;
+  }
   .mobile-admiral-screen .admiral-deck .admiral-deck-sail {
-    min-width: 0;
-    padding: 0 10px;
+    align-self: flex-end;
+    min-width: 96px;
+    height: 36px;
+    margin-bottom: 0;
+    padding: 0 14px;
     font-size: var(--t-base);
   }
-  .mobile-admiral-screen .admiral-deck .admiral-deck-helm {
-    gap: 2px;
-    padding-inline: 6px 10px;
-  }
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-capsule {
+  --fc-composer-circle: 32px;
+  --fc-composer-outer: 38px;
+  --fc-composer-field-x: 38px;
+  min-height: 0;
+  padding: 0;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-capsule::before {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .admiral-composer-input-row {
+  position: relative;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 4px 4px 34px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-plus {
+  width: 32px;
+  height: 32px;
+  left: 0;
+  bottom: 6px;
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .admiral-deck-helm .fc-composer-input {
+  field-sizing: content;
+  min-height: 24px;
+  padding: 2px 0;
+  line-height: 1.4;
+  font-size: var(--m-fs-secondary);
+}
+
+:root[data-view-mode="mobile"] .mobile-admiral-screen .fc-composer-input.is-empty::before {
+  font-size: var(--m-fs-meta);
 }
 
 .mobile-admiral-chat > .admiral-conv {

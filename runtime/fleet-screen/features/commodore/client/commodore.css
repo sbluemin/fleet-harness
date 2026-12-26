@@ -634,7 +634,8 @@
 .objectives-commodore-conversation-log { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
 .objectives-commodore-conversation .objectives-commodore-foot { flex: none; border-top: 0; display: flex; flex-direction: column; align-items: stretch; padding: 0 var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) var(--space-4); }
-.objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding-inline: 0; }
+:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding-inline: 0; }
+:root[data-view-mode="mobile"] .objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding: 0 16px 10px; }
 .objectives-commodore-conversation .objectives-commodore-failure { margin: 0 0 var(--space-2); }
 .objectives-commodore-conversation .objectives-commodore-composer,
 .objectives-commodore-conversation .objectives-commodore-composer-idle { width: 100%; max-width: none; box-sizing: border-box; }
@@ -690,20 +691,20 @@
 :root {
   --commodore-chat-width-narrow: 740px;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] .group-chat {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] .group-chat {
   --group-chat-column-max: var(--commodore-chat-width-narrow);
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: inline-size 380ms var(--ease-spring);
 }
 /* 창 크기 조절·분할선 드래그·목표/브라우저 패널 전환·정착 커밋·모션 축소 중에는 대화 열 폭 전환을 꺼서 지터·이중 감속·끝점 지연을 막는다. */
-html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
-.conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
-.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]):not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
+:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
+:root:not([data-view-mode="mobile"]) .console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
     transition: none;
   }
 }
@@ -711,26 +712,26 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
    OpenUI는 inline-size containment 때문에 flex-start 아래에서 접힐 수 있어 최소 폭을 보장하되, 넓은 화면에서 짧은 카드가
    무작정 88%까지 늘어나 빈 여백이 생기지 않도록 기본(560px)·넓은 데이터(표·비교·폼·스니펫 760px)로 단계를 나누고
    긴 본문과 함께 오면 88%까지 자연스럽게 따른다. 우측 패널 열림 등 좁은 대화 열(<=600px)에서는 96%까지 넓혀 잘림을 막는다.
-   사람 말풍선·더 월드 서랍·컴패니언은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent {
+   사람 말풍선·더 월드 서랍·컴패니언·모바일은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent {
   max-width: 100%;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent-box {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent-box {
   align-items: flex-start;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent {
   max-width: 88%;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
   min-width: min(560px, 88%);
   max-width: 88%;
   box-sizing: border-box;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui :where(.openui-table, .openui-compare, .openui-form, .openui-snippet)) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui :where(.openui-table, .openui-compare, .openui-form, .openui-snippet)) {
   min-width: min(760px, 88%);
 }
 @container group-chat (max-width: 600px) {
-  :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
     min-width: 96%;
     max-width: 96%;
   }
