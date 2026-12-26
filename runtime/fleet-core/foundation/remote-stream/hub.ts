@@ -1145,31 +1145,7 @@ export class RemoteStreamHub {
     slot.fallbackReason = undefined;
     this.#slots.delete(slot.key);
 
-    const publisher = this.#publishersByChannel.get(slot.channel);
-    if (publisher && !publisher.closed) {
-      this.#sendControl(publisher.socket, {
-        type: "target-demand",
-        channel: slot.channel,
-        targetId: slot.publisherTargetId,
-        viewerCount: 0,
-        mode: "jpeg",
-        quality: "balanced",
-        keyframeRequestSeq: slot.keyframeRequestSeq,
-      });
-    }
-    const adapter = this.#adapters.get(slot.channel);
-    if (adapter?.onTargetDemandChanged) {
-      try {
-        adapter.onTargetDemandChanged(slot.publisherTargetId, {
-          viewerCount: 0,
-          remoteViewerCount: 0,
-          mode: "jpeg",
-          quality: "balanced",
-        });
-      } catch (error) {
-        this.#onFailure("remote_stream_demand_callback_failed", error);
-      }
-    }
+    this.#notifyZeroDemand(slot);
   }
 
   #terminateSlot(slot: TargetSlot, reason: RemoteStreamEndReason): void {
@@ -1204,6 +1180,10 @@ export class RemoteStreamHub {
 
     this.#notifyChannelSessionCount(slot.channel);
 
+    this.#notifyZeroDemand(slot);
+  }
+
+  #notifyZeroDemand(slot: TargetSlot): void {
     const publisher = this.#publishersByChannel.get(slot.channel);
     if (publisher && !publisher.closed) {
       this.#sendControl(publisher.socket, {
