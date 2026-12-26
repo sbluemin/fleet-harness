@@ -19,6 +19,9 @@ import { getComposerDraft } from "../../features/execution/client/objective-view
 import { messageDelivery } from "../../features/execution/client/composer-primitives/message-delivery.js";
 import { fillGroupComposerDraft, getGroupComposerDraft, GroupComposer } from "../../features/execution/client/agent/chat/group/group-composer.js";
 import {
+  RichInlineEditor,
+} from "../../features/execution/client/composer-primitives/rich-inline-editor.js";
+import {
   createEditorHistory,
   detectDeckTrigger,
   FLEET_COMPOSER_CLIPBOARD_MIME,
@@ -627,5 +630,130 @@ describe("unified @ and / composer contracts", () => {
     expect(groupSend).toHaveBeenCalledTimes(1);
     expect(groupSend.mock.calls[0]?.[1]).toBe("Fleet Browser");
     expect(groupSend.mock.calls[0]?.[4]).toEqual([{ kind: "tab", id: "tab-doc-2", label: "Fleet Browser" }]);
+  });
+
+  function mountCompositionEditor(initialText: string) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const emitted: string[] = [];
+    let latest = initialText;
+    const render = (text: string) => {
+      act(() => {
+        root.render(createElement(RichInlineEditor, {
+          testId: "ime-ed",
+          ariaLabel: "IME editor",
+          value: text ? [{ type: "text", text }] : [],
+          placeholder: "",
+          className: "",
+          onChange: (nodes) => {
+            latest = nodes.map((n) => (n.type === "text" ? n.text : "")).join("");
+            emitted.push(latest);
+          },
+        }));
+      });
+    };
+    render(initialText);
+    const el = host.querySelector<HTMLDivElement>('[data-testid="ime-ed"]')!;
+    el.focus();
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    return { el, render, emitted, getLatest: () => latest };
+  }
+
+  it("replays external clear/revert after composition without resurrecting typed text, and keeps stale mid-composition echoes ignored", () => {
+    // 1. Empty -> compose first char -> external empty value (clear or empty draft switch) -> compositionend
+    const cleared = mountCompositionEditor("");
+    act(() => { cleared.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    cleared.el.textContent = "ㄴ";
+    act(() => { cleared.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    const clearedCount = cleared.emitted.length;
+    cleared.render("");
+    expect(cleared.el.textContent).toBe("ㄴ");
+    act(() => { cleared.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ㄴ" })); });
+    expect(cleared.el.textContent).toBe("");
+    expect(cleared.emitted.slice(clearedCount)).toEqual([]);
+
+    // 2. Caught-up "안녕" -> compose -> external revert to "안녕" -> compositionend
+    const reverted = mountCompositionEditor("안녕");
+    act(() => { reverted.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    reverted.el.textContent = "안녕ㄴ";
+    act(() => { reverted.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    const revertedCount = reverted.emitted.length;
+    reverted.render("안녕");
+    expect(reverted.el.textContent).toBe("안녕ㄴ");
+    act(() => { reverted.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ㄴ" })); });
+    expect(reverted.el.textContent).toBe("안녕");
+    expect(reverted.emitted.slice(revertedCount)).toEqual([]);
+
+    // 3. Stale echo of an earlier value actually emitted in the same composition (ㄴ emitted -> 느/느리 deferred, stale "ㄴ" arrives)
+    const staleMid = mountCompositionEditor("");
+    act(() => { staleMid.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    staleMid.el.textContent = "ㄴ";
+    act(() => { staleMid.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    staleMid.el.textContent = "느";
+    act(() => { staleMid.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    staleMid.el.textContent = "느리";
+    act(() => { staleMid.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    staleMid.render("ㄴ");
+    expect(staleMid.el.textContent).toBe("느리");
+    act(() => { staleMid.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "리" })); });
+    expect(staleMid.el.textContent).toBe("느리");
+    expect(staleMid.getLatest()).toBe("느리");
+
+    // 4. Stale echo when value had not yet caught up to emittedRef at compositionstart
+    const uncaught = mountCompositionEditor("");
+    act(() => { uncaught.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    uncaught.el.textContent = "느";
+    act(() => { uncaught.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => { uncaught.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "느" })); });
+    // Second composition starts while props.value is still "" (behind emittedRef "느")
+    act(() => { uncaught.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    uncaught.el.textContent = "느리";
+    act(() => { uncaught.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    uncaught.render("느");
+    expect(uncaught.el.textContent).toBe("느리");
+    act(() => { uncaught.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "리" })); });
+    expect(uncaught.el.textContent).toBe("느리");
+    expect(uncaught.getLatest()).toBe("느리");
+
+    // 5. External update (e.g. clipboard quote) deferred during composition, not clobbered by a later stale echo, replayed on compositionend
+    const quoted = mountCompositionEditor("");
+    act(() => { quoted.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    quoted.el.textContent = "느";
+    act(() => { quoted.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    quoted.el.textContent = "느리";
+    act(() => { quoted.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    const quotedCount = quoted.emitted.length;
+    quoted.render("느리\n> ");
+    quoted.render("느");
+    expect(quoted.el.textContent).toBe("느리");
+    act(() => { quoted.el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "리" })); });
+    expect(quoted.el.textContent).toBe("느리\n> ");
+    expect(quoted.emitted.length).toBe(quotedCount);
+
+    // 6. Blur without compositionend clears composingRef (deferredChangeRef=false) so later external values apply
+    const blurClear = mountCompositionEditor("");
+    act(() => { blurClear.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    blurClear.el.textContent = "ㄴ";
+    act(() => { blurClear.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => { blurClear.el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(blurClear.getLatest()).toBe("ㄴ");
+    blurClear.render("외부갱신");
+    expect(blurClear.el.textContent).toBe("외부갱신");
+
+    // 7. Blur without compositionend replays queued external update without overwriting it
+    const blurReplay = mountCompositionEditor("느");
+    act(() => { blurReplay.el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    blurReplay.el.textContent = "느리";
+    act(() => { blurReplay.el.dispatchEvent(new Event("input", { bubbles: true })); });
+    const blurCount = blurReplay.emitted.length;
+    blurReplay.render("느리\n> ");
+    expect(blurReplay.el.textContent).toBe("느리");
+    act(() => { blurReplay.el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(blurReplay.el.textContent).toBe("느리\n> ");
+    expect(blurReplay.emitted.length).toBe(blurCount);
   });
 });

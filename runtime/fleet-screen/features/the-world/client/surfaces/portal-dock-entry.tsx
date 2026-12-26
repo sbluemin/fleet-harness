@@ -89,6 +89,10 @@ function readWorldLifecycle(): WorldLifecycleState {
   return getWorldStoreSnapshot().lifecycle;
 }
 
+function readWorldEntryCanceling(): boolean {
+  return getWorldStoreSnapshot().entryCanceling;
+}
+
 /**
  * 더 월드가 닫혀 있는 일반 콘솔 상태에서도 전체 3D 월드 프로젝션(`useWorldSnapshot`)을 돌리지 않고,
  * 사령관 Ask·결정 대기·구성원 응답 대기 여부만 O(N) 불리언으로 경량 계산한다.
@@ -170,8 +174,9 @@ function PortalDockEntryContent({
 }) {
   const hasAttention = useHasWorldAttention(deps);
   const lifecycle = useSyncExternalStore(subscribeWorldStore, readWorldLifecycle, readWorldLifecycle);
-  const worldLoaded = isWorldLoadedLifecycle(lifecycle);
-  const worldForeground = isWorldForegroundLifecycle(lifecycle);
+  const entryCanceling = useSyncExternalStore(subscribeWorldStore, readWorldEntryCanceling, readWorldEntryCanceling);
+  const worldLoaded = isWorldLoadedLifecycle(lifecycle) && !entryCanceling;
+  const worldForeground = isWorldForegroundLifecycle(lifecycle) && !entryCanceling;
   const worldSuspended = lifecycle === "suspended";
   const worldStateAttr = worldForeground ? "open" : worldSuspended ? "suspended" : "closed";
   const compactRestTriggerRef = useRef<HTMLButtonElement>(null);

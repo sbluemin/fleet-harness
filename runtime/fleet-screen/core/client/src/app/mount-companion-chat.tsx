@@ -822,16 +822,30 @@ function CompanionChatApp({
 
   useEffect(() => {
     // 창이 뜨기 전에 초점을 받은 입력칸은 입력기에 이어지지 않아 첫 글자의 조합이 시작되지 않는다. 창이 초점을 가진 뒤에 다시 준다.
+    let composingEl: EventTarget | null = null;
+    const onCompositionStart = (event: CompositionEvent): void => { composingEl = event.target; };
+    const onCompositionEnd = (event: CompositionEvent): void => { if (composingEl === event.target) composingEl = null; };
+    const onFocusOut = (event: FocusEvent): void => { if (composingEl === event.target) composingEl = null; };
     const onWindowFocus = (): void => {
       const input = document.activeElement;
       if (!(input instanceof HTMLElement) || !input.isContentEditable) return;
+      // 조합 중에 선택 범위를 거두고 초점을 뺐다 다시 주면 조합이 끊기고 커서가 맨 앞으로 튄다.
+      if (composingEl === input) return;
       // 창보다 먼저 놓인 커서는 맨 앞에 있다. 입력칸이 떠나며 그 자리를 기억하지 않게 거둔다.
       window.getSelection()?.removeAllRanges();
       input.blur();
       input.focus({ preventScroll: true });
     };
+    document.addEventListener("compositionstart", onCompositionStart, true);
+    document.addEventListener("compositionend", onCompositionEnd, true);
+    document.addEventListener("focusout", onFocusOut, true);
     window.addEventListener("focus", onWindowFocus);
-    return () => window.removeEventListener("focus", onWindowFocus);
+    return () => {
+      document.removeEventListener("compositionstart", onCompositionStart, true);
+      document.removeEventListener("compositionend", onCompositionEnd, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+      window.removeEventListener("focus", onWindowFocus);
+    };
   }, []);
 
   useEffect(() => {

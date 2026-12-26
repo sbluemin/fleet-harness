@@ -125,6 +125,7 @@ import {
   mutateWorldActivityState,
   preserveQuestBoardReturnContext,
   reportWorldEntryProgress,
+  setWorldDocumentSkyClaim,
   suspendTheWorld,
   openActorDialogue,
   openActorPanel,
@@ -275,6 +276,7 @@ import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
+import { resolveWorldHudSkyPhase, type WorldHudSkyPhase } from "../world-sky-palette.js";
 import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
 
 const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
@@ -294,18 +296,7 @@ const CELEBRATION_TOAST_DURATION_MS = 3_800;
 const HOVER_PICK_THROTTLE_MS = 33;
 const PLAYER_HOVER_RADIUS_PX = 46;
 
-type HudSkyPhase = "day" | "sunset" | "night";
-
-function resolveHudSkyPhase(timeMode: WorldTimeMode, now = new Date()): HudSkyPhase {
-  if (timeMode === "day") return "day";
-  if (timeMode === "sunset") return "sunset";
-  if (timeMode === "night") return "night";
-  if (timeMode === "cycle") return "day";
-  const hour = now.getHours() + now.getMinutes() / 60;
-  if (hour >= 8.5 && hour <= 16.5) return "day";
-  if ((hour > 16.5 && hour < 19.5) || (hour >= 5.5 && hour < 8.5)) return "sunset";
-  return "night";
-}
+type HudSkyPhase = WorldHudSkyPhase;
 
 const TIER_NAME_KEYS: Readonly<Record<WorldDevelopmentTier, TheWorldMessageKey>> = {
   0: "theWorld.tier.0.name",
@@ -2628,35 +2619,30 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setCustomizerMode?.(store.admiralCustomizerOpen, customizerFocusActorId);
   }, [customizerFocusActorId, store.admiralCustomizerOpen]);
 
-  const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveHudSkyPhase(store.timeMode));
+  const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveWorldHudSkyPhase(store.timeMode));
   useEffect(() => {
     if (!isForeground) return undefined;
-    setHudSkyPhase(resolveHudSkyPhase(store.timeMode));
+    setHudSkyPhase(resolveWorldHudSkyPhase(store.timeMode));
     if (store.timeMode !== "realtime") return undefined;
     const timer = window.setInterval(() => {
-      setHudSkyPhase(resolveHudSkyPhase("realtime"));
+      setHudSkyPhase(resolveWorldHudSkyPhase("realtime"));
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [isForeground, store.timeMode]);
 
   useEffect(() => {
-    const docEl = document.documentElement;
-    if (!isForeground) {
-      delete docEl.dataset.theWorldSkyPhase;
-      delete docEl.dataset.theWorldContrast;
+    if (!isForeground || store.entryCanceling) {
+      setWorldDocumentSkyClaim("stage", null);
       return;
     }
-    docEl.dataset.theWorldSkyPhase = hudSkyPhase;
-    if (store.displayContrast === "high") {
-      docEl.dataset.theWorldContrast = "high";
-    } else {
-      delete docEl.dataset.theWorldContrast;
-    }
+    setWorldDocumentSkyClaim("stage", {
+      skyPhase: hudSkyPhase,
+      highContrast: store.displayContrast === "high",
+    });
     return () => {
-      delete docEl.dataset.theWorldSkyPhase;
-      delete docEl.dataset.theWorldContrast;
+      setWorldDocumentSkyClaim("stage", null);
     };
-  }, [hudSkyPhase, isForeground, store.displayContrast]);
+  }, [hudSkyPhase, isForeground, store.displayContrast, store.entryCanceling]);
 
   useEffect(() => {
     runtimeRef.current?.setPhotoFov?.(store.photoMode ? store.photoFov : null);
@@ -2891,11 +2877,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!isForeground) return;
     const docEl = document.documentElement;
     const prevAvatarPacing = docEl.dataset.avatarPacing;
-    docEl.dataset.theWorldOpen = "true";
     docEl.dataset.avatarPacing = "stepped";
 
     const restoreDocAttrs = () => {
-      delete docEl.dataset.theWorldOpen;
       if (prevAvatarPacing === undefined) {
         delete docEl.dataset.avatarPacing;
       } else {
@@ -6593,10 +6577,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !store.standupOpen
     && !pondViewOpen;
 
+  const entryLoadingHidden =
+    store.lifecycle === "diving"
+    && (store.entryCanceling || (!store.resumeDive && store.entryStage !== "revealing" && store.entryStage !== "ready"));
+  const entryRevealing =
+    store.lifecycle === "diving"
+    && !store.entryCanceling
+    && store.entryStage === "revealing";
+  const reducedMotion = deps.isReducedMotion();
+
   return (
     <div
       ref={rootRef}
-      className={`the-world-root${isSuspended ? " is-suspended" : ""}${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${worldDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      className={`the-world-root${isSuspended ? " is-suspended" : ""}${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}${entryLoadingHidden ? " is-entry-loading" : ""}${entryRevealing ? " is-entry-revealing" : ""}${entryRevealing && reducedMotion ? " is-reduced-motion" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${worldDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
       data-world-lifecycle={store.lifecycle}
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}

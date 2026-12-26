@@ -934,7 +934,7 @@ describe("the-world engine resource cleanup", () => {
       expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
       expect(store.getWorldStoreSnapshot().entryProgress).toBe(1);
 
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(600);
       expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
       expect(store.getWorldStoreSnapshot().entryStage).toBe("ready");
 
@@ -960,6 +960,24 @@ describe("the-world engine resource cleanup", () => {
       store.reportWorldEntryProgress({ stage: "loading_buildings", progress: 0.85, completedCount: 10, totalCount: 12 });
       vi.advanceTimersByTime(2_000);
       expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+      // 4. Canceling cold entry during loading ignores a late ready signal during the 180ms fade,
+      //    and re-entering mid-fade starts a clean fresh cold entry.
+      const genBeforeCancel = store.getWorldStoreSnapshot().entryGeneration;
+      store.cancelColdWorldEntry({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().entryCanceling).toBe(true);
+      store.beginWorldEntryReveal({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().entryStage).not.toBe("revealing");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().entryCanceling).toBe(false);
+      expect(store.getWorldStoreSnapshot().entryGeneration).toBe(genBeforeCancel + 1);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("loading_module");
+
+      // Cancel completes cleanly after 180ms without entering escaping.
+      store.cancelColdWorldEntry({ reducedMotion: false });
+      vi.advanceTimersByTime(180);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("closed");
+      expect(store.getWorldStoreSnapshot().entryCanceling).toBe(false);
 
       store.unloadTheWorld();
     } finally {

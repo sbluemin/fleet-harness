@@ -5209,8 +5209,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       renderer.initTexture(tex);
     }
     // 첫 tick() 진입 시 각 서브시스템 update()·프러스텀 동기화가 visible을 뒤집어
-    // 1차 컴파일을 우회하는 일이 없도록 dt=0으로 초기 가시 상태를 맞춘다.
+    // 1차 컴파일을 우회하는 일이 없도록 목표 시간대·날씨를 즉시 맞춘 뒤 dt=0으로 초기 가시 상태를 맞춘다.
     playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
+    skyLighting.snap(currentTimeMode, 0);
     skyLighting.update(0, 0, currentTimeMode, playerPosVec, commanderPositions, camera.quaternion, camera.position);
     livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
     livingWorkflowCtx.snowFactor = currentWeather === "snow" ? 1 : 0;
@@ -5929,6 +5930,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         setRainAmbience(false);
       } else if (prevLifecycle === "suspended" || prevLifecycle === "closed") {
         syncSize();
+        if (prevLifecycle === "suspended") {
+          playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
+          skyLighting.snap(currentTimeMode, elapsed);
+          skyLighting.update(0, elapsed, currentTimeMode, playerPosVec, commanderPositions, camera.quaternion, camera.position);
+        }
         resumePendingTier2Prewarm();
         if (prewarmCompleted && initialBuildingsReady && !loopStarted && shouldRunLoop()) {
           startLoop();
