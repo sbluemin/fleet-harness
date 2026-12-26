@@ -414,6 +414,34 @@ describe("AddHostDialog", () => {
     expect(getCard()).toBeNull();
   });
 
+  it("keeps the picked row apart from a namesake, and opens the failed server its notice names", async () => {
+    const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
+    const connect = vi.fn(async () => null);
+    const bundle = slotsWith({ withManaged: true });
+    Object.assign(bundle.managed!, { servers: { jobs, candidates: async () => [{ address: "ubuntu", detail: "dev@10.0.4.12", via: "ssh" }, { address: "ubuntu", detail: null, via: "wsl" }], connect, trust: vi.fn(), dismiss: vi.fn(), setAutostart: vi.fn() } });
+    await open(bundle);
+    await click(".add-host-known li:nth-child(2) button");
+    expect(getCard().querySelector(".add-host-lede")?.textContent).toBe(screenKo["screen.addDialog.planWsl"]);
+    await click(".add-host-submit");
+    expect(connect).not.toHaveBeenCalled();
+    expect(getCard()).toBeNull();
+    act(() => { openAddServerModal(); });
+    await flushUi();
+    await click(".add-host-known li:nth-child(1) button");
+    await click(".add-host-submit");
+    expect(connect).toHaveBeenCalledWith("ubuntu");
+
+    act(() => { closeAddServerModal(); });
+    await act(async () => { jobs.set([
+      { address: "newer", step: "install", stepStartedAt: Date.now(), result: null },
+      { address: "older", step: "check", stepStartedAt: Date.now(), result: { ok: false, failure: { reason: "unreachable" } } },
+    ]); });
+    await act(async () => { root.querySelector<HTMLButtonElement>(".add-host-notice-open")!.click(); });
+    await flushUi();
+    expect(getCard().dataset.view).toBe("failed");
+    expect(getCard().getAttribute("aria-label")).toContain(screenKo["screen.addDialog.failed.unreachable.title"].replace("{name}", "older"));
+  });
+
   it("hands a picked WSL distribution to the runtime's own flow and comes back from it, in Settings too", async () => {
     const bundle = slotsWith({ withManaged: true });
     const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);

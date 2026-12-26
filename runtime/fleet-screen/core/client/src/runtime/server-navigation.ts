@@ -29,16 +29,20 @@ export type AddServerModalStep = "choose" | "link";
 
 export interface OpenAddServerModalOptions {
   readonly initialStep?: AddServerModalStep;
+  /** 이 서버의 설치 일감부터 보여 준다. 생략하면 가장 최근 일감이다. */
+  readonly jobAddress?: string;
 }
 
 export interface AddServerModalState {
   readonly open: boolean;
   readonly initialStep: AddServerModalStep;
+  readonly jobAddress: string | null;
 }
 
 const CLOSED_ADD_SERVER_MODAL: AddServerModalState = {
   open: false,
   initialStep: "choose",
+  jobAddress: null,
 };
 
 let addServerModalState: AddServerModalState = CLOSED_ADD_SERVER_MODAL;
@@ -141,11 +145,13 @@ export function openAddServerModal(options?: OpenAddServerModalOptions): void {
   if (
     addServerModalState.open
     && addServerModalState.initialStep === nextStep
+    && addServerModalState.jobAddress === (options?.jobAddress ?? null)
   ) {
     return;
   }
   addServerModalState = {
     open: true,
+    jobAddress: options?.jobAddress ?? null,
     initialStep: nextStep,
   };
   addServerModalListeners.emit();

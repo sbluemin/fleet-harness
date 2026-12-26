@@ -43,6 +43,8 @@ export interface AddHostDialogProps {
   readonly openerRef?: RefObject<HTMLElement | null>;
   /** 서버 목록과 SSH 없이 액세스 링크만 받는다(재페어링 등). */
   readonly linkOnly?: boolean;
+  /** 처음 보여 줄 설치 일감의 서버. 없으면 가장 최근 일감이다. */
+  readonly jobAddress?: string | null;
   /** WSL 흐름에서 뒤로 가기를 눌렀을 때 이 창을 다시 여는 콜백. */
   readonly onReopenFromManaged?: () => void;
 }
@@ -56,7 +58,7 @@ export interface AddHostDialogProps {
  *   목록에 넣는다.
  * - WSL 배포판을 고르면 런타임의 WSL 흐름으로 넘긴다. 배포판을 깨우는 확인은 그 흐름이 받는다.
  */
-export function AddHostDialog({ onClose, openerRef, linkOnly = false, onReopenFromManaged }: AddHostDialogProps) {
+export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress = null, onReopenFromManaged }: AddHostDialogProps) {
   const t = useT();
   const layerId = usePopupLayerId();
   const formId = useId();
@@ -67,9 +69,11 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, onReopenFr
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
 
   const [text, setText] = useState(() => draft);
+  // 목록에서 고른 항목. SSH 별칭과 WSL 배포판은 이름이 같을 수 있어 글자만으로는 되찾지 못한다.
+  const [chosen, setChosen] = useState<ServerSetupCandidate | null>(null);
   const [candidates, setCandidates] = useState<readonly ServerSetupCandidate[]>([]);
   // 창이 열릴 때 돌고 있거나 아직 보지 않은 일감이 있으면 그것부터 보여 준다.
-  const [address, setAddress] = useState<string | null>(() => setup?.jobs.get()[0]?.address ?? null);
+  const [address, setAddress] = useState<string | null>(() => jobAddress ?? setup?.jobs.get()[0]?.address ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AddHostError | null>(null);
   // 같은 링크로 다시 눌러 같은 코드가 돌아와도 포커스는 되돌려야 하므로, 실패는 코드가
@@ -146,7 +150,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, onReopenFr
 
   const value = text.trim();
   const isLink = setup === null || LINK_SCHEME.test(value);
-  const picked = isLink ? null : candidates.find((entry) => entry.address === value) ?? null;
+  const picked = isLink ? null : chosen ?? candidates.find((entry) => entry.address === value) ?? null;
   const listed = setup === null || isLink || picked ? [] : candidates.filter((entry) => `${entry.address} ${entry.detail ?? ""}`.toLowerCase().includes(value.toLowerCase()));
 
   const update = (next: string) => {
@@ -154,6 +158,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, onReopenFr
     // 서버 주소는 비밀이 아니지만 다음에 열 때 옛 주소가 남아 있을 까닭도 없다. 링크만 되살린다.
     draft = LINK_SCHEME.test(line.trim()) || setup === null ? line : "";
     setText(line);
+    setChosen(null);
     setError(null);
   };
   const fail = (cause: AddHostError) => {
@@ -275,7 +280,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, onReopenFr
                 <ul className="add-host-known" aria-label={t("screen.addDialog.known")}>
                   {listed.map((entry) => (
                     <li key={`${entry.via}:${entry.address}`}>
-                      <button type="button" disabled={busy} onClick={() => { update(entry.address); inputRef.current?.focus(); }}>
+                      <button type="button" disabled={busy} onClick={() => { update(entry.address); setChosen(entry); inputRef.current?.focus(); }}>
                         <span>{entry.address}</span>
                         <small>{entry.via === "wsl" ? t("screen.addDialog.wslDetail") : entry.detail}</small>
                       </button>
@@ -424,7 +429,7 @@ function SetupAutostart({ target, initial }: { readonly target: string; readonly
 }
 
 /** 창을 닫은 뒤 끝난 실패를 알린다. 성공은 사이드바에 콘솔이 나타나는 것으로 충분하다. */
-export function ServerSetupNotice({ onOpen }: { readonly onOpen: () => void }) {
+export function ServerSetupNotice({ onOpen }: { readonly onOpen: (address: string) => void }) {
   const t = useT();
   const setup = useOptionalScreenRuntime()?.slots.shell.managed?.servers ?? null;
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
@@ -433,7 +438,7 @@ export function ServerSetupNotice({ onOpen }: { readonly onOpen: () => void }) {
   return (
     <div className="screen-add-notice" role="alert">
       <span>{t("screen.addDialog.notice", { name: failed.address })}</span>
-      <button type="button" className="add-host-notice-open" onClick={onOpen}>{t("screen.addDialog.noticeOpen")}</button>
+      <button type="button" className="add-host-notice-open" onClick={() => onOpen(failed.address)}>{t("screen.addDialog.noticeOpen")}</button>
       <button type="button" onClick={() => setup.dismiss(failed.address)} aria-label={t("common.dismiss")}>×</button>
     </div>
   );
