@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import type { FloatingWidgetArrival, FloatingWidgetArrivalsCapability, FloatingWidgetAwaiting, FloatingWidgetAwaitingsCapability, FloatingWidgetComposerCapability, FloatingWidgetContext, FloatingWidgetDeparture, FloatingWidgetDeparturesCapability, FloatingWidgetDescriptor, FloatingWidgetFleetSignals, FloatingWidgetKeepOutCapability, FloatingWidgetObjectiveRecordsCapability, FloatingWidgetRect, FloatingWidgetSignalsCapability } from "../../../../features/workspace/shared/floating.js";
+import type { FloatingWidgetArrival as WidgetObjective, FloatingWidgetAwaiting, FloatingWidgetComposerCapability, FloatingWidgetContext, FloatingWidgetDescriptor, FloatingWidgetFleetSignals, FloatingWidgetKeepOutCapability, FloatingWidgetObjectiveRecordsCapability, FloatingWidgetRect, FloatingWidgetSignalsCapability } from "../../../../features/workspace/shared/floating.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 
@@ -16,9 +16,9 @@ export function FloatingWidgetLayer() {
   const language = useConsoleLocale();
   const navigate = useNavigate();
   const capabilities = useMemo(() => createHostCapabilities(), []);
-  const arrivals = useMemo(() => createManagedArrivalsCapability(), []);
-  const departures = useMemo(() => createManagedDeparturesCapability(), []);
-  const awaitings = useMemo(() => createManagedAwaitingsCapability(), []);
+  const arrivals = useMemo(() => createMarkedObjectives(getIdleArrivalIds, subscribeIdleArrival), []);
+  const departures = useMemo(() => createMarkedObjectives(getDepartureIds, subscribeDeparture), []);
+  const awaitings = useMemo(() => createAwaitingObjectives(), []);
   const keepOut = useMemo(() => createManagedKeepOutCapability(), []);
   const signals = useMemo(() => createManagedSignalsCapability(), []);
   useEffect(() => () => arrivals.dispose(), [arrivals]);
@@ -71,41 +71,32 @@ function FloatingWidget({ descriptor, context }: {
   return <>{descriptor.render(context)}</>;
 }
 
-interface ManagedArrivalsCapability {
-  readonly capability: FloatingWidgetArrivalsCapability;
-  readonly dispose: () => void;
-}
+type SubscribeChange = (notify: () => void) => () => void;
 
-function createManagedArrivalsCapability(): ManagedArrivalsCapability {
+function createManagedSubscription<T>(
+  read: () => T,
+  equal: (previous: T, next: T) => boolean,
+  subscribeExtra?: SubscribeChange,
+) {
   const activeSubscriptions = new Set<() => void>();
 
-  const list = (): readonly FloatingWidgetArrival[] => {
-    const titlesById = new Map(getState().objectiveRecords.map((objectiveRecord) => [objectiveRecord.id, objectiveRecord.title]));
-    const arrivals: FloatingWidgetArrival[] = [];
-    for (const objectiveId of getIdleArrivalIds()) {
-      const title = titlesById.get(objectiveId);
-      if (title !== undefined) arrivals.push({ objectiveId, title });
-    }
-    return arrivals;
-  };
-
-  const subscribe: FloatingWidgetArrivalsCapability["subscribe"] = (listener) => {
-    let previous = list();
+  const subscribe = (listener: (value: T) => void) => {
+    let previous = read();
     let active = true;
 
     const notifyIfChanged = () => {
-      const next = list();
-      if (arrivalsEqual(previous, next)) return;
+      const next = read();
+      if (equal(previous, next)) return;
       previous = next;
       listener(next);
     };
 
-    const unsubscribeIdleArrival = subscribeIdleArrival(notifyIfChanged);
+    const unsubscribeExtra = subscribeExtra?.(notifyIfChanged);
     const unsubscribeStore = subscribeStore(notifyIfChanged);
     const unsubscribe = () => {
       if (!active) return;
       active = false;
-      unsubscribeIdleArrival();
+      unsubscribeExtra?.();
       unsubscribeStore();
       activeSubscriptions.delete(unsubscribe);
     };
@@ -121,82 +112,40 @@ function createManagedArrivalsCapability(): ManagedArrivalsCapability {
   };
 
   return {
-    capability: { list, subscribe },
+    subscribe,
     dispose: () => {
       for (const unsubscribe of [...activeSubscriptions]) unsubscribe();
     },
   };
 }
 
-interface ManagedDeparturesCapability {
-  readonly capability: FloatingWidgetDeparturesCapability;
-  readonly dispose: () => void;
+function createObjectiveList(
+  list: () => readonly WidgetObjective[],
+  subscribeMarks?: SubscribeChange,
+) {
+  const { subscribe, dispose } = createManagedSubscription(list, objectivesEqual, subscribeMarks);
+  return { capability: { list, subscribe }, dispose };
 }
 
-function createManagedDeparturesCapability(): ManagedDeparturesCapability {
-  const activeSubscriptions = new Set<() => void>();
-
-  const list = (): readonly FloatingWidgetDeparture[] => {
+function createMarkedObjectives(getIds: () => ReadonlySet<string>, subscribeMarks: SubscribeChange) {
+  const list = (): readonly WidgetObjective[] => {
     const titlesById = new Map(getState().objectiveRecords.map((objectiveRecord) => [objectiveRecord.id, objectiveRecord.title]));
-    const departures: FloatingWidgetDeparture[] = [];
-    for (const objectiveId of getDepartureIds()) {
+    const objectives: WidgetObjective[] = [];
+    for (const objectiveId of getIds()) {
       const title = titlesById.get(objectiveId);
-      if (title !== undefined) departures.push({ objectiveId, title });
+      if (title !== undefined) objectives.push({ objectiveId, title });
     }
-    return departures;
+    return objectives;
   };
 
-  const subscribe: FloatingWidgetDeparturesCapability["subscribe"] = (listener) => {
-    let previous = list();
-    let active = true;
-
-    const notifyIfChanged = () => {
-      const next = list();
-      if (arrivalsEqual(previous, next)) return;
-      previous = next;
-      listener(next);
-    };
-
-    const unsubscribeDeparture = subscribeDeparture(notifyIfChanged);
-    const unsubscribeStore = subscribeStore(notifyIfChanged);
-    const unsubscribe = () => {
-      if (!active) return;
-      active = false;
-      unsubscribeDeparture();
-      unsubscribeStore();
-      activeSubscriptions.delete(unsubscribe);
-    };
-
-    activeSubscriptions.add(unsubscribe);
-    try {
-      listener(previous);
-    } catch (error) {
-      unsubscribe();
-      throw error;
-    }
-    return unsubscribe;
-  };
-
-  return {
-    capability: { list, subscribe },
-    dispose: () => {
-      for (const unsubscribe of [...activeSubscriptions]) unsubscribe();
-    },
-  };
-}
-
-interface ManagedAwaitingsCapability {
-  readonly capability: FloatingWidgetAwaitingsCapability;
-  readonly dispose: () => void;
+  return createObjectiveList(list, subscribeMarks);
 }
 
 /**
  * 입력·승인을 기다리는 Objective의 정체를 넘긴다. 집계(signals.awaiting)만으로는 위젯이
  * "누가" 기다리는지 말할 수 없어 알림이 자세 하나로 끝난다 — 도착·출발과 같은 원장 계약이다.
  */
-function createManagedAwaitingsCapability(): ManagedAwaitingsCapability {
-  const activeSubscriptions = new Set<() => void>();
-
+function createAwaitingObjectives() {
   const list = (): readonly FloatingWidgetAwaiting[] => {
     const state = getState();
     const awaitings: FloatingWidgetAwaiting[] = [];
@@ -207,38 +156,7 @@ function createManagedAwaitingsCapability(): ManagedAwaitingsCapability {
     return awaitings;
   };
 
-  const subscribe: FloatingWidgetAwaitingsCapability["subscribe"] = (listener) => {
-    let previous = list();
-    let active = true;
-    const notifyIfChanged = () => {
-      const next = list();
-      if (arrivalsEqual(previous, next)) return;
-      previous = next;
-      listener(next);
-    };
-    const unsubscribeStore = subscribeStore(notifyIfChanged);
-    const unsubscribe = () => {
-      if (!active) return;
-      active = false;
-      unsubscribeStore();
-      activeSubscriptions.delete(unsubscribe);
-    };
-    activeSubscriptions.add(unsubscribe);
-    try {
-      listener(previous);
-    } catch (error) {
-      unsubscribe();
-      throw error;
-    }
-    return unsubscribe;
-  };
-
-  return {
-    capability: { list, subscribe },
-    dispose: () => {
-      for (const unsubscribe of [...activeSubscriptions]) unsubscribe();
-    },
-  };
+  return createObjectiveList(list);
 }
 
 interface ManagedKeepOutCapability {
@@ -378,51 +296,18 @@ function signalsEqual(left: FloatingWidgetFleetSignals, right: FloatingWidgetFle
 // 함대 신호는 Objective 스토어와 OS 모션 환경에서 바뀐다.
 // 완료 도착은 arrivals 채널이 따로 전하므로 여기 집계에 섞지 않는다.
 function createManagedSignalsCapability(): ManagedSignalsCapability {
-  const activeSubscriptions = new Set<() => void>();
-
-  const subscribe: FloatingWidgetSignalsCapability["subscribe"] = (listener) => {
-    let previous = readFleetSignals();
-    let active = true;
-
-    const notifyIfChanged = () => {
-      const next = readFleetSignals();
-      if (signalsEqual(previous, next)) return;
-      previous = next;
-      listener(next);
-    };
-
+  const { subscribe, dispose } = createManagedSubscription(readFleetSignals, signalsEqual, (notifyIfChanged) => {
     const motionQuery = reducedMotionMediaQuery();
     motionQuery?.addEventListener("change", notifyIfChanged);
-    const unsubscribeStore = subscribeStore(notifyIfChanged);
-    const unsubscribe = () => {
-      if (!active) return;
-      active = false;
-      motionQuery?.removeEventListener("change", notifyIfChanged);
-      unsubscribeStore();
-      activeSubscriptions.delete(unsubscribe);
-    };
+    return () => motionQuery?.removeEventListener("change", notifyIfChanged);
+  });
 
-    activeSubscriptions.add(unsubscribe);
-    try {
-      listener(previous);
-    } catch (error) {
-      unsubscribe();
-      throw error;
-    }
-    return unsubscribe;
-  };
-
-  return {
-    capability: { read: readFleetSignals, subscribe },
-    dispose: () => {
-      for (const unsubscribe of [...activeSubscriptions]) unsubscribe();
-    },
-  };
+  return { capability: { read: readFleetSignals, subscribe }, dispose };
 }
 
-function arrivalsEqual(
-  left: readonly FloatingWidgetArrival[],
-  right: readonly FloatingWidgetArrival[],
+function objectivesEqual(
+  left: readonly WidgetObjective[],
+  right: readonly WidgetObjective[],
 ): boolean {
   return left.length === right.length
     && left.every((arrival, index) => (
