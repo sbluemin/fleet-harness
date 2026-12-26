@@ -68,65 +68,58 @@ export const CHROME_MCP_INSTRUCTIONS = [
 const TAB_ID = { type: "string" } as const;
 const GROUP_TITLE = { type: "string", maxLength: 80 } as const;
 
-const COMPACT_SCOPE = {
-  type: "object",
-  properties: {
+function closedObject<const P extends Record<string, unknown>>(
+  properties: P,
+  required?: readonly (keyof P & string)[],
+) {
+  return {
+    type: "object",
+    properties,
+    ...(required ? { required } : {}),
+    additionalProperties: false,
+  } as const;
+}
+
+function targetProperties() {
+  return {
     ref: { type: "string" },
     selector: { type: "string" },
     role: { type: "string" },
     name: { type: "string" },
     exact: { type: "boolean" },
-  },
-  additionalProperties: false,
-} as const;
+  } as const;
+}
 
-const COMPACT_TARGET = {
-  type: "object",
-  properties: {
-    ref: { type: "string" },
-    selector: { type: "string" },
-    role: { type: "string" },
-    name: { type: "string" },
-    exact: { type: "boolean" },
-    within: {
-      ...COMPACT_SCOPE,
-      properties: {
-        ...COMPACT_SCOPE.properties,
-        cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 } },
-      },
-    },
-  },
-  additionalProperties: false,
-} as const;
+const COMPACT_SCOPE = closedObject(targetProperties());
 
-const COMPACT_CONDITION = {
-  type: "object",
-  properties: {
-    target: COMPACT_TARGET,
-    state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] },
-    attribute: { type: "string" },
-    equals: { type: "string" },
-    value: { type: "string" },
-    text: { type: "string" },
-    text_contains: { type: "string" },
-    url: { type: "string" },
-    url_prefix: { type: "string" },
-    url_contains: { type: "string" },
-  },
-  additionalProperties: false,
-} as const;
+const COMPACT_TARGET = closedObject({
+  ...targetProperties(),
+  within: closedObject({
+    ...COMPACT_SCOPE.properties,
+    cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 } },
+  }),
+});
 
-const COMPACT_WAIT_CONDITION = {
-  type: "object",
-  properties: {
-    ...COMPACT_CONDITION.properties,
-    network_url_contains: { type: "string" },
-    status_min: { type: "integer", minimum: 100, maximum: 599 },
-    status_max: { type: "integer", minimum: 100, maximum: 599 },
-    network_idle_ms: { type: "integer", minimum: 0, maximum: 10000 },
-  },
-  additionalProperties: false,
-} as const;
+const COMPACT_CONDITION = closedObject({
+  target: COMPACT_TARGET,
+  state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] },
+  attribute: { type: "string" },
+  equals: { type: "string" },
+  value: { type: "string" },
+  text: { type: "string" },
+  text_contains: { type: "string" },
+  url: { type: "string" },
+  url_prefix: { type: "string" },
+  url_contains: { type: "string" },
+});
+
+const COMPACT_WAIT_CONDITION = closedObject({
+  ...COMPACT_CONDITION.properties,
+  network_url_contains: { type: "string" },
+  status_min: { type: "integer", minimum: 100, maximum: 599 },
+  status_max: { type: "integer", minimum: 100, maximum: 599 },
+  network_idle_ms: { type: "integer", minimum: 0, maximum: 10000 },
+});
 
 interface ChromeToolSpec {
   readonly id: string;
@@ -142,308 +135,213 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   {
     id: "observe",
     description: "Same as fleet-browser observe (snapshot/delta via since/element state/form_errors) on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: {
-        target: COMPACT_TARGET,
-        within: COMPACT_TARGET,
-        since: { type: "string" },
-        form_errors: { type: "boolean" },
-        filter: { type: "string", enum: ["interactive", "all"] },
-        max_depth: { type: "integer", minimum: 0, maximum: 100 },
-        max_chars: { type: "integer", minimum: 200, maximum: 50000 },
-        attributes: { type: "array", maxItems: 20, items: { type: "string" } },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      target: COMPACT_TARGET,
+      within: COMPACT_TARGET,
+      since: { type: "string" },
+      form_errors: { type: "boolean" },
+      filter: { type: "string", enum: ["interactive", "all"] },
+      max_depth: { type: "integer", minimum: 0, maximum: 100 },
+      max_chars: { type: "integer", minimum: 200, maximum: 50000 },
+      attributes: { type: "array", maxItems: 20, items: { type: "string" } },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "act",
     description: "Same as fleet-browser act on Chrome tab. upload requires Chrome file-URL access if local.",
-    parameters: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] },
-        target: COMPACT_TARGET,
-        value: { type: "string" },
-        submit_key: { type: "string" },
-        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } },
-        expect: COMPACT_CONDITION,
-        timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
-        observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
-        observe_within: COMPACT_SCOPE,
-        observe_max_chars: { type: "integer", minimum: 200, maximum: 50000 },
-        tabId: TAB_ID,
-      },
-      required: ["action", "target"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] },
+      target: COMPACT_TARGET,
+      value: { type: "string" },
+      submit_key: { type: "string" },
+      files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } },
+      expect: COMPACT_CONDITION,
+      timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
+      observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
+      observe_within: COMPACT_SCOPE,
+      observe_max_chars: { type: "integer", minimum: 200, maximum: 50000 },
+      tabId: TAB_ID,
+    }, ["action", "target"]),
   },
   {
     id: "wait_for",
     description: "Same as fleet-browser wait_for on Chrome tab. Element checks require target.",
-    parameters: {
-      type: "object",
-      properties: {
-        condition: COMPACT_WAIT_CONDITION,
-        timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
-        require_match: { type: "boolean" },
-        tabId: TAB_ID,
-      },
-      required: ["condition"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      condition: COMPACT_WAIT_CONDITION,
+      timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
+      require_match: { type: "boolean" },
+      tabId: TAB_ID,
+    }, ["condition"]),
   },
   {
     id: "capture",
     description: `JPEG screenshot (optional [x,y,w,h] region in viewport CSS pixels). hideOverlay:true omits Fleet controls. For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
-    parameters: {
-      type: "object",
-      properties: {
-        tabId: TAB_ID,
-        render: { type: "boolean" },
-        hideOverlay: { type: "boolean" },
-        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      tabId: TAB_ID,
+      render: { type: "boolean" },
+      hideOverlay: { type: "boolean" },
+      region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+    }),
   },
   {
     id: "navigate",
     description: "Navigate the target tab, keeping its document at the same URL. Ask before refreshing and use url 'reload' explicitly. Without a target or selection, reuse a free group tab at that URL or open a grouped tab. relatedTabs lists tabs already open on that site.",
-    parameters: {
-      type: "object",
-      properties: {
-        url: { type: "string" },
-        groupTitle: GROUP_TITLE,
-        tabId: TAB_ID,
-      },
-      required: ["url"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      url: { type: "string" },
+      groupTitle: GROUP_TITLE,
+      tabId: TAB_ID,
+    }, ["url"]),
   },
   {
     id: "computer",
     description: "Same as fleet-browser computer on Chrome tab via CDP.",
-    parameters: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
-        coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
-        start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
-        text: { type: "string" },
-        scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
-        scroll_amount: { type: "number" },
-        ref: { type: "string" },
-        duration: { type: "number" },
-        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
-        prompt_text: { type: "string" },
-        tabId: TAB_ID,
-      },
-      required: ["action"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
+      coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+      start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+      text: { type: "string" },
+      scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
+      scroll_amount: { type: "number" },
+      ref: { type: "string" },
+      duration: { type: "number" },
+      region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+      prompt_text: { type: "string" },
+      tabId: TAB_ID,
+    }, ["action"]),
   },
   {
     id: "read_page",
     description: "Same as fleet-browser read_page on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: {
-        filter: { type: "string", enum: ["interactive", "all"] },
-        since: { type: "string" },
-        max_chars: { type: "number" },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      filter: { type: "string", enum: ["interactive", "all"] },
+      since: { type: "string" },
+      max_chars: { type: "number" },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "find",
     description: "Same as fleet-browser find (query or ref) on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: {
-        query: { type: "string", minLength: 1, maxLength: 400 },
-        ref: { type: "string", minLength: 1, maxLength: 128 },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      query: { type: "string", minLength: 1, maxLength: 400 },
+      ref: { type: "string", minLength: 1, maxLength: 128 },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "form_input",
     description: "Same as fleet-browser form_input on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: {
-        ref: { type: "string" },
-        value: { type: "string" },
-        tabId: TAB_ID,
-      },
-      required: ["ref", "value"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      ref: { type: "string" },
+      value: { type: "string" },
+      tabId: TAB_ID,
+    }, ["ref", "value"]),
   },
   {
     id: "get_page_text",
     description: "Same as fleet-browser get_page_text on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: { tabId: TAB_ID },
-      additionalProperties: false,
-    },
+    parameters: closedObject({ tabId: TAB_ID }),
   },
   {
     id: "read_console_messages",
     description: "Same as fleet-browser read_console_messages (captures after debugger attach).",
-    parameters: {
-      type: "object",
-      properties: {
-        pattern: { type: "string" },
-        limit: { type: "number" },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      pattern: { type: "string" },
+      limit: { type: "number" },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "read_network_requests",
     description: "Same as fleet-browser read_network_requests (captures after debugger attach).",
-    parameters: {
-      type: "object",
-      properties: {
-        pattern: { type: "string" },
-        resourceType: { type: "string" },
-        errors_only: { type: "boolean" },
-        includeDataUrls: { type: "boolean" },
-        limit: { type: "number" },
-        requestId: { type: "string" },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      pattern: { type: "string" },
+      resourceType: { type: "string" },
+      errors_only: { type: "boolean" },
+      includeDataUrls: { type: "boolean" },
+      limit: { type: "number" },
+      requestId: { type: "string" },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "javascript_tool",
     description: "Same as fleet-browser javascript_tool on Chrome tab.",
-    parameters: {
-      type: "object",
-      properties: {
-        code: { type: "string", minLength: 1, maxLength: 20_000 },
-        tabId: TAB_ID,
-      },
-      required: ["code"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      code: { type: "string", minLength: 1, maxLength: 20_000 },
+      tabId: TAB_ID,
+    }, ["code"]),
   },
   {
     id: "resize_window",
     description: "Emulate viewport/colorScheme on one Chrome tab via CDP. Compare device width/height with page CSS dimensions. Chrome recordings split when captured pixel dimensions change.",
-    parameters: {
-      type: "object",
-      properties: {
-        preset: { type: "string", enum: ["mobile", "tablet", "desktop"] },
-        width: { type: "number" },
-        height: { type: "number" },
-        colorScheme: { type: "string", enum: ["light", "dark", "system"] },
-        tabId: TAB_ID,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      preset: { type: "string", enum: ["mobile", "tablet", "desktop"] },
+      width: { type: "number" },
+      height: { type: "number" },
+      colorScheme: { type: "string", enum: ["light", "dark", "system"] },
+      tabId: TAB_ID,
+    }),
   },
   {
     id: "tabs_context",
     description: "List group tabs. Omit shared to stay in the current group. shared:true claims the shared group for you alone and confines all your fleet-chrome calls to it across turns. When done, use shared:false to release it and return to your default group. all:true includes other permitted user tabs for unrestricted sessions. Use tabs_select before acting on a user tab.",
-    parameters: {
-      type: "object",
-      properties: { all: { type: "boolean" }, shared: { type: "boolean" } },
-      additionalProperties: false,
-    },
+    parameters: closedObject({ all: { type: "boolean" }, shared: { type: "boolean" } }),
   },
   {
     id: "tabs_create",
     description: "Always open a new background tab in your Chrome group, even if the page is already open. relatedTabs lists tabs already open on that site.",
-    parameters: {
-      type: "object",
-      properties: {
-        url: { type: "string" },
-        groupTitle: GROUP_TITLE,
-      },
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      url: { type: "string" },
+      groupTitle: GROUP_TITLE,
+    }),
   },
   {
     id: "tabs_close",
     description: "Close an accessible Chrome tab. Refuses user tabs unless force:true.",
-    parameters: {
-      type: "object",
-      properties: {
-        tabId: { type: "string" },
-        force: { type: "boolean" },
-      },
-      required: ["tabId"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      tabId: { type: "string" },
+      force: { type: "boolean" },
+    }, ["tabId"]),
   },
   {
     id: "tabs_select",
     description: "Select a Chrome tab privately for control and capture. show:true activates it only for a user-requested handoff. groupTitle updates the task.",
-    parameters: {
-      type: "object",
-      properties: {
-        tabId: { type: "string" },
-        show: { type: "boolean" },
-        groupTitle: GROUP_TITLE,
-      },
-      required: ["tabId"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      tabId: { type: "string" },
+      show: { type: "boolean" },
+      groupTitle: GROUP_TITLE,
+    }, ["tabId"]),
   },
   {
     id: "compare_tabs",
     description: "Same as fleet-browser compare_tabs on two Chrome tabs.",
-    parameters: {
-      type: "object",
-      properties: {
-        left_tab_id: { type: "string", minLength: 1 },
-        right_tab_id: { type: "string", minLength: 1 },
-        kind: { type: "string", enum: ["element_state", "page_dimensions"] },
-        target: COMPACT_TARGET,
-        attributes: { type: "array", maxItems: 20, items: { type: "string" } },
-        fields: { type: "array", maxItems: 20, items: { type: "string" } },
-        expect: { type: "string", enum: ["equal", "different"] },
-      },
-      required: ["left_tab_id", "right_tab_id", "kind"],
-      additionalProperties: false,
-    },
+    parameters: closedObject({
+      left_tab_id: { type: "string", minLength: 1 },
+      right_tab_id: { type: "string", minLength: 1 },
+      kind: { type: "string", enum: ["element_state", "page_dimensions"] },
+      target: COMPACT_TARGET,
+      attributes: { type: "array", maxItems: 20, items: { type: "string" } },
+      fields: { type: "array", maxItems: 20, items: { type: "string" } },
+      expect: { type: "string", enum: ["equal", "different"] },
+    }, ["left_tab_id", "right_tab_id", "kind"]),
   },
   {
     id: "browser_batch",
     description: "Run [{name,input}] sequentially on Chrome in one round trip; stops on first error. Optional compact_tabs.",
-    parameters: {
-      type: "object",
-      properties: {
-        actions: {
-          type: "array",
-          minItems: 1,
-          maxItems: 20,
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              input: { type: "object" },
-            },
-            required: ["name"],
-            additionalProperties: false,
-          },
-        },
-        compact_tabs: { type: "boolean" },
+    parameters: closedObject({
+      actions: {
+        type: "array",
+        minItems: 1,
+        maxItems: 20,
+        items: closedObject({
+          name: { type: "string" },
+          input: { type: "object" },
+        }, ["name"]),
       },
-      required: ["actions"],
-      additionalProperties: false,
-    },
+      compact_tabs: { type: "boolean" },
+    }, ["actions"]),
   },
 ];
 
