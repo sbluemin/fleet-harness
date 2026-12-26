@@ -3,6 +3,7 @@ import type { DesktopEntryFonts } from "@fleet-console/protocol/desktop";
 import type http from "node:http";
 
 import { DESKTOP_SCREEN_PERMISSION_PATH, DESKTOP_WINDOW_COMMAND_EVENTS_PATH, DESKTOP_WINDOW_COMMAND_PATH, isDesktopScreenPermissionSnapshot, isDesktopWindowCommandSnapshot, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopScreenPermissionSnapshot, type DesktopWindowCommand, type DesktopWindowCommandSnapshot } from "@fleet-console/protocol/desktop";
+import { catalogEntry } from "../transport/catalog-entry.js";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { ConsoleThemeId } from "../../../features/settings/host/settings-domain.js";
 
@@ -12,31 +13,24 @@ interface DesktopRouteContext {
   readonly pathname: string;
 }
 
+const desktopStrictGet = catalogEntry("Desktop", "GET", "origin-strict");
+const desktopStrictPut = catalogEntry("Desktop", "PUT", "origin-strict");
+const desktopStrictPost = catalogEntry("Desktop", "POST", "origin-strict");
+const desktopStrictStream = catalogEntry("Desktop", "GET", "origin-strict", "sse");
+
 export const DESKTOP_WINDOW_COMMAND_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "POST",
-    path: DESKTOP_WINDOW_COMMAND_PATH,
-    summary: "Ask the shell that owns this window to enter or leave native fullscreen, request macOS Accessibility permission, open Screen Recording settings, or tell it the freshly loaded screen has drawn its first data.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_WINDOW_COMMAND_PATH,
-    summary: "Read the window command snapshot (always empty; commands are never parked).",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_WINDOW_COMMAND_EVENTS_PATH,
-    summary: "Stream window commands the owning shell must perform.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "sse",
-  },
+  desktopStrictPost(
+    DESKTOP_WINDOW_COMMAND_PATH,
+    "Ask the shell that owns this window to enter or leave native fullscreen, request macOS Accessibility permission, open Screen Recording settings, or tell it the freshly loaded screen has drawn its first data.",
+  ),
+  desktopStrictGet(
+    DESKTOP_WINDOW_COMMAND_PATH,
+    "Read the window command snapshot (always empty; commands are never parked).",
+  ),
+  desktopStrictStream(
+    DESKTOP_WINDOW_COMMAND_EVENTS_PATH,
+    "Stream window commands the owning shell must perform.",
+  ),
 ];
 
 interface DesktopWindowCommandRouteDeps {
@@ -84,22 +78,14 @@ export function createDesktopWindowCommandRouter(deps: DesktopWindowCommandRoute
 }
 
 export const DESKTOP_SCREEN_PERMISSION_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: DESKTOP_SCREEN_PERMISSION_PATH,
-    summary: "Read the fixed screen-recording permission reason on the loopback listener. A same-origin page may omit Origin and prove itself with Sec-Fetch-Site; a cross-site read is refused.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "PUT",
-    path: DESKTOP_SCREEN_PERMISSION_PATH,
-    summary: "Record the screen-recording permission reason from the Desktop main process. The renderer cannot set it.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
+  desktopStrictGet(
+    DESKTOP_SCREEN_PERMISSION_PATH,
+    "Read the fixed screen-recording permission reason on the loopback listener. A same-origin page may omit Origin and prove itself with Sec-Fetch-Site; a cross-site read is refused.",
+  ),
+  desktopStrictPut(
+    DESKTOP_SCREEN_PERMISSION_PATH,
+    "Record the screen-recording permission reason from the Desktop main process. The renderer cannot set it.",
+  ),
 ];
 
 interface DesktopScreenPermissionRouteDeps {
@@ -238,14 +224,10 @@ export const DESKTOP_SHELL_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "loopback",
     transport: "http",
   },
-  {
-    method: "PUT",
-    path: DESKTOP_SHELL_PATH,
-    summary: "Publish the console the attached Desktop launched, so this window can go back to it.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
+  desktopStrictPut(
+    DESKTOP_SHELL_PATH,
+    "Publish the console the attached Desktop launched, so this window can go back to it.",
+  ),
 ];
 
 export function createDesktopShellRouter(deps: DesktopShellRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
@@ -431,30 +413,18 @@ interface DesktopThemeRouteContext {
 }
 
 export const DESKTOP_THEME_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: DESKTOP_THEME_PATH,
-    summary: "Get the Console-owned Desktop title bar and entry surface theme.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_THEME_EVENTS_PATH,
-    summary: "Stream server-confirmed Desktop title bar and entry surface theme changes.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "sse",
-  },
-  {
-    method: "PUT",
-    path: DESKTOP_THEME_OVERLAY_PATH,
-    summary: "Toggle transparent background for this window's Desktop title bar overlay while a full-bleed surface is open.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
+  desktopStrictGet(
+    DESKTOP_THEME_PATH,
+    "Get the Console-owned Desktop title bar and entry surface theme.",
+  ),
+  desktopStrictStream(
+    DESKTOP_THEME_EVENTS_PATH,
+    "Stream server-confirmed Desktop title bar and entry surface theme changes.",
+  ),
+  desktopStrictPut(
+    DESKTOP_THEME_OVERLAY_PATH,
+    "Toggle transparent background for this window's Desktop title bar overlay while a full-bleed surface is open.",
+  ),
 ];
 
 export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context: DesktopThemeRouteContext) => Promise<boolean> {
@@ -517,22 +487,14 @@ interface DesktopUpdateRouteDeps {
 }
 
 export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: DESKTOP_UPDATE_PATH,
-    summary: "Read the empty legacy Desktop update snapshot.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_UPDATE_EVENTS_PATH,
-    summary: "Serve the empty legacy Desktop update stream.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "sse",
-  },
+  desktopStrictGet(
+    DESKTOP_UPDATE_PATH,
+    "Read the empty legacy Desktop update snapshot.",
+  ),
+  desktopStrictStream(
+    DESKTOP_UPDATE_EVENTS_PATH,
+    "Serve the empty legacy Desktop update stream.",
+  ),
 ];
 
 export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (context: DesktopRouteContext) => boolean {
@@ -643,46 +605,26 @@ export function isDesktopShellUpdateCommandRequest(value: unknown): value is { r
 }
 
 export const DESKTOP_SHELL_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: DESKTOP_SHELL_UPDATE_PATH,
-    summary: "Read what the shell that owns this window knows about its own update.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "PUT",
-    path: DESKTOP_SHELL_UPDATE_PATH,
-    summary: "Publish the owning shell's own update state.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "POST",
-    path: DESKTOP_SHELL_UPDATE_COMMAND_PATH,
-    summary: "Ask the owning shell to check, download, or install its own update.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_SHELL_UPDATE_COMMAND_PATH,
-    summary: "Read the pending shell update command.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: DESKTOP_SHELL_UPDATE_COMMAND_EVENTS_PATH,
-    summary: "Stream shell update commands the owning shell must perform.",
-    category: "Desktop",
-    gate: "origin-strict",
-    transport: "sse",
-  },
+  desktopStrictGet(
+    DESKTOP_SHELL_UPDATE_PATH,
+    "Read what the shell that owns this window knows about its own update.",
+  ),
+  desktopStrictPut(
+    DESKTOP_SHELL_UPDATE_PATH,
+    "Publish the owning shell's own update state.",
+  ),
+  desktopStrictPost(
+    DESKTOP_SHELL_UPDATE_COMMAND_PATH,
+    "Ask the owning shell to check, download, or install its own update.",
+  ),
+  desktopStrictGet(
+    DESKTOP_SHELL_UPDATE_COMMAND_PATH,
+    "Read the pending shell update command.",
+  ),
+  desktopStrictStream(
+    DESKTOP_SHELL_UPDATE_COMMAND_EVENTS_PATH,
+    "Stream shell update commands the owning shell must perform.",
+  ),
 ];
 
 interface DesktopShellUpdateRouteDeps {

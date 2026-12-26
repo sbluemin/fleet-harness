@@ -530,5 +530,3 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
     },
   };
 }
-
-export type TheaterMetricsScanner = ReturnType<typeof createTheaterMetricsScanner>;

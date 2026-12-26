@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
+import { getT } from "../core/client/src/i18n/index.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import { projectObjectiveConversation } from "../features/workspace/client/command-board/command-board-conversation.js";
 import {
@@ -16,6 +17,7 @@ import {
 import {
   classifyObjectiveColumn,
   computeCommandBoardCounts,
+  batchDoneTargets,
   dispatchBatchDonePrompt,
   dispatchObjectivePrompt,
   selectTriageItems,
@@ -279,14 +281,13 @@ describe("command board unified triage contract", () => {
         makeCard("b-1", "done", { commodoreId: "comm-b" }),
         makeCard("b-2", "done", { commodoreId: "comm-b" }),
       ];
-      const count = await dispatchBatchDonePrompt(items, "완료된 목표들을 보관 처리해 줘.");
+      const count = await dispatchBatchDonePrompt(batchDoneTargets(items, getT("ko")), "완료된 목표들을 보관 처리해 줘.");
       expect(count).toBe(2);
       expect(sent).toHaveLength(2);
       expect(sent.map((r) => r.commodoreId)).toEqual(["comm-a", "comm-b"]);
-      for (const req of sent) {
-        expect(req.text).toBe("완료된 목표들을 보관 처리해 줘.");
-        expect(req.references).toBeUndefined();
-      }
+      expect(sent[0]!.text).toBe("완료된 목표들을 보관 처리해 줘.\nObjective a-1, Objective a-2, Objective a-3 외 12개");
+      expect(sent[1]!.text).toBe("완료된 목표들을 보관 처리해 줘.\nObjective b-1, Objective b-2");
+      for (const req of sent) expect(req.references).toBeUndefined();
     } finally {
       cleanup();
     }

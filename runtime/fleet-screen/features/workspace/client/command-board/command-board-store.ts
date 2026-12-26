@@ -442,7 +442,7 @@ export function useCommandBoardAsk(commodoreId: string) {
 }
 
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string; readonly clearCommodoreFilter?: boolean },
+  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
@@ -457,10 +457,13 @@ export function openCommandBoard(
   if (commodoreId) {
     // 사령관 목표 목록에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
     bucket.unifiedOnEntry = true;
+    const searchQuery = options?.searchQuery?.trim() ?? "";
     updateBucket(bucket, {
       open: true,
       selectedCommodores: new Set([commodoreId]),
       ...EMPTY_BOARD_CONDITIONS,
+      searchQuery,
+      searchOpen: !!searchQuery,
       selectedCardId: null,
       returnTarget: null,
     });

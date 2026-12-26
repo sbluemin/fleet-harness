@@ -38,7 +38,7 @@ import {
   isAgentLocked,
   isChromeViewLocked,
   shouldAutoCollapseRail,
-  shownSpaceOf,
+  spaceName,
   type PageAreaSize,
   type PendingNavigationKind,
 } from "./model.js";
@@ -514,6 +514,73 @@ function BrowserChromeInner({
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
 
+  // A create response and the active-tab snapshot can arrive in either order.
+  // Only the renderer that requested this specific blank tab may take focus.
+  const focusRequest = useRef(0);
+  const [focusTab, setFocusTab] = useState<string | null>(null);
+  useEffect(() => {
+    const doc = chromeRootRef.current?.ownerDocument;
+    const cancel = (): void => {
+      focusRequest.current += 1;
+      setFocusTab(null);
+    };
+    doc?.addEventListener("pointerdown", cancel, true);
+    doc?.addEventListener("keydown", cancel, true);
+    doc?.defaultView?.addEventListener("blur", cancel);
+    return () => {
+      focusRequest.current += 1;
+      doc?.removeEventListener("pointerdown", cancel, true);
+      doc?.removeEventListener("keydown", cancel, true);
+      doc?.defaultView?.removeEventListener("blur", cancel);
+    };
+  }, [state.surface.connectionId, state.surface.surfaceId, state.spaceId]);
+
+  const tabActions = useMemo<ChromeBridgeClient>(() => ({
+    ...actions,
+    async newTab(args) {
+      const request = ++focusRequest.current;
+      const id = await actions.newTab(args);
+      if (id && request === focusRequest.current) setFocusTab(id);
+      return id;
+    },
+  }), [actions]);
+
+  useLayoutEffect(() => {
+    if (!focusTab || activeTab?.id !== focusTab) return;
+    setFocusTab(null);
+    if (activeTab.url === "about:blank" && activeTab.spaceId === state.spaceId
+      && state.chrome?.available && !viewLocked && !agentLocked) {
+      submitApiRef.current?.focusInput();
+    }
+  }, [focusTab, activeTab, state.spaceId, state.chrome?.available, viewLocked, agentLocked]);
+
+  const controlActions = useMemo<ChromeBridgeClient>(() => ({
+    ...actions,
+    async setControl(args) {
+      const space = state.chrome?.spaces.find((item) => item.id === state.control?.spaceId);
+      const scope = await actions.setControl(args);
+      if (args.control === "return" && scope && space && mountedRef.current) {
+        showLocalToast("info", t(scope === "tab" ? "control.returnedTab" : "control.returnedSpace", {
+          name: spaceName(t, space),
+        }));
+      }
+      return scope;
+    },
+  }), [actions, state.chrome, state.control, showLocalToast, t]);
+
+  const incompleteBanner = state.incomplete && activeTab && !viewing ? (
+    <div className="fc-incomplete" role="alert">
+      <span>{t("page.incomplete")}</span>
+      <button
+        type="button"
+        disabled={state.busy || agentLocked || pendingNavKind !== null || activeTab.loading}
+        onClick={() => handleNavigate("reload")}
+      >
+        {t("page.retry")}
+      </button>
+    </div>
+  ) : null;
+
   // Measure the address strip width so narrow panes/windows collapse secondary buttons into `⋮`
   // before any control can invade the native leading/trailing title-bar cutout spacers.
   useLayoutEffect(() => {
@@ -536,10 +603,7 @@ function BrowserChromeInner({
     };
   }, [horizontal]);
 
-  const hasBgChip = useMemo(() => {
-    const curSpace = shownSpaceOf(state);
-    return backgroundActiveActionOf(curSpace, state.chrome?.activeTabId ?? null) !== null;
-  }, [state]);
+  const hasBgChip = useMemo(() => backgroundActiveActionOf(state) !== null, [state]);
 
   const hasViewportChip = useMemo(() => {
     const vp = activeTab?.viewport ?? state.chrome?.viewport ?? null;
@@ -732,6 +796,7 @@ function BrowserChromeInner({
     state.control?.targetScope ?? "",
     state.control?.targetTabId ?? "",
     crossSpaceHandoff?.spaceId ?? "",
+    incompleteBanner ? "incomplete" : "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",
     needsViewportPanOverlay ? `pan:${viewportPan.x},${viewportPan.y}` : "",
@@ -799,7 +864,7 @@ function BrowserChromeInner({
           <TabStrip
             state={state}
             t={t}
-            actions={actions}
+            actions={tabActions}
             activePopover={activePopover}
             onPopoverChange={handlePopoverChange}
             railRef={railRef}
@@ -825,6 +890,7 @@ function BrowserChromeInner({
             pendingNavKind={pendingNavKind}
             onNavigate={handleNavigate}
           />
+          {incompleteBanner}
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
               state={state}
@@ -866,6 +932,7 @@ function BrowserChromeInner({
             pendingNavKind={pendingNavKind}
             onNavigate={handleNavigate}
           />
+          {incompleteBanner}
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
               state={state}
@@ -879,7 +946,7 @@ function BrowserChromeInner({
             <TabStrip
               state={state}
               t={t}
-              actions={actions}
+              actions={tabActions}
               activePopover={activePopover}
               onPopoverChange={handlePopoverChange}
               railRef={railRef}
@@ -910,7 +977,7 @@ function BrowserChromeInner({
           autoCollapsed={railAutoCollapsed}
           state={state}
           t={t}
-          actions={actions}
+          actions={tabActions}
           railRect={railRect}
           closing={!flyoutOpen && flyoutClosing}
           onCollapseComplete={() => setFlyoutClosing(false)}
@@ -932,7 +999,7 @@ function BrowserChromeInner({
         <TabsContextMenu
           state={state}
           t={t}
-          actions={actions}
+          actions={tabActions}
           at={{ x: activePopover.x, y: activePopover.y }}
           tabId={activePopover.tabId}
           onClose={closePopover}
@@ -1165,7 +1232,7 @@ function BrowserChromeInner({
           state={state}
           control={state.control}
           t={t}
-          actions={actions}
+          actions={controlActions}
           pageRect={pageRect}
           viewportPan={viewportPan}
         />

@@ -1,5 +1,7 @@
 import {
   AdditiveBlending,
+  type Blending,
+  type BufferGeometry,
   Color,
   CylinderGeometry,
   DoubleSide,
@@ -10,6 +12,7 @@ import {
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
+  type Material,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -1278,6 +1281,16 @@ interface MemoryConsolidationAuraSlot {
   seed: number;
 }
 
+function createFxMaterial(opacity: number, blending: Blending, color = 0xffffff): MeshBasicMaterial {
+  return new MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    blending,
+    depthWrite: false,
+  });
+}
+
 export function createLivingWorkflowFx(
   scene: Scene,
   getGroundHeight: (x: number, z: number) => number = () => 0,
@@ -1285,6 +1298,23 @@ export function createLivingWorkflowFx(
   const root = new Group();
   root.name = "the-world-living-workflow-fx";
   scene.add(root);
+
+  function addInstances(
+    geometry: BufferGeometry,
+    material: Material,
+    capacity: number,
+    renderOrder?: number,
+    initialCount = 0,
+  ): InstancedMesh {
+    const mesh = new InstancedMesh(geometry, material, capacity);
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = initialCount;
+    mesh.visible = false;
+    if (renderOrder !== undefined) mesh.renderOrder = renderOrder;
+    root.add(mesh);
+    return mesh;
+  }
 
   // 1. 승인 대기 은은한 호박빛 등불 후광(지면 풀 + 1.9m 저고도 온기) · 상승 반딧불 입자 · 고도 비례 원거리 항공 비콘
   let currentGraphicsQuality: WorldGraphicsQuality = "auto";
@@ -1303,13 +1333,7 @@ export function createLivingWorkflowFx(
     vertexShader: LANTERN_HALO_GROUND_VERTEX,
     fragmentShader: LANTERN_HALO_GROUND_FRAGMENT,
   });
-  const lanternHaloInst = new InstancedMesh(lanternHaloGeo, lanternHaloMat, MAX_PILLARS);
-  lanternHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  lanternHaloInst.frustumCulled = false;
-  lanternHaloInst.count = 0;
-  lanternHaloInst.visible = false;
-  lanternHaloInst.renderOrder = 5;
-  root.add(lanternHaloInst);
+  const lanternHaloInst = addInstances(lanternHaloGeo, lanternHaloMat, MAX_PILLARS, 5);
 
   const lanternMistGeo = new CylinderGeometry(0.74, 1.32, 1.92, 22, 1, true);
   lanternMistGeo.translate(0, 0.96, 0);
@@ -1326,13 +1350,7 @@ export function createLivingWorkflowFx(
     vertexShader: LANTERN_MIST_VERTEX,
     fragmentShader: LANTERN_MIST_FRAGMENT,
   });
-  const lanternMistInst = new InstancedMesh(lanternMistGeo, lanternMistMat, MAX_PILLARS);
-  lanternMistInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  lanternMistInst.frustumCulled = false;
-  lanternMistInst.count = 0;
-  lanternMistInst.visible = false;
-  lanternMistInst.renderOrder = 6;
-  root.add(lanternMistInst);
+  const lanternMistInst = addInstances(lanternMistGeo, lanternMistMat, MAX_PILLARS, 6);
 
   const attentionFireflyGeo = new SphereGeometry(0.072, 7, 6);
   const attentionFireflyMat = new ShaderMaterial({
@@ -1346,17 +1364,12 @@ export function createLivingWorkflowFx(
     vertexShader: ATTENTION_FIREFLY_VERTEX,
     fragmentShader: ATTENTION_FIREFLY_FRAGMENT,
   });
-  const attentionFireflyInst = new InstancedMesh(
+  const attentionFireflyInst = addInstances(
     attentionFireflyGeo,
     attentionFireflyMat,
     MAX_ATTENTION_FIREFLIES,
+    7,
   );
-  attentionFireflyInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  attentionFireflyInst.frustumCulled = false;
-  attentionFireflyInst.count = 0;
-  attentionFireflyInst.visible = false;
-  attentionFireflyInst.renderOrder = 7;
-  root.add(attentionFireflyInst);
 
   // 원거리 식별용 3D 항공 비콘 (지상에서는 완전 비활성, 비행 고도에 비례해 단면·은은한 등불 링 톤으로 드러남)
   const aerialBeaconGeo = new CylinderGeometry(0.36, 0.78, 11.0, 22, 1, true);
@@ -1376,79 +1389,25 @@ export function createLivingWorkflowFx(
     vertexShader: LANTERN_MIST_VERTEX,
     fragmentShader: AERIAL_BEACON_FRAGMENT,
   });
-  const aerialBeaconInst = new InstancedMesh(aerialBeaconGeo, aerialBeaconMat, MAX_PILLARS);
-  aerialBeaconInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  aerialBeaconInst.frustumCulled = false;
-  aerialBeaconInst.count = 0;
-  aerialBeaconInst.visible = false;
-  aerialBeaconInst.renderOrder = 6;
-  root.add(aerialBeaconInst);
+  const aerialBeaconInst = addInstances(aerialBeaconGeo, aerialBeaconMat, MAX_PILLARS, 6);
 
   // 2. 별빛 전령 구슬 (본체 + 별꼬리 비즈, 2 InstancedMesh 풀)
   const orbGeo = new SphereGeometry(0.22, 10, 8);
-  const orbMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.94,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const orbInst = new InstancedMesh(orbGeo, orbMat, MAX_COURIERS);
-  orbInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  orbInst.frustumCulled = false;
-  orbInst.count = 0;
-  orbInst.visible = false;
-  orbInst.renderOrder = 9;
-  root.add(orbInst);
+  const orbMat = createFxMaterial(0.94, AdditiveBlending);
+  const orbInst = addInstances(orbGeo, orbMat, MAX_COURIERS, 9);
 
   const trailGeo = new SphereGeometry(0.11, 6, 5);
-  const trailMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.78,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const trailInst = new InstancedMesh(trailGeo, trailMat, MAX_TRAIL_BEADS);
-  trailInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  trailInst.frustumCulled = false;
-  trailInst.count = 0;
-  trailInst.visible = false;
-  trailInst.renderOrder = 8;
-  root.add(trailInst);
+  const trailMat = createFxMaterial(0.78, AdditiveBlending);
+  const trailInst = addInstances(trailGeo, trailMat, MAX_TRAIL_BEADS, 8);
 
   // 3. 마을 목표 진행 은은한 별빛 등불 프리즘 (외곽 반투명 셸 + 내부 따뜻한 진행 코어, 2 InstancedMesh 풀)
   const crystalOuterGeo = new OctahedronGeometry(0.28, 0);
-  const crystalOuterMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.24,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const crystalOuterInst = new InstancedMesh(crystalOuterGeo, crystalOuterMat, MAX_CRYSTALS);
-  crystalOuterInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  crystalOuterInst.frustumCulled = false;
-  crystalOuterInst.count = 0;
-  crystalOuterInst.visible = false;
-  crystalOuterInst.renderOrder = 7;
-  root.add(crystalOuterInst);
+  const crystalOuterMat = createFxMaterial(0.24, NormalBlending);
+  const crystalOuterInst = addInstances(crystalOuterGeo, crystalOuterMat, MAX_CRYSTALS, 7);
 
   const crystalCoreGeo = new OctahedronGeometry(0.16, 0);
-  const crystalCoreMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.52,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const crystalCoreInst = new InstancedMesh(crystalCoreGeo, crystalCoreMat, MAX_CRYSTALS);
-  crystalCoreInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  crystalCoreInst.frustumCulled = false;
-  crystalCoreInst.count = 0;
-  crystalCoreInst.visible = false;
-  crystalCoreInst.renderOrder = 8;
-  root.add(crystalCoreInst);
+  const crystalCoreMat = createFxMaterial(0.52, NormalBlending);
+  const crystalCoreInst = addInstances(crystalCoreGeo, crystalCoreMat, MAX_CRYSTALS, 8);
 
   // 4. 하늘 순찰 반투명 금빛·민트빛 성운 별빛 링 8기 (부드러운 프레넬·가장자리 페이드, 비행 중에만 활성화)
   const skyRingOuterGeo = new TorusGeometry(2.78, 0.115, 12, 40);
@@ -1466,13 +1425,7 @@ export function createLivingWorkflowFx(
     vertexShader: SKY_RING_VERTEX,
     fragmentShader: SKY_RING_FRAGMENT,
   });
-  const skyRingOuterInst = new InstancedMesh(skyRingOuterGeo, skyRingOuterMat, SKY_RING_COUNT);
-  skyRingOuterInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  skyRingOuterInst.frustumCulled = false;
-  skyRingOuterInst.count = SKY_RING_COUNT;
-  skyRingOuterInst.visible = false;
-  skyRingOuterInst.renderOrder = 9;
-  root.add(skyRingOuterInst);
+  const skyRingOuterInst = addInstances(skyRingOuterGeo, skyRingOuterMat, SKY_RING_COUNT, 9, SKY_RING_COUNT);
 
   const skyRingCoreGeo = new TorusGeometry(2.44, 0.048, 8, 36);
   const skyRingCoreMat = new ShaderMaterial({
@@ -1489,30 +1442,12 @@ export function createLivingWorkflowFx(
     vertexShader: SKY_RING_VERTEX,
     fragmentShader: SKY_RING_FRAGMENT,
   });
-  const skyRingCoreInst = new InstancedMesh(skyRingCoreGeo, skyRingCoreMat, SKY_RING_COUNT);
-  skyRingCoreInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  skyRingCoreInst.frustumCulled = false;
-  skyRingCoreInst.count = SKY_RING_COUNT;
-  skyRingCoreInst.visible = false;
-  skyRingCoreInst.renderOrder = 10;
-  root.add(skyRingCoreInst);
+  const skyRingCoreInst = addInstances(skyRingCoreGeo, skyRingCoreMat, SKY_RING_COUNT, 10, SKY_RING_COUNT);
 
   // 4b. 하늘 순찰 링 룬 & 작업 공방 불꽃 공용 소형 팔면체 (OctahedronGeometry(0.11, 0) 공유)
   const smallOctaGeo = new OctahedronGeometry(0.11, 0);
-  const skyRingRuneMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.62,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const skyRingRuneInst = new InstancedMesh(smallOctaGeo, skyRingRuneMat, SKY_RING_TOTAL_RUNES);
-  skyRingRuneInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  skyRingRuneInst.frustumCulled = false;
-  skyRingRuneInst.count = SKY_RING_TOTAL_RUNES;
-  skyRingRuneInst.visible = false;
-  skyRingRuneInst.renderOrder = 10;
-  root.add(skyRingRuneInst);
+  const skyRingRuneMat = createFxMaterial(0.62, NormalBlending);
+  const skyRingRuneInst = addInstances(smallOctaGeo, skyRingRuneMat, SKY_RING_TOTAL_RUNES, 10, SKY_RING_TOTAL_RUNES);
 
   // 5. 합동 작전 원탁 별빛 곡선 (하늘로 부드럽게 휘며 양 끝이 사라지는 가는 별빛 가닥, 0 할당)
   const archSegGeo = new CylinderGeometry(0.042, 0.042, 1.0, 8, 1, true);
@@ -1532,13 +1467,7 @@ export function createLivingWorkflowFx(
     vertexShader: STARLIGHT_CURVE_VERTEX,
     fragmentShader: STARLIGHT_CURVE_FRAGMENT,
   });
-  const archSegInst = new InstancedMesh(archSegGeo, archSegMat, MAX_ARCH_INSTANCES);
-  archSegInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  archSegInst.frustumCulled = false;
-  archSegInst.count = 0;
-  archSegInst.visible = false;
-  archSegInst.renderOrder = 8;
-  root.add(archSegInst);
+  const archSegInst = addInstances(archSegGeo, archSegMat, MAX_ARCH_INSTANCES, 8);
 
   // 5b. 공유 구역 3D 하늘 연결선 (토글 ON 시 지속 표시, OFF 시 visible=false로 Draw Call 0)
   const sharedArcSegGeo = new CylinderGeometry(0.185, 0.185, 1.0, 8, 1, true);
@@ -1558,45 +1487,15 @@ export function createLivingWorkflowFx(
     vertexShader: STARLIGHT_CURVE_VERTEX,
     fragmentShader: SHARED_THEATER_ARC_FRAGMENT,
   });
-  const sharedArcSegInst = new InstancedMesh(sharedArcSegGeo, sharedArcSegMat, MAX_SHARED_ARC_INSTANCES);
-  sharedArcSegInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  sharedArcSegInst.frustumCulled = false;
-  sharedArcSegInst.count = 0;
-  sharedArcSegInst.visible = false;
-  sharedArcSegInst.renderOrder = 8;
-  root.add(sharedArcSegInst);
+  const sharedArcSegInst = addInstances(sharedArcSegGeo, sharedArcSegMat, MAX_SHARED_ARC_INSTANCES, 8);
 
   const sharedArcNodeGeo = new TorusGeometry(1.52, 0.11, 8, 28);
-  const sharedArcNodeMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.74,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const sharedArcNodeInst = new InstancedMesh(sharedArcNodeGeo, sharedArcNodeMat, MAX_SHARED_ARC_NODES);
-  sharedArcNodeInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  sharedArcNodeInst.frustumCulled = false;
-  sharedArcNodeInst.count = 0;
-  sharedArcNodeInst.visible = false;
-  sharedArcNodeInst.renderOrder = 8;
-  root.add(sharedArcNodeInst);
+  const sharedArcNodeMat = createFxMaterial(0.74, NormalBlending);
+  const sharedArcNodeInst = addInstances(sharedArcNodeGeo, sharedArcNodeMat, MAX_SHARED_ARC_NODES, 8);
 
   const sharedArcPearlGeo = new SphereGeometry(0.34, 10, 8);
-  const sharedArcPearlMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.86,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const sharedArcPearlInst = new InstancedMesh(sharedArcPearlGeo, sharedArcPearlMat, MAX_SHARED_ARC_PEARLS);
-  sharedArcPearlInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  sharedArcPearlInst.frustumCulled = false;
-  sharedArcPearlInst.count = 0;
-  sharedArcPearlInst.visible = false;
-  sharedArcPearlInst.renderOrder = 9;
-  root.add(sharedArcPearlInst);
+  const sharedArcPearlMat = createFxMaterial(0.86, NormalBlending);
+  const sharedArcPearlInst = addInstances(sharedArcPearlGeo, sharedArcPearlMat, MAX_SHARED_ARC_PEARLS, 9);
 
   interface SharedTheaterArcSlot {
     sx: number;
@@ -1654,12 +1553,7 @@ export function createLivingWorkflowFx(
     vertexShader: MAILBOX_MEDALLION_VERTEX,
     fragmentShader: MAILBOX_MEDALLION_FRAGMENT,
   });
-  const mailboxBodyInst = new InstancedMesh(mailboxBodyGeo, mailboxBodyMat, MAX_MAILBOX_CRESTS);
-  mailboxBodyInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  mailboxBodyInst.frustumCulled = false;
-  mailboxBodyInst.count = 0;
-  mailboxBodyInst.visible = false;
-  root.add(mailboxBodyInst);
+  const mailboxBodyInst = addInstances(mailboxBodyGeo, mailboxBodyMat, MAX_MAILBOX_CRESTS);
 
   const mailboxBrassMat = new MeshStandardMaterial({
     color: 0xd4a44c,
@@ -1670,20 +1564,10 @@ export function createLivingWorkflowFx(
   });
 
   const mailboxRimGeo = new TorusGeometry(0.455, 0.048, 12, 32);
-  const mailboxRimInst = new InstancedMesh(mailboxRimGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
-  mailboxRimInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  mailboxRimInst.frustumCulled = false;
-  mailboxRimInst.count = 0;
-  mailboxRimInst.visible = false;
-  root.add(mailboxRimInst);
+  const mailboxRimInst = addInstances(mailboxRimGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
 
   const mailboxSealGeo = new OctahedronGeometry(0.098, 1);
-  const mailboxSealInst = new InstancedMesh(mailboxSealGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
-  mailboxSealInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  mailboxSealInst.frustumCulled = false;
-  mailboxSealInst.count = 0;
-  mailboxSealInst.visible = false;
-  root.add(mailboxSealInst);
+  const mailboxSealInst = addInstances(mailboxSealGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
 
   const mailboxHaloGeo = new PlaneGeometry(1.52, 1.52);
   const mailboxHaloMat = new ShaderMaterial({
@@ -1699,13 +1583,7 @@ export function createLivingWorkflowFx(
     vertexShader: MAILBOX_HALO_VERTEX,
     fragmentShader: MAILBOX_HALO_FRAGMENT,
   });
-  const mailboxHaloInst = new InstancedMesh(mailboxHaloGeo, mailboxHaloMat, MAX_MAILBOX_CRESTS);
-  mailboxHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  mailboxHaloInst.frustumCulled = false;
-  mailboxHaloInst.count = 0;
-  mailboxHaloInst.visible = false;
-  mailboxHaloInst.renderOrder = 7;
-  root.add(mailboxHaloInst);
+  const mailboxHaloInst = addInstances(mailboxHaloGeo, mailboxHaloMat, MAX_MAILBOX_CRESTS, 7);
 
   // 7. 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 (2 InstancedMesh 풀, 0-GC)
   const workHoloRingGeo = new TorusGeometry(0.92, 0.024, 8, 32);
@@ -1722,54 +1600,18 @@ export function createLivingWorkflowFx(
     vertexShader: WORK_HOLO_VERTEX,
     fragmentShader: WORK_HOLO_FRAGMENT,
   });
-  const workHoloRingInst = new InstancedMesh(workHoloRingGeo, workHoloRingMat, MAX_WORKING_VILLAGES);
-  workHoloRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  workHoloRingInst.frustumCulled = false;
-  workHoloRingInst.count = 0;
-  workHoloRingInst.visible = false;
-  workHoloRingInst.renderOrder = 8;
-  root.add(workHoloRingInst);
+  const workHoloRingInst = addInstances(workHoloRingGeo, workHoloRingMat, MAX_WORKING_VILLAGES, 8);
 
-  const workSparkMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.84,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const workSparkInst = new InstancedMesh(smallOctaGeo, workSparkMat, MAX_WORK_SPARKS);
-  workSparkInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  workSparkInst.frustumCulled = false;
-  workSparkInst.count = 0;
-  workSparkInst.visible = false;
-  workSparkInst.renderOrder = 9;
-  root.add(workSparkInst);
+  const workSparkMat = createFxMaterial(0.84, AdditiveBlending);
+  const workSparkInst = addInstances(smallOctaGeo, workSparkMat, MAX_WORK_SPARKS, 9);
 
   // 8. 목표 완료 지브리풍 3D 불꽃놀이 (최대 3발 동시 풀링: 상승 유성 + 34발 파스텔/황금 꽃불, 동일 머티리얼 공유)
   const fwRocketGeo = new SphereGeometry(0.20, 8, 6);
-  const fwParticleMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.92,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const fwRocketInst = new InstancedMesh(fwRocketGeo, fwParticleMat, MAX_FIREWORKS);
-  fwRocketInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  fwRocketInst.frustumCulled = false;
-  fwRocketInst.count = 0;
-  fwRocketInst.visible = false;
-  fwRocketInst.renderOrder = 10;
-  root.add(fwRocketInst);
+  const fwParticleMat = createFxMaterial(0.92, AdditiveBlending);
+  const fwRocketInst = addInstances(fwRocketGeo, fwParticleMat, MAX_FIREWORKS, 10);
 
   const fwSparkGeo = new OctahedronGeometry(0.16, 0);
-  const fwSparkInst = new InstancedMesh(fwSparkGeo, fwParticleMat, MAX_FW_SPARKS);
-  fwSparkInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  fwSparkInst.frustumCulled = false;
-  fwSparkInst.count = 0;
-  fwSparkInst.visible = false;
-  fwSparkInst.renderOrder = 10;
-  root.add(fwSparkInst);
+  const fwSparkInst = addInstances(fwSparkGeo, fwParticleMat, MAX_FW_SPARKS, 10);
 
   // 9. 3D 작전 깃발(웨이포인트) + 바닥 파동 링 + 출동 별빛 궤적 (0-GC)
   const opFlagGroup = new Group();
@@ -1785,13 +1627,7 @@ export function createLivingWorkflowFx(
   const opPoleMesh = new Mesh(opPoleGeo, opPoleMat);
   opPoleMesh.position.y = 1.8;
   const opFinialGeo = new OctahedronGeometry(0.24, 0);
-  const opFinialMat = new MeshBasicMaterial({
-    color: 0xfde047,
-    transparent: true,
-    opacity: 0.94,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
+  const opFinialMat = createFxMaterial(0.94, AdditiveBlending, 0xfde047);
   const opFinialMesh = new Mesh(opFinialGeo, opFinialMat);
   opFinialMesh.position.y = 3.74;
   const opBannerGeo = new PlaneGeometry(1.42, 0.72, 10, 2);
@@ -1833,20 +1669,8 @@ export function createLivingWorkflowFx(
   root.add(opFlagRingMesh);
 
   const opTrajGeo = new SphereGeometry(0.14, 8, 6);
-  const opTrajMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.88,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const opTrajInst = new InstancedMesh(opTrajGeo, opTrajMat, OP_TRAJ_COUNT);
-  opTrajInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  opTrajInst.frustumCulled = false;
-  opTrajInst.count = 0;
-  opTrajInst.visible = false;
-  opTrajInst.renderOrder = 9;
-  root.add(opTrajInst);
+  const opTrajMat = createFxMaterial(0.88, AdditiveBlending);
+  const opTrajInst = addInstances(opTrajGeo, opTrajMat, OP_TRAJ_COUNT, 9);
 
   // 10. 별빛 비행(`F`) 중 지면/마을 호버 유성 착지 예고 링 + 별빛 낙하 비콘 (0-GC)
   const landingPreviewGroup = new Group();
@@ -1916,13 +1740,7 @@ export function createLivingWorkflowFx(
     vertexShader: MEMORY_FIREFLY_VERTEX,
     fragmentShader: MEMORY_FIREFLY_FRAGMENT,
   });
-  const memoryFireflyInst = new InstancedMesh(memoryFireflyGeo, memoryFireflyMat, MAX_MEMORY_FIREFLIES);
-  memoryFireflyInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  memoryFireflyInst.frustumCulled = false;
-  memoryFireflyInst.count = 0;
-  memoryFireflyInst.visible = false;
-  memoryFireflyInst.renderOrder = 8;
-  root.add(memoryFireflyInst);
+  const memoryFireflyInst = addInstances(memoryFireflyGeo, memoryFireflyMat, MAX_MEMORY_FIREFLIES, 8);
 
   const memoryBookmarkGeo = new PlaneGeometry(0.14, 0.28);
   const memoryBookmarkFadeArray = new Float32Array(MAX_MEMORY_BOOKMARKS);
@@ -1941,13 +1759,7 @@ export function createLivingWorkflowFx(
     vertexShader: MEMORY_BOOKMARK_VERTEX,
     fragmentShader: MEMORY_BOOKMARK_FRAGMENT,
   });
-  const memoryBookmarkInst = new InstancedMesh(memoryBookmarkGeo, memoryBookmarkMat, MAX_MEMORY_BOOKMARKS);
-  memoryBookmarkInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  memoryBookmarkInst.frustumCulled = false;
-  memoryBookmarkInst.count = 0;
-  memoryBookmarkInst.visible = false;
-  memoryBookmarkInst.renderOrder = 8;
-  root.add(memoryBookmarkInst);
+  const memoryBookmarkInst = addInstances(memoryBookmarkGeo, memoryBookmarkMat, MAX_MEMORY_BOOKMARKS, 8);
 
   const memoryWindowGlowGeo = new PlaneGeometry(1.48, 1.48);
   const memoryWindowGlowMat = new ShaderMaterial({
@@ -1964,17 +1776,12 @@ export function createLivingWorkflowFx(
     vertexShader: LANTERN_HALO_GROUND_VERTEX,
     fragmentShader: MEMORY_WINDOW_GLOW_FRAGMENT,
   });
-  const memoryWindowGlowInst = new InstancedMesh(
+  const memoryWindowGlowInst = addInstances(
     memoryWindowGlowGeo,
     memoryWindowGlowMat,
     MEMORY_WINDOW_GLOW_COUNT,
+    7,
   );
-  memoryWindowGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  memoryWindowGlowInst.frustumCulled = false;
-  memoryWindowGlowInst.count = 0;
-  memoryWindowGlowInst.visible = false;
-  memoryWindowGlowInst.renderOrder = 7;
-  root.add(memoryWindowGlowInst);
 
   // compileAsync 선컴파일 시 USE_INSTANCING_COLOR 셰이더 변형이 확정되도록 색상 사용 InstancedMesh의 instanceColor 버퍼를 선할당한다.
   const initInstColor = new Color(1, 1, 1);
