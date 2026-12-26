@@ -5,6 +5,51 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.376.0] - 2026-12-26
+
+### fleet-console
+
+#### Added
+- Switch the Admiral chat to any Commodore or taskforce from the avatar at the top, with those waiting for you listed first and your drafts kept.
+- Ride a wooden sled down the snow-covered Alpine mountain in The World, choosing between the full mountain trail and the steep West Timber Chute fork, with personal best times saved per route.
+- Play hide-and-seek with resting monggles in Sunflower Farm, with a fresh hiding spot each round.
+- Hear unique landmark thoughts and gestures from accompanying monggles across all eight World regions, with different reactions for different companions.
+- Forage colorful and night-blooming mushrooms in the Hot Springs grove and track discoveries in the Mushroom Field Guide.
+- Add scented bath salts to the hot spring pools and blend two colors to tint the water and rising steam.
+- Bottle ambient sounds across every landmark in The World and play them while relaxing at scenic spots or using the Focus Timer.
+- Add eight scenic seats across The World landmarks with time-of-day views and three hot spring baths in Mushroom Springs with weather-reactive steam and scenery.
+- Gather shells and driftwood on the Lighthouse Harbor beach, roast timed snack combinations at the plaza campfire, and share treats with resting Monggles to discover each one's favorite flavor.
+- Explore three new World landmark activities: piece together the Ruined Forest stele chronicle across five monoliths and the sleeping stone guardian, discover six Red Canyon echo spots with distinct acoustics, and stack a persistent stone tower beside the Snowy Alpine cairn.
+- Ride the moored rowboat at the Firefly Marsh pier in The World to drift across the lake, row with a low water-level camera, and sway the bow lantern to gather fireflies at night.
+
+#### Changed
+- Show the context usage of whoever you are talking to on the name below the avatar, instead of in the right-hand rail of the Admiral chat.
+- Shorten the floating Admiral's quick actions inside Console to Chat and Flow.
+- Opening or closing the Admiral chat now hops the single Admiral avatar smoothly between its floating spot and the top header avatar (or the center welcome avatar on an empty first screen) across Console and Desktop Companion, returning from the small Admiral icon when closing a Commodore or taskforce chat.
+- Admiral's Full command mode is now marked by one thin gold line instead of a thick layered frame, and light still runs along it as you type and send.
+- Entering The World now opens into the destination sky before the meadow rises into view, with a quiet single-line loading indicator that stays hidden during brief loads.
+- Entering and leaving The World now transitions the Admiral continuously into the single in-world Admiral instead of showing two Admirals at once, while keeping chat and operation planning directly available inside The World.
+- Scan Admiral's operations as one-line rows, open one in place for a short summary, and go to the full report in the chat. Questions and their buttons stay visible while folded.
+- Stop a reply from the send button's place again. It turns into Stop while a reply is running and the message box is empty.
+- Connect the iOS or Android app by QR code to use the new mobile Console. You may need to pair again after updating.
+
+#### Fixed
+- Edit a declined message after refreshing the tab without losing your next draft, mentions or linked report.
+- See messages that were not received on closed Flow cards after a refresh.
+- Read earlier messages in mobile objective chats without the jump to latest button covering the text.
+- Keep tool results, replies, and completion reports when a Commodore resumes automatically after a background task finishes, and queue new directives until that turn completes.
+
+### fleet-desktop
+
+#### Added
+- Switch the desktop Admiral chat to any Commodore or taskforce from the avatar at the top, then read the conversation and reply without opening Console.
+
+#### Changed
+- Show Chat, Flow, and Console actions under the desktop Admiral so you can open Flow directly or bring Console back to the screen you last viewed.
+
+#### Fixed
+- Keep the first letters you type after opening the Windows or macOS Admiral quick input with the shortcut, even after sitting idle.
+
 ## [1.375.0] - 2026-12-26
 
 ### fleet-console
