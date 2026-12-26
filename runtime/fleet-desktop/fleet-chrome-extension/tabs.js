@@ -793,7 +793,6 @@ async function handlePreview(owner, participant, input) {
   if (input.frame !== true) return { tabId };
   const data = await capturePreview(target, isCurrent, {
     mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
-    width: tab.width, height: tab.height,
   });
   if (!await canPreview()) return null;
   return data ? { tabId, data } : { tabId };

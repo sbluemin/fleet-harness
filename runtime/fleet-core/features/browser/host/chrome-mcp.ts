@@ -59,6 +59,7 @@ export const CHROME_MCP_INSTRUCTIONS = [
   "By default, Commodores share a group with their Commanders and members, who are limited to that group. Other AI groups are private.",
   "Use the Console-wide shared group only when opening the same resource separately could disrupt another participant's session. Leave its tabs open by default so the next participant can resume the session.",
   "Before opening a tab in any group, check tabs_context and continue in a matching tab with tabs_select.",
+  "Work and capture in the background. If content is missing, retry capture with render:true. Use show:true only when the user asks to see the tab.",
   "Omit tabId to use your selected tab. Selection resets each turn. On chrome_tab_outside_group, call tabs_context for permitted tabs.",
   "groupTitle is the task only. Cleanup preserves user tabs. Login, 2FA and CAPTCHA require the person.",
 ].join("\n");
@@ -195,11 +196,12 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "capture",
-    description: `JPEG screenshot of Chrome tab (optional [x,y,w,h] region). File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
+    description: `JPEG screenshot (optional [x,y,w,h] region). For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
     parameters: {
       type: "object",
       properties: {
         tabId: TAB_ID,
+        render: { type: "boolean" },
         region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
       },
       additionalProperties: false,
@@ -360,7 +362,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_create",
-    description: "Always open a new tab in your Chrome group, even if the page is already open. relatedTabs lists tabs already open on that site.",
+    description: "Always open a new background tab in your Chrome group, even if the page is already open. relatedTabs lists tabs already open on that site.",
     parameters: {
       type: "object",
       properties: {
@@ -385,7 +387,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_select",
-    description: "Select an accessible Chrome tab for this participant. show reveals it. groupTitle updates the task.",
+    description: "Select a Chrome tab privately for control and capture. show:true activates it only for a user-requested handoff. groupTitle updates the task.",
     parameters: {
       type: "object",
       properties: {
@@ -638,8 +640,9 @@ function formatChromeValue(
     && !Array.isArray(value)
     && typeof (value as { data?: unknown }).data === "string"
   ) {
-    const shot = value as { data: string; mimeType?: string; width?: number; height?: number; viewport?: { width: number; height: number }; offset?: [number, number] };
-    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].`;
+    const shot = value as { data: string; background?: boolean; mimeType?: string; width?: number; height?: number; viewport?: { width: number; height: number }; offset?: [number, number] };
+    const hint = shot.background ? " Background tab. If content is missing, retry capture with render:true to let it paint without switching tabs." : "";
+    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].${hint}`;
     if (signal?.aborted) return { content: [{ type: "text", text: geometry }], isError: false };
     if (screenshotDelivery === "inline") {
       return { content: [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }], isError: false };
