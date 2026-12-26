@@ -93,8 +93,9 @@ import {
   bindGroupClusterSource,
   GroupClusterProvider,
 } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
+import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
-import { installQuotaClient } from "../../../../features/quota/client/index.js";
+import { installQuotaClient, quotaClient } from "../../../../features/quota/client/index.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import {
@@ -1100,6 +1101,8 @@ export function mountCompanionChat(
 
   let installedFor: ServerStore | null = null;
   let releaseAdmiral: (() => void) | undefined;
+  let quotaInstalledFor: ServerStore | null = null;
+  let releaseQuota: (() => void) | undefined;
 
   const switchActiveServer = (nextStore: ServerStore | null): void => {
     if (activeServerController.active() === nextStore) return;
@@ -1108,6 +1111,9 @@ export function mountCompanionChat(
     releaseAdmiral?.();
     releaseAdmiral = undefined;
     installedFor = null;
+    releaseQuota?.();
+    releaseQuota = undefined;
+    quotaInstalledFor = null;
     sseHub.connect(null);
     resetUnmigratedStoresForConnectionSwitch();
     activeServerController.commitSwitch(nextStore);
@@ -1156,6 +1162,22 @@ export function mountCompanionChat(
       .catch(() => undefined);
   };
 
+  const syncQuotaClient = (store: ServerStore | null, force = false): void => {
+    if (!store || store.connection.status.get() !== "open") return;
+    if (!force && quotaInstalledFor === store) return;
+    releaseQuota?.();
+    quotaInstalledFor = store;
+    releaseQuota = installQuotaClient({
+      api: baseCaps.api,
+      settings: createSettingsDocumentApi("/api/v1/settings/quota"),
+    });
+  };
+  cleanups.push(() => {
+    releaseQuota?.();
+    releaseQuota = undefined;
+    quotaInstalledFor = null;
+  });
+
   // Only the server whose Admiral is on screen is read. The overlay follows the other servers.
   let releaseServer: (() => void) | undefined;
   const watchActiveServer = (): void => {
@@ -1167,6 +1189,7 @@ export function mountCompanionChat(
     }
     const onStatus = (): void => {
       if (store.connection.status.get() !== "open") return;
+      syncQuotaClient(store);
       hydrateObjectiveRecordsForStore(store);
       void refreshCommodoreList(store).catch(() => undefined);
       void ensureDisplaySettingsLoaded().catch(() => undefined);
@@ -1197,6 +1220,7 @@ export function mountCompanionChat(
     sseHub.onReconnect(() => {
       const store = activeServerController.active();
       if (store) {
+        syncQuotaClient(store, true);
         hydrateObjectiveRecordsForStore(store);
         void loadGlobalSettings(undefined, store).catch(() => undefined);
       }
@@ -1414,10 +1438,6 @@ export function mountCompanionChat(
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
   cleanups.push(installCommodoreBoard(companionBoard));
-  cleanups.push(installQuotaClient({
-    api: baseCaps.api,
-    settings: createSettingsDocumentApi("/api/v1/settings/quota"),
-  }));
   bindGroupClusterSource(objectivesClusterSource);
   publishConversationClusters(objectivesClusterSource.get());
   cleanups.push(
@@ -1448,26 +1468,33 @@ export function mountCompanionChat(
     uiStore.follow(next);
   };
 
+  const companionComposerTopEntries = (quotaClient.composerTopEntries ?? []).map((descriptor) => ({
+    ...descriptor,
+    id: `${quotaClient.id}:${descriptor.id}`,
+  }));
+
   const reactRoot: Root = createRoot(root);
   reactRoot.render(
     <StrictMode>
       <ScreenRuntimeProvider value={runtimeValue}>
-        <GroupClusterProvider value={objectivesClusterSource}>
-          <ScreenPopupLayerProvider screenRoot={root} target="console-area">
-            <CompanionChatApp
-              getZoomFactor={options.getZoomFactor}
-              uiStore={uiStore}
-              sseHub={sseHub}
-              openExternal={(url) => slots.shell.openExternal(url)}
-              onQuickSize={options.onQuickSize}
-              onDeck={options.onDeck}
-              onResize={options.onResize}
-              onReady={options.onReady}
-              onOpenMainWindow={options.onOpenMainWindow}
-              onSelectServer={options.onSelectServer}
-            />
-          </ScreenPopupLayerProvider>
-        </GroupClusterProvider>
+        <ComposerTopEntriesProvider value={companionComposerTopEntries}>
+          <GroupClusterProvider value={objectivesClusterSource}>
+            <ScreenPopupLayerProvider screenRoot={root} target="console-area">
+              <CompanionChatApp
+                getZoomFactor={options.getZoomFactor}
+                uiStore={uiStore}
+                sseHub={sseHub}
+                openExternal={(url) => slots.shell.openExternal(url)}
+                onQuickSize={options.onQuickSize}
+                onDeck={options.onDeck}
+                onResize={options.onResize}
+                onReady={options.onReady}
+                onOpenMainWindow={options.onOpenMainWindow}
+                onSelectServer={options.onSelectServer}
+              />
+            </ScreenPopupLayerProvider>
+          </GroupClusterProvider>
+        </ComposerTopEntriesProvider>
       </ScreenRuntimeProvider>
     </StrictMode>,
   );

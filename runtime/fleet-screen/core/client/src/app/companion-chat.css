@@ -464,9 +464,11 @@
   border-radius: 14px;
 }
 
-/* 서버 줄 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다. */
+/* 서버 줄 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다.
+   `contain: layout`으로 콘솔 영역(`.console-area`)과 같은 고정 위치 기준을 맞춰, 포털 팝오버가 카드 안에 선다. */
 .companion-chat-card[data-form="chat"] {
   box-shadow: var(--companion-chat-drop);
+  contain: layout;
 }
 
 .companion-chat-card[data-form="chat"]::after {
