@@ -1,3 +1,4 @@
+import { assertControl, reviewComplete } from "./handoff.js";
 // Fleet Chrome extension page action runner (MV3 ESM).
 // Called by tabs.js with a real numeric Chrome tabId.
 // Returns a JSON-serializable value or throws Error(code).
@@ -548,6 +549,7 @@ function domBuildSnapshot(opts) {
           exactRows.push({ index: lines.length, columns });
         }
       }
+      if (interactive) window.__fleetHandoff?.remember(el);
       lines.push(line);
       totalChars += line.length + 1;
     }
@@ -572,7 +574,7 @@ function domBuildSnapshot(opts) {
 }
 
 // Runs inside the page via chrome.scripting.executeScript.
-function domResolveAndReadElement(target, attributes, textCheck) {
+function domResolveAndReadElement(target, attributes, textCheck, observed = false) {
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     const style = window.getComputedStyle(el);
@@ -655,6 +657,7 @@ function domResolveAndReadElement(target, attributes, textCheck) {
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
   const el = matches[0];
   const rect = el.getBoundingClientRect();
+  if (observed) window.__fleetHandoff?.remember(el);
   const attrs = {};
   for (const name of Array.isArray(attributes) ? attributes : []) {
     attrs[name] = el.getAttribute(name);
@@ -763,6 +766,9 @@ function domPerformAction(opts) {
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
 
   const el = matches[0];
+  const guard = window.__fleetHandoff;
+  const blocked = guard?.check(el);
+  if (blocked) return { error: blocked };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
   const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
@@ -786,6 +792,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.click();
+      guard?.remember(document.activeElement);
       return { ok: true, action: "click", x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
     case "hover":
       el.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: center.x, clientY: center.y }));
@@ -802,6 +809,7 @@ function domPerformAction(opts) {
       else el.value = next;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+      guard?.remember(el);
       if (submitKey) dispatchKey(String(submitKey));
       return { ok: true, action: "fill", x: center.x, y: center.y, submitted: Boolean(submitKey) };
     }
@@ -813,6 +821,7 @@ function domPerformAction(opts) {
       el.value = option.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+      guard?.remember(el);
       return { ok: true, action: "select", value: option.value, x: center.x, y: center.y };
     }
     case "check":
@@ -824,6 +833,7 @@ function domPerformAction(opts) {
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
+        guard?.remember(el);
         return { ok: true, action, checked: el.checked, x: center.x, y: center.y };
       }
       return { error: "chrome_target_invalid", message: "Element is not a checkbox/radio" };
@@ -852,7 +862,7 @@ async function handleObserve(tabId, input) {
 
   if (input.target) {
     if (input.since) throw new Error("chrome_target_invalid");
-    const res = await runScript(tabId, domResolveAndReadElement, [input.target, input.attributes ?? []]);
+    const res = await runScript(tabId, domResolveAndReadElement, [input.target, input.attributes ?? [], null, true]);
     if (res?.error) throw new Error(res.error);
     return res;
   }
@@ -1188,6 +1198,7 @@ async function handleAct(tabId, input, hooks) {
     const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
     const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
     if (!node?.nodeId) throw new Error("chrome_target_not_found");
+    await assertControl(tabId);
     await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: node.nodeId, files });
     const out = { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
     return out;
@@ -1710,6 +1721,17 @@ async function dispatchMouse(tabId, params) {
   }
 }
 
+async function checkFocus(tabId) {
+  await assertControl(tabId);
+  const error = await runScript(tabId, () => window.__fleetHandoff?.check(document.activeElement, true));
+  if (typeof error === "string") throw new Error(error);
+}
+
+async function rememberFocus(tabId) {
+  // A click or Enter may have already navigated the document.
+  await runScript(tabId, () => window.__fleetHandoff?.remember(document.activeElement)).catch(() => {});
+}
+
 async function handleComputer(tabId, input, hooks) {
   const action = String(input.action ?? "");
   if (action === "screenshot") return handleCapture(tabId, {});
@@ -1747,10 +1769,12 @@ async function handleComputer(tabId, input, hooks) {
     const clickCount = action === "double_click" ? 2 : action === "triple_click" ? 3 : 1;
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
     await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
+    await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
     const result = await watchClick(tabId, () =>
       dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount }));
     if (result?.dialog) return result;
+    await rememberFocus(tabId);
     return {
       ok: true,
       action,
@@ -1807,12 +1831,22 @@ async function handleComputer(tabId, input, hooks) {
         }));
       }
       if (!parts) {
+        await checkFocus(tabId);
         const { key, modifiers } = await dispatchKeyChord(tabId, text);
+        await rememberFocus(tabId);
         return { ok: true, action, key, modifiers };
       }
       for (let i = 0; i < parts.length; i += 1) {
-        if (parts[i]) await cdpSend(tabId, "Input.insertText", { text: parts[i] });
-        if (i < parts.length - 1) await dispatchKeyChord(tabId, "Return");
+        await checkFocus(tabId);
+        if (parts[i]) {
+          await cdpSend(tabId, "Input.insertText", { text: parts[i] });
+          await rememberFocus(tabId);
+        }
+        if (i < parts.length - 1) {
+          await checkFocus(tabId);
+          await dispatchKeyChord(tabId, "Return");
+          await rememberFocus(tabId);
+        }
       }
       return { ok: true, action, length: text.length };
     } finally {
@@ -2008,9 +2042,17 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
   registerChromeListeners();
   await getTabInfo(tabId);
 
+  if (["navigate", "act", "form_input", "javascript_tool", "resize_window"].includes(action)
+      || (action === "computer" && !["wait", "zoom", "screenshot"].includes(input.action))) {
+    await assertControl(tabId);
+  }
   switch (action) {
     case "navigate": return handleNavigate(tabId, input);
-    case "observe": return handleObserve(tabId, input);
+    case "observe": {
+      const result = await handleObserve(tabId, input);
+      if (!input.form_errors && !input.target && !input.within) await reviewComplete(tabId);
+      return result;
+    }
     case "read_page": return handleReadPage(tabId, input);
     case "find": return handleFind(tabId, input);
     case "get_page_text": return handleGetPageText(tabId);

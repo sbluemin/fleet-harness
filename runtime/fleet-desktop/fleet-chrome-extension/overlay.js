@@ -618,6 +618,7 @@ function injectedUpsertOverlay(payload) {
  * Self-contained function executed inside the target page to remove the overlay host.
  */
 function injectedRemoveOverlay(hostId) {
+  window.__fleetHandoff?.release();
   const host = document.getElementById(hostId);
   if (host) {
     host.remove();

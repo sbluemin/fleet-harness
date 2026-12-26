@@ -10,6 +10,7 @@
 
 import { capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
+import { assertControl, forgetHandoff, syncHandoff } from "./handoff.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
 const VALID_GROUP_COLORS = new Set([
@@ -436,6 +437,7 @@ function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
   const pending = Promise.all([
     syncOverlay(id, { url, label: entry.label, x: cursor?.x, y: cursor?.y, kind: cursor?.kind ?? "move" }),
     applyActiveFavicon(id, { url, favIconUrl }),
+    syncHandoff(id),
   ]).then(([sync]) => {
     const current = controlByChromeTab.get(id);
     if (!current) {
@@ -667,6 +669,7 @@ async function handleTabsClose(caller, input) {
   assertTabControlAvailable(tab.id, owner, participant);
 
   if (!rec.createdByAi && input.force !== true) throw new Error("chrome_user_tab_protected");
+  await assertControl(tab.id);
   await chrome.tabs.remove(tab.id);
   dropTabRecord(tab.id);
   updateActiveGroupCache();
@@ -719,6 +722,7 @@ async function handleCleanup({ owner, groupKey }, wholeGroup) {
     if (rec.createdByAi) {
       if (wholeGroup ? rec.groupKey !== groupKey : rec.owner !== owner) continue;
       try {
+        await assertControl(chromeTabId);
         await chrome.tabs.remove(chromeTabId);
         closedTabs++;
       } catch {
@@ -1132,6 +1136,7 @@ function installChromeListeners() {
   if (globalThis.chrome?.tabs?.onRemoved?.addListener) {
     chrome.tabs.onRemoved.addListener((tabId) => {
       if (typeof tabId !== "number") return;
+      forgetHandoff(tabId);
       dropTabRecord(tabId);
       updateActiveGroupCache();
       void persistSessionState();
@@ -1141,7 +1146,10 @@ function installChromeListeners() {
   if (globalThis.chrome?.tabs?.onUpdated?.addListener) {
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       const ctrl = controlByChromeTab.get(tabId);
-      if (!ctrl) return;
+      if (!ctrl) {
+        if (changeInfo.status === "complete") void syncHandoff(tabId, false);
+        return;
+      }
       if (changeInfo.status === "loading" || changeInfo.url) stopPreview(tabId);
       const rec = tabsByOpaque.get(opaqueByChrome.get(tabId));
       if (rec && tab && !canAccess(ctrl, rec, tab)) {
