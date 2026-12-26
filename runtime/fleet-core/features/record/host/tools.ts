@@ -29,6 +29,7 @@ export interface RecordToolCtx {
 
 const start = z.object({
   target: z.enum(["browser", "chrome", "computer"]).describe("Fleet Browser tab, Fleet Chrome tab under your control (select first, no activation needed), or the current authorized Computer Use window."),
+  render: z.boolean().optional().describe("Chrome only. Keep a hidden page rendering during recording without selecting it. The page may receive focus and visibility events. Defaults to false."),
   tabId: z.string().min(1).max(256).optional().describe("Browser or Chrome. Defaults to your current tab."),
   region: z.object({
     x: z.number().int().min(0).max(65535), y: z.number().int().min(0).max(65535),
@@ -40,8 +41,10 @@ type Send = (command: DesktopRecordCommand, signal?: AbortSignal) => Promise<Des
 function resolveTarget(deps: RecordToolDeps, ctx: RecordToolCtx, args: z.infer<typeof start>): Send {
   if (args.target === "chrome") {
     if (!ctx.chrome) throw new Error("record_chrome_access_required");
-    return ctx.chrome(args.tabId);
+    const send = ctx.chrome(args.tabId);
+    return (command, signal) => send(command, signal, args.render);
   }
+  if (args.render !== undefined) throw new Error("record_unexpected_render");
   const browser = ctx.browser;
   if (!browser) throw new Error("record_session_unavailable");
   if (args.target === "browser") return (command, signal) => deps.browser.record(browser, { command, tabId: args.tabId }, signal);

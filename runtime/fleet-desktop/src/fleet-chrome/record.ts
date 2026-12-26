@@ -8,18 +8,37 @@ import type { FleetChromeHost } from "./host.js";
 // retrieve its predecessor's recordings, even on the same Chrome profile.
 export function createChromeRecorder(host: FleetChromeHost) {
   const recorder = createRecorder();
+  const renders = new Map<string, () => Promise<void>>();
+
+  // Older extensions may interpret unknown actions as requests to take control.
+  function supports(minPatch: number) {
+    const [major = 0, minor = 0, patch = 0] = (host.status().version ?? "").split(".").map(Number);
+    return major > 0 || minor > 1 || (minor === 1 && patch >= minPatch);
+  }
 
   async function run(request: FleetChromeCommand): Promise<FleetChromeResult> {
     const { command, tabId } = request.input;
     if (!isDesktopRecordCommand(command)) return { error: "record_arguments_invalid" };
     const crop = command.action === "start" ? command.region : undefined;
     const region = crop && [crop.x, crop.y, crop.width, crop.height];
+    const renderId = command.action === "start" && request.input.render === true ? command.id : undefined;
     let controlId: string | undefined;
+    let cleanup: Promise<void> | undefined;
+    const finish = async () => {
+      if (!renderId || !renders.has(renderId)) return;
+      // The extension also expires the render if the connection disappears.
+      cleanup ??= (async () => {
+        try {
+          if (supports(11)) await host.run({ ...request, action: "record_end", input: { renderId } });
+        } catch { /* The profile disconnected. */ }
+        finally { renders.delete(renderId); }
+      })();
+      await cleanup;
+    };
     const capture = async () => {
-      // Unknown actions in older extensions can acquire a different tab.
-      const [major = 0, minor = 0, patch = 0] = (host.status().version ?? "").split(".").map(Number);
-      if (!(major > 0 || minor > 1 || (minor === 1 && patch >= 10))) throw new Error("record_update_chrome_extension");
-      const result = await host.run({ ...request, action: "record_frame", input: { tabId, controlId, region } });
+      if (!supports(renderId ? 11 : 10)) throw new Error("record_update_chrome_extension");
+      if (renderId) renders.set(renderId, finish);
+      const result = await host.run({ ...request, action: "record_frame", input: { tabId, controlId, region, renderId } });
       if (result.error === "response_too_large") throw new Error("record_too_large");
       if (result.error && !["chrome_tab_outside_group", "record_chrome_access_lost", "tab_required", "tab_closed", "tab_not_found"].includes(result.error)) {
         throw new Error("record_capture_failed");
@@ -32,7 +51,7 @@ export function createChromeRecorder(host: FleetChromeHost) {
     };
     try {
       // Chrome crops in viewport CSS coordinates before transfer to Desktop.
-      const value = await recorder.run(command.action === "start" ? { action: "start", id: command.id } : command, capture);
+      const value = await recorder.run(command.action === "start" ? { action: "start", id: command.id } : command, capture, finish);
       // Leave room for the relay envelope. An oversized POST would reset all participants.
       if (value.status === "stopped" && value.webpBase64.length > FLEET_CHROME_LIMIT - 16384) {
         return { error: "record_too_large" };
@@ -40,6 +59,9 @@ export function createChromeRecorder(host: FleetChromeHost) {
       return { value };
     } catch (error) {
       return { error: error instanceof Error ? error.message : "record_capture_failed" };
+    } finally {
+      // The recorder also invokes finish on automatic stop, failure and disposal.
+      if (command.action !== "start") await renders.get(command.id)?.();
     }
   }
 
