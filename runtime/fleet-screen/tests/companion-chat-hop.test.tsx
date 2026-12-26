@@ -8,7 +8,11 @@ vi.mock("../features/admiral/client/admiral-avatar.js", () => ({
   AdmiralAvatar: () => <div className="admiral-avatar" data-star-renderer="fallback" />,
 }));
 
+/** Layers a test leaves open. One still waiting for its Admiral to be drawn would keep polling after the page is gone. */
+const openLayers = new Set<() => void>();
+
 afterEach(() => {
+  for (const close of openLayers) close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -27,7 +31,12 @@ function setShell() {
         <CompanionChatHop shellRef={{ current: shell }} request={{ phase: "idle", seq: 0, anchor: null }} admiralFace={{ state: "idle" }} />
       </StrictMode>,
     ));
-    return () => act(() => root.unmount());
+    const close = () => {
+      openLayers.delete(close);
+      act(() => root.unmount());
+    };
+    openLayers.add(close);
+    return close;
   };
   const fly = () => flyChatSeat(shell, { to: "corner", durationMs: 1, onLeft: () => undefined, onLanded: () => undefined });
   return { shell, open, fly };
