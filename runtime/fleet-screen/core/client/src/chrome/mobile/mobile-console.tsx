@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -25,7 +25,7 @@ import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
 
 type Page = { kind: "admiral" } | { kind: "commodore" | "objective"; id: string };
-interface Entry { page: Page; menu?: boolean; chat?: boolean }
+interface Entry { page: Page; menu?: boolean; chat?: boolean; deck?: boolean }
 function pageKey(page: Page): string {
   return page.kind === "admiral" ? page.kind : page.kind + ":" + page.id;
 }
@@ -116,6 +116,12 @@ export default function MobileConsole() {
     navigate({ pathname: location.pathname, search: location.search }, { state: { mobile }, replace: menu });
   };
   const goBack = () => navigate(-1);
+  const deck = !!entry?.deck;
+  const showDeck = useCallback((on: boolean) => {
+    if (on === deck) return;
+    if (on) navigate({ pathname: location.pathname, search: location.search }, { state: { mobile: { page: home, deck: true } } });
+    else navigate(-1);
+  }, [deck, location.pathname, location.search, navigate]);
   const openObjective = (id: string) => show({ kind: "objective", id });
   const openCommodore = (id: string) => show({ kind: "commodore", id });
   const navigation = { openCommodore, openObjective };
@@ -183,7 +189,7 @@ export default function MobileConsole() {
         <div className="mobile-content" key={pageKey(page)} data-back={returning}>
           <CommodoreLinkNavigation.Provider value={navigation}>
             {page.kind === "admiral" ? (
-              <MobileAdmiral navigation={navigation} />
+              <MobileAdmiral navigation={navigation} planning={deck} onPlanning={showDeck} />
             ) : page.kind === "commodore" ? (
               loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
               <CommodoreChat id={page.id} {...navigation} />

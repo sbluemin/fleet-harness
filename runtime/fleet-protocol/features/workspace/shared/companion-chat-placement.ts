@@ -269,6 +269,8 @@ export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: Com
 export const ADMIRAL_DECK_WIDTH = { min: 476, max: 640 } as const;
 /** 제독이 서는 칸의 폭. */
 export const ADMIRAL_DECK_BRIDGE = 62;
+/** 이보다 낮으면 갑판을 위로 올린다. 휴대폰에서 화면 키보드가 열렸을 때다. */
+export const ADMIRAL_DECK_SHORT = 480;
 
 export interface AdmiralDeckSpot {
   readonly x: number;
@@ -294,6 +296,7 @@ export function computeAdmiralDeckSpot(
   const reach = ADMIRAL_DECK_BRIDGE / 2 + 4;
   const x = Math.round(Math.max(margin, Math.min(area.width - margin - w, side === "right" ? home.x + reach - w : home.x - reach)));
   const below = area.width < 480 ? 470 : 384;
-  const y = Math.round(Math.max(Math.min(170, area.height * 0.3), Math.min(area.height - below, home.y + 18)));
+  const top = area.height < ADMIRAL_DECK_SHORT ? 80 : Math.min(170, area.height * 0.3);
+  const y = Math.round(Math.max(top, Math.min(area.height - below, home.y + 18)));
   return { x, y, width: w, side, star: { x: side === "right" ? x + w - reach : x + reach, y } };
 }

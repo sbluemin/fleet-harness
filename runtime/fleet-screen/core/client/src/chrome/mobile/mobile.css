@@ -97,6 +97,16 @@
 .mobile-admiral-chat { display: flex; min-width: 0; flex-direction: column; transition: opacity 200ms; }
 /* 갑판의 말이 뒤의 대화와 섞여 읽히지 않게 한다. */
 .mobile-admiral[data-planning] > .mobile-admiral-chat { opacity: 0.25; }
+/* 화면 키보드가 열리면 자리가 모자란다. 정할 것만 스크롤되고 입력칸과 개시는 늘 보인다. */
+.mobile-admiral .admiral-deck-body { display: flex; max-height: var(--admiral-deck-room, none); flex-direction: column; }
+.mobile-admiral .admiral-deck-body > * { flex: none; }
+.mobile-admiral .admiral-deck-body > :is(.admiral-deck-ask, .admiral-deck-pane) { min-height: 0; flex: 0 1 auto; overflow-y: auto; }
+.mobile-admiral .admiral-deck[data-short] :is(.admiral-deck-roll, footer) { display: none; }
+
+@media (max-width: 360px) {
+  .mobile-admiral .admiral-deck .admiral-deck-sail { min-width: 0; padding: 0 10px; font-size: var(--t-base); }
+  .mobile-admiral .admiral-deck .admiral-deck-helm { gap: 2px; padding-inline: 6px 10px; }
+}
 @keyframes mobile-enter {
   from { opacity: .3; transform: translateX(var(--mobile-offset, 24px)); }
 }

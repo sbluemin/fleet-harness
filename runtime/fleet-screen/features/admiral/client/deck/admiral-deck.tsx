@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { AdmiralPlan, AdmiralPlanEdit, AdmiralPlanLine, AdmiralPlanShip } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
-  ADMIRAL_DECK_BRIDGE,
+  ADMIRAL_DECK_BRIDGE, ADMIRAL_DECK_SHORT,
   computeAdmiralDeckSpot,
   type CompanionBounds,
   type CompanionPlacementAnchor,
@@ -623,6 +623,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       data-admiral-tone={tone}
       data-settled={settled || undefined}
       data-folding={!open || undefined}
+      data-short={area.height < ADMIRAL_DECK_SHORT || undefined}
       data-sail={sailing ? launching?.step : undefined}
       data-side={spot.side}
       data-calm={calm || undefined}
@@ -632,6 +633,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         width: place.width,
         "--admiral-deck-dir": spot.side === "right" ? -1 : 1,
         "--admiral-deck-bridge": `${ADMIRAL_DECK_BRIDGE}px`,
+        "--admiral-deck-room": `${Math.max(0, area.height - spot.y - 8)}px`,
       } as CSSProperties}
       data-dragging={dragged ? "" : undefined}
       onKeyDown={onKeyDown}
