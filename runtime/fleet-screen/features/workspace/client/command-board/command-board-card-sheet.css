@@ -495,7 +495,8 @@
   cursor: pointer;
 }
 
-.command-board-sheet-btn:hover:not(:disabled) {
+.command-board-sheet-btn:hover:not(:disabled),
+.command-board-sheet-criterion-row[role="button"]:hover {
   background: var(--wash-hover);
 }
 
@@ -605,10 +606,6 @@
   cursor: pointer;
 }
 
-.command-board-sheet-criterion-row[role="button"]:hover {
-  background: var(--wash-hover);
-}
-
 .command-board-sheet-criterion-detail {
   display: flex;
   flex-direction: column;
@@ -649,7 +646,8 @@
   color: var(--positive-ink);
 }
 
-.command-board-sheet-criterion.is-sealed .command-board-sheet-criterion-state {
+.command-board-sheet-criterion.is-sealed .command-board-sheet-criterion-state,
+.command-board-sheet-mission-state.is-done {
   color: var(--positive-ink);
 }
 
@@ -675,7 +673,8 @@
   overflow-wrap: anywhere;
 }
 
-.command-board-sheet-criterion:not(.is-open) .command-board-sheet-criterion-text {
+.command-board-sheet-criterion:not(.is-open) .command-board-sheet-criterion-text,
+.command-board-sheet-mission:not(.is-open) .command-board-sheet-mission-title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -864,13 +863,8 @@
   overflow-wrap: anywhere;
 }
 
-.command-board-sheet-mission:not(.is-open) .command-board-sheet-mission-title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.command-board-sheet-mission.is-done .command-board-sheet-mission-title {
+.command-board-sheet-mission.is-done .command-board-sheet-mission-title,
+.command-board-sheet-meta-label {
   color: var(--text-secondary);
 }
 
@@ -880,10 +874,6 @@
   color: var(--text-secondary);
   white-space: nowrap;
   flex: none;
-}
-
-.command-board-sheet-mission-state.is-done {
-  color: var(--positive-ink);
 }
 
 .command-board-sheet-mission-state.is-running {
@@ -926,10 +916,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-}
-
-.command-board-sheet-meta-label {
-  color: var(--text-secondary);
 }
 
 .command-board-sheet-prereq-chip {
@@ -1081,7 +1067,8 @@
   background: var(--wash-hover);
 }
 
-.command-board-sheet-file-row.is-selected:not(.is-expanded) {
+.command-board-sheet-file-row.is-selected:not(.is-expanded),
+.command-board-sheet-file-row.is-expanded .command-board-sheet-file-head {
   background: var(--wash-selected);
 }
 
@@ -1093,10 +1080,6 @@
   min-width: 0;
   border-radius: var(--radius-xs);
   transition: background var(--duration-fast);
-}
-
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-head {
-  background: var(--wash-selected);
 }
 
 .command-board-sheet-file-row.is-expanded .command-board-sheet-file-head:hover {

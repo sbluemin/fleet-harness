@@ -558,7 +558,8 @@
 
 .agent-chat-changes-more:hover { color: var(--text-secondary); }
 
-.agent-chat-changes-more:focus-visible {
+.agent-chat-changes-more:focus-visible,
+.agent-chat-tally-fold > summary:focus-visible {
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-face);
 }
@@ -706,11 +707,6 @@
 
 .agent-chat-tally-fold > summary:hover {
   color: var(--text-secondary);
-}
-
-.agent-chat-tally-fold > summary:focus-visible {
-  border-radius: var(--radius-xs);
-  box-shadow: var(--focus-face);
 }
 
 /* 어포던스는 오직 이 꺾쇠가 진다. 이전에는 9px에 --hairline-strong이라, 쉬는 상태에서 눌리는
@@ -2381,7 +2377,13 @@
 
 .agent-chat-job-row:hover { background: var(--control-rest-hover); }
 
-.agent-chat-job-row:focus-visible {
+.agent-chat-job-row:focus-visible,
+.agent-chat-work-branch-head:focus-visible,
+.agent-chat-ledge-toggle:focus-visible,
+.agent-chat-sheet-grow:focus-visible,
+.agent-chat-sheet-close:focus-visible,
+.agent-chat-detail-back:focus-visible,
+.agent-chat-detail-stop:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -2473,10 +2475,6 @@
 }
 
 .agent-chat-work-branch-head:hover { color: var(--text-primary); }
-
-.agent-chat-work-branch-head:focus-visible {
-  box-shadow: var(--focus-face);
-}
 
 .agent-chat-work-branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -2676,10 +2674,6 @@
   border-color: var(--control-open-rim);
 }
 
-.agent-chat-ledge-toggle:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
 .agent-chat-ledge-toggle:hover .agent-chat-strip-count,
 .agent-chat-ledge-toggle:hover .agent-chat-ledge-name {
   color: inherit;
@@ -2782,11 +2776,6 @@
   color: var(--brass-ink);
 }
 
-.agent-chat-sheet-grow:focus-visible,
-.agent-chat-sheet-close:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
 /* 시트가 덮은 동안 대화는 한 단 물러난다 — 숨는 것이 아니라 층이 갈렸다는 것을 말한다. */
 .agent-chat-log { transition: opacity var(--duration-fast); }
 .agent-chat-log.is-shaded { opacity: 0.6; }
@@ -2832,38 +2821,7 @@
 
 .agent-chat-detail-gap { flex: 1 1 auto; min-width: 0; }
 
-.agent-chat-detail-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  appearance: none;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  padding: 2px 9px;
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  letter-spacing: 0.08em;
-  color: var(--text-tertiary);
-  transition: color var(--duration-fast), border-color var(--duration-fast);
-}
-
-.agent-chat-detail-back svg { display: block; width: 12px; height: 12px; flex: none; }
-
-.agent-chat-detail-back:hover {
-  color: var(--brass-ink);
-  /* 위 덱 힌트와 같은 결함이었다: brass×중립을 oklch로 섞으면 색상 호가 정해지지 않아
-     carbon에서 보라(hue 320)로 풀린다(실측). 같은 자리에 같은 규율을 둔다. */
-  border-color: color-mix(in oklab, var(--brass) 40%, var(--hairline));
-}
-
-.agent-chat-detail-back:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-/* 중단은 되돌릴 수 없는 문이라 돌아가기와 같은 무게로 두지 않는다 — 평소에는 조용하고,
-   가리켰을 때만 경고 색을 든다. 자리는 머리줄 오른쪽 끝이다. */
+.agent-chat-detail-back,
 .agent-chat-detail-stop {
   appearance: none;
   cursor: pointer;
@@ -2878,13 +2836,27 @@
   transition: color var(--duration-fast), border-color var(--duration-fast);
 }
 
+.agent-chat-detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-chat-detail-back svg { display: block; width: 12px; height: 12px; flex: none; }
+
+.agent-chat-detail-back:hover {
+  color: var(--brass-ink);
+  /* 위 덱 힌트와 같은 결함이었다: brass×중립을 oklch로 섞으면 색상 호가 정해지지 않아
+     carbon에서 보라(hue 320)로 풀린다(실측). 같은 자리에 같은 규율을 둔다. */
+  border-color: color-mix(in oklab, var(--brass) 40%, var(--hairline));
+}
+
+/* 중단은 되돌릴 수 없는 문이라 돌아가기와 같은 무게로 두지 않는다 — 평소에는 조용하고,
+   가리켰을 때만 경고 색을 든다. 자리는 머리줄 오른쪽 끝이다. */
+
 .agent-chat-detail-stop:hover:not(:disabled) {
   color: var(--warn);
   border-color: color-mix(in oklab, var(--warn) 40%, var(--hairline));
-}
-
-.agent-chat-detail-stop:focus-visible {
-  box-shadow: var(--focus-face);
 }
 
 .agent-chat-detail-stop:disabled {
