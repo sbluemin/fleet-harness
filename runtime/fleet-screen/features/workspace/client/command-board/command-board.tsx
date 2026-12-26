@@ -1262,8 +1262,10 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
       const [only] = store.selectedCommodores;
       if (only && commodoreMap.has(only)) return only;
     }
+    const current = navigation.currentCommodoreId;
+    if (current && commodoreMap.has(current)) return current;
     return board.commodores[0]?.id ?? null;
-  }, [board.commodores, commodoreMap, store.selectedCommodores]);
+  }, [board.commodores, commodoreMap, navigation.currentCommodoreId, store.selectedCommodores]);
 
   const openMoveConfirmBar = useCallback((item: CommandBoardCardItem, to: CommandBoardColumnId, label: string, prompt: string) => {
     setToast(null);
@@ -1341,7 +1343,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   }, [activeServer, commodoreMap, listedCount, showToast, t]);
 
   const startObjective = (commodoreId: string | null) => {
-    if (navigation.newObjective) navigation.newObjective(commodoreId);
+    if (navigation.newObjective && commodoreId !== null) navigation.newObjective(commodoreId);
     else setModal({ kind: "create", defaultCommodoreId: commodoreId });
   };
 
@@ -4256,7 +4258,8 @@ function useObjectivePrompt({ commodores, initialCommodoreId, place, server, onC
   const input = {
     ref: inputRef,
     value: text,
-    disabled: sending,
+    // 보내지 못했을 때 바로 고칠 수 있게 초점은 남긴다.
+    readOnly: sending,
     onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
       setText(event.target.value);
       if (error) setError(null);
@@ -4391,14 +4394,13 @@ function InlineQuickAddComposer(props: ObjectivePromptProps) {
   );
 }
 
-/** personHold 카드 이동 시 제자리에서 사람 차례 판단(기준 승인·검토·후속 선택)을 끝내고 사령관 이동으로 이어 주는 모달. */
 /**
  * 대화의 입력창 자리에서 쓰는 새 목표. 대화에 쓰던 글은 아래 입력창에 그대로 있고 섞이지 않는다.
  * 그만두어도 쓰던 글은 남아 다시 열면 이어진다.
  */
 export function GoalComposer({ commodoreId, server, onClose }: {
   /** 먼저 고를 사령관. */
-  readonly commodoreId: string | null;
+  readonly commodoreId: string;
   readonly server: ServerStore | null;
   readonly onClose: () => void;
 }) {
@@ -4467,6 +4469,7 @@ function GoalComposerForm({ label, onClose, ...props }: ObjectivePromptProps & {
   );
 }
 
+/** personHold 카드 이동 시 제자리에서 사람 차례 판단(기준 승인·검토·후속 선택)을 끝내고 사령관 이동으로 이어 주는 모달. */
 function PersonHoldMoveModal({
   item,
   commodore,

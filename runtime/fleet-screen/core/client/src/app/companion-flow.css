@@ -58,7 +58,7 @@
 }
 
 /* 대화의 입력창 자리에서 쓰는 새 목표. 대화의 입력창은 쓰던 글을 지킨 채 그 뒤로 물러난다. */
-.conversation-body[data-writing-goal] .group-chat-dock { visibility: hidden; }
+.conversation-body:has(> .companion-goal) .group-chat-dock { visibility: hidden; }
 .companion-goal {
   position: absolute;
   inset: auto var(--space-4) var(--space-4);
@@ -71,6 +71,12 @@
 }
 .companion-goal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .companion-goal-head .command-board-popover-anchor { min-width: 0; }
+.companion-goal .command-board-preset-chip { border-color: transparent; }
+.companion-goal .command-board-preset-chip.is-picked {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
 .companion-goal-mark {
   display: inline-flex;
   align-items: center;

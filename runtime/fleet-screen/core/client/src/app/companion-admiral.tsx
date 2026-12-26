@@ -166,27 +166,28 @@ function CompanionAdmiralStageContent({
     closeCommandBoard();
     turnTo(id);
   }, [turnTo]);
-  /** 대화의 입력창 자리에서 새 목표를 쓰는 중이다. 대화하던 상대와 쓰던 글은 그대로다. */
-  const [goal, setGoal] = useState<{ readonly commodoreId: string | null } | null>(null);
-  if (goal !== null && !chatting) setGoal(null);
-  const flow = useMemo<FlowNavigation>(() => ({
-    ...flowNavigation,
-    openCommodore: backToChat,
-    newObjective: enabled ? (commodoreId) => {
-      closeCommandBoard();
-      setGoal({ commodoreId });
-    } : undefined,
-  }), [backToChat, enabled, flowNavigation]);
-  const leaveGoal = useCallback((): void => {
-    setGoal(null);
-    cancelFocus.current();
-    cancelFocus.current = focusPartnerComposer(stage);
-  }, [stage]);
   const partners = useCompanionPartners(picked);
   const partner = partners.find(({ id }) => id === picked);
   const partnerId = partner?.id ?? null;
   const taskforceId = partner?.members ? partner.id : null;
   const commodoreId = partner?.members ? null : partnerId;
+  /** 대화의 입력창 자리에서 새 목표를 쓰는 중이다. 대화하던 상대와 쓰던 글은 그대로다. */
+  const [goal, setGoal] = useState<string | null>(null);
+  if (goal !== null && !chatting) setGoal(null);
+  const flow = useMemo<FlowNavigation>(() => ({
+    ...flowNavigation,
+    openCommodore: backToChat,
+    currentCommodoreId: commodoreId,
+    newObjective: enabled ? (id) => {
+      closeCommandBoard();
+      setGoal(id);
+    } : undefined,
+  }), [backToChat, commodoreId, enabled, flowNavigation]);
+  const leaveGoal = useCallback((): void => {
+    setGoal(null);
+    cancelFocus.current();
+    cancelFocus.current = focusPartnerComposer(stage);
+  }, [stage]);
   if (picked !== null && partnerId === null && partners.length > 0) setPicked(null);
   // 제독과 아직 나눈 말이 없는 첫 화면은 가운데 제독이 대신한다. 사령관과의 대화는 비어 있어도 돌아갈 길을 남긴다.
   const headed = chatting && (partnerId !== null || hasVisibleAdmiralTranscript(snap));
@@ -448,7 +449,7 @@ function CompanionAdmiralStageContent({
             headerSessionId={headed ? session.id : undefined}
             hidden={!enabled || !snap.installed}
           >
-            <div className="conversation-body is-surface" data-writing-goal={goal ? "" : undefined}>
+            <div className="conversation-body is-surface">
               {enabled && snap.installed ? (
                 <>
                   {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
@@ -469,7 +470,7 @@ function CompanionAdmiralStageContent({
                     : taskforceId !== null
                       ? <CompanionTaskforceBody key={taskforceId} taskforceId={taskforceId} language={language} navigation={navigation} />
                       : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
-                  {goal ? <GoalComposer key={goal.commodoreId} commodoreId={goal.commodoreId ?? commodoreId} server={server} onClose={leaveGoal} /> : null}
+                  {goal !== null ? <GoalComposer key={goal} commodoreId={goal} server={server} onClose={leaveGoal} /> : null}
                 </>
               ) : (
                 <p className="companion-chat-empty" role="status">
