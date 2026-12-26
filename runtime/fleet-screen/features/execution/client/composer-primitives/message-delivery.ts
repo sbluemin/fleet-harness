@@ -80,11 +80,13 @@ function createDelivery(server: ServerStore, room: string) {
     return await response.json() as SendReceipt;
   }
 
-  async function attempt(send: boolean) {
+  async function attempt(send: boolean, background = false) {
     const item = current;
     if (!item || active) return;
     active = true;
-    show(send ? "sending" : "checking");
+    // A background probe keeps the same controls. Removing them even for a
+    // single layout can clamp a short drawer's scroll position.
+    if (!background || view?.phase !== "offline") show(send ? "sending" : "checking");
     const slow = send ? setTimeout(() => { if (current === item) show("checking"); }, 800) : undefined;
     try {
       const receipt = await query(item);
@@ -151,6 +153,7 @@ function createDelivery(server: ServerStore, room: string) {
       });
     },
     check: () => attempt(false),
+    poll: () => attempt(false, true),
     get canReturn() { return !!deferred; },
     putAside(restoreDraft: boolean) {
       if (active || !current || view?.phase !== "missing") return;
@@ -206,7 +209,7 @@ export function useMessageDelivery(room: string | null) {
       return () => clearTimeout(timer);
     }
     if (view.phase !== "offline") return;
-    const check = () => { void delivery.check(); };
+    const check = () => { void delivery.poll(); };
     const timer = setTimeout(check, 2500);
     const off = server.subscribeStatus(status => { if (status === "open") check(); });
     window.addEventListener("online", check);
