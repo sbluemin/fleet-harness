@@ -56,6 +56,11 @@
 /* 스크롤 막대는 투명도를 따르지 않아 가려 둔 대화의 것까지 보인다. 다 놓인 뒤에 나타난다. */
 .companion-chat-shell[data-flow-moving] ::-webkit-scrollbar-thumb { background: transparent !important; }
 .companion-chat-shell[data-flow-moving] :is(.group-chat-log, .command-board-col-list, .command-board-canvas) { scrollbar-color: transparent transparent; }
+/* 닫혀 있던 창이 플로우로 열리면 테두리부터 보이고, 카드는 펼칠 때까지 자리만 잡는다. */
+.companion-chat-shell[data-flow-moving="wait"] .companion-flow :is(
+  [data-command-board-card], .command-board-col-empty, .command-board-col-quick-add, .command-board-col-head,
+  .command-board-lane-head, .command-board-empty-card, .command-board-empty-strip, .command-board-dock-panel
+) { opacity: 0 !important; transition: none !important; }
 /* 조상은 규칙만 물려준다. 조상이 그리던 그림자 띠는 복사본마다 따라오지 않게 한다. */
 .companion-flow-ghost [data-husk]::before,
 .companion-flow-ghost [data-husk]::after { content: none !important; }
