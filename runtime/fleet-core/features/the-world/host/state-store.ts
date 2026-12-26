@@ -166,57 +166,32 @@ function parseKnownField<K extends TheWorldPersistedField>(
   field: K,
   rawValue: unknown,
 ): { readonly ok: true; readonly value: TheWorldPersistedState[K] } | { readonly ok: false } {
+  // operationFlag와 focusDailySessions는 null도 저장한다. 실패한 값만 undefined로 맞춘다.
+  function parsed(value: TheWorldPersistedState[TheWorldPersistedField] | undefined) {
+    return value === undefined
+      ? { ok: false } as const
+      : { ok: true, value: value as TheWorldPersistedState[K] } as const;
+  }
+
   switch (field) {
     case "weatherMode":
-      return isWorldWeatherMode(rawValue)
-        ? { ok: true, value: rawValue as TheWorldPersistedState[K] }
-        : { ok: false };
+      return parsed(isWorldWeatherMode(rawValue) ? rawValue : undefined);
     case "auroraEnabled":
-      return typeof rawValue === "boolean"
-        ? { ok: true, value: rawValue as TheWorldPersistedState[K] }
-        : { ok: false };
-    case "unlockedStamps": {
-      const sanitized = sanitizeWorldUnlockedStamps(rawValue);
-      return sanitized !== null
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "caughtFishCounts": {
-      const sanitized = sanitizeWorldCaughtFishCounts(rawValue);
-      return sanitized !== null
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "releasedFishIds": {
-      const sanitized = sanitizeWorldReleasedFishIds(rawValue);
-      return sanitized !== null
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "operationFlag": {
-      const sanitized = sanitizeWorldOperationFlag(rawValue);
-      return sanitized !== undefined
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "pinnedDestinations": {
-      const sanitized = sanitizeWorldPinnedDestinations(rawValue);
-      return sanitized !== null
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "mailboxReadKeys": {
-      const sanitized = sanitizeWorldMailboxReadKeys(rawValue);
-      return sanitized !== null
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
-    case "focusDailySessions": {
-      const sanitized = sanitizeWorldFocusDailySessions(rawValue);
-      return sanitized !== undefined
-        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
-        : { ok: false };
-    }
+      return parsed(typeof rawValue === "boolean" ? rawValue : undefined);
+    case "unlockedStamps":
+      return parsed(sanitizeWorldUnlockedStamps(rawValue) ?? undefined);
+    case "caughtFishCounts":
+      return parsed(sanitizeWorldCaughtFishCounts(rawValue) ?? undefined);
+    case "releasedFishIds":
+      return parsed(sanitizeWorldReleasedFishIds(rawValue) ?? undefined);
+    case "operationFlag":
+      return parsed(sanitizeWorldOperationFlag(rawValue));
+    case "pinnedDestinations":
+      return parsed(sanitizeWorldPinnedDestinations(rawValue) ?? undefined);
+    case "mailboxReadKeys":
+      return parsed(sanitizeWorldMailboxReadKeys(rawValue) ?? undefined);
+    case "focusDailySessions":
+      return parsed(sanitizeWorldFocusDailySessions(rawValue));
   }
 }
 
