@@ -9,6 +9,9 @@ export type PlanWord =
 const MAX_WORDS = 3;
 const MAX_NAME = 40;
 
+/** 개시를 알리는 말에 이름으로 부르는 수. 넘치면 몇 명인지만 말한다. */
+const MAX_NAMES = 3;
+
 /** 받침이 있으면 앞, 없으면 뒤의 조사를 붙인다. 한글이 아니면 마지막 글자를 읽는 소리로 가린다. */
 function josa(word: string, closed: string, open: string): string {
   const last = [...word.replace(/[^\p{L}\p{N}]+$/u, "")].at(-1) ?? "";
@@ -66,6 +69,31 @@ export function planMoveText(words: readonly PlanWord[], language: "en" | "ko"):
   const lines = [...new Set(words.map(language === "ko" ? wordKo : wordEn))];
   const more = lines.length - MAX_WORDS;
   return [...lines.slice(0, MAX_WORDS), ...(more > 0 ? [language === "ko" ? `외 ${more}건` : `and ${more} more`] : [])].join(" · ");
+}
+
+/** "보리와 마루", "보리와 마루 외 2명". */
+function people(names: readonly string[], language: "en" | "ko"): string {
+  const shown = names.length > MAX_NAMES ? names.slice(0, MAX_NAMES - 1) : names;
+  const more = names.length - shown.length;
+  if (language === "ko") return shown.map((name, index) => index < shown.length - 1 ? `${josa(clip(name), "과", "와")} ` : clip(name)).join("") + (more ? ` 외 ${more}명` : "");
+  const row = [...shown.map(clip), ...(more ? [`${more} more`] : [])];
+  return row.length > 2 ? `${row.slice(0, -1).join(", ")} and ${row.at(-1)}` : row.join(" and ");
+}
+
+/** 개시를 알리는 제독의 말. `waves`는 떠나는 순서대로 묶은 이름이다. 앞 진에서 이미 부른 이름은 다시 부르지 않는다. */
+export function launchedText(operation: string, waves: readonly (readonly string[])[], language: "en" | "ko"): string {
+  const first = [...new Set(waves[0] ?? [])];
+  const second = [...new Set(waves[1] ?? [])].filter((name) => !first.includes(name));
+  const rest = waves.length > 2 || (waves.length > 1 && !second.length);
+  if (language === "ko") {
+    const gone = josa(people(first, "ko"), "이", "가");
+    const next = second.length ? `${josa(people(second, "ko"), "은", "는")} 1진이 끝나면 떠나요.` : "";
+    const later = rest ? (second.length ? " 나머지도 앞 진이 끝나는 대로 떠나요." : "나머지 일은 앞 진이 끝나는 대로 시작해요.") : "";
+    return `〈${clip(operation)}〉 작전을 개시했어요. ${waves.length > 1 ? `${gone} 먼저 떠났고, ${next}${later}` : `${gone} 떠났어요.`}`;
+  }
+  const next = second.length ? `${people(second, "en")} ${second.length > 1 ? "follow" : "follows"} once wave 1 is done.` : "";
+  const later = rest ? (second.length ? " The rest sail as each wave before them finishes." : "The rest starts as each wave before it finishes.") : "";
+  return `“${clip(operation)}” is under way. ${people(first, "en")} left${waves.length > 1 ? ` first. ${next}${later}` : "."}`;
 }
 
 /** 사람이 방금 부른 배의 목표. 제독이 맡을 일을 적을 때까지만 선다. */

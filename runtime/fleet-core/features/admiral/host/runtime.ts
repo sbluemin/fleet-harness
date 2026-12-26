@@ -62,6 +62,7 @@ import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
+import { launchedText } from "./plan-words.js";
 import { calledAboardNote, approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, priorRepliesNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
@@ -241,6 +242,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     ...deps.commodores.listCommodores().map(({ commodoreId, label }) => ({ id: commodoreId, name: label })),
     ...(deps.commodores.listTaskforces?.() ?? []).map(({ taskforceId, name }) => ({ id: taskforceId, name })),
   ];
+  /** 떠나는 순서대로 묶은 이름. */
+  const departures = ({ ships }: AdmiralPlan) => {
+    const names = new Map(deckNames().map(({ id, name }) => [id, name.trim()]));
+    return [...new Set(ships.map((ship) => ship.wave))].sort((a, b) => a - b)
+      .map((wave) => ships.filter((ship) => ship.wave === wave).map((ship) => names.get((ship.commodoreId ?? ship.taskforceId)!) || (ship.commodoreId ? "Commodore" : "TaskForce")));
+  };
   const council = createPlanCouncil({
     plans,
     speak: deps.commodores.speakOnDeck,
@@ -1601,7 +1608,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return buildStateView();
     },
     launchPlan(input: { readonly planId: string; readonly rev: number }): { readonly taskId: string; readonly state: AdmiralStateView } {
+      const plan = plans.read();
       const { taskId } = operations.launch(input);
+      // 두 번 눌러도 한 번만 알린다. 어느 턴의 말도 아니므로 사람의 말에 대한 답으로 세지 않는다.
+      if (plan?.id === input.planId) appendTranscript({ kind: "text", launched: true, text: launchedText(plan.name || plan.aim || plan.ships[0]!.goal, departures(plan), deps.store.readState().language) });
       return { taskId, state: buildStateView() };
     },
     closePlan(planId: string): AdmiralStateView {

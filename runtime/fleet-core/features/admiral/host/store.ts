@@ -865,7 +865,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           case "message":
             return { seq, at, kind: "message", ...(input.planId ? { planId: input.planId } : {}), ...(input.images ? { images: input.images } : {}), ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "text":
-            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "thinking":
             return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":

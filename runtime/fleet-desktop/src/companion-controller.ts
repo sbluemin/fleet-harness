@@ -1205,6 +1205,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopChatHits();
     unveilChat();
     chatMayHoldDraft = false;
+    endDeckFold();
     const target = chatWindow;
     const contents = chatContents;
     chatWindow = null;
@@ -1632,10 +1633,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 화면이 죽은 창을 숨겨 두면 다음에도 빈 채로 열린다. 없애고 다음에 새로 만든다.
     created.webContents.on("render-process-gone", () => {
       if (chatWindow !== created) return;
-      const wasOpen = chatOpen;
+      const wasUp = chatOpen || chatPlanning;
       resetChatSelection();
       destroyChatWindow();
-      if (!wasOpen || quitting || disposed) return;
+      if (!wasUp || quitting || disposed) return;
       emitChatTargetChanged();
       emitStateChanged();
     });
@@ -1649,8 +1650,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         detachChatBridge?.();
         detachChatBridge = null;
         deps.onCloseSenderSockets?.(createdContents);
-        if (!quitting && !disposed && chatOpen) {
+        if (!quitting && !disposed && (chatOpen || chatPlanning)) {
           resetChatSelection();
+          endDeckFold();
           emitChatTargetChanged();
           emitStateChanged();
         }

@@ -41,6 +41,7 @@ import { createTaskforceFeature } from "./taskforce/index.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
 import { createDeckSpeech, type DeckTurn } from "./deck-speech.js";
+import type { MemoryEntry } from "./memory.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
 import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
@@ -287,13 +288,19 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       const state = store.read(id);
       const theaters = ownership.theaterSummaries(id).map(({ label }) => label);
       let memoryIndex = "";
-      try { memoryIndex = store.memory.index(id); } catch { /* 기억을 읽지 못해도 말은 한다. */ }
+      let memories: readonly MemoryEntry[] = [];
+      try {
+        memoryIndex = store.memory.index(id);
+        memories = store.memory.list(id);
+      } catch { /* 기억을 읽지 못해도 말은 한다. */ }
       return {
         name: state?.alias ?? theaters[0] ?? "Commodore",
         ...(state?.description.text ? { description: state.description.text } : {}),
         voice: deps.voiceOf?.(id) ?? null,
         theaters,
         memoryIndex,
+        memories,
+        transcript: store.transcriptRead(id, { limit: 100 }).entries,
         objectives: (board?.boardSummary?.(id, { limit: 12 }) ?? []).filter(({ status }) => status === "open").map(({ title }) => title),
       };
     },
@@ -578,6 +585,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         ownership.assertWritable(commodoreId);
         return deckSpeech.speakOnDeck(commodoreId, turn, signal);
       },
+      recallsDeck: (commodoreId: string, planId: string) => deckSpeech.inOwnContext(commodoreId, planId),
       leaveDeck: (planId: string) => deckSpeech.forget(planId),
       connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
       cancelAsk: (commodoreId: string, queryId: string) => admiralMailbox.cancel(commodoreId, queryId),

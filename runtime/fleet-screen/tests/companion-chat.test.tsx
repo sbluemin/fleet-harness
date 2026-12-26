@@ -143,8 +143,10 @@ function createCompanionFixture({ admiral = false }: { readonly admiral?: boolea
 /** What the owner of the chat window does: runs the shared rules on what happened and hands over only the result. */
 function nextTarget(from: CompanionChatTarget, event: AdmiralTalkEvent, connectionId = from.connectionId): CompanionChatTarget {
   const talk = connectionId === from.connectionId ? from.talk : stepAdmiralTalk(from.talk, { type: "server" });
-  return { talk: stepAdmiralTalk(talk, event), connectionId, card: from.card };
+  const next = stepAdmiralTalk(talk, event);
+  return { talk: next, connectionId, card: from.card, ...(next.form === "deck" ? { deck: DECK_PLACE } : {}) };
 }
+const DECK_PLACE = { area: { width: 1200, height: 800 }, anchor: null };
 
 function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "chat" }): CompanionChatTarget {
   return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);
@@ -375,7 +377,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(focused()).not.toBe("admiral-composer-input");
   });
 
-  it("keeps a plan open against Escape and returns to the chat when a notice is opened", async () => {
+  it("continues a plan on the deck, folds it with Escape, and never closes it", async () => {
     let planning: object | null = {
       id: "plan-1", rev: 1, name: "항로 정비", aim: "", aside: [], moves: [], consults: [], createdAt: 1, updatedAt: 1,
       ships: [{ id: "s1", commodoreId: COMMODORE_B, goal: "정비", items: [], why: "", wave: 1 }],
@@ -416,48 +418,39 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       expect(button).toBeTruthy();
       act(() => { button!.click(); });
     });
-    const shown = () => planningCalls.at(-1);
+    const deck = () => root.querySelector('[data-testid="admiral-deck"]:not([data-folding])');
+    const onDeck = () => vi.waitFor(async () => { await flushUi(20); expect(deck()).toBeTruthy(); });
     const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
     await resume();
-    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
+    await onDeck();
+    expect(planningCalls).toEqual([true]);
     act(() => { readAdmiralDraft().set({ text: "입안하며 쓰던 글", references: [] }); });
     escape();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => tell({ type: "close" }));
+    await flushUi();
+    expect(deck()).toBeNull();
 
-    // Same Admiral, chosen by a notice. The stage goes without being announced again.
-    planningCalls.length = 0;
+    // A notice opens the chat it names. The words being written and the way back to the plan are both there.
     act(() => tell({ type: "chat", mode: "chat" }));
     await flushUi();
-    expect(planningCalls).not.toContain(true);
-    expect(shown()).toBe(false);
+    expect(deck()).toBeNull();
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("입안하며 쓰던 글");
     expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
-    escape();
-    expect(onClose).toHaveBeenCalledTimes(1);
 
-    // Closing during planning also comes back to the chat first.
-    await resume();
-    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
-    act(() => tell({ type: "close" }));
-    await flushUi();
-    expect(shown()).toBe(false);
-    act(() => tell({ type: "chat" }));
-    await flushUi();
-    expect(shown()).toBe(false);
-    expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
-
-    // The menu's planning entry resumes the plan, or chooses planning when there is none.
+    // The menu's planning entry resumes the plan, or takes the first line in the quick input when there is none.
     act(() => tell({ type: "chat", mode: "plan" }));
-    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
+    await onDeck();
+    expect(root.querySelector(".admiral-deck")?.textContent).toContain("항로 정비");
+    planning = null;
     act(() => tell({ type: "close" }));
     await flushUi();
-    planning = null;
     act(() => tell({ type: "chat", mode: "plan" }));
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
     });
-    expect(shown()).toBe(false);
+    expect(deck()).toBeNull();
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
 
@@ -747,7 +740,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     };
     const type = (text: string) => act(() => { readAdmiralDraft().set({ text, references: [{ id: "obj", title: "Ref", kind: "objective" }] as never }); });
     const button = () => root.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]');
-    const send = () => act(() => { button()!.click(); });
+    const send = () => {
+      act(() => { button()!.click(); });
+      // A planning line opens the deck. The servers are listed in the chat.
+      if (target.talk.form === "deck") act(() => tell({ type: "toggle-chat" }));
+    };
 
     // Text, references, the image still uploading, and the planning choice wait on their own server.
     await go("lab");

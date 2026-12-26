@@ -104,8 +104,8 @@
   padding: 0 12px 4px;
 }
 
-.admiral-deck[data-side="right"] .admiral-deck-row { padding-right: var(--admiral-deck-bridge); }
-.admiral-deck[data-side="left"] .admiral-deck-row { padding-left: var(--admiral-deck-bridge); }
+.admiral-deck[data-side="right"] .admiral-deck-row { padding-right: var(--admiral-deck-bridge, 62px); }
+.admiral-deck[data-side="left"] .admiral-deck-row { padding-left: var(--admiral-deck-bridge, 62px); }
 
 .admiral-deck-wave {
   position: relative;
@@ -310,7 +310,7 @@
 .admiral-deck-line {
   --bubble: color-mix(in oklab, var(--admiral-deck-face) 97%, transparent);
   position: relative;
-  left: calc(var(--at) * 100%);
+  left: calc(var(--at, 0.5) * 100%);
   flex: none;
   box-sizing: border-box;
   width: fit-content;
@@ -320,21 +320,21 @@
   background: var(--bubble);
   box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
   pointer-events: auto;
-  translate: calc(var(--at) * -100%) 0;
-  transform-origin: calc(var(--at) * 100%) 100%;
+  translate: calc(var(--at, 0.5) * -100%) 0;
+  transform-origin: calc(var(--at, 0.5) * 100%) 100%;
   animation: admiral-deck-utter 300ms var(--ease-spring);
 }
 
 @keyframes admiral-deck-utter { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
 .admiral-deck-line p { display: inline; margin: 0; white-space: pre-line; }
-.admiral-deck-line b { margin-right: 7px; color: color-mix(in oklab, var(--tone) 72%, var(--admiral-deck-strong)); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.admiral-deck-line b { margin-right: 7px; color: color-mix(in oklab, var(--tone, currentColor) 72%, var(--admiral-deck-strong)); font-size: var(--t-sm); font-weight: var(--weight-bold); }
 .admiral-deck-line[data-failed] p { color: var(--admiral-deck-mid); }
 
 .admiral-deck-line[data-last]::after {
   content: "";
   position: absolute;
   top: 100%;
-  left: clamp(16px, calc(var(--at) * 100%), calc(100% - 16px));
+  left: clamp(16px, calc(var(--at, 0.5) * 100%), calc(100% - 16px));
   width: 11px;
   height: 7px;
   margin-left: -5.5px;
@@ -470,15 +470,15 @@
 .admiral-deck-cry b { font-size: calc(var(--t-lg) * 2.2); line-height: 1.35; letter-spacing: 0.06em; }
 @keyframes admiral-deck-cry { from { opacity: 0; transform: scale(1.18); } }
 
-.admiral-deck[data-sail="cry"] .admiral-deck-column[data-first] .admiral-deck-hop { animation: admiral-deck-speak 460ms var(--ease-soft) calc(var(--i) * 90ms) 2; }
+.admiral-deck[data-sail="cry"] .admiral-deck-column[data-first] .admiral-deck-hop { animation: admiral-deck-speak 460ms var(--ease-soft) calc(var(--i, 0) * 90ms) 2; }
 .admiral-deck[data-sail="go"] .admiral-deck-cry { opacity: 0; transition: opacity 260ms; }
 .admiral-deck[data-sail="go"] .admiral-deck-hull { border-radius: 2px; background: linear-gradient(90deg, transparent, var(--admiral-deck-lamp)); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; opacity: 0; transition: height 260ms var(--ease-spring), opacity 500ms 900ms; }
 .admiral-deck[data-sail="go"][data-side="left"] .admiral-deck-hull { background: linear-gradient(270deg, transparent, var(--admiral-deck-lamp)); }
-.admiral-deck[data-sail="go"] .admiral-deck-column[data-first] { animation: admiral-deck-leave 1250ms cubic-bezier(0.5, 0, 0.8, 0.6) calc(var(--i) * 70ms) forwards; }
+.admiral-deck[data-sail="go"] .admiral-deck-column[data-first] { animation: admiral-deck-leave 1250ms cubic-bezier(0.5, 0, 0.8, 0.6) calc(var(--i, 0) * 70ms) forwards; }
 .admiral-deck[data-sail="go"] .admiral-deck-column[data-first] .admiral-deck-hop { animation: admiral-deck-stride 260ms ease-in-out infinite; }
 .admiral-deck[data-sail="go"] .admiral-deck-column:not([data-first]) .admiral-deck-hop { animation: admiral-deck-sink 260ms var(--ease-soft) forwards; }
-@keyframes admiral-deck-leave { 70% { opacity: 1; } to { opacity: 0; transform: translateX(calc(var(--admiral-deck-dir) * 320px)); } }
-@keyframes admiral-deck-stride { 50% { transform: translateY(-5px) rotate(calc(var(--admiral-deck-dir) * 7deg)); } }
+@keyframes admiral-deck-leave { 70% { opacity: 1; } to { opacity: 0; transform: translateX(calc(var(--admiral-deck-dir, 1) * 320px)); } }
+@keyframes admiral-deck-stride { 50% { transform: translateY(-5px) rotate(calc(var(--admiral-deck-dir, 1) * 7deg)); } }
 
 .admiral-deck[data-calm],
 .admiral-deck[data-calm] * { transition: none !important; animation: none !important; }

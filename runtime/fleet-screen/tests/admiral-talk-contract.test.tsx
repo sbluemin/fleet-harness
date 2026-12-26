@@ -12,6 +12,7 @@ import type { CompanionOverlayStageProps } from "../features/companion/client/co
 /** 3D와 대화 화면은 그리지 않고, 콘솔의 연결부가 그 둘에게 준 것만 잡아 둔다. */
 const given = vi.hoisted(() => ({
   stage: null as null | Pick<CompanionOverlayStageProps, "talk" | "callbacks">,
+  deck: null as null | ((event: AdmiralTalkEvent) => void),
   chat: null as null | { readonly talk: AdmiralTalk; readonly onTalk: (event: AdmiralTalkEvent) => void },
 }));
 vi.mock("../features/companion/client/companion-overlay-stage.js", () => ({
@@ -19,6 +20,9 @@ vi.mock("../features/companion/client/companion-overlay-stage.js", () => ({
 }));
 vi.mock("../core/client/src/app/companion-admiral.js", () => ({
   CompanionAdmiralChat: (props: NonNullable<typeof given.chat>) => { given.chat = props; return <textarea data-testid="input" />; },
+}));
+vi.mock("../features/admiral/client/deck/admiral-deck.js", () => ({
+  AdmiralDeck: ({ open, onTalk }: { readonly open: boolean; readonly onTalk: (event: AdmiralTalkEvent) => void }) => { given.deck = onTalk; return open ? <section data-testid="admiral-deck" /> : null; },
 }));
 vi.mock("../core/client/src/app/console-admiral-still.js", () => ({ canDrawAdmiral3d: () => true, StillAdmiral: () => null }));
 vi.mock("@fleet-console/ui/console-area", async (original) => ({
@@ -66,13 +70,14 @@ async function consoleHost() {
         if (event.type === "outside") outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
         else if (event.type === "close" && store.get().form === "chat") element.querySelector<HTMLButtonElement>(".companion-chat-close")!.click();
         // 대화 화면이 알리는 일과 제독이 알리는 일은 들어오는 문이 다르다.
+        else if (store.get().form === "deck" && (event.type === "close" || event.type === "launched" || event.type === "press" || event.type === "toggle-chat")) given.deck?.(event);
         else if (event.type === "sent" || event.type === "shown" || event.type === "planning") given.chat?.onTalk(event);
         else given.stage?.callbacks?.onTalk?.(event, PLACE);
       });
       await render();
     },
     talk: () => given.stage!.talk,
-    isShown: () => element.querySelector('[data-testid="console-admiral-popover"]') !== null,
+    isShown: () => element.querySelector('[data-testid="console-admiral-popover"], [data-testid="admiral-deck"]') !== null,
   };
 }
 

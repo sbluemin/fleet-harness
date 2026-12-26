@@ -752,6 +752,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.resizeChat",
       "companion.savePosition",
       "companion.selectDisplay",
+      "companion.setDeck",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
@@ -1588,6 +1589,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
+    exercisedActions.add("companion.setDeck");
+    const setDeckResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.setDeck",
+      { rects: [{ x: 0, y: 0, width: 10, height: 10 }], moving: false },
+    );
+    documentBoundSamples.push({ label: "action:companion.setDeck", value: setDeckResult });
     exercisedActions.add("companion.setQuickSize");
     const setQuickSizeResult = await ipc.invokeCall(
       companionChatDoc.contents,

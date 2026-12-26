@@ -22,8 +22,10 @@ import { isClearedDelegation, isClearedTask } from "./memory-search.js";
 import type { PlanLedger } from "./plan.js";
 import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
 import { AdmiralRefusal } from "./refusal.js";
+import type { LaunchedShip } from "./plan-schema.js";
 import type { AdmiralStore, CreateAdmiralDelegationInput, DeliveredTo, ScopeExclusion } from "./store.js";
 import { isDelegationActive, isDelegationHistory, isExistingTaskRef, isTaskUnresolved, MAX_ADMIRAL_DELEGATION_REQUEST, normalizeTaskMetadata, type AdmiralDelegationTaskInput } from "./tasks.js";
+import { deckRecall } from "./turn-notes.js";
 import { waveResults } from "./wave-results.js";
 
 /** 지금 도는 제독 턴. 도는 턴이 없으면 `kind`가 null이다. */
@@ -164,11 +166,12 @@ const targetIds = (target: Target) => target.kind === "taskforce" ? { taskforceI
 
 /** 배 한 척의 위임 칸과 위임 글. 대화와 같은 조립 함수를 쓴다. */
 function shipOrder(
-  ship: AdmiralPlanShip,
+  ship: LaunchedShip,
   operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined; readonly win?: string | undefined },
   language: "en" | "ko",
 ): { readonly fields: AdmiralDelegationFields; readonly request: string } {
-  const fields = buildShipDelegationFields(ship, operation, language);
+  const built = buildShipDelegationFields(ship, operation, language);
+  const fields = ship.deck ? { ...built, context: `${built.context}\n${ship.deck}` } : built;
   return { fields, request: formatDelegationBrief(fields, language) };
 }
 
@@ -492,7 +495,7 @@ export function createOperations(deps: OperationsDeps) {
   /** 배에 실은 위임을 채운다. 일부 칸만 함께 오면 그 칸만 바꾸고 나머지는 배의 값을 쓴다. */
   const loaded = (
     draft: DelegationDraft,
-    ship: AdmiralPlanShip,
+    ship: LaunchedShip,
     taskId: string,
     turn: AdmiralTurn,
     index: number,
@@ -507,7 +510,8 @@ export function createOperations(deps: OperationsDeps) {
     const theaterId = rest.theaterId ?? (stays ? ship.theaterId : undefined);
     const task = store.getTask(taskId)!;
     const waves = store.waves(taskId);
-    const base = shipOrder(ship, { title: task.title, aim: task.description, due: waves?.due, win: waves?.win }, store.readState().language);
+    // 갑판에서 나눈 말은 말한 사령관에게만 뜻이 있다.
+    const base = shipOrder(stays ? ship : { ...ship, deck: "" }, { title: task.title, aim: task.description, due: waves?.due, win: waves?.win }, store.readState().language);
     const edited = hasBriefFields(draft);
     let fields = base.fields;
     let request = base.request;
@@ -824,17 +828,28 @@ export function createOperations(deps: OperationsDeps) {
         throw new AdmiralRefusal("unknown_plan");
       }
       if (plan.rev !== rev) throw new AdmiralRefusal("plan_changed", { rev: plan.rev });
-      const first = plan.ships.filter((ship) => ship.wave === 1);
-      if (!first.length) throw new AdmiralRefusal("plan_empty");
+      if (!plan.ships.some((ship) => ship.wave === 1)) throw new AdmiralRefusal("plan_empty");
       const open = plan.ships.find((ship) => ship.goalOpen);
       if (open) throw new AdmiralRefusal("plan_goal_open", { shipId: open.id });
+      const { language } = store.readState();
+      const told = new Set<string>();
+      const ships = plan.ships.map((ship): LaunchedShip => {
+        const { commodoreId } = ship;
+        if (!commodoreId || told.has(commodoreId) || commodores.recallsDeck?.(commodoreId, planId)) return ship;
+        const deck = deckRecall(plan, commodoreId, language);
+        // 일이 여럿이어도 한 번만 싣는다. 편성은 떠나는 순서와 다를 수 있어 가장 먼저 떠나는 배를 고른다.
+        if (!deck || plan.ships.some((other) => other.commodoreId === commodoreId && other.wave < ship.wave)) return ship;
+        told.add(commodoreId);
+        return { ...ship, deck };
+      });
+      const first = ships.filter((ship) => ship.wave === 1);
       const messageSeqs = plans.messageSeqs().filter((seq) => store.personMessage(seq));
       const title = plan.name || plan.aim || first[0]!.goal;
       const aim = plan.aim || title;
       const rows = store.claimDelegations({
         target: { launch: {
           id: taskId, title, description: aim, emoji: LAUNCH_EMOJI, due: plan.due, win: plan.win, sourceMessageSeqs: messageSeqs,
-          ships: plan.ships,
+          ships,
         } },
         rows: shipRows(first, { title, aim, due: plan.due, win: plan.win }, { messageSeq: messageSeqs.at(-1), turnId: taskId }),
       });

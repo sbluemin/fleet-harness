@@ -42,6 +42,7 @@ import {
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../client/admiral-conversation.js";
+import { AdmiralDeck } from "../client/deck/admiral-deck.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { readAdmiralDraft } from "../client/admiral-draft.js";
@@ -1110,6 +1111,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       }],
       aside: [],
       moves: [],
+      talk: [],
       consults: [],
       createdAt: 1000,
       updatedAt: 1000,
@@ -1450,7 +1452,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
   });
 
-  it("hands planning over via nav.openPlanning in hosted surfaces (The World) instead of opening the stage inline, and shows where to resume it", () => {
+  it("hands planning over via nav.openPlanning, never as a second screen inside the conversation, and offers to resume it", async () => {
     const openPlanningSpy = vi.fn();
     const activePlan = {
       id: "plan-world-1",
@@ -1467,6 +1469,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       }],
       aside: [],
       moves: [],
+      talk: [],
       consults: [],
       createdAt: 1000,
       updatedAt: 1000,
@@ -1506,14 +1509,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     // The resume line above the composer delegates to openPlanning
     const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-btn"]');
     expect(resumeBtn).not.toBeNull();
-    expect(resumeBtn?.textContent).toContain("콘솔에서 이어서 입안하기");
-    act(() => { resumeBtn!.click(); });
+    expect(resumeBtn?.textContent).toContain("이어서 입안하기");
+    await act(async () => { resumeBtn!.click(); });
     expect(openPlanningSpy).toHaveBeenCalledTimes(1);
 
     // Selecting "작전 입안" mode in composer also delegates to openPlanning
     const planModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-plan"]');
     expect(planModeBtn).not.toBeNull();
-    act(() => { planModeBtn!.click(); });
+    await act(async () => { planModeBtn!.click(); });
     expect(openPlanningSpy).toHaveBeenCalledTimes(2);
 
     // Arrow keys only move focus: passing over full command must never grant it.
@@ -1525,6 +1528,69 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     }
     expect(paths.some((path) => path.endsWith("/command"))).toBe(false);
     expect(openPlanningSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("launches only after the person holds through, sends words to the Commodore they opened, and folds without closing the plan", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+    cleanups.push(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    cleanups.push(() => context.mockRestore());
+    const planning = {
+      id: "plan-deck", rev: 4, name: "항로 정비", aim: "막힌 곳을 연다",
+      ships: [{ id: "s1", commodoreId: "comm-1", goal: "정비", items: ["확인"], why: "담당", wave: 1 }],
+      aside: [], moves: [], consults: [], createdAt: 1000, updatedAt: 1000,
+      talk: [{ id: "l1", at: 1000, by: "admiral" as const, text: "떠날 수 있어요." }],
+    };
+    const sent: { readonly path: string; readonly body: Record<string, unknown> }[] = [];
+    const { emit } = setupHarness(async (path, init) => {
+      if (path === "/admiral/transcript") return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      if (init?.method === "POST" && path !== "/admiral/state") sent.push({ path, body: init.body ? JSON.parse(String(init.body)) : {} });
+      return Response.json(makeState(path === "/admiral/plan-launch" ? {} : { planning }));
+    });
+    emit({ op: "state", state: makeState({ planning }) });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => { act(() => { root.unmount(); }); host.remove(); });
+    const talked: string[] = [];
+    act(() => {
+      root.render(createElement(AdmiralDeck, {
+        language: "ko", tone: "dark", open: true, area: { width: 1200, height: 800 }, anchor: { x: 900, y: 500 },
+        onTalk: (event) => talked.push(event.type), onGone: () => undefined,
+      }));
+    });
+    const find = <T extends HTMLElement>(id: string): T => host.querySelector<T>(`[data-testid="${id}"]`)!;
+    const pointer = (target: HTMLElement, type: string) => act(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); });
+    const launches = () => sent.filter(({ path }) => path === "/admiral/plan-launch");
+    const sail = find<HTMLButtonElement>("admiral-deck-sail");
+
+    // A click, a slip, and a hold let go early must not launch. Launching cannot be taken back.
+    act(() => { sail.click(); });
+    pointer(sail, "pointerdown");
+    act(() => { vi.advanceTimersByTime(700); });
+    pointer(sail, "pointerup");
+    act(() => { vi.advanceTimersByTime(3_000); });
+    expect(launches()).toEqual([]);
+
+    // Words typed with a Commodore opened go to that Commodore.
+    act(() => { find("admiral-deck-crew-comm-1").click(); });
+    act(() => { readAdmiralDraft().set({ text: "먼저 무엇을 볼까요?", references: [] }); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]')!.click(); });
+    expect(sent.find(({ path }) => path === "/admiral/plan-say")?.body).toMatchObject({ planId: "plan-deck", commodoreId: "comm-1", text: "먼저 무엇을 볼까요?" });
+
+    // Folding only puts the deck away. Nothing is sent to the server.
+    const before = sent.length;
+    act(() => { find("admiral-deck-fold").click(); });
+    expect(talked).toEqual(["close"]);
+    expect(sent.length).toBe(before);
+
+    pointer(sail, "pointerdown");
+    await act(async () => { vi.advanceTimersByTime(1_300); });
+    expect(launches().map(({ body }) => body)).toEqual([{ planId: "plan-deck", rev: 4 }]);
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    expect(talked).toEqual(["close", "launched"]);
   });
 
   it("sends as a plan while full command is still being turned off, never as work that needs no approval", async () => {
