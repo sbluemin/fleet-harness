@@ -264,5 +264,12 @@ export function buildOnsenSeatSpec(pool: OnsenPoolSpecData, weather: WorldWeathe
       ko: `온천 ${pool.name.ko} · ${weatherScene.title.ko}`,
       en: `${pool.name.en} · ${weatherScene.title.en}`,
     },
+    getBannerLabel: ({ weatherMode }) => {
+      const liveScene = ONSEN_WEATHER_SCENES[weatherMode];
+      return {
+        ko: `온천 ${pool.name.ko} · ${liveScene.title.ko}`,
+        en: `${pool.name.en} · ${liveScene.title.en}`,
+      };
+    },
   };
 }

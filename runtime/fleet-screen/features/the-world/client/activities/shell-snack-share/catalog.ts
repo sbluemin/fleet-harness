@@ -1,3 +1,5 @@
+import { MUSHROOM_SPECIES_BY_SLUG } from "../mushroom-codex/catalog.js";
+
 /**
  * 5 조개 줍기 · 7 모닥불 간식 · 16 간식 나누기 공용 카탈로그 및 원자적 저장 요청 빌더.
  *
@@ -203,14 +205,24 @@ export interface KnownMushroomSpec {
   readonly nocturnal?: boolean | undefined;
 }
 
-/** 4 버섯 목표(`5f90236c`)가 사용하는 버섯 ID 매핑. 목록 밖의 `mushroom:*`도 접두사로 자동 수용한다. */
+/** 4 버섯 목표(`5f90236c`)가 사용하는 버섯 ID·이름 단일 원천 매핑. 목록 밖의 `mushroom:*`도 접두사로 자동 수용한다. */
 export const KNOWN_MUSHROOMS: readonly KnownMushroomSpec[] = [
-  { id: "mushroom:scarlet", name: { ko: "주홍 버섯", en: "Scarlet Cap" }, flavor: "smoky" },
-  { id: "mushroom:amber", name: { ko: "호박 버섯", en: "Amber Cap" }, flavor: "savory" },
-  { id: "mushroom:jade", name: { ko: "비취 버섯", en: "Jade Cap" }, flavor: "forest" },
-  { id: "mushroom:violet", name: { ko: "제비꽃 버섯", en: "Violet Cap" }, flavor: "sweet" },
-  { id: "mushroom:moonlight", name: { ko: "달빛 버섯", en: "Moonlight Cap" }, flavor: "sweet", nocturnal: true },
-  { id: "mushroom:starlight", name: { ko: "별빛 버섯", en: "Starlight Cap" }, flavor: "forest", nocturnal: true },
+  { id: MUSHROOM_SPECIES_BY_SLUG.scarlet.itemId, name: MUSHROOM_SPECIES_BY_SLUG.scarlet.name, flavor: "smoky" },
+  { id: MUSHROOM_SPECIES_BY_SLUG.amber.itemId, name: MUSHROOM_SPECIES_BY_SLUG.amber.name, flavor: "savory" },
+  { id: MUSHROOM_SPECIES_BY_SLUG.jade.itemId, name: MUSHROOM_SPECIES_BY_SLUG.jade.name, flavor: "forest" },
+  { id: MUSHROOM_SPECIES_BY_SLUG.violet.itemId, name: MUSHROOM_SPECIES_BY_SLUG.violet.name, flavor: "sweet" },
+  {
+    id: MUSHROOM_SPECIES_BY_SLUG.moonlight.itemId,
+    name: MUSHROOM_SPECIES_BY_SLUG.moonlight.name,
+    flavor: "sweet",
+    nocturnal: MUSHROOM_SPECIES_BY_SLUG.moonlight.nightOnly,
+  },
+  {
+    id: MUSHROOM_SPECIES_BY_SLUG.starlight.itemId,
+    name: MUSHROOM_SPECIES_BY_SLUG.starlight.name,
+    flavor: "forest",
+    nocturnal: MUSHROOM_SPECIES_BY_SLUG.starlight.nightOnly,
+  },
 ];
 
 const KNOWN_MUSHROOM_BY_ID: ReadonlyMap<string, KnownMushroomSpec> = new Map(
