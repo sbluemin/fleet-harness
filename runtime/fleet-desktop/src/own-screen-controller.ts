@@ -257,6 +257,8 @@ export type OwnScreenCompanionPort = Pick<
   | "pointerPressed"
   | "wordsShown"
   | "resizeChat"
+  | "moveChat"
+  | "chatHop"
   | "chatReady"
   | "savePosition"
   | "openMainWindow"
@@ -858,6 +860,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.resizeChat(input);
       return { ok: true as const };
     },
+
+    "companion.moveChat": (input) => deps.companion?.moveChat(input) ?? { ok: true as const },
+
+    "companion.chatHop": (input) => deps.companion?.chatHop(input) ?? { ok: true as const },
 
     "companion.chatReady": () => {
       if (deps.companion) return deps.companion.chatReady();

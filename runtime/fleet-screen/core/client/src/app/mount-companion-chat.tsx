@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
@@ -36,9 +37,11 @@ import { connectWorldStoreEvents } from "../../../../features/the-world/client/w
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { installAdmiralState, readAdmiralSnapshot, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
+import { CompanionChatHop, type ChatAvatarHopPhase } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
@@ -168,6 +171,27 @@ export interface CompanionChatTarget {
   readonly measured?: boolean;
   /** 작전 입안의 갑판이 설 자리. */
   readonly deck?: CompanionDeckPlace | null;
+  /** 채팅 여닫기 아바타 이동 정보. */
+  readonly hop?: CompanionChatHopPlace | null;
+}
+
+export interface CompanionChatHopPlace {
+  readonly phase: ChatAvatarHopPhase;
+  readonly seq: number;
+  readonly area: CompanionBounds;
+  readonly anchor: CompanionPlacementAnchor | null;
+}
+
+export interface CompanionChatHopEvent {
+  readonly phase: "drawn" | "landed" | "gone";
+  readonly seq: number;
+}
+
+export interface CompanionChatMoveEvent {
+  readonly x: number;
+  readonly y: number;
+  readonly phase: "start" | "move" | "end";
+  readonly dragging?: true;
 }
 
 /** 창은 작업 영역을 모두 덮는다. */
@@ -204,6 +228,10 @@ export interface CompanionChatOptions {
   readonly onDeck?: (shape: CompanionDeckShape) => void;
   /** 카드의 변이나 모서리를 끌고 있다. */
   readonly onResize?: (resize: CompanionChatResize) => void;
+  /** 카드를 끌어 옮기고 있다. */
+  readonly onMove?: (move: CompanionChatMoveEvent) => void;
+  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. */
+  readonly onChatHop?: (hop: CompanionChatHopEvent) => void;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -223,6 +251,7 @@ interface CompanionWindowState {
   readonly waysPlacement: AdmiralWaysPlacement | null;
   readonly measured: boolean;
   readonly deck: CompanionDeckPlace | null;
+  readonly hop: CompanionChatHopPlace | null;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -707,6 +736,11 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
   );
 }
 
+const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty";
+const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
+const CHAT_CROSS_PX = 8;
+const CHAT_CROSS_AGAIN_MS = 250;
+
 function CompanionChatApp({
   getZoomFactor = actualSize,
   uiStore,
@@ -715,6 +749,8 @@ function CompanionChatApp({
   onQuickSize,
   onDeck,
   onResize,
+  onMove,
+  onChatHop,
   onReady,
   onOpenMainWindow,
   onSelectServer,
@@ -726,12 +762,24 @@ function CompanionChatApp({
   readonly onQuickSize: ((size: CompanionQuickSize) => void) | undefined;
   readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
   readonly onResize: ((resize: CompanionChatResize) => void) | undefined;
+  readonly onMove: ((move: CompanionChatMoveEvent) => void) | undefined;
+  readonly onChatHop: ((hop: CompanionChatHopEvent) => void) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const open = ui.form !== "away";
+  const hopPlace = ui.hop;
+  const admiralSnap = useAdmiralSnapshot();
+  const lastAdmiralFaceRef = useRef<AdmiralAvatarProps>({ state: "idle", activity: null, attentionTone: "warn" });
+  if (admiralSnap.state) {
+    lastAdmiralFaceRef.current = {
+      state: admiralSnap.state.star.state,
+      activity: admiralSnap.state.run.step ?? null,
+      attentionTone: admiralSnap.state.run.phase === "error" || admiralSnap.state.star.reason === "admiral_turn_error" ? "coral" : "warn",
+    };
+  }
   const displaySettings = useDeviceDisplaySettingsStore();
   const lightMotion = displaySettings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = displaySettings.state?.lowerUnfocusedFrameRate !== false;
@@ -756,11 +804,32 @@ function CompanionChatApp({
   const [deckPlace, setDeckPlace] = useState<{ readonly server: ServerStore; readonly place: CompanionDeckPlace } | null>(null);
   if (decking && ui.deck && activeServer && deckPlace?.place !== ui.deck) setDeckPlace({ server: activeServer, place: ui.deck });
   else if (!decking && open && deckPlace) setDeckPlace(null);
+  /** 닫히는 채팅은 제독 아바타가 돌아갈 때까지 흐려지며 제자리에 남는다. */
+  const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
+  const [heldChat, setHeldChat] = useState<{ readonly server: ServerStore; readonly talk: AdmiralTalk; readonly card: CompanionBounds } | null>(null);
+  const closingChat = !open && hopPlace?.phase === "close" && heldChat !== null;
+  if (open && ui.form === "chat" && isTargetActive && activeServer) {
+    const liveTalk: AdmiralTalk = {
+      form: ui.form,
+      words: ui.words,
+      ways: ui.ways,
+      openAsk: ui.openAsk,
+      openPlan: ui.openPlan,
+      openComposer: ui.openComposer,
+      notice: ui.notice,
+      selectionNonce: ui.selectionNonce,
+    };
+    if (!heldChat || heldChat.server !== activeServer || heldChat.talk.selectionNonce !== liveTalk.selectionNonce || heldChat.talk.form !== liveTalk.form || heldChat.card !== ui.card) {
+      setHeldChat({ server: activeServer, talk: liveTalk, card: ui.card });
+    }
+  } else if (heldChat && !open && (!hopPlace || hopPlace.phase !== "close")) {
+    setHeldChat(null);
+  }
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
-  const zoom = useZoomFactor(getZoomFactor, deckPlace?.place.area.width ?? null);
+  const zoom = useZoomFactor(getZoomFactor, deckPlace?.place.area.width ?? hopPlace?.area.width ?? null);
   const heightDip = Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
@@ -768,10 +837,83 @@ function CompanionChatApp({
   const moves = useCardMoves(placed && deckPlace === null, zoom);
   const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
     setResizing(resize.phase !== "end");
     onResize?.(resize);
   };
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const hopPlaceRef = useRef(hopPlace);
+  hopPlaceRef.current = hopPlace;
+  const handleShellPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const shell = shellRef.current;
+    const move = onMoveRef.current;
+    if (!shell || !move || event.button !== 0 || uiStore.get().form !== "chat") return;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(CONTROL_SELECTOR) || !target.closest(HANDLE_SELECTOR)) return;
+    event.preventDefault();
+    const { pointerId } = event;
+    const readCursor = (ev: Pick<globalThis.PointerEvent, "clientX" | "clientY" | "screenX" | "screenY" | "pointerType">) => {
+      const area = hopPlaceRef.current?.area;
+      const scale = zoomRef.current;
+      return area && ev.pointerType !== "touch"
+        ? { x: (ev.screenX - area.x) / scale, y: (ev.screenY - area.y) / scale }
+        : { x: ev.clientX, y: ev.clientY };
+    };
+    const startCursor = readCursor(event);
+    const startCard = uiStore.get().card;
+    const scale0 = zoomRef.current;
+    const offsetX = startCursor.x - startCard.x / scale0;
+    const offsetY = startCursor.y - startCard.y / scale0;
+    let moved = false;
+    let askedAt = 0;
+    let latestX = startCard.x;
+    let latestY = startCard.y;
+    const onPointerMove = (next: globalThis.PointerEvent): void => {
+      if (next.pointerId !== pointerId) return;
+      if (next.buttons === 0) {
+        onPointerUp(next);
+        return;
+      }
+      const cursor = readCursor(next);
+      if (!moved && Math.hypot(cursor.x - startCursor.x, cursor.y - startCursor.y) < 4) return;
+      if (!moved) {
+        moved = true;
+        setDragging(true);
+        move({ x: startCard.x, y: startCard.y, phase: "start" });
+      }
+      const curScale = zoomRef.current;
+      latestX = Math.round((cursor.x - offsetX) * curScale);
+      latestY = Math.round((cursor.y - offsetY) * curScale);
+      const area = hopPlaceRef.current?.area;
+      const areaW = area ? area.width / curScale : window.innerWidth;
+      const areaH = area ? area.height / curScale : window.innerHeight;
+      const pastEdge = next.pointerType !== "touch"
+        && Math.max(-cursor.x, cursor.x - areaW, -cursor.y, cursor.y - areaH) >= CHAT_CROSS_PX;
+      const canCross = pastEdge && next.timeStamp - askedAt >= CHAT_CROSS_AGAIN_MS;
+      if (canCross) askedAt = next.timeStamp;
+      move({ x: latestX, y: latestY, phase: "move", ...(canCross ? { dragging: true as const } : {}) });
+    };
+    const onPointerUp = (next: globalThis.PointerEvent): void => {
+      if (next.pointerId !== pointerId) return;
+      shell.removeEventListener("pointermove", onPointerMove);
+      shell.removeEventListener("pointerup", onPointerUp);
+      shell.removeEventListener("pointercancel", onPointerUp);
+      shell.removeEventListener("lostpointercapture", onPointerUp);
+      if (moved) {
+        setDragging(false);
+        move({ x: latestX, y: latestY, phase: "end" });
+      }
+    };
+    try { shell.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
+    shell.addEventListener("pointermove", onPointerMove);
+    shell.addEventListener("pointerup", onPointerUp);
+    shell.addEventListener("pointercancel", onPointerUp);
+    shell.addEventListener("lostpointercapture", onPointerUp);
+  }, [uiStore]);
 
   const bindShellRef = useCallback((node: HTMLDivElement | null) => {
     shellRef.current = node;
@@ -890,10 +1032,19 @@ function CompanionChatApp({
     return true;
   }, [openExternal]);
 
-  const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
   useEffect(() => {
     if (open && !isTargetActive) onReady?.();
   }, [isTargetActive, onReady, open]);
+
+  const cardShown = open || closingChat;
+  const shownCard = closingChat && heldChat ? heldChat.card : ui.card;
+  const shownForm = deckPlace ? "deck" : closingChat ? "chat" : ui.form;
+  const hopRequest = useMemo(() => ({
+    phase: hopPlace?.phase ?? "idle" as const,
+    seq: hopPlace?.seq ?? 0,
+    anchor: hopPlace?.anchor ? scaled(hopPlace.anchor, zoom) : null,
+    reducedMotion: lightMotion,
+  }), [hopPlace, lightMotion, zoom]);
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
@@ -902,25 +1053,40 @@ function CompanionChatApp({
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
           style={deckPlace ? { inset: 0 } : {
-            left: ui.card.x / zoom,
-            top: ui.card.y / zoom,
-            width: ui.card.width / zoom,
-            height: ui.card.height / zoom,
+            left: shownCard.x / zoom,
+            top: shownCard.y / zoom,
+            width: shownCard.width / zoom,
+            height: shownCard.height / zoom,
           }}
-          data-placed={placed || undefined}
-          data-moves={moves}
+          data-placed={(placed || closingChat) || undefined}
+          data-moves={(moves && !closingChat) || undefined}
           data-widened={widened}
-          data-gesture={resizing ? "resize" : undefined}
+          data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
+          data-pointer-move={onMove ? "true" : undefined}
+          inert={closingChat || undefined}
           role="region"
           aria-label={strings.chatRegionLabel}
           data-companion-chat-root="true"
-          data-open={open ? "true" : "false"}
-          data-form={deckPlace ? "deck" : ui.form}
+          data-open={cardShown ? "true" : "false"}
+          data-form={shownForm}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
+          onPointerDown={handleShellPointerDown}
           onClick={handleShellClick}
         >
           <ConversationPresenceSurface.Provider value={open && isTargetActive ? "companion" : null}>
-            {open && !decking && (isTargetActive ? (
+            {((open && !decking) || closingChat) && (closingChat && heldChat ? (
+              <CompanionServerBody
+                store={heldChat.server}
+                locale={locale}
+                talk={heldChat.talk}
+                onTalk={uiStore.send}
+                onQuickHeight={undefined}
+                events={sseHub}
+                onReady={undefined}
+                onOpenMainWindow={onOpenMainWindow}
+                onSelectServer={onSelectServer}
+              />
+            ) : isTargetActive ? (
               <CompanionServerBody
                 store={activeServer}
                 locale={locale}
@@ -965,8 +1131,21 @@ function CompanionChatApp({
           <CommodoreCreateModal />
           <UnifiedMediaViewerHost language={locale} />
           <div className="console-area-popup-root" ref={bindPopupRootRef} />
-          {ui.form === "chat" ? <CompanionChatControls language={locale} onClose={() => uiStore.send({ type: "close" })} onResize={handleResize} /> : null}
+          {ui.form === "chat" && !closingChat ? <CompanionChatControls language={locale} onClose={() => uiStore.send({ type: "close" })} onResize={handleResize} /> : null}
         </div>
+        {deckPlace === null && hopPlace ? (
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={hopRequest}
+            admiralFace={lastAdmiralFaceRef.current}
+            onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
+            onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}
+            onGone={() => {
+              setHeldChat(null);
+              onChatHop?.({ phase: "gone", seq: hopPlace.seq });
+            }}
+          />
+        ) : null}
         {quick && placed && ui.waysPlacement && activeServer ? (
           <CompanionKeyboardWays
             placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
@@ -1114,6 +1293,7 @@ export function mountCompanionChat(
     waysPlacement: options.initialTarget.ways ?? null,
     measured: options.initialTarget.measured === true,
     deck: options.initialTarget.deck ?? null,
+    hop: options.initialTarget.hop ?? null,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1287,7 +1467,7 @@ export function mountCompanionChat(
   const syncAdmiral = (): void => {
     const ui = uiStore.get();
     const active = activeServerController.active();
-    const store = (ui.form !== "away" || ui.words !== null) && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
+    const store = (ui.form !== "away" || ui.words !== null || ui.hop?.phase === "close") && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
     if (store === installedFor) return;
     releaseAdmiral?.();
     releaseAdmiral = undefined;
@@ -1488,7 +1668,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null });
+    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null, hop: next.hop ?? null });
     uiStore.follow(next);
   };
 
@@ -1512,6 +1692,8 @@ export function mountCompanionChat(
                 onQuickSize={options.onQuickSize}
                 onDeck={options.onDeck}
                 onResize={options.onResize}
+                onMove={options.onMove}
+                onChatHop={options.onChatHop}
                 onReady={options.onReady}
                 onOpenMainWindow={options.onOpenMainWindow}
                 onSelectServer={options.onSelectServer}

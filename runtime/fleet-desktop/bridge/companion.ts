@@ -143,6 +143,8 @@ export interface CompanionStateSnapshot {
   readonly chatConnectionId: string | null;
   /** 갑판에 제독이 함께 선다. 갑판이 걷힐 때까지 바탕화면의 제독은 내린다. */
   readonly chatPlanning: boolean;
+  /** 채팅 창이 제독 아바타를 쥐고 있다(열기 비행·열림·닫기 비행). 내려놓을 때까지 바탕화면의 제독은 숨는다. */
+  readonly chatAvatarHeld?: boolean;
   /** 채팅 창이 그려져 앞에 있다. 퀵 입력은 카드가 제자리에 그려진 뒤에야 참이다. */
   readonly chatInFront: boolean;
   readonly shortcut?: CompanionShortcutState;
@@ -166,6 +168,31 @@ export interface CompanionChatTarget {
   readonly folding?: true;
   /** 작전 입안의 갑판이 설 자리. */
   readonly deck?: CompanionDeckTarget;
+  /** 채팅 여닫기 아바타 이동 정보. */
+  readonly hop?: CompanionChatHopTarget;
+}
+
+export type CompanionChatHopPhase = "idle" | "open" | "close";
+
+export interface CompanionChatHopTarget {
+  readonly phase: CompanionChatHopPhase;
+  readonly seq: number;
+  /** 작업 영역의 화면 좌표와 크기. */
+  readonly area: CompanionBounds;
+  readonly anchor: CompanionAnchor | null;
+}
+
+export interface CompanionChatHopInput {
+  readonly phase: "drawn" | "landed" | "gone";
+  readonly seq: number;
+}
+
+export interface CompanionMoveChatInput {
+  readonly x: number;
+  readonly y: number;
+  readonly phase: "start" | "move" | "end";
+  /** 아직 끌고 있어 화면 경계를 넘었을 때만 다른 모니터로 옮긴다. */
+  readonly dragging?: true;
 }
 
 export interface CompanionDeckTarget {
@@ -289,6 +316,7 @@ export interface CompanionOverlayBootstrapData {
   readonly chatOpen: boolean;
   /** `CompanionStateSnapshot`의 같은 값. */
   readonly chatPlanning: boolean;
+  readonly chatAvatarHeld?: boolean;
   readonly chatInFront: boolean;
   readonly talk: AdmiralTalk;
   /** 사람이 마지막으로 놓은 제독의 자리. */
@@ -485,6 +513,23 @@ function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {
   if (phase !== "start" && phase !== "move" && phase !== "end") return null;
   const known = COMPANION_CHAT_EDGES.find((item) => item === edge);
   return known ? { edge: known, dx: Math.round(dx), dy: Math.round(dy), phase } : null;
+}
+
+function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { phase, seq } = raw;
+  if (phase !== "drawn" && phase !== "landed" && phase !== "gone") return null;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
+  return { phase, seq };
+}
+
+function validateMoveChatArgs(raw: unknown): CompanionMoveChatInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { x, y, phase, dragging } = raw;
+  if (!isSpan(x, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(y, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD)) return null;
+  if (phase !== "start" && phase !== "move" && phase !== "end") return null;
+  if (dragging !== undefined && dragging !== true) return null;
+  return { x: Math.round(x), y: Math.round(y), phase, ...(dragging ? { dragging: true as const } : {}) };
 }
 
 export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
@@ -715,6 +760,22 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validateResizeChatArgs,
+  }),
+  /** 채팅 카드를 끌어 옮기고 있다. */
+  moveChat: defineCompanionAction<"companion.moveChat", CompanionMoveChatInput, { readonly ok: true }>({
+    name: "companion.moveChat",
+    budget: { capacity: 240, refillPerSecond: 120 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateMoveChatArgs,
+  }),
+  /** 채팅 여닫기 아바타 이동의 단계(그림·도착·복귀 완료)를 알린다. */
+  chatHop: defineCompanionAction<"companion.chatHop", CompanionChatHopInput, { readonly ok: true }>({
+    name: "companion.chatHop",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateChatHopArgs,
   }),
   /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
   pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({

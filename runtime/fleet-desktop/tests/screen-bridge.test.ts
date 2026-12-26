@@ -232,6 +232,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.setQuickSize": () => ({ ok: true }),
     "companion.setDeck": () => ({ ok: true }),
     "companion.resizeChat": () => ({ ok: true }),
+    "companion.moveChat": () => ({ ok: true }),
+    "companion.chatHop": () => ({ ok: true }),
     "companion.pickImages": () => ({ files: [] }),
     "companion.pointerPressed": () => ({ pressed: false }),
     "companion.wordsShown": () => ({ ok: true }),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
@@ -62,7 +62,7 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false }: {
   readonly server: ServerStore;
   readonly talk: AdmiralTalk;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
@@ -78,8 +78,16 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   readonly initialPosition: { readonly x: number; readonly y: number } | undefined;
   readonly onPlaced: (placed: Pick<ConsoleAdmiralMemory, "chatPosition" | "chatSize">) => void;
   readonly onClose: () => void;
+  /** 외부 아바타 이동 층이 카드 안의 대상 자리를 읽는 참조. */
+  readonly outerRef?: RefObject<HTMLElement | null> | undefined;
+  /** 닫히는 비행 동안 흐려지며 입력을 받지 않고 제자리에 남는다. */
+  readonly closing?: boolean | undefined;
 }) {
   const shellRef = useRef<HTMLElement | null>(null);
+  const bindShellRef = useCallback((node: HTMLElement | null) => {
+    shellRef.current = node;
+    if (outerRef) outerRef.current = node;
+  }, [outerRef]);
   const sizeRef = useRef(initialSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT });
   /** 사람이 놓은 자리. 창이 좁아져 잠시 비켜선 자리로 덮지 않는다. */
   const positionRef = useRef(initialPosition);
@@ -224,16 +232,17 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const t = getAdmiralT(language);
   return (
     <section
-      ref={shellRef}
+      ref={bindShellRef}
       className="companion-chat-shell companion-chat-card console-admiral-popover"
       role="region"
       aria-label={t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
       data-form={talk.form}
       data-placed={placed || undefined}
-      data-moves={moves}
+      data-moves={closing ? undefined : moves}
       data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
+      inert={closing || undefined}
       style={{
         left: bounds.x,
         top: bounds.y,
@@ -259,7 +268,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           host="console"
         />
       </ContextRailZone.Provider>
-      {quick ? null : <CompanionChatControls language={language} onClose={onClose} onResize={onResize} />}
+      {quick || closing ? null : <CompanionChatControls language={language} onClose={onClose} onResize={onResize} />}
     </section>
   );
 }

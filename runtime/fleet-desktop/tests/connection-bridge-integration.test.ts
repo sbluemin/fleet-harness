@@ -740,11 +740,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewport",
       "chrome.setViewportPan",
       "chrome.suggest",
+      "companion.chatHop",
       "companion.chatReady",
       "companion.displayDrawn",
       "companion.dragToDisplay",
       "companion.enter",
       "companion.getState",
+      "companion.moveChat",
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.pickImages",
@@ -1615,6 +1617,22 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { edge: "se", dx: 0, dy: 0, phase: "start" },
     );
     documentBoundSamples.push({ label: "action:companion.resizeChat", value: resizeChatResult });
+    exercisedActions.add("companion.moveChat");
+    const moveChatResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.moveChat",
+      { x: 10, y: 20, phase: "start" },
+    );
+    documentBoundSamples.push({ label: "action:companion.moveChat", value: moveChatResult });
+    exercisedActions.add("companion.chatHop");
+    const chatHopResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.chatHop",
+      { phase: "drawn", seq: 1 },
+    );
+    documentBoundSamples.push({ label: "action:companion.chatHop", value: chatHopResult });
     exercisedActions.add("companion.pickImages");
     const pickImagesResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.pickImages", {});
     documentBoundSamples.push({ label: "action:companion.pickImages", value: pickImagesResult });

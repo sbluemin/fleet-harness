@@ -42,8 +42,12 @@ import {
   type CompanionOverlayPointerState,
   type CompanionPickedImages,
   type CompanionPointerInput,
+  type CompanionChatHopInput,
+  type CompanionChatHopPhase,
+  type CompanionChatHopTarget,
   type CompanionDeckInput,
   type CompanionDeckTarget,
+  type CompanionMoveChatInput,
   type CompanionQuickSizeInput,
   type CompanionResizeChatInput,
   type CompanionSavedPosition,
@@ -77,6 +81,10 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 const DECK_RIM = 28;
 /** 갑판이 내려가고 제독이 제자리로 돌아가기까지. 안쪽이 먼저 알리면 바로 거둔다. */
 const DECK_FOLD_LIMIT_MS = 700;
+/** 채팅 열기 아바타 이동이 끝나지 않아도 창 모양을 카드로 되돌리는 한도. */
+const CHAT_HOP_LIMIT_MS = 2_000;
+/** 채팅이 닫힐 때 제독 아바타가 돌아오기까지. 안쪽이 먼저 알리면 바로 거둔다. */
+const CHAT_FOLD_LIMIT_MS = 700;
 const MACOS_OVERLAY_POINTER_POLL_MS = 50;
 const MACOS_OVERLAY_POINTER_IDLE_1_MS = 200;
 const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
@@ -271,6 +279,10 @@ export interface CompanionController {
   setDeck(input: CompanionDeckInput): { readonly ok: true };
   /** 채팅의 변이나 모서리를 끌고 있다. 손을 떼면 크기를 기억한다. */
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
+  /** 채팅 카드를 끌어 옮기고 있다. */
+  moveChat(input: CompanionMoveChatInput): { readonly ok: true };
+  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
+  chatHop(input: CompanionChatHopInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
   /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. */
@@ -517,10 +529,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let roomSize = { width: 0, height: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
+  let moveStart: CompanionBounds | null = null;
   let chatPassthrough = false;
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
   let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
+  let chatHopPhase: CompanionChatHopPhase = "idle";
+  let chatHopSeq = 0;
+  let chatHopDrawn = false;
+  let chatAvatarHeld = false;
+  let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
+  let closeReleases = false;
   /** 갑판이 퀵 입력에서 넓어졌으면 그 카드의 자리. */
   let deckFrom: CompanionBounds | null = null;
   /** 갑판을 끌어 옮겼고, 바탕화면의 제독은 아직 따라 서지 않았다. */
@@ -772,14 +793,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) return;
     // 화면 밖으로 나간 창은 macOS가 안으로 밀어 카드가 어긋나고, 안쪽 화면은 잘리는 줄 모른 채 목록을 편다.
     const area = workAreaAround(card);
-    const around = clipBounds(roomAround(card), area);
-    // Windows는 창의 크기를 바꾸면 다시 그릴 때까지 비운다. 퀵 입력이 갑판으로 넓어질 때 끊기지 않게 처음부터 다 덮어 둔다.
-    const needed = talk.form !== "quick" ? around : platform === "win32"
-      ? area
-      : unionBounds(around, clipBounds(quickRoom(workArea, chatAnchor, ADMIRAL_QUICK_WIDTH, preferredSize), area));
+    // 퀵 입력·채팅 모두 작업 영역을 덮어 두어야 여닫을 때 제독 아바타가 창 밖으로 잘리거나 크기 변경으로 깜빡이지 않는다.
+    const needed: CompanionBounds = { x: area.x, y: area.y, width: area.width, height: area.height };
     // 배율이 정수가 아니면 창이 알려 주는 크기는 반올림된다. 되먹이면 부를 때마다 창이 자라므로 정한 크기를 쓴다.
     const current = { ...chatWindow.getBounds(), ...roomSize };
-    const room = fresh ? needed : containsBounds(current, around) ? current : unionBounds(current, needed);
+    const room = fresh ? needed : containsBounds(current, needed) ? current : unionBounds(current, needed);
     if (room !== current) chatWindow.setBounds(room);
     roomSize = { width: room.width, height: room.height };
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
@@ -802,16 +820,24 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
-      // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
-      if (chatPassthrough === chatOpen) {
+      // 열기 비행 동안 창 모양은 작업 영역 전체라, 카드 밖 클릭은 아래 앱으로 넘긴다.
+      const cursor = chatOpen && chatHopPhase === "open" ? deps.displays.getCursorScreenPoint?.() : undefined;
+      if (chatOpen && chatHopPhase === "open" && cursor) {
+        const passes = resizeStart === null && moveStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow));
+        if (passes !== chatPassthrough) {
+          chatPassthrough = passes;
+          chatWindow.setIgnoreMouseEvents(passes, { forward: true });
+        }
+      } else if (chatPassthrough === chatOpen) {
+        // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
         chatPassthrough = !chatOpen;
         chatWindow.setIgnoreMouseEvents(chatPassthrough);
       }
-      if (!chatOpen && deckFoldTimer === null) return;
+      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null && chatHideTimer === null) return;
       const { width: roomWidth, height: roomHeight } = roomSize;
-      if (deckFoldTimer !== null || talk.form === "deck") {
+      if (deckFoldTimer !== null || chatFoldTimer !== null || chatHideTimer !== null || talk.form === "deck" || chatHopPhase !== "idle") {
         // 창 모양 밖은 그림도 잘린다. 움직이는 동안에는 자르지 않고, 멈춘 뒤에는 그림자와 눈금까지 남긴다.
-        const shown = deckMoving || deckFoldTimer !== null || deckRects.length === 0
+        const shown = deckMoving || deckFoldTimer !== null || chatFoldTimer !== null || chatHideTimer !== null || chatHopPhase !== "idle" || deckRects.length === 0
           ? [{ x: 0, y: 0, width: roomWidth, height: roomHeight }]
           : deckRects.map((rect) => {
             const x = Math.max(0, rect.x - DECK_RIM);
@@ -835,10 +861,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     const cursor = deps.displays.getCursorScreenPoint?.();
     if (platform !== "darwin" || !cursor) return;
-    // 크기를 바꾸는 손은 카드보다 앞서 간다. 끝날 때까지 창이 붙든다.
+    // 크기를 바꾸거나 카드를 끄는 손은 카드보다 앞서 간다. 끝날 때까지 창이 붙든다.
     const passes = !chatOpen || (talk.form === "deck"
       ? !pointInRects(cursor.x - cardBounds().x, cursor.y - cardBounds().y, deckRects)
-      : resizeStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow)));
+      : resizeStart === null && moveStart === null && !isPointInBounds(cursor.x, cursor.y, chatHitBounds(cardBounds(), chatOverflow)));
     if (passes === chatPassthrough) return;
     chatPassthrough = passes;
     chatWindow.setIgnoreMouseEvents(passes, { forward: true });
@@ -851,7 +877,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const startChatHits = (): void => {
     applyChatHits();
-    if (platform !== "darwin" || chatPassthroughTimer !== null) return;
+    const needsPoll = platform === "darwin" || (platform === "win32" && chatOpen && chatHopPhase === "open");
+    if (!needsPoll || chatPassthroughTimer !== null) return;
     chatPassthroughTimer = setInterval(applyChatHits, CHAT_PASSTHROUGH_POLL_MS);
   };
 
@@ -874,6 +901,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatOpen,
     chatConnectionId,
     chatPlanning: chatPlanning && deckDrawn,
+    chatAvatarHeld,
     chatInFront: isChatInFront(),
     shortcut: currentShortcutState(),
     preferences: effectivePreferences(),
@@ -919,6 +947,59 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPlanning = talk.form === "deck";
   };
 
+  const clearChatHopTimers = (): void => {
+    if (chatHopTimer !== null) clearTimeout(chatHopTimer);
+    chatHopTimer = null;
+    if (chatFoldTimer !== null) clearTimeout(chatFoldTimer);
+    chatFoldTimer = null;
+    if (chatHideTimer !== null) clearTimeout(chatHideTimer);
+    chatHideTimer = null;
+  };
+
+  const endChatHop = (): void => {
+    clearChatHopTimers();
+    chatHopPhase = "idle";
+    chatHopDrawn = false;
+    chatAvatarHeld = false;
+    closeReleases = false;
+    moveStart = null;
+    if (platform === "win32") stopChatHits();
+  };
+
+  const chatHopTarget = (): CompanionChatHopTarget => ({
+    phase: chatHopPhase,
+    seq: chatHopSeq,
+    area: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+    anchor: chatAnchor,
+  });
+
+  const startOpenChatHop = (resumingClose: boolean): void => {
+    clearChatHopTimers();
+    closeReleases = false;
+    chatHopSeq += 1;
+    chatHopPhase = "open";
+    if (!resumingClose) {
+      chatHopDrawn = false;
+      chatAvatarHeld = false;
+    } else {
+      chatHopDrawn = true;
+      chatAvatarHeld = true;
+    }
+    chatHopTimer = setTimeout(() => {
+      chatHopTimer = null;
+      if (chatHopPhase !== "open") return;
+      const visible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      chatHopPhase = "idle";
+      chatHopDrawn = visible;
+      chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;
+      if (platform === "win32") stopChatHits();
+      applyChatHits();
+      emitChatTargetChanged();
+      emitStateChanged();
+    }, CHAT_HOP_LIMIT_MS);
+    if (platform === "win32" && chatOpen) startChatHits();
+  };
+
   const deckTarget = (): CompanionDeckTarget => ({
     area: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
     anchor: chatAnchor,
@@ -935,6 +1016,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(talk.form === "quick" ? { quickBounds: quickBoundsInWorkArea() } : {}),
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
     ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
+    ...(talk.form === "chat" || chatHopPhase === "close" ? { hop: chatHopTarget() } : {}),
   });
 
   const emitStateChanged = (): void => {
@@ -1218,6 +1300,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     unveilChat();
     chatMayHoldDraft = false;
     endDeckFold();
+    endChatHop();
     const target = chatWindow;
     const contents = chatContents;
     chatWindow = null;
@@ -1274,6 +1357,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatConnectionId = null;
     chatAnchor = null;
     resizeStart = null;
+    moveStart = null;
   };
 
   const ensureOverlayWindow = (): void => {
@@ -1508,8 +1592,34 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
     // 제독이 그려지기 전에 창을 거두면 한 번 깜빡인다.
     setTimeout(() => {
-      if (!chatOpen && deckFoldTimer === null) hideChatWindow();
+      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) hideChatWindow();
       // 접은 입안이 멈춰 있는 커서 밑에 설 수 있다. 커서가 움직이지 않아도 한 번 더 알려야 바로 누를 수 있다.
+      lastEmittedPointer = null;
+      pollOverlayPointer();
+    }, DRAWN_MS * 2);
+  };
+
+  /** 채팅 닫기 비행이 끝났다. 바탕화면의 제독을 먼저 그린 뒤 초점을 놓고 창과 이동 상태를 거둔다. */
+  const finishChatClose = (): void => {
+    if (chatFoldTimer === null) return;
+    clearTimeout(chatFoldTimer);
+    chatFoldTimer = null;
+    chatHopDrawn = false;
+    chatAvatarHeld = false;
+    emitStateChanged();
+    // 오버레이가 제독을 그린 뒤 초점을 놓고 창을 숨겨 macOS 패널 접힘 깜빡임·카드 번쩍임·빈 프레임을 막는다.
+    if (chatHideTimer !== null) clearTimeout(chatHideTimer);
+    chatHideTimer = setTimeout(() => {
+      chatHideTimer = null;
+      if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) {
+        const shouldRelease = closeReleases;
+        closeReleases = false;
+        if (shouldRelease) releaseChatFocus();
+        hideChatWindow();
+        endChatHop();
+        emitChatTargetChanged();
+        if (shouldRelease) restoreCapturedFrontmostApp();
+      }
       lastEmittedPointer = null;
       pollOverlayPointer();
     }, DRAWN_MS * 2);
@@ -1526,34 +1636,53 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearPendingSelection();
     stopFold();
     const wasOpen = chatOpen;
-    const lowersDeck = emit && wasOpen && talk.form === "deck" && overlayVisible;
+    const prevForm = talk.form;
+    const prevAnchor = chatAnchor;
+    const lowersDeck = emit && wasOpen && prevForm === "deck" && overlayVisible;
+    const lowersChat = emit && wasOpen && prevForm === "chat" && overlayVisible && !snoozed && prevAnchor !== null && chatHopDrawn;
     resetChatSelection(next);
     if (chatWindow && !chatWindow.isDestroyed()) {
-      const folds = !lowersDeck && emit && wasOpen && next.words !== null && overlayVisible;
+      const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && overlayVisible;
       const releases = !deps.showChatInactive && restoreFocus && wasOpen;
       // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리고 창을
       // 숨기는 것으로 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 쓰지 않는다. 바로 넘기지 못했으면 말이 그려진 뒤로 미룬다.
       foldReleases = folds && releases && platform === "win32" && deps.passFocusBelow?.(chatWindow) !== true;
-      if (releases && !folds) releaseChatFocus();
+      closeReleases = lowersChat && releases;
+      if (releases && !folds && !lowersChat) releaseChatFocus();
       if (folds) {
         // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();
         applyChatHits();
         foldTimer = setTimeout(finishFold, WORDS_HANDOFF_MS);
       } else if (lowersDeck) {
+        endChatHop();
         // 갑판이 내려가는 동안 창을 남긴다. 누르는 것은 이미 뒤 앱의 것이다.
         stopChatHits();
         deckFoldTimer = setTimeout(finishDeckFold, DECK_FOLD_LIMIT_MS);
         applyChatHits();
+      } else if (lowersChat) {
+        if (chatHopTimer !== null) clearTimeout(chatHopTimer);
+        chatHopTimer = null;
+        chatAnchor = prevAnchor;
+        chatHopSeq += 1;
+        chatHopPhase = "close";
+        chatAvatarHeld = true;
+        // 카드가 흐려지며 아바타가 돌아가는 동안 누르는 것은 뒤 앱의 것이다.
+        stopChatHits();
+        chatFoldTimer = setTimeout(finishChatClose, CHAT_FOLD_LIMIT_MS);
+        applyChatHits();
       } else {
         endDeckFold();
+        endChatHop();
         hideChatWindow();
       }
+    } else {
+      endChatHop();
     }
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
     // 함께 숨겨지므로(showInactive로도 복구되지 않음) app.hide()를 쓰지 않고 chatWindow.blur()+hide() 후
     // 직전 전면 앱 PID를 활성화해 바탕화면 오버레이 가시를 유지하면서 OS 포커스만 복원한다.
-    if (wasOpen && restoreFocus) {
+    if (wasOpen && restoreFocus && !lowersChat) {
       restoreCapturedFrontmostApp();
     } else if (!restoreFocus) {
       previousFrontAppPid = null;
@@ -1663,7 +1792,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 화면이 죽은 창을 숨겨 두면 다음에도 빈 채로 열린다. 없애고 다음에 새로 만든다.
     created.webContents.on("render-process-gone", () => {
       if (chatWindow !== created) return;
-      const wasUp = chatOpen || chatPlanning;
+      const wasUp = chatOpen || chatPlanning || chatFoldTimer !== null;
       resetChatSelection();
       destroyChatWindow();
       if (!wasUp || quitting || disposed) return;
@@ -1680,9 +1809,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         detachChatBridge?.();
         detachChatBridge = null;
         deps.onCloseSenderSockets?.(createdContents);
-        if (!quitting && !disposed && (chatOpen || chatPlanning)) {
+        if (!quitting && !disposed && (chatOpen || chatPlanning || chatFoldTimer !== null)) {
           resetChatSelection();
           endDeckFold();
+          endChatHop();
           emitChatTargetChanged();
           emitStateChanged();
         }
@@ -1720,7 +1850,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }, CHAT_IDLE_MS);
   };
 
-  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null, keepBounds: CompanionBounds | null = null): void => {
+  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null, keepBounds: CompanionBounds | null = null, skipVeil = false): void => {
     if (!sessionActive || quitting || disposed || !chatOpen) return;
     workArea = resolveActiveWorkArea(false);
     const bounds = keepBounds ?? chatBounds();
@@ -1730,7 +1860,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopIdleChat();
     stopFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
-    if (!deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
+    if (!skipVeil && !deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
     if (talk.form === "deck") placeDeck();
     else placeCard(bounds, !chatWindow.isVisible());
 
@@ -1871,6 +2001,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (next.form === "away") {
       if (event.type === "console" && before.form !== "away") {
         // 여기서 창을 숨기면 콘솔 창이 늦게 뜬다. 안쪽만 비우고, 창은 콘솔이 보인 뒤에 거둔다.
+        endChatHop();
         resetChatSelection(next);
         applyChatHits();
         emitChatTargetChanged();
@@ -1895,6 +2026,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (next.form === "deck" && before.form !== "deck") deckFrom = wasOpen && before.form === "quick" ? quickBoundsInWorkArea() : null;
     // 다시 펴는 갑판은 내려가던 것을 이어받는다.
     if (deckFoldTimer !== null) endDeckFold();
+    const resumingClose = before.form === "away" && next.form === "chat" && chatFoldTimer !== null;
     setTalk(next);
     if (next.form !== "deck") chatPlanning = false;
     chatMayHoldDraft = true;
@@ -1902,6 +2034,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
       emitChatTargetChanged();
       return { ok: true };
+    }
+    // 퀵 입력이 열린 채 채팅으로 넓어져도 연 순간의 제독 곁에 선다.
+    if (anchor && !(wasOpen && before.form === "quick")) chatAnchor = { ...anchor };
+    // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
+    else if (!wasOpen && before.form === "away" && !resumingClose) chatAnchor = null;
+    if (next.form === "chat" && before.form !== "chat") {
+      if (overlayVisible && !snoozed && chatAnchor !== null) startOpenChatHop(resumingClose);
+      else endChatHop();
+    } else if (next.form !== "chat") {
+      endChatHop();
     }
     // 이미 초점을 가진 창이다. 다시 띄우지 않아야 짓던 글자가 끊기지 않는다.
     if (wasOpen && before.form !== next.form && next.form !== "quick" && !movesServer) {
@@ -1918,10 +2060,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const keepBounds = wasOpen && !anchor && before.form === "chat" && chatWindow
       ? cardBounds()
       : null;
-    // 퀵 입력이 열린 채 채팅으로 넓어져도 연 순간의 제독 곁에 선다.
-    if (anchor && !(wasOpen && before.form === "quick")) chatAnchor = { ...anchor };
-    // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
-    else if (!wasOpen && before.form === "away") chatAnchor = null;
     if (!wasOpen) {
       quickHeight = QUICK_DEFAULT_HEIGHT;
       chatOverflow = NO_CHAT_OVERFLOW;
@@ -1929,7 +2067,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       quickMeasured = false;
       showQuickAfter(QUICK_SHOWN_TIMEOUT_MS);
     }
-    ensureAndShowChatWindow(captureWait, keepBounds);
+    ensureAndShowChatWindow(captureWait, keepBounds, resumingClose);
     return { ok: true };
   };
 
@@ -2091,6 +2229,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         workArea,
         chatOpen,
         chatPlanning: chatPlanning && deckDrawn,
+        chatAvatarHeld,
         chatInFront: isChatInFront(),
         talk,
         ...(position ? { position } : {}),
@@ -2348,6 +2487,79 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyChatHits();
       }
       emitChatTargetChanged();
+      return { ok: true };
+    },
+
+    moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      const cur = cardBounds();
+      if (phase === "start") {
+        moveStart = cur;
+        applyChatHits();
+        return { ok: true };
+      }
+      let crossed = false;
+      if (dragging) {
+        const displays = deps.displays.getAllDisplays?.() ?? [];
+        const fromDisplay = displays.find((display) => display.id === activeDisplayId)?.bounds;
+        const cursor = deps.displays.getCursorScreenPoint?.();
+        if (fromDisplay && cursor && !isPointInBounds(cursor.x, cursor.y, fromDisplay)) {
+          const target = displays.find((display) => display.id !== activeDisplayId && display.bounds && isPointInBounds(cursor.x, cursor.y, display.bounds));
+          if (target) {
+            crossed = true;
+            const oldArea = workArea;
+            crossToDisplay(target);
+            if (chatAnchor) {
+              const rx = oldArea.width > 0 ? chatAnchor.x / oldArea.width : 0.8;
+              const ry = oldArea.height > 0 ? chatAnchor.y / oldArea.height : 0.8;
+              chatAnchor = {
+                ...chatAnchor,
+                x: Math.max(40, Math.min(workArea.width - 40, Math.round(rx * workArea.width))),
+                y: Math.max(40, Math.min(workArea.height - 40, Math.round(ry * workArea.height))),
+              };
+            }
+          }
+        }
+      }
+      const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - cur.width), workArea.x + x));
+      const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - cur.height), workArea.y + y));
+      placeCard({ x: nextX, y: nextY, width: cur.width, height: cur.height }, crossed);
+      if (phase === "end") {
+        moveStart = null;
+        applyChatHits();
+      }
+      emitChatTargetChanged();
+      return { ok: true };
+    },
+
+    chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } {
+      if (seq !== chatHopSeq) return { ok: true };
+      const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      if (phase === "drawn") {
+        if (talk.form === "chat" && !chatHopDrawn && chatVisible) {
+          if (chatVeilTimer !== null) unveilChat();
+          chatHopDrawn = true;
+          chatAvatarHeld = overlayVisible && !snoozed;
+          emitStateChanged();
+        }
+        return { ok: true };
+      }
+      if (phase === "landed") {
+        if (chatHopTimer !== null) clearTimeout(chatHopTimer);
+        chatHopTimer = null;
+        if (chatHopPhase === "open") {
+          if (chatVisible && chatVeilTimer !== null) unveilChat();
+          chatHopPhase = "idle";
+          chatHopDrawn = chatVisible;
+          chatAvatarHeld = chatVisible && talk.form === "chat" && overlayVisible && !snoozed;
+          if (platform === "win32") stopChatHits();
+          applyChatHits();
+          emitChatTargetChanged();
+          emitStateChanged();
+        }
+        return { ok: true };
+      }
+      finishChatClose();
       return { ok: true };
     },
 

@@ -10,6 +10,7 @@ import { taskforceAccent } from "../../../../features/commodore/client/taskforce
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { claimChatOpenHopForWelcome } from "./companion-chat-hop.js";
 import { matchesPartnerName, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
 
@@ -176,6 +177,7 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
   const origin = useRef<DOMRectReadOnly | null | undefined>(undefined);
   useLayoutEffect(() => {
     if (origin.current === undefined) origin.current = takeAdmiralWelcomeAvatarRect();
+    if (claimChatOpenHopForWelcome()) return undefined;
     const from = origin.current;
     const avatar = avatarRef.current;
     if (!from || !avatar || typeof avatar.animate !== "function" || motionReduced(avatar.ownerDocument)) return undefined;

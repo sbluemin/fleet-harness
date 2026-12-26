@@ -49,7 +49,7 @@ import {
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
-import type { CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
+import type { CompanionChatHopInput, CompanionChatHopTarget, CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionMoveChatInput, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -84,6 +84,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly folding?: true;
   readonly measured?: true;
   readonly deck?: CompanionDeckTarget;
+  readonly hop?: CompanionChatHopTarget;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -98,6 +99,8 @@ export interface CompanionChatBridgeClient {
     readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
     readonly setDeck?: (args: CompanionDeckInput) => Promise<unknown>;
     readonly resizeChat?: (args: CompanionResizeChatInput) => Promise<unknown>;
+    readonly moveChat?: (args: CompanionMoveChatInput) => Promise<unknown>;
+    readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: () => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
@@ -258,6 +261,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const ways = normalizeWays(rec.ways);
   const deck = normalizeDeck(rec.deck);
+  const hop = normalizeHop(rec.hop);
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
@@ -266,6 +270,25 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     ...(rec.folding === true ? { folding: true as const } : {}),
     ...(ways ? { ways } : {}),
     ...(deck ? { deck } : {}),
+    ...(hop ? { hop } : {}),
+  };
+}
+
+function normalizeHop(raw: unknown): CompanionChatHopTarget | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { phase, seq, area, anchor } = raw as Partial<Record<keyof CompanionChatHopTarget, unknown>>;
+  if (phase !== "idle" && phase !== "open" && phase !== "close") return null;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
+  const size = normalizeCard(area);
+  if (size.width <= 0 || size.height <= 0) return null;
+  const at = typeof anchor === "object" && anchor !== null ? anchor as Record<string, unknown> : null;
+  return {
+    phase,
+    seq,
+    area: size,
+    anchor: at && typeof at.x === "number" && typeof at.y === "number"
+      ? { x: at.x, y: at.y, ...(typeof at.actorSize === "number" ? { actorSize: at.actorSize } : {}) }
+      : null,
   };
 }
 
@@ -475,6 +498,12 @@ export function resolveCompanionChatBridge(
   const resizeChatFn = typeof rawCompanion.resizeChat === "function"
     ? rawCompanion.resizeChat as CompanionChatBridgeClient["companion"]["resizeChat"]
     : undefined;
+  const moveChatFn = typeof rawCompanion.moveChat === "function"
+    ? rawCompanion.moveChat as CompanionChatBridgeClient["companion"]["moveChat"]
+    : undefined;
+  const chatHopFn = typeof rawCompanion.chatHop === "function"
+    ? rawCompanion.chatHop as CompanionChatBridgeClient["companion"]["chatHop"]
+    : undefined;
 
   const pickImagesFn = typeof rawCompanion.pickImages === "function"
     ? rawCompanion.pickImages as () => Promise<CompanionPickedImages>
@@ -538,6 +567,8 @@ export function resolveCompanionChatBridge(
       ...(setQuickSizeFn ? { setQuickSize: (args) => setQuickSizeFn(args) } : {}),
       ...(setDeckFn ? { setDeck: (args) => setDeckFn(args) } : {}),
       ...(resizeChatFn ? { resizeChat: (args) => resizeChatFn(args) } : {}),
+      ...(moveChatFn ? { moveChat: (args) => moveChatFn(args) } : {}),
+      ...(chatHopFn ? { chatHop: (args) => chatHopFn(args) } : {}),
       ...(pickImagesFn ? { pickImages: () => pickImagesFn() } : {}),
       ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
@@ -987,10 +1018,10 @@ export function mountDesktopCompanionChat(
   const { pickImages } = bridge.companion;
   const releasePicker = pickImages && bootstrap.platform === "darwin" ? replaceImagePicker(pickImages) : undefined;
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
-  const { setQuickSize, setDeck, resizeChat } = bridge.companion;
+  const { setQuickSize, setDeck, resizeChat, moveChat, chatHop } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card, ways, measured, deck }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
@@ -999,6 +1030,7 @@ export function mountDesktopCompanionChat(
       ...(ways ? { ways } : {}),
       ...(measured ? { measured } : {}),
       ...(deck ? { deck } : {}),
+      ...(hop ? { hop } : {}),
     };
   };
 
@@ -1018,6 +1050,8 @@ export function mountDesktopCompanionChat(
     ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
     ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
+    ...(moveChat ? { onMove: (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
+    ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => { void chatHop(hop).catch(() => undefined); } } : {}),
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);
     },

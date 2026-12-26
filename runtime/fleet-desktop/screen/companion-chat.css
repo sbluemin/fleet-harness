@@ -9,9 +9,13 @@ body,
   color: var(--text-primary);
 }
 
-/* 별도 창에는 제목 줄이 없어 대화창 머리로 창을 옮긴다. */
+/* 옛 앱은 제목 줄 대신 OS 영역 드래그로 창을 옮기고, 새 앱(`data-pointer-move`)은 카드 손잡이로 안쪽 자리만 옮긴다. */
 :root {
   --companion-chat-drag: drag;
+}
+
+.companion-chat-shell[data-pointer-move] {
+  --companion-chat-drag: no-drag;
 }
 
 html[data-theme="dark"] {
