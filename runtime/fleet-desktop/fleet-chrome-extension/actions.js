@@ -808,7 +808,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.click();
-      guard?.remember(document.activeElement);
+      guard?.trackFocus();
       return { ok: true, action: "click", activityLabel, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
     case "hover":
       el.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: center.x, clientY: center.y }));
@@ -1750,9 +1750,9 @@ async function checkFocus(tabId) {
   if (typeof error === "string") throw new Error(error);
 }
 
-async function rememberFocus(tabId) {
+async function trackFocus(tabId, afterKey = false) {
   // A click or Enter may have already navigated the document.
-  await runScript(tabId, () => window.__fleetHandoff?.remember(document.activeElement)).catch(() => {});
+  await runScript(tabId, (key) => window.__fleetHandoff?.trackFocus(key), [afterKey]).catch(() => {});
 }
 
 async function handleComputer(tabId, input, hooks) {
@@ -1797,7 +1797,7 @@ async function handleComputer(tabId, input, hooks) {
     const result = await watchClick(tabId, () =>
       dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount }));
     if (result?.dialog) return result;
-    await rememberFocus(tabId);
+    await trackFocus(tabId);
     return {
       ok: true,
       action,
@@ -1856,19 +1856,19 @@ async function handleComputer(tabId, input, hooks) {
       if (!parts) {
         await checkFocus(tabId);
         const { key, modifiers } = await dispatchKeyChord(tabId, text);
-        await rememberFocus(tabId);
+        await trackFocus(tabId, true);
         return { ok: true, action, key, modifiers };
       }
       for (let i = 0; i < parts.length; i += 1) {
         await checkFocus(tabId);
         if (parts[i]) {
           await cdpSend(tabId, "Input.insertText", { text: parts[i] });
-          await rememberFocus(tabId);
+          await trackFocus(tabId, true);
         }
         if (i < parts.length - 1) {
           await checkFocus(tabId);
           await dispatchKeyChord(tabId, "Return");
-          await rememberFocus(tabId);
+          await trackFocus(tabId, true);
         }
       }
       return { ok: true, action, length: text.length };

@@ -110,6 +110,12 @@ function installHandoff(mode, ko) {
   document.querySelectorAll("input,textarea,select,[contenteditable]").forEach(remember);
   window.__fleetHandoff = {
     render, remember,
+    // A click or Tab can focus an edited field without observing its contents.
+    trackFocus(afterKey = false) {
+      const el = document.activeElement;
+      if (afterKey && el === focused) remember(el);
+      else focused = el;
+    },
     check(el, keyboard = false) {
       if (pending || current === "paused" || current === "review") return "human_in_control: Wait for handoff and observe again.";
       if ((keyboard && focused !== el) || (el && (dirty.has(el) || (values.has(el) && values.get(el) !== value(el))))) {
