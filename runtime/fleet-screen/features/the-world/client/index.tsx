@@ -136,10 +136,14 @@ function WorldEntryVeilInner({
     };
   }, [isCanceling, palette.phase, store.displayContrast]);
 
+  const skyRef = useRef<HTMLDivElement | null>(null);
   const driftRef = useRef<HTMLDivElement | null>(null);
   const noteRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLSpanElement | null>(null);
   const glintRef = useRef<HTMLSpanElement | null>(null);
+  const skyAnimDoneRef = useRef<boolean>(reducedMotion);
+  const skyOpaqueAtRef = useRef<number | null>(null);
+  const skyFirstFrameAtRef = useRef<number | null>(null);
 
   const [isLongWait, setIsLongWait] = useState(false);
 
@@ -195,7 +199,27 @@ function WorldEntryVeilInner({
 
       const noteEl = noteRef.current;
       if (noteEl && !rev && !canc) {
-        const quietAlpha = clamp01((elapsed - ENTRY_QUIET_MS) / ENTRY_NOTE_FADE_IN_MS);
+        if (skyFirstFrameAtRef.current === null) {
+          skyFirstFrameAtRef.current = nowMs;
+        }
+        if (skyOpaqueAtRef.current === null) {
+          const skyEl = skyRef.current;
+          const skyOpacity = skyEl && typeof getComputedStyle === "function"
+            ? Number.parseFloat(getComputedStyle(skyEl).opacity)
+            : 1;
+          const animFinished =
+            red
+            || skyAnimDoneRef.current
+            || (nowMs - skyFirstFrameAtRef.current >= 280 && skyOpacity >= 0.999);
+          if (animFinished && skyOpacity >= 0.999) {
+            skyOpaqueAtRef.current = nowMs;
+          }
+        }
+        const skyOpaqueAt = skyOpaqueAtRef.current;
+        const noteStartAt = skyOpaqueAt === null
+          ? Number.POSITIVE_INFINITY
+          : Math.max(startMsRef.current + ENTRY_QUIET_MS, skyOpaqueAt);
+        const quietAlpha = clamp01((nowMs - noteStartAt) / ENTRY_NOTE_FADE_IN_MS);
         noteEl.style.opacity = quietAlpha.toFixed(3);
         noteEl.style.visibility = quietAlpha <= 0.001 ? "hidden" : "visible";
         noteEl.style.pointerEvents = quietAlpha > 0.05 ? "auto" : "none";
@@ -268,6 +292,7 @@ function WorldEntryVeilInner({
     <>
       {showSkyBackdrop ? (
         <div
+          ref={skyRef}
           className={`the-world-entry-sky${isResumeEdge ? " is-resume" : ""}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
           style={skyStyle}
           data-motion-scope="independent"
@@ -276,6 +301,11 @@ function WorldEntryVeilInner({
           data-entry-progress={progressPct}
           data-sky-phase={palette.phase}
           aria-hidden="true"
+          onAnimationEnd={(e) => {
+            if (e.animationName === "the-world-entry-sky-in") {
+              skyAnimDoneRef.current = true;
+            }
+          }}
         >
           {!isResumeEdge ? (
             <div
@@ -535,13 +565,46 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     const serverKey = useWorldServerKey();
     const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
     const worldLoaded = useWorldLoaded();
-    const entryGeneration = useWorldStore().entryGeneration;
+    const worldSnap = useWorldStore();
+    const entryGeneration = worldSnap.entryGeneration;
+    const isColdWaitingForSky =
+      worldSnap.lifecycle === "diving"
+      && !worldSnap.resumeDive
+      && !worldSnap.entryCanceling;
     const [retryKey, setRetryKey] = useState(0);
+    const [stageReadyGen, setStageReadyGen] = useState<number>(-1);
     useEffect(() => {
       if (!enabled && worldLoaded) {
         unloadTheWorld();
       }
     }, [enabled, worldLoaded]);
+    useEffect(() => {
+      if (!enabled || !worldLoaded || !isColdWaitingForSky) return undefined;
+      if (stageReadyGen === entryGeneration) return undefined;
+      let disposed = false;
+      let raf1 = 0;
+      let raf2 = 0;
+      let fallbackTimer = 0;
+      const allowNow = () => {
+        if (!disposed) setStageReadyGen(entryGeneration);
+      };
+      // 두 번째 입장부터는 월드 청크가 이미 메모리에 있어 WorldStage 초기화가 메인 스레드를 막는다.
+      // 하늘 베일이 최소 한 번 그려진 뒤(rAF 2회) WorldStage를 마운트해 하늘이 먼저 덮이게 한다.
+      if (typeof requestAnimationFrame === "function") {
+        raf1 = requestAnimationFrame(() => {
+          if (disposed) return;
+          raf2 = requestAnimationFrame(allowNow);
+        });
+      } else {
+        fallbackTimer = window.setTimeout(allowNow, 0);
+      }
+      return () => {
+        disposed = true;
+        if (raf1 !== 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf1);
+        if (raf2 !== 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf2);
+        if (fallbackTimer !== 0) window.clearTimeout(fallbackTimer);
+      };
+    }, [enabled, entryGeneration, isColdWaitingForSky, stageReadyGen, worldLoaded]);
     useEffect(() => {
       if (!enabled || !worldLoaded) return;
       const snap = getWorldStoreSnapshot();
@@ -554,6 +617,12 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
       }
     }, [enabled, worldLoaded, retryKey, entryGeneration]);
     if (!enabled || !worldLoaded) return null;
+    const allowStageMount =
+      worldSnap.resumeDive
+      || worldSnap.lifecycle === "open"
+      || worldSnap.lifecycle === "suspended"
+      || worldSnap.lifecycle === "escaping"
+      || (!worldSnap.entryCanceling && stageReadyGen === entryGeneration);
     const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary
@@ -571,9 +640,11 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         )}
       >
         <WorldEntryVeil deps={deps} />
-        <Suspense fallback={null}>
-          <StageComponent />
-        </Suspense>
+        {allowStageMount ? (
+          <Suspense fallback={null}>
+            <StageComponent />
+          </Suspense>
+        ) : null}
       </FeatureErrorBoundary>
     );
   }
