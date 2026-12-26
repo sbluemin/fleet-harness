@@ -937,9 +937,10 @@ async function handlePageAction(caller, action, input) {
 
   // Recording keeps sampling during input and waits. Queue competing
   // screenshots before acquiring control so hidden CSS cannot affect them.
-  const takesShot = action === "capture" || (action === "act" && input.observe === "screenshot")
+  // CDP can restore old viewport metrics when an in-flight screenshot completes.
+  const queueWithCapture = action === "resize_window" || action === "capture" || (action === "act" && input.observe === "screenshot")
     || (action === "computer" && ["screenshot", "zoom"].includes(input.action));
-  return withQueue(tabQueues, tab.id, () => takesShot ? withQueue(captureQueues, tab.id, perform) : perform());
+  return withQueue(tabQueues, tab.id, () => queueWithCapture ? withQueue(captureQueues, tab.id, perform) : perform());
 }
 
 async function handleBatch(caller, input, batch) {

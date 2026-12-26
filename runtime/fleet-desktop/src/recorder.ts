@@ -19,7 +19,7 @@ type Job = {
 export type DesktopRecorder = ReturnType<typeof createRecorder>;
 
 // A channel owns its capture callbacks and results. No process-wide lookup by agent-supplied id.
-export function createRecorder({ splitOnResize = false } = {}) {
+export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES } = {}) {
   const jobs = new Map<string, Job>();
   let active: Job | undefined;
   let disposed = false;
@@ -44,7 +44,7 @@ export function createRecorder({ splitOnResize = false } = {}) {
       if (!current || current.stop.signal.aborted) throw new Error("record_not_found");
       current.stop.abort();
       const result = await current.result;
-      if (current.cancel.signal.aborted) throw new Error("record_cancelled");
+      if (jobs.get(id) !== current) throw new Error("record_cancelled");
       discard(id, current);
       if (result instanceof Error) throw result;
       return result;
@@ -59,9 +59,11 @@ export function createRecorder({ splitOnResize = false } = {}) {
     const { signal } = cancel;
     let ready!: () => void;
     const started = new Promise<void>((resolve) => { ready = resolve; });
+    const previousSegments: Clip[] = [];
     const record = async (): Promise<Clip> => {
+      let remaining = maxBytes;
       const openEncoder = () => createWebpEncoder({
-        signal, region: command.region, maxEdge: DESKTOP_RECORD_MAX_EDGE, maxBytes: DESKTOP_RECORD_MAX_BYTES,
+        signal, region: command.region, maxEdge: DESKTOP_RECORD_MAX_EDGE, maxBytes: remaining,
       });
       let encoder = await openEncoder();
       let encoding = Promise.resolve();
@@ -84,10 +86,9 @@ export function createRecorder({ splitOnResize = false } = {}) {
         };
         // Chrome can change device metrics mid-capture. Keep one clock and one
         // watchdog across segments, and rotate only inside the serial encoder queue.
-        const previousSegments: Clip[] = [];
         let segmentStart = 0;
         let truncated = false;
-        let completedBytes = 0;
+        let hasFrame = true;
         const finishSegment = (end: number): Clip => {
           const { bytes, leadTrimMs = 0, ...metadata } = encoder.finish(Math.max(1, end - segmentStart));
           const gaps = rawGaps.filter((gap) => gap.startMs >= segmentStart && gap.startMs < end);
@@ -117,18 +118,25 @@ export function createRecorder({ splitOnResize = false } = {}) {
                 return;
               }
               const segment = finishSegment(at);
-              completedBytes += segment.webpBase64.length;
-              if (completedBytes > DESKTOP_RECORD_MAX_BYTES * 4 / 3) {
+              // Charge base64 padding as well. All files share one transport budget.
+              remaining -= segment.webpBase64.length / 4 * 3;
+              previousSegments.push(segment);
+              hasFrame = false;
+              if (remaining <= 0) {
                 truncated = true;
                 return;
               }
-              previousSegments.push(segment);
               encoder.dispose();
               segmentStart = at;
               encoder = await openEncoder();
               await encoder.addFrame(image, 0);
+              hasFrame = true;
             }
-          }).catch((error: unknown) => { failure = error; }).finally(() => {
+          }).catch((error: unknown) => {
+            // addFrame checks its budget before writing a patch. The prefix is still valid.
+            if (splitOnResize && error instanceof Error && error.message === "record_too_large") truncated = true;
+            else failure = error;
+          }).finally(() => {
             queued--;
             pendingBytes -= image.length;
           });
@@ -139,7 +147,14 @@ export function createRecorder({ splitOnResize = false } = {}) {
           // Bound both frame count and memory. Drop ticks under sustained load, not
           // timestamps: the resulting animation still plays at the original speed.
           if (queued < 8 && pendingBytes < MAX_PENDING_BYTES) {
-            const image = await capture();
+            let image: Buffer;
+            try {
+              image = await capture();
+            } catch (error) {
+              if (!splitOnResize || !(error instanceof Error) || error.message !== "record_too_large") throw error;
+              truncated = true;
+              break;
+            }
             signal.throwIfAborted();
             // Track completed-capture spacing separately from still-frame deduplication.
             const capturedAt = Math.min(Math.round(performance.now() - start), DESKTOP_RECORD_MAX_MS);
@@ -158,8 +173,8 @@ export function createRecorder({ splitOnResize = false } = {}) {
         await encoding;
         if (failure) throw failure;
         signal.throwIfAborted();
-        const clip = finishSegment(duration);
-        return previousSegments.length ? { ...clip, previousSegments, ...(truncated ? { truncated: true as const } : {}) } : clip;
+        const clip = hasFrame ? finishSegment(duration) : previousSegments.pop()!;
+        return previousSegments.length || truncated ? { ...clip, previousSegments, ...(truncated ? { truncated: true as const } : {}) } : clip;
       } finally {
         // A capture can fail while a replacement encoder is still opening.
         if (splitOnResize) await encoding;
@@ -167,8 +182,15 @@ export function createRecorder({ splitOnResize = false } = {}) {
       }
     };
 
-    const watchdog = setTimeout(() => cancel.abort(), DESKTOP_RECORD_MAX_MS + 5_000);
-    const interrupted = new Promise<never>((_, reject) => {
+    let watchdog: NodeJS.Timeout;
+    const interrupted = new Promise<Clip>((resolve, reject) => {
+      watchdog = setTimeout(() => {
+        // A stalled later capture must not discard completed Chrome segments.
+        // Explicit cancellation removes the job, so stop cannot retrieve these.
+        const last = previousSegments.at(-1);
+        if (last) resolve({ ...last, previousSegments: previousSegments.slice(0, -1), truncated: true });
+        cancel.abort();
+      }, DESKTOP_RECORD_MAX_MS + 5_000);
       signal.addEventListener("abort", () => reject(new Error("record_cancelled")), { once: true });
     });
     const job: Job = { cancel, stop, result: Promise.race([record(), interrupted]).finally(() => {
