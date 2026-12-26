@@ -1,7 +1,7 @@
 import { Group, Mesh } from "three";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createPaintKit, createPaintMaterial, type PaintKit } from "../harbor/harbor-paint.js";
-import { boardwalk, ferry, skyline } from "./boardwalk.js";
+import { boardwalk, skyline } from "./boardwalk.js";
 import { fireflies } from "./fireflies.js";
 import { distantWillows, grove } from "./grove.js";
 import { createLake } from "./lake.js";
@@ -49,7 +49,6 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const paint = createPaintMaterial(ctx.uniforms);
   const kit = createPaintKit();
   boardwalk(kit);
-  ferry(kit);
   const floating = grove(ctx, root, kit);
   const swarm = fireflies(ctx);
   root.add(painted(kit, paint), swarm.points);
