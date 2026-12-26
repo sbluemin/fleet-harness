@@ -117,6 +117,17 @@
 }
 .mobile-console .fc-composer-circle { min-width: 40px; min-height: 40px; }
 .mobile-console .fc-composer-input, .mobile-console .command-board-sheet-input { font-size: var(--t-lg); }
+/* Only the hint stays on one line. Typed messages still wrap and grow. */
+.mobile-console .admiral-composer-input-row .fc-rich-editor.is-empty { position: relative; }
+.mobile-console .admiral-composer-input-row .fc-rich-editor.is-empty::before {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--fc-composer-line-pad, 4px);
+  height: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .mobile-console .command-board-sheet-topbar { padding: 6px 10px; border: 0; }
 .mobile-console .command-board-sheet-back { min-height: 44px; font-size: var(--t-lg); }
 .mobile-console .command-board-sheet-sec-toggle { min-height: 40px; }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -17,7 +17,7 @@ import { CommodoreChatPane } from "../../../../../features/commodore/client/comm
 import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../../../features/commodore/client/commodore-header.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
-import { commodoreSectionLabel, useCommodoreList, useCommodoreListLoaded } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionLabel, useCommodoreList, useCommodoreListLoaded, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
@@ -65,7 +65,13 @@ export default function MobileConsole() {
   const admiral = t("mobile.admiral");
   const commodore = t("mobile.commodore");
   const back = t("mobile.back");
-  const owners = useCommodoreList();
+  const listed = useCommodoreList();
+  const sidebarOrder = useSidebarOrder();
+  const owners = useMemo(() => {
+    const ranks = new Map(sidebarOrder.map((id, index) => [id, index]));
+    const rank = (id: string) => ranks.get(id) ?? sidebarOrder.length;
+    return [...listed].sort((a, b) => rank(a.commodoreId) - rank(b.commodoreId));
+  }, [listed, sidebarOrder]);
   const loaded = useCommodoreListLoaded();
   const goals = useAllObjectives();
   const star = useAdmiralSnapshot().state?.star.state ?? "idle";
