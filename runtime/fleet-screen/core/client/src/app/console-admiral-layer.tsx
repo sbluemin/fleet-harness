@@ -313,8 +313,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     return { x: pos.x, y: pos.y, size: bounds.actorSizePx };
   }, []);
 
-  // 월드 진입 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
-  const hideWorldAdmiral = inWorld && (decked || handoffPhase === "to-world");
+  // 월드 진입·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
+  const hideWorldAdmiral = inWorld && (decked || (!ui.hidden && handoffPhase !== "world"));
   useLayoutEffect(() => {
     if (!theWorld) return undefined;
     theWorld.setAdmiralHandoffHidden(hideWorldAdmiral);
@@ -323,6 +323,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     };
   }, [hideWorldAdmiral, theWorld]);
 
+  const inWorldRef = useRef(inWorld);
+  inWorldRef.current = inWorld;
   const prevWantsWorldRef = useRef(wantsWorld);
   useLayoutEffect(() => {
     if (!hasArea) return;
@@ -379,11 +381,12 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       return;
     }
 
-    // 월드 퇴장 → 콘솔 복귀
+    // 월드 퇴장 → 콘솔 복귀 (escaping 페이드가 남아 있으면 3D 월드 제독을 계속 숨긴다)
+    const keepWorldHidden = inWorldRef.current && (deckedRef.current || !uiHiddenRef.current);
     if (uiHiddenRef.current || deckedRef.current || !hop || !hopEl || !theWorld) {
       hop?.cancel();
       if (hopEl) hopEl.style.visibility = "hidden";
-      theWorld?.setAdmiralHandoffHidden(false);
+      theWorld?.setAdmiralHandoffHidden(keepWorldHidden);
       if (deckedRef.current) setAnchor(findAnchor());
       handoffPhaseRef.current = "console";
       setHandoffPhase("console");
@@ -395,7 +398,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       setHandoffPhase("console");
     };
     if (handoffPhaseRef.current === "to-world" && hop.isActive()) {
-      theWorld.setAdmiralHandoffHidden(false);
+      theWorld.setAdmiralHandoffHidden(keepWorldHidden);
       handoffPhaseRef.current = "to-console";
       setHandoffPhase("to-console");
       hop.reverse({
@@ -408,7 +411,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     }
     const lastWorld = theWorld.getLastAdmiralScreenSpot();
     const fromSpot = lastWorld ? toLayerSpot(lastWorld) : null;
-    theWorld.setAdmiralHandoffHidden(false);
+    theWorld.setAdmiralHandoffHidden(keepWorldHidden);
     if (!fromSpot) {
       hop.cancel();
       hopEl.style.visibility = "hidden";
