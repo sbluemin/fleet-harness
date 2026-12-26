@@ -1,5 +1,6 @@
 import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
+import { alpineSledActivity } from "./alpine-sled/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
@@ -24,6 +25,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   steleStoryActivity,
   canyonEchoActivity,
   stoneTowerActivity,
+  alpineSledActivity,
   sunflowerHideSeekActivity,
   landmarkThoughtsActivity,
 ];
