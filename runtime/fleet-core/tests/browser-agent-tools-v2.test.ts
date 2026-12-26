@@ -634,7 +634,7 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
     expect(parseJson(mixed).error).toBe("browser_condition_invalid");
   });
 
-  it("A1 + A3: merges same-origin iframe AX trees (skipping cross-origin), annotates interactive rows, and distinguishes >5 row candidates with row context", async () => {
+  it("A1 + A3: merges iframe AX trees under their owners across origins, annotates interactive rows, and distinguishes >5 row candidates with row context", async () => {
     // 1. 8-row ambiguous table -> distinguishable: true with row context and verifiable refs
     const eightRows = Array.from({ length: 8 }, (_, idx) => ({
       role: "button",
@@ -658,7 +658,7 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
       ref: "ref_c8_7",
     });
 
-    // 2. readPage stitches same-origin iframe AX tree, skips cross-origin iframe, and attaches row="..." in interactive mode
+    // 2. readPage stitches both iframe AX trees, and attaches row="..." in interactive mode
     const desktop = createV3StubDesktop((method, params) => {
       if (method === "Page.getFrameTree") {
         return {
@@ -671,20 +671,28 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
           },
         };
       }
+      if (method === "DOM.getFrameOwner" && params.frameId === "child-xorigin") return { backendNodeId: 78 };
       if (method === "DOM.getFrameOwner" && params.frameId === "child-same") {
         return { backendNodeId: 77 };
       }
       if (method === "Accessibility.getFullAXTree" && !params.frameId) {
         return {
           nodes: [
-            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "승인" }, childIds: ["2", "6"] },
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "승인" }, childIds: ["2", "6", "7"] },
             { nodeId: "2", role: { value: "row" }, parentId: "1", childIds: ["3", "4", "5"] },
             { nodeId: "3", role: { value: "cell" }, name: { value: "REQ-107" }, parentId: "2" },
             { nodeId: "4", role: { value: "cell" }, name: { value: "결제 승인" }, parentId: "2" },
             { nodeId: "5", role: { value: "button" }, name: { value: "승인" }, parentId: "2", backendDOMNodeId: 107 },
             { nodeId: "6", role: { value: "Iframe" }, name: { value: "embed" }, parentId: "1", backendDOMNodeId: 77 },
+            { nodeId: "7", role: { value: "Iframe" }, name: { value: "external" }, parentId: "1", backendDOMNodeId: 78 },
           ],
         };
+      }
+      if (method === "Accessibility.getFullAXTree" && params.frameId === "child-xorigin") {
+        return { nodes: [
+          { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
+          { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "외부 확인" }, backendDOMNodeId: 902 },
+        ] };
       }
       if (method === "Accessibility.getFullAXTree" && params.frameId === "child-same") {
         return {
@@ -709,8 +717,8 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
       expect(page.text).toContain('- button "승인" [ref_');
       expect(page.text).toContain('row="REQ-107 · 결제 승인"');
       expect(page.text).toContain('- button "프레임 제출" [ref_');
-      // Cross-origin frame was never queried
-      expect(desktop.cdpCalls.some((c) => c.method === "Accessibility.getFullAXTree" && c.params.frameId === "child-xorigin")).toBe(false);
+      expect(page.text).toContain('- button "외부 확인" [ref_');
+      expect(await service.targetRef(OBJECTIVE, { role: "button", name: "외부 확인" }, tab.id)).toBeTruthy();
     } finally {
       await service.dispose();
     }
