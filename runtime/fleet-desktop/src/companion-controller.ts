@@ -541,6 +541,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
+  let closeReleases = false;
   /** 갑판이 퀵 입력에서 넓어졌으면 그 카드의 자리. */
   let deckFrom: CompanionBounds | null = null;
   /** 갑판을 끌어 옮겼고, 바탕화면의 제독은 아직 따라 서지 않았다. */
@@ -960,6 +961,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopPhase = "idle";
     chatHopDrawn = false;
     chatAvatarHeld = false;
+    closeReleases = false;
     moveStart = null;
     if (platform === "win32") stopChatHits();
   };
@@ -973,6 +975,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const startOpenChatHop = (resumingClose: boolean): void => {
     clearChatHopTimers();
+    closeReleases = false;
     chatHopSeq += 1;
     chatHopPhase = "open";
     if (!resumingClose) {
@@ -1596,7 +1599,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }, DRAWN_MS * 2);
   };
 
-  /** 채팅 닫기 비행이 끝났다. 바탕화면의 제독을 먼저 그린 뒤 창과 이동 상태를 거둔다. */
+  /** 채팅 닫기 비행이 끝났다. 바탕화면의 제독을 먼저 그린 뒤 초점을 놓고 창과 이동 상태를 거둔다. */
   const finishChatClose = (): void => {
     if (chatFoldTimer === null) return;
     clearTimeout(chatFoldTimer);
@@ -1604,14 +1607,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopDrawn = false;
     chatAvatarHeld = false;
     emitStateChanged();
-    // 오버레이가 제독을 그린 뒤 창을 숨겨 카드가 다시 비치거나 아바타가 비는 순간을 막는다.
+    // 오버레이가 제독을 그린 뒤 초점을 놓고 창을 숨겨 macOS 패널 접힘 깜빡임·카드 번쩍임·빈 프레임을 막는다.
     if (chatHideTimer !== null) clearTimeout(chatHideTimer);
     chatHideTimer = setTimeout(() => {
       chatHideTimer = null;
       if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) {
+        const shouldRelease = closeReleases;
+        closeReleases = false;
+        if (shouldRelease) releaseChatFocus();
         hideChatWindow();
         endChatHop();
         emitChatTargetChanged();
+        if (shouldRelease) restoreCapturedFrontmostApp();
       }
       lastEmittedPointer = null;
       pollOverlayPointer();
@@ -1640,7 +1647,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리고 창을
       // 숨기는 것으로 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 쓰지 않는다. 바로 넘기지 못했으면 말이 그려진 뒤로 미룬다.
       foldReleases = folds && releases && platform === "win32" && deps.passFocusBelow?.(chatWindow) !== true;
-      if (releases && !folds) releaseChatFocus();
+      closeReleases = lowersChat && releases;
+      if (releases && !folds && !lowersChat) releaseChatFocus();
       if (folds) {
         // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();
@@ -1674,7 +1682,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
     // 함께 숨겨지므로(showInactive로도 복구되지 않음) app.hide()를 쓰지 않고 chatWindow.blur()+hide() 후
     // 직전 전면 앱 PID를 활성화해 바탕화면 오버레이 가시를 유지하면서 OS 포커스만 복원한다.
-    if (wasOpen && restoreFocus) {
+    if (wasOpen && restoreFocus && !lowersChat) {
       restoreCapturedFrontmostApp();
     } else if (!restoreFocus) {
       previousFrontAppPid = null;
