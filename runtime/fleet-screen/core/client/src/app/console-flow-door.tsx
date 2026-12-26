@@ -12,6 +12,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import type { ConsoleAdmiralUi } from "./console-admiral-layer.js";
 import { readConsoleAdmiralMemory, rememberConsoleAdmiral } from "./console-admiral-memory.js";
 import { ConsoleAdmiralPopover } from "./console-admiral-popover.js";
+import { returnToWorldFromFlow } from "./flow-world-return.js";
 import type { AdmiralTalkStore } from "./companion-chat-target.js";
 import "./console-admiral.css";
 
@@ -34,6 +35,7 @@ export default function ConsoleFlowDoor({ server, store, ui }: {
   const close = useCallback(() => {
     closeCommandBoard(server);
     store.send({ type: "close" });
+    returnToWorldFromFlow();
   }, [server, store]);
   // 돌아갈 대화가 없으므로 플로우가 접히면 창도 닫힌다.
   useEffect(() => { if (!shown && store.get().form !== "away") close(); }, [close, shown, store]);

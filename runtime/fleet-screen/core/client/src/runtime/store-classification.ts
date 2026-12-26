@@ -149,6 +149,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/app/companion-partners.ts", category: "per-server", owner: "feature-b", retainKey: "admiral:partner-seen", note: "제독 대화창에서 마지막으로 본 사령관의 답" },
   { path: "features/admiral/client/admiral-draft.ts", category: "per-server", owner: "feature-b", retainKey: "admiral:draft", note: "제독 입력창에 쓰던 글·참조·첨부" },
   { path: "features/admiral/client/admiral-state.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('admiral:state') 등록" },
+  { path: "core/client/src/app/flow-world-return.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('flow:world-return') 등록(플로우를 닫으면 돌아갈 월드)" },
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/fleet-chrome-card.tsx", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:fleet-chrome') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },

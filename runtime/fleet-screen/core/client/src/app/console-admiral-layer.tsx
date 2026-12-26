@@ -39,6 +39,7 @@ import { closeCommandBoard } from "../../../../features/workspace/client/command
 import { openFleetFlow } from "../integration/fleet-flow.js";
 import { canDrawAdmiral3d, StillAdmiral } from "./console-admiral-still.js";
 import { ConsoleAdmiralPopover } from "./console-admiral-popover.js";
+import { returnToWorldFromFlow } from "./flow-world-return.js";
 import { readConsoleAdmiralMemory, rememberConsoleAdmiral } from "./console-admiral-memory.js";
 import { createConsoleCompanionTransport } from "./console-admiral-transport.js";
 import "./console-admiral.css";
@@ -93,6 +94,9 @@ const WEB_TOGGLES: readonly CompanionMenuToggle[] = [];
 const WORLD_HOP_BASE_SIZE_PX = 80;
 const WORLD_HOP_CANVAS_SIZE_PX = Math.round(WORLD_HOP_BASE_SIZE_PX * 1.63);
 const WORLD_HOP_FOOT_Y_PX = Math.round(WORLD_HOP_CANVAS_SIZE_PX * 0.74);
+
+/** `console-admiral.css`의 `[data-fading]`과 같다. */
+const HIDDEN_FADE_MS = 180;
 
 const subscribeNothing = (): (() => void) => () => undefined;
 
@@ -205,6 +209,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const chatAvatarHeldRef = useRef(chatAvatarHeld);
   chatAvatarHeldRef.current = chatAvatarHeld;
   const [closingChat, setClosingChat] = useState(false);
+  /** 숨긴 제독의 창은 날아갈 제독이 없어 제자리에서 흐려지기만 한다. */
+  const [fadingChat, setFadingChat] = useState(false);
   const [prevFormState, setPrevFormState] = useState(ui.form);
   if (prevFormState !== ui.form) {
     setPrevFormState(ui.form);
@@ -216,6 +222,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     } else if (ui.form !== "away" && closingChat) {
       setClosingChat(false);
     }
+    setFadingChat(ui.hidden && !wantsWorld && prevFormState === "chat" && ui.form === "away");
   }
   const lastChatTalkRef = useRef<ConsoleAdmiralUi>(ui);
   if (ui.form === "chat") lastChatTalkRef.current = ui;
@@ -683,7 +690,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       }
       return;
     }
-    const worldJustLanded = prevHandoff === "to-console" && ui.form === "chat";
+    // 월드 입장이 출발 전에 취소되면 비행 없이 바로 콘솔로 돌아온다. 그때도 채팅으로 옮겨 가야 둘이 되지 않는다.
+    const worldJustLanded = prevHandoff !== "console" && ui.form === "chat";
     if (ui.form === "chat" && (prevForm !== "chat" || worldJustLanded)) {
       const seq = chatHopSeqRef.current + 1;
       chatHopSeqRef.current = seq;
@@ -730,8 +738,19 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [waitingForWorldExit]);
 
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
-  const chatGone = ui.form !== "chat" && !closingChat;
-  useEffect(() => { if (chatGone) closeCommandBoard(server); }, [chatGone, server]);
+  // 월드에서 연 플로우였으면 그다음에 월드로 돌아간다. 제독이 제자리에 선 뒤라 거기서 이어 뛴다.
+  const chatGone = ui.form !== "chat" && !closingChat && !fadingChat;
+  useEffect(() => {
+    if (!chatGone) return;
+    closeCommandBoard(server);
+    returnToWorldFromFlow();
+  }, [chatGone, server]);
+
+  useEffect(() => {
+    if (!fadingChat) return undefined;
+    const timer = setTimeout(() => setFadingChat(false), reducedMotion ? 0 : HIDDEN_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [fadingChat, reducedMotion]);
 
   const chatHopRequest = useMemo<ChatAvatarHopRequest>(() => ({
     phase: chatHop.phase,
@@ -918,8 +937,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     !ui.hidden
     && !filming
     && (handoffPhase === "console" || (handoffPhase === "to-world" && worldHopHoldingFloating));
-  const showPopover = !planning && ((shown && !wantsWorld) || closingChat);
-  const popoverTalk = closingChat ? lastChatTalkRef.current : ui;
+  const showPopover = !planning && ((shown && !wantsWorld) || closingChat || fadingChat);
+  const popoverTalk = closingChat || fadingChat ? lastChatTalkRef.current : ui;
   const still = !floatingVisible || decked || chatAvatarHeld ? null : (
     <StillAdmiral
       area={workArea}
@@ -1004,7 +1023,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           onPlaced={(placed) => rememberConsoleAdmiral(storage, placed)}
           onClose={close}
           outerRef={popoverRef}
-          closing={closingChat}
+          closing={closingChat || fadingChat}
+          fading={fadingChat}
         />
       ) : null}
       <CompanionChatHop

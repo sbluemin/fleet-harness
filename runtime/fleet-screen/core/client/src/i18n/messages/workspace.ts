@@ -131,6 +131,7 @@ export const workspaceEn = {
   // ── command board (목표) ───────────────────────────────────────────────
   "commandBoard.title": "Flow",
   "commandBoard.enlarge": "Enlarge",
+  "commandBoard.returnToWorld": "Back to The World",
   "commandBoard.restoreSize": "Restore size",
   "commandBoard.aria": "Flow",
   "commandBoard.returnToBoardAria": "Back to Flow",
@@ -512,6 +513,7 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "workspace.plugin.objectiveRecordFailed": "Plugin 목표를 그리지 못했어요.",
   "commandBoard.title": "플로우",
   "commandBoard.enlarge": "크게 펼치기",
+  "commandBoard.returnToWorld": "더 월드로 돌아가기",
   "commandBoard.restoreSize": "원래 크기로",
   "commandBoard.aria": "플로우",
   "commandBoard.returnToBoardAria": "플로우로 돌아가기",

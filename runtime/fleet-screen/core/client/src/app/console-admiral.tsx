@@ -4,22 +4,16 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { bindAdmiralChat, setAdmiralComposing, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { bindFlowWindow, closeCommandBoard, isCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { getActiveStageViewId } from "../../../../features/workspace/client/conversation/stage-view-store.js";
-import { getState } from "../integration/store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
+import { leaveWorldForFlow, readCenterScreen } from "./flow-world-return.js";
 
 /** three.js와 대화창은 첫 화면이 선 뒤에 읽는다. */
 const ConsoleAdmiralLayer = lazy(() => import("./console-admiral-layer.js"));
 const ConsoleFlowDoor = lazy(() => import("./console-flow-door.js"));
 
-/** 지금 가운데에 선 화면. 끊긴 사이 다른 곳으로 옮겼는지 견준다. */
-const readScreen = (): string => JSON.stringify([
-  location.pathname, getActiveStageViewId(), getConversationSurface(), getState().activeObjectiveId,
-]);
 
 /**
  * 콘솔 안의 제독. 바탕화면 컴패니언의 아바타와 대화창을 콘솔 화면 위에 그대로 세운다.
@@ -72,12 +66,13 @@ export function ConsoleAdmiralHost() {
   useEffect(() => bindFlowWindow({
     canShow: () => reachableRef.current,
     isShown: () => store.get().form === "chat",
+    // 사람이 숨긴 제독은 숨긴 채 창만 띄운다.
     show: () => {
-      store.update({ hidden: false });
+      if (theWorld?.getContext() === "world") leaveWorldForFlow();
       if (store.get().form !== "chat") store.send({ type: "flow" });
     },
     close: () => store.send({ type: "close" }),
-  }), [store]);
+  }), [store, theWorld]);
 
   // 서버와 이을 수 없으면 창이 제독과 함께 물러난다. 다시 이어지면 보던 플로우가 그대로 돌아오되,
   // 그사이 사람이 다른 화면이나 월드로 옮겼으면 띄우지 않는다.
@@ -85,12 +80,12 @@ export function ConsoleAdmiralHost() {
   useEffect(() => {
     if (!server) return;
     if (!reachable) {
-      leftScreen.current ??= isCommandBoardOpen(server) && store.get().form === "chat" ? readScreen() : null;
+      leftScreen.current ??= isCommandBoardOpen(server) && store.get().form === "chat" ? readCenterScreen() : null;
       return;
     }
     const left = leftScreen.current;
     leftScreen.current = null;
-    if (left === null || (left === readScreen() && theWorld?.getContext() !== "world")) return;
+    if (left === null || (left === readCenterScreen() && theWorld?.getContext() !== "world")) return;
     closeCommandBoard(server);
     store.send({ type: "close" });
   }, [reachable, server, store, theWorld]);

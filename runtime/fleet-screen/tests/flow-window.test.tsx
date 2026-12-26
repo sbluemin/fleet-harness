@@ -23,6 +23,8 @@ import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
   bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
+import { leaveWorldForFlow, returnToWorldFromFlow } from "../core/client/src/app/flow-world-return.js";
+import { enterTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -107,5 +109,20 @@ describe("Flow in the chat window", () => {
     act(() => { openConversationSurface("commodore", { commodoreId: "c-moved" }, server); });
     await act(async () => connection.status.set("open"));
     expect([form(node), isCommandBoardOpen(server)]).toEqual(["away", false]);
+  });
+
+  it("returns to The World when Flow opened there closes, unless the person moved on", () => {
+    enterTheWorld({ reducedMotion: true });
+    leaveWorldForFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+    leaveWorldForFlow();
+    openConversationSurface("commodore", { commodoreId: "c-moved" }, server);
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
   });
 });

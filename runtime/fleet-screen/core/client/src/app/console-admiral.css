@@ -33,6 +33,10 @@
   -webkit-app-region: no-drag;
 }
 
+/* 숨긴 제독의 창이 닫힌다. */
+@keyframes console-admiral-fade { to { opacity: 0; } }
+.companion-chat-card.console-admiral-popover[data-fading] { animation: console-admiral-fade 180ms ease-out forwards; }
+
 /* 제독이 없는 서버에서 플로우를 여는 단추. */
 .console-flow-door {
   position: absolute;

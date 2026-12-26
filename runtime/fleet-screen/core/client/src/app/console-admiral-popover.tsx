@@ -35,6 +35,7 @@ import { CompanionChatControls, type CompanionChatResize } from "./companion-cha
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
+import { useReturnsToWorld } from "./flow-world-return.js";
 
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
 const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
@@ -65,7 +66,7 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, fading = false }: {
   readonly server: ServerStore;
   readonly talk: AdmiralTalk;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
@@ -85,6 +86,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   readonly outerRef?: RefObject<HTMLElement | null> | undefined;
   /** 닫히는 비행 동안 흐려지며 입력을 받지 않고 제자리에 남는다. */
   readonly closing?: boolean | undefined;
+  /** 날아갈 제독 없이 흐려지기만 한다. */
+  readonly fading?: boolean | undefined;
 }) {
   const shellRef = useRef<HTMLElement | null>(null);
   const bindShellRef = useCallback((node: HTMLElement | null) => {
@@ -243,6 +246,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
   const tc = useT();
+  const returnsToWorld = useReturnsToWorld();
   return (
     <section
       ref={bindShellRef}
@@ -255,6 +259,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
+      data-fading={fading || undefined}
       inert={closing || undefined}
       style={{
         left: bounds.x,
@@ -281,7 +286,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           host="console"
         />
       </ContextRailZone.Provider>
-      {quick || closing ? null : <CompanionChatControls language={language} onClose={onClose} onResize={onResize} />}
+      {quick || closing ? null : <CompanionChatControls language={language} label={returnsToWorld ? tc("commandBoard.returnToWorld") : undefined} onClose={onClose} onResize={onResize} />}
     </section>
   );
 }
