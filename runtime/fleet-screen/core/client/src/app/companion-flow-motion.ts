@@ -189,6 +189,9 @@ function ghostOf({ element, box, clip, tucked }: Piece, root: HTMLElement): { re
   return { outer, inner };
 }
 
+/** 복사본이 겹치는 순서. 거두는 말풍선이 맨 아래이고, 펼치는 것은 거두는 것보다 늘 위에 선다. */
+const LAYER = { gatheredHead: "1", dealt: "2", dealtHead: "3", admiral: "4" } as const;
+
 /**
  * 화면을 바꾼 직후, 아직 그려지기 전에 부른다. `gathered`는 바꾸기 전에 담아 둔 조각이다.
  * `freshAt`이 있으면 닫혀 있던 창이 플로우로 열린 것이라 그때 펼치기만 한다.
@@ -242,7 +245,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     const at = (from === "chat" ? GATHER_AT_MS : 0) + index * pace(near.length);
     air.append(outer);
     outer.style.opacity = "1";
-    if (head) outer.style.zIndex = "1";
+    if (head) outer.style.zIndex = LAYER.gatheredHead;
     play(outer, [{ transform: "none" }, { transform: `translateX(${dx}px)` }], at, GATHER_MS, "cubic-bezier(.62, 0, .8, .55)");
     play(inner, [
       { transform: "none", opacity: 1 },
@@ -267,7 +270,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   // 대화가 물러나면 거기 앉은 제독도 함께 사라진다. 비행 아바타가 그려질 때까지 그 모습을 세워 둔다.
   if (gathered.admiral) {
     air.append(gathered.admiral.outer);
-    gathered.admiral.outer.style.cssText += "; opacity: 1; z-index: 2;";
+    gathered.admiral.outer.style.cssText += `; opacity: 1; z-index: ${LAYER.admiral};`;
   }
   const sit = (seat: ChatSeat | "air"): void => {
     shell.dataset.flowSeat = seat;
@@ -358,7 +361,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
       air.append(outer);
       // 머리는 먼저 놓여도 끝까지 복사본으로 남아, 뒤에 놓이는 말풍선 위에 선다.
       const until = head ? total : at + DEAL_MS;
-      if (head) outer.style.zIndex = "1";
+      outer.style.zIndex = head ? LAYER.dealtHead : LAYER.dealt;
       hold(outer, 1, until);
       hold(element, 0, until);
       play(outer, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], at, DEAL_MS, "cubic-bezier(.12, .75, .3, 1)");
