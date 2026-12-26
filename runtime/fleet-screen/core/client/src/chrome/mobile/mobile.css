@@ -127,15 +127,11 @@
 .mobile-top h1 > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mobile-console .mobile-row:focus-visible, .mobile-console .mobile-icon:focus-visible { box-shadow: var(--focus-face); }
 .mobile-console .group-chat-log { scrollbar-gutter: auto; }
-/* 등록·정지와 접수 알림이 늘어나도 기록은 입력 영역 위에서 끝난다. */
+/* 등록과 접수 알림이 늘어나도 기록은 입력 영역 위에서 끝난다. */
 .mobile-content > .objectives-commodore-conversation .group-chat-log {
   margin-bottom: 0;
   padding-bottom: var(--space-2);
   scroll-padding-bottom: 0;
-}
-@media (max-height: 400px) {
-  /* 정지 단추와 접수 안내가 함께 있으면 진행 상태 줄 자리를 마지막 말에 양보한다. */
-  .mobile-content > .objectives-commodore-conversation .group-chat-dock:has(.fc-delivery):has(.group-composer-stop) > .group-chat-working { display: none; }
 }
 .mobile-console .command-board-sheet-footer > .fc-delivery {
   width: auto;

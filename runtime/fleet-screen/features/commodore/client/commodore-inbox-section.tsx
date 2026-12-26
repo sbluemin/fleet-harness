@@ -14,7 +14,7 @@ import { useConversationSurface, useTaskforceOrigin } from "../../workspace/clie
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { taskforceAccent } from "./taskforce/taskforce-accent.js";
-import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton, ComposerStopButton } from "../../execution/client/composer-primitives/attachment-surface.js";
+import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../execution/client/composer-primitives/quote-tray.js";
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
@@ -880,6 +880,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   // /clear 는 사령관 입력창만의 길이다 — 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
   const isClear = !isTaskforce && text.trim() === "/clear";
   const armed = (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
+  // 그룹 채팅 입력창(`group-composer.tsx`)처럼 턴 진행 중이고 보낼 내용(글·첨부·인용)이 없을 때만 한 자리 버튼을 정지로 바꾼다.
+  const stopMode = running && !text.trim() && attachments.length === 0 && quotes.length === 0 && !sending && !clear.busy;
   const attachQuoteFromClipboard = () => {
     if (isTaskforce || !usable || draft.read().sending || clear.busy) return;
     const readClipboard = typeof navigator !== "undefined" ? navigator.clipboard?.readText?.bind(navigator.clipboard) : undefined;
@@ -1024,16 +1026,22 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         onBlur={() => { clearKey.up(); clear.disarm(); }}
       />
       {trailingActions ? <div className="objectives-commodore-composer-actions">{trailingActions}</div> : null}
-      <ComposerSendButton
-        className={armed ? undefined : "is-idle"}
-        aria-busy={sending || undefined}
-        aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
-        title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
-        disabled={cliBlocked || !armed}
-        onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
-        onKeyUp={clearKey.up}
-        onClick={send}
-      />
+      {stopMode ? (
+        <ComposerSendButton className="is-stop" aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy} onClick={stop}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+        </ComposerSendButton>
+      ) : (
+        <ComposerSendButton
+          className={armed ? undefined : "is-idle"}
+          aria-busy={sending || undefined}
+          aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+          title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+          disabled={cliBlocked || !armed}
+          onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
+          onKeyUp={clearKey.up}
+          onClick={send}
+        />
+      )}
     </div>
   );
   return (
@@ -1046,11 +1054,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       dismissLabel={ct("composer.notice.dismiss")}
       onDismiss={() => { setBudgetNotice(null); inputRef.current?.focus(); }}
     /> : (budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
-    {running ? (
-      <ComposerStopButton aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy || sending} onClick={stop}>
-        {ct("composer.stop")}
-      </ComposerStopButton>
-    ) : null}
     {decisionShell ? null : decisionDock?.card}
     {decisionShell ? null : decisionDock?.line}
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}

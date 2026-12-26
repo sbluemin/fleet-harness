@@ -633,7 +633,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector(".group-composer-plus-menu")).toBeNull();
 
     // 2) Stop menu: single Escape closes; dismissAllLayers closes
-    const stopBtn = host.mountNode.querySelector<HTMLButtonElement>(".group-composer-stop")!;
+    const stopBtn = host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-send.is-stop")!;
     act(() => { stopBtn.click(); });
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).not.toBeNull();
     pressEscape();

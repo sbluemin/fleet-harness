@@ -9,15 +9,6 @@
   font-weight: var(--weight-medium);
 }
 .mobile-register-open { align-self: flex-start; margin-bottom: 6px; background: var(--wash-selected); color: var(--text-secondary); }
-/* 진행 중에도 두 동작만 한 줄을 쓰고 알림·질문·입력창은 온 너비를 쓴다. */
-.mobile-console .objectives-commodore-foot:has(> .mobile-register-open):has(> .group-composer-stop) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--space-2);
-  > * { grid-column: 1 / -1; }
-  > .mobile-register-open { grid-area: 1 / 1; }
-  > .group-composer-stop { grid-area: 1 / 2; justify-self: start; align-self: center; min-height: 40px; }
-}
 .mobile-register-open:is(:hover, :focus-visible), .mobile-register button:is(:hover, :focus-visible) {
   background: var(--wash-hover);
 }
@@ -61,8 +52,7 @@
 .mobile-register fieldset label { display: flex; gap: 10px; align-items: center; min-height: 40px; }
 .mobile-register input[type="radio"] { flex: none; accent-color: var(--brass); }
 @media (max-height: 480px) {
-  .mobile-register-open,
-  .mobile-console .objectives-commodore-foot:has(> .mobile-register-open):has(> .group-composer-stop) > .group-composer-stop { min-height: 32px; }
+  .mobile-register-open { min-height: 32px; }
   .mobile-register { padding: 12px; }
   .mobile-register form { gap: 8px; }
 }

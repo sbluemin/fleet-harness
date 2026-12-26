@@ -769,7 +769,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
   max-width: calc(100 * var(--console-vw) - 32px);
 }
-.group-composer-pop.is-stop { right: auto; left: 0; max-height: min(320px, 35vh); }
+.group-composer-pop.is-stop { left: auto; width: var(--popover-width); }
 /* 「+」 메뉴(SDK 부품)의 자리 — 캡슐 왼쪽 끝(감싼 칸의 안쪽 여백과 같은 자리)에 맞춰, 캡슐 테두리에 겹치지 않고 한 칸 띄워 위로 뜬다. */
 .group-composer-plus-menu {
   position: absolute;
@@ -825,16 +825,9 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 /* 데스크톱 사령관 작업 칩 — 독이 입력창 높이를 따라가고, 칩만 독 너비와 자신의 너비 차이의 절반을 움직인다.
    빈 자리는 그대로 기록에 통과시킨다. 위 줄의 숨김 동작과 달리 자리를 바꾼다. */
 .group-chat-working-track { display: flex; container-type: inline-size; margin-bottom: 6px; }
-.group-chat-working-cluster { display: flex; position: relative; align-items: center; }
-.group-chat-working-cluster:has(.group-composer-stop) { background: var(--surface-panel-raised); border-radius: var(--radius-pill); }
-.group-chat-working-cluster:has(.group-composer-stop) .group-chat-working.is-capsule { flex: none; width: 36px; }
-.group-chat-working-cluster:has(.group-composer-stop) .group-chat-working-canvas { object-fit: cover; object-position: left; border-radius: 50%; }
-.group-chat-working-cluster .group-composer-stop { background: none; margin: 0; padding-left: 6px; }
-.group-chat-working-cluster .group-composer-stop::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-pill); }
-.group-chat-dock:has(.group-composer-stop) .fc-composer-input { max-height: min(160px, 25vh); }
-.group-chat[data-reading] .group-chat-working-track > .group-chat-working-cluster { transform: translateX(calc(50cqi - 50%)); }
+.group-chat[data-reading] .group-chat-working-track > .group-chat-working { transform: translateX(calc(50cqi - 50%)); }
 @media (prefers-reduced-motion: no-preference) {
-  .group-chat-working-track > .group-chat-working-cluster { transition: transform var(--duration-base) var(--ease-glide); }
+  .group-chat-working-track > .group-chat-working { transition: transform var(--duration-base) var(--ease-glide); }
 }
 /* 캡슐의 바탕까지 캔버스가 그린다. 좁은 가운데 칸에서는 양끝의 설정과 요약을 밀지 않는다. */
 .group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
