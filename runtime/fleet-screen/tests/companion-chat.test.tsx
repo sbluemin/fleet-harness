@@ -1108,7 +1108,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       await flushUi();
       click(`[data-partner-id="${commodoreId}"]`);
       await flushUi();
-      if (!root.querySelector(".commodore-objective-panel-list")) click(".context-rail-chip.is-extra");
+      if (!root.querySelector(".commodore-objective-panel-list")) click('[data-edge-chip="goals"]');
     };
 
     for (const [commodoreId, prefix, title] of [[COMMODORE_A, "a", "Alpha running"], [COMMODORE_B, "b", "Beta running"]] as const) {
