@@ -1003,6 +1003,16 @@ export function DecisionPacket({
               </span>
             ) : null}
             <span className="objectives-packet-age">{formatRelativeAge(entry.updatedAt, language)}</span>
+            {openConsults.length > 0 ? (
+              <button
+                type="button"
+                className="objectives-packet-link-btn"
+                onClick={() => onOpenObjectiveChat(entry.commodoreId, entry.id)}
+              >
+                <span>{t("objectives.packet.openConsults", { n: openConsults.length })}</span>
+                <ExternalGlyph />
+              </button>
+            ) : null}
           </div>
           <h4 className="objectives-packet-title"><SwarmGlyph mode={objective?.executionMode} referenceId={entry.id} />{objective?.title || entry.title}</h4>
           {noteText ? <p className="objectives-packet-brief">{noteText}</p> : null}

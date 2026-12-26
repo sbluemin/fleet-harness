@@ -17,6 +17,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { memberRunState } from "../../../objectives/client/member-run-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
+import { myTurnItems } from "../../../objectives/client/my-turn.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -391,6 +392,7 @@ export function useCommandBoardData(hydrate = true): {
   readonly sectionBuckets: readonly CommandBoardSectionBucket[];
   readonly items: readonly CommandBoardCardItem[];
   readonly openAsks: readonly CommandBoardOpenAsk[];
+  readonly personObjectiveIds: ReadonlySet<string>;
   readonly counts: CommandBoardCounts;
 } {
   const t = useT();
@@ -575,42 +577,48 @@ export function useCommandBoardData(hydrate = true): {
 
   const openAsksSignature = useSyncExternalStore(subscribeCommodore, readOpenAsksSignature, readOpenAsksSignature);
 
-  const openAsksList = useMemo<readonly CommandBoardOpenAsk[]>(() => {
-    if (commodores.length === 0) return EMPTY_OPEN_ASKS;
+  const { openAsksList, personObjectiveIds } = useMemo(() => {
     const server = contextServer ?? undefined;
+    const sources = commodores.map((comm) => ({
+      commodoreId: comm.id,
+      name: comm.name,
+      active: comm.autonomous,
+      asks: openAsks(comm.id, server),
+      objectives: [] as Objective[],
+    }));
+    const byOwner = new Map(sources.map((source) => [source.commodoreId, source]));
     const objectiveById = new Map<string, Objective>();
     for (const objective of objectives) {
+      byOwner.get(objective.commodoreId)?.objectives.push(objective);
       objectiveById.set(objective.id, objective);
     }
+    const personObjectiveIds = new Set<string>();
     const out: CommandBoardOpenAsk[] = [];
-    for (const commodore of commodores) {
-      const asks = openAsks(commodore.id, server);
-      if (asks.length === 0) continue;
-      const servedObjectives = readCommodore(commodore.id, server).view?.asks.objectives;
-      const ordered = asks.length > 1 ? [...asks].sort((left, right) => left.at - right.at) : asks;
-      for (const ask of ordered) {
-        if (ask.settled) continue;
-        const linked = ask.objectiveId
-          ? objectiveById.get(ask.objectiveId) ?? servedObjectives?.[ask.objectiveId]
-          : null;
-        const firstQuestion = ask.questions[0]?.text?.trim() ?? "";
-        const reason = ask.reason.trim();
-        out.push({
-          id: ask.id,
-          commodoreId: commodore.id,
-          commodoreName: commodore.name,
-          objectiveId: ask.objectiveId,
-          objectiveTitle: linked?.title ?? null,
-          executionMode: linked?.executionMode,
-          text: firstQuestion || reason,
-          reason,
-          questionCount: ask.questions.length,
-          createdAt: ask.at,
-          ask,
-        });
+    for (const item of myTurnItems(sources)) {
+      if (item.kind !== "ask") {
+        personObjectiveIds.add(item.objective.id);
+        continue;
       }
+      const { ask, commodoreId } = item;
+      const linked = ask.objectiveId
+        ? objectiveById.get(ask.objectiveId) ?? readCommodore(commodoreId, server).view?.asks.objectives?.[ask.objectiveId]
+        : null;
+      const reason = ask.reason.trim();
+      out.push({
+        id: ask.id,
+        commodoreId,
+        commodoreName: byOwner.get(commodoreId)!.name,
+        objectiveId: ask.objectiveId,
+        objectiveTitle: linked?.title ?? null,
+        executionMode: linked?.executionMode,
+        text: ask.questions[0]?.text?.trim() || reason,
+        reason,
+        questionCount: ask.questions.length,
+        createdAt: ask.at,
+        ask,
+      });
     }
-    return out.length > 0 ? out : EMPTY_OPEN_ASKS;
+    return { openAsksList: out.length > 0 ? out : EMPTY_OPEN_ASKS, personObjectiveIds };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- openAsksSignature tracks openAsks store updates without re-rendering on streaming deltas.
   }, [commodores, contextServer, objectives, openAsksSignature]);
 
@@ -619,7 +627,7 @@ export function useCommandBoardData(hydrate = true): {
     [items, openAsksList],
   );
 
-  return { commodores, sectionBuckets, items, openAsks: openAsksList, counts };
+  return { commodores, sectionBuckets, items, openAsks: openAsksList, personObjectiveIds, counts };
 }
 
 /** 좌측 사이드바 고정 행이 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). */
