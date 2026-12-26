@@ -2487,7 +2487,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.dispose();
   });
 
-  it("keeps the prepared chat window on Windows while the shortcut is enabled, and reaps it after 20s on macOS or when the shortcut is disabled", async () => {
+  it("keeps the prepared chat window on Windows and macOS while the shortcut is enabled, and reaps it after 20s when disabled", async () => {
     vi.useFakeTimers();
     try {
       const make = (platform: "win32" | "darwin", shortcutEnabled = true) => {
@@ -2520,39 +2520,33 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         return { controller, chats };
       };
 
-      const winOn = make("win32", true);
-      winOn.controller.enter();
-      await vi.advanceTimersByTimeAsync(600);
-      expect(winOn.chats).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(25_000);
-      expect(winOn.chats[0]!.win.isDestroyed()).toBe(false);
-      // Disabling the shortcut starts the idle teardown; re-enabling before expiry cancels it.
-      winOn.controller.setShortcut({ enabled: false });
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(winOn.chats[0]!.win.isDestroyed()).toBe(false);
-      winOn.controller.setShortcut({ enabled: true });
-      await vi.advanceTimersByTimeAsync(25_000);
-      expect(winOn.chats[0]!.win.isDestroyed()).toBe(false);
-      // Turning the shortcut off and waiting past 20s tears it down.
-      winOn.controller.setShortcut({ enabled: false });
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(winOn.chats[0]!.win.isDestroyed()).toBe(true);
-      // Re-enabling the shortcut recreates the hidden chat window and keeps it alive.
-      winOn.controller.setShortcut({ enabled: true });
-      expect(winOn.chats).toHaveLength(2);
-      await vi.advanceTimersByTimeAsync(25_000);
-      expect(winOn.chats[1]!.win.isDestroyed()).toBe(false);
-      winOn.controller.setMainWindowVisible(true);
-      expect(winOn.chats[1]!.win.isDestroyed()).toBe(true);
-      winOn.controller.dispose();
-
-      const mac = make("darwin", true);
-      mac.controller.enter();
-      await vi.advanceTimersByTimeAsync(600);
-      expect(mac.chats).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(mac.chats[0]!.win.isDestroyed()).toBe(true);
-      mac.controller.dispose();
+      for (const platform of ["win32", "darwin"] as const) {
+        const harness = make(platform, true);
+        harness.controller.enter();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(harness.chats).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
+        // Disabling the shortcut starts the idle teardown; re-enabling before expiry cancels it.
+        harness.controller.setShortcut({ enabled: false });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
+        harness.controller.setShortcut({ enabled: true });
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
+        // Turning the shortcut off and waiting past 20s tears it down.
+        harness.controller.setShortcut({ enabled: false });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(harness.chats[0]!.win.isDestroyed()).toBe(true);
+        // Re-enabling the shortcut recreates the hidden chat window and keeps it alive.
+        harness.controller.setShortcut({ enabled: true });
+        expect(harness.chats).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(harness.chats[1]!.win.isDestroyed()).toBe(false);
+        harness.controller.setMainWindowVisible(true);
+        expect(harness.chats[1]!.win.isDestroyed()).toBe(true);
+        harness.controller.dispose();
+      }
     } finally {
       vi.useRealTimers();
     }
