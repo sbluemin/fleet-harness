@@ -85,3 +85,13 @@
 }
 [data-mobile-answers] .commodore-decision-card[data-commodore-ask-id] .group-card-choice { padding-block: 0; }
 [data-mobile-answers] .commodore-decision-card .group-card-choice-pick { align-items: center; }
+[data-mobile-answers] .commodore-decision-card .group-card-question > .group-chat-link {
+  align-self: flex-start;
+  margin: 0;
+  padding-inline: var(--space-3);
+  background: var(--control-wash);
+  color: var(--text-primary);
+}
+[data-mobile-answers] .commodore-decision-card .group-card-question > .group-chat-link:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
