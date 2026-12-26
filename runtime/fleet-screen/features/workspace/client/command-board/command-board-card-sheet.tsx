@@ -105,6 +105,7 @@ import {
   type CommandBoardCardItem,
   type CommandBoardCommodore,
 } from "./command-board-data.js";
+import { FlowNavigationContext } from "./flow-navigation.js";
 import "./command-board-card-sheet.css";
 
 const ExternalGlyph = () => (
@@ -938,6 +939,7 @@ function ObjectiveDetailBody({
     else openCommanderConversation(commodoreId, objective.id);
   }, [commodoreId, objective.id, onOpenObjective]);
   const openObjectiveAction = onOpenObjective === null ? undefined : handleOpenChat;
+  const flow = useContext(FlowNavigationContext);
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
     if (onSelectObjective?.(targetId)) return;
@@ -945,7 +947,9 @@ function ObjectiveDetailBody({
     const navigateTo = (target: Objective | null) => {
       if (!target || target.removed) return;
       onClose();
-      goToObjective(target.id, target.theaterId, Boolean(target.done));
+      // 플로우를 세운 창마다 대화가 서는 곳이 다르다. 컴패니언은 콘솔 창에서 연다.
+      if (flow) flow.openObjective(target.commodoreId, target.id);
+      else goToObjective(target.id, target.theaterId, Boolean(target.done));
     };
     const cached = findAnyObjective(targetId);
     if (cached) {
@@ -953,7 +957,7 @@ function ObjectiveDetailBody({
       return;
     }
     void loadObjective(targetId).then(navigateTo).catch(() => undefined);
-  }, [item, onClose, onSelectObjective]);
+  }, [flow, item, onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
