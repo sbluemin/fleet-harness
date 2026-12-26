@@ -36,6 +36,7 @@ import { createCompanion3dRuntime, type Companion3dRuntimeHandle, type Companion
 import {
   resolveCompanionActorSizePx,
   resolveCompanionMaxActorSizePx,
+  type CompanionOpenEdges,
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
@@ -206,6 +207,41 @@ export function computeOverlayMarkerLayout(
   };
 }
 
+/** 이보다 깊이 들어가야 다른 모니터로 넘긴다. 경계에서 떨리는 손에 창이 오가지 않는다. */
+const DISPLAY_CROSS_PX = 8;
+/** 배율이 다른 모니터는 좌표를 반올림하며 몇 픽셀 벌어질 수 있다. */
+const DISPLAY_GAP_PX = 4;
+/** 창이 옮겨 가는 동안 손가락이 한 번에 이보다 멀리 뛰면 창의 자리를 잘못 짚은 것이다. */
+const TOUCH_JUMP_PX = 400;
+/** 새 작업 영역이 화면에 오르기를 기다리는 한도(프레임). */
+const DISPLAY_SETTLE_FRAMES = 12;
+
+/** 지금 모니터의 변 가운데 다른 모니터와 맞닿은 것. */
+function findOpenEdges(displays: readonly CompanionDisplayDescriptor[] | undefined): CompanionOpenEdges {
+  const from = displays?.find((display) => display.active)?.bounds;
+  const touches = (test: (to: NonNullable<CompanionDisplayDescriptor["bounds"]>, from: NonNullable<CompanionDisplayDescriptor["bounds"]>) => boolean): boolean =>
+    from !== undefined && displays!.some(({ active, bounds }) => !active && bounds !== undefined && test(bounds, from));
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= DISPLAY_GAP_PX;
+  const besideX = (a: { x: number; width: number }, b: { x: number; width: number }): boolean => a.x < b.x + b.width && b.x < a.x + a.width;
+  const besideY = (a: { y: number; height: number }, b: { y: number; height: number }): boolean => a.y < b.y + b.height && b.y < a.y + a.height;
+  return {
+    left: touches((to, at) => near(to.x + to.width, at.x) && besideY(to, at)),
+    right: touches((to, at) => near(at.x + at.width, to.x) && besideY(to, at)),
+    top: touches((to, at) => near(to.y + to.height, at.y) && besideX(to, at)),
+    bottom: touches((to, at) => near(at.y + at.height, to.y) && besideX(to, at)),
+  };
+}
+
+/** 화면 좌표의 커서가 넘어간 다른 모니터. */
+function findCrossedDisplay(displays: readonly CompanionDisplayDescriptor[] | undefined, x: number, y: number): number | null {
+  const from = displays?.find((display) => display.active)?.bounds;
+  if (!from) return null;
+  const past = Math.max(from.x - x, x - (from.x + from.width), from.y - y, y - (from.y + from.height));
+  if (past < DISPLAY_CROSS_PX) return null;
+  return displays!.find(({ active, bounds }) => !active && bounds !== undefined
+    && x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)?.id ?? null;
+}
+
 /** 작업 영역 좌표의 커서가 배지나 목록 위에 있는가. */
 function isOverHitTarget(
   surface: Element | null,
@@ -335,6 +371,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const displayTriggerRef = useRef<HTMLButtonElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
+  /** 모니터를 넘나드는 끌기에서 지금 작업 영역으로 잰 커서. */
+  const readDragPointer = useRef<() => { readonly x: number; readonly y: number } | null>(() => null);
   const sourceRef = useRef<CompanionAdmiralSource | null>(null);
   const initialPropsRef = useRef(props);
   const latestPropsRef = useRef(props);
@@ -660,7 +698,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       paused: initial.paused,
       fuzz: initial.avatarFuzz ?? DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
-      roamConfig: { ...initial.roamConfig, initialPosition: initial.initialPosition },
+      roamConfig: {
+        ...initial.roamConfig,
+        initialPosition: initial.initialPosition,
+        ...(initial.callbacks?.onDragToDisplay ? { openEdges: () => findOpenEdges(latestPropsRef.current.displays) } : {}),
+      },
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
@@ -699,8 +741,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           waysRef.current?.close(true);
           latestPropsRef.current.callbacks?.onTalk?.(toTalkEvent(request), { connectionId: request.connectionId, anchor: request.anchor });
         },
-        onPositionChange(position) {
-          latestPropsRef.current.callbacks?.onPositionChange?.(position);
+        onPositionChange(position, anchor) {
+          latestPropsRef.current.callbacks?.onPositionChange?.(position, anchor);
         },
       },
     });
@@ -786,7 +828,102 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       return [x * latestPropsRef.current.workArea.width / rect.width, y * latestPropsRef.current.workArea.height / rect.height];
     };
 
+    /**
+     * 다른 모니터로 넘어갈 수 있는 끌기. 창이 옮겨 간 직후에는 창 안 좌표가 틀리므로 누른 때부터의 화면 좌표로 잰다.
+     * `at`은 마지막 커서, `left`는 창이 옮겨 가는 중에 손을 뗐다는 뜻이다. `from`은 옮겨 가기 전 창의 자리다.
+     */
+    let carry: {
+      readonly pointerId: number;
+      readonly down: { readonly x: number; readonly y: number };
+      at: { readonly x: number; readonly y: number };
+      moving: boolean;
+      left: boolean;
+      /** 창 안의 CSS 좌표를 작업 영역 좌표로 바꾸는 배율. */
+      readonly scale: number;
+      from: { readonly x: number; readonly y: number } | null;
+    } | null = null;
+
+    /**
+     * 화면에서 잰 포인터. Windows는 터치의 화면 좌표에 창 안 좌표를 준다. 그래서 창의 자리를 더해 재고,
+     * 창이 옮겨 가는 동안에는 옛 자리와 새 자리 가운데 손가락이 이어지는 쪽을 고른다.
+     */
+    const carriedAt = (event: PointerEvent, held: NonNullable<typeof carry>): { readonly x: number; readonly y: number } => {
+      if (event.pointerType !== "touch") return { x: event.screenX, y: event.screenY };
+      const spots = [latestPropsRef.current.workArea, ...(held.from ? [held.from] : [])]
+        .map((area) => ({ x: area.x + event.clientX * held.scale, y: area.y + event.clientY * held.scale }))
+        .map((at) => ({ at, jump: Math.hypot(at.x - held.at.x, at.y - held.at.y) }))
+        .sort((a, b) => a.jump - b.jump);
+      return held.moving && spots[0]!.jump > TOUCH_JUMP_PX ? held.at : spots[0]!.at;
+    };
+
+    const carryPoint = (): { readonly x: number; readonly y: number } | null => {
+      if (!carry) return null;
+      const area = latestPropsRef.current.workArea;
+      return { x: carry.down.x + carry.at.x - area.x, y: carry.down.y + carry.at.y - area.y };
+    };
+    readDragPointer.current = carryPoint;
+
+    const followDisplay = (): void => {
+      const held = carry;
+      if (!held || held.moving || runtime.getPerfStats().admiral?.dragging !== true) return;
+      const displayId = findCrossedDisplay(latestPropsRef.current.displays, held.at.x, held.at.y);
+      const moveTo = latestPropsRef.current.callbacks?.onDragToDisplay;
+      if (displayId === null || !moveTo) return;
+      held.moving = true;
+      held.from = latestPropsRef.current.workArea;
+      const finish = (): void => {
+        latestPropsRef.current.callbacks?.onDisplayDrawn?.();
+        held.moving = false;
+        held.from = null;
+        if (carry !== held) return;
+        const point = carryPoint()!;
+        runtime.handlePointerMove(point.x, point.y, held.pointerId);
+        // 옮겨 가는 사이 다시 넘어갔을 수 있다.
+        followDisplay();
+        if (held.left && !held.moving) dropCarried();
+      };
+      const settle = (frames: number): void => {
+        requestAnimationFrame(() => {
+          const arrived = latestPropsRef.current.displays?.some(({ id, active }) => active && id === displayId);
+          if (!arrived && frames > 0) settle(frames - 1);
+          // 이 프레임에 그린 것이 화면에 오른 뒤에 알린다.
+          else requestAnimationFrame(finish);
+        });
+      };
+      moveTo(displayId).then(() => settle(DISPLAY_SETTLE_FRAMES), () => {
+        // 거절됐으면 창은 그대로다. 다음 움직임이 다시 묻는다.
+        held.moving = false;
+        held.from = null;
+        if (carry === held && held.left) dropCarried();
+      });
+    };
+
+    const dropCarried = (): void => {
+      const point = carryPoint();
+      const held = carry;
+      if (!point || !held) return;
+      carry = null;
+      runtime.handlePointerUp(point.x, point.y, held.pointerId);
+    };
+
+    /** 손을 뗐거나 끌기가 끊겼다. 창이 옮겨 가는 중이면 도착한 뒤에 놓는다. */
+    const releaseCarried = (): void => {
+      if (!carry) return;
+      carry.left = true;
+      followDisplay();
+      if (!carry.moving) dropCarried();
+    };
+
     const onWindowPointerMove = (event: PointerEvent): void => {
+      if (carry) {
+        if (carry.left || event.pointerId !== carry.pointerId) return;
+        carry.at = carriedAt(event, carry);
+        const point = carryPoint()!;
+        ways.move(point, runtime.pickAdmiralAt(point.x, point.y) !== null, event.buttons !== 0);
+        runtime.handlePointerMove(point.x, point.y, event.pointerId);
+        followDisplay();
+        return;
+      }
       const [x, y] = localPoint(event);
       // 터치는 떠 있는 커서가 없다. 누른 동안의 움직임만 뜻이 있다.
       if (event.pointerType !== "touch" || event.buttons !== 0) {
@@ -809,6 +946,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
     const onWindowBlur = (): void => {
       releasePointerCaptureSafe(capturedPointerId);
+      if (carry?.moving) {
+        releaseCarried();
+        return;
+      }
+      carry = null;
       runtime.handlePointerCancel();
       runtime.handlePointerLeave();
     };
@@ -821,10 +963,26 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         ways.press({ x: downX, y: downY }, event.pointerType === "touch", () => {
           // 길게 누른 손을 떼는 것은 제독을 누른 것이 아니다.
           releasePointerCaptureSafe(pointerId);
+          carry = null;
           runtime.handlePointerCancel(pointerId);
         });
       }
+      // 앞서 놓은 제독이 아직 옮겨 가는 중이다.
+      if (carry?.left) return;
       const hit = runtime.handlePointerDown(...localPoint(event), event.pointerId);
+      if (hit && latestPropsRef.current.callbacks?.onDragToDisplay) {
+        const area = latestPropsRef.current.workArea;
+        const at = event.pointerType === "touch" ? { x: downX + area.x, y: downY + area.y } : { x: event.screenX, y: event.screenY };
+        carry = {
+          pointerId,
+          down: { x: downX + area.x - at.x, y: downY + area.y - at.y },
+          at,
+          moving: false,
+          left: false,
+          scale: area.width / (surface.getBoundingClientRect().width || area.width),
+          from: null,
+        };
+      }
       if (hit && typeof surface.setPointerCapture === "function") {
         try {
           surface.setPointerCapture(event.pointerId);
@@ -846,12 +1004,23 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       ways.release();
       if (event.button !== 0 && capturedPointerId !== event.pointerId) return;
       releasePointerCaptureSafe(event.pointerId);
+      if (carry) {
+        if (carry.left || event.pointerId !== carry.pointerId) return;
+        carry.at = carriedAt(event, carry);
+        releaseCarried();
+        return;
+      }
       runtime.handlePointerUp(...localPoint(event), event.pointerId);
     };
 
     const onWindowPointerCancel = (event: PointerEvent): void => {
       ways.release();
       releasePointerCaptureSafe(event.pointerId);
+      if (carry?.moving) {
+        releaseCarried();
+        return;
+      }
+      carry = null;
       runtime.handlePointerCancel(event.pointerId);
     };
 
@@ -932,6 +1101,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
     return () => {
       window.clearInterval(keepOutTimer);
+      carry = null;
+      readDragPointer.current = () => null;
       hitButton?.removeEventListener("click", onHitClick);
       hitButton?.removeEventListener("focus", onHitFocus);
       hitButton?.removeEventListener("keydown", onHitKeyDown);
@@ -982,8 +1153,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     sourceRef.current?.setLocale(locale);
   }, [locale]);
 
-  useEffect(() => {
-    runtimeRef.current?.setWorkArea(workArea);
+  // 끄는 동안 창이 옮겨 가면 새 작업 영역과 커서를 같은 순간에 바꿔야 제독이 튀지 않는다.
+  useLayoutEffect(() => {
+    runtimeRef.current?.setWorkArea(workArea, readDragPointer.current());
   }, [workArea]);
 
   useEffect(() => {

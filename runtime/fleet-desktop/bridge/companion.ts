@@ -56,6 +56,8 @@ export interface CompanionDisplayDescriptor {
   readonly id: number;
   readonly label: string;
   readonly active: boolean;
+  /** 모니터 전체의 화면 좌표(DIP). */
+  readonly bounds?: CompanionBounds;
 }
 
 /** 제독의 키(CSS px). `auto`는 화면 크기에 맞춘 30~45다. */
@@ -83,6 +85,11 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
 export interface CompanionSavedPosition {
   readonly xRatio: number;
   readonly yRatio: number;
+}
+
+/** 제독을 놓은 자리. `anchor`는 열려 있는 대화를 옮긴 제독 곁으로 데려오는 데만 쓰고 저장하지 않는다. */
+export interface CompanionDropInput extends CompanionSavedPosition {
+  readonly anchor?: CompanionAnchor;
 }
 
 export type CompanionConnectionKind = "home" | "remote" | "wsl";
@@ -486,15 +493,18 @@ function validateSelectDisplayArgs(raw: unknown): { readonly displayId: number }
   return { displayId: raw.displayId };
 }
 
-function validateSavePositionArgs(raw: unknown): CompanionSavedPosition | null {
+function validateSavePositionArgs(raw: unknown): CompanionDropInput | null {
   if (!isPlainRecord(raw)) return null;
   const { xRatio, yRatio } = raw;
+  const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
+  if (anchor === null) return null;
   if (typeof xRatio !== "number" || typeof yRatio !== "number" || !Number.isFinite(xRatio) || !Number.isFinite(yRatio)) {
     return null;
   }
   return {
     xRatio: Math.min(1, Math.max(0, xRatio)),
     yRatio: Math.min(1, Math.max(0, yRatio)),
+    ...(anchor ? { anchor } : {}),
   };
 }
 
@@ -703,7 +713,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-chat"],
     validate: validateCompanionOpenExternalArgs,
   }),
-  savePosition: defineCompanionAction<"companion.savePosition", CompanionSavedPosition, { readonly ok: true }>({
+  savePosition: defineCompanionAction<"companion.savePosition", CompanionDropInput, { readonly ok: true }>({
     name: "companion.savePosition",
     budget: { capacity: 30, refillPerSecond: 10 },
     detachedAllowed: false,
@@ -764,6 +774,26 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateSelectDisplayArgs,
+  }),
+  /** 끄는 커서가 다른 모니터로 넘어갔다. 창을 그 모니터로 옮긴다. */
+  dragToDisplay: defineCompanionAction<
+    "companion.dragToDisplay",
+    { readonly displayId: number },
+    { readonly ok: true }
+  >({
+    name: "companion.dragToDisplay",
+    budget: { capacity: 30, refillPerSecond: 20 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSelectDisplayArgs,
+  }),
+  /** 옮겨 간 창에 제독을 그렸다. */
+  displayDrawn: defineCompanionAction<"companion.displayDrawn", Record<string, never>, { readonly ok: true }>({
+    name: "companion.displayDrawn",
+    budget: { capacity: 30, refillPerSecond: 20 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
   }),
 } as const;
 

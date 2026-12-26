@@ -740,6 +740,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewportPan",
       "chrome.suggest",
       "companion.chatReady",
+      "companion.displayDrawn",
+      "companion.dragToDisplay",
       "companion.enter",
       "companion.getState",
       "companion.openExternal",
@@ -1565,6 +1567,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { displayId: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
+    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}]] as const) {
+      exercisedActions.add(action);
+      const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
+      documentBoundSamples.push({ label: `action:${action}`, value });
+    }
     exercisedActions.add("companion.openExternal");
     const companionExternalResult = await ipc.invokeCall(
       companionChatDoc.contents,

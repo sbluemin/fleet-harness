@@ -52,8 +52,17 @@ export interface CompanionRoamConfig {
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   /** 지금 가리면 안 되는 자리(작업 영역 좌표). 스스로는 그 위에 서거나 지나지 않는다. 사람이 놓은 자리는 따른다. */
   readonly keepOut?: (() => readonly CompanionKeepOutRect[]) | undefined;
+  /** 끄는 동안 넘어갈 수 있는 변. 없으면 끌어도 작업 영역 안에 머문다. 놓으면 언제나 안으로 들어온다. */
+  readonly openEdges?: (() => CompanionOpenEdges) | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
   readonly random?: (() => number) | undefined;
+}
+
+export interface CompanionOpenEdges {
+  readonly left: boolean;
+  readonly top: boolean;
+  readonly right: boolean;
+  readonly bottom: boolean;
 }
 
 export interface CompanionKeepOutRect {
@@ -301,7 +310,8 @@ function normalizeWorkArea(area: CompanionWorkArea): CompanionWorkArea {
 
 export interface CompanionRoamSimulation {
   readonly workArea: CompanionWorkArea;
-  setWorkArea(area: CompanionWorkArea): boolean;
+  /** `dragTo`는 끄는 중에 다른 모니터로 넘어갔을 때 새 작업 영역에서의 자리다. */
+  setWorkArea(area: CompanionWorkArea, dragTo?: { readonly x: number; readonly y: number }): boolean;
   /** 제독의 최신 모습·상태를 반영한다. null이면 바탕화면에서 내린다. */
   syncAdmiral(spec: CompanionAdmiralSpec | null): boolean;
   setSelected(selected: boolean): boolean;
@@ -396,6 +406,15 @@ export function createCompanionRoamSimulation(
     x: clamp(x, bounds.minX, bounds.maxX),
     y: clamp(y, bounds.minY, bounds.maxY),
   });
+
+  const inDragBounds = (x: number, y: number): Point => {
+    const open = config.openEdges?.();
+    const inside = inBounds(x, y);
+    return {
+      x: (open?.left && x < inside.x) || (open?.right && x > inside.x) ? x : inside.x,
+      y: (open?.top && y < inside.y) || (open?.bottom && y > inside.y) ? y : inside.y,
+    };
+  };
 
   /** 발이 들어가면 몸이 `keepOut`을 가리는 구역. */
   const keepOutZones = (): readonly KeepOutZone[] => {
@@ -619,7 +638,7 @@ export function createCompanionRoamSimulation(
       return workArea;
     },
 
-    setWorkArea(area) {
+    setWorkArea(area, dragTo) {
       const next = normalizeWorkArea(area);
       if (
         next.x === workArea.x && next.y === workArea.y
@@ -632,6 +651,10 @@ export function createCompanionRoamSimulation(
       workArea = next;
       bounds = computeSafeRoamBounds(next.width, next.height, preferences.actorSize);
       if (!admiral) return true;
+      if (dragTo && admiral.dragging) {
+        place(admiral, inDragBounds(dragTo.x, dragTo.y));
+        return true;
+      }
       if (savedPosition && !admiral.moving && !admiral.dragging) {
         place(admiral, restPosition());
         admiral.placedByPerson = true;
@@ -823,14 +846,14 @@ export function createCompanionRoamSimulation(
       admiral.hoverResumeTimerSec = 0;
       admiral.hopBoost = 0;
       admiral.settleTimer = 0;
-      place(admiral, inBounds(x, y));
+      place(admiral, inDragBounds(x, y));
       sync(admiral);
       return true;
     },
 
     updateDrag(x, y) {
       if (!admiral?.dragging) return false;
-      const next = inBounds(x, y);
+      const next = inDragBounds(x, y);
       const dx = next.x - admiral.x;
       if (Math.abs(dx) < 0.05 && Math.abs(next.y - admiral.y) < 0.05) return false;
       place(admiral, next);
@@ -842,6 +865,7 @@ export function createCompanionRoamSimulation(
     endDrag() {
       if (!admiral?.dragging) return null;
       admiral.dragging = false;
+      place(admiral, inBounds(admiral.x, admiral.y));
       admiral.placedByPerson = true;
       admiral.phaseSec = 0;
       admiral.hopBoost = Math.max(admiral.hopBoost, 0.25);

@@ -292,7 +292,9 @@ type NonMainActionName =
   | "companion.chatReady"
   | "companion.setSnoozed"
   | "companion.resetPosition"
-  | "companion.selectDisplay";
+  | "companion.selectDisplay"
+  | "companion.dragToDisplay"
+  | "companion.displayDrawn";
 type NonMainEventTopic =
   | "chrome.presenceEvent"
   | "companion.displayChanged"
