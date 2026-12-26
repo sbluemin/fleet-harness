@@ -18,9 +18,6 @@ runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-cli/assets.generated
 runtime/fleet-console/features/models/runtime/src/fleet/assets.generated.ts
 runtime/fleet-console/core/client/src/release-notes.generated.ts
 runtime/fleet-console/core/host/plugin-host/shim-keys.generated.ts
-# Ignore old generated projects still present in checkouts, not the native app sources.
-runtime/fleet-mobile/android/
-runtime/fleet-mobile/ios/
 # Release signing material is never disposable and never committed. Keep the keystore/cert outside the
 # repository; this only stops an accidental copy from landing in a commit.
 *.keystore

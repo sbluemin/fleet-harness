@@ -1,6 +1,6 @@
 # Privacy Policy — Fleet Console mobile app
 
-> For the native beta, see [distribution and reconnection](DISTRIBUTION.md). It does not import the previous beta's saved connections.
+> The native beta does not import the previous beta's saved connections.
 
 _Last updated: 2026-12-22_
 
@@ -69,7 +69,7 @@ Questions about this policy: open an issue at <https://github.com/sbluemin/fleet
 
 # 개인정보 처리방침 — Fleet Console 모바일 앱
 
-> 네이티브 베타 앱은 기존 베타의 연결 정보를 가져오지 않습니다. [배포 및 재연결 방법](DISTRIBUTION.md)을 참고하세요.
+> 네이티브 베타 앱은 기존 베타의 연결 정보를 가져오지 않습니다.
 
 _최종 수정: 2026-12-22_
 

@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.FleetNative" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/fleet_window_background</item>
-    </style>
-</resources>

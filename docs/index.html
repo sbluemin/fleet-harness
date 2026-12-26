@@ -78,34 +78,11 @@
   #statement .t-lead { margin-top: var(--s-4); }
   #statement .statement-rows { margin: 0; max-width: none; }
   #companion .companion-shot { width: min(100%, 960px); margin: var(--s-6) auto 0; }
-  #install .grid, #anywhere .grid { align-items: center; }
+  #install .grid { align-items: center; }
   @media (max-width: 1023px) {
     .hero--split .hero__grid { gap: var(--s-6); }
     #runtime .grid > .card { grid-column: 1 / -1; }
   }
-
-  #anywhere .frame--split { --ratio: 0px; height: 560px; }
-
-  /* Anywhere mobile frame over live gradient-mesh effect */
-  .phone-stage {
-    position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 2;
-  }
-  .device-frame {
-    height: 100%; max-height: 440px; aspect-ratio: 780 / 1688;
-    background: #111111; box-sizing: content-box; border: 6px solid #111111; border-radius: 26px; overflow: hidden;
-    box-shadow: 0 24px 64px -18px rgb(17 17 17 / .42);
-  }
-  .device-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
-
-  @media (max-width: 639px) {
-    #anywhere .frame--split { height: 424px; }
-    .phone-stage { padding: 16px; }
-    .device-frame { max-height: 392px; }
-  }
-
-  /* Plain fact lines in split sections */
-  .fact-lines { margin: var(--s-5) 0; padding: 0; list-style: none; display: grid; gap: var(--s-3); }
-  .fact-lines li { font-size: var(--t-body); line-height: 1.5; padding-top: var(--s-3); border-top: 1px solid var(--line); }
 
   /* Install borderless command rows (no top rule, never clipped at 320px) */
   .cmd-list { margin: var(--s-5) 0 0; padding: 0; list-style: none; }
@@ -169,7 +146,6 @@
             </div>
             <div class="menu-col span-4">
               <p class="t-label" data-ko="기기와 도구">Devices and tools</p>
-              <a href="#anywhere" data-ko-html="원격 접속<span>휴대폰에서 작업 확인하기</span>">Remote access<span>Check progress from your phone</span></a>
               <a href="#companion" data-ko-html="데스크톱 컴패니언<span>바탕화면에서 대화하기</span>">Desktop Companion<span>Reply from your desktop</span></a>
               <a href="#runtime" data-ko-html="브라우저와 모델<span>에이전트 도구와 계정</span>">Browser and models<span>Agent tools and accounts</span></a>
             </div>
@@ -288,31 +264,6 @@
         <li><span class="rows__name" data-ko="기본 접속 주소">Default address</span><span class="rows__value">127.0.0.1</span></li>
         <li><span class="rows__name" data-ko="기기 연결 링크">Pairing link</span><span class="rows__value" data-ko="일회용 · 15분 만료">Single use · 15 min</span></li>
       </ul>
-    </div>
-  </section>
-
-  <section class="section" id="anywhere" aria-labelledby="anywhere-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5">
-          <h2 id="anywhere-h" data-ko="휴대폰에서 진행 상황 확인하기">Check progress from your phone</h2>
-          <p class="t-lead" style="margin-top: var(--s-5);" data-ko="연결한 모든 콘솔의 사령관을 한 목록에서 찾아보세요. 전체 제어 권한이 있으면 요청도 승인할 수 있습니다.">Find Commodores from all your paired Consoles in one list. With full control, you can also approve requests.</p>
-          <ul class="fact-lines">
-            <li data-ko="콘솔에서 원격 접속을 켜고 앱으로 QR 코드를 스캔하세요.">Enable Remote access in Console and scan the QR code with the app.</li>
-            <li data-ko="iOS와 Android 앱은 테스터에게 배포 중입니다.">The iOS and Android apps are available to testers.</li>
-          </ul>
-          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-mobile/native/README.md" data-ko="모바일 앱 가이드">Mobile app guide</a></p>
-        </div>
-        <div class="frame frame--split span-6 start-7" data-visual data-fx="gradient-mesh" data-fx-seed="42" data-fx-palette='{"bg":"#dce3d6","surface":"#edf2e8","ink":"#111111","accent":"#1a4be0"}'>
-          <div class="phone-stage">
-            <div class="device-frame">
-              <img src="assets/mobile.webp" srcset="assets/mobile-400.webp 400w, assets/mobile.webp 780w" sizes="(max-width: 639px) 180px, 260px" width="780" height="1688" loading="lazy" decoding="async"
-                   alt="Fleet on iOS showing each Commodore’s status and latest message"
-                   data-alt-ko="사령관별 상태와 최근 메시지를 보여 주는 Fleet iOS 앱의 목록">
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -458,7 +409,6 @@
         <div class="span-2 footer__col">
           <h3 data-ko="기능">Features</h3>
           <ul>
-            <li><a href="#anywhere" data-ko="모바일">Mobile</a></li>
             <li><a href="#companion" data-ko="컴패니언">Companion</a></li>
             <li><a href="#runtime" data-ko="도구와 모델">Tools and models</a></li>
           </ul>
