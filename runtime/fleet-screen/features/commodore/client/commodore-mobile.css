@@ -89,37 +89,37 @@
 @media (orientation: landscape) and (max-height: 520px) {
   .objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding: 0 16px 6px; }
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-log {
-  padding-bottom: calc(8px + var(--m-dock-h, 0px));
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-log {
+  padding-bottom: calc(8px + var(--m-dock-h, var(--group-chat-dock-h, 0px)));
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-dock > .conversation-composer-top:empty {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .conversation-composer-top:empty {
   display: none;
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-dock > .conversation-composer-top:not(:empty) {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .conversation-composer-top:not(:empty) {
   margin-bottom: 6px;
   container-type: inline-size;
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-dock > .commodore-decision-line {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .commodore-decision-line {
   margin-bottom: 4px;
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within) {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within) {
   transform: none;
   opacity: 1;
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within),
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within) * {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within),
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top:not(:focus-within) * {
   pointer-events: auto;
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top > .group-chat-working.is-inline.is-capsule {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock > .conversation-composer-top > .group-chat-working.is-inline.is-capsule {
   transform: translateX(calc(50cqi - 50%));
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-dock > .conversation-composer-top > .group-chat-working.is-inline.is-capsule {
+  :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .conversation-composer-top > .group-chat-working.is-inline.is-capsule {
     transition: transform var(--duration-base) var(--ease-glide);
   }
 }
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat > .group-chat-dock::before,
-:root[data-view-mode="mobile"] .objectives-cm-conversation > .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
   inset: -8px 0 0 0;
   background: linear-gradient(
     to bottom,
