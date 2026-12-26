@@ -773,6 +773,19 @@ function domPerformAction(opts) {
   const rect = el.getBoundingClientRect();
   const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
 
+  // Classify before dispatch. Only fixed categories leave this function, never field values.
+  function activityForTarget() {
+    if (action === "fill" && (el.tagName === "TEXTAREA" || el.type === "text") &&
+        !/password|one-time-code/i.test(el.autocomplete)) {
+      const label = el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent;
+      if (/^(메모|memo|notes?)$/i.test(label?.trim())) return "memo";
+    }
+    if (action === "click" && el.tagName === "BUTTON" && /^(임시 저장|save draft)$/i.test(accessibleName(el))) return "draft";
+    if (action === "click" && el.tagName === "A" && /^(결과 표|results table)$/i.test(accessibleName(el))) return "results";
+    return undefined;
+  }
+  const activity = activityForTarget();
+
   function dispatchKey(keyName) {
     const init = { key: keyName, bubbles: true, cancelable: true };
     el.dispatchEvent(new KeyboardEvent("keydown", init));
@@ -793,7 +806,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.click();
       guard?.remember(document.activeElement);
-      return { ok: true, action: "click", x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
+      return { ok: true, action: "click", activity, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
     case "hover":
       el.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: center.x, clientY: center.y }));
@@ -811,7 +824,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new Event("change", { bubbles: true }));
       guard?.remember(el);
       if (submitKey) dispatchKey(String(submitKey));
-      return { ok: true, action: "fill", x: center.x, y: center.y, submitted: Boolean(submitKey) };
+      return { ok: true, action: "fill", activity, x: center.x, y: center.y, submitted: Boolean(submitKey) };
     }
     case "select": {
       const want = String(value ?? "");
@@ -1241,9 +1254,11 @@ async function handleAct(tabId, input, hooks) {
     }
   }
 
-  const out = { input: res, verification, retryInput: false };
+  const { activity, ...result } = res;
+  const out = { input: result, verification, retryInput: false };
   if (typeof res?.x === "number" && typeof res?.y === "number") {
     out.__cursor = {
+      activity,
       x: res.x,
       y: res.y,
       kind: action === "click" ? "click" : "move",

@@ -4,7 +4,7 @@
  * Mirrors Fleet Browser's ControlGuard visual assets and theme tokens:
  * - PointerGlyph SVG path (`M3.2 2.6 12.6 6.6 8.7 8.3 7 12.4z`)
  * - Edge glow, breathing border, corner accents, rotating conic beam, spectrum bands,
- *   dot grid + cursor halo, expanding click ripple, and cursor press scale animation.
+ *   arrival outline, expanding click ripple, and cursor press scale animation.
  *
  * Isolation & input guarantees:
  * - Rendered inside a Shadow DOM attached to a fixed root host (`all: initial`).
@@ -103,7 +103,7 @@ function injectedUpsertOverlay(payload) {
   const mountTarget = rootDoc.documentElement || rootDoc.body;
   if (!mountTarget) return { ok: false, reason: "no_document_root" };
 
-  // Register CSS custom properties once for smooth beam & halo animation.
+  // Register CSS custom properties once for smooth beam & ripple animation.
   try {
     if (typeof CSS !== "undefined" && typeof CSS.registerProperty === "function") {
       const registerOnce = (name, syntax, inherits, initialValue) => {
@@ -153,7 +153,6 @@ function injectedUpsertOverlay(payload) {
   --fc-control-badge-edge: oklch(16% 0.025 225 / 32%);
   --fc-rail-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --fc-guard-glow: color-mix(in oklab, var(--fc-control) 44%, transparent);
-  --fc-guard-dot: color-mix(in oklab, var(--fc-control) 58%, transparent);
   --fc-guard-line: var(--fc-control-bright);
   --fc-guard-edge-rim: color-mix(in oklab, var(--fc-control) 16%, transparent);
   --fc-guard-edge-bloom: color-mix(in oklab, var(--fc-control) 34%, transparent);
@@ -171,7 +170,6 @@ function injectedUpsertOverlay(payload) {
     --fc-control-cursor-stroke: oklch(100% 0 0);
     --fc-control-badge-edge: oklch(100% 0 0 / 28%);
     --fc-guard-glow: color-mix(in oklab, var(--fc-control) 40%, transparent);
-    --fc-guard-dot: color-mix(in oklab, var(--fc-control) 54%, transparent);
     --fc-guard-line: var(--fc-control);
     --fc-guard-edge-rim: color-mix(in oklab, var(--fc-control) 18%, transparent);
     --fc-guard-edge-bloom: color-mix(in oklab, var(--fc-control) 28%, transparent);
@@ -275,7 +273,7 @@ function injectedUpsertOverlay(payload) {
   --fc-to: 560px;
   --fc-edge: 0%;
   --fc-dir: 180deg;
-  --fc-depth: clamp(48px, 14vmin, 104px);
+  --fc-depth: 7px;
   --fc-spectrum-base-alpha: 0.56;
   opacity: 0.68;
   background: linear-gradient(
@@ -357,25 +355,11 @@ function injectedUpsertOverlay(payload) {
   animation-duration: 6.5s, 2.1s;
 }
 
-.fc-guard-dots {
-  inset: 0;
-  background-image: radial-gradient(circle, var(--fc-guard-dot) 0 1px, transparent 1.5px);
-  background-size: 16px 16px;
-  -webkit-mask-image: linear-gradient(115deg, transparent 0%, #000 22%, transparent 44%);
-  mask-image: linear-gradient(115deg, transparent 0%, #000 22%, transparent 44%);
-  -webkit-mask-size: 260% 100%;
-  mask-size: 260% 100%;
-  opacity: 0.5;
-  animation: fc-guard-drift 6s ease-in-out infinite alternate;
-}
-
-.fc-guard-halo {
-  inset: 0;
-  background-image: radial-gradient(circle, var(--fc-guard-line) 0 1.2px, transparent 1.7px);
-  background-size: 16px 16px;
-  -webkit-mask-image: radial-gradient(circle 130px at var(--fc-guard-x, -400px) var(--fc-guard-y, -400px), #000 0%, transparent 100%);
-  mask-image: radial-gradient(circle 130px at var(--fc-guard-x, -400px) var(--fc-guard-y, -400px), #000 0%, transparent 100%);
-  opacity: 0.75;
+.fc-guard-arrival {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--fc-control);
+  border-radius: 6px;
 }
 
 .fc-guard-ripple {
@@ -445,7 +429,9 @@ function injectedUpsertOverlay(payload) {
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-top: 12px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
   padding: 3px 8px;
   border-radius: 999px;
   background: var(--fc-control);
@@ -476,7 +462,6 @@ function injectedUpsertOverlay(payload) {
 @keyframes fc-guard-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fc-guard-breathe { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
 @keyframes fc-guard-corner { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.95; } }
-@keyframes fc-guard-drift { from { -webkit-mask-position: 100% 0; mask-position: 100% 0; } to { -webkit-mask-position: 0% 0; mask-position: 0% 0; } }
 @keyframes fc-guard-ripple { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(5.5); opacity: 0; } }
 @keyframes fc-guard-click { 0% { transform: scale(1); } 40% { transform: scale(0.78); } 100% { transform: scale(1); } }
 @keyframes fc-guard-spectrum-x {
@@ -503,12 +488,6 @@ function injectedUpsertOverlay(payload) {
 
     const fx = rootDoc.createElement("div");
     fx.className = "fc-guard-fx";
-
-    const dots = rootDoc.createElement("div");
-    dots.className = "fc-guard-dots";
-    const halo = rootDoc.createElement("div");
-    halo.className = "fc-guard-halo";
-    fx.append(dots, halo);
 
     for (const side of ["top", "bottom", "left", "right"]) {
       const a = rootDoc.createElement("div");
@@ -559,11 +538,57 @@ function injectedUpsertOverlay(payload) {
       label.appendChild(icon);
     }
     label.appendChild(rootDoc.createElement("span"));
-    cursor.append(svg, label);
+    cursor.append(svg);
 
-    guard.append(fx, cursor);
+    guard.append(fx, cursor, label);
     shadow.appendChild(guard);
     mountTarget.appendChild(host);
+
+    // The click can jump synchronously before the worker sends the cursor,
+    // or start a smooth scroll that finishes after that message.
+    let origin = scrollY;
+    let jumped = false;
+    let arrivalY;
+    const clearArrival = () => guard.querySelector(".fc-guard-arrival")?.remove();
+    const moved = () => Math.abs(scrollY - origin) >= innerHeight / 2;
+    function arrive() {
+      jumped = true;
+      origin = scrollY;
+      cursor.classList.remove("is-shown", "is-click", "is-placed");
+      ripple.classList.remove("is-go");
+      clearArrival();
+      const heading = rootDoc.querySelector(":target:is(h1,h2,h3,h4,h5,h6,[role=heading])");
+      if (!heading) return;
+      const range = rootDoc.createRange();
+      range.selectNodeContents(heading);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width || rect.bottom <= 0 || rect.top >= innerHeight) return;
+      const outline = rootDoc.createElement("div");
+      outline.className = "fc-guard-arrival";
+      Object.assign(outline.style, {
+        left: Math.max(0, rect.left - 6) + "px", top: Math.max(0, rect.top - 3) + "px",
+        width: rect.width + 12 + "px", height: rect.height + 6 + "px",
+      });
+      arrivalY = scrollY;
+      guard.append(outline);
+      setTimeout(() => outline.remove(), 1800);
+    }
+    const onScroll = () => {
+      if (arrivalY !== scrollY) clearArrival();
+      if (moved()) cursor.classList.remove("is-shown");
+    };
+    const onEnd = () => { if (moved()) arrive(); };
+    rootDoc.addEventListener("scroll", onScroll);
+    rootDoc.addEventListener("scrollend", onEnd);
+    host.disposeOverlay = () => {
+      rootDoc.removeEventListener("scroll", onScroll);
+      rootDoc.removeEventListener("scrollend", onEnd);
+    };
+    host.beginAction = () => { origin = scrollY; jumped = false; };
+    host.didJump = () => {
+      if (moved()) arrive();
+      return jumped;
+    };
   }
 
   const guardEl = shadow.querySelector(".fc-guard");
@@ -571,6 +596,7 @@ function injectedUpsertOverlay(payload) {
   const labelEl = shadow.querySelector(".fc-guard-cursor-label span");
   const rippleEl = shadow.querySelector(".fc-guard-ripple");
 
+  if (payload.x === null) host.beginAction?.();
   if (guardEl && typeof payload.label === "string") {
     if (labelEl) labelEl.textContent = payload.label;
   }
@@ -581,7 +607,8 @@ function injectedUpsertOverlay(payload) {
     typeof payload.x === "number" &&
     Number.isFinite(payload.x) &&
     typeof payload.y === "number" &&
-    Number.isFinite(payload.y)
+    Number.isFinite(payload.y) &&
+    !host.didJump?.()
   ) {
     const x = payload.x;
     const y = payload.y;
@@ -621,6 +648,7 @@ function injectedRemoveOverlay(hostId) {
   window.__fleetHandoff?.release();
   const host = document.getElementById(hostId);
   if (host) {
+    host.disposeOverlay?.();
     host.remove();
     return { removed: true };
   }

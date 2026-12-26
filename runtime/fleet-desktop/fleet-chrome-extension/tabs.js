@@ -59,7 +59,7 @@ const previousTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -427,7 +427,7 @@ function overlayBlockReason({ id, url, pendingUrl, status, discarded }) {
 }
 
 // A navigation or a new controller can supersede an injection while its favicon settles.
-function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
+function refreshControlOverlay(tab, entry, cursor = null) {
   const { id, url, favIconUrl } = tab;
   const reason = overlayBlockReason(tab);
   // Keep the response URL paired with the document that determined its overlay state.
@@ -478,7 +478,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     restrictToGroup: caller.restrictToGroup,
     label,
     previewId: prev?.previewId ?? crypto.randomUUID(),
-    cursor: prev?.cursor ?? null,
+    activity: prev?.activity,
     overlayUrl: "",
     overlayActive: false,
     overlayReason: null,
@@ -790,6 +790,7 @@ function extractCursorMeta(result) {
     return {
       value: cleaned,
       cursor: {
+        activity: raw.activity,
         x: raw.x,
         y: raw.y,
         kind: raw.kind === "click" ? "click" : "move",
@@ -816,12 +817,13 @@ async function handlePreview(owner, participant, input) {
   };
   const tab = await canPreview();
   if (!tab) return null;
-  if (input.frame !== true) return { tabId };
+  const preview = control.activity ? { tabId, activity: control.activity } : { tabId };
+  if (input.frame !== true) return preview;
   const data = await capturePreview(target, isCurrent, {
     mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
   });
   if (!await canPreview()) return null;
-  return data ? { tabId, data } : { tabId };
+  return data ? { ...preview, data } : preview;
 }
 
 // Recording follows one uninterrupted control lease, never the next selected
@@ -860,6 +862,21 @@ function assertPageSelected(caller, rec, tab) {
   if (!rec.createdByAi && keyOfGroup(tab.groupId) !== caller.groupKey && !controlByChromeTab.has(tab.id)) {
     throw new Error("chrome_select_user_tab_first");
   }
+}
+
+// Only send a category. Never copy page text, selectors, or typed values.
+function previewActivity(action, input, value) {
+  if (action === "form_input" || (action === "act" && input.action === "fill") ||
+      (action === "computer" && input.action === "type")) return "input";
+  if (action === "act" && input.action === "click") {
+    if (value?.input?.tag === "a") return "link";
+    if (value?.input?.tag === "button") return "button";
+    return "click";
+  }
+  if (action === "computer" && input.action === "scroll") return "scroll";
+  if (["read_page", "get_page_text", "observe", "find"].includes(action)) return "read";
+  if (action === "capture") return "capture";
+  return undefined;
 }
 
 async function handlePageAction(caller, action, input) {
@@ -911,7 +928,7 @@ async function handlePageAction(caller, action, input) {
       throw new Error("chrome_tab_outside_group");
     }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error(latestTab ? "chrome_control_released" : "tab_closed");
-    if (cursor) control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
+    control.activity = cursor?.activity ?? previewActivity(action, input, value);
     if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
 
     await persistSessionState();

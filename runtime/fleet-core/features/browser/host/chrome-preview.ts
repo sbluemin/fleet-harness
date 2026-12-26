@@ -27,7 +27,7 @@ interface Watch {
   participant: string;
   context: ChromePreviewContext;
   lifetime: AbortController;
-  target?: { opaque: string; id: string };
+  target?: { opaque: string; id: string; activity?: BrowserChatPreview["chromeActivity"] };
   timer?: NodeJS.Timeout;
   calls: number;
   revision: number;
@@ -77,7 +77,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
       // was handled above, so keep the current target for the next frame or probe.
       if (result.error === "chrome_busy" || result.error === "chrome_cancelled" ||
           result.error === "chrome_timeout" || result.error === "timeout") return;
-      const value = result.value as { tabId?: unknown; data?: unknown } | null;
+      const value = result.value as { tabId?: unknown; data?: unknown; activity?: unknown } | null;
       const opaque = !result.error && typeof value?.tabId === "string" ? value.tabId : null;
       if (!opaque) {
         if (watch.target) {
@@ -86,10 +86,18 @@ export function createChromePreviews(send: Send, changed?: () => void) {
         }
         return;
       }
+      const raw = value?.activity;
+      const activity = raw === "memo" || raw === "draft" || raw === "results" ||
+        raw === "input" || raw === "link" || raw === "button" || raw === "click" ||
+        raw === "scroll" || raw === "read" || raw === "capture" ? raw : undefined;
       if (watch.target?.opaque !== opaque) {
-        watch.target = { opaque, id: randomUUID() };
+        watch.target = { opaque, id: randomUUID(), activity };
         changed?.();
         return;
+      }
+      if (watch.target.activity !== activity) {
+        watch.target.activity = activity;
+        changed?.();
       }
       if (frame) return jpeg(value?.data);
     } finally {
@@ -127,6 +135,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
     for (const { owner, participant, context, target } of watches.values()) {
       if (target) result.push({
         ownerId: owner, ...context, participantId: participant, tabId: target.id,
+        ...(target.activity && { chromeActivity: target.activity }),
         source: "chrome", title: "Chrome", url: "", action: null,
       });
     }
