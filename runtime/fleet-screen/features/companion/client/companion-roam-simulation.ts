@@ -96,6 +96,8 @@ interface AdmiralState {
   legs: Point[];
   /** 사람이 놓은 자리에 서 있다. 스스로 걸으면 거짓이 된다. */
   placedByPerson: boolean;
+  /** 사람이 놓지 않았을 때 `firm` 구역을 비켜나기 전 자리. 구역이 걷히면 돌아간다. */
+  firmReturn: Point | null;
   yaw: number;
   targetYaw: number;
   moving: boolean;
@@ -342,8 +344,12 @@ function clearPosition(bounds: SafeRoamBounds, zones: readonly KeepOutZone[], fr
   return best;
 }
 
+export function resolveClearPosition(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[], from: Point): Point {
+  return clearPosition(bounds, expandKeepOut(bounds, rects), from);
+}
+
 export function resolveClearDefaultPosition(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[]): Point {
-  return clearPosition(bounds, expandKeepOut(bounds, rects), resolveDefaultPosition(bounds));
+  return resolveClearPosition(bounds, rects, resolveDefaultPosition(bounds));
 }
 
 function normalizeWorkArea(area: CompanionWorkArea): CompanionWorkArea {
@@ -581,6 +587,7 @@ export function createCompanionRoamSimulation(
     a.targetY = path[0]!.y;
     a.moving = true;
     a.placedByPerson = false;
+    a.firmReturn = null;
     a.hoverFrozen = false;
     a.hoverResumeTimerSec = 0;
     a.walkSpeed = sampleWalkSpeed();
@@ -690,6 +697,7 @@ export function createCompanionRoamSimulation(
         bounds.minY + clamp((admiral.y - prev.minY) / Math.max(1, prev.maxY - prev.minY), 0, 1) * (bounds.maxY - bounds.minY),
       );
       if (admiral.moving) halt(admiral);
+      admiral.firmReturn = null;
       place(admiral, savedPosition || !isInCenter(bounds, moved) ? moved : nearestOutsideCenter(bounds, moved));
       sync(admiral);
       return true;
@@ -711,6 +719,7 @@ export function createCompanionRoamSimulation(
           targetY: at.y,
           legs: [],
           placedByPerson: savedPosition !== null,
+          firmReturn: null,
           yaw: 0,
           targetYaw: 0,
           moving: false,
@@ -866,6 +875,7 @@ export function createCompanionRoamSimulation(
       if (!admiral) return false;
       halt(admiral);
       admiral.dragging = true;
+      admiral.firmReturn = null;
       admiral.hoverFrozen = false;
       admiral.hoverResumeTimerSec = 0;
       admiral.hopBoost = 0;
@@ -910,6 +920,7 @@ export function createCompanionRoamSimulation(
       halt(admiral);
       place(admiral, restPosition());
       admiral.placedByPerson = false;
+      admiral.firmReturn = null;
       admiral.yaw = 0;
       admiral.hoverFrozen = false;
       admiral.hoverResumeTimerSec = 0;
@@ -933,11 +944,20 @@ export function createCompanionRoamSimulation(
         return true;
       };
       // 방금 열린 것 위에서는 걸어 나갈 틈이 없다. 누르려는 곳을 가리지 않게 바로 비킨다.
-      if (firm) return hop(clearPosition(bounds, all, a));
-      // 비켰던 것이 걷히면 사람이 놓은 자리로 돌아온다.
+      if (firm) {
+        if (!a.placedByPerson && a.firmReturn === null) a.firmReturn = { x: a.x, y: a.y };
+        return hop(clearPosition(bounds, all, a));
+      }
+      // 비켰던 것이 걷히면 원래 자리로 돌아온다.
       if (a.placedByPerson && savedPosition) {
         const home = restPosition();
         if (!zones.some((zone) => isInZone(zone, home)) && hop(home)) return true;
+      } else if (a.firmReturn) {
+        const home = inBounds(a.firmReturn.x, a.firmReturn.y);
+        if (!all.some((zone) => isInZone(zone, home))) {
+          a.firmReturn = null;
+          if (hop(home)) return true;
+        }
       }
       if (!zones.some((zone) => isInZone(zone, a))) return false;
       return hop(clearPosition(bounds, zones, a));

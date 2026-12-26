@@ -6,7 +6,7 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
-import { deckQuestion } from "../../admiral/client/deck/deck-model.js";
+import { deckQuestion, deckReady } from "../../admiral/client/deck/deck-model.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 import "./admiral-berth.css";
@@ -20,13 +20,13 @@ export interface AdmiralBerthPlan {
   readonly ready: boolean;
 }
 
-export function readAdmiralBerth(plan: AdmiralPlan | null | undefined, working: boolean): AdmiralBerthPlan | null {
+export function readAdmiralBerth(plan: AdmiralPlan | null | undefined, working: boolean, failed = false): AdmiralBerthPlan | null {
   if (!plan) return null;
   const question = deckQuestion(plan);
   return {
     name: plan.name || plan.aim,
     question,
-    ready: question === null && !working && plan.talking !== true && plan.ships.length > 0 && !plan.ships.some((ship) => ship.goalOpen),
+    ready: deckReady(plan, { working, failed }),
   };
 }
 

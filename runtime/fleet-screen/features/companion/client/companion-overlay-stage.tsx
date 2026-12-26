@@ -312,6 +312,8 @@ export interface CompanionOverlayMountState {
   readonly locale: string;
   /** 제독과 말하는 자리의 상태. 대화 창이 다른 앱 뒤에 있으면 호스트가 접힌 것으로 알린다. */
   readonly talk: AdmiralTalk;
+  /** 말풍선과 접은 입안이 설 영역. 오른쪽 패널이 열렸을 때만 좁혀 준다. 없으면 `workArea` 전체다. */
+  readonly bubbleArea?: CompanionWorkArea | undefined;
   /** 퀵 입력이 차지한 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds | null | undefined;
   /** 접힌 퀵 입력의 카드가 다른 창에 아직 남아 있다. 말은 그 자리에서 기다린다. */
@@ -351,6 +353,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     connections,
     displays,
     workArea,
+    bubbleArea = workArea,
     paused = false,
     theme,
     locale,
@@ -816,7 +819,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
         if (next.kind === "replied") tellRef.current({ type: "replied" });
       },
-      onPlanChanged: (plan, working) => setBerth(readAdmiralBerth(plan, working)),
+      onPlanChanged: (plan, working, failed) => setBerth(readAdmiralBerth(plan, working, failed)),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -1403,7 +1406,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             said={speech.said}
             reply={speech.reply}
             anchor={scaled(anchor, toCss)}
-            workArea={scaled(workArea, toCss)}
+            workArea={scaled(bubbleArea, toCss)}
             t={t}
             onPress={(type) => { runtimeRef.current?.setBadgeHovering(false); tell({ type }); }}
             onSeen={wordsSeen}
@@ -1421,7 +1424,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             plan={berth}
             tone={theme}
             anchor={scaled(anchor, toCss)}
-            workArea={scaled(workArea, toCss)}
+            workArea={scaled(bubbleArea, toCss)}
             raised={talk.words !== null}
             t={t}
             onOpen={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "planning", on: true }); }}

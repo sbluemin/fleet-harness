@@ -36,7 +36,7 @@ import {
 import { formatAdmiralTurnFailure, getAdmiralT, needsAdmiralSignIn, type AdmiralLanguage } from "../i18n.js";
 import { AdmiralComposerRing, type AdmiralComposerRingHandle } from "../ring/admiral-composer-ring.js";
 import { deckT, type DeckCopyKey } from "./deck-copy.js";
-import { crewIdOf, deckFailure, deckQuestion, deckRound, deckTalk, deckWaves, deckWidth, heldShips, HELD, isOlderPlan, PLUS, withoutQuestion, type DeckColumn } from "./deck-model.js";
+import { crewIdOf, deckFailure, deckQuestion, deckReady, deckRound, deckTalk, deckWaves, deckWidth, heldShips, HELD, isOlderPlan, PLUS, withoutQuestion, type DeckColumn } from "./deck-model.js";
 import { DeckSail } from "./deck-sail.js";
 import { usePlanCrew, type PlanCrew } from "./use-plan-crew.js";
 import "./admiral-deck.css";
@@ -381,7 +381,9 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   }, [pane]);
   const targetOf = (id: string) => crew.of(id).kind === "taskforce" ? { taskforceId: id } : { commodoreId: id };
   const goalOpen = plan?.ships.some((ship) => ship.goalOpen) === true;
-  const ready = plan !== null && plan.ships.length > 0 && !goalOpen && !busy && !plan.talking && options.length === 0 && talk.some((line) => line.by === "admiral");
+  // 제독이 답하지 못하고 끝나면 까닭과 할 일을 여기서 보인다. 바탕화면과 월드에는 대화 기록이 함께 보이지 않는다.
+  const failure = open && !busy && !sailing && !streaming ? deckFailure(plan, snap.transcript) : null;
+  const ready = deckReady(plan, { talk, working: busy, failed: failure !== null });
 
   /** 개시 연출. 도는 동안 접고 다른 입안을 열면, 늦게 온 신호가 새 갑판을 닫지 않게 함께 거둔다. */
   const voyage = useRef<number[]>([]);
@@ -582,8 +584,6 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const goalsOf = (own: readonly AdmiralPlanShip[]): string => own.map((ship) => ship.goalOpen ? t("goalOpen") : ship.goal).join(", ");
   const taskCount = (columns: readonly DeckColumn[]): number => columns.reduce((sum, column) => sum + column.ships.length, 0);
   const waveNote = (wave: number): string => wave > 1 ? t("waveAfter", { prev: wave - 1 }) : t(waves.length > 1 ? "waveFirst" : crewCount > 1 ? "waveAll" : "waveOne");
-  // 제독이 답하지 못하고 끝나면 까닭과 할 일을 여기서 보인다. 바탕화면과 월드에는 대화 기록이 함께 보이지 않는다.
-  const failure = open && !busy && !sailing && !streaming ? deckFailure(plan, snap.transcript) : null;
   const failed = failure ? formatAdmiralTurnFailure(failure.entry.error, failure.entry.detail, language) : null;
   const retrying = failure?.entry.undelivered?.retrying === true;
   const errorKey = snap.planError ? ERRORS[snap.planError] : undefined;

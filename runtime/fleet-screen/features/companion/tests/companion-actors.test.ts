@@ -58,6 +58,7 @@ import {
   type Companion3dRuntimeHandle,
   type CompanionSceneRendererAdapter,
 } from "../client/companion-3d-runtime.js";
+import { readAdmiralBerth } from "../client/admiral-berth.js";
 import { createAdmiralSpeechReader } from "../client/admiral-speech.js";
 import { createCompanionAdmiralSource } from "../client/companion-admiral-source.js";
 import { mountCompanionOverlay } from "../client/companion-overlay-stage.js";
@@ -463,6 +464,53 @@ describe("desktop companion Admiral", () => {
     expect(x + bounds.hitRadiusPx).toBeLessThanOrEqual(text.left);
     expect(narrow.leaveKeepOut()).toBe(false);
     expect(narrow.getPose()).toMatchObject({ x, y, moving: false });
+
+    // 구역 패널처럼 firm 구역이 열리면 기본 위치의 제독도 비켰다가 닫히면 원래 자리로 돌아온다.
+    let panelOpen = false;
+    const firmPanel = { left: 924, top: 56, right: 1268, bottom: 800, firm: true };
+    const world = createCompanionRoamSimulation({ x: 0, y: 0, width: 1280, height: 800, scaleFactor: 1 }, {
+      random: seededRandom(0.23),
+      keepOut: () => panelOpen ? [firmPanel] : [],
+    });
+    world.syncAdmiral(makeAdmiral("idle"));
+    const home = { x: world.getPose()!.x, y: world.getPose()!.y };
+    expect(home.x).toBeGreaterThan(firmPanel.left);
+    panelOpen = true;
+    expect(world.leaveKeepOut()).toBe(true);
+    expect(world.getPose()!.x + world.getSafeBounds().hitRadiusPx).toBeLessThanOrEqual(firmPanel.left);
+    panelOpen = false;
+    expect(world.leaveKeepOut()).toBe(true);
+    expect(world.getPose()).toMatchObject(home);
+
+    // 제독이 마지막 말에 답하지 못했거나 턴이 실패한 입안은 접었을 때 '개시할 수 있어요'로 표시하지 않는다.
+    const ship = { id: "s1", commodoreId: "comm-1", goal: "배포 점검", items: [], why: "담당", wave: 1 };
+    const basePlan = {
+      id: "plan-1", rev: 1, name: "배포 점검", aim: "점검", ships: [ship], aside: [], moves: [],
+      consults: [] as readonly never[], createdAt: 1000, updatedAt: 1000,
+    };
+    expect(readAdmiralBerth({ ...basePlan, talk: [{ id: "l1", at: 1000, by: "person", text: "짜 줘" }] }, false)?.ready).toBe(false);
+    expect(readAdmiralBerth({
+      ...basePlan,
+      talk: [
+        { id: "l1", at: 1000, by: "person", text: "짜 줘" },
+        { id: "l2", at: 1100, by: "admiral", text: "준비됐어요" },
+        { id: "l3", at: 1200, by: "person", text: "다시 정리해 줘" },
+      ],
+    }, false, true)?.ready).toBe(false);
+    expect(readAdmiralBerth({
+      ...basePlan,
+      talk: [
+        { id: "l1", at: 1000, by: "person", text: "짜 줘" },
+        { id: "l2", at: 1100, by: "admiral", text: "준비됐어요" },
+      ],
+    }, false, true)?.ready).toBe(false);
+    expect(readAdmiralBerth({
+      ...basePlan,
+      talk: [
+        { id: "l1", at: 1000, by: "person", text: "짜 줘" },
+        { id: "l2", at: 1100, by: "admiral", text: "준비됐어요" },
+      ],
+    }, false, false)?.ready).toBe(true);
   });
 
   it("grows where it stands, stays easy to press when small, and never covers a small screen", () => {
