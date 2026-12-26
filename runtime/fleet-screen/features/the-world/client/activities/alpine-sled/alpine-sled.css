@@ -66,11 +66,9 @@
   cursor: pointer;
 }
 
-.alpine-sled-close:hover,
-.alpine-sled-close:focus-visible {
-  background: var(--brass-glow);
+.alpine-sled-close:hover {
+  background: var(--wash-hover);
   color: var(--text-primary);
-  outline: none;
 }
 
 .alpine-sled-badge {
@@ -104,16 +102,13 @@
   transition: background var(--duration-fast) var(--ease-soft);
 }
 
-.alpine-sled-route:hover,
-.alpine-sled-route:focus-visible {
-  background: var(--brass-glow);
-  outline: none;
+.alpine-sled-route:hover {
+  background: var(--wash-hover);
 }
 
 .alpine-sled-route.is-selected {
   border-color: var(--brass);
-  background: var(--brass-glow);
-  box-shadow: inset 0 0 0 1px var(--brass);
+  background: var(--wash-selected);
 }
 
 .alpine-sled-route-top {
@@ -222,10 +217,8 @@
   cursor: pointer;
 }
 
-.alpine-sled-btn:hover,
-.alpine-sled-btn:focus-visible {
-  background: var(--brass-glow);
-  outline: none;
+.alpine-sled-btn:hover {
+  background: var(--wash-hover);
 }
 
 .alpine-sled-btn-primary {
@@ -234,8 +227,7 @@
   font-weight: var(--weight-bold);
 }
 
-.alpine-sled-btn-primary:hover,
-.alpine-sled-btn-primary:focus-visible {
+.alpine-sled-btn-primary:hover {
   background: var(--brass-bright);
   color: var(--text-on-brass);
 }
@@ -245,8 +237,7 @@
   color: var(--text-secondary);
 }
 
-.alpine-sled-btn-ghost:hover,
-.alpine-sled-btn-ghost:focus-visible {
-  background: var(--brass-glow);
+.alpine-sled-btn-ghost:hover {
+  background: var(--wash-hover);
   color: var(--text-primary);
 }

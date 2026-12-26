@@ -3,7 +3,7 @@
  *
  * - 정상 출발대(`alpine-sled:summit`)와 대피소 출발대(`alpine-sled:shelter`) 두 곳에서 눈썰매를 탈 수 있다.
  * - `WorldRideHandle`을 통해 이동과 동적 추격 카메라를 구동하며, 주행 중에는 오버레이를 열지 않는다.
- * - 완주 시 `sled:best`, `sled:runs`, 코스별 최고 시간(`sled:trail_best_ds` / `sled:chute_best_ds`)을
+ * - 완주 시 `sled:best`, `sled:runs`, 출발지·코스별 최고 시간(`sled:<route>_best_ds`)을
  *   공용 저장 델타 API(`storage.mutate`)로 기록한다.
  */
 

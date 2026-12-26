@@ -38,8 +38,10 @@ export const SLED_SEAT_HEIGHT_OFFSET = 0.30;
 
 export const SLED_RECORD_BEST_SCORE = "sled:best";
 export const SLED_RECORD_RUNS = "sled:runs";
-export const SLED_RECORD_TRAIL_BEST_DS = "sled:trail_best_ds";
-export const SLED_RECORD_CHUTE_BEST_DS = "sled:chute_best_ds";
+export const SLED_RECORD_SUMMIT_TRAIL_BEST_DS = "sled:summit_trail_best_ds";
+export const SLED_RECORD_SUMMIT_CHUTE_BEST_DS = "sled:summit_chute_best_ds";
+export const SLED_RECORD_SHELTER_CHUTE_BEST_DS = "sled:shelter_chute_best_ds";
+export const SLED_RECORD_SHELTER_TRAIL_BEST_DS = "sled:shelter_trail_best_ds";
 
 export type SledRouteId = "summit-trail" | "summit-chute" | "shelter-chute" | "shelter-trail";
 export type SledLaunchKind = "summit" | "shelter";
@@ -78,7 +80,7 @@ export const SLED_ROUTES: Readonly<Record<SledRouteId, SledRouteMeta>> = {
     startSide: 0.2,
     prefersChute: false,
     alternateRouteId: "summit-chute",
-    bestRecordKey: SLED_RECORD_TRAIL_BEST_DS,
+    bestRecordKey: SLED_RECORD_SUMMIT_TRAIL_BEST_DS,
   },
   "summit-chute": {
     id: "summit-chute",
@@ -87,7 +89,7 @@ export const SLED_ROUTES: Readonly<Record<SledRouteId, SledRouteMeta>> = {
     startSide: -0.2,
     prefersChute: true,
     alternateRouteId: "summit-trail",
-    bestRecordKey: SLED_RECORD_CHUTE_BEST_DS,
+    bestRecordKey: SLED_RECORD_SUMMIT_CHUTE_BEST_DS,
   },
   "shelter-chute": {
     id: "shelter-chute",
@@ -96,7 +98,7 @@ export const SLED_ROUTES: Readonly<Record<SledRouteId, SledRouteMeta>> = {
     startSide: -2.4,
     prefersChute: true,
     alternateRouteId: "shelter-trail",
-    bestRecordKey: SLED_RECORD_CHUTE_BEST_DS,
+    bestRecordKey: SLED_RECORD_SHELTER_CHUTE_BEST_DS,
   },
   "shelter-trail": {
     id: "shelter-trail",
@@ -105,7 +107,7 @@ export const SLED_ROUTES: Readonly<Record<SledRouteId, SledRouteMeta>> = {
     startSide: 0.4,
     prefersChute: false,
     alternateRouteId: "shelter-chute",
-    bestRecordKey: SLED_RECORD_TRAIL_BEST_DS,
+    bestRecordKey: SLED_RECORD_SHELTER_TRAIL_BEST_DS,
   },
 };
 

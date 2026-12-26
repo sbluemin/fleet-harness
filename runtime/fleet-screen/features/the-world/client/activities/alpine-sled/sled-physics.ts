@@ -115,7 +115,7 @@ export function computeSledScore(summary: {
   readonly gatesPassed: number;
 }): number {
   const base = summary.trackEndedOn === "trail" ? 1200 : 900;
-  const timeBonus = Math.max(0, Math.round((summary.trackEndedOn === "trail" ? 55 : 30 - summary.elapsedSec) * 18));
+  const timeBonus = Math.max(0, Math.round(((summary.trackEndedOn === "trail" ? 55 : 30) - summary.elapsedSec) * 18));
   const speedBonus = Math.round(summary.topSpeedMps * 24);
   const gateBonus = summary.gatesPassed * 110;
   return clamp(base + timeBonus + speedBonus + gateBonus, 100, 999_999);
