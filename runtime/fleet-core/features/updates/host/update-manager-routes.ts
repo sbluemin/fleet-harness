@@ -54,7 +54,7 @@ export function createUpdateManagerRoutes(deps: ManagerDeps) {
     const { leaseId, role, instanceId, generation, operationId, claimId, seq, step, reason } = body;
     if (action === "lease") {
       if (req.method === "DELETE") return only("leaseId") && isUpdateId(leaseId) && coordinator.release(leaseId) ? respond(200, { ok: true }) : reject();
-      if (!only("v", "role", "instanceId", "leaseId") || body.v !== 1 || role !== "wsl" && role !== "home" || !isUpdateId(instanceId)
+      if (!only("v", "role", "instanceId", "leaseId") || body.v !== 1 || role !== "wsl" && role !== "home" && role !== "ssh" || !isUpdateId(instanceId)
         || leaseId !== undefined && !isUpdateId(leaseId)) return invalid();
       const lease = coordinator.register(role, instanceId, leaseId);
       return lease ? respond(200, lease) : reject();

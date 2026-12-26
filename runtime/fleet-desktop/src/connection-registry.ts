@@ -170,6 +170,8 @@ export interface RegisterManagedTargetInput {
   readonly managedKey: string;
   readonly label: string;
   readonly origin: string | null;
+  /** 관리 Console에 닿는 길. 생략하면 WSL이다. */
+  readonly path?: "wsl" | "ssh";
   /** 모든 루프백 요청에 락 토큰을 요구하는 Console의 토큰. 메모리에만 두고 저장하지 않는다. */
   readonly localKey?: string | null;
 }
@@ -366,6 +368,7 @@ interface InternalEntry {
   managedKey: string | null;
   knownHostId: string | null;
   localKey?: string | null;
+  managedPath?: "wsl" | "ssh";
   cookieGeneration: number;
   cookies: Map<string, StoredConnectionCookie>;
 }
@@ -502,7 +505,7 @@ function toProjection(entry: InternalEntry): ConnectionProjection {
   return {
     id: entry.id,
     machineId: resolveMachineId(entry),
-    accessPath: entry.requiresJoin || entry.managedKey === null ? "remote" : entry.managedKey === HOME_CONNECTION_ID ? "loopback" : "wsl",
+    accessPath: entry.requiresJoin || entry.managedKey === null ? "remote" : entry.managedKey === HOME_CONNECTION_ID ? "loopback" : entry.managedPath ?? "wsl",
     kind: entry.kind,
     label: entry.label,
     closed: entry.closed,
@@ -690,16 +693,16 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     return fallback;
   };
 
-  const allocateManagedId = (managedKey: string): string => {
+  const allocateManagedId = (managedKey: string, path: "wsl" | "ssh" = "wsl"): string => {
     const remembered = idByManagedKey.get(managedKey);
     if (remembered && isValidConnectionId(remembered) && remembered !== HOME_CONNECTION_ID) {
       return remembered;
     }
-    const candidate = `wsl-${managedKey}`.replace(/[^A-Za-z0-9._-]/gu, "_").slice(0, 64);
+    const candidate = `${path}-${managedKey}`.replace(/[^A-Za-z0-9._-]/gu, "_").slice(0, 64);
     const chosen =
       isValidConnectionId(candidate) && candidate !== HOME_CONNECTION_ID && !entries.has(candidate)
         ? candidate
-        : `wsl-${crypto.randomBytes(10).toString("hex")}`;
+        : `${path}-${crypto.randomBytes(10).toString("hex")}`;
     idByManagedKey.set(managedKey, chosen);
     return chosen;
   };
@@ -755,6 +758,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
                 requiresJoin: raw.requiresJoin !== false,
                 managedKey: typeof raw.managedKey === "string" ? raw.managedKey : null,
                 knownHostId: typeof raw.knownHostId === "string" ? raw.knownHostId : null,
+                ...(raw.id.startsWith("ssh-") ? { managedPath: "ssh" as const } : {}),
                 cookieGeneration: 0,
                 cookies: new Map(),
               };
@@ -1110,6 +1114,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         const localKey = origin === null ? null : target.localKey ?? null;
         if (existing) {
           existing.localKey = localKey;
+          existing.managedPath = target.path ?? "wsl";
           const nextLabel = sanitizeLabel(target.label, existing.label);
           if (existing.label !== nextLabel || existing.origin !== origin) {
             existing.label = nextLabel;
@@ -1120,11 +1125,11 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           }
           continue;
         }
-        const id = allocateManagedId(target.managedKey);
+        const id = allocateManagedId(target.managedKey, target.path);
         entries.set(id, {
           id,
           kind: "remote",
-          label: sanitizeLabel(target.label, "WSL"),
+          label: sanitizeLabel(target.label, target.path === "ssh" ? "SSH" : "WSL"),
           origin,
           hostname: parsed?.hostname ?? null,
           port: parsed?.port ?? null,
@@ -1135,6 +1140,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           managedKey: target.managedKey,
           knownHostId: null,
           localKey,
+          managedPath: target.path ?? "wsl",
           cookieGeneration: 0,
           cookies: new Map(),
         });

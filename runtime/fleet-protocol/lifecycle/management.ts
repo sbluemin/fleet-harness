@@ -22,11 +22,12 @@ export const CONSOLE_MANAGEMENT_RELATIONS: readonly ConsoleManagementRelation[] 
 
 /**
  * How a Console is reached from this Desktop. `loopback` is this computer's own OS; `wsl` is a Linux distribution on
- * this computer, reached over the same loopback address but living in another process and file namespace; `remote`
- * is another computer behind a pinned certificate.
+ * this computer, reached over the same loopback address but living in another process and file namespace; `ssh` is
+ * another computer this Desktop reaches through a tunnel over the person's own SSH login; `remote` is another computer
+ * behind a pinned certificate.
  */
-export type ConsoleAccessPath = "loopback" | "wsl" | "remote";
-export const CONSOLE_ACCESS_PATHS: readonly ConsoleAccessPath[] = ["loopback", "wsl", "remote"];
+export type ConsoleAccessPath = "loopback" | "wsl" | "ssh" | "remote";
+export const CONSOLE_ACCESS_PATHS: readonly ConsoleAccessPath[] = ["loopback", "wsl", "ssh", "remote"];
 
 /** What the person sees a managed Console doing. A Console this Desktop does not manage reports none. */
 export type ConsoleManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";

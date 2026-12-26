@@ -179,7 +179,8 @@ function createScreenUnifiedController(
         kind: store.connection.accessPath === "loopback" || store.connection.accessPath === "wsl" ? "local" : "remote",
         status,
         entryId: store.id,
-        path: store.connection.accessPath,
+        // Homes older than SSH Consoles refuse a layout that names a path they do not know.
+        path: store.connection.accessPath === "ssh" ? "remote" : store.connection.accessPath,
         roster,
       });
     }

@@ -160,7 +160,9 @@ export function createUpdateCoordinator(deps: CoordinatorDeps) {
     const block = deps.channel === "local" ? "local_channel" : active ? "update_already_in_progress" : gate
       ?? (deps.unavailable() ? "registry_unreachable" : !status.updateAvailable || !deps.latest() ? "update_not_available" : null);
     const updatePolicy: ConsoleUpdatePolicy = {
-      installation: !installation.verified ? "unknown" : !installation.protected ? "standalone" : role === "home" ? "desktop-home" : role === "wsl" ? "desktop-wsl" : "desktop-unknown",
+      installation: !installation.verified ? "unknown" : !installation.protected ? "standalone" : role === "home" ? "desktop-home" : role === "wsl" ? "desktop-wsl"
+        // Mobile apps already released refuse a policy that names an installation they do not know.
+        : "desktop-unknown",
       manager: !installation.protected ? "not-required" : gate === "shell_update_required" ? "unsupported" : gate ? "unavailable" : "ready",
       requiresHostRestartAck, block, offerId: active ? active.offer : offer(), operationId: active?.operation.operationId ?? null,
     };

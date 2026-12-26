@@ -13,7 +13,9 @@ import {
   isStableConsoleVersion,
   parseConsoleReleaseManifest,
   readConsoleReleaseTagOverride,
+  CONSOLE_RELEASE_ASSETS,
   type ConsoleReleaseManifest,
+  type FleetReleaseAssets,
 } from "@fleet-console/protocol/release";
 
 export type ReleaseFetch = (url: string, init: { readonly redirect: "manual"; readonly signal: AbortSignal }) => Promise<Response>;
@@ -27,6 +29,8 @@ export interface ReleaseCheckerOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly timeoutMilliseconds?: number;
   readonly dependencies?: ReleaseCheckDependencies;
+  /** Which package of a release to follow. The Console package unless given. */
+  readonly assets?: FleetReleaseAssets;
 }
 
 export interface ReleaseCheckResult {
@@ -78,7 +82,7 @@ export function createReleaseChecker(options: ReleaseCheckerOptions = {}): Relea
     const override = readConsoleReleaseTagOverride(options.environment ?? process.env);
     if (override.kind === "invalid") return { release: null, unavailable: true };
     const tag = override.kind === "tag" ? override.tag : undefined;
-    const manifest = await fetchManifest(tag, timeoutMilliseconds, dependencies.fetch);
+    const manifest = await fetchManifest(tag, timeoutMilliseconds, dependencies.fetch, options.assets ?? CONSOLE_RELEASE_ASSETS);
     if (manifest === null) return { release: null, unavailable: true };
     // 설치 후보는 "설치본보다 새 릴리스"일 때만 노출한다 — 릴리스가 로컬 설치본보다 뒤처진
     // 경우(실험 빌드 선행 등) 매 부팅 다운그레이드가 일어나는 것을 막는 가드.
@@ -161,12 +165,12 @@ function parseVersion(version: string): readonly number[] | null {
   return [Number(match[1]), Number(match[2]), Number(match[3]), experiment];
 }
 
-async function fetchManifest(tag: string | undefined, timeoutMilliseconds: number, fetcher: ReleaseFetch): Promise<ConsoleReleaseManifest | null> {
+async function fetchManifest(tag: string | undefined, timeoutMilliseconds: number, fetcher: ReleaseFetch, assets: FleetReleaseAssets): Promise<ConsoleReleaseManifest | null> {
   try {
-    const response = await fetchReleaseAsset(consoleReleaseManifestUrl(tag), fetcher, AbortSignal.timeout(timeoutMilliseconds));
+    const response = await fetchReleaseAsset(consoleReleaseManifestUrl(tag, assets), fetcher, AbortSignal.timeout(timeoutMilliseconds));
     const text = await readTextWithLimit(response, MAX_CONSOLE_RELEASE_MANIFEST_BYTES);
     if (text === null) return null;
-    const parsed = parseConsoleReleaseManifest(JSON.parse(text), tag === undefined ? {} : { tag });
+    const parsed = parseConsoleReleaseManifest(JSON.parse(text), { assets, ...(tag === undefined ? {} : { tag }) });
     return parsed.ok ? parsed.manifest : null;
   } catch {
     return null;

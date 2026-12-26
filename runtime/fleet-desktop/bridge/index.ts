@@ -116,6 +116,8 @@ export interface DesktopBootstrapData {
     )[];
     readonly targets: readonly string[];
     readonly canAddManaged: boolean;
+    /** This Desktop can install the Console on a server over SSH. Absent in shells older than the feature. */
+    readonly canAddServers?: boolean;
     readonly canRequestPermission: boolean;
     readonly canCaptureWindow: boolean;
   };

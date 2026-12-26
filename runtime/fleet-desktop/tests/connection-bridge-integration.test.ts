@@ -37,7 +37,7 @@ import { createConnectionSocketRelay } from "../src/connection-socket-relay.js";
 import { createDesktopState } from "../src/desktop-state.js";
 import { createDeviceStorage } from "../src/device-storage.js";
 import {
-  createManagedLifecycleBridge,
+  createManagedLifecycleBridge, joinManagedPorts, type ManagedSshPort,
   type ManagedProofState,
   type ManagedWslTargetSnapshot,
   type PowerMonitorLike,
@@ -688,6 +688,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "pages.viewportChanged",
       "shell.insetsChanged",
       "shell.managedDetailsChanged",
+      "shell.managedSshJobsChanged",
       "shell.managedTargetsChanged",
       "shell.openBrowserHandoff",
       "shell.storagePrefixRemoved",
@@ -786,7 +787,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
+      "shell.managedSetAutostart",
+      "shell.managedSshConnect",
+      "shell.managedSshDismiss",
+      "shell.managedSshList",
+      "shell.managedSshTrust",
       "shell.managedTakeOver",
+      "shell.managedUninstall",
       "shell.managedWslAdd",
       "shell.managedWslInspect",
       "shell.managedWslList",
@@ -965,6 +972,18 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     const powerMonitor = createFakePowerMonitor();
     let failHomeRunWithSecrets = false;
+    // A server over SSH: its tunnel origin and token belong to the relay, never to details, jobs or lists.
+    const sshPort: ManagedSshPort = {
+      has: (key) => key === "server-1",
+      list: async () => [{ key: "server-1", label: "build-box", origin: homeServer.origin, version: "1.0.0", path: "ssh", localKey: LOCK_TOKEN_SECRET,
+        ssh: { link: null, connected: true, autostart: true }, state: { management: "this-desktop", lifecycle: "running", identityProven: true } }],
+      candidates: () => [{ address: "gpu-lab", detail: null }],
+      jobs: () => [{ address: "build-box", step: "tunnel", startedAt: 1, stepStartedAt: 1, result: { ok: true, key: "server-1", autostart: true, claudeMissing: false } }],
+      connect: () => undefined, trust: async () => undefined, dismiss: () => undefined, remove: async () => false,
+      run: async () => null, takeOver: async () => undefined, maintenance: async () => undefined,
+      setAutostart: async () => { throw new Error(`ssh failed token=${LOCK_TOKEN_SECRET}`); },
+      uninstall: async () => { throw new Error(`ssh failed at ${homeServer.origin}`); },
+    };
     const managedLifecycle = createManagedLifecycleBridge({
       registry,
       managedHome: {
@@ -978,6 +997,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
           return homeServer.origin;
         },
       },
+      managedWsl: joinManagedPorts(null, sshPort),
+      managedSsh: sshPort,
       powerMonitor,
       emitWake: (ev) => bridge?.emit("connections.wake", ev),
       emitManagedTargetsChanged: (targets) => bridge?.emit("shell.managedTargetsChanged", { targets }),
@@ -1221,6 +1242,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedMaintenance", { target: "home", kind: "node-only" });
     await callAction("shell.managedRemove", { target: "home" });
     await callAction("shell.managedOpenLogsFolder", { target: "home" });
+    await managedLifecycle.syncManagedWsl();
+    await callAction("shell.managedSshList", {});
+    await callAction("shell.managedSshConnect", { address: "build-box" });
+    await callAction("shell.managedSshTrust", { address: "build-box", fingerprint: `SHA256:${"a".repeat(43)}` });
+    await callAction("shell.managedSshDismiss", { address: "build-box" });
+    await callAction("shell.managedGetDetails", { target: "ssh-server-1" });
+    await callAction("shell.managedSetAutostart", { target: "ssh-server-1", on: false });
+    await callAction("shell.managedUninstall", { target: "ssh-server-1" });
+    expect(registry.snapshotRequestCredentials("ssh-server-1")?.localKey).toBe(LOCK_TOKEN_SECRET);
+    bridge.emit("shell.managedSshJobsChanged", { jobs: managedLifecycle.sshJobs() });
     await callAction("updates.check", {});
     await callAction("updates.download", {});
     await callAction("updates.install", {});

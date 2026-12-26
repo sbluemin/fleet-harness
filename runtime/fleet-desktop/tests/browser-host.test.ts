@@ -83,7 +83,7 @@ describe("managed browser host across console switches", () => {
         auth: () => ({ token: connection.token, ownerId: connection.ownerId }),
         hostLabel: () => "desk",
         platform: "win32",
-        accessPath: connection.accessPath,
+        ...(connection.accessPath === "ssh" ? {} : { accessPath: connection.accessPath }),
         fetch: fetch as typeof globalThis.fetch,
       }),
     });

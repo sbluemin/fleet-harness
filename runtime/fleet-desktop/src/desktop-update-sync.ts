@@ -8,7 +8,7 @@ import {
   UPDATE_MANAGER_LEASE_MS, UPDATE_MANAGER_PATH, UPDATE_MANAGER_RENEW_MS, UPDATE_MANAGER_STOP_ACK_MS,
   type UpdateManagerFailure, type UpdateManagerLease, type UpdateManagerOffer, type UpdateManagerResult,
 } from "@fleet-console/protocol/features/updates/shared/manager";
-import { managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
+import { isSshConnectionKey, managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.js";
 import { HOME_REQUIRED_API_MINOR, parseApiContractInfo } from "./home-contract.js";
@@ -65,9 +65,9 @@ function directManagerRequest(url: string, init: RequestInit): Promise<Response>
   });
 }
 
-export async function readManagedContract(origin: string, fetcher = globalThis.fetch): Promise<ApiContractInfo> {
+export async function readManagedContract(origin: string, fetcher = globalThis.fetch, headers: Readonly<Record<string, string>> = {}): Promise<ApiContractInfo> {
   if (!isLoopbackConsoleOrigin(origin)) throw new Error("target_changed");
-  const response = await fetcher(`${origin}${API_CONTRACT_PATH}`, { redirect: "error", credentials: "omit", signal: AbortSignal.timeout(UPDATE_MANAGER_COMMIT_MS) });
+  const response = await fetcher(`${origin}${API_CONTRACT_PATH}`, { redirect: "error", credentials: "omit", headers, signal: AbortSignal.timeout(UPDATE_MANAGER_COMMIT_MS) });
   if (response.status !== 200) { await response.body?.cancel(); throw new Error("target_changed"); }
   const info = parseApiContractInfo(await response.json());
   if (!info || !isUpdateId(info.server.id) || !isUpdateVersion(info.server.version) || judgeApiContract(info, HOME_REQUIRED_API_MINOR) !== "compatible") throw new Error("target_changed");
@@ -105,7 +105,9 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
 
   function start(connection: ManagedBrowserConnection) {
     const { key, origin } = connection;
-    const role = key === "home" ? "home" : "wsl";
+    const role = key === "home" ? "home" : isSshConnectionKey(key) ? "ssh" : "wsl";
+    // Only a Console that asks for the token on every request needs it here.
+    const contractHeaders: Record<string, string> = role === "ssh" ? { Authorization: `Bearer ${connection.token}` } : {};
     let retry: NodeJS.Timeout | undefined;
     let backoff = 1_000;
     let attempt: AbortController | undefined;
@@ -123,7 +125,7 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
       connection,
       prove() {
         retained = false;
-        if (role !== "wsl") return;
+        if (role === "home") return;
         provenAt = now();
         clearTimeout(expiry);
         expiry = setTimeout(expire, MANAGED_PROOF_GRACE_MS);
@@ -157,11 +159,11 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
         return await response.json() as Record<string, unknown>;
       }
       try {
-        const info = await readManagedContract(origin, fetcher);
+        const info = await readManagedContract(origin, fetcher, contractHeaders);
         if (!current() || signal.aborted) return;
         const { id: serverId, version } = info.server;
         const proveServer = async (legacy: boolean) => {
-          const check = await readManagedContract(origin, fetcher);
+          const check = await readManagedContract(origin, fetcher, contractHeaders);
           if (!current() || signal.aborted || check.server.id !== serverId || check.server.version !== version || check.capabilities.includes(CONSOLE_UPDATE_CAPABILITY) === legacy) throw new Error("target_changed");
         };
         if (!info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) {
@@ -293,7 +295,7 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
   }
   function sync(proven: readonly ManagedBrowserConnection[], retainedWsl: readonly ManagedBrowserConnection[] = []) {
     if (stopped || paused) return;
-    const wanted = new Map(proven.filter((c) => isLoopbackConsoleOrigin(c.origin) && (c.key === "home" ? c.accessPath === "loopback" : c.accessPath === "wsl" && c.key.startsWith("wsl:"))).map((c) => [c.key, c]));
+    const wanted = new Map(proven.filter((c) => isLoopbackConsoleOrigin(c.origin) && (c.key === "home" ? c.accessPath === "loopback" : c.accessPath === "wsl" && c.key.startsWith("wsl:") || c.accessPath === "ssh" && isSshConnectionKey(c.key))).map((c) => [c.key, c]));
     for (const [key, sub] of subscriptions) {
       const next = wanted.get(key);
       if (next && same(sub.connection, next)) { sub.prove(); continue; }

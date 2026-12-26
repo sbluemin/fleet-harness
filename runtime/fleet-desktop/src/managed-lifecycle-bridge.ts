@@ -14,11 +14,16 @@ import type {
   BridgeManagedWslAddResult,
   BridgeManagedWslInspectResult,
   BridgeManagedWslListResult,
+  BridgeManagedSshListResult,
   BridgeOsPermissionStatus,
+  BridgeSshCandidate,
+  BridgeSshJob,
   BridgeWslDistro,
   BridgeWslInspection,
 } from "../bridge/index.js";
 import { HOME_CONNECTION_ID, type ConnectionRegistry } from "./connection-registry.js";
+import type { SshConnectJob, SshConsoleManager } from "./ssh-console-manager.js";
+import { parseSshDestination } from "./ssh-host.js";
 import {
   wslConsoleDetail,
   type ConsoleManagedDetail,
@@ -74,6 +79,11 @@ export interface ManagedWslTargetSnapshot {
   readonly missingTools?: readonly string[] | null;
   readonly state: ManagedProofState;
   readonly detail?: ConsoleManagedDetail;
+  /** How this computer reaches it. Absent means WSL. */
+  readonly path?: "ssh";
+  readonly ssh?: NonNullable<BridgeManagedConsoleDetails["ssh"]>;
+  /** The token relayed screen requests must carry. It goes to the relay only, never into details. */
+  readonly localKey?: string | null;
 }
 
 export interface ManagedWslPort {
@@ -157,6 +167,67 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
   };
 }
 
+/** Servers over SSH, as the same port the WSL Consoles use plus what only they have. */
+export interface ManagedSshPort extends Pick<ManagedWslPort, "list" | "run" | "takeOver" | "maintenance" | "remove" | "retryMaintenanceDiscovery"> {
+  readonly has: (key: string) => boolean;
+  readonly candidates: () => readonly BridgeSshCandidate[];
+  readonly jobs: () => readonly SshConnectJob[];
+  readonly connect: (address: string) => void;
+  readonly trust: (address: string, fingerprint: string) => Promise<void>;
+  readonly dismiss: (address: string) => void;
+  readonly setAutostart: (key: string, on: boolean) => Promise<boolean | null>;
+  readonly uninstall: (key: string) => Promise<void>;
+}
+
+export function createManagedSshPort(manager: SshConsoleManager, readCandidates: () => readonly BridgeSshCandidate[]): ManagedSshPort {
+  const has = (key: string): boolean => manager.has(key);
+  return {
+    has,
+    list: async () => (await manager.list()).map((view) => ({
+      key: view.key, label: view.distro, origin: view.origin, version: view.version, phase: view.phase, phaseStartedAt: view.phaseStartedAt,
+      state: { management: view.management, lifecycle: view.lifecycle, identityProven: view.identityProven },
+      detail: wslConsoleDetail(view),
+      path: "ssh" as const,
+      ssh: { link: manager.linkFailure(view.key), connected: manager.isLinked(view.key), autostart: manager.autostart(view.key) },
+      localKey: manager.localKeyOf(view),
+    })),
+    run: (key, action) => action === "start" ? manager.start(key) : action === "restart" ? manager.restart(key) : manager.stop(key).then(() => null),
+    takeOver: (key) => manager.takeOver(key),
+    maintenance: (key, kind) => manager.update(key, { kind }),
+    remove: (key) => manager.remove(key),
+    retryMaintenanceDiscovery: (key) => manager.retryMaintenanceDiscovery(key),
+    candidates: () => { const taken = new Set(manager.registered()); return readCandidates().filter((entry) => !taken.has(entry.address)); },
+    jobs: () => manager.listJobs(),
+    connect: (address) => { manager.connect(address); },
+    trust: (address, fingerprint) => manager.trust(address, fingerprint),
+    dismiss: (address) => manager.forgetJob(address),
+    setAutostart: (key, on) => manager.setAutostart(key, on),
+    uninstall: (key) => manager.uninstall(key),
+  };
+}
+
+/** Both kinds of managed target in one list, each call going to the manager that registered the key. */
+export function joinManagedPorts(wsl: ManagedWslPort | null, ssh: ManagedSshPort): ManagedWslPort {
+  const portOf = (key: string) => {
+    if (ssh.has(key)) return ssh;
+    if (!wsl) throw new Error("managed_target_unknown");
+    return wsl;
+  };
+  return {
+    list: async () => (await Promise.all([wsl?.list() ?? [], ssh.list()])).flat(),
+    run: async (key, action) => portOf(key).run(key, action),
+    takeOver: async (key) => portOf(key).takeOver(key),
+    maintenance: async (key, kind) => portOf(key).maintenance(key, kind),
+    remove: async (key) => portOf(key).remove(key),
+    retryMaintenanceDiscovery: (key) => (ssh.has(key) ? ssh : wsl)?.retryMaintenanceDiscovery?.(key),
+    distros: async () => wsl ? wsl.distros() : [],
+    ...(wsl?.wsl2Unavailable ? { wsl2Unavailable: () => wsl.wsl2Unavailable!() } : {}),
+    inspect: async (distro) => { if (!wsl) throw new Error("wsl_unavailable"); return wsl.inspect(distro); },
+    add: async (distro) => { if (!wsl) throw new Error("wsl_unavailable"); return wsl.add(distro); },
+    checkTools: async (key) => { if (!wsl || ssh.has(key)) throw new Error("wsl_unavailable"); return wsl.checkTools(key); },
+  };
+}
+
 export interface ManagedWakeEvent {
   readonly reason: "online" | "resume";
   readonly id?: string;
@@ -173,6 +244,7 @@ export interface ManagedLifecycleBridgeDeps {
   readonly registry: ConnectionRegistry;
   readonly managedHome?: ManagedHomePort;
   readonly managedWsl?: ManagedWslPort;
+  readonly managedSsh?: ManagedSshPort;
   readonly powerMonitor?: PowerMonitorLike;
   readonly emitWake: (event: ManagedWakeEvent) => void;
   readonly emitManagedTargetsChanged?: (targets: readonly string[]) => void;
@@ -205,6 +277,17 @@ export interface ManagedLifecycleBridge {
   wslInspect(distro: string): Promise<BridgeManagedWslInspectResult>;
   /** `shell.managedWslAdd` 처리기. */
   wslAdd(distro: string): Promise<BridgeManagedWslAddResult>;
+  /** `shell.managedSshList` 처리기. 설정 파일만 읽고 어느 서버에도 접속하지 않는다. */
+  sshList(): BridgeManagedSshListResult;
+  /** `shell.managedSshConnect` 처리기. 주소가 아니면 null. 결과는 일감으로 돌아온다. */
+  sshConnect(address: string): BridgeSshJob | null;
+  sshTrust(address: string, fingerprint: string): Promise<ManagedRunResult>;
+  sshDismiss(address: string): void;
+  setAutostart(target: string, on: boolean): Promise<ManagedRunResult>;
+  /** 서버에 설치한 것까지 지운다. 목록에서만 빼는 것은 `remove`다. */
+  uninstall(target: string): Promise<ManagedRunResult>;
+  /** 화면에 넘길 수 있는 일감 목록. */
+  sshJobs(): readonly BridgeSshJob[];
   /** `shell.managedTakeOver` 처리기. */
   takeOver(target: string): Promise<ManagedRunResult>;
   /** `shell.managedMaintenance` 처리기. */
@@ -340,6 +423,8 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   const computeWslUnmanage = (view: ManagedWslTargetSnapshot): Exclude<BridgeManagedUnmanage, null> => {
     const detail = view.detail ?? {};
     const phase = resolveWslPhase(view);
+    // Forgetting a server leaves its Console running there, so there is nothing to stop first.
+    if (view.path === "ssh") return phase !== null ? "stop-first" : "allowed";
     if (phase !== null || detail.installing === true || detail.updating === true) return "stop-first";
     if (
       view.state.management === "this-desktop"
@@ -370,7 +455,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       home: false,
       version: view.version ?? null,
       management: view.state.management,
-      path: "wsl",
+      path: view.path ?? "wsl",
       lifecycle: view.state.lifecycle,
       phase,
       phaseStartedAt,
@@ -385,6 +470,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       failure: detail.failure ?? null,
       unverified: detail.unverified === true,
       maintenance: detail.maintenance ?? null,
+      ...(view.ssh ? { ssh: view.ssh } : {}),
     };
   };
 
@@ -471,6 +557,8 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
         origin: view.state.management === "this-desktop" && view.state.identityProven && view.state.lifecycle === "running"
           ? view.origin
           : null,
+        ...(view.path ? { path: view.path } : {}),
+        ...(view.localKey === undefined ? {} : { localKey: view.localKey }),
       })),
     );
     emitTargetsIfChanged();
@@ -888,6 +976,52 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
   };
 
+  const sshJobs = (): readonly BridgeSshJob[] => (deps.managedSsh?.jobs() ?? []).map(({ address, step, stepStartedAt, result }) => {
+    if (result === null || !result.ok) return { address, step, stepStartedAt, result };
+    const target = registry.findByManagedKey(result.key)?.id;
+    // The list has not caught up with the new registration yet; the next change carries the finished job.
+    return { address, step, stepStartedAt, result: target ? { ok: true as const, target, autostart: result.autostart, claudeMissing: result.claudeMissing } : null };
+  });
+  const sshList = (): BridgeManagedSshListResult => ({ candidates: disposed ? [] : deps.managedSsh?.candidates() ?? [], jobs: disposed ? [] : sshJobs() });
+  const sshConnect = (input: string): BridgeSshJob | null => {
+    const address = parseSshDestination(input)?.address;
+    if (disposed || !deps.managedSsh || !address) return null;
+    deps.managedSsh.connect(address);
+    return sshJobs().find((job) => job.address === address) ?? null;
+  };
+  const sshTrust = async (input: string, fingerprint: string): Promise<ManagedRunResult> => {
+    const address = parseSshDestination(input)?.address;
+    if (disposed || !deps.managedSsh || !address) return { ok: false, reason: "not_managed" };
+    try {
+      await deps.managedSsh.trust(address, fingerprint);
+      return { ok: true };
+    } catch (error: unknown) {
+      deps.log?.(`managed-lifecycle-bridge sshTrust failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, reason: "trust_failed" };
+    }
+  };
+  const runOnServer = async (target: string, name: string, work: (key: string) => Promise<unknown>): Promise<ManagedRunResult> => {
+    if (disposed) return { ok: false, reason: "disposed" };
+    const connection = resolveManagedWslConnection(target);
+    if (!connection || !deps.managedSsh?.has(connection.managedKey!)) return { ok: false, reason: "not_managed" };
+    if (inFlight.has(connection.id)) return { ok: false, reason: "busy" };
+    inFlight.add(connection.id);
+    try {
+      await work(connection.managedKey!);
+      return { ok: true };
+    } catch (error: unknown) {
+      deps.log?.(`managed-lifecycle-bridge ${name} failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, reason: `managed_${name}_failed` };
+    } finally {
+      inFlight.delete(connection.id);
+      await syncManagedWsl();
+    }
+  };
+  const setAutostart = (target: string, on: boolean): Promise<ManagedRunResult> => runOnServer(target, "autostart", async (key) => {
+    if (await deps.managedSsh!.setAutostart(key, on) !== on) throw new Error("autostart_unavailable");
+  });
+  const uninstall = (target: string): Promise<ManagedRunResult> => runOnServer(target, "uninstall", (key) => deps.managedSsh!.uninstall(key));
+
   const openLogsFolder = async (target?: string): Promise<{ readonly ok: true }> => {
     if (disposed) return { ok: true };
     try {
@@ -906,6 +1040,13 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     requestPermission,
     wslList,
     wslInspect,
+    sshList,
+    sshConnect,
+    sshTrust,
+    sshDismiss: (address) => { deps.managedSsh?.dismiss(parseSshDestination(address)?.address ?? address); },
+    sshJobs,
+    setAutostart,
+    uninstall,
     wslAdd,
     takeOver,
     maintenance,
