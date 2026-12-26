@@ -42,6 +42,7 @@ interface ActiveMonggleLeaseRecord {
   readonly activityId: string;
   readonly onRevoked?: ((actorId: string, reason: "duty" | "removed" | "disposed") => void) | undefined;
   active: boolean;
+  revokingForDuty: boolean;
   labelHidden: boolean;
 }
 
@@ -78,6 +79,7 @@ export interface WorldActivityRuntimeBridge {
 export interface WorldActivityRuntime {
   update(frame: WorldActivityEngineFrame): void;
   reconcileLeases(): void;
+  releaseAllLeases(): void;
   getRestingMonggles(filter?: WorldRestingMonggleQuery): readonly WorldRestingMonggleSnapshot[];
   sendCommand(activityId: string, command: string, payload?: unknown): void;
   dispose(): void;
@@ -109,6 +111,15 @@ export function createWorldActivityRuntime(
     if (rec.labelHidden) {
       rec.labelHidden = false;
       bridge.director.setActorLabelHidden(actorId, false);
+    }
+    if (reason === "duty") {
+      rec.revokingForDuty = true;
+      try {
+        rec.onRevoked?.(actorId, reason);
+      } finally {
+        rec.revokingForDuty = false;
+      }
+      return;
     }
     rec.onRevoked?.(actorId, reason);
   }
@@ -181,6 +192,7 @@ export function createWorldActivityRuntime(
       activityId,
       onRevoked: options?.onRevoked,
       active: true,
+      revokingForDuty: false,
       labelHidden: false,
     };
     leasesByActorId.set(actorId, rec);
@@ -237,7 +249,7 @@ export function createWorldActivityRuntime(
         bridge.director.playActivityActorEmote(actorId, kind, durationSec);
       },
       speak(text: string, durationSec?: number) {
-        if (!rec.active) return;
+        if (!rec.active && !rec.revokingForDuty) return;
         bridge.director.setActivityActorSpeech(actorId, text, durationSec);
       },
       setLabelHidden(hidden: boolean) {
@@ -336,6 +348,14 @@ export function createWorldActivityRuntime(
       }
     },
     reconcileLeases,
+    releaseAllLeases() {
+      for (let i = 0; i < stageSlots.length; i += 1) {
+        stageSlots[i]!.stage.onCommand?.("world-leave");
+      }
+      for (const actorId of Array.from(leasesByActorId.keys())) {
+        revokeLeaseInternal(actorId, "disposed");
+      }
+    },
     getRestingMonggles,
     sendCommand(activityId, command, payload) {
       stageByActivityId.get(activityId)?.onCommand?.(command, payload);
