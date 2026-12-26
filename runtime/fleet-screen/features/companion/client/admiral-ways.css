@@ -74,12 +74,12 @@
 }
 
 .companion-admiral-ways button:hover,
-.companion-admiral-words:hover {
+.companion-admiral-words button:hover {
   background-image: linear-gradient(var(--words-wash), var(--words-wash));
 }
 
 .companion-admiral-ways button:focus-visible,
-.companion-admiral-words:focus-visible {
+.companion-admiral-words button:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -102,37 +102,46 @@
 .companion-admiral-words[data-arrived="from-quick"] .companion-admiral-words-text { animation: companion-finished-in 200ms ease-out; }
 
 .companion-admiral-words-text {
-  display: block;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: max-content;
   min-width: 72px;
-  padding: 10px 17px;
+  height: 100%;
 }
 
-.companion-admiral-words-text > span {
+.companion-admiral-words-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.companion-admiral-words button {
   display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 10px 17px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   white-space: pre-wrap;
   word-break: keep-all;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
-.companion-admiral-words-text > .is-brief {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow: hidden;
-}
-
-.companion-admiral-words-text > small {
-  display: block;
-  margin-top: 4px;
+.companion-admiral-words .companion-admiral-words-more {
+  flex: none;
+  padding-block: 8px;
   color: var(--words-quiet);
-  font-size: var(--t-xs);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
 }
 
 /* 답을 기다리는 말. 한 줄로 두고 물결로 쓰는 중임을 알린다. */
-.companion-admiral-words[data-phase="sent"] .companion-admiral-words-text > span {
+.companion-admiral-words[data-phase="sent"] button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -148,7 +157,9 @@
   border-radius: 14px;
 }
 
-.companion-admiral-words > i {
+.companion-admiral-words[data-phase="passed"] button { height: 100%; padding: 0; }
+
+.companion-admiral-words button > i {
   position: absolute;
   left: 9px;
   top: 10px;
@@ -170,12 +181,12 @@
   to { background-position: -50% 0; }
 }
 
-.companion-overlay-stage[data-companion-reduced="true"] :is(.companion-admiral-ways, .companion-admiral-words, .companion-admiral-words-text > span) {
+.companion-overlay-stage[data-companion-reduced="true"] :is(.companion-admiral-ways, .companion-admiral-words, .companion-admiral-words-text button) {
   transition: none;
   animation: none;
 }
 
-.companion-overlay-stage[data-companion-reduced="true"] .companion-admiral-words[data-phase="sent"] .companion-admiral-words-text > span {
+.companion-overlay-stage[data-companion-reduced="true"] .companion-admiral-words[data-phase="sent"] .companion-admiral-words-text button {
   background: none;
   color: var(--words-quiet);
 }
@@ -186,5 +197,5 @@
   .companion-admiral-ways,
   .companion-admiral-words { border: 1px solid CanvasText; }
   .companion-admiral-ways button:focus-visible,
-  .companion-admiral-words:focus-visible { outline: 2px solid Highlight; }
+  .companion-admiral-words button:focus-visible { outline: 2px solid Highlight; }
 }

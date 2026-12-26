@@ -153,7 +153,7 @@ const ADMIRAL_WORDS_FOOT = 14;
 export function computeAdmiralQuickBounds(
   workArea: CompanionPlacementArea,
   anchor: CompanionPlacementAnchor | null,
-  size: { readonly width: number; readonly height: number },
+  size: { readonly width: number; readonly height: number; readonly scrollable?: boolean },
 ): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;
   const width = Math.max(1, Math.min(Math.round(size.width), workArea.width - margin * 2));
@@ -173,11 +173,19 @@ export function computeAdmiralQuickBounds(
   const side = anchor.x > workArea.width / 2 ? anchor.x - gap - width : anchor.x + gap;
   const beside = side >= margin && side + width <= workArea.width - margin;
   const x = beside ? side : Math.max(margin, Math.min(workArea.width - margin - width, anchor.x - width / 2));
-  const edge = low
-    ? beside ? anchor.y + ADMIRAL_WORDS_FOOT : anchor.y - radius - 36
-    : anchor.y + (beside ? 34 : radius + 40);
-  const height = Math.max(1, Math.min(Math.round(size.height), workArea.height - margin * 2));
-  const y = Math.max(margin, Math.min(workArea.height - margin - height, low ? edge - height : edge));
+  const above = anchor.y - radius - 36;
+  const below = anchor.y + radius + 40;
+  const roomAbove = above - margin;
+  const roomBelow = workArea.height - margin - below;
+  const room = Math.max(roomAbove, roomBelow);
+  // 옆에 설 폭이 없으면 본문 두 줄과 단추가 들어가는 한 제독 위아래 중 넓은 쪽을 쓴다.
+  const stack = !beside && size.scrollable && room >= 96;
+  const growsUp = stack ? roomAbove >= roomBelow : low;
+  const edge = growsUp
+    ? beside ? anchor.y + ADMIRAL_WORDS_FOOT : above
+    : beside ? anchor.y + 34 : below;
+  const height = Math.max(1, Math.min(Math.round(size.height), stack ? Math.floor(room) : workArea.height - margin * 2));
+  const y = Math.max(margin, Math.min(workArea.height - margin - height, growsUp ? edge - height : edge));
   return {
     x: Math.round(workArea.x + x),
     y: Math.round(workArea.y + y),

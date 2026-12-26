@@ -439,7 +439,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     if (runtime && !isOverHitTarget(surfaceRef.current, runtime.getPointer(), latestPropsRef.current.workArea)) {
       runtime.setBadgeHovering(false);
     }
-  }, [finished.current, finished.passed, hasMarker, listOpen, notices]);
+  }, [finished.current, finished.passed, hasMarker, listOpen, notices, wordsBounds]);
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [displaysOpen, setDisplaysOpen] = useState(false);
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
@@ -743,7 +743,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           tellRef.current({ type: "silent" });
           return;
         }
-        const text = admiralSummaryLines(next.text, language).join(next.kind === "said" ? " " : "\n");
+        const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
         setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
         if (next.kind === "replied") tellRef.current({ type: "replied" });
       },
@@ -1199,7 +1199,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             anchor={anchor}
             workArea={workArea}
             t={t}
-            onPress={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "words" }); }}
+            onPress={(type) => { runtimeRef.current?.setBadgeHovering(false); tell({ type }); }}
             onSeen={wordsSeen}
             onPassed={wordsPassed}
             onBounds={setWordsBounds}
