@@ -1,13 +1,3 @@
-import type { ClientRailCapability } from "../shared/navigation-ports.js";
-import type { ClientNavigateCapability } from "../shared/navigation.js";
-import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
-import type { ClientObjectiveStatusDetailCapability } from "../../execution/shared/client-contract.js";
-import type { ClientObjectiveRuntimeCapability } from "../../execution/shared/client-contract.js";
-import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
-import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
-import type { ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -95,15 +85,16 @@ export function PluginObjectiveRenderer({
   }) as ReactNode;
 }
 
-export interface ObjectiveSurfaceDeps {
-  readonly api: ClientApiCapability;
-  readonly lifecycle: ClientLifecycleCapability;
-  readonly notifications: ClientNotificationsCapability;
-  readonly objectiveRecords: ClientObjectiveRecordsCapability;
-  readonly preferences: ClientPreferencesCapability;
-  readonly runtime: ClientObjectiveRuntimeCapability;
-  readonly statusDetail: ClientObjectiveStatusDetailCapability;
-  readonly composer: ClientComposerCapability;
-  readonly navigate: ClientNavigateCapability;
-  readonly rail: ClientRailCapability;
-}
+export type ObjectiveSurfaceDeps = Pick<
+  ObjectiveRenderContext,
+  | "api"
+  | "lifecycle"
+  | "notifications"
+  | "objectiveRecords"
+  | "preferences"
+  | "runtime"
+  | "statusDetail"
+  | "composer"
+  | "navigate"
+  | "rail"
+>;

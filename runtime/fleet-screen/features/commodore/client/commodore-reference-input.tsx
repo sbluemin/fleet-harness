@@ -44,7 +44,7 @@ import { useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../objectives/client/objective-status-chip.js";
 import { setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { selectConsoleTheme } from "../../settings/client/sections.js";
+import { effortDescriptionKey, effortLabel, themeDeckItem } from "../../execution/client/composer-primitives/deck-settings.js";
 import type { CommodoreObjectiveIndex } from "./commodore-chat.js";
 import { useCommodoreChatWidth } from "./commodore-chat-width.js";
 import { commodoreCoordinates } from "./commodore-controls.js";
@@ -273,29 +273,6 @@ export function useCommodoreObjectiveIndex(theaterId: string): CommodoreObjectiv
     live: board.objectives, finished,
     archived: board.loaded ? archive(theaterId) : null,
   }), [board, finished, archive, theaterId]);
-}
-
-function effortDescriptionKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" | "composer.deck.effort.persistent" {
-  switch (effort) {
-    case "low": return "composer.deck.effort.low";
-    case "medium": return "composer.deck.effort.medium";
-    case "xhigh": return "composer.deck.effort.xhigh";
-    case "persistent": return "composer.deck.effort.persistent";
-    case "max": return "composer.deck.effort.max";
-    default: return "composer.deck.effort.high";
-  }
-}
-
-function effortLabel(effort: string): string {
-  switch (effort) {
-    case "low": return "Low";
-    case "medium": return "Medium";
-    case "high": return "High";
-    case "xhigh": return "XHigh";
-    case "persistent": return "Persistent";
-    case "max": return "Max";
-    default: return effort;
-  }
 }
 
 /* ── 입력 컴포넌트 ─────────────────────────────────────────────────── */
@@ -1060,38 +1037,7 @@ function CommodoreReferenceDeck({
       });
     }
 
-    settingItems.push({
-      id: "set:theme",
-      label: "/theme",
-      searchText: "theme dark light",
-      desc: ct("composer.deck.setting.theme"),
-      value: activeTheme === "light" ? ct("composer.deck.setting.themeLight") : ct("composer.deck.setting.themeDark"),
-      icon: <ComposerRefIcon name="sliders" />,
-      children: [
-        {
-          id: "theme:dark",
-          label: ct("composer.deck.setting.themeDark"),
-          desc: ct("composer.deck.setting.themeDarkDesc"),
-          icon: <ComposerRefIcon name="sliders" />,
-          checked: activeTheme === "dark",
-          onSelect: () => {
-            clearTriggerRange();
-            selectConsoleTheme("dark", activeTheme);
-          },
-        },
-        {
-          id: "theme:light",
-          label: ct("composer.deck.setting.themeLight"),
-          desc: ct("composer.deck.setting.themeLightDesc"),
-          icon: <ComposerRefIcon name="sliders" />,
-          checked: activeTheme === "light",
-          onSelect: () => {
-            clearTriggerRange();
-            selectConsoleTheme("light", activeTheme);
-          },
-        },
-      ],
-    });
+    settingItems.push(themeDeckItem(ct, activeTheme, clearTriggerRange));
 
     if (settingItems.length > 0) {
       sections.push({ id: "settings", title: ct("composer.deck.section.settings"), items: settingItems });
