@@ -116,9 +116,12 @@ const catalogBuckets = createServerBucket<PluginsCatalogBucket>({
   dispose: disposePluginsCatalogBucket,
 });
 
-const activeCatalogListeners = new Set<() => void>();
-const activeDetailListeners = new Set<() => void>();
-const activeRefreshListeners = new Set<() => void>();
+const catalogChannels = {
+  catalog: { active: new Set<() => void>(), listeners: "catalogListeners" },
+  detailGeneration: { active: new Set<() => void>(), listeners: "detailListeners" },
+  marketplaceRefreshing: { active: new Set<() => void>(), listeners: "refreshListeners" },
+} as const;
+type CatalogChannel = keyof typeof catalogChannels;
 /** 현재 마운트된 카탈로그 수요 수 — 전환·재연결 무효화 뒤 즉시 다시 읽을지 가른다. */
 let liveCatalogDemand = 0;
 /** 활성 서버 전환 세대 — 같은 전환 안에서 이미 시작·완료된 카탈로그 비행을 재연결 알림이 중복 발사하지 않게 가른다. */
@@ -128,17 +131,16 @@ function resolveCatalogBucket(target?: ServerStore | null): { readonly bucket: P
   return catalogBuckets.resolve(target);
 }
 
-function emitKind(bucket: PluginsCatalogBucket, server: ServerStore | null, kind: "catalog" | "detail" | "refresh"): void {
+function emitKind(bucket: PluginsCatalogBucket, server: ServerStore | null, kind: CatalogChannel): void {
   if (bucket.disposed) return;
-  const bucketSet = kind === "catalog" ? bucket.catalogListeners : kind === "detail" ? bucket.detailListeners : bucket.refreshListeners;
-  const activeSet = kind === "catalog" ? activeCatalogListeners : kind === "detail" ? activeDetailListeners : activeRefreshListeners;
+  const { active, listeners } = catalogChannels[kind];
   const notified = new Set<() => void>();
-  for (const listener of [...bucketSet]) {
+  for (const listener of [...bucket[listeners]]) {
     notified.add(listener);
     listener();
   }
   if (server === getActiveServer()) {
-    for (const listener of [...activeSet]) {
+    for (const listener of [...active]) {
       if (!notified.has(listener)) listener();
     }
   }
@@ -150,22 +152,27 @@ function setCatalogInBucket(bucket: PluginsCatalogBucket, server: ServerStore | 
   emitKind(bucket, server, "catalog");
 }
 
-export function usePluginCatalog(): CatalogState {
+function useCatalogChannel<K extends CatalogChannel>(kind: K): PluginsCatalogBucket[K] {
   const contextServer = useOptionalActiveServerStore();
+  const { active, listeners } = catalogChannels[kind];
   const subscribe = useCallback((listener: () => void) => {
-    activeCatalogListeners.add(listener);
+    active.add(listener);
     const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
-    bucket?.catalogListeners.add(listener);
+    bucket?.[listeners].add(listener);
     return () => {
-      activeCatalogListeners.delete(listener);
-      bucket?.catalogListeners.delete(listener);
+      active.delete(listener);
+      bucket?.[listeners].delete(listener);
     };
-  }, [contextServer]);
+  }, [active, contextServer, listeners]);
   const getSnapshot = useCallback(
-    () => resolveCatalogBucket(contextServer ?? undefined).bucket.catalog,
-    [contextServer],
+    () => resolveCatalogBucket(contextServer ?? undefined).bucket[kind],
+    [contextServer, kind],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function usePluginCatalog(): CatalogState {
+  return useCatalogChannel("catalog");
 }
 const codeOf = (error: unknown): string => (error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : "failed");
 
@@ -232,24 +239,10 @@ async function enableCustomMcp(pluginId: string, enabled: boolean): Promise<void
 function publishMarketplaceRefresh(bucket: PluginsCatalogBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
   bucket.marketplaceRefreshing = [...bucket.marketplaceRefreshCounts.keys()];
-  emitKind(bucket, server, "refresh");
+  emitKind(bucket, server, "marketplaceRefreshing");
 }
 function useMarketplaceRefreshing(): readonly string[] {
-  const contextServer = useOptionalActiveServerStore();
-  const subscribe = useCallback((listener: () => void) => {
-    activeRefreshListeners.add(listener);
-    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
-    bucket?.refreshListeners.add(listener);
-    return () => {
-      activeRefreshListeners.delete(listener);
-      bucket?.refreshListeners.delete(listener);
-    };
-  }, [contextServer]);
-  const getSnapshot = useCallback(
-    () => resolveCatalogBucket(contextServer ?? undefined).bucket.marketplaceRefreshing,
-    [contextServer],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useCatalogChannel("marketplaceRefreshing");
 }
 /** 마켓플레이스를 다시 받고 그 설치본을 올린다(이름이 없으면 전부). 플러그인 화면과 업데이트 알림이 함께 쓴다. */
 export async function refreshPluginMarketplace(name?: string): Promise<void> {
@@ -290,27 +283,13 @@ function invalidatePluginDetailsInBucket(bucket: PluginsCatalogBucket, server: S
   bucket.detailGeneration += 1;
   bucket.detailCache.clear();
   bucket.detailInflight.clear();
-  emitKind(bucket, server, "detail");
+  emitKind(bucket, server, "detailGeneration");
 }
 function readCachedPluginDetail(pluginId: string): PluginDetail | undefined {
   return resolveCatalogBucket().bucket.detailCache.get(pluginId);
 }
 function useDetailGeneration(): number {
-  const contextServer = useOptionalActiveServerStore();
-  const subscribe = useCallback((listener: () => void) => {
-    activeDetailListeners.add(listener);
-    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
-    bucket?.detailListeners.add(listener);
-    return () => {
-      activeDetailListeners.delete(listener);
-      bucket?.detailListeners.delete(listener);
-    };
-  }, [contextServer]);
-  const getSnapshot = useCallback(
-    () => resolveCatalogBucket(contextServer ?? undefined).bucket.detailGeneration,
-    [contextServer],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useCatalogChannel("detailGeneration");
 }
 function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
   const { bucket } = resolveCatalogBucket();

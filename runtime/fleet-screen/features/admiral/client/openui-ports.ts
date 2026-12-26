@@ -1,3 +1,4 @@
+import { cleanLabel, commodoreHeading } from "../../objectives/client/openui-labels.js";
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createElement, useMemo } from "react";
@@ -28,14 +29,6 @@ import { readAdmiralSnapshot, useAdmiralSnapshot } from "./admiral-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
 import type { AdmiralNavigationOverrides } from "./admiral-nav-context.js";
 import type { AdmiralLanguage } from "./i18n.js";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function cleanLabel(value?: string | null): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 && !UUID_RE.test(trimmed) ? trimmed : null;
-}
 
 export interface NormalizedDelegationObjective {
   readonly executionMode?: ExecutionMode | undefined;
@@ -249,31 +242,12 @@ export function useAdmiralOpenUIPort(
           : Array.isArray(admiralRow?.theaters)
             ? admiralRow.theaters
             : [];
-        const theaterLabels = [...new Set(
-          theaters.map((item) => cleanLabel(item?.label)).filter((label): label is string => label !== null),
-        )];
-        const defaultTitle = ko ? "사령관" : "Commodore";
-        const alias = cleanLabel(listRow?.alias) ?? cleanLabel(admiralRow?.alias);
-        const title = alias
-          ?? theaterLabels[0]
-          ?? cleanLabel(listRow?.label)
-          ?? cleanLabel(admiralRow?.label)
-          ?? defaultTitle;
-
-        let subtitle: string;
-        if (theaterLabels.length > 0) {
-          const shownTheaters = alias ? theaterLabels : theaterLabels.filter((label) => label !== title);
-          if (shownTheaters.length > 0) {
-            const head = shownTheaters.slice(0, 2).join(" · ");
-            const listText = shownTheaters.length > 2 ? `${head} +${shownTheaters.length - 2}` : head;
-            subtitle = alias ? listText : `${defaultTitle} · ${listText}`;
-          } else {
-            subtitle = title === defaultTitle ? "" : defaultTitle;
-          }
-        } else {
-          subtitle = title === defaultTitle ? "" : defaultTitle;
-        }
-
+        const { title, subtitle } = commodoreHeading(
+          ko,
+          theaters,
+          cleanLabel(listRow?.alias) ?? cleanLabel(admiralRow?.alias),
+          cleanLabel(listRow?.label) ?? cleanLabel(admiralRow?.label),
+        );
         const phase = listRow?.run?.phase ?? admiralRow?.phase;
         const openAsks = admiralRow?.openAsks ?? 0;
         const badge = phase === "error"

@@ -272,15 +272,7 @@ function Dialog({ title, appearance, onClose, children }: {
   );
 }
 
-export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, onClose, adapter }: {
-  readonly preselected?: string | undefined;
-  readonly preselectedMembers?: readonly string[] | undefined;
-  readonly initialName?: string | undefined;
-  readonly initialTopic?: string | undefined;
-  readonly memberGroups?: readonly MemberPickerGroup[] | undefined;
-  readonly memberGroupsLabel?: string | undefined;
-  readonly onCreated?: ((id: string) => void) | undefined;
-  readonly appearance?: TaskforceCreateAppearance | undefined;
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, onClose, adapter }: TaskforceCreateRequestOptions & {
   readonly onClose: () => void;
   readonly adapter?: {
     readonly candidates: readonly MemberPickerCandidate[];
@@ -700,16 +692,14 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } };
   }, [book, language]);
 
+  const expandReply = useCallback((seq: number) => {
+    const target = supersedes.foldedEntryToTarget.get(seq);
+    if (target === undefined) return;
+    setExpandedSuperseded((current) => current.has(target) ? current : new Set(current).add(target));
+  }, [supersedes.foldedEntryToTarget]);
+
   const jumpToSeq = useCallback((targetSeq: number) => {
-    const foldedTarget = supersedes.foldedEntryToTarget.get(targetSeq);
-    if (foldedTarget !== undefined) {
-      setExpandedSuperseded((current) => {
-        if (current.has(foldedTarget)) return current;
-        const next = new Set(current);
-        next.add(foldedTarget);
-        return next;
-      });
-    }
+    expandReply(targetSeq);
     if (bySeq.has(targetSeq)) {
       setPendingJumpSeq(null);
       requestReveal(String(targetSeq), "top");
@@ -719,22 +709,14 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       setPendingJumpSeq(targetSeq);
       void loadTaskforce(id, true);
     }
-  }, [bySeq, id, requestReveal, snapshot.hasMore, supersedes.foldedEntryToTarget]);
+  }, [bySeq, id, requestReveal, snapshot.hasMore, expandReply]);
 
   useEffect(() => {
     if (pendingJumpSeq === null) return;
     if (bySeq.has(pendingJumpSeq)) {
       const targetSeq = pendingJumpSeq;
       setPendingJumpSeq(null);
-      const foldedTarget = supersedes.foldedEntryToTarget.get(targetSeq);
-      if (foldedTarget !== undefined) {
-        setExpandedSuperseded((current) => {
-          if (current.has(foldedTarget)) return current;
-          const next = new Set(current);
-          next.add(foldedTarget);
-          return next;
-        });
-      }
+      expandReply(targetSeq);
       requestReveal(String(targetSeq), "top");
       return;
     }
@@ -744,7 +726,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     } else {
       setPendingJumpSeq(null);
     }
-  }, [pendingJumpSeq, bySeq, entries, snapshot.hasMore, id, requestReveal, supersedes.foldedEntryToTarget]);
+  }, [pendingJumpSeq, bySeq, entries, snapshot.hasMore, id, requestReveal, expandReply]);
 
   const handledRequest = useRef<TaskforceBodyProps["request"]>(undefined);
   useEffect(() => {
@@ -854,17 +836,9 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", scheduleMeasureRead);
       return;
     }
-    const foldedTarget = supersedes.foldedEntryToTarget.get(firstUnreadEntry.seq);
-    if (foldedTarget !== undefined) {
-      setExpandedSuperseded((current) => {
-        if (current.has(foldedTarget)) return current;
-        const next = new Set(current);
-        next.add(foldedTarget);
-        return next;
-      });
-    }
+    expandReply(firstUnreadEntry.seq);
     requestReveal(String(firstUnreadEntry.seq), "top", scheduleMeasureRead);
-  }, [boundaryEntry, firstUnreadEntry, requestReveal, scheduleMeasureRead, supersedes.foldedEntryToTarget]);
+  }, [boundaryEntry, firstUnreadEntry, requestReveal, scheduleMeasureRead, expandReply]);
 
   const buildLedgerItems = useCallback((entry: (typeof entries)[number]): AgentConversationEntry[] => {
     if (entry.actions?.length && !entry.text.trim() && entry.speaker.kind === "commodore") {

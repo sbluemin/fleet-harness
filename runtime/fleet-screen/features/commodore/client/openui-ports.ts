@@ -1,4 +1,4 @@
-import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
+import { cleanLabel, commodoreHeading, objectiveHeading } from "../../objectives/client/openui-labels.js";
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -8,14 +8,6 @@ import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore
 import { readCommodoreList, useCommodoreList } from "./commodore-list.js";
 import { commodoreLanguage, openAsks } from "./commodore-state.js";
 import { objectiveEntityBadge, type ObjectiveEntityState } from "../../objectives/client/objective-status-chip.js";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function cleanLabel(value?: string | null): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 && !UUID_RE.test(trimmed) ? trimmed : null;
-}
 
 /** 사령관 대화의 열기 포트 — 같은 소유자의 목표와 목록에 있는 사령관만 받고 mission:N은 받지 않는다. */
 export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: string) => void, openCommodore?: (id: string) => void): OpenUIOpenPort {
@@ -34,26 +26,8 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         const found = readCommodoreList().find((candidate) => candidate.commodoreId === target.id);
         if (!found) return null;
         const theaters = Array.isArray(found.theaters) ? found.theaters : [];
-        const theaterLabels = [...new Set(
-          theaters.map((item) => cleanLabel(item?.label)).filter((label): label is string => label !== null),
-        )];
-        const defaultTitle = ko ? "사령관" : "Commodore";
-        const alias = cleanLabel(found.alias);
-        const title = alias ?? theaterLabels[0] ?? cleanLabel(found.label) ?? defaultTitle;
+        const { title, subtitle } = commodoreHeading(ko, theaters, cleanLabel(found.alias), cleanLabel(found.label));
         const phase = found.run?.phase;
-        let subtitle: string;
-        if (theaterLabels.length > 0) {
-          const shownTheaters = alias ? theaterLabels : theaterLabels.filter((label) => label !== title);
-          if (shownTheaters.length > 0) {
-            const head = shownTheaters.slice(0, 2).join(" · ");
-            const listText = shownTheaters.length > 2 ? `${head} +${shownTheaters.length - 2}` : head;
-            subtitle = alias ? listText : `${defaultTitle} · ${listText}`;
-          } else {
-            subtitle = title === defaultTitle ? "" : defaultTitle;
-          }
-        } else {
-          subtitle = title === defaultTitle ? "" : defaultTitle;
-        }
         const badge = phase === "turn"
           ? (ko ? "작업 중" : "Running")
           : phase === "error"
@@ -89,13 +63,7 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         const live = readTheater(theaterId).objectives.find((candidate) => candidate.id === target.id);
         const obj = live ?? finishedObjectives(theaterId).find((candidate) => candidate.id === target.id);
         if (!obj) return null;
-        const defaultTitle = ko ? "목표" : "Objective";
-        const title = cleanLabel(obj.title) ?? defaultTitle;
-        const progress = objectiveProgress(obj);
-        const countWord = obj.executionMode === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
-        const subtitle = progress.total > 0
-          ? (ko ? `목표 · ${countWord} ${progress.done}/${progress.total}` : `Objective · ${progress.done}/${progress.total} ${countWord}`)
-          : (title === defaultTitle ? "" : defaultTitle);
+        const { title, subtitle } = objectiveHeading(obj, ko);
         const state: ObjectiveEntityState | undefined = obj.done ? "done"
           : obj.awaitingReview ? "review"
           : obj.awaitingHandoff ? "handoff"
