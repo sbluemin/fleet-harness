@@ -7503,6 +7503,7 @@ html[data-window-drag="true"] .the-world-root :is(
   width: max-content;
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   pointer-events: none;
+  animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
 }
 
 .the-world-seat-dock .the-world-campfire-banner {
@@ -7511,6 +7512,7 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: auto;
   left: auto;
   transform: none;
+  animation: none;
   max-width: 100%;
   flex-wrap: wrap;
   justify-content: center;
