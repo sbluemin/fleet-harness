@@ -14,8 +14,9 @@ import { outgoingReference, type CommodoreReferenceValue } from "../../../commod
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
-import { myTurnItems } from "../../../objectives/client/my-turn.js";
+import { memberRunState } from "../../../objectives/client/member-run-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
+import { myTurnItems } from "../../../objectives/client/my-turn.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -206,6 +207,7 @@ export interface CommandBoardCardItem {
   readonly needsAttention: boolean;
   readonly reviewNote: string | null;
   readonly personHolds: readonly ObjectivePersonHold[];
+  readonly memberIssues?: readonly { member: Objective["members"][number]; status: "failed" | "requested" }[];
   readonly conversationSummary: ReturnType<typeof cardConversationSummary>;
   readonly activityLine: string | null;
   readonly mongleState: MongleState;
@@ -516,7 +518,12 @@ export function useCommandBoardData(hydrate = true): {
         }
       }
 
-      const needsAttention = holds.length > 0 || column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
+      const memberIssues = column !== "active" ? [] : (objective.members ?? []).flatMap((member) => {
+        const record = member.sessionName ? recordsById.get(member.id) : undefined;
+        const status = memberRunState(objective, member, record ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime) : "closed");
+        return status === "failed" || status === "requested" ? [{ member, status } as const] : [];
+      });
+      const needsAttention = memberIssues.some(({ status }) => status === "failed") || holds.length > 0 || column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
       out.push({
         id: objective.id,
         commodoreId: objective.commodoreId,
@@ -531,6 +538,7 @@ export function useCommandBoardData(hydrate = true): {
         needsAttention,
         reviewNote,
         personHolds: holds,
+        memberIssues,
         conversationSummary: cardConversationSummary(objective, language),
         activityLine,
         mongleState,

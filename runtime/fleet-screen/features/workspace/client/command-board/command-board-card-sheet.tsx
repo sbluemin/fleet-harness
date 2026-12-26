@@ -69,6 +69,7 @@ import { graphMissionStates } from "../../../objectives/client/mission-states.js
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "../../../objectives/client/i18n/index.js";
+import { addressGroupMember } from "../../../execution/client/agent/chat/group/group-composer.js";
 import { MemberRoster } from "../../../objectives/client/member-roster.js";
 import { LinkText, useObjectiveBriefOpenLink } from "../../../objectives/client/link-text.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "../../../objectives/client/objective-avatar.js";
@@ -317,6 +318,7 @@ export interface CommandBoardCardSheetProps {
   readonly autoFocusClose?: boolean;
   readonly conversationRequest?: ConversationOpenRequest;
   readonly decisionTarget?: PersonHoldTarget;
+  readonly focusMemberId?: string | undefined;
   readonly focusMissionId?: string;
   readonly section?: OpenObjectiveDetailRequest["section"];
   readonly focusNonce?: number;
@@ -645,7 +647,7 @@ function BriefRequestLink({ taskforceId, seq, fromBoard }: { taskforceId: string
 }
 
 function ObjectiveDetailBody({
-  objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
+  objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMemberId, focusMissionId,
   section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
@@ -876,11 +878,15 @@ function ObjectiveDetailBody({
   const missionReady = !!focusMissionId && missionById.has(focusMissionId);
   useLayoutEffect(() => {
     if (!focusMissionId && !section) return;
-    const target = missionRef.current ?? mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-section="${section}"]`);
+    const member = focusMemberId && section === "members"
+      ? mainScrollRef.current?.querySelector<HTMLElement>(`[data-member-id="${CSS.escape(focusMemberId)}"]`) : null;
+    const reason = member?.querySelector<HTMLDetailsElement>("details[data-turn-failure]");
+    if (reason) reason.open = true;
+    const target = member?.querySelector<HTMLElement>(".objectives-member") ?? missionRef.current ?? mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-section="${section}"]`);
     if (!target) return;
     const frame = requestAnimationFrame(() => scrollToDetail(target));
     return () => cancelAnimationFrame(frame);
-  }, [section, focusMissionId, missionReady, focusNonce, scrollToDetail]);
+  }, [section, focusMemberId, focusMissionId, missionReady, focusNonce, scrollToDetail]);
 
   const visitedMissionRef = useRef<HTMLButtonElement | null>(null);
   const visitedMissionId = missionVisit?.missionId;
@@ -1982,6 +1988,10 @@ function ObjectiveDetailBody({
             meta={objective.executionMode === "solo" ? null : <span className="command-board-sheet-sec-meta">{members.length + 1}</span>}
             empty={false} noneLabel={noneLabel} open={sectionOpen("members")} onToggle={() => toggleSection("members")}>
             {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
+              onRequest={(member) => {
+                addressGroupMember(objective.id, member, sheetServer);
+                handleOpenChat();
+              }}
               objectiveRecordState={objectiveRecordState} objectiveRecordOwnState={objectiveRecordOwnState}
               request={requestMemberChange} call={(path, body) => requestMemberChange(path, body).catch((error) => {
                 setMemberError(ot("objectives.band.failedAction", { reason: bandReason(ot, error) }));

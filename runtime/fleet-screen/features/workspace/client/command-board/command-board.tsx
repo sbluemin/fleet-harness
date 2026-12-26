@@ -1,3 +1,4 @@
+import { getT as getObjectiveT } from "../../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -66,6 +67,8 @@ import {
   clearCommandBoardReview,
   enterConversationFromCommandBoard,
   getQuickDraft,
+  recordCardInstruction,
+  setFirstObjectiveRequest,
   recordCommandBoardMove,
   reconcileCommandBoardMoves,
   setCommandBoardDoneExpanded,
@@ -86,7 +89,7 @@ import "./command-board.css";
 
 export { CommandBoardGlyph };
 
-type CardTarget = PersonHoldTarget | ConversationOpenRequest;
+type CardTarget = PersonHoldTarget | ConversationOpenRequest | { memberId: string };
 
 const BoardColumnsGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -560,36 +563,20 @@ function useCardDispatches(server: ServerStore | null, moves: ReadonlyMap<string
       const notice = { ...entry, acceptedAt: Date.now(), receipt };
       setNotices((prev) => {
         const next = new Map(prev);
-        if (accepted && !target) next.set(key, notice);
-        else next.delete(key);
+        next.delete(key);
         return next;
       });
       if (accepted && target) recordCommandBoardMove(key, notice, server);
+      if (accepted && !target) recordCardInstruction(key, receipt, server);
     };
   }, [server]);
-
-  // 일반 지시의 접수 안내만 자동으로 숨긴다. 시간 경과는 이동의 근거가 아니다.
-  useEffect(() => {
-    let expires = Infinity;
-    for (const entry of notices.values()) {
-      if (entry.acceptedAt !== null) expires = Math.min(expires, entry.acceptedAt + DISPATCH_NOTICE_MS);
-    }
-    if (!Number.isFinite(expires)) return;
-    const timer = setTimeout(() => {
-      const now = Date.now();
-      setNotices((prev) => new Map([...prev].filter(([, entry]) =>
-        entry.acceptedAt === null || entry.acceptedAt + DISPATCH_NOTICE_MS > now,
-      )));
-    }, Math.max(0, expires - Date.now()));
-    return () => clearTimeout(timer);
-  }, [notices]);
 
   function dispatchFor(item: CommandBoardCardItem) {
     const key = cardDraftKey(item.commodoreId, item.id);
     const notice = notices.get(key);
-    if (notice?.acceptedAt === null) return notice;
+    if (notice) return notice;
     const move = moves.get(key);
-    return move?.fromColumn === item.column ? move : notice ?? null;
+    return move?.fromColumn === item.column ? move : null;
   }
   return { beginDispatch, dispatchFor };
 }
@@ -692,7 +679,7 @@ export function CommandBoardStage() {
   const [triageMode, setTriageMode] = useState<"list" | "packet">(store.resumeReview?.mode ?? "list");
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
   const [cardTarget, setCardTarget] = useState<CardTarget>();
-  const conversationRequest = typeof cardTarget === "object" ? cardTarget : undefined;
+  const conversationRequest = typeof cardTarget === "object" && "decisionsOnly" in cardTarget ? cardTarget : undefined;
   const [sheetSection, setSheetSection] = useState<OpenObjectiveDetailRequest["section"]>();
   const [sheetFocusNonce, setSheetFocusNonce] = useState(0);
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
@@ -984,6 +971,10 @@ export function CommandBoardStage() {
     [activeServer, inTriage, presenceOwner],
   );
   const listedCount = board.items.filter((item) => !item.objective.archived).length;
+  const firstRequest = store.firstRequest;
+  useEffect(() => {
+    if (firstRequest && listedCount) setFirstObjectiveRequest(null, activeServer);
+  }, [activeServer, firstRequest, listedCount]);
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
   const boardOpenAsks = board.openAsks;
@@ -1297,11 +1288,12 @@ export function CommandBoardStage() {
     }
   }, [activeServer, beginDispatch, commodoreMap, showToast, t]);
 
-  const handleObjectiveSent = useCallback((commodoreId: string, receipt: CommodoreMessageReceipt | undefined) => {
+  const handleObjectiveSent = useCallback((commodoreId: string, receipt: CommodoreMessageReceipt | undefined, text: string) => {
     if (activeServer !== getActiveServer()) return;
     const name = commodoreMap.get(commodoreId)?.name ?? t("sidebar.commodore.fallback");
+    if (!listedCount) setFirstObjectiveRequest({ commodoreId, name, text, receipt }, activeServer);
     showToast({ text: t("commandBoard.toast.sentNew", { name }), commodoreId, receipt });
-  }, [activeServer, commodoreMap, showToast, t]);
+  }, [activeServer, commodoreMap, listedCount, showToast, t]);
 
   const triggerMoveIntent = useCallback((cardId: string, to: CommandBoardColumnId) => {
     const item = itemMap.get(cardId);
@@ -1393,9 +1385,10 @@ export function CommandBoardStage() {
     const commodore = commodoreMap.get(item.commodoreId);
     if (!commodore) return null;
     const tone = toneOf(commodoreAvatarKey(commodore.id));
-    const pendingDispatch = dispatchFor(item);
+    const instruction = store.instructions.get(cardDraftKey(item.commodoreId, item.id));
+    const pendingDispatch = dispatchFor(item) ?? (instruction && { ...instruction, fromColumn: item.column, targetColumn: null }) ?? null;
     const sending = pendingDispatch?.acceptedAt === null;
-    const movePending = pendingMove?.cardId === item.id || personHoldMove?.cardId === item.id || pendingDispatch !== null;
+    const movePending = pendingMove?.cardId === item.id || personHoldMove?.cardId === item.id || sending || !!pendingDispatch?.targetColumn;
     const draggable = options?.draggable === true && !sending;
     return (
       <CommandBoardCard
@@ -1928,7 +1921,16 @@ export function CommandBoardStage() {
               ) : store.viewMode === "unified" ? (
                 listedCount === 0 ? (
                   <div className="command-board-empty-stage is-board-empty">
-                    <div className="command-board-empty-card">
+                    {firstRequest ? (
+                      <div className="command-board-empty-card is-requested" role="status">
+                        <h3 className="command-board-empty-title">{t("commandBoard.empty.requested", { name: firstRequest.name })}</h3>
+                        <p className="command-board-empty-desc" title={firstRequest.text}>{firstRequest.text}</p>
+                        <p className="command-board-empty-desc">{t("commandBoard.empty.waiting")}</p>
+                        <button type="button" className="command-board-dispatch-link" onClick={() => handleOpenSentMessage(firstRequest)}>
+                          {t("commandBoard.move.checkChat")}
+                        </button>
+                      </div>
+                    ) : <div className="command-board-empty-card">
                       <h3 className="command-board-empty-title">{t("commandBoard.empty.noObjectivesTitle")}</h3>
                       <p className="command-board-empty-desc">{t("commandBoard.empty.noObjectivesDesc")}</p>
                       <button
@@ -1939,7 +1941,7 @@ export function CommandBoardStage() {
                         <PlusGlyph />
                         <span>{t("commandBoard.empty.firstObjective")}</span>
                       </button>
-                    </div>
+                    </div>}
                   </div>
                 ) : (
                   <>
@@ -2603,6 +2605,7 @@ export function CommandBoardStage() {
                 item={desktopSheet.presented.card}
                 decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
                 conversationRequest={conversationRequest}
+                focusMemberId={typeof cardTarget === "object" && "memberId" in cardTarget ? cardTarget.memberId : undefined}
                 section={sheetSection}
                 focusNonce={sheetFocusNonce}
                 objectiveId={desktopSheet.presented.card.id}
@@ -2969,8 +2972,17 @@ function CommandBoardCard({
     summary.steers && t("commandBoard.card.steers", { n: summary.steers }),
     summary.decisions && (summary.latestTitle || t("commandBoard.chat.decision")),
   ].filter(Boolean).join(" · ") : null;
-  const showRunningTag = item.column === "active" && item.mongleState === "running";
-  const showAwaitingTag = item.column === "active" && item.mongleState === "awaiting";
+  const ot = getObjectiveT(language);
+  const stopped = item.column === "active" && item.objective.stoppedAt != null;
+  const hasIssues = stopped || !!item.memberIssues?.length;
+  const issueMotion = usePresenceMotion(hasIssues);
+  const lastIssues = useRef(item.memberIssues);
+  useLayoutEffect(() => {
+    if (hasIssues || !issueMotion.mounted) lastIssues.current = item.memberIssues;
+  }, [hasIssues, item.memberIssues, issueMotion.mounted]);
+  const issues = (issueMotion.closing ? lastIssues.current : item.memberIssues) ?? [];
+  const showRunningTag = !stopped && item.column === "active" && item.mongleState === "running";
+  const showAwaitingTag = !stopped && item.column === "active" && item.mongleState === "awaiting";
   const showNoteBadge = Boolean(item.note) && item.column !== "done";
   const showDoneStamp = item.column === "done";
   const showFreshUpdated = !item.due && !item.progress && !item.note && item.column === "fresh";
@@ -3062,13 +3074,6 @@ function CommandBoardCard({
         <CardMatchContext title={item.title} note={item.note} owner={commodore.name} hideOwner={hideCommodore} query={query} />
       ) : null}
 
-      {recentCompletion ? (
-        <div className="command-board-card-recent" title={recentCompletion}>
-          <span className="command-board-card-recent-k">{t("commandBoard.col.doneDesc")} · </span>
-          {recentCompletion}
-        </div>
-      ) : null}
-
       {asks.length > 0 ? (
         <div className="command-board-holds-stack">
           {asks.map(({ id, ask, text }) => (
@@ -3083,9 +3088,29 @@ function CommandBoardCard({
         </div>
       ) : null}
 
-      {/* 사람에게 넘긴 사유만 각각 해당 판단으로 연결한다(무배경 2px 보라 좌측선 + 보라 글자 + 이유 + 바로가기). */}
-      {(showColumnBadge || item.column === "review") && item.personHolds.length > 0 ? (
-        <div className="command-board-holds-stack">
+      {recentCompletion ? (
+        <div className="command-board-card-recent" title={recentCompletion}>
+          <span className="command-board-card-recent-k">{t("commandBoard.col.doneDesc")} · </span>
+          {recentCompletion}
+        </div>
+      ) : null}
+
+      {issueMotion.mounted || ((showColumnBadge || item.column === "review") && item.personHolds.length > 0) ? (
+        <div className="command-board-holds-stack" data-motion={item.personHolds.length ? undefined : issueMotion.motionState}>
+          {(stopped || (issueMotion.closing && !issues.length)) && <button type="button" inert={issueMotion.closing} className="command-board-review-pill is-decision is-stopped"
+            onClick={(event) => onSelect(event.currentTarget, undefined, "members", openButtonRef.current)}>
+            {ot("objectives.members.stopped")}
+          </button>}
+          {issues.map(({ member, status }) => (
+            <button type="button" inert={issueMotion.closing} key={member.id} className="command-board-review-pill is-decision"
+              onClick={(event) => onSelect(event.currentTarget, { memberId: member.id }, "members", openButtonRef.current)}>
+              <span className="command-board-review-head">
+                <strong>{status === "failed" ? ot("objectives.members.checkFailure", { role: member.role }) : `${member.role} · ${ot("objectives.members.requested")}`}</strong>
+                <span className="command-board-review-arrow" aria-hidden="true">→</span>
+              </span>
+              {status === "failed" && member.failure && <span className="command-board-review-text">{ot("objectives.members.seeReason")}</span>}
+            </button>
+          ))}
           {item.personHolds.map(({ target, reason }) => (
             <button
               type="button"
@@ -3182,7 +3207,7 @@ function CommandBoardCard({
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
       {pendingDispatch ? (
         <div className="command-board-dispatch-bar" role="status">
-          <span className="command-board-live-dot" aria-hidden="true" />
+          {dispatching || pendingTargetCol ? <span className="command-board-live-dot" aria-hidden="true" /> : null}
           <span className="command-board-dispatch-text">
             {dispatching
               ? t("commandBoard.card.dispatching", { name: commodore.name })
@@ -3190,7 +3215,7 @@ function CommandBoardCard({
                 ? t("commandBoard.move.pendingStatus", { col: t(pendingTargetCol.labelKey) })
                 : t("commandBoard.card.sent")}
           </span>
-          {!dispatching && pendingTargetCol && onCheckMove ? (
+          {!dispatching && onCheckMove ? (
             <button type="button" className="command-board-dispatch-link" onClick={onCheckMove}>
               {t("commandBoard.move.checkChat")}
             </button>
@@ -3519,7 +3544,7 @@ interface ObjectivePromptProps {
   readonly commodores: readonly CommandBoardCommodore[];
   readonly initialCommodoreId: string;
   readonly onClose: () => void;
-  readonly onSent: (commodoreId: string, receipt: CommodoreMessageReceipt | undefined) => void;
+  readonly onSent: (commodoreId: string, receipt: CommodoreMessageReceipt | undefined, text: string) => void;
 }
 
 /** 두 입구에서 본문과 진행 의도를 따로 편집한다. 받는 사람이 사라지면 다른 사령관에게 대신 보내지 않는다. */
@@ -3548,7 +3573,7 @@ function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }:
     try {
       const receipt = await messageCommodore(selected.id, prefix + text.trim());
       if (inputRef.current?.isConnected) onClose();
-      onSent(selected.id, receipt);
+      onSent(selected.id, receipt, text.trim());
     } catch (caught) {
       const code = caught instanceof Error && caught.message ? caught.message : "failed";
       setError(t("commandBoard.error.sendFailed", { code }));
