@@ -1969,6 +1969,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(controller.getChatBootstrapData().talk.openAsk).toBe(true);
       controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
       expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
+      // Empty openMainWindow({}) brings back the main window's last server/screen without forcing chatConnectionId.
+      showMain.mockClear();
+      controller.openMainWindow({});
+      expect(showMain).toHaveBeenCalledWith();
 
       controller.savePosition({ xRatio: 0.2, yRatio: 0.3 });
       expect(saved.position).toEqual({ xRatio: 0.2, yRatio: 0.3 });

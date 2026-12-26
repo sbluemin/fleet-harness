@@ -59,9 +59,9 @@
 }
 
 .companion-admiral-ways button {
-  flex: 1;
+  flex: 1 1 auto;
   margin: 0;
-  padding: 0;
+  padding: 0 8px;
   border: 0;
   border-radius: 14px;
   background: none;

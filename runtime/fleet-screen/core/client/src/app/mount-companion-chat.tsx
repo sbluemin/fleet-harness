@@ -138,7 +138,7 @@ export type CompanionChatLocale = "en" | "ko";
 
 /** 콘솔 본 창에서 열 것. 비우면 그 서버의 콘솔만 연다. */
 export interface CompanionMainWindowTarget {
-  readonly connectionId: string;
+  readonly connectionId?: string;
   readonly commodoreId?: string;
   readonly objectiveId?: string;
   readonly askId?: string;
@@ -697,7 +697,8 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
         open={open}
         onTalk={onTalk}
         onGone={onGone}
-        onOpenConsole={() => onOpenMainWindow({ connectionId: store.id, screen: { surface: "flow" } })}
+        onOpenFlow={() => onOpenMainWindow({ connectionId: store.id, screen: { surface: "flow" } })}
+        onOpenConsole={() => onOpenMainWindow({})}
         onScreen={onScreen}
         onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...place.anchor, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
@@ -957,6 +958,7 @@ function CompanionChatApp({
             locale={locale}
             onTalk={uiStore.send}
             onOpenFlow={() => onOpenMainWindow({ connectionId: activeServer.id, screen: { surface: "flow" } })}
+            onOpenConsole={() => onOpenMainWindow({})}
           />
         ) : null}
       </ObjectiveLinkOpenProvider>

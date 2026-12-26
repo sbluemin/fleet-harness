@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import {
   ADMIRAL_WAYS_SIZE,
+  admiralWaysWidth,
   computeAdmiralWaysPlacement,
+  computeCompanionChatBounds,
   type AdmiralWaysPlacement,
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
@@ -188,10 +190,16 @@ export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxP
   readonly anchor: CompanionPlacementAnchor | null;
   readonly workArea: CompanionWorkArea;
 }) {
-  const width = props.onConsole ? ADMIRAL_WAYS_SIZE.width : ADMIRAL_WAYS_SIZE.width / 2;
+  const width = admiralWaysWidth(1 + (props.onFlow ? 1 : 0) + (props.onConsole ? 1 : 0));
   const placement = useMemo<AdmiralWaysPlacement | null>(
-    () => anchor && computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }),
-    [anchor, width, workArea.height, workArea.width],
+    () => {
+      if (!anchor) return null;
+      const avoid = props.chatOpen
+        ? computeCompanionChatBounds({ x: 0, y: 0, width: workArea.width, height: workArea.height }, anchor)
+        : null;
+      return computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }, avoid);
+    },
+    [anchor, props.chatOpen, width, workArea.height, workArea.width],
   );
   return placement && <AdmiralWaysBox {...props} placement={placement} area={workArea} />;
 }
@@ -205,14 +213,17 @@ interface AdmiralWaysBoxProps {
   readonly t: Translate<CompanionMessageKey>;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
   readonly onChat: () => void;
-  /** 콘솔을 열 길이 없는 자리에서는 없다. */
-  readonly onConsole: (() => void) | undefined;
+  /** 플로우를 열 길이 없는 자리에서는 없다. */
+  readonly onFlow?: (() => void) | undefined;
+  /** 콘솔 창을 꺼낼 길이 없는 자리에서는 없다. */
+  readonly onConsole?: (() => void) | undefined;
   /** 키보드로 나간다. 초점을 제독에게 돌려준다. */
   readonly onLeave: () => void;
 }
 
-/** 제독에서 펴지는 두 갈래. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
-export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onConsole, onLeave }: AdmiralWaysBoxProps) {
+/** 제독에서 펴지는 팝오버. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
+export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onFlow, onConsole, onLeave }: AdmiralWaysBoxProps) {
+  const width = admiralWaysWidth(1 + (onFlow ? 1 : 0) + (onConsole ? 1 : 0));
   // 접히는 연출 동안 이름이 먼저 바뀌지 않게 한다.
   const [label, setLabel] = useState(chatOpen);
   useLayoutEffect(() => { if (open) setLabel(chatOpen); }, [chatOpen, open]);
@@ -254,13 +265,14 @@ export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onC
       style={{
         left: `${(placement.x / area.width) * 100}%`,
         top: `${(placement.y / area.height) * 100}%`,
-        width: onConsole ? ADMIRAL_WAYS_SIZE.width : ADMIRAL_WAYS_SIZE.width / 2,
+        width,
         height: ADMIRAL_WAYS_SIZE.height,
       }}
       // 쓰던 입력창이 초점을 잃지 않는다.
       onMouseDown={(event) => event.preventDefault()}
     >
       <button type="button" onClick={onChat} data-companion-way="chat">{t(label ? "companion.ways.closeChat" : "companion.ways.openChat")}</button>
+      {onFlow && <button type="button" onClick={onFlow} data-companion-way="flow">{t("companion.ways.openFlow")}</button>}
       {onConsole && <button type="button" onClick={onConsole} data-companion-way="console">{t("companion.ways.openConsole")}</button>}
     </div>
   );

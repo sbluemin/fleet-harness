@@ -10,11 +10,12 @@ import { getCompanionT } from "../../../../features/companion/client/i18n.js";
  * 바탕화면의 제독은 초점을 받지 않는 창에 있어 Tab으로 갈 수 없다. 콘솔에서 입력창 다음에 제독이 오듯,
  * 퀵 입력 다음에 같은 차례를 둔다. 두 갈래는 제독이 펴는 것과 같은 부품이고 같은 자리에 선다.
  */
-export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }: {
+export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow, onOpenConsole }: {
   readonly placement: AdmiralWaysPlacement;
   readonly locale: string;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   readonly onOpenFlow: () => void;
+  readonly onOpenConsole?: (() => void) | undefined;
 }) {
   const t = getCompanionT(locale);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -25,7 +26,7 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
     if (!open) return undefined;
     onTalk({ type: "ways", on: true });
     // 마우스를 잡으면 제독이 있는 창이 맡는다.
-    // 두 갈래가 펴지며 창 모양이 바뀌면 멈춘 커서에도 움직임이 0인 신호가 온다.
+    // 팝오버가 펴지며 창 모양이 바뀌면 멈춘 커서에도 움직임이 0인 신호가 온다.
     const onMove = (event: globalThis.PointerEvent): void => {
       if (event.movementX === 0 && event.movementY === 0) return;
       setOpen(false);
@@ -74,10 +75,14 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
         t={t}
         boxRef={boxRef}
         onChat={() => onTalk({ type: "toggle-chat" })}
-        onConsole={() => {
+        onFlow={() => {
           onTalk({ type: "console" });
           onOpenFlow();
         }}
+        onConsole={onOpenConsole && (() => {
+          onTalk({ type: "console" });
+          onOpenConsole();
+        })}
         onLeave={leave}
       />
     </div>
