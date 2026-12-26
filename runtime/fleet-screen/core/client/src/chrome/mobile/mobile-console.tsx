@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
+import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
@@ -26,9 +27,19 @@ import { useAvatarAccent } from "../../../../../features/workspace/client/avatar
 import { MobileRegister } from "./mobile-register.js";
 import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
+import { MobileTurn, goalTitle } from "./mobile-turn.js";
 
 type Page = { kind: "admiral" } | { kind: "commodore" | "objective"; id: string };
-interface Entry { page: Page; menu?: boolean; chat?: boolean; deck?: boolean }
+interface Entry {
+  page: Page;
+  menu?: boolean;
+  chat?: boolean;
+  deck?: boolean;
+  turn?: boolean;
+  ask?: { askId: string; nonce: number };
+  decision?: PersonHoldTarget;
+  restored?: boolean;
+}
 function pageKey(page: Page): string {
   return page.kind === "admiral" ? page.kind : page.kind + ":" + page.id;
 }
@@ -65,14 +76,15 @@ function RoomTitle({ name }: { name: string }) {
   );
 }
 
-function CommodoreChat({ id, openObjective, openCommodore }: {
+function CommodoreChat({ id, openObjective, openCommodore, ask }: {
+  ask: Entry["ask"];
   id: string; openObjective: (id: string) => void; openCommodore: (id: string) => void;
 }) {
   const language = useConsoleLocale();
   const openUIOpen = useCommodoreOpenUIPort(id, openObjective, openCommodore);
   const owner = useCommodoreList().find(entry => entry.commodoreId === id);
   return (
-    <CommodoreChatPane commodoreId={id} language={language} openUIOpen={openUIOpen}
+    <CommodoreChatPane commodoreId={id} language={language} openUIOpen={openUIOpen} boardAsk={ask}
       onOpenReportObjective={openObjective}
       beforeComposer={owner && <MobileRegister key={id} owner={owner} openObjective={openObjective} />}
       openBoardAction={{
@@ -120,7 +132,9 @@ export default function MobileConsole() {
     if (chat.read().open !== open) chat.setOpen(open);
     return chat.subscribe(() => {
       if (chat.read().open === open) return;
-      if (open) navigate(-1);
+      if (open && entry.restored) {
+        navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: { mobile: { ...entry, restored: false, chat: false } } });
+      } else if (open) navigate(-1);
       else navigate({ pathname: location.pathname, search: location.search }, { state: { mobile: { ...entry, chat: true } } });
     });
   }, [chat, entry, location.pathname, location.search, navigate]);
@@ -133,12 +147,18 @@ export default function MobileConsole() {
     list.push(goal);
     grouped.set(goal.commodoreId, list);
   }
-  const show = (next: Page, open = false) => {
-    if (!open && pageKey(page) === pageKey(next)) {
+  const show = (next: Page, open = false, askId?: string, decision?: PersonHoldTarget) => {
+    if (!open && !askId && !entry?.turn && pageKey(page) === pageKey(next)) {
       if (menu) navigate(-1);
       return;
     }
-    const mobile: Entry = { page: next, menu: open };
+    const previous = next.kind === "objective" && goals.find(goal => goal.id === next.id);
+    const restored = !decision && !!previous && getQuickDraft(cardDraftKey(previous.commodoreId, previous.id), server).drawer.read().open;
+    const mobile: Entry = { page: next, menu: open,
+      ...(decision && { decision }),
+      ...(askId && { ask: { askId, nonce: Date.now() } }),
+      ...(restored && { chat: true, restored: true }),
+    };
     navigate({ pathname: location.pathname, search: location.search }, { state: { mobile }, replace: menu });
   };
   const goBack = () => navigate(-1);
@@ -193,8 +213,7 @@ export default function MobileConsole() {
               <Face id={o.commodoreId} size={30} /><span>{commodoreSectionLabel(o, commodore)}<ReplyCount id={o.commodoreId} /></span>
             </button>
             {grouped.get(o.commodoreId)?.map(g => {
-              const prefix = commodoreSectionLabel(o, commodore) + " · ";
-              const title = g.title.startsWith(prefix) ? g.title.slice(prefix.length).trim() || g.title : g.title;
+              const title = goalTitle(g.title, commodoreSectionLabel(o, commodore));
               const status = liveObjectiveEntityState(g);
               const { badge } = objectiveEntityBadge(g, status, language);
               return (
@@ -233,15 +252,21 @@ export default function MobileConsole() {
               <MobileAdmiral navigation={navigation} planning={deck} onPlanning={showDeck} />
             ) : page.kind === "commodore" ? (
               loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
-              <CommodoreChat id={page.id} {...navigation} />
+              <CommodoreChat id={page.id} {...navigation} ask={entry?.ask} />
             ) : (
               <CommandBoardCardSheet objectiveId={page.id} language={language} onClose={goBack} hideWorldShortcut
+                {...(entry?.decision && { decisionTarget: entry.decision })}
                 backLabel={back} onOpenObjective={null} expandBrief resolveTimeline
                 {...(selectedGoal && { onOpenCommodore: () => openCommodore(selectedGoal.commodoreId) })}
                 onSelectObjective={id => { openObjective(id); return true; }} />
             )}
           </CommodoreLinkNavigation.Provider>
         </div>
+        {!!owners.length && !deck && <MobileTurn
+          key={server?.id} owners={owners} goals={goals} open={!!entry?.turn}
+          show={() => navigate({ pathname: location.pathname, search: location.search }, { state: { mobile: { ...entry, page, turn: true } } })}
+          close={goBack} onRoom={(id, askId) => show({ kind: "commodore", id }, false, askId)} onGoal={(id, target) => show({ kind: "objective", id }, false, undefined, target)}
+        />}
       </section>
       {creating && <CommodoreCreateDialog onClose={() => setCreating(false)} onCreated={openCommodore} />}
     </div>
