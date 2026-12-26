@@ -5,6 +5,30 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.377.0] - 2026-12-26
+
+### fleet-console
+
+#### Added
+- Blow soap bubbles at the Sunflower Farm in The World to watch resting monggles chase and pop them.
+- Skip stones across the Firefly Wetland shore in The World and keep your personal best skip count.
+- Follow a meadow rainbow to its end when rain clears, build and decorate a plaza snowman on snowy days that melts when the weather clears, and connect and name seasonal constellations through the Maple Observatory telescope in The World.
+
+#### Changed
+- Flow now opens inside the Admiral chat window, in Console and in Desktop Companion, so you can check objectives without leaving the screen you are on. Point at the Admiral to go to Flow, and press the Admiral at the bottom left to return to the conversation. The Flow row in the sidebar is gone; Cmd+B (Ctrl+B), search and links open the same window.
+- Compact the mobile Admiral composer by replacing the extra mode description line with mode-specific input placeholders while preserving screen-reader descriptions.
+
+#### Fixed
+- Keep the final composing word when sending messages or registering an objective on mobile keyboards, and insert a newline on Enter instead of sending immediately.
+- Show a Commodore's objectives in the desktop Admiral chat after switching to that Commodore, instead of an empty list.
+- Keep the mobile Admiral avatar inside its header chip when the keyboard opens, keep the composer layout intact when attaching or removing images, and let conversation messages and approval cards scroll continuously to the bottom edge.
+
+### fleet-desktop
+
+#### Fixed
+- Keep the Companion Admiral avatar flight visible and smooth when opening a large chat window or long conversation, including on first open after launch.
+- Keep the Companion chat and quick input inside the visible work area when display scaling or screen resolution changes, preserving open drafts and moved window positions.
+
 ## [1.376.0] - 2026-12-26
 
 ### fleet-console
