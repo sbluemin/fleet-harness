@@ -1,0 +1,252 @@
+/* 고산 눈썰매 출발·도착 오버레이 카드 (주행 중에는 열지 않는다). */
+
+.alpine-sled-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+}
+
+.alpine-sled-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-soft);
+  color: var(--text-primary);
+}
+
+.alpine-sled-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.alpine-sled-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.alpine-sled-title {
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.alpine-sled-subtitle {
+  margin: var(--space-1) 0 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.alpine-sled-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.alpine-sled-close:hover,
+.alpine-sled-close:focus-visible {
+  background: var(--brass-glow);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.alpine-sled-badge {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--positive-glow);
+  color: var(--positive);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.alpine-sled-routes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.alpine-sled-route {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.alpine-sled-route:hover,
+.alpine-sled-route:focus-visible {
+  background: var(--brass-glow);
+  outline: none;
+}
+
+.alpine-sled-route.is-selected {
+  border-color: var(--brass);
+  background: var(--brass-glow);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+
+.alpine-sled-route-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.alpine-sled-route-name {
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.alpine-sled-route-dist {
+  font-size: var(--t-xs);
+  font-family: var(--font-code);
+  color: var(--text-tertiary);
+}
+
+.alpine-sled-route-desc {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.alpine-sled-route-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.alpine-sled-route-tag {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--id-cerulean);
+}
+
+.alpine-sled-route-tag.is-chute {
+  color: var(--id-crimson);
+}
+
+.alpine-sled-route-best {
+  font-size: var(--t-xs);
+  font-family: var(--font-code);
+  color: var(--text-tertiary);
+}
+
+.alpine-sled-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.alpine-sled-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+}
+
+.alpine-sled-stat-label {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.alpine-sled-stat-value {
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  font-family: var(--font-code);
+  color: var(--text-primary);
+}
+
+.alpine-sled-hint {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.alpine-sled-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.alpine-sled-actions-row {
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.alpine-sled-btn {
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.alpine-sled-btn:hover,
+.alpine-sled-btn:focus-visible {
+  background: var(--brass-glow);
+  outline: none;
+}
+
+.alpine-sled-btn-primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.alpine-sled-btn-primary:hover,
+.alpine-sled-btn-primary:focus-visible {
+  background: var(--brass-bright);
+  color: var(--text-on-brass);
+}
+
+.alpine-sled-btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.alpine-sled-btn-ghost:hover,
+.alpine-sled-btn-ghost:focus-visible {
+  background: var(--brass-glow);
+  color: var(--text-primary);
+}
