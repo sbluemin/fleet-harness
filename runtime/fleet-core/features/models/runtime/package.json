@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/models",
-  "version": "1.374.0",
+  "version": "1.375.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sbluemin/fleet-harness.git",

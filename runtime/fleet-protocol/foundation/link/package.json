@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/link",
-  "version": "1.374.0",
+  "version": "1.375.0",
   "private": true,
   "type": "module",
   "exports": {

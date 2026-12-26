@@ -5,6 +5,82 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.375.0] - 2026-12-26
+
+### fleet-console
+
+#### Added
+- Read full Admiral reports in chat and the operations list. Ask about a specific report without losing your draft.
+- Plan an operation where the Admiral stands. The Commodores it calls stand beside it in the order they will leave, talk with each other, and answer when you speak to one of them. Press outside and the plan folds beside the Admiral; press it there to pick up where you left off. On a phone it opens over the Admiral chat.
+- Update Fleet Chrome to 0.1.12 to pause the agent while you work in a tab and return control when you're ready.
+- Request a notification in chat when another agent releases the shared Chrome group.
+- Open unanswered questions from Flow cards and find those cards with the Needs attention filter.
+- See how many consultations are unanswered at the top of a decision packet and open the Commander chat from there.
+- Chat with the Admiral and commodores and check objectives on a phone. Unfold to keep the list beside your conversation.
+- Add a note when returning a review, criteria proposal, or follow-up to the Commodore.
+- Answer a Commodore question from the mobile conversation, preview your reply, and request a correction after sending.
+- On mobile, jump into a new Commodore's chat and see unanswered questions and completion times in the list.
+- Register an objective from a Commodore chat on mobile and open its details without starting work.
+- Resume unsent text and your reading position in Commodore and Objective conversations after refreshing the same tab. On mobile, jump to the latest message while reading older replies.
+- On mobile, open evidence and mission records directly from a review and see the reason after returning a decision to the Commodore.
+- Find past messages and archived objectives in Console search. Open accounts, plugins and working folders from Settings search.
+- On mobile, open My turn to answer questions and review work, or search conversations and filter objectives by progress.
+- Fleet Browser reports browser-side form errors when an agent fills a field, including a format hint when available.
+- Update Fleet Chrome to 0.1.11 to record a background tab without switching tabs, including animations that pause when hidden. Screenshots can omit Fleet controls.
+
+#### Changed
+- Admiral chat in Console and Companion now leaves more room for messages. Select the ring at the top right to see context usage details.
+- Admiral chat stays open when you click elsewhere. Use the top-left close button in Console or Companion to dismiss it. Quick input still closes on an outside click.
+- The World opens planning in place instead of moving to the Console.
+- See the latest action on the small Chrome preview and open the full view without hovering.
+- Navigate Flow cards with the arrow keys and return to your place after clearing filters.
+- Review which completed objectives each Commodore will be asked to archive from either Flow board view.
+- Open a member's failure details from Flow and distinguish user stops and sent requests from live activity.
+- See who received your first objective request and reopen sent instructions from Flow cards.
+- On mobile, review Admiral approvals one at a time on short screens, see when delegation needs approval, and reopen planning questions from chat.
+- Work through questions and reviews in arrival order in Your turn. Read submitted files before deciding and see which follow-ups you already accepted.
+- See who will receive a Taskforce message while drafting and who received each previous request.
+- Find conversations that need a retry and check the outcome where the failure occurred.
+- Stop a reply in a Commodore or objective conversation without clearing your draft.
+- Name your first Commodore and start a conversation right away.
+- Read full Admiral replies next to the character in Console and Desktop Companion. Scroll through longer replies or choose Show all to open chat.
+
+#### Fixed
+- Fleet Chrome preserves drafts when resuming the same page and pauses input if you edit a field during an agent's action.
+- Agents can respond to Chrome confirmation dialogs without waiting for you to close them.
+- The review inbox no longer shows the previous objective's completion button after you move to another item.
+- Open an Objective from a mobile decision and return to the same expanded decision.
+- Restore your editing position in long drafts and keep the roaming Admiral clear of chat text and review controls.
+- Show reviewing Commodores in the active Taskforce filter and close the app menu when opening search.
+- Check whether a message arrived after a connection drop and resend only the missing message, keeping your next draft separate.
+- Resume an Admiral draft after refreshing the tab, including mentions, a linked report and your planning mode.
+- Stop an active reply while writing in a mobile objective conversation.
+- Find archived completed objectives in both Completed and All searches on mobile.
+- In Admiral chat, choosing an option no longer sends it immediately and drops your typed conditions. Use Answer to send both together.
+- Fleet Browser blocks clicks using a screenshot's geometry version after the top-level page scrolls.
+- Chat keeps its typing space when you narrow the window with Fleet Browser open. You can open the sidebar over chat without changing your layout.
+- Chrome captures now match the selected area at different zoom levels. Moving an entire tab group to another window preserves agent access.
+- Update Fleet Chrome to 0.1.9 to keep background tabs at their original size during live previews. Agents can capture content that only renders when visible without switching your tab.
+
+#### Removed
+- The full-screen planning harbor, with its sea, ships and sounds.
+
+### fleet-desktop
+
+#### Added
+- Drag the desktop Admiral from one monitor to another. It stays on the monitor where you drop it, even after a restart.
+- Plan an operation from the desktop Admiral without opening a window. The plan follows the Admiral to another monitor.
+- Expand a space card to select any tab, or use the arrow keys in the collapsed vertical tab list to preview titles before pressing Enter.
+- Give a browser tab an alias from its context menu and search for it by alias or page title with @ until the tab closes.
+
+#### Changed
+- Fleet Browser shows how many other tabs agents are working in and which tab you can jump to next. When you return control, it confirms which tabs you handed back.
+
+#### Fixed
+- When you return to a partially loaded page in Fleet Browser, you can see the warning and retry.
+- You can type an address as soon as you open a blank tab in Fleet Browser. Tabs opened by agents leave the chat input focused.
+- On Windows, the first tap or long press on the desktop Admiral no longer goes to the app behind it.
+
 ## [1.374.0] - 2026-12-26
 
 ### fleet-console
