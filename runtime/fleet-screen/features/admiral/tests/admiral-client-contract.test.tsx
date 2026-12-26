@@ -1500,6 +1500,30 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     act(() => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-task-reply-task-stopped"]')!.click(); });
     expect(draft.read()).toMatchObject({ text: "쓰던 글", report: { seq: 21, delegationId: "del-stopped", title: "알림 화면" } });
+
+    // When Admiral cannot write, the server lists `name · status` before each reason. Rows show the reason, never that header.
+    act(() => {
+      setAdmiralRailOpen(true, false);
+      emit({ op: "state", state: makeState({
+        tasks: [stoppedTask, { ...stoppedTask, id: "task-done", delegationIds: ["del-done"], status: "completed", completedAt: Date.now(), updatedAt: Date.now() }],
+        delegations: [
+          { ...stopped("del-stopped", "task-stopped"), attentionReason: "agent_signed_out" },
+          { ...stopped("del-done", "task-done"), status: "completed", needsAttention: false, attentionReason: undefined, summary: "표 정리를 마쳤어요.", completedAt: Date.now() },
+        ],
+      }) });
+      emit({ op: "transcript", entry: {
+        kind: "text", seq: 22, at: 3000, text: "물결 · 실패\n\n로그인되지 않았어요", reportDelegationIds: ["del-stopped"],
+      } });
+      emit({ op: "transcript", entry: {
+        kind: "text", seq: 23, at: 3000, text: "물결 · 완료\n\n표 정리를 마쳤어요.\n\n시안 · done", reportDelegationIds: ["del-done"],
+      } });
+    });
+    const need = host.querySelector('[data-admiral-task-item="task-stopped"] .admiral-task-need > p');
+    expect(need?.textContent).toBe(formatAdmiralAttentionReason("agent_signed_out", "ko"));
+    for (const id of ["task-stopped", "task-done"]) {
+      act(() => { host.querySelector<HTMLButtonElement>(`[data-admiral-task-item="${id}"] [data-testid="admiral-task-row"]`)!.click(); });
+    }
+    expect(host.querySelector('[data-admiral-task-item="task-done"] .admiral-task-summary')?.textContent).toBe("표 정리를 마쳤어요.");
   });
 
   it("hands planning over via nav.openPlanning, never as a second screen inside the conversation, and offers to resume it", async () => {

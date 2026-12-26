@@ -418,8 +418,8 @@ function taskConclusion(branches: readonly TaskCommodoreBranch[], language: Admi
   const latest = branches.flatMap((branch) => branch.results)
     .filter((result) => !result.excluded && !result.recovered && result.status === "completed")
     .sort((a, b) => b.at - a.at)[0];
-  const summary = admiralSummaryLines(latest?.summary, language);
-  const lines = summary.length > 0 ? summary : admiralSummaryLines(latest?.latestReply, language);
+  const summary = admiralReportLines(latest?.summary, language);
+  const lines = summary.length > 0 ? summary : admiralReportLines(latest?.latestReply, language);
   return lines.find((line) => /병합|머지|변경\s*없|\bmerged?\b|\bno changes?\b/i.test(line))
     ?? (lines.join(" · ") || getAdmiralT(language)("admiral.rail.taskStatus.completed"));
 }
@@ -433,6 +433,9 @@ function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly 
   if (task.status === "cancelled" || task.status === "closed") return "is-cancelled";
   return "is-working";
 }
+
+/** 목표 제목과 상태만 적은 이유. 줄에 이미 상태가 있어 다른 설명이 있으면 그쪽을 쓴다. */
+const isObjectiveStateReason = (reason: string | null) => /(?:^| · )(?:stopped|failed)$/u.test(reason?.trim() ?? "");
 
 /** 목표를 멈춘 것은 실패가 아니다. 서버는 그 이유를 `제목 · stopped`로 적는다. */
 const isStoppedReason = (reason: string | null) => /(?:^| · )stopped$/u.test(reason?.trim() ?? "");
@@ -1262,8 +1265,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
     const asks = branches.flatMap((branch) => branch.openAsks);
     const firstAsk = asks[0];
-    const attentionReason = branches.find((branch) => branch.attentionReason)?.attentionReason;
-    const branchSummary = branches.map((branch) => admiralSummaryLine(branch.directSummary, language)).find(Boolean);
+    const reasons = branches.flatMap((branch) => branch.attentionReason ?? []);
+    const attentionReason = reasons.find((reason) => !isObjectiveStateReason(reason));
+    const branchSummary = branches
+      .map((branch) => admiralReportLines(branch.directSummary ?? branch.latestReply, language).join(" "))
+      .find(Boolean);
 
     // 접혀 있어도 정할 것과 그 단추는 보인다.
     const needs: { readonly key: string; readonly text: string; readonly action: ReactNode }[] = [];
@@ -1292,15 +1298,23 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         action: <AdvanceWaveAction task={task} language={language} />,
       });
     }
-    // 정할 것 자리에 보고 첫 줄을 쓰면 요약은 그다음 줄부터 잇는다.
-    const leads = attention && needs.length === 0;
-    const summary = reportLines.slice(leads ? 1 : 0).join(" ")
-      || (task.status === "completed" && !attention ? taskConclusion(branches, language) : branchSummary)
-      || task.description;
-    if (leads) {
+    // 정할 것 자리에 쓴 글은 요약에서 되풀이하지 않는다.
+    const lead = attention && needs.length === 0
+      ? reportLines[0]
+        || formatAdmiralAttentionReason(attentionReason, language)
+        || branchSummary
+        || formatAdmiralAttentionReason(reasons[0], language)
+        || task.description
+      : null;
+    const summary = [
+      reportLines.slice(lead ? 1 : 0).join(" "),
+      task.status === "completed" && !attention ? taskConclusion(branches, language) : branchSummary,
+      task.description,
+    ].find((text) => text && text !== lead);
+    if (lead) {
       needs.push({
         key: "reply",
-        text: reportLines[0] || formatAdmiralAttentionReason(attentionReason, language) || branchSummary || task.description,
+        text: lead,
         action: report ? (
           <button
             type="button"
@@ -1351,7 +1365,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
         <ObjectiveSectionFold id={foldId} open={open}>
           <section className="admiral-task-info" aria-label={task.title}>
-            <p className="admiral-task-summary">{summary}</p>
+            {summary ? <p className="admiral-task-summary">{summary}</p> : null}
             {report ? (
               <button
                 type="button"
