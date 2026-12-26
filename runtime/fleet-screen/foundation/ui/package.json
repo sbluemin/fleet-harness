@@ -13,6 +13,10 @@
       "default": "./anchored-popover.ts"
     },
     "./anchored-popover.css": "./anchored-popover.css",
+    "./avatar-hop": {
+      "types": "./avatar-hop.ts",
+      "default": "./avatar-hop.ts"
+    },
     "./popup-layer": {
       "types": "./popup-layer.tsx",
       "default": "./popup-layer.tsx"
