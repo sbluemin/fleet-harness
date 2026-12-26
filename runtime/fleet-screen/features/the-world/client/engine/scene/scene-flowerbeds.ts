@@ -61,6 +61,22 @@ export function initFlowerbedsState(ctx: SceneContext): void {
 }
 
 // V1: 정제된 원형 화단 공용 지오메트리 빌더 (베벨 곡면 석재 연석 · 둥근 흙 침대 · 아치형 잎 로제트 · 5엽 꽃송이)
+function createFlowerbedGeometry(
+  positions: number[],
+  colors: number[],
+  indices: number[],
+  uvs?: number[],
+): BufferGeometry {
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  if (uvs) geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return markSharedGeometry(geo);
+}
+
 function createFlowerbedCurbGeometry(): BufferGeometry {
   const stoneCount = 12;
   const segsPerStone = 4;
@@ -116,14 +132,7 @@ function createFlowerbedCurbGeometry(): BufferGeometry {
     }
   }
 
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return markSharedGeometry(geo);
+  return createFlowerbedGeometry(positions, colors, indices, uvs);
 }
 
 function createFlowerbedSoilGeometry(): BufferGeometry {
@@ -175,14 +184,7 @@ function createFlowerbedSoilGeometry(): BufferGeometry {
     }
   }
 
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return markSharedGeometry(geo);
+  return createFlowerbedGeometry(positions, colors, indices, uvs);
 }
 
 function createFlowerbedFoliageGeometry(): BufferGeometry {
@@ -303,14 +305,7 @@ function createFlowerbedFoliageGeometry(): BufferGeometry {
     );
   }
 
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return markSharedGeometry(geo);
+  return createFlowerbedGeometry(positions, colors, indices, uvs);
 }
 
 function createFlowerbedBlossomGeometry(isSakura: boolean): BufferGeometry {
@@ -397,13 +392,7 @@ function createFlowerbedBlossomGeometry(isSakura: boolean): BufferGeometry {
     }
   }
 
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return markSharedGeometry(geo);
+  return createFlowerbedGeometry(positions, colors, indices);
 }
 
 /** 화단 공용 지오메트리를 만든다. */

@@ -279,6 +279,29 @@ export function isCosmeticUnlocked(
   return true;
 }
 
+function readDeviceFlag(store: KeyValueStore | null, key: string): boolean {
+  try {
+    return store?.get(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readStoredJson<T>(
+  store: KeyValueStore | null,
+  key: string,
+  sanitize: (value: unknown) => T | null | undefined,
+  fallback: T,
+): T {
+  try {
+    const raw = store?.get(key);
+    if (!raw) return fallback;
+    return sanitize(JSON.parse(raw) as unknown) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function readInitialVillageLandmarks(store: KeyValueStore | null): Readonly<Record<string, WorldVillageLandmark>> {
   try {
     const raw = store?.get(VILLAGE_LANDMARKS_STORAGE_KEY) ?? null;
@@ -400,13 +423,7 @@ function persistDisplayContrast(contrast: WorldDisplayContrast): void {
 }
 
 function readInitialUnlockedStamps(store: KeyValueStore | null): readonly WorldStampId[] {
-  try {
-    const raw = store?.get(UNLOCKED_STAMPS_STORAGE_KEY) ?? null;
-    if (!raw) return [];
-    return sanitizeWorldUnlockedStamps(JSON.parse(raw) as unknown) ?? [];
-  } catch {
-    return [];
-  }
+  return readStoredJson(store, UNLOCKED_STAMPS_STORAGE_KEY, sanitizeWorldUnlockedStamps, []);
 }
 
 function persistUnlockedStamps(stamps: readonly WorldStampId[], server?: ServerStore | null): void {
@@ -482,13 +499,7 @@ function persistDistrictStyles(
 }
 
 function readInitialCaughtFishCounts(store: KeyValueStore | null): Readonly<Record<string, number>> {
-  try {
-    const raw = store?.get(CAUGHT_FISH_STORAGE_KEY) ?? null;
-    if (!raw) return {};
-    return sanitizeWorldCaughtFishCounts(JSON.parse(raw) as unknown) ?? {};
-  } catch {
-    return {};
-  }
+  return readStoredJson(store, CAUGHT_FISH_STORAGE_KEY, sanitizeWorldCaughtFishCounts, {});
 }
 
 function persistCaughtFishCounts(
@@ -503,13 +514,7 @@ function persistCaughtFishCounts(
 }
 
 function readInitialReleasedFishIds(store: KeyValueStore | null): readonly WorldFishId[] {
-  try {
-    const raw = store?.get(RELEASED_FISH_STORAGE_KEY) ?? null;
-    if (!raw) return [];
-    return sanitizeWorldReleasedFishIds(JSON.parse(raw) as unknown) ?? [];
-  } catch {
-    return [];
-  }
+  return readStoredJson(store, RELEASED_FISH_STORAGE_KEY, sanitizeWorldReleasedFishIds, []);
 }
 
 function persistReleasedFishIds(ids: readonly WorldFishId[], server?: ServerStore | null): void {
@@ -520,28 +525,12 @@ function persistReleasedFishIds(ids: readonly WorldFishId[], server?: ServerStor
   }
 }
 
-function readInitialAmbientChatCollapsed(store: KeyValueStore | null): boolean {
-  try {
-    return (store?.get(AMBIENT_CHAT_COLLAPSED_STORAGE_KEY) ?? null) === "1";
-  } catch {
-    return false;
-  }
-}
-
 function persistAmbientChatCollapsed(collapsed: boolean): void {
   updateDevicePref("ambientChatCollapsed", collapsed);
   try {
     readDeviceStorage()?.set(AMBIENT_CHAT_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
-
-function readInitialMinimapCollapsed(store: KeyValueStore | null): boolean {
-  try {
-    return (store?.get(MINIMAP_COLLAPSED_STORAGE_KEY) ?? null) === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -555,13 +544,7 @@ function persistMinimapCollapsed(collapsed: boolean): void {
 }
 
 function readInitialMailboxReadKeys(store: KeyValueStore | null): readonly string[] {
-  try {
-    const raw = store?.get(MAILBOX_READ_KEYS_STORAGE_KEY) ?? null;
-    if (!raw) return [];
-    return sanitizeWorldMailboxReadKeys(JSON.parse(raw) as unknown) ?? [];
-  } catch {
-    return [];
-  }
+  return readStoredJson(store, MAILBOX_READ_KEYS_STORAGE_KEY, sanitizeWorldMailboxReadKeys, []);
 }
 
 function persistMailboxReadKeys(keys: readonly string[], server?: ServerStore | null): void {
@@ -572,14 +555,6 @@ function persistMailboxReadKeys(keys: readonly string[], server?: ServerStore | 
     );
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
-
-function readInitialBgmEnabled(store: KeyValueStore | null): boolean {
-  try {
-    return (store?.get(BGM_ENABLED_STORAGE_KEY) ?? null) === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -610,14 +585,6 @@ function persistCommodoreGifts(
     readServerStorage(server)?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
-
-function readInitialSoundMuted(store: KeyValueStore | null): boolean {
-  try {
-    return (store?.get(SOUND_MUTED_STORAGE_KEY) ?? null) === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -770,13 +737,7 @@ function persistFocusTodaySessions(count: number, server?: ServerStore | null): 
 }
 
 function readInitialPinnedDestinations(store: KeyValueStore | null): readonly string[] {
-  try {
-    const raw = store?.get(PINNED_DESTINATIONS_STORAGE_KEY) ?? null;
-    if (!raw) return [];
-    return sanitizeWorldPinnedDestinations(JSON.parse(raw) as unknown) ?? [];
-  } catch {
-    return [];
-  }
+  return readStoredJson(store, PINNED_DESTINATIONS_STORAGE_KEY, sanitizeWorldPinnedDestinations, []);
 }
 
 function persistPinnedDestinations(keys: readonly string[], server?: ServerStore | null): void {
@@ -791,13 +752,7 @@ function persistPinnedDestinations(keys: readonly string[], server?: ServerStore
 }
 
 function readInitialOperationFlag(store: KeyValueStore | null): WorldOperationFlag | null {
-  try {
-    const raw = store?.get(OPERATION_FLAG_STORAGE_KEY) ?? null;
-    if (!raw) return null;
-    return sanitizeWorldOperationFlag(JSON.parse(raw) as unknown) ?? null;
-  } catch {
-    return null;
-  }
+  return readStoredJson(store, OPERATION_FLAG_STORAGE_KEY, sanitizeWorldOperationFlag, null);
 }
 
 function persistOperationFlag(flag: WorldOperationFlag | null, server?: ServerStore | null): void {
@@ -1033,14 +988,18 @@ const ROUNDTABLE_MEETING_RESET = {
   activeRoundtableTaskforceId: null,
 } as const;
 
-const WORLD_MODAL_RESET = {
+const CLOSED_WORLD_MODALS = {
   questBoardOpen: false,
   warRoomOpen: false,
-  mailboxOpen: false,
+  admiralCustomizerOpen: false,
   gazetteOpen: false,
   stampBookOpen: false,
-  admiralCustomizerOpen: false,
+  mailboxOpen: false,
   roundtableOpen: false,
+} as const;
+
+const WORLD_MODAL_RESET = {
+  ...CLOSED_WORLD_MODALS,
   selectedActorId: null,
   interactionMode: "closed",
   inspectedObjectiveId: null,
@@ -1061,6 +1020,38 @@ const OPEN_MODAL_RESET = {
   overviewMode: false,
 } as const;
 
+const WORLD_SESSION_RESET = {
+  interactionMode: "closed",
+  selectedActorId: null,
+  selectedDistrictId: null,
+  hoveredDistrictId: null,
+  sharedTheaterArcId: null,
+  districtContextMenu: null,
+  emoteWheelOpen: false,
+  skyQuickMenu: null,
+  photoSnapshotPreview: null,
+  pendingChatMention: null,
+  ...CLOSED_HUD_POPOVERS,
+  currentZone: null,
+  ...CLOSED_WORLD_MODALS,
+  questBoardInitialTab: null,
+  questBoardInitialCommodoreId: null,
+  questBoardInitialSection: null,
+  admiralCustomizerTab: "self",
+  admiralCustomizerFocusCommodoreId: null,
+  ...ROUNDTABLE_MEETING_RESET,
+  ...STANDUP_RESET,
+  focusTimerOpen: false,
+  ...CINEMA_RESET,
+  chatActive: false,
+  photoMode: false,
+  photoFov: DEFAULT_PHOTO_FOV,
+  sittingAtCampfire: false,
+  overviewMode: false,
+  fishingPhase: "idle",
+  lastFishCatch: null,
+} as const;
+
 const ENTRY_RESET = {
   entryStage: "idle" as WorldEntryStage,
   entryProgress: 0,
@@ -1070,10 +1061,10 @@ const ENTRY_RESET = {
 
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
   return {
-    soundMuted: readInitialSoundMuted(store),
-    bgmEnabled: readInitialBgmEnabled(store),
-    ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
-    minimapCollapsed: readInitialMinimapCollapsed(store),
+    soundMuted: readDeviceFlag(store, SOUND_MUTED_STORAGE_KEY),
+    bgmEnabled: readDeviceFlag(store, BGM_ENABLED_STORAGE_KEY),
+    ambientChatCollapsed: readDeviceFlag(store, AMBIENT_CHAT_COLLAPSED_STORAGE_KEY),
+    minimapCollapsed: readDeviceFlag(store, MINIMAP_COLLAPSED_STORAGE_KEY),
     graphicsQuality: readInitialGraphicsQuality(store),
     displayScale: readInitialDisplayScale(store),
     displayContrast: readInitialDisplayContrast(store),
@@ -3095,43 +3086,9 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       entryProgress: 0.04,
       entryCompletedCount: 0,
       entryTotalCount: 0,
-      interactionMode: "closed",
-      selectedActorId: null,
-      selectedDistrictId: null,
-      hoveredDistrictId: null,
-      sharedTheaterArcId: null,
-      districtContextMenu: null,
+      ...WORLD_SESSION_RESET,
       companionActorIds: [],
       localSpeeches: {},
-      emoteWheelOpen: false,
-      skyQuickMenu: null,
-      photoSnapshotPreview: null,
-      pendingChatMention: null,
-      ...CLOSED_HUD_POPOVERS,
-      currentZone: null,
-      questBoardOpen: false,
-      questBoardInitialTab: null,
-      questBoardInitialCommodoreId: null,
-      questBoardInitialSection: null,
-      warRoomOpen: false,
-      admiralCustomizerOpen: false,
-      admiralCustomizerTab: "self",
-      admiralCustomizerFocusCommodoreId: null,
-      gazetteOpen: false,
-      stampBookOpen: false,
-      mailboxOpen: false,
-      roundtableOpen: false,
-      ...ROUNDTABLE_MEETING_RESET,
-      ...STANDUP_RESET,
-      focusTimerOpen: false,
-      ...CINEMA_RESET,
-      chatActive: false,
-      photoMode: false,
-      photoFov: DEFAULT_PHOTO_FOV,
-      sittingAtCampfire: false,
-      overviewMode: false,
-      fishingPhase: "idle",
-      lastFishCatch: null,
     };
   }
   emitBucket(bucket, server);
@@ -3299,49 +3256,15 @@ function closeWorldBucketImmediate(
   const wasForeground = isWorldForegroundLifecycle(bucket.state.lifecycle);
   bucket.state = {
     ...bucket.state,
-    ...CLOSED_HUD_POPOVERS,
     ...ENTRY_RESET,
     lifecycle: "closed",
     resumeDive: false,
-    currentZone: null,
+    ...WORLD_SESSION_RESET,
     nearActorId: null,
-    selectedActorId: null,
-    interactionMode: "closed",
     ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    hoveredDistrictId: null,
-    sharedTheaterArcId: null,
-    districtContextMenu: null,
     companionActorIds: [],
     localSpeeches: {},
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    photoSnapshotPreview: null,
-    pendingChatMention: null,
-    questBoardOpen: false,
-    questBoardInitialTab: null,
-    questBoardInitialCommodoreId: null,
-    questBoardInitialSection: null,
     pendingDetailReturnFocus: null,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    admiralCustomizerTab: "self",
-    admiralCustomizerFocusCommodoreId: null,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    focusTimerOpen: false,
-    ...CINEMA_RESET,
-    chatActive: false,
-    photoMode: false,
-    photoFov: DEFAULT_PHOTO_FOV,
-    sittingAtCampfire: false,
-    overviewMode: false,
-    fishingPhase: "idle",
-    lastFishCatch: null,
   };
   emitBucket(bucket, server);
   if (wasForeground && options?.notifyExit !== false) {
@@ -3382,44 +3305,10 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     ...ENTRY_RESET,
     lifecycle: "escaping",
     resumeDive: false,
-    interactionMode: "closed",
-    selectedActorId: null,
+    ...WORLD_SESSION_RESET,
     ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    hoveredDistrictId: null,
-    sharedTheaterArcId: null,
-    districtContextMenu: null,
     companionActorIds: [],
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    photoSnapshotPreview: null,
-    pendingChatMention: null,
-    ...CLOSED_HUD_POPOVERS,
-    currentZone: null,
-    questBoardOpen: false,
-    questBoardInitialTab: null,
-    questBoardInitialCommodoreId: null,
-    questBoardInitialSection: null,
     pendingDetailReturnFocus: null,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    admiralCustomizerTab: "self",
-    admiralCustomizerFocusCommodoreId: null,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    focusTimerOpen: false,
-    ...CINEMA_RESET,
-    chatActive: false,
-    photoMode: false,
-    photoFov: DEFAULT_PHOTO_FOV,
-    sittingAtCampfire: false,
-    overviewMode: false,
-    fishingPhase: "idle",
-    lastFishCatch: null,
   };
   emitBucket(bucket, server);
   if (typeof window !== "undefined") {
@@ -3445,13 +3334,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         skyQuickMenu: null,
         photoSnapshotPreview: null,
         pendingChatMention: null,
-        questBoardOpen: false,
-        warRoomOpen: false,
-        admiralCustomizerOpen: false,
-        gazetteOpen: false,
-        stampBookOpen: false,
-        mailboxOpen: false,
-        roundtableOpen: false,
+        ...CLOSED_WORLD_MODALS,
         ...STANDUP_RESET,
         focusTimerOpen: false,
         ...CINEMA_RESET,
@@ -3480,13 +3363,7 @@ export function openActorRadialMenu(actorId: string): void {
     districtContextMenu: null,
     emoteWheelOpen: false,
     skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...CLOSED_WORLD_MODALS,
     ...ROUNDTABLE_MEETING_RESET,
     ...STANDUP_RESET,
     ...CINEMA_RESET,
@@ -3526,13 +3403,7 @@ export function openAdmiralCommandRoom(options?: {
     emoteWheelOpen: false,
     skyQuickMenu: null,
     chatActive: false,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...CLOSED_WORLD_MODALS,
     ...ROUNDTABLE_MEETING_RESET,
     ...(preserveStandup ? {} : STANDUP_RESET),
     ...CINEMA_RESET,
@@ -3655,13 +3526,7 @@ export function openActorPanel(
     emoteWheelOpen: false,
     skyQuickMenu: null,
     chatActive: false,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...CLOSED_WORLD_MODALS,
     ...ROUNDTABLE_MEETING_RESET,
     ...(preserveStandup ? {} : STANDUP_RESET),
     ...CINEMA_RESET,
@@ -3725,13 +3590,7 @@ export function selectDistrict(districtId: string | null): void {
     districtContextMenu: null,
     emoteWheelOpen: false,
     skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...CLOSED_WORLD_MODALS,
     ...ROUNDTABLE_MEETING_RESET,
     ...STANDUP_RESET,
     ...CINEMA_RESET,
@@ -3834,13 +3693,7 @@ export function setPhotoMode(enabled: boolean): void {
           districtContextMenu: null,
           emoteWheelOpen: false,
           skyQuickMenu: null,
-          questBoardOpen: false,
-          warRoomOpen: false,
-          admiralCustomizerOpen: false,
-          gazetteOpen: false,
-          stampBookOpen: false,
-          mailboxOpen: false,
-          roundtableOpen: false,
+          ...CLOSED_WORLD_MODALS,
           ...ROUNDTABLE_MEETING_RESET,
           ...STANDUP_RESET,
           ...CINEMA_RESET,
@@ -4064,13 +3917,7 @@ export function setCinemaMode(enabled: boolean): void {
           districtContextMenu: null,
           emoteWheelOpen: false,
           skyQuickMenu: null,
-          questBoardOpen: false,
-          warRoomOpen: false,
-          admiralCustomizerOpen: false,
-          gazetteOpen: false,
-          stampBookOpen: false,
-          mailboxOpen: false,
-          roundtableOpen: false,
+          ...CLOSED_WORLD_MODALS,
           ...ROUNDTABLE_MEETING_RESET,
           ...STANDUP_RESET,
           chatActive: false,
@@ -4325,13 +4172,7 @@ export function openStandup(focusedCommodoreId?: string | null): void {
     emoteWheelOpen: false,
     skyQuickMenu: null,
     chatActive: false,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...CLOSED_WORLD_MODALS,
     ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     photoMode: false,
@@ -4590,13 +4431,7 @@ export function setOverviewMode(enabled: boolean): void {
           districtContextMenu: null,
           emoteWheelOpen: false,
           skyQuickMenu: null,
-          questBoardOpen: false,
-          warRoomOpen: false,
-          admiralCustomizerOpen: false,
-          gazetteOpen: false,
-          stampBookOpen: false,
-          mailboxOpen: false,
-          roundtableOpen: false,
+          ...CLOSED_WORLD_MODALS,
           ...ROUNDTABLE_MEETING_RESET,
           ...STANDUP_RESET,
           ...CINEMA_RESET,
@@ -4781,14 +4616,8 @@ export function closeActorInteraction(): void {
     districtContextMenu: null,
     emoteWheelOpen: false,
     skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
+    ...CLOSED_WORLD_MODALS,
     admiralCustomizerFocusCommodoreId: null,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
   };
   emit();
@@ -4828,13 +4657,7 @@ export function setEmoteWheelOpen(open: boolean): void {
           skyQuickMenu: null,
           interactionMode: "closed" as const,
           selectedActorId: null,
-          questBoardOpen: false,
-          warRoomOpen: false,
-          admiralCustomizerOpen: false,
-          gazetteOpen: false,
-          stampBookOpen: false,
-          mailboxOpen: false,
-          roundtableOpen: false,
+          ...CLOSED_WORLD_MODALS,
           ...ROUNDTABLE_MEETING_RESET,
           chatActive: false,
           photoMode: false,

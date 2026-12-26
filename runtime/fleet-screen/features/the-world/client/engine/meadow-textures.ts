@@ -1379,7 +1379,7 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
   const roadSignRightMap = createDirectionalSignTexture(isEn ? "Village Road" : "마을 길", "right", 0x16a34a);
   const roadSignLeftMap = createDirectionalSignTexture(isEn ? "Central Plaza" : "중앙 광장", "left", 0xd97706);
 
-  const all: readonly Texture[] = [
+  const pack = {
     terrainMap,
     terrainBump,
     plasterMap,
@@ -1405,38 +1405,12 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
     plazaSignLeftMap,
     roadSignRightMap,
     roadSignLeftMap,
-  ];
+  };
 
   cachedMeadowTextures = {
     localeKey,
-    pack: {
-      terrainMap,
-      terrainBump,
-      plasterMap,
-      plasterBump,
-      woodMap,
-      woodBump,
-      barkMap,
-      barkBump,
-      stoneMap,
-      stoneBump,
-      villageFlagstoneMap,
-      villageFlagstoneBump,
-      villageGravelMap,
-      villageGravelBump,
-      roofMap,
-      roofBump,
-      foliageMap,
-      foliageBump,
-      contactShadowMap,
-      fishingSignMap,
-      blueprintEaselMap,
-      plazaSignRightMap,
-      plazaSignLeftMap,
-      roadSignRightMap,
-      roadSignLeftMap,
-    },
-    all,
+    pack,
+    all: Object.values(pack),
     refCount: 0,
   };
   return cachedMeadowTextures;

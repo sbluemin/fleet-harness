@@ -39,6 +39,13 @@ import type { VillageBiomeParticleTarget } from "./scene-types.js";
 import type { SceneFrame } from "./scene-update.js";
 import { resolveEffectiveVillageTheme } from "./scene-village-theme.js";
 
+export function configureDynamicInstances(mesh: InstancedMesh, renderOrder?: number): void {
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  if (renderOrder !== undefined) mesh.renderOrder = renderOrder;
+  mesh.count = 0;
+}
+
 interface AnimatedFlame {
   readonly x: number;
   readonly y: number;
@@ -264,10 +271,7 @@ export function setupChimneySmoke(ctx: SceneContext): void {
   const { matSmoke } = ctx.materials;
   const smokeGeo = (ctx.ambient.smokeGeo = markSharedGeometry(new PlaneGeometry(0.74, 0.74)));
   const smokeInstanced = (ctx.ambient.smokeInstanced = new InstancedMesh(smokeGeo, matSmoke, MAX_SMOKE_PUFFS));
-  smokeInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
-  smokeInstanced.frustumCulled = false;
-  smokeInstanced.renderOrder = 3;
-  smokeInstanced.count = 0;
+  configureDynamicInstances(smokeInstanced, 3);
   root.add(smokeInstanced);
 }
 
@@ -282,9 +286,7 @@ export function setupCelebrationFx(ctx: SceneContext): void {
     depthWrite: false,
   }));
   const upgradeSparkInst = (ctx.ambient.upgradeSparkInst = new InstancedMesh(upgradeSparkGeo, upgradeSparkMat, MAX_UPGRADE_SPARKS));
-  upgradeSparkInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  upgradeSparkInst.frustumCulled = false;
-  upgradeSparkInst.count = 0;
+  configureDynamicInstances(upgradeSparkInst);
   root.add(upgradeSparkInst);
 
   const upgradeRingGeo = (ctx.ambient.upgradeRingGeo = markSharedGeometry(new RingGeometry(0.76, 1.0, 32)));
@@ -391,24 +393,15 @@ export function setupFlames(ctx: SceneContext): void {
   const flameEmberGeo = (ctx.ambient.flameEmberGeo = markSharedGeometry(new PlaneGeometry(0.11, 0.11)));
 
   const flameOuterInst = (ctx.ambient.flameOuterInst = new InstancedMesh(flameOuterGeo, matFlameOuter, MAX_ANIM_FLAMES));
-  flameOuterInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  flameOuterInst.frustumCulled = false;
-  flameOuterInst.renderOrder = 2;
-  flameOuterInst.count = 0;
+  configureDynamicInstances(flameOuterInst, 2);
   const flameCoreInst = (ctx.ambient.flameCoreInst = new InstancedMesh(flameCoreGeo, matFlameCore, MAX_ANIM_FLAMES));
-  flameCoreInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  flameCoreInst.frustumCulled = false;
-  flameCoreInst.renderOrder = 3;
-  flameCoreInst.count = 0;
+  configureDynamicInstances(flameCoreInst, 3);
   const flameCoalInst = (ctx.ambient.flameCoalInst = new InstancedMesh(flameCoalGeo, matFlameCoal, MAX_ANIM_FLAMES));
   flameCoalInst.frustumCulled = false;
   flameCoalInst.renderOrder = 1;
   flameCoalInst.count = 0;
   const flameEmberInst = (ctx.ambient.flameEmberInst = new InstancedMesh(flameEmberGeo, matFlameEmber, MAX_ANIM_FLAMES * EMBERS_PER_FLAME));
-  flameEmberInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  flameEmberInst.frustumCulled = false;
-  flameEmberInst.renderOrder = 4;
-  flameEmberInst.count = 0;
+  configureDynamicInstances(flameEmberInst, 4);
   root.add(flameCoalInst, flameOuterInst, flameCoreInst, flameEmberInst);
 }
 
@@ -462,9 +455,7 @@ export function setupBiomeParticles(ctx: SceneContext): void {
     depthWrite: false,
   }));
   const biomeParticleInst = (ctx.ambient.biomeParticleInst = new InstancedMesh(biomeParticleGeo, biomeParticleMat, MAX_BIOME_PARTICLES));
-  biomeParticleInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  biomeParticleInst.frustumCulled = false;
-  biomeParticleInst.count = 0;
+  configureDynamicInstances(biomeParticleInst);
   root.add(biomeParticleInst);
 
   ctx.ambient.biomeParticleSlots = Array.from({ length: MAX_BIOME_PARTICLES }, (_, i) => ({
