@@ -6,6 +6,7 @@ import "./hide-seek.css";
 export interface HideSeekCardProps {
   readonly round: HideSeekRoundSnapshot;
   readonly foundTotal: number;
+  readonly noPartner?: boolean | undefined;
   readonly locale: string | undefined;
   readonly onContinue: () => void;
   readonly onCancelRound?: (() => void) | undefined;
@@ -15,6 +16,7 @@ export interface HideSeekCardProps {
 export function HideSeekCard({
   round,
   foundTotal,
+  noPartner,
   locale,
   onContinue,
   onCancelRound,
@@ -46,13 +48,17 @@ export function HideSeekCard({
       </div>
 
       <p className="the-world-hide-seek-clue">
-        {isSeeking
+        {noPartner
           ? isEn
-            ? `${who} is hiding nearby. ${clueText}`
-            : `${who}가 해바라기 사이에 숨었어요. ${clueText}`
-          : isEn
-            ? `You found ${who}! Every round picks a fresh spot in the sunflower field.`
-            : `${who}를 찾았어요! 매 판 해바라기밭의 다른 자리에 숨어요.`}
+            ? "Everyone is busy working right now. Come back when a monggle is resting!"
+            : "지금은 모든 몽글이 일하는 중이에요. 쉬는 몽글이 생기면 다시 놀아 보세요."
+          : isSeeking
+            ? isEn
+              ? `${who} is hiding nearby. ${clueText}`
+              : `${who}가 해바라기 사이에 숨었어요. ${clueText}`
+            : isEn
+              ? `You found ${who}! Every round picks a fresh spot in the sunflower field.`
+              : `${who}를 찾았어요! 매 판 해바라기밭의 다른 자리에 숨어요.`}
       </p>
 
       <div className="the-world-hide-seek-actions">
@@ -61,7 +67,7 @@ export function HideSeekCard({
             {isEn ? "End round" : "그만 찾기"}
           </button>
         ) : null}
-        {!isSeeking && onPlayAgain ? (
+        {!isSeeking && !noPartner && onPlayAgain ? (
           <button type="button" className="the-world-hide-seek-btn is-primary" onClick={onPlayAgain}>
             {isEn ? "Play again" : "한 판 더"}
           </button>

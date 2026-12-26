@@ -1,6 +1,8 @@
 import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
 import { landmarkRestActivity } from "./landmark-rest/index.js";
+import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
+import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 
 /**
  * 「더 월드」 명소·광장 놀이 활동 등록부.
@@ -10,6 +12,8 @@ import { landmarkRestActivity } from "./landmark-rest/index.js";
  */
 export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   landmarkRestActivity,
+  sunflowerHideSeekActivity,
+  landmarkThoughtsActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);
