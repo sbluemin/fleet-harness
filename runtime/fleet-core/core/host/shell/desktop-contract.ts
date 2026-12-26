@@ -23,6 +23,11 @@ interface DesktopMutationDeps extends DesktopHttpDeps {
   readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
+function rejectDesktopRequest(deps: DesktopHttpDeps, res: http.ServerResponse, status: number, error: string): true {
+  deps.writeJson(res, status, { error });
+  return true;
+}
+
 const desktopStrictGet = catalogEntry("Desktop", "GET", "origin-strict");
 const desktopStrictPut = catalogEntry("Desktop", "PUT", "origin-strict");
 const desktopStrictPost = catalogEntry("Desktop", "POST", "origin-strict");
@@ -53,13 +58,11 @@ export function createDesktopWindowCommandRouter(deps: DesktopWindowCommandRoute
   return async ({ req, res, pathname }) => {
     if (pathname !== DESKTOP_WINDOW_COMMAND_PATH && pathname !== DESKTOP_WINDOW_COMMAND_EVENTS_PATH) return false;
     if (!deps.isAuthorized(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     if (pathname === DESKTOP_WINDOW_COMMAND_EVENTS_PATH) {
       if (req.method !== "GET") {
-        deps.writeJson(res, 405, { error: "Method not allowed" });
-        return true;
+        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
       }
       deps.subscribe(req, res);
       return true;
@@ -69,13 +72,11 @@ export function createDesktopWindowCommandRouter(deps: DesktopWindowCommandRoute
       return true;
     }
     if (req.method !== "POST") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     const body = await deps.readJsonBody<unknown>(req);
     if (!isDesktopWindowCommandSnapshot(body) || body.command === null) {
-      deps.writeJson(res, 400, { error: "invalid_desktop_window_command" });
-      return true;
+      return rejectDesktopRequest(deps, res, 400, "invalid_desktop_window_command");
     }
     deps.requestCommand(req, body.command, body.spaceId);
     deps.writeNoContent(res);
@@ -108,31 +109,26 @@ export function createDesktopScreenPermissionRouter(deps: DesktopScreenPermissio
   return async ({ req, res, pathname }) => {
     if (pathname !== DESKTOP_SCREEN_PERMISSION_PATH) return false;
     if (!deps.isLoopback(req)) {
-      deps.writeJson(res, 404, { error: "not_found" });
-      return true;
+      return rejectDesktopRequest(deps, res, 404, "not_found");
     }
     if (req.method === "GET") {
       // 미리보기가 읽는 쪽. 루프백 위에서 같은 출처임이 확인된 요청만 통과한다.
       if (!deps.isAuthorized(req)) {
-        deps.writeJson(res, 401, { error: "unauthorized" });
-        return true;
+        return rejectDesktopRequest(deps, res, 401, "unauthorized");
       }
       const body: DesktopScreenPermissionSnapshot = { reason: deps.getReason() };
       deps.writeJson(res, 200, body);
       return true;
     }
     if (req.method !== "PUT") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     if (!deps.isShellReport(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     const body = await deps.readJsonBody<unknown>(req);
     if (!isDesktopScreenPermissionSnapshot(body)) {
-      deps.writeJson(res, 400, { error: "invalid_desktop_screen_permission" });
-      return true;
+      return rejectDesktopRequest(deps, res, 400, "invalid_desktop_screen_permission");
     }
     deps.setReason(body.reason);
     deps.writeNoContent(res);
@@ -236,17 +232,14 @@ export function createDesktopShellRouter(deps: DesktopShellRouteDeps): (context:
       return true;
     }
     if (req.method !== "PUT") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     if (!deps.isAuthorized(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     const body = await deps.readJsonBody<unknown>(req);
     if (!isDesktopShellSnapshot(body)) {
-      deps.writeJson(res, 400, { error: "invalid_desktop_shell" });
-      return true;
+      return rejectDesktopRequest(deps, res, 400, "invalid_desktop_shell");
     }
     deps.setShell(req, body);
     deps.onPublished?.(req);
@@ -427,17 +420,14 @@ export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context:
   return async ({ req, res, pathname }) => {
     if (pathname === DESKTOP_THEME_OVERLAY_PATH) {
       if (req.method !== "PUT") {
-        deps.writeJson(res, 405, { error: "Method not allowed" });
-        return true;
+        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
       }
       if (!deps.isAuthorized(req)) {
-        deps.writeJson(res, 401, { error: "unauthorized" });
-        return true;
+        return rejectDesktopRequest(deps, res, 401, "unauthorized");
       }
       const body = deps.readJsonBody ? await deps.readJsonBody<unknown>(req) : null;
       if (!isDesktopThemeOverlayRequest(body)) {
-        deps.writeJson(res, 400, { error: "invalid_desktop_theme_overlay" });
-        return true;
+        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_theme_overlay");
       }
       deps.setTransparentOverlay?.(req, body.transparent);
       if (deps.writeNoContent) {
@@ -450,12 +440,10 @@ export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context:
     }
     if (pathname !== DESKTOP_THEME_PATH && pathname !== DESKTOP_THEME_EVENTS_PATH) return false;
     if (req.method !== "GET") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     if (!deps.isAuthorized(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     const snapshot = desktopThemeSnapshot(deps.getTheme(), deps.getFonts?.(), {
       transparentOverlay: deps.isTransparentOverlay?.(req) ?? false,
@@ -495,12 +483,10 @@ export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (contex
   return ({ req, res, pathname }) => {
     if (pathname !== DESKTOP_UPDATE_PATH && pathname !== DESKTOP_UPDATE_EVENTS_PATH) return false;
     if (req.method !== "GET") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     if (!deps.isAuthorized(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     const snapshot: DesktopUpdateRequestSnapshot = { requestedVersion: null, requestId: null };
     if (pathname === DESKTOP_UPDATE_PATH) {
@@ -634,8 +620,7 @@ export function createDesktopShellUpdateRouter(deps: DesktopShellUpdateRouteDeps
   return async ({ req, res, pathname }) => {
     if (!paths.has(pathname)) return false;
     if (!deps.isAuthorized(req)) {
-      deps.writeJson(res, 401, { error: "unauthorized" });
-      return true;
+      return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     if (pathname === DESKTOP_SHELL_UPDATE_PATH) {
       if (req.method === "GET") {
@@ -643,13 +628,11 @@ export function createDesktopShellUpdateRouter(deps: DesktopShellUpdateRouteDeps
         return true;
       }
       if (req.method !== "PUT") {
-        deps.writeJson(res, 405, { error: "Method not allowed" });
-        return true;
+        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
       }
       const body = await deps.readJsonBody<unknown>(req);
       if (!isDesktopShellUpdateSnapshot(body)) {
-        deps.writeJson(res, 400, { error: "invalid_desktop_shell_update" });
-        return true;
+        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_shell_update");
       }
       deps.setUpdate(req, body);
       deps.writeNoContent(res);
@@ -661,21 +644,18 @@ export function createDesktopShellUpdateRouter(deps: DesktopShellUpdateRouteDeps
         return true;
       }
       if (req.method !== "POST") {
-        deps.writeJson(res, 405, { error: "Method not allowed" });
-        return true;
+        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
       }
       const body = await deps.readJsonBody<unknown>(req);
       if (!isDesktopShellUpdateCommandRequest(body)) {
-        deps.writeJson(res, 400, { error: "invalid_desktop_shell_update_command" });
-        return true;
+        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_shell_update_command");
       }
       deps.requestCommand(req, body.command);
       deps.writeNoContent(res);
       return true;
     }
     if (req.method !== "GET") {
-      deps.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
+      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
     deps.subscribeCommand(req, res, deps.getCommand(req));
     return true;

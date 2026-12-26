@@ -42,6 +42,10 @@ export interface QuotaSummarySource {
 
 export type ModelQuotaSummary = QuotaSummaryDto & { readonly revalidating?: boolean };
 
+function rejectQuotaRequest(ctx: QuotaRouteContext, res: http.ServerResponse, status: number, error: string): void {
+  ctx.host.http.writeJson(res, status, { error });
+}
+
 function rejectUnlessJsonPost(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -74,12 +78,10 @@ export async function handleSummary(
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (req.method !== "GET") {
-    ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" });
-    return;
+    return rejectQuotaRequest(ctx, res, 405, "method_not_allowed");
   }
   if (!ctx.host.security.isTerminalAuthorized(req)) {
-    ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
-    return;
+    return rejectQuotaRequest(ctx, res, 401, "unauthorized");
   }
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const force = url.searchParams.get("force") === "1";
@@ -113,8 +115,7 @@ export async function handleAntigravityRefresh(
     body = null;
   }
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
-    ctx.host.http.writeJson(res, 400, { error: "invalid_refresh_request" });
-    return;
+    return rejectQuotaRequest(ctx, res, 400, "invalid_refresh_request");
   }
   const provider = await antigravity.refresh();
   ctx.host.http.writeJson(res, 200, provider);
@@ -180,18 +181,15 @@ export async function handleSpendBudget(
     body = null;
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    ctx.host.http.writeJson(res, 400, { error: "invalid_budget_request" });
-    return;
+    return rejectQuotaRequest(ctx, res, 400, "invalid_budget_request");
   }
   const fields = Object.keys(body);
   if (fields.length !== 1 || !("usd" in body)) {
-    ctx.host.http.writeJson(res, 400, { error: "invalid_budget_request" });
-    return;
+    return rejectQuotaRequest(ctx, res, 400, "invalid_budget_request");
   }
   const usd = (body as { readonly usd?: unknown }).usd;
   if (usd !== null && typeof usd !== "string") {
-    ctx.host.http.writeJson(res, 400, { error: "invalid_budget_request" });
-    return;
+    return rejectQuotaRequest(ctx, res, 400, "invalid_budget_request");
   }
   let result: { readonly status: number; readonly payload: unknown };
   try {
@@ -240,28 +238,23 @@ export async function handleProviderLogin(
 ): Promise<void> {
   // 중계할 때는 로컬 출처로 바뀐다. 그 전에 원 요청의 리스너·출처를 반드시 확인한다.
   if ((provider === "antigravity" || (provider === "claude" && (action === "auth" || action === "logout"))) && !ctx.host.isLocalCliRequest(req)) {
-    ctx.host.http.writeJson(res, 403, { error: "local_only" });
-    return;
+    return rejectQuotaRequest(ctx, res, 403, "local_only");
   }
   if (!loginActionsOf(provider).includes(action)) {
-    ctx.host.http.writeJson(res, 404, { error: "not_found" });
-    return;
+    return rejectQuotaRequest(ctx, res, 404, "not_found");
   }
   let request: { readonly loginId?: string; readonly body?: Record<string, unknown> };
   if (action === "status" || action === "auth") {
     if (req.method !== "GET") {
-      ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" });
-      return;
+      return rejectQuotaRequest(ctx, res, 405, "method_not_allowed");
     }
     if (!ctx.host.security.isTerminalAuthorized(req)) {
-      ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
-      return;
+      return rejectQuotaRequest(ctx, res, 401, "unauthorized");
     }
     const loginId = new URL(req.url ?? "/", "http://localhost").searchParams.get("loginId");
     if (action === "auth") request = {};
     else if (!isLoginId(loginId)) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_login_id" });
-      return;
+      return rejectQuotaRequest(ctx, res, 400, "invalid_login_id");
     } else request = { loginId };
   } else {
     if (rejectUnlessJsonPost(req, res, ctx)) return;
@@ -272,40 +265,34 @@ export async function handleProviderLogin(
       body = null;
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
-      return;
+      return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
     }
     const fields = Object.keys(body);
     if (action === "paste") {
       // 코드는 응답·오류에 되돌려 싣지 않는다. 모양은 모델 호스트가 판정한다.
       if (fields.length !== 2 || !isLoginId(body.loginId) || typeof body.code !== "string") {
-        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
-        return;
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
       }
       request = { body: { loginId: body.loginId, code: body.code } };
     } else if (action === "cancel") {
       if (fields.length !== 1 || !isLoginId(body.loginId)) {
-        ctx.host.http.writeJson(res, 400, { error: "invalid_login_id" });
-        return;
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_id");
       }
       request = { body: { loginId: body.loginId } };
     } else if (action === "logout" && provider === "antigravity") {
       const confirmation = parseCliLogout(body);
       if (!confirmation) {
-        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
-        return;
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
       }
       request = { body: confirmation };
     } else if (provider !== "antigravity") {
       if (!parseCodexMutation(action, body) || (provider === "claude" && action === "logout" && !body.id)) {
-        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
-        return;
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
       }
       request = { body };
     } else {
       if (fields.length !== 0) {
-        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
-        return;
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
       }
       request = { body: {} };
     }
