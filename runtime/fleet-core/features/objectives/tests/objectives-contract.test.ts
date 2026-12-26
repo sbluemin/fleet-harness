@@ -19,9 +19,10 @@ import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_S
 import { boardMemoryEvidence, boardMemorySummary } from "../host/memory-board.js";
 import { imageInfo } from "../host/attachments.js";
 import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, objectiveStatus, STALL_MS, stallGate } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
+import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK } from "../host/console-tools.js";
+import { MAX_TOOL_TITLE } from "../host/schemas/types.js";
 import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
-import { createLaunchService, recipientReplyTool } from "../host/launch.js";
+import { createLaunchService, recipientReplyTool, type LaunchService } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, createSwarmCommanderMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES, FLEET_SWARM_COMMANDER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "../host/store.js";
@@ -513,6 +514,34 @@ describe("Objectives contract", () => {
     launch.objectiveRecordPurged("completion-recovery");
     expect(fs.existsSync(h.objectiveFile("completion-recovery"))).toBe(false);
     launch.dispose();
+  });
+
+  it("registers once across concurrent requests and restart, enforcing ownership and retry content", async () => {
+    const h = harness(undefined, { modern: true });
+    const body = { commodoreId: "c1", requestId: "receipt", title: "Review", briefing: "Check scope" };
+    const send = async (input: object, service = { store: h.store as ObjectiveStore, launch: h.launch as LaunchService }, theaters = ["t1"]) => {
+      let result: { status: number; value: unknown } | undefined;
+      const ctx = { ...h.ctx, ownedTheaterIds: () => theaters, http: { ...h.ctx.http,
+        readJsonBody: async <T,>() => input as T,
+        writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; },
+      } };
+      const route = createObjectiveRoutes(ctx, service.store, service.launch).find(r => r.name === "objective/create")!;
+      await route.handler({ req: { method: "POST" } as never, res: {} as never, pathname: route.name });
+      return result;
+    };
+    const [first, second] = await Promise.all([send(body), send(body)]);
+    const [objectiveId] = h.savedIds();
+    expect(first).toEqual({ status: 200, value: { objectiveId } });
+    expect(second).toEqual(first);
+    expect(await send(body)).toEqual(first);
+    const restarted = h.restart();
+    expect(await send(body, restarted)).toEqual(first);
+    expect(restarted.store.find(objectiveId!)).toMatchObject({ hasSession: false, theaterId: "t1", addedBy: null, note: body.briefing });
+    expect(await send({ ...body, briefing: "Different" })).toMatchObject({ status: 409, value: { error: "request_conflict" } });
+    expect(await send({ ...body, theaterId: "t2" }, restarted, ["t1", "t2"])).toMatchObject({ status: 409, value: { error: "request_conflict" } });
+    expect(await send({ ...body, theaterId: "other" })).toMatchObject({ status: 409, value: { error: "theater_not_owned" } });
+    expect(await send({ ...body, requestId: "new" }, restarted, ["t1", "t2"])).toMatchObject({ status: 409, value: { error: "theater_required" } });
+    expect(h.savedIds()).toEqual([objectiveId]);
   });
 
   // 새 보관 왕복은 옛 removed 파일의 기간 만료·생성 응답 손실·ID 충돌을 지나지 않는다. 이관의 독립 저장 방어다.

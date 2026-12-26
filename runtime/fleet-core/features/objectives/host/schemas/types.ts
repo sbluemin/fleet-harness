@@ -240,3 +240,12 @@ const _objectiveSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof voyageCriterionSchema>, VoyageCriterionInput>,
 ] = [true, true, true, true, true, true, true, true, true, true];
 void _objectiveSchemasMatchProtocol;
+
+/** 목표 등록·보드 도구 제목 상한(문자 단위). 사람이 화면에서 쓰는 MAX_TITLE(120)은 건드리지 않는다. */
+export const MAX_TOOL_TITLE = 20;
+export const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
+  if (Array.from(value).length > MAX_TOOL_TITLE) {
+    ctx.addIssue({ code: "too_big", origin: "string", maximum: MAX_TOOL_TITLE, inclusive: true, input: value });
+  }
+}).describe("Max 20 chars.");
+export const boardBrief = z.string().max(20_000);

@@ -26,7 +26,7 @@ import {
   OBJECTIVE_PHONE_HANDOFF_VERSION,
   sanitizePhoneHandoffText,
 } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
-import { criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
+import { toolTitle, boardBrief, criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
  * 브라우저가 부르는 라우트. 전부 POST + JSON, 같은 origin 의 Console 만 지난다(`isTerminalAuthorized`).
@@ -298,6 +298,25 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     // 완료는 보관하지 않는다 — 완료 목표 중 사람이 따로 보관해 /state 에서 빠진 것만 담는다. 폰 지휘관 목록 끝의 「보관한 완료 N」 접기가 그 목표들을 읽기 전용으로 다시 연다.
     { name: "finished", method: "POST", summary: "Read the completed objectives of a Commodore that a person archived (completion itself does not archive), most recent first (the phone's archived completed section).", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => ({ objectives: store.all().filter((item) => item.commodoreId === commodoreId && item.archived === true && !!item.done && !item.removed && item.recorded !== false).sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0)) })) },
     // 따로 만든 Objective 도 목표다 — 화면이 처음 보는 에이전트 Objective 을 목표 모양으로 받아 간다.
+    { name: "objective/create", method: "POST", summary: "Register a human objective without starting it.", handler: json(z.object({
+      commodoreId: ids, requestId: ids, title: toolTitle, briefing: boardBrief.default(""), theaterId: ids.optional(),
+    }).strict(), async ({ commodoreId, requestId, title, briefing, theaterId }) => {
+      const owned = ctx.ownedTheaterIds?.(commodoreId) ?? [];
+      if (theaterId === undefined && owned.length > 1) throw new ObjectiveStoreError("theater_required");
+      if (theaterId !== undefined && !owned.includes(theaterId)) throw new ObjectiveStoreError("theater_not_owned");
+      const target = theaterId ?? owned[0] ?? "";
+      // 응답을 잃어 재전송해도 같은 사령관의 같은 목표를 찾는다. 생성과 저장은 첫 await 전에 끝난다.
+      const hex = createHash("sha256").update(JSON.stringify(["objectives.register", commodoreId, requestId])).digest("hex");
+      const objectiveId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const created = await launch.create({
+        objectiveId, commodoreId, title, note: briefing, theaterId: target, theaterIdSpecified: !!target,
+      }, { actor: "human" });
+      if (created.commodoreId !== commodoreId || created.title !== title || created.note !== briefing ||
+          (target ? created.theaterId !== target : store.pending(objectiveId)?.theaterIdExplicit)) {
+        throw new ObjectiveStoreError("request_conflict");
+      }
+      return { objectiveId };
+    }) },
     { name: "objective/get", method: "POST", summary: "Read one objective (any agent Objective of the Theater).", handler: json(objectiveRef, ({ objectiveId }) => { prStatus?.refresh(objectiveId); const found = store.find(objectiveId); if (!found) throw new ObjectiveStoreError("unknown_objective"); return objective(found); }) },
     // 라우팅 확인 스위치는 사람의 개시 방식이라 지휘관이 일하는 동안에도 받고, 지휘관에게 알릴 편집도 아니다.
     { name: "objective/patch", method: "POST", summary: "Edit an objective (its title is its Commander Objective's).", handler: json(objectiveRef.extend({ patch: patchObjectiveSchema }), actions.patch) },

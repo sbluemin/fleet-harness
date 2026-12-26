@@ -599,6 +599,14 @@ export function fillCommodoreComposerDraft(
   }
 }
 
+/** 첨부·인용을 제외한 대화 초안의 평문만 읽는다. */
+export function useCommodoreComposerText(commodoreId: string): string {
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const draft = commodoreDraft(commodoreId, undefined, undefined, server);
+  const { text, references } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  return referencePlainText(text, references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title })));
+}
+
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
 export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStore | null): boolean {
   if (!theaterId) return false;
