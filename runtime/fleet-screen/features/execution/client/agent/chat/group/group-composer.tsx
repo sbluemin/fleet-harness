@@ -1,5 +1,5 @@
 import { DeliveryNotice } from "../../../composer-primitives/delivery-notice.js";
-import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../../composer-primitives/message-delivery.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../../composer-primitives/message-delivery.js";
 import { parseClipboardComposerNodes } from "../../../composer-primitives/rich-editor-model.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
@@ -422,6 +422,10 @@ function readCliModelForTarget(cliTarget: string | undefined): string | undefine
 interface GroupDeckBridge {
   onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
   getPendingImeDeckCommit: () => (() => void) | null;
+}
+
+function deliveryNodes({ text, data }: DeliveryDraft) {
+  return (data && parseClipboardComposerNodes(data)) || nodesFromPlainText(text);
 }
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
@@ -938,13 +942,16 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         : sentTo.kind === "all" ? { kind: "all" } : { kind: "commodore" };
     const flight = groupTarget.kind === "commodore" ? null : beginSend(capsuleRef.current);
     const clientSendId = flight?.clientSendId ?? (delivery ? crypto.randomUUID() : undefined);
+    const original = { text, data: JSON.stringify(sentNodes) };
     const restore = () => {
       if (!delivery) return;
       if (draft.read().textRevision === sentRevision) draft.update({ text, nodes: sentNodes, target: sentTo });
-      else delivery.keepRejected(sentText);
+      else delivery.keepRejected(original);
     };
     let entryId: string | undefined;
-    if (delivery) draft.update({ text: "", nodes: [], target: null });
+    const parked = delivery?.begin(original);
+    if (parked) setNodes(deliveryNodes(parked));
+    else if (delivery) draft.update({ text: "", nodes: [], target: null });
     setBusy(true);
     setNotice(null);
     try {
@@ -975,7 +982,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     } catch (error) {
       if (error instanceof DeliveryReturned) {
         if (!draft.read().text) draft.update({ text, nodes: sentNodes, target: sentTo });
-        else delivery?.keepRejected(sentText);
+        else delivery?.keepRejected(original);
         return;
       }
       if (error instanceof DeliveryDismissed) {
@@ -1052,7 +1059,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
-      <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} />
+      <DeliveryNotice delivery={delivery} hasDraft={!!text} language={language} editor={{
+        read: () => ({ text: draft.read().text, data: JSON.stringify(draft.read().nodes) }),
+        write: next => setNodes(deliveryNodes(next)),
+        blocked: !!attachments.length || hasQuotes || !!mode,
+      }} />
       {notice ? <ComposerNotice
         tone={notice.tone}
         text={notice.text}

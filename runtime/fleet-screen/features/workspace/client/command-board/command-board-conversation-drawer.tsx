@@ -351,6 +351,9 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
           onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
           <h3><SwarmGlyph mode={objective.executionMode} />{t("commandBoard.chat.title")}</h3>
           <span className="command-board-chat-people">{participants.map((speaker) => speaker.name).join(" · ")}</span>
+          {!decisionsOnly && <JumpToLatest language={language} onClick={() => {
+            if (list.current) followEnd(list.current);
+          }} />}
           <button type="button" className="command-board-chat-filter" role="switch" aria-checked={decisionsOnly}
             onClick={() => { prependHeight.current = null; remember(); drawer.setDecisionsOnly(!decisionsOnly); }}>
             {t("commandBoard.chat.only")}<span aria-hidden="true" />
@@ -408,9 +411,6 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
             })}</div>
           </OpenUIPluginBoundary>}
         </div>
-        {!decisionsOnly && <JumpToLatest language={language} onClick={() => {
-          if (list.current) followEnd(list.current);
-        }} />}
       </section>
     </div>
     <ConversationComposer recipient={name} objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
@@ -443,7 +443,7 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
     <footer ref={footer} className="command-board-sheet-footer">
       {(error || settingError) && <p className="command-board-error" role="alert">{error || settingError}</p>}
       {flow}
-      <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
+      <DeliveryNotice delivery={delivery} editor={draft.editor} hasDraft={!!text.trim()} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
       {stop}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}

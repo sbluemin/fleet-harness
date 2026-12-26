@@ -1,8 +1,8 @@
-import { readConversationDraft, saveConversationDraft } from "../../../commodore/client/conversation-draft.js";
+import { captureConversationDraft, restoreConversationDraft, readConversationDraft, saveConversationDraft } from "../../../commodore/client/conversation-draft.js";
 import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
-import { DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
@@ -153,13 +153,18 @@ function createQuickDraft(key: string, server: ServerStore | null) {
       return () => { subscribers.delete(notify); };
     },
     drawer: createConversationDrawer(),
+    editor: {
+      read: () => captureConversationDraft(current),
+      write: (draft: DeliveryDraft) => update({ ...current, ...restoreConversationDraft(draft) }),
+    },
     edit: (value: string | CommodoreReferenceValue) => update({
       ...current, ...(typeof value === "string" ? { text: value, references: [] } : value),
     }),
     async send(dispatch: (value: CommodoreReferenceValue) => Promise<void>, preset?: string) {
       if (current.sending || delivery?.busy) return false;
       const sent = current;
-      const next = { ...(preset === undefined ? { text: "", references: [] } : sent), sending: true };
+      const parked = delivery?.begin(preset === undefined ? captureConversationDraft(sent) : { text: preset }, preset !== undefined);
+      const next = { ...(preset !== undefined ? sent : parked ? restoreConversationDraft(parked) : { text: "", references: [] }), sending: true };
       update(next);
       try {
         await dispatch({ text: (preset ?? sent.text).trim(), references: preset === undefined ? sent.references : [] });
@@ -169,12 +174,12 @@ function createQuickDraft(key: string, server: ServerStore | null) {
           throw error;
         }
         const restore = preset === undefined && !(error instanceof DeliveryDismissed);
-        if (restore && current !== next) delivery?.keepRejected(sent.text);
-        update({ ...(restore && current === next ? sent : current), sending: false });
+        if (restore && (current !== next || parked)) delivery?.keepRejected(captureConversationDraft(sent));
+        update({ ...(restore && !parked && current === next ? sent : current), sending: false });
         throw error;
       }
       // 같은 문장을 다시 입력해도 다른 편집이다. 즉시 전송 칩은 입력 중인 문장을 소비하지 않는다.
-      const unchanged = current === next;
+      const unchanged = current === next && !parked;
       update({ ...current, sending: false });
       return unchanged;
     },

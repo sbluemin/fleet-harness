@@ -1739,6 +1739,10 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(draft.attachments.ids()).toEqual(["third"]);
 
     // A failure during Hangul composition leaves the composer alone until the syllable is finished
+    act(() => {
+      draft.setReport(report);
+      draft.set({ text: `${M} 또 다음`, references: [bori] });
+    });
     await enter();
     act(() => {
       input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -1754,5 +1758,25 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     expect(draft.read().text).toBe("한");
     expect(host.textContent).toContain("또 다음");
+
+    // Sending the newer draft cannot consume the refused message or its linked context.
+    await enter();
+    await settle(true);
+    expect(messages.at(-1)).toMatchObject({ text: "한" });
+    expect(messages.at(-1)).not.toHaveProperty("reportRef");
+    act(() => { draft.set({ text: "작성 중", references: [] }); });
+    const restore = [...host.querySelectorAll("button")].find(button => button.textContent === "불러오기");
+    await act(async () => { restore!.click(); });
+    expect(draft.read()).toMatchObject({ text: `${M} 또 다음`, references: [bori], report });
+    act(() => { draft.set({ text: `${M} 고친 글`, references: [bori] }); });
+    await enter();
+    await settle(true);
+    expect(messages.at(-1)).toMatchObject({
+      text: `${M} 고친 글`, references: [{ id: bori.id, kind: "commodore" }],
+      reportRef: { seq: report.seq, delegationId: report.delegationId },
+    });
+    expect(messages.at(-1)!.receiptKey).not.toBe(messages[2]!.receiptKey);
+    expect(draft.read()).toMatchObject({ text: "작성 중", references: [], report: null });
+    expect(host.textContent).not.toContain("또 다음");
   });
 });

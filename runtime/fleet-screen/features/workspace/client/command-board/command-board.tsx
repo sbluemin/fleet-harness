@@ -3009,7 +3009,12 @@ function CommandBoardCard({
   const quickEnabled = onQuickOpenChange !== undefined && onQuickDispatch !== undefined;
   const quickActive = quickEnabled && quickOpen;
   const quickMotion = usePresenceMotion(quickActive, EXIT_MOTION_FALLBACK_MS);
-  const delivery = useMessageDelivery(dispatching || quickActive ? cardDraftKey(item.commodoreId, item.id) : null);
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const room = cardDraftKey(item.commodoreId, item.id);
+  const tracked = dispatching || quickActive || !!server?.conversations?.readDelivery(room);
+  const delivery = useMessageDelivery(tracked ? room : null);
+  // 닫힌 카드에서도 복구한 접수 기록을 대화에 연결하고 다음 초안은 건드리지 않는다.
+  const closedDraft = delivery && !quickActive ? getQuickDraft(room, server) : null;
   const openChat = () => onSelect(openButtonRef.current, { decisionsOnly: false });
   // 미확정 원문은 한 곳에서만 다룬다. 접수 뒤에는 원문으로 가는 기존 기록 줄이 맡는다.
   const phase = delivery?.read()?.phase;
@@ -3281,7 +3286,7 @@ function CommandBoardCard({
         </div>
       ) : null}
 
-      {!quickActive && delivery && phase !== "accepted" && <DeliveryNotice delivery={delivery} language={language} openChat={openChat} />}
+      {!quickActive && delivery && phase !== "accepted" && <DeliveryNotice delivery={delivery} hasDraft={!!closedDraft?.read().text} language={language} openChat={openChat} />}
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
       {pendingDispatch ? (
         <div className="command-board-dispatch-bar" data-sent={!dispatching && !pendingTargetCol} role="status">
@@ -3586,7 +3591,7 @@ function CommandBoardQuickTray({
         })}
       </div>
 
-      {delivery?.read()?.phase !== "accepted" && <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} openChat={onChat} />}
+      {delivery?.read()?.phase !== "accepted" && <DeliveryNotice delivery={delivery} editor={draft.editor} hasDraft={!!text.trim()} language={language} openChat={onChat} />}
       <div className="command-board-quick-composer">
         <CommodoreReferenceInput
           ref={inputRef}

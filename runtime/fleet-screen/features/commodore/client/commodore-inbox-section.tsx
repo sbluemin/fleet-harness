@@ -1,6 +1,6 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
-import { DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { readConversationDraft, saveConversationDraft } from "./conversation-draft.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
+import { captureConversationDraft, restoreConversationDraft, readConversationDraft, saveConversationDraft } from "./conversation-draft.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
@@ -767,6 +767,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     });
     draft.update({ text: next.text, references, textRevision: previous.textRevision + 1 });
   };
+  const restoreDraft = (value: DeliveryDraft) => {
+    const { text, references } = restoreConversationDraft(value);
+    draft.update({ text, references, textRevision: draft.read().textRevision + 1 });
+  };
   const setSending = (value: boolean) => draft.update({ sending: value });
   const setBudgetNotice = (value: CommodoreComposerDraft["budgetNotice"]) => draft.update({ budgetNotice: value });
   const openChromeSettings = useOpenFleetChromeSettings();
@@ -921,7 +925,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     setSending(true);
     const ids = draft.attachments.ids();
     const outgoingReferences = sent.references.map(outgoingReference);
-    if (delivery) draft.update({ text: "", references: [] });
+    const original = captureConversationDraft(sent);
+    const parked = delivery?.begin(original);
+    if (parked) restoreDraft(parked);
+    else if (delivery) draft.update({ text: "", references: [] });
     const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId, delivery });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
@@ -930,7 +937,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       finish();
       if (error instanceof DeliveryReturned) {
         if (!draft.read().text) draft.update({ text: sent.text, references: sent.references });
-        else delivery?.keepRejected(sent.text);
+        else delivery?.keepRejected(original);
         return;
       }
       if (error instanceof DeliveryDismissed) {
@@ -940,7 +947,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       }
       if (delivery && sent.text) {
         if (draft.read().textRevision === sent.textRevision) draft.update({ text: sent.text, references: sent.references });
-        else delivery.keepRejected(sent.text);
+        else delivery.keepRejected(original);
       }
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
@@ -1022,7 +1029,11 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   );
   return (
     <>
-    <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={commodoreLanguage()} />
+    <DeliveryNotice delivery={delivery} hasDraft={!!text} language={commodoreLanguage()} editor={{
+      read: () => captureConversationDraft(draft.read()),
+      write: restoreDraft,
+      blocked: !!attachments.length || !!quotes.length,
+    }} />
     {typeof budgetNotice === "object" && budgetNotice !== null ? <ComposerNotice
       tone="warn"
       text={ct("composer.deck.chromeReferenceDisconnected")}
