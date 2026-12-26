@@ -485,6 +485,12 @@
   transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
 }
 
+/* 퀵 입력의 높이는 안쪽이 스스로 펴지며 바뀐다. 카드가 따로 뒤따르면 그동안 입력창이 카드 밖에 놓인다. */
+.companion-chat-shell.companion-chat-card[data-form="quick"][data-moves]:not([data-gesture]) {
+  justify-content: flex-end;
+  transition: none;
+}
+
 /* 퀵 입력에서 넓어질 때 머리와 대화는 카드가 자란 뒤에 나온다. 먼저 나오면 아직 작은 카드에서 입력창과 겹친다. */
 .companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
 /* 대화의 여백이 아직 작은 카드에서 입력창을 아래로 밀어내지 않게 한다. 넘치는 것은 위로 간다. */

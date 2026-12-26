@@ -1325,7 +1325,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (quickStage === "waiting") {
       quickStage = "unveiled";
       unveilChat();
-      quickShownTimer = setTimeout(showQuick, DRAWN_MS);
+      // 바쁜 Windows에서는 창이 화면에 오르기까지 두세 장이 더 걸린다. 말을 먼저 거두면 그사이가 빈다.
+      quickShownTimer = setTimeout(showQuick, platform === "win32" ? DRAWN_MS * 3 : DRAWN_MS);
       return;
     }
     quickStage = "shown";
