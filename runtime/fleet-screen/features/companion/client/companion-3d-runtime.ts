@@ -32,6 +32,7 @@ import type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
   CompanionAdmiralSpec,
+  CompanionAnchorPoint,
   CompanionBehaviorPreferences,
   CompanionChatOpenMode,
   CompanionChatRequest,
@@ -208,7 +209,8 @@ export type CompanionChatSubject = CompanionNoticeTarget & { readonly connection
 
 export interface Companion3dRuntimeHandle {
   syncAdmiral(spec: CompanionAdmiralSpec | null): void;
-  setWorkArea(area: CompanionWorkArea): void;
+  /** 끄는 중에 모니터를 넘었으면 새 작업 영역에서의 커서를 함께 준다. */
+  setWorkArea(area: CompanionWorkArea, dragPointer?: { readonly x: number; readonly y: number } | null): void;
   setTheme(theme: "dark" | "light"): void;
   setFuzz(fuzz: number): void;
   setVisible(visible: boolean): void;
@@ -1117,6 +1119,12 @@ export function createCompanion3dRuntime(
     return hit;
   };
 
+  const anchorAt = (pose: CompanionActorPoseState, hit: Pick<CompanionActorProjection, "hitX" | "hitY">): CompanionAnchorPoint => ({
+    x: Math.max(0, Math.min(simulation.workArea.width, Math.round(hit.hitX))),
+    y: Math.max(0, Math.min(simulation.workArea.height, Math.round(hit.hitY))),
+    actorSize: pose.actorSizePx,
+  });
+
   const requestChat = (open?: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null => {
     const pose = simulation.getPose();
     if (!pose) return null;
@@ -1129,11 +1137,7 @@ export function createCompanion3dRuntime(
     const openMode = notice ? notice.kind === "ask" ? "ask" : "chat" : open as CompanionChatOpenMode | undefined;
     const request: CompanionChatRequest = {
       connectionId: notice?.connectionId ?? pose.spec.connectionId,
-      anchor: {
-        x: Math.max(0, Math.min(simulation.workArea.width, Math.round(hit.hitX))),
-        y: Math.max(0, Math.min(simulation.workArea.height, Math.round(hit.hitY))),
-        actorSize: pose.actorSizePx,
-      },
+      anchor: anchorAt(pose, hit),
       openAsk: openMode === "ask" || (openMode === undefined
         && notices.some((item) => item.kind === "ask" && item.connectionId === pose.spec.connectionId)),
       ...(openMode !== undefined ? { openMode } : {}),
@@ -1622,9 +1626,14 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     },
 
-    setWorkArea(area) {
+    setWorkArea(area, dragPointer) {
       if (disposed) return;
-      const changed = simulation.setWorkArea(area);
+      const held = dragPointer && activeGesture?.dragging ? activeGesture : null;
+      const changed = simulation.setWorkArea(
+        area,
+        held ? { x: dragPointer!.x + held.offsetX, y: dragPointer!.y + held.offsetY } : undefined,
+      );
+      if (held) lastPointerPos = dragPointer!;
       const nextDpr = resolveBaseDpr(area.scaleFactor);
       const rescaled = nextDpr !== baseDpr;
       baseDpr = nextDpr;
@@ -1784,7 +1793,9 @@ export function createCompanion3dRuntime(
         // 끌기는 자리만 옮기고 대화를 열지 않는다.
         const position = simulation.endDrag();
         options.onDragStateChange?.(false);
-        if (position) options.callbacks?.onPositionChange?.(position);
+        const pose = simulation.getPose();
+        // 마지막으로 그린 자리는 놓으며 안으로 들어오기 전의 것일 수 있다.
+        if (position && pose) options.callbacks?.onPositionChange?.(position, anchorAt(pose, pose));
         dirty = true;
         ensureFrameScheduled();
         updatePointerHitAt(clientX, clientY, false);

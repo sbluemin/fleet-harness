@@ -247,6 +247,8 @@ export type OwnScreenCompanionPort = Pick<
   | "resetPosition"
   | "setPreferences"
   | "selectDisplay"
+  | "dragToDisplay"
+  | "displayDrawn"
   | "setPointerPassthrough"
   | "talk"
   | "setQuickSize"
@@ -941,6 +943,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.selectDisplay(displayId);
       return { ok: true as const };
     },
+
+    "companion.dragToDisplay": ({ displayId }) => deps.companion?.dragToDisplay(displayId) ?? { ok: true as const },
+
+    "companion.displayDrawn": () => deps.companion?.displayDrawn() ?? { ok: true as const },
 
     "streamSender.reportCapabilities": ({ capabilities }) => {
       if (deps.streamSender) return deps.streamSender.reportCapabilities(capabilities);
