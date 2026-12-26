@@ -204,6 +204,8 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   let to = first;
   shell.dataset.flowMoving = "true";
   let dealt = false;
+  /** 펼친 조각의 복사본. 놓인 뒤에는 진짜 조각이 보이므로 스스로 사라진다. */
+  let placed: readonly HTMLElement[] = [];
   let ended = false;
   let timer = 0;
   /** 시간축은 끝났지만 제독이 아직 날고 있다. */
@@ -352,6 +354,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
       play(element, [{ opacity: 0 }, { opacity: 1 }], dealAt + FADE_MS, FADE_MS, "ease-out", "backwards");
     }
     const ghosts = pieces.map((piece) => ghostOf(piece, target));
+    placed = ghosts.map(({ outer }) => outer);
     pieces.forEach(({ element, box, head }, index) => {
       const { outer, inner } = ghosts[index]!;
       const { dx, dy } = toHand(box);
@@ -424,6 +427,8 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
       lift();
       if (to !== first) veil = curtain(from === "flow" ? flow : chat);
       else if (!dealt) veil = curtain(target);
+      // 되돌리면 펼치던 화면은 곧바로 가려진다. 먼저 놓인 조각도 복사본으로 다시 서 있어야 한꺼번에 사라졌다 나타나지 않는다.
+      for (const outer of placed) outer.style.opacity = to === first ? "" : "1";
       for (const animation of running) animation.updatePlaybackRate(to === first ? 1 : -1);
       if (managed) steer();
       schedule();
