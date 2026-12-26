@@ -9,9 +9,10 @@ export const CONSULT_ANSWER_SOURCE = "Distinguish your opinion from existing req
 /** 답 알림. 본문을 싣지 않는다 — 보드에 둔 답을 매 턴 요구처럼 다시 넣지 않기 위해서다. */
 /** 자문 답 알림. 추가 의견 없음은 그 자문 이후 보드 결정이 바뀐 경우에만 결정 읽기를 붙인다. */
 export function consultationNotice(kind: "advice" | "no-additional-advice", consultId: string, decisionsUpdated = false): string {
-  if (kind === "advice") return `Consultation ${consultId}: Read the reply, sources, and any updated decisions in objective_read.`;
+  const read = `objective_read(${JSON.stringify({ consultId })})`;
+  if (kind === "advice") return `Read the reply, sources and any updated decisions via ${read}.`;
   return decisionsUpdated
-    ? `Consultation ${consultId}: No additional advice. Read updated decisions in objective_read.`
+    ? `No additional advice. Read updated decisions via ${read}.`
     : `Consultation ${consultId}: No additional advice.`;
 }
 
