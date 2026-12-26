@@ -1517,7 +1517,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setChatBackgroundThrottling(chatWindow, true);
     try {
       // macOS 패널은 내용물이 보인 채 숨기면 blur 페이드가 남아 먼저 투명하게 내린다.
-      if (platform === "darwin") chatWindow.setOpacity?.(0);
+      // showChatInactive 모드는 재오픈 시 veilChat을 건너뛰므로 투명 상태로 남지 않게 제외한다.
+      if (platform === "darwin" && !deps.showChatInactive) chatWindow.setOpacity?.(0);
       chatWindow.hide();
     } catch {
       // 이미 숨겨졌을 수 있다.
@@ -1868,6 +1869,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
     if (!skipVeil && !deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
+    else if (platform === "darwin" && !chatWindow.isVisible() && chatVeilTimer === null && deckVeilTimer === null) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") placeDeck();
     else placeCard(bounds, !chatWindow.isVisible());
 
