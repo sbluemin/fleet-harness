@@ -142,6 +142,11 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
     case "tool-result": {
       // 플릿 크롬이 끊겨 도구가 거절됐으면 그 턴에 한 줄만 세운다 — 화면이 그 자리에 설정 → 브라우저 바로가기를 단다.
       // `turn` 을 달지 않는다: 턴 실패(turn_failed) 판정은 이 줄과 무관하다.
+      const busy = !event.ok && event.summary?.match(/"error"\s*:\s*"(chrome_shared_in_use|tab_in_use)"/)?.[1];
+      if (busy) {
+        entries.push({ kind: "session-error", id, at, objectiveId, speaker, code: busy });
+        break;
+      }
       if (!event.ok && isChromeDisconnectedResult(event.summary)) {
         const chromeId = `session-error:${objectiveId}:${CHROME_DISCONNECTED_CODE}:${turn ?? row.seq}`;
         if (entries.some((entry) => entry.id === chromeId)) return state;

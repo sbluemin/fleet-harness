@@ -8,8 +8,9 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { capturePreview, endRecordingRender, releaseTabState, runAction, stopPreview } from "./actions.js";
+import { capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
+import { assertControl, forgetHandoff, syncHandoff } from "./handoff.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
 const VALID_GROUP_COLORS = new Set([
@@ -53,10 +54,12 @@ const opaqueByChrome = new Map();
  * @type {Map<string, string>}
  */
 const currentTabByParticipant = new Map();
+// A hint for duplicate URLs only. Never resolve an action against this map.
+const previousTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -300,8 +303,10 @@ function dropTabRecord(chromeTabId) {
   tabQueues.delete(chromeTabId);
   if (opaqueId) {
     tabsByOpaque.delete(opaqueId);
-    for (const [key, val] of currentTabByParticipant.entries()) {
-      if (val === opaqueId) currentTabByParticipant.delete(key);
+    for (const selections of [currentTabByParticipant, previousTabByParticipant]) {
+      for (const [key, val] of selections) {
+        if (val === opaqueId) selections.delete(key);
+      }
     }
   }
 }
@@ -340,12 +345,16 @@ async function resolveTargetTab(caller, input, options = {}) {
 
   const tab = await getChromeTabSafe(rec.chromeTabId);
   if (!tab) {
+    const replacement = rec.replacementId;
+    const sleeping = replacement != null && await getChromeTabSafe(replacement);
+    if (sleeping?.discarded && canAccess(caller, rec, sleeping)) throw new Error("tab_discarded");
     dropTabRecord(rec.chromeTabId);
     await persistSessionState();
     throw new Error("tab_closed");
   }
 
   assertAccess(caller, rec, tab);
+  if (tab.discarded && !options.allowDiscarded) throw new Error("tab_discarded");
   return { rec, tab };
 }
 
@@ -407,7 +416,9 @@ async function ensureAiGroupForTab(caller, input, rec = null, creating = false) 
   });
 }
 
-function overlayBlockReason({ url, pendingUrl, status }) {
+function overlayBlockReason({ id, url, pendingUrl, status, discarded }) {
+  if (discarded) return "tab_discarded";
+  if (pendingDialog(id)) return "dialog_pending";
   if (!url || url === "about:blank") {
     if (pendingUrl) return isRestrictedUrl(pendingUrl) ? "restricted_page" : "loading";
     if (!url && status === "loading") return "loading";
@@ -416,7 +427,7 @@ function overlayBlockReason({ url, pendingUrl, status }) {
 }
 
 // A navigation or a new controller can supersede an injection while its favicon settles.
-function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
+function refreshControlOverlay(tab, entry, cursor = null) {
   const { id, url, favIconUrl } = tab;
   const reason = overlayBlockReason(tab);
   // Keep the response URL paired with the document that determined its overlay state.
@@ -430,6 +441,7 @@ function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
   const pending = Promise.all([
     syncOverlay(id, { url, label: entry.label, x: cursor?.x, y: cursor?.y, kind: cursor?.kind ?? "move" }),
     applyActiveFavicon(id, { url, favIconUrl }),
+    syncHandoff(id),
   ]).then(([sync]) => {
     const current = controlByChromeTab.get(id);
     if (!current) {
@@ -455,6 +467,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   if (requireSelection) assertPageSelected(caller, rec, tab);
   // Replace control atomically before waiting on any overlay scripts.
   const releasing = releaseParticipantTabControl(owner, participant, new Set([chromeTabId]));
+  previousTabByParticipant.delete(participantKey(owner, participant));
   currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
   const label = groupByKey.get(groupKey)?.title ?? "Fleet";
   const prev = controlByChromeTab.get(chromeTabId);
@@ -465,7 +478,8 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     restrictToGroup: caller.restrictToGroup,
     label,
     previewId: prev?.previewId ?? crypto.randomUUID(),
-    cursor: prev?.cursor ?? null,
+    activity: prev?.activity,
+    activityLabel: prev?.activityLabel,
     overlayUrl: "",
     overlayActive: false,
     overlayReason: null,
@@ -536,6 +550,8 @@ function formatTabSummary(tab, rec, owner, participant, groupTitles) {
     title: typeof tab.title === "string" ? tab.title : "",
     url: typeof tab.url === "string" ? tab.url : "",
     active: Boolean(tab.active),
+    ...(tab.discarded ? { discarded: true } : {}),
+    ...(pendingDialog(tab.id) ? { dialogPending: true } : {}),
     windowId: tab.windowId,
     groupId: typeof tab.groupId === "number" && tab.groupId >= 0 ? tab.groupId : null,
     groupTitle,
@@ -569,6 +585,7 @@ async function handleTabsContext(caller, all = false) {
     loadGroupTitles(),
   ]);
   const currentOpaque = currentTabByParticipant.get(participantKey(owner, participant)) ?? null;
+  const previousTabId = previousTabByParticipant.get(participantKey(owner, participant));
   const liveChromeIds = new Set();
   const formatted = [];
   for (const tab of tabs) {
@@ -587,6 +604,7 @@ async function handleTabsContext(caller, all = false) {
   await persistSessionState();
   return {
     tabs: formatted,
+    ...(formatted.some((tab) => tab.id === previousTabId) ? { previousTabId } : {}),
     currentTabId: formatted.some((tab) => tab.id === currentOpaque) ? currentOpaque : null,
     activeGroup: groupByKey.get(groupKey)?.title ?? null,
   };
@@ -634,7 +652,7 @@ async function handleTabsCreate(caller, input) {
 
 async function handleTabsSelect(caller, input) {
   const { owner, participant } = caller;
-  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true });
+  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true, allowDiscarded: input.show === true });
   assertTabControlAvailable(tab.id, owner, participant);
   const groupState = await ensureAiGroupForTab(caller, input, rec);
   const updated = input.show === true ? await chrome.tabs.update(tab.id, { active: true }) : tab;
@@ -655,10 +673,11 @@ async function handleTabsSelect(caller, input) {
 
 async function handleTabsClose(caller, input) {
   const { owner, participant } = caller;
-  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true });
+  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true, allowDiscarded: true });
   assertTabControlAvailable(tab.id, owner, participant);
 
   if (!rec.createdByAi && input.force !== true) throw new Error("chrome_user_tab_protected");
+  await assertControl(tab.id);
   await chrome.tabs.remove(tab.id);
   dropTabRecord(tab.id);
   updateActiveGroupCache();
@@ -666,7 +685,7 @@ async function handleTabsClose(caller, input) {
   return { closed: true, tabId: rec.opaqueId };
 }
 
-async function handleRelease(owner, participant, groupKey = null) {
+async function handleRelease(owner, participant, groupKey = null, turn = false) {
   const isFullDisconnect = owner === "*" && participant === "*";
   for (const batch of batches) {
     const match = groupKey ? batch.groupKey === groupKey : batch.owner === owner;
@@ -674,19 +693,25 @@ async function handleRelease(owner, participant, groupKey = null) {
       batch.cancelled = true;
     }
   }
-  const releasedCount = await releaseParticipantTabControl(owner, participant, null, groupKey);
-  if (isFullDisconnect) {
-    currentTabByParticipant.clear();
-  } else if (participant === "*") {
-    for (const [key, id] of currentTabByParticipant) {
-      const rec = tabsByOpaque.get(id);
-      if (key.startsWith(`${owner}\0`) || (groupKey && (rec?.groupKey === groupKey || rec?.groupedByKey === groupKey))) {
-        currentTabByParticipant.delete(key);
+  // Drop selection before asynchronous overlay teardown, never after a new selection.
+  const key = participantKey(owner, participant);
+  const previous = turn && currentTabByParticipant.get(key);
+  for (const selections of [currentTabByParticipant, previousTabByParticipant]) {
+    if (isFullDisconnect) {
+      selections.clear();
+    } else if (participant === "*") {
+      for (const [entry, id] of selections) {
+        const rec = tabsByOpaque.get(id);
+        if (entry.startsWith(`${owner}\0`) || (groupKey && (rec?.groupKey === groupKey || rec?.groupedByKey === groupKey))) {
+          selections.delete(entry);
+        }
       }
+    } else {
+      selections.delete(key);
     }
-  } else {
-    currentTabByParticipant.delete(participantKey(owner, participant));
   }
+  if (previous) previousTabByParticipant.set(key, previous);
+  const releasedCount = await releaseParticipantTabControl(owner, participant, null, groupKey);
   await persistSessionState();
   return { released: releasedCount, reason: isFullDisconnect ? "disconnected" : "released" };
 }
@@ -711,6 +736,7 @@ async function handleCleanup({ owner, groupKey }, wholeGroup) {
     if (rec.createdByAi) {
       if (wholeGroup ? rec.groupKey !== groupKey : rec.owner !== owner) continue;
       try {
+        await assertControl(chromeTabId);
         await chrome.tabs.remove(chromeTabId);
         closedTabs++;
       } catch {
@@ -765,6 +791,7 @@ function extractCursorMeta(result) {
     return {
       value: cleaned,
       cursor: {
+        activityLabel: raw.activityLabel,
         x: raw.x,
         y: raw.y,
         kind: raw.kind === "click" ? "click" : "move",
@@ -791,12 +818,13 @@ async function handlePreview(owner, participant, input) {
   };
   const tab = await canPreview();
   if (!tab) return null;
-  if (input.frame !== true) return { tabId };
+  const preview = control.activity ? { tabId, activity: control.activity, activityLabel: control.activityLabel } : { tabId };
+  if (input.frame !== true) return preview;
   const data = await capturePreview(target, isCurrent, {
     mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
   });
   if (!await canPreview()) return null;
-  return data ? { tabId, data } : { tabId };
+  return data ? { ...preview, data } : preview;
 }
 
 // Recording follows one uninterrupted control lease, never the next selected
@@ -837,6 +865,21 @@ function assertPageSelected(caller, rec, tab) {
   }
 }
 
+// Classify actions without using their arguments as preview text.
+function previewActivity(action, input, value) {
+  if (action === "form_input" || (action === "act" && input.action === "fill") ||
+      (action === "computer" && input.action === "type")) return "input";
+  if (action === "act" && input.action === "click") {
+    if (value?.input?.tag === "a") return "link";
+    if (value?.input?.tag === "button") return "button";
+    return "click";
+  }
+  if (action === "computer" && input.action === "scroll") return "scroll";
+  if (["read_page", "get_page_text", "observe", "find"].includes(action)) return "read";
+  if (action === "capture") return "capture";
+  return undefined;
+}
+
 async function handlePageAction(caller, action, input) {
   const { owner, participant } = caller;
   const { rec, tab } = await resolveTargetTab(caller, input);
@@ -851,7 +894,8 @@ async function handlePageAction(caller, action, input) {
 
     let rawResult;
     try {
-      rawResult = await runAction(tab.id, action, input ?? {});
+      const answer = action === "computer" && ["accept_dialog", "dismiss_dialog"].includes(input.action);
+      rawResult = (!answer && pendingDialog(tab.id)) || await runAction(tab.id, action, input ?? {});
     } catch (err) {
       const latestTab = await getChromeTabSafe(tab.id);
       if (
@@ -885,7 +929,8 @@ async function handlePageAction(caller, action, input) {
       throw new Error("chrome_tab_outside_group");
     }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error(latestTab ? "chrome_control_released" : "tab_closed");
-    if (cursor) control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
+    control.activity = previewActivity(action, input, value);
+    control.activityLabel = cursor?.activityLabel;
     if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
 
     await persistSessionState();
@@ -894,9 +939,10 @@ async function handlePageAction(caller, action, input) {
 
   // Recording keeps sampling during input and waits. Queue competing
   // screenshots before acquiring control so hidden CSS cannot affect them.
-  const takesShot = action === "capture" || (action === "act" && input.observe === "screenshot")
+  // CDP can restore old viewport metrics when an in-flight screenshot completes.
+  const queueWithCapture = action === "resize_window" || action === "capture" || (action === "act" && input.observe === "screenshot")
     || (action === "computer" && ["screenshot", "zoom"].includes(input.action));
-  return withQueue(tabQueues, tab.id, () => takesShot ? withQueue(captureQueues, tab.id, perform) : perform());
+  return withQueue(tabQueues, tab.id, () => queueWithCapture ? withQueue(captureQueues, tab.id, perform) : perform());
 }
 
 async function handleBatch(caller, input, batch) {
@@ -922,6 +968,9 @@ async function handleBatch(caller, input, batch) {
         ...caller,
       });
       results.push({ index: i, name: stepName, value });
+      if (value?.dialog?.status === "pending") {
+        return { results, completed: i, stoppedAt: i, dialog: value.dialog };
+      }
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       results.push({ index: i, name: stepName, error });
@@ -1023,7 +1072,7 @@ async function dispatchCommand(cmd) {
   const participant = normalizeParticipant(cmd.participant);
 
   if (action === "release") {
-    return await handleRelease(owner || "*", participant || "*");
+    return await handleRelease(owner || "*", participant || "*", null, input.reason === "turn");
   }
   if (!owner) {
     throw new Error("owner_required");
@@ -1110,9 +1159,17 @@ function installChromeListeners() {
   if (listenersInstalled) return;
   listenersInstalled = true;
 
+  globalThis.chrome?.tabs?.onReplaced?.addListener((added, removed) => {
+    // A discard can replace the native ID. Diagnose stale selections without
+    // transferring ownership or control to a different tab.
+    const rec = tabsByOpaque.get(opaqueByChrome.get(removed));
+    if (rec) rec.replacementId = added;
+  });
+
   if (globalThis.chrome?.tabs?.onRemoved?.addListener) {
     chrome.tabs.onRemoved.addListener((tabId) => {
       if (typeof tabId !== "number") return;
+      forgetHandoff(tabId);
       dropTabRecord(tabId);
       updateActiveGroupCache();
       void persistSessionState();
@@ -1122,7 +1179,10 @@ function installChromeListeners() {
   if (globalThis.chrome?.tabs?.onUpdated?.addListener) {
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       const ctrl = controlByChromeTab.get(tabId);
-      if (!ctrl) return;
+      if (!ctrl) {
+        if (changeInfo.status === "complete") void syncHandoff(tabId, false);
+        return;
+      }
       if (changeInfo.status === "loading" || changeInfo.url) stopPreview(tabId);
       const rec = tabsByOpaque.get(opaqueByChrome.get(tabId));
       if (rec && tab && !canAccess(ctrl, rec, tab)) {

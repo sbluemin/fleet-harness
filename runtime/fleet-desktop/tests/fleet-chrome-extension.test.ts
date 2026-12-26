@@ -33,7 +33,11 @@ async function worker() {
     if (!item) throw new Error("closed");
     return { ...tab, ...item };
   };
-  let saved = {};
+  const saved: Record<string, unknown> = {};
+  type Receiver = (message: object, sender: object, reply: (ok: boolean) => void) => void;
+  let receive!: Receiver;
+  const handoff = (id: number, pause: boolean) => new Promise<boolean>(reply =>
+    receive({ type: "fleet-handoff", pause }, { frameId: 0, tab: { id } }, reply));
   const executeScript = vi.fn(async ({ args }: { args?: unknown[] }) => args?.length === 0 ? [{ result: tab.hidden }] : []);
   const captureVisibleTab = vi.fn();
   const screenshot = vi.fn(async () => ({ data: "/9j/2Q==" }));
@@ -72,7 +76,12 @@ async function worker() {
       get: async (id: number) => groups.get(id),
       update: async (id: number, info: { title: string }) => { groups.set(id, { id, ...info }); },
     },
-    storage: { session: { get: async () => saved, set: async (value: object) => { saved = structuredClone(value); } } },
+    runtime: { onMessage: { addListener(fn: Receiver) { receive = fn; } } },
+    storage: { session: {
+      get: async () => saved,
+      set: async (value: object) => { Object.assign(saved, structuredClone(value)); },
+      remove: async (key: string) => { delete saved[key]; },
+    } },
     scripting: { executeScript, insertCSS: vi.fn(), removeCSS: vi.fn() },
     debugger: { attach, detach, sendCommand, onEvent: { addListener(fn: typeof emit) { emit = fn; } } },
   });
@@ -88,8 +97,22 @@ async function worker() {
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
   const visibility = (visible: boolean) => emit({ tabId: next }, "Page.screencastVisibilityChanged", { visible });
   const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
-  return { groupRemoved: (id: number) => removed({ id }), visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  return { handoff, groupRemoved: (id: number) => removed({ id }), visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
+
+it("protects a person's tab across worker restart until control is returned and edits are reviewed", async () => {
+  const w = await worker();
+  const { tabId } = await w.create();
+  await w.handoff(1, true);
+  await w.reload();
+  await w.call("tabs_select", { tabId });
+  const input = { action: "type", text: "unwanted" };
+  await expect(w.call("computer", input)).rejects.toThrow("human_in_control");
+  await expect(w.call("tabs_close", { tabId })).rejects.toThrow("human_in_control");
+  await w.handoff(1, false);
+  await expect(w.call("computer", input)).rejects.toThrow("handoff_review_required");
+  expect(w.sendCommand).not.toHaveBeenCalledWith(expect.anything(), "Input.insertText", expect.anything());
+});
 
 it("previews only the controlled tab without clipping or focusing it, even in the background", async () => {
   const w = await worker();

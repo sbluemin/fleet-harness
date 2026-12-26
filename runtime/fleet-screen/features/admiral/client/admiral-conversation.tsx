@@ -1,3 +1,4 @@
+import { ChromeContention, isChromeContention } from "../../browser/client/chrome-contention.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -842,6 +843,12 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
           break;
         // 사령관 대화와 같이 일반 도구 호출 행은 숨기고, 플릿 크롬 단절 거절만 턴당 1회 복구 줄로 표시한다.
         case "tool":
+          if (entry.ok === false && isChromeContention(entry.error)) {
+            out.push({ kind: "note", id: "chrome:" + entry.seq, at: entry.at, text: "",
+              render: <ChromeContention code={entry.error} scope="admiral" at={entry.at} language={language} />,
+            });
+            break;
+          }
           if (entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE && chromeNoteTurn !== (entry.turnId ?? `seq:${entry.seq}`)) {
             chromeNoteTurn = entry.turnId ?? `seq:${entry.seq}`;
             out.push({

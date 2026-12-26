@@ -1,6 +1,7 @@
 import { RESULT_LIMITS } from "../features/objectives/shared/results.js";
 
 // Target identities belong to the Browser and Computer Use channels, never to the codec.
+export const DESKTOP_RECORD_MAX_SEGMENTS = 16;
 export const DESKTOP_RECORD_MAX_MS = 10_000;
 export const DESKTOP_RECORD_MAX_EDGE = 1280;
 export const DESKTOP_RECORD_MAX_BYTES = RESULT_LIMITS.imageBytes;
@@ -23,16 +24,18 @@ export type DesktopRecordCommand =
   | { readonly action: "stop" | "cancel"; readonly id: string };
 export type DesktopRecordReply =
   | { readonly status: "started" | "cancelled" }
-  | {
-    readonly status: "stopped";
-    readonly webpBase64: string;
-    readonly width: number;
-    readonly height: number;
-    readonly frames: number;
-    readonly durationMs: number;
-    readonly maxCaptureGapMs?: number;
-    readonly captureGaps?: readonly DesktopRecordCaptureGap[];
-  };
+  | (DesktopRecordClip & { readonly previousSegments?: readonly DesktopRecordClip[]; readonly truncated?: true });
+
+export interface DesktopRecordClip {
+  readonly status: "stopped";
+  readonly webpBase64: string;
+  readonly width: number;
+  readonly height: number;
+  readonly frames: number;
+  readonly durationMs: number;
+  readonly maxCaptureGapMs?: number;
+  readonly captureGaps?: readonly DesktopRecordCaptureGap[];
+}
 
 function integer(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
@@ -58,6 +61,12 @@ export function isDesktopRecordReply(input: unknown): input is DesktopRecordRepl
   if (!input || typeof input !== "object") return false;
   const reply = input as Partial<DesktopRecordReply>;
   if (reply.status !== "stopped") return reply.status === "started" || reply.status === "cancelled";
+  return (reply.truncated === undefined || reply.truncated === true) && validClip(reply) && (reply.previousSegments === undefined ||
+    (Array.isArray(reply.previousSegments) && reply.previousSegments.length < DESKTOP_RECORD_MAX_SEGMENTS &&
+      reply.previousSegments.every((clip) => clip?.status === "stopped" && clip.previousSegments === undefined && validClip(clip))));
+}
+
+function validClip(reply: Partial<DesktopRecordClip>): boolean {
   return integer(reply.width, 1, DESKTOP_RECORD_MAX_EDGE) && integer(reply.height, 1, DESKTOP_RECORD_MAX_EDGE)
     && integer(reply.frames, 1, DESKTOP_RECORD_MAX_MS) && integer(reply.durationMs, 1, DESKTOP_RECORD_MAX_MS)
     && (reply.maxCaptureGapMs === undefined || integer(reply.maxCaptureGapMs, 0, DESKTOP_RECORD_MAX_MS))

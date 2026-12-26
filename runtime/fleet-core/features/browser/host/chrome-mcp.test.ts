@@ -264,6 +264,14 @@ describe("fleet-chrome MCP host", () => {
       expect(calls.at(-1)).toMatchObject({ ...shared, action: "tabs_context", input: {}, participant: a.participant });
       expect(calls).toContainEqual({ action: "release", input: { reason: "shared" }, owner: "commodore:cmd-1", participant: a.participant });
       expect(await b.call("tabs_context", { shared: true })).toMatchObject({ error: "chrome_shared_in_use", holder: "크롬 · Agent", retryAfterSeconds: 600 });
+      const refusedAt = Date.now();
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBe(false);
+      expect(host.sharedNotice("commodore:cmd-1", refusedAt)).toBeNull();
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt - 1)).toBeNull();
+      await a.call("tabs_context", { shared: false });
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBe(true);
+      await a.call("tabs_context", { shared: true });
+      expect(host.sharedNotice("commodore:cmd-2", refusedAt)).toBeNull();
       await b.call("navigate", { url: "https://b.example" });
       expect(calls.at(-1)).toMatchObject({ owner: "commodore:cmd-2", groupKey: "commodore:cmd-2", restrictToGroup: false });
 
@@ -302,6 +310,7 @@ describe("fleet-chrome MCP host", () => {
     let tabs: object[] = [];
     let currentTabId: string | null = null;
     let selectError: string | undefined;
+    let releasing: Promise<void> | undefined;
     let page = {};
     const answer = (action: string, input: Record<string, unknown>): FleetChromeResult => {
       if (action === "tabs_context") return { value: { tabs, currentTabId, activeGroup: group } };
@@ -309,6 +318,10 @@ describe("fleet-chrome MCP host", () => {
       return { value: action === "tabs_create" ? { tabId: "new", url: input.url } : { ok: true } };
     };
     const { host, calls } = makeFixture({ runImpl: async ({ action, input }) => {
+      if (action === "release" && releasing) {
+        await releasing;
+        currentTabId = null;
+      }
       if (action !== "browser_batch") return answer(action, input as Record<string, unknown>);
       const actions = (input as { actions: { name: string; input: Record<string, unknown> }[] }).actions;
       return { value: { results: actions.map((step, index) => ({ index, name: step.name, ...answer(step.name, step.input) })), completed: actions.length } };
@@ -362,6 +375,21 @@ describe("fleet-chrome MCP host", () => {
       currentTabId = "selected";
       expect(await run("navigate", { url })).toEqual({ ok: true });
       expect(sent()).toEqual(["tabs_context", "navigate"]);
+
+      currentTabId = "free";
+      expect(await run("navigate", { url })).toMatchObject({ reused: true, tabId: "free" });
+      expect(sent()).toEqual(["tabs_context", "tabs_select"]);
+      await run("navigate", { url: "reload" });
+      expect(sent()).toEqual(["navigate"]);
+
+      // Legacy extensions finish clearing the selection asynchronously.
+      let finish!: () => void;
+      releasing = new Promise<void>((resolve) => { finish = resolve; });
+      session.endTurn();
+      const next = run("tabs_context", {});
+      await new Promise((resolve) => setImmediate(resolve));
+      finish();
+      expect(await next).toMatchObject({ currentTabId: null });
     } finally {
       await host.dispose();
     }
@@ -578,14 +606,16 @@ describe("Fleet Chrome preview lifecycle", () => {
       await vi.advanceTimersByTimeAsync(75);
       const compact = relay.previewFrame(id, { mode: "unknown", maxWidth: "9999", maxHeight: "320" });
       expect(requests[0]!.command.input).toEqual({ frame: true, mode: "compact", maxWidth: 640, maxHeight: 320 });
-      await reply(requests.shift()!, tab);
+      await reply(requests.shift()!, { ...tab, activity: "input" });
       expect(await compact).toBeUndefined();
+      expect(relay.previews()[0]).toMatchObject({ tabId: id, chromeActivity: "input" });
       // Opening the lightbox skips the compact cooldown, but never a pending capture.
       const oversized = relay.previewFrame(id, expanded);
       expect(requests[0]!.command.input).toEqual({ frame: true, mode: "expanded", maxWidth: 1920, maxHeight: 1080 });
       const large = Buffer.concat([bytes.subarray(0, 3), Buffer.alloc(700 * 1024), bytes.subarray(2)]);
-      await reply(requests.shift()!, { ...tab, data: large.toString("base64") });
+      await reply(requests.shift()!, { ...tab, activity: "private page text", data: large.toString("base64") });
       expect(await oversized).toBeUndefined();
+      expect(relay.previews()[0]?.chromeActivity).toBeUndefined();
       expect(await relay.previewFrame(id, expanded)).toBeUndefined();
       expect(requests).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(190);
