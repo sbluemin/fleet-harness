@@ -40,9 +40,10 @@ import { CommodoreCreateModal } from "../../../../features/commodore/client/comm
 import { installAdmiralState, readAdmiralSnapshot, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
-import { bindFlowWindow, closeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { bindFlowWindow, closeCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshObjectiveArchive } from "../integration/objective-archive.js";
+import { matchesShortcutCommand } from "../integration/shortcut-bindings.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { CompanionChatHop, type ChatAvatarHopPhase } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
@@ -984,6 +985,12 @@ function CompanionChatApp({
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
+      // 콘솔의 ⌘B와 같은 단축키로 이 창의 플로우를 여닫는다. 갑판에서는 듣지 않는다.
+      if (!event.defaultPrevented && uiStore.get().form !== "deck" && matchesShortcutCommand(event, "console.command-board")) {
+        event.preventDefault();
+        if (!event.repeat) toggleCommandBoard();
+        return;
+      }
       if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current)) return;
       event.preventDefault();
       // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
