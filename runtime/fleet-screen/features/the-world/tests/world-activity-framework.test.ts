@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { Group, PerspectiveCamera } from "three";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  createActivityStorageReader,
   isRestingWorldMonggle,
+  type WorldActivityActionContext,
   type WorldActivityDefinition,
   type WorldActivityStorage,
   type WorldMonggleLease,
   type WorldRideHandle,
   type WorldSeatSpec,
 } from "../client/activities/activity-contract.js";
+import { WorldActivityHost } from "../client/activities/activity-host.js";
 import { createWorldActivityRuntime } from "../client/activities/activity-runtime.js";
 import type { ChoreographyDirector, LiveActorMotion } from "../client/engine/choreography-director.js";
 import { createPlayerAndCameraController } from "../client/engine/player-controller.js";
@@ -441,5 +446,115 @@ describe("world activity framework contracts", () => {
     expect(snapAfter.activityItems).toEqual({});
     expect(snapAfter.activityRecords).toEqual({});
     expect(snapAfter.activityNotes).toEqual({});
+  });
+
+  it("updates open overlay immediately when storage changes after mutate without closing the overlay", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const activity: WorldActivityDefinition = {
+      id: "craft-demo",
+      onInteract: () => {},
+      Overlay: ({ ctx }) => {
+        const count = ctx.storage.getItemCount("snack:skewer");
+        return createElement(
+          "div",
+          { "data-testid": "overlay-count" },
+          createElement("span", null, String(count)),
+          createElement(
+            "button",
+            {
+              type: "button",
+              "data-testid": "craft-btn",
+              onClick: () => {
+                void ctx.storage.mutate({ itemDeltas: [{ id: "snack:skewer", delta: 1 }] });
+              },
+            },
+            "craft",
+          ),
+        );
+      },
+    };
+
+    let items: Record<string, number> = { "snack:skewer": 1 };
+    const buildCtx = (): WorldActivityActionContext => {
+      const storage: WorldActivityStorage = {
+        ...createActivityStorageReader(items, {}, {}),
+        mutate: async (mutation) => {
+          for (const d of mutation.itemDeltas ?? []) {
+            items = { ...items, [d.id]: (items[d.id] ?? 0) + d.delta };
+          }
+          renderHost();
+          return { applied: true };
+        },
+      };
+      return {
+        playerX: 0,
+        playerZ: 0,
+        currentRegionId: null,
+        timeMode: "day",
+        nightFactor: 0,
+        weatherMode: "clear",
+        previousWeatherMode: null,
+        weatherChangedAt: 0,
+        season: "winter",
+        rainbowActive: false,
+        companionActorIds: [],
+        restingMonggleCount: 0,
+        locale: "ko",
+        storage,
+        activeSeat: null,
+        activeRideId: null,
+        activeCameraOverrideId: null,
+        restingMonggles: [],
+        activeAmbientSoundId: null,
+        unlockedAmbientSounds: [],
+        openOverlay: () => {},
+        closeOverlay: () => {},
+        setSeat: () => {},
+        startRide: () => false,
+        stopRide: () => {},
+        setCameraOverride: () => {},
+        setAmbientSound: () => {},
+        sendEngineCommand: () => {},
+        playSfx: () => {},
+        pushToast: () => {},
+      };
+    };
+
+    const renderHost = () => {
+      act(() => {
+        root.render(
+          createElement(WorldActivityHost, {
+            locale: "ko",
+            suppressed: false,
+            activeSession: { activityId: "craft-demo", spotId: "campfire" },
+            activeActivity: activity,
+            actionCtx: buildCtx(),
+            activeSeat: null,
+            seatActions: [],
+            activeRideId: null,
+            rideBannerText: null,
+            onStandUpSeat: () => {},
+            onStopRide: () => {},
+            onCloseOverlay: () => {},
+            onTriggerSeatAction: () => {},
+          }),
+        );
+      });
+    };
+
+    renderHost();
+    expect(container.querySelector('[data-testid="overlay-count"] span')?.textContent).toBe("1");
+    await act(async () => {
+      (container.querySelector('[data-testid="craft-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="overlay-count"] span')?.textContent).toBe("2");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
   });
 });

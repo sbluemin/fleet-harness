@@ -25,7 +25,7 @@ export interface WorldActivityHostProps {
   readonly suppressed: boolean;
   readonly activeSession: WorldActivityOverlaySession | null;
   readonly activeActivity: WorldActivityDefinition | null;
-  readonly actionCtx: WorldActivityActionContext;
+  readonly actionCtx: WorldActivityActionContext | null;
   readonly activeSeat: WorldSeatSpec | null;
   readonly seatActions: readonly ResolvedActivitySeatAction[];
   readonly activeRideId: string | null;
@@ -70,7 +70,7 @@ export const WorldActivityHost = memo(function WorldActivityHost({
 
   return (
     <>
-      {Overlay && activeSession ? (
+      {Overlay && activeSession && actionCtx ? (
         <Overlay session={activeSession} ctx={actionCtx} onClose={onCloseOverlay} />
       ) : null}
 

@@ -4085,14 +4085,43 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ? (WORLD_ACTIVITY_REGISTRY.byId.get(activeActivitySession.activityId) ?? null)
     : null;
 
-  const activeOverlayActionCtx = useMemo(
-    () =>
-      buildActivityActionContext(
-        activeActivitySession?.activityId ?? "",
-        activeActivitySession?.spotId ?? "",
-      ),
-    [activeActivitySession, buildActivityActionContext],
+  const restingActorsSig = useMemo(
+    () => selectRestingWorldMonggles(snapshot.actors).map((a) => a.id).join(","),
+    [snapshot.actors],
   );
+
+  const activeOverlayActionCtx = useMemo<WorldActivityActionContext | null>(() => {
+    if (!activeActivitySession) return null;
+    const base = buildActivityActionContext(
+      activeActivitySession.activityId,
+      activeActivitySession.spotId,
+    );
+    const restingCount = restingActorsSig.length > 0 ? restingActorsSig.split(",").length : 0;
+    return {
+      ...base,
+      timeMode: store.timeMode,
+      weatherMode: store.weatherMode,
+      companionActorIds: store.companionActorIds,
+      restingMonggleCount: base.restingMonggles.length > 0 ? base.restingMonggles.length : restingCount,
+      activeSeat: effectiveSeat,
+      activeRideId: activeActivityRideId,
+      activeCameraOverrideId,
+      storage: activityStorage,
+      unlockedAmbientSounds,
+    };
+  }, [
+    activeActivityRideId,
+    activeActivitySession,
+    activeCameraOverrideId,
+    activityStorage,
+    buildActivityActionContext,
+    effectiveSeat,
+    restingActorsSig,
+    store.companionActorIds,
+    store.timeMode,
+    store.weatherMode,
+    unlockedAmbientSounds,
+  ]);
 
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
