@@ -1,12 +1,12 @@
 import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "../../../objectives/client/voyage-criteria.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback, type RefObject } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
 
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { heldItemStands, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { criterionSealed, runsWithoutMissions,
   missionTitle,
   type Objective,
@@ -67,6 +67,8 @@ import { goToObjective } from "../../../objectives/client/fresh-conversation.js"
 import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { graphMissionStates } from "../../../objectives/client/mission-states.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
+import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
+import { ReviewEvidence } from "./command-board-card-sheet-review.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "../../../objectives/client/i18n/index.js";
 import { MemberRoster } from "../../../objectives/client/member-roster.js";
@@ -746,6 +748,11 @@ function ObjectiveDetailBody({
   const reviewHold = !objective.removed ? livePersonHold(objective, "review") : null;
   const followupHold = !objective.removed ? livePersonHold(objective, "followup") : null;
   const activeHolds = livePersonHolds(objective);
+  const mobile = !!useContext(CommodoreLinkNavigation);
+  const returned = mobile && !objective.removed && !objective.archived
+    ? objective.personHolds?.filter(hold => hold.settled?.outcome === "returned" &&
+      heldItemStands(objective, { target: hold.target, ...(hold.requestId ? { requestId: hold.requestId } : {}) }))
+    : undefined;
 
   const missionStates = useMemo(
     () => (missions.length > 0 ? graphMissionStates(objective, objectiveRecordOwnState) : new Map()),
@@ -778,7 +785,7 @@ function ObjectiveDetailBody({
   const missionsPct = missions.length > 0 ? Math.round((doneMissionsCount / missions.length) * 100) : 0;
   const evidenceTotalCount = (voyage ? 0 : results.length) + sharedEntries.length;
 
-  const statusLabel = objectiveStatusLabel(objective, ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
+  const statusLabel = objectiveStatusLabel(objective, mobile && criteriaHold ? ot("objectives.review.approval") : ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
     : column === "fresh" ? "commodore.panel.statusFresh" : "commodore.panel.statusRunning"), language);
   // ── 접힘: 상태별 기본값 + 사람이 바꾼 것만 저장 + 딥링크 대상 강제 펼침 ──
   const [foldOverrides, writeFoldOverrides] = useFoldOverrides(foldEntryKey(commodoreId, objective.id));
@@ -1844,6 +1851,12 @@ function ObjectiveDetailBody({
         </aside>
         <div className="command-board-sheet-main">
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 (접힘 밖) */}
+          {returned?.map(hold => (
+            <div key={hold.target} className="command-board-sheet-return" role="status">
+              <strong>{ot("objectives.review.returned")} · {t(decisionLabelKey(hold.target))}</strong>
+              <span>{hold.settled?.annotation || ot("objectives.review.noReason")}</span>
+            </div>
+          ))}
           {activeHolds.length > 0 ? (
             <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
               {activeHolds.map((hold) => (
@@ -1867,8 +1880,11 @@ function ObjectiveDetailBody({
                   ) : null}
                 </div>
               ))}
+              {mobile && reviewHold && (
+                <ReviewEvidence objective={objective} t={ot} callbacks={() => viewerCallbacks(false)} />
+              )}
               {reviewHold ? (
-                <div className="command-board-sheet-hold-inline" data-sheet-decision="review" tabIndex={-1}>
+                <div className="command-board-sheet-hold-inline" data-mobile-review={mobile || undefined} data-sheet-decision="review" tabIndex={-1}>
                   <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} />
                 </div>
               ) : null}
@@ -1880,6 +1896,9 @@ function ObjectiveDetailBody({
             </div>
           ) : null}
 
+          {mobile && !reviewHold && objective.awaitingReview && (
+            <ReviewEvidence objective={objective} t={ot} callbacks={() => viewerCallbacks(false)} />
+          )}
           {/* ① 브리핑 — 약 5.5줄로 줄이고 끝을 흐린다. 다 들어가면 흐림·꺾쇠 없음. 비었으면 제목 옆 "없음". */}
           {briefEmpty ? (
             <section ref={presence?.anchor} className="command-board-sheet-sec is-empty" data-sheet-section="brief">
