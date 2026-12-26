@@ -1,3 +1,4 @@
+import { JumpToLatest } from "./jump-to-latest.js";
 import { ChromeContention, isChromeContention } from "../../../../../browser/client/chrome-contention.js";
 import { ObjectiveIcon, SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -202,6 +203,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   const accent = useAvatarAccent(inheritAccent ? null : avatarKey);
   const scrollKey = React.useMemo<string | null>(() => {
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
+    if (commodore?.commodoreId === "admiral") return "admiral-chat";
     if (givenCommodoreId) return `commodore-chat:${givenCommodoreId}`;
     if (activeSurface && typeof activeSurface.params.taskforceId === "string" && activeSurface.params.taskforceId) {
       return `surface-chat:${activeSurface.surfaceId}:${activeSurface.params.taskforceId}`;
@@ -355,9 +357,9 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
 
   // 재진입 첫 렌더에서 저장된 스크롤 스냅숏을 바로 읽어 꼬리 대신 읽던 행 창부터 마운트한다.
   const incomingSavedScroll = appliedScrollBindingRef.current !== scrollBindingId && activeServer && scrollKey
-    ? getServerScrollMemory(activeServer).read(scrollKey)
+    ? getServerScrollMemory(activeServer).read(scrollKey) ?? activeServer.conversations?.readPosition(scrollKey)
     : null;
-  const restoreSnapshot = pendingScrollRestoreRef.current?.snapshot ?? incomingSavedScroll;
+  const restoreSnapshot = bindingSwitched ? incomingSavedScroll : pendingScrollRestoreRef.current?.snapshot ?? incomingSavedScroll;
 
   const virtualized = items.length > VIRTUALIZE_MIN_ITEMS && !findExpanded && !a11yExpanded;
   const markdownCache = React.useMemo(
@@ -623,19 +625,49 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     const captured = captureElementScrollSnapshot(log, 60);
     const effectiveFollowing = followingOverride === undefined ? captured.following : followingOverride;
     const anchor = effectiveFollowing ? null : (readCurrentVisualAnchor(log) ?? lastAnchorRef.current);
-    getServerScrollMemory(server).save(key, {
+    const position = {
       ...captured,
       following: effectiveFollowing,
       ...(anchor ? { anchorKey: anchor.key, anchorOffset: anchor.offsetTop } : {}),
-    });
+    };
+    getServerScrollMemory(server).save(key, position);
+    server.conversations?.savePosition(key, position);
   }, []);
+  // 스크롤 사건 뒤 가상 행이 교체되면 마지막으로 실제 보이는 행을 떠나기 직전에 다시 읽는다.
+  React.useLayoutEffect(() => {
+    const log = logRef.current;
+    if (!log || !activeServer || !scrollKey) return;
+    const remember = () => {
+      if (activeServerRef.current !== activeServer || scrollKeyRef.current !== scrollKey || nearBottomRef.current) return;
+      saveScrollSnapshot(activeServer, scrollKey, log, false);
+    };
+    window.addEventListener("pagehide", remember);
+    return () => {
+      window.removeEventListener("pagehide", remember);
+      remember();
+    };
+  }, [activeServer, scrollKey, saveScrollSnapshot]);
+
+  const waitingForPage = React.useRef(false);
   const tryApplyPendingScrollRestore = React.useCallback((log: HTMLElement, loading: boolean, entryCount: number, currentGrowth: string): boolean => {
     const pending = pendingScrollRestoreRef.current;
     if (!pending) return false;
+    if (waitingForPage.current) return true;
     if (log.closest("[inert]") || log.clientHeight === 0) return false;
     setFollowing(log, pending.snapshot.following);
-    if (entryCount === 0) return true;
-    if (pending.initialGrowth !== null && pending.initialGrowth !== currentGrowth) {
+    if (entryCount === 0) {
+      if (!loading) {
+        pendingScrollRestoreRef.current = null;
+        setFollowing(log, true);
+      }
+      return true;
+    }
+    // 새 메시지가 먼저 와도 기존 앵커가 가상 목록에 있다면 행이 실제로 배치될 때까지 기다린다.
+    const anchorKey = pending.snapshot.anchorKey;
+    const anchorEl = anchorKey ? rowElementsRef.current.get(anchorKey) : undefined;
+    const anchorRect = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
+    if (anchorKey && !anchorRect?.height && layoutRef.current.renderable[itemKeysRef.current.indexOf(anchorKey)]) return true;
+    if (!anchorEl && pending.initialGrowth !== null && pending.initialGrowth !== currentGrowth) {
       pendingScrollRestoreRef.current = null;
       return false;
     }
@@ -648,10 +680,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       if (!loading) pendingScrollRestoreRef.current = null;
       return true;
     }
-    const anchorKey = pending.snapshot.anchorKey;
-    const anchorEl = anchorKey ? rowElementsRef.current.get(anchorKey) : undefined;
     const logRect = log.getBoundingClientRect();
-    const anchorRect = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
     if (anchorKey && anchorRect && anchorRect.height > 0 && logRect.height > 0) {
       const targetOffset = pending.snapshot.anchorOffset ?? 0;
       const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) - targetOffset;
@@ -820,13 +849,24 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     };
   }, []);
 
+  // 읽던 행이 첫 페이지보다 오래됐으면 지목 이동처럼 최대 열 쪽까지 찾아본다.
+  const restorePages = React.useRef({ count: 0, first: "" });
+  React.useEffect(() => {
+    if (waitingForPage.current && pendingScrollRestoreRef.current && older && !older.loading) {
+      restorePages.current.count++;
+      restorePages.current.first = first ?? "";
+      older.load();
+    }
+  }, [older, first, scrollBindingId, snapshot.loading]);
+
   // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
   React.useLayoutEffect(() => {
     const log = logRef.current;
     if (!log) return;
     if (appliedScrollBindingRef.current !== scrollBindingId) {
       appliedScrollBindingRef.current = scrollBindingId;
-      const saved = activeServer && scrollKey ? getServerScrollMemory(activeServer).read(scrollKey) : null;
+      restorePages.current = { count: 0, first: "" };
+      const saved = activeServer && scrollKey ? getServerScrollMemory(activeServer).read(scrollKey) ?? activeServer.conversations?.readPosition(scrollKey) : null;
       if (saved) {
         pendingScrollRestoreRef.current = { snapshot: saved, initialGrowth: null };
         setFollowing(log, saved.following);
@@ -842,8 +882,12 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
         }
       }
     }
-    tryApplyPendingScrollRestore(log, snapshot.loading, entries.length, growth);
-  }, [activeServer, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore]);
+    const anchor = pendingScrollRestoreRef.current?.snapshot.anchorKey;
+    const pages = restorePages.current;
+    waitingForPage.current = !!(anchor && !snapshot.loading && !reveal && older && !keyToIndex.has(anchor)
+      && (older.loading || (pages.count < 10 && (pages.count === 0 || pages.first !== (first ?? "")))));
+    if (!waitingForPage.current) tryApplyPendingScrollRestore(log, snapshot.loading, entries.length, growth);
+  }, [activeServer, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore, first, keyToIndex, older, reveal]);
 
   // 이전 쪽이 앞에 붙는 경우·가상 창 이동·동적 높이 보정에서 커밋 직후 보던 줄을 지킨다.
   React.useLayoutEffect(() => {
@@ -915,7 +959,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           }
         }
       }
-    } else if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
+    } else if (!pendingScrollRestoreRef.current && before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
       height = log.scrollHeight;
       if (!nearBottomRef.current) {
         log.scrollTop += height - before.height;
@@ -1287,6 +1331,35 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     );
   };
 
+  function jumpToLatest(log: HTMLElement) {
+    cancelSendMotion();
+    endPinUntilRef.current = performance.now() + END_PIN_GRACE_MS;
+    pendingScrollRestoreRef.current = null;
+    lastAnchorRef.current = null;
+    setFollowing(log, true);
+    exitFindExpanded(log);
+    const currentLayout = layoutRef.current;
+    if (
+      virtualizedRef.current &&
+      currentLayout.lastRenderable >= 0 &&
+      (windowRangeRef.current === null || windowRangeRef.current.end < currentLayout.lastRenderable)
+    ) {
+      const tailRange = computeVirtualRange({
+        layout: currentLayout,
+        viewportHeight: log.clientHeight > 0 ? log.clientHeight : viewportMetricsRef.current.height,
+        mode: { kind: "tail" },
+      });
+      flushSync(() => {
+        windowRangeRef.current = tailRange;
+        setWindowRange(tailRange);
+      });
+    }
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    log.scrollTop = maxScroll;
+    programmaticTop.current = log.scrollTop;
+    saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, true);
+  }
+
   return (
     <div ref={chatRef} className="group-chat" data-decision-row={decisionInTop || decisionInShell ? "" : undefined} style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
@@ -1335,31 +1408,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
             if (!isEditableTarget && !target?.closest(END_KEY_OWNING_SELECTOR)) {
               const log = event.currentTarget;
               if (!log.closest("[inert]") && log.clientHeight > 0) {
-                endPinUntilRef.current = performance.now() + END_PIN_GRACE_MS;
-                pendingScrollRestoreRef.current = null;
-                lastAnchorRef.current = null;
-                setFollowing(log, true);
-                exitFindExpanded(log);
-                const currentLayout = layoutRef.current;
-                if (
-                  virtualizedRef.current &&
-                  currentLayout.lastRenderable >= 0 &&
-                  (windowRangeRef.current === null || windowRangeRef.current.end < currentLayout.lastRenderable)
-                ) {
-                  const tailRange = computeVirtualRange({
-                    layout: currentLayout,
-                    viewportHeight: log.clientHeight > 0 ? log.clientHeight : viewportMetricsRef.current.height,
-                    mode: { kind: "tail" },
-                  });
-                  flushSync(() => {
-                    windowRangeRef.current = tailRange;
-                    setWindowRange(tailRange);
-                  });
-                }
-                const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
-                log.scrollTop = maxScroll;
-                programmaticTop.current = log.scrollTop;
-                saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, true);
+                jumpToLatest(log);
                 return;
               }
             }
@@ -1472,6 +1521,9 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
         </div>
         </VirtualMarkdownCache.Provider>
       </div>
+      <JumpToLatest language={language} onClick={() => {
+        if (logRef.current) jumpToLatest(logRef.current);
+      }} />
       <div
         ref={dockRef}
         className="group-chat-dock"

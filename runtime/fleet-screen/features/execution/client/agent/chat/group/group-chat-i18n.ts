@@ -6,6 +6,7 @@ import { createTranslator } from "@fleet-console/i18n/translate";
  * 문구는 평이한 서술형이다 — 무엇이 일어났는지를 말한다.
  */
 const en = {
+  "group.latest": "Latest",
   "group.aria.log": "Group conversation",
   "group.virtual.showEarlier": "Show {count} earlier hidden items in full log",
   "group.virtual.showLater": "Show {count} later hidden items in full log",
@@ -253,6 +254,7 @@ const en = {
 export type GroupChatMessageKey = keyof typeof en;
 
 const ko: Record<GroupChatMessageKey, string> = {
+  "group.latest": "최신으로",
   "group.aria.log": "그룹 대화",
   "group.virtual.showEarlier": "숨겨진 이전 기록 {count}개 전체 펼치기",
   "group.virtual.showLater": "숨겨진 다음 기록 {count}개 전체 펼치기",

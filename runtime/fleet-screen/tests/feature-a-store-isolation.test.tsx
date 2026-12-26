@@ -15,6 +15,7 @@ import {
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
+  createFakeDeviceStorage,
   notifyActiveServerSwitchForTest,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
@@ -92,6 +93,7 @@ import { connectQuotaToolbarSetting, getQuotaToolbarSetting } from "../features/
 import { refreshAvatarBook, resolveMongleLook } from "../features/workspace/client/avatar-events.js";
 import {
   getCommandBoardState,
+  getQuickDraft,
   toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
 import { setContextFlyout, toggleContextDetail } from "../features/workspace/client/conversation/context-rail/store.js";
@@ -361,6 +363,44 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     document.body.innerHTML = "";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("restores a quick instruction only for its conversation and removes sent, discarded and revoked drafts across reloads", async () => {
+    const sessionBackend = createFakeDeviceStorage();
+    const connection = createFakeServerConnection({ id: "home" });
+    const reload = (conn = connection) => {
+      const screenStorage = createScreenStorage({ backend: createFakeDeviceStorage(), sessionBackend });
+      const server = createServerStore({ connection: conn, screenStorage });
+      return {
+        draft: getQuickDraft("card:a:one", server),
+        other: getQuickDraft("card:a:two", server),
+        close() { server.dispose(); screenStorage.dispose(); },
+      };
+    };
+    const first = reload();
+    first.draft.edit("unsent");
+    first.other.edit("discard me");
+    first.close();
+    const remote = reload(createFakeServerConnection({ id: "remote", kind: "remote" }));
+    expect(remote.draft.read().text).toBe("");
+    remote.close();
+    const second = reload();
+    expect(second.draft.read().text).toBe("unsent");
+    expect(second.other.read().text).toBe("discard me");
+    second.other.edit("");
+    await second.draft.send(async () => {});
+    second.close();
+    const third = reload();
+    expect(third.draft.read().text).toBe("");
+    expect(third.other.read().text).toBe("");
+    third.draft.edit("private");
+    connection.status.set("unauthorized");
+    expect(third.draft.read().text).toBe("");
+    third.close();
+    connection.status.set("open");
+    const fourth = reload();
+    expect(fourth.draft.read().text).toBe("");
+    fourth.close();
   });
 
   it("isolates open conversation surface, unsent drafts, quotes, terminal scroll, inbox, and group drafts across A -> B -> A", () => {

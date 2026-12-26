@@ -9,7 +9,7 @@ beforeAll(() => {
 import { createScreenStorage } from "../../../../../../core/client/src/runtime/screen-storage.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerStoreRegistry } from "../../../../../../core/client/src/runtime/server-store.js";
-import { bindActiveServerForTest, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
 import { getServerScrollMemory } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { openConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
@@ -644,7 +644,7 @@ describe("GroupConversation mount-window integration contracts", () => {
   it("restores the previously read row anchor on re-entry to a large virtualized conversation", () => {
     const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open" });
     const fake = createFakeScreenSlots({ connections: [connA] });
-    const storage = createScreenStorage({ backend: fake.storage });
+    const storage = createScreenStorage({ backend: fake.storage, sessionBackend: createFakeDeviceStorage() });
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
     const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
     const serverA = servers.get("srv-a")!;
@@ -664,13 +664,14 @@ describe("GroupConversation mount-window integration contracts", () => {
       host.remove();
     });
 
-    const renderWithRuntime = (mounted: boolean, snapshot?: ConversationLogSnapshot) => {
+    const older = { label: "Older", loading: false, load: vi.fn() };
+    const renderWithRuntime = (mounted: boolean, snapshot?: ConversationLogSnapshot, partial = false) => {
       act(() => {
         root.render(
           <ScreenRuntimeProvider value={runtime}>
             {mounted && snapshot ? (
               <ConversationCommodoreContext.Provider value="comm-1">
-                <GroupConversation snapshot={snapshot} language="en" />
+                <GroupConversation snapshot={snapshot} language="en" older={partial ? older : null} />
               </ConversationCommodoreContext.Provider>
             ) : null}
           </ScreenRuntimeProvider>,
@@ -712,6 +713,17 @@ describe("GroupConversation mount-window integration contracts", () => {
     // 재진입 직후 읽던 행이 마운트되어 있고 같은 화면 오프셋으로 복원되며 전체를 마운트하지 않는다.
     expect(log2.querySelector(`[data-virtual-key="${readKey}"]`)).not.toBeNull();
     expect(log2.querySelectorAll("[data-virtual-row]").length).toBeLessThan(45);
+    expect(Math.abs((h2.getRowViewportTop(readKey) ?? Infinity) - readOffset)).toBeLessThan(1);
+
+    // 탭을 새로고침해 메모리가 비었고 첫 페이지에 읽던 행이 없을 때도, 더 읽은 뒤 그 행을 복원한다.
+    renderWithRuntime(false);
+    getServerScrollMemory(serverA).clear();
+    renderWithRuntime(true, makeSnapshot(entries.slice(-30), { rootObjectiveId: null }), true);
+    expect(older.load).toHaveBeenCalledTimes(1);
+    const restored = host.querySelector<HTMLElement>(".group-chat-log")!;
+    h2.attach(restored);
+    renderWithRuntime(true, makeSnapshot([...entries, makeMessage(140)], { rootObjectiveId: null }));
+    h2.fireResize();
     expect(Math.abs((h2.getRowViewportTop(readKey) ?? Infinity) - readOffset)).toBeLessThan(1);
 
     // 같은 첫 번째 사령관 참여자를 공유하는 태스크포스라도 각 태스크포스별 scrollKey 를 격리해

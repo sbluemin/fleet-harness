@@ -1,3 +1,4 @@
+import { clearConversationSession, createConversationSession } from "./conversation-resume.js";
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
@@ -255,6 +256,7 @@ export interface ServerStore {
   readonly storage: KeyValueStore;
   /** 서버 데이터 탭 세션 저장소(`c:<id>:<옛 키>`). */
   readonly sessionStorage: KeyValueStore;
+  readonly conversations?: ReturnType<typeof createConversationSession>;
   isOpen(): boolean;
   isReadOnly(): boolean;
   /**
@@ -302,6 +304,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
   const storage = screenStorage.forServer(connection.id, connection.kind === "home");
   const sessionStorage = screenStorage.forServerSession(connection.id);
 
+  const conversations = createConversationSession(connection, sessionStorage, screenStorage);
   let disposed = false;
   let lastStatus: ConnectionStatus = connection.status.get();
   let epochAbort = new AbortController();
@@ -400,6 +403,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     kind: connection.kind,
     storage,
     sessionStorage,
+    conversations,
     isOpen: () => !disposed && connection.status.get() === "open",
     isReadOnly: () => connection.access.get() === "monitoring",
 
@@ -537,6 +541,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      conversations.dispose();
       unsubscribeConnectionStatus();
       haltTransports(new ConnectionClosedError(connection.id), true);
       closeAllStreams();
@@ -624,6 +629,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       if (!presentIds.has(id)) {
         storesById.delete(id);
         store.dispose();
+        clearConversationSession(store.sessionStorage);
         screenStorage.dropServer(id);
         listChanged = true;
       }

@@ -1,3 +1,4 @@
+import { parseClipboardComposerNodes } from "../../../composer-primitives/rich-editor-model.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import {
@@ -311,14 +312,23 @@ function getGroupDraftsBucket(targetStore?: ServerStore | null): GroupDraftsBuck
 }
 
 /** 실행 기능이 소유하는 서버별 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 서버·루트에 남는다. */
-function createGroupDraft(originatingStore: ServerStore | null) {
+function createGroupDraft(originatingStore: ServerStore | null, rootObjectiveId: string) {
   const attachments = createComposerAttachments({
     upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
     discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
   const selectionMemory: { current: { anchor: number; focus: number } | null } = { current: null };
-  let current: GroupComposerDraft = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+  const key = "group:" + rootObjectiveId;
+  const saved = originatingStore?.conversations?.readDraft(key);
+  const nodes = saved ? parseClipboardComposerNodes(saved) ?? [] : [];
+  const empty: GroupComposerDraft = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+  let current: GroupComposerDraft = { ...empty, text: nodesToPlainText(nodes), nodes };
   const listeners = new Set<() => void>();
+  const unsubscribe = originatingStore?.conversations?.onReset(() => {
+    selectionMemory.current = null;
+    current = { ...empty, textRevision: current.textRevision + 1 };
+    for (const listener of listeners) listener();
+  });
   return {
     attachments,
     selectionMemory,
@@ -327,12 +337,14 @@ function createGroupDraft(originatingStore: ServerStore | null) {
     update: (patch: Partial<GroupComposerDraft>) => {
       if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
+      if (patch.nodes !== undefined) originatingStore?.conversations?.saveDraft(key, current.nodes.length ? JSON.stringify(current.nodes) : null);
       for (const listener of listeners) listener();
     },
     dispose: (options?: { readonly remoteDiscard?: boolean }) => {
+      unsubscribe?.();
       attachments.dispose(options);
       selectionMemory.current = null;
-      current = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+      current = empty;
       for (const listener of [...listeners]) listener();
       listeners.clear();
     },
@@ -342,7 +354,7 @@ function createGroupDraft(originatingStore: ServerStore | null) {
 export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
   const { server: store, bucket } = groupDraftsBucket.resolve(targetStore);
   let draft = bucket.drafts.get(rootObjectiveId);
-  if (!draft) { draft = createGroupDraft(store); bucket.drafts.set(rootObjectiveId, draft); }
+  if (!draft) { draft = createGroupDraft(store, rootObjectiveId); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
 
@@ -351,7 +363,8 @@ export function disposeGroupComposerDraft(
   targetStore?: ServerStore | null,
   options?: { readonly remoteDiscard?: boolean },
 ): void {
-  const bucket = getGroupDraftsBucket(targetStore);
+  const { server, bucket } = groupDraftsBucket.resolve(targetStore);
+  server?.conversations?.saveDraft("group:" + rootObjectiveId, null);
   bucket.drafts.get(rootObjectiveId)?.dispose(options);
   bucket.drafts.delete(rootObjectiveId);
   bucket.focusListeners.delete(rootObjectiveId);

@@ -1,0 +1,21 @@
+.group-chat-latest { display: none; }
+.mobile-console [data-reading] > .group-chat-latest {
+  display: inline-flex;
+  position: absolute;
+  z-index: 6;
+  bottom: calc(var(--group-chat-dock-h, 0px) + var(--space-2));
+  right: var(--space-4);
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 40px;
+  padding-inline: var(--space-4);
+  white-space: nowrap;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  color: var(--text-on-brass);
+  background: var(--brass);
+  box-shadow: var(--shadow-soft);
+  border-radius: var(--radius-pill);
+}
+.mobile-console [data-reading] > .group-chat-latest:is(:hover, :focus-visible) { background-image: linear-gradient(var(--wash-hover), var(--wash-hover)); }
+.mobile-console [data-reading] > .group-chat-latest:focus-visible { box-shadow: var(--focus-face); }
