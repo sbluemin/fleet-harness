@@ -1341,6 +1341,22 @@ function waitForCapturePaint() {
 }
 
 async function handleCapture(tabId, input) {
+  if (input.hideOverlay !== true) return capturePage(tabId, input);
+  // Keep the live control and cursor intact. User-origin CSS also covers a
+  // replacement overlay installed by onUpdated while the screenshot runs.
+  const style = {
+    target: { tabId }, origin: "USER",
+    css: '[data-fleet-chrome-overlay="true"] { display: none !important; }',
+  };
+  await chrome.scripting.insertCSS(style);
+  try {
+    return await capturePage(tabId, input);
+  } finally {
+    await chrome.scripting.removeCSS(style);
+  }
+}
+
+async function capturePage(tabId, input) {
   let background = false;
   const region = Array.isArray(input.region) && input.region.length === 4
     ? { x: input.region[0], y: input.region[1], width: input.region[2], height: input.region[3] }
@@ -1351,7 +1367,16 @@ async function handleCapture(tabId, input) {
     const metrics = await cdpSend(tabId, "Page.getLayoutMetrics");
     const viewport = metrics?.cssVisualViewport ?? { clientWidth: 1280, clientHeight: 720 };
     const params = { format: "jpeg", quality: 75 };
-    if (region) params.clip = { ...region, scale: 1 };
+    if (region) {
+      // A region is viewport CSS pixels. CDP expects document DIPs, and
+      // applies display density itself. Keep returned geometry in CSS pixels.
+      const zoom = viewport.zoom ?? 1;
+      params.clip = {
+        x: (region.x + (viewport.pageX ?? 0)) * zoom,
+        y: (region.y + (viewport.pageY ?? 0)) * zoom,
+        width: region.width * zoom, height: region.height * zoom, scale: 1,
+      };
+    }
     background = await isDocumentHidden(tabId);
     const render = background && input.render === true;
     const shot = render
@@ -1370,7 +1395,7 @@ async function handleCapture(tabId, input) {
     // Fallback for active tab when debugger cannot attach.
     const tab = await getTabInfo(tabId);
     assertScriptableUrl(tab.url);
-    if (background || !tab.active || region) throw err;
+    if (background || !tab.active || region || input.hideOverlay === true) throw err;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
     if (!(await getTabInfo(tabId)).active) throw new Error("chrome_tab_changed");
     const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, "");

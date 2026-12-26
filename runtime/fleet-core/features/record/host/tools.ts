@@ -6,6 +6,7 @@ import {
   DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS,
   isDesktopRecordReply, type DesktopRecordCaptureGap, type DesktopRecordCommand, type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
+import type { ChromeRecording } from "../../browser/host/mcp.js";
 import type { BrowserCaller, BrowserService } from "../../browser/host/service.js";
 import type { ComputerUseService } from "../../computer-use/host/computer-use.js";
 
@@ -17,7 +18,8 @@ export interface RecordToolDeps {
 }
 export interface RecordToolCtx {
   readonly objectiveId: string | null;
-  readonly browser: BrowserCaller & { readonly browserId: string };
+  readonly browser: (BrowserCaller & { readonly browserId: string }) | null;
+  readonly chrome?: (tabId?: string) => ChromeRecording;
   readonly computer: () => { readonly owner: string; readonly actor: string } | null;
   readonly session: AbortSignal;
   readonly lifetime: AbortSignal;
@@ -26,17 +28,23 @@ export interface RecordToolCtx {
 }
 
 const start = z.object({
-  target: z.enum(["browser", "computer"]).describe("Fleet Browser tab or the current authorized Computer Use window."),
-  tabId: z.string().min(1).max(256).optional().describe("Browser only. Defaults to your current tab."),
+  target: z.enum(["browser", "chrome", "computer"]).describe("Fleet Browser tab, Fleet Chrome tab under your control (select first, no activation needed), or the current authorized Computer Use window."),
+  tabId: z.string().min(1).max(256).optional().describe("Browser or Chrome. Defaults to your current tab."),
   region: z.object({
     x: z.number().int().min(0).max(65535), y: z.number().int().min(0).max(65535),
     width: z.number().int().min(1).max(65535), height: z.number().int().min(1).max(65535),
-  }).strict().optional().describe("Crop within the target, from top left (viewport CSS pixels for browser, capture pixels for computer)."),
+  }).strict().optional().describe("Crop within the target, from top left (viewport CSS pixels for browser and chrome, capture pixels for computer)."),
 }).strict();
 
 type Send = (command: DesktopRecordCommand, signal?: AbortSignal) => Promise<DesktopRecordReply>;
 function resolveTarget(deps: RecordToolDeps, ctx: RecordToolCtx, args: z.infer<typeof start>): Send {
-  if (args.target === "browser") return (command, signal) => deps.browser.record(ctx.browser, { command, tabId: args.tabId }, signal);
+  if (args.target === "chrome") {
+    if (!ctx.chrome) throw new Error("record_chrome_access_required");
+    return ctx.chrome(args.tabId);
+  }
+  const browser = ctx.browser;
+  if (!browser) throw new Error("record_session_unavailable");
+  if (args.target === "browser") return (command, signal) => deps.browser.record(browser, { command, tabId: args.tabId }, signal);
   if (args.tabId !== undefined) throw new Error("record_unexpected_tab");
   const identity = ctx.computer();
   if (!identity) throw new Error("record_computer_access_required");

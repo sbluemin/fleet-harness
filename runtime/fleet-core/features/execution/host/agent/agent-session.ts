@@ -377,7 +377,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         const record = deps.recordMcp.bindCommodore(browserConnection, computerConnection, lifetime.signal, () => turnController?.signal, (bytes) => {
           const image = capturedMedia(bytes);
           if (image && active && !closed && !cancelled) options.saveReadImage?.(image);
-        });
+        }, chromeConnection);
         if (record) groups.push(record);
       }
       fleetMcpServers = [...groups.map((group) => group.name), ...embeddedServers.map((server) => server.name)];
