@@ -1,0 +1,134 @@
+.the-world-bubble-play-hud {
+  position: absolute;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  z-index: 12;
+  width: min(410px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-panel);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px));
+  border: 1px solid color-mix(in oklab, var(--world-ink-cerulean, var(--aurora-ink)) 44%, var(--surface-capsule-rim));
+  box-shadow: var(--shadow-floating);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  pointer-events: auto;
+}
+
+.the-world-bubble-play-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-bubble-play-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.the-world-bubble-play-title {
+  margin: 0;
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.the-world-bubble-play-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.the-world-bubble-play-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-hover);
+  border: 1px solid var(--surface-capsule-rim);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.the-world-bubble-play-pill.is-empty {
+  border-color: color-mix(in oklab, var(--world-ink-amber, var(--warn-ink)) 48%, var(--surface-capsule-rim));
+  color: var(--world-ink-amber, var(--warn-ink));
+}
+
+.the-world-bubble-play-status {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.the-world-bubble-play-status.is-chasing {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-bubble-play-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.the-world-bubble-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-capsule-rim);
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-bubble-play-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-bubble-play-btn:focus-visible {
+  outline: none;
+  background: var(--focus-face);
+}
+
+.the-world-bubble-play-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.the-world-bubble-play-btn.is-primary {
+  flex: 1 1 auto;
+  background: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora-ink)) 26%, var(--surface-capsule));
+  border-color: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora-ink)) 56%, var(--surface-capsule-rim));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-bubble-play-btn.is-primary:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+@media (forced-colors: active) {
+  .the-world-bubble-play-btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
