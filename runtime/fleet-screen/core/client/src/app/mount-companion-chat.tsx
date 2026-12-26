@@ -1217,6 +1217,7 @@ function CompanionChatApp({
             admiralFace={lastAdmiralFaceRef.current}
             standRef={standRef}
             homeSpot={standingAdmiralHopSpot}
+            acrossWindows
             onLeaving={() => onChatHop?.({ phase: "leaving", seq: hopPlace.seq })}
             onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
             onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}

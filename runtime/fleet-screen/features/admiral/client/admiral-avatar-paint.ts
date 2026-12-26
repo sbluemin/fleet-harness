@@ -62,6 +62,52 @@ export function waitAnimationFrames(frames: number, onDone: () => void): () => v
   };
 }
 
+const PRESENTED_LIMIT_MS = 150;
+
+/**
+ * `host`의 지금 모습이 실제로 화면에 오른 뒤 `onDone`을 부른다. 반환 함수로 취소한다.
+ *
+ * 애니메이션 프레임을 세는 것으로는 알 수 없다. 큰 투명 창이 넓어질 때처럼 그릴 것이 밀리면 화면은 몇 장 뒤따라온다.
+ * 같은 장에 보이지 않는 글자 하나를 함께 그리고, 그 장이 나갔다는 Element Timing 알림을 기다린다.
+ * 알림이 없거나 늦어도 `DRAWN_DELAY_FRAMES`와 한도가 지나면 잇는다.
+ */
+export function waitPresentedThen(host: Element, onDone: () => void): () => void {
+  const Observer = typeof PerformanceObserver === "undefined" ? null : PerformanceObserver;
+  if (document.hidden || !Observer?.supportedEntryTypes?.includes("element")) return waitAnimationFrames(DRAWN_DELAY_FRAMES, onDone);
+  const mark = document.createElement("span");
+  mark.setAttribute("elementtiming", "admiral-presented");
+  // 완전히 투명한 글자는 그린 것으로 치지 않아 알림이 오지 않는다.
+  mark.style.cssText = "position: absolute; left: 50%; top: 50%; font-size: 4px; line-height: 1; color: rgb(0 0 0 / 0.4%);";
+  mark.textContent = ".";
+  let left = 2;
+  const step = (): void => {
+    left -= 1;
+    if (left > 0) return;
+    stop();
+    onDone();
+  };
+  let presented = false;
+  const present = (): void => {
+    if (presented) return;
+    presented = true;
+    step();
+  };
+  const observer = new Observer((list) => {
+    if (list.getEntries().some((entry) => (entry as PerformanceEntry & { readonly element?: Element | null }).element === mark)) present();
+  });
+  observer.observe({ type: "element" });
+  host.append(mark);
+  const timer = window.setTimeout(present, PRESENTED_LIMIT_MS);
+  const cancelFrames = waitAnimationFrames(DRAWN_DELAY_FRAMES, step);
+  function stop(): void {
+    observer.disconnect();
+    window.clearTimeout(timer);
+    cancelFrames();
+    mark.remove();
+  }
+  return stop;
+}
+
 /**
  * 아바타 캔버스가 최소 한 장 그려진 뒤 `settleFrames`만큼 더 지나면 `onDone`을 부른다.
  * 반환 함수로 언제든 취소할 수 있으며, 취소 후에는 `onDone`이 호출되지 않는다.

@@ -7,7 +7,7 @@ import { createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type Avata
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
-import { DRAWN_DELAY_FRAMES, isAvatarPainted, waitAnimationFrames, waitPaintedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
+import { DRAWN_DELAY_FRAMES, isAvatarPainted, waitAnimationFrames, waitPaintedThen, waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import "./companion-chat-hop.css";
 
 export type ChatAvatarHopPhase = "idle" | "open" | "close";
@@ -184,6 +184,8 @@ export interface CompanionChatHopProps {
   readonly standRef?: RefObject<ChatHopStand | null> | undefined;
   /** 떠 있던 제독의 자리에 비행 아바타를 세우는 법. 기본은 `floatingAdmiralHopSpot`이다. */
   readonly homeSpot?: ((anchor: CompanionPlacementAnchor) => AvatarHopSpot) | undefined;
+  /** 떠 있던 제독이 다른 창에 있다. 두 창은 따로 화면에 오르므로 이 창의 그림이 오른 것을 확인하고 넘겨준다. */
+  readonly acrossWindows?: boolean | undefined;
   /**
    * 열기 비행을 시작할 때 부른다. 약속을 돌려주면 떠 있던 제독이 선 자세로 돌아올 때까지 비행 아바타를 보이지 않는다.
    * 겹쳐 선 둘이 다른 몸짓을 하면 제독이 둘로 보인다. 비행 아바타를 그리는 일은 그동안에도 이어진다.
@@ -206,6 +208,7 @@ export function CompanionChatHop({
   admiralFace,
   standRef,
   homeSpot: spotOf = floatingAdmiralHopSpot,
+  acrossWindows = false,
   onLeaving,
   onDrawn,
   onLanded,
@@ -297,6 +300,17 @@ export function CompanionChatHop({
   const afterFrames = (frames: number, done: () => void): void => {
     cancelFramesRef.current?.();
     cancelFramesRef.current = waitAnimationFrames(frames, done);
+  };
+
+  /** 비행 아바타의 지금 모습이 화면에 오른 뒤에 잇는다. */
+  const afterShown = (done: () => void): void => {
+    const actor = actorRef.current;
+    if (!acrossWindows || !actor) {
+      afterFrames(DRAWN_DELAY_FRAMES, done);
+      return;
+    }
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = waitPresentedThen(actor, done);
   };
 
   const showLayer = (shown: boolean): void => {
@@ -673,9 +687,9 @@ export function CompanionChatHop({
           fly();
           return;
         }
-        // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
+        // 비행 아바타가 화면에 오른 다음에 떠 있던 제독을 내려 빈 프레임을 막는다.
         // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
-        afterFrames(DRAWN_DELAY_FRAMES, () => {
+        afterShown(() => {
           if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
           dropStand();
           handOver(fly);
@@ -767,7 +781,14 @@ export function CompanionChatHop({
       clearTimers();
       setWaitingPaint(false);
       // 창이 숨겨질 때까지 `data-hop-closing`과 도착한 비행 아바타를 남겨 카드 번쩍임과 빈 프레임을 막는다.
-      callbacksRef.current.onGone?.();
+      if (!acrossWindows) {
+        callbacksRef.current.onGone?.();
+        return;
+      }
+      // 다른 창의 제독이 먼저 화면에 오르면 아직 날아오는 비행 아바타와 둘로 보인다.
+      afterShown(() => {
+        if (lastSeqRef.current === seq && lastPhaseRef.current === "close") callbacksRef.current.onGone?.();
+      });
     };
 
     if (calm) {

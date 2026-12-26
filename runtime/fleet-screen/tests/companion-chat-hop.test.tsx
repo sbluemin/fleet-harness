@@ -56,24 +56,44 @@ it("waits at the place it leaves from, not where the flight before it ended", as
   shell.querySelector<HTMLElement>('[data-testid="admiral-header-avatar"]')!.dataset.starRenderer = "fallback";
   const root = createRoot(shell.appendChild(document.createElement("div")));
   const shellRef = { current: shell };
+  const drawn = vi.fn();
   const landed = vi.fn();
   const gone = vi.fn();
+  // The two Admirals live in different windows. Frames drawn here say nothing about what is on the screen yet.
+  let presentedNow = () => undefined as void;
+  vi.stubGlobal("PerformanceObserver", class {
+    static supportedEntryTypes = ["element"];
+    constructor(callback: (list: { getEntries(): unknown[] }) => void) {
+      presentedNow = () => callback({ getEntries: () => [...shell.querySelectorAll("[elementtiming]")].map((element) => ({ element })) });
+    }
+    observe() {}
+    disconnect() {}
+  });
   // The desktop Admiral is still getting back on its feet. Two Admirals in different poses must not share the spot.
   let stand = () => undefined as void;
   const leaving = vi.fn(() => new Promise<void>((resolve) => { stand = resolve; }));
   const show = (phase: "idle" | "open" | "close", seq: number, x: number) => act(() => root.render(
-    <CompanionChatHop shellRef={shellRef} request={{ phase, seq, anchor: { x, y: 300, actorSize: 58 } }} admiralFace={{ state: "idle" }} onLeaving={leaving} onLanded={landed} onGone={gone} />,
+    <CompanionChatHop shellRef={shellRef} request={{ phase, seq, anchor: { x, y: 300, actorSize: 58 } }} admiralFace={{ state: "idle" }} acrossWindows onLeaving={leaving} onDrawn={drawn} onLanded={landed} onGone={gone} />,
   ));
   show("open", 1, 900);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(shell.querySelector<HTMLElement>(".companion-chat-hop-actor")!.dataset.waitingPaint).toBe("true");
   stand();
+  await vi.waitFor(() => expect(shell.querySelector("[elementtiming]")).not.toBeNull());
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(drawn).not.toHaveBeenCalled();
+  presentedNow();
+  await vi.waitFor(() => expect(drawn).toHaveBeenCalledTimes(1));
   await vi.waitFor(() => expect(landed).toHaveBeenCalled(), { timeout: 3_000 });
   show("idle", 1, 900);
   // Closing leaves from the seat only once the flight that brought the Admiral there has been put away.
   await vi.waitFor(() => expect(shell.querySelector<HTMLElement>(".companion-chat-hop-layer")!.style.visibility).toBe("hidden"));
   show("close", 2, 900);
+  // Nothing reports this one. Closing still finishes.
+  await vi.waitFor(() => expect(shell.querySelector("[elementtiming]")).not.toBeNull());
+  expect(gone).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(gone).toHaveBeenCalled(), { timeout: 3_000 });
+  expect(shell.querySelector("[elementtiming]")).toBeNull();
   show("idle", 2, 900);
   // The window is narrower now. With the last flight's offset left on, the Admiral would wait off the screen and never be drawn.
   show("open", 3, 200);
