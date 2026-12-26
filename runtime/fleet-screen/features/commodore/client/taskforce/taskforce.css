@@ -322,7 +322,7 @@
   min-width: 0;
   padding-inline: 4px;
   color: var(--text-primary);
-  font: 500 14px/20px var(--font-ui);
+  font: var(--weight-medium) var(--t-md)/20px var(--font-ui);
   overflow-wrap: anywhere;
 }
 .taskforce-status-list {
@@ -335,7 +335,7 @@
   padding: 1px 8px 0;
   text-align: right;
   color: var(--text-secondary);
-  font: 400 14px/20px var(--font-ui);
+  font: var(--weight-regular) var(--t-md)/20px var(--font-ui);
   overflow-wrap: anywhere;
 }
 .taskforce-tray-action {
