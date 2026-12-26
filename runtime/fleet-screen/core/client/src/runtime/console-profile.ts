@@ -16,7 +16,7 @@ export function useConsoleProfile(store: ServerStore) {
   const access = useSlotValue(connection.access);
   const contract = useSlotValue(connection.contract);
   const path = connection.accessPath;
-  const location = t(path === "remote" ? "chrome.consoles.remote" : path === "wsl" ? "chrome.target.localWsl"
+  const location = t(path === "remote" ? "chrome.consoles.remote" : path === "wsl" ? "chrome.target.localWsl" : path === "ssh" ? "chrome.target.ssh"
     : path === "loopback" ? "chrome.target.local" : "chrome.consoles.management.unknown");
   const managed = useManagedServer(store);
   const local = managed.state;

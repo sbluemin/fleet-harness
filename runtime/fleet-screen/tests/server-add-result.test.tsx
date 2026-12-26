@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   KNOWN_SERVER_ADD_FAILURE_REASONS,
@@ -7,6 +7,7 @@ import {
 } from "../core/client/src/runtime/server-add-result.js";
 import {
   createFakeScreenSlots,
+  createFakeSlotValue,
   createFakeServerConnection,
   createFakeServerManagement,
 } from "../core/client/src/runtime/fake-slots.js";
@@ -16,7 +17,7 @@ import { mountScreen } from "../core/client/src/app/mount-screen.js";
 import { closeAddServerModal, openAddServerModal } from "../core/client/src/runtime/server-navigation.js";
 import { resetAddHostDraftForTest } from "../features/remote-access/client/add-host-dialog.js";
 import { RemoteAccessSection } from "../features/remote-access/client/settings-section.js";
-import type { ScreenHandle, ServerAddResult } from "../slots/index.js";
+import type { ScreenHandle, ServerAddResult, ServerSetupControls, ServerSetupJob } from "../slots/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -265,7 +266,7 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
   });
 });
 
-describe("AddHostDialog path choice, link errors, reserved alert slot, and draft preservation", () => {
+describe("AddHostDialog", () => {
   let root: HTMLDivElement;
   let activeHandle: ScreenHandle | null = null;
 
@@ -296,247 +297,146 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     return new Response(JSON.stringify({ state: { theme: "dark", language: "ko" } }), { status: 200, headers: { "content-type": "application/json" } });
   };
 
-  const setTextareaValue = (el: HTMLTextAreaElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-    setter.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+  const setValue = (value: string) => {
+    const input = getInput();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const getCard = () => document.body.querySelector<HTMLElement>(".add-host-card")!;
+  const getInput = () => getCard().querySelector<HTMLInputElement>(".add-host-input")!;
+  const getAlert = () => getCard().querySelector<HTMLElement>('.add-host-error[role="alert"]');
+  const click = async (selector: string) => {
+    await act(async () => { getCard().querySelector<HTMLButtonElement>(selector)!.click(); });
+    await flushUi();
+  };
+  const open = async (bundle: ReturnType<typeof createFakeScreenSlots>, options?: Parameters<typeof openAddServerModal>[0]) => {
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi();
+    act(() => { openAddServerModal(options); });
+    await flushUi();
+  };
+  const slotsWith = (options: Partial<Parameters<typeof createFakeScreenSlots>[0]> = {}) => {
+    const home = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    return createFakeScreenSlots({ connections: [home], home, withManage: true, routeBase: "", storageInitial: { "fleet-console.locale": "ko" }, ...options });
   };
 
-  it("shows path choice only when openAddManaged exists, supports WSL onBack focus restore, link/back navigation, and direct link mode for re-pair", async () => {
-    // 1) Without openAddManaged (macOS/web) -> opens directly in link view, title '콘솔 추가', no back button
-    const connMac = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
-    const macBundle = createFakeScreenSlots({
-      connections: [connMac],
-      home: connMac,
-      withManage: true,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
+  it("takes only access links where the runtime cannot install over SSH, keeps the draft in memory and names each cause", async () => {
+    let nextResult: ServerAddResult = { ok: false, reason: "pairing_target_invalid" };
+    const bundle = slotsWith({ manage: createFakeServerManagement({ onAdd: () => nextResult }) });
+    await open(bundle);
+    expect(getCard().querySelector(".add-host-known")).toBeNull();
+    expect(getInput().placeholder).not.toContain("SSH");
 
-    act(() => { activeHandle = mountScreen(root, macBundle.slots); });
-    await flushUi();
+    act(() => { setValue("hello"); });
+    await click(".add-host-submit");
+    expect(getAlert()?.textContent).toBe(screenKo["screen.addError.notAccessLink"]);
+    act(() => { setValue("fleet://join?code=abc\n"); });
+    await click(".add-host-submit");
+    expect(getAlert()?.textContent).toBe(screenKo["screen.addError.linkTruncated"]);
+    nextResult = { ok: false, reason: "unreachable" };
+    const link = "fleet://join?code=" + "a1B2c3D4".repeat(31);
+    act(() => { setValue(link); });
+    await click(".add-host-submit");
+    expect(getAlert()?.textContent).toBe(screenKo["screen.addError.unreachable"]);
+
+    // 링크에는 비밀 코드가 있다. 초안은 메모리에만 남고 저장소로 가지 않는다.
+    await click(".add-host-cancel");
+    expect(bundle.storage.get("fleet-console.add-host-draft")).toBeNull();
     act(() => { openAddServerModal(); });
     await flushUi();
-
-    let card = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(card).not.toBeNull();
-    expect(card.querySelector(".add-host-choices")).toBeNull();
-    expect(card.querySelector(".add-host-back")).toBeNull();
-    expect(card.querySelector(".add-host-lede")).toBeNull();
-    expect(card.querySelector("textarea")).not.toBeNull();
-    expect(card.querySelector(".add-host-managed-row")).toBeNull();
-
-    // Reserved error slot is always present with role="alert" even before any error
-    const emptyAlert = card.querySelector<HTMLElement>('.add-host-error[role="alert"]');
-    expect(emptyAlert).not.toBeNull();
-    expect(emptyAlert?.textContent).toBe("");
-
-    act(() => { activeHandle!.unmount(); activeHandle = null; });
-    closeAddServerModal();
-
-    // 1b) Web runtime (manage === null) restores the browser-only lede on the link screen
-    const connWeb = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
-    const webBundle = createFakeScreenSlots({
-      connections: [connWeb],
-      home: connWeb,
-      withManage: false,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-
-    act(() => { activeHandle = mountScreen(root, webBundle.slots); });
-    await flushUi();
+    expect(getInput().value).toBe(link);
+    nextResult = { ok: true, id: "srv-added" };
+    await click(".add-host-submit");
+    expect(getCard()).toBeNull();
     act(() => { openAddServerModal(); });
     await flushUi();
+    expect(getInput().value).toBe("");
+  });
 
-    const webCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(webCard.querySelector(".add-host-lede")).not.toBeNull();
+  it("tells an SSH address from a link in one field, asks about an unknown server, and follows the job", async () => {
+    const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
+    const calls: string[] = [];
+    const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ address: "build-box", step, stepStartedAt: Date.now(), result });
+    const servers: ServerSetupControls = {
+      jobs,
+      candidates: async () => [{ address: "build-box", detail: "dev@10.0.4.12", via: "ssh" }, { address: "Ubuntu-26.04", detail: null, via: "wsl" }],
+      async connect(address) { calls.push(`connect ${address}`); const next = job("check"); jobs.set([next]); return next; },
+      async trust(address, fingerprint) { calls.push(`trust ${address} ${fingerprint}`); return true; },
+      dismiss(address) { calls.push(`dismiss ${address}`); jobs.set([]); },
+      async setAutostart(target, on) { calls.push(`autostart ${target} ${on}`); return true; },
+    };
+    const manage = createFakeServerManagement({ onAdd: () => ({ ok: false, reason: "unreachable" }) });
+    const bundle = slotsWith({ manage, withManaged: true });
+    Object.assign(bundle.managed!, { servers });
+    await open(bundle);
 
-    act(() => { activeHandle!.unmount(); activeHandle = null; });
-    closeAddServerModal();
+    expect([...getCard().querySelectorAll(".add-host-known button")].map((row) => row.querySelector("span")?.textContent)).toEqual(["build-box", "Ubuntu-26.04"]);
+    act(() => { setValue("fleet://join?code=abc"); });
+    expect(getCard().querySelector(".add-host-submit")?.textContent).toBe(screenKo["screen.addDialog.connect"]);
+    await click(".add-host-submit");
+    expect(manage.addCalls).toEqual(["fleet://join?code=abc"]);
+    expect(calls).toEqual([]);
 
-    // 2) With openAddManaged (Windows Desktop) -> opens in path choice view
-    const connWin = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
-    const winBundle = createFakeScreenSlots({
-      connections: [connWin],
-      home: connWin,
-      withManage: true,
-      withManaged: true,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-    const managed = winBundle.managed!;
+    act(() => { setValue("build-box"); });
+    expect(getCard().querySelector(".add-host-submit")?.textContent).toBe(screenKo["screen.addDialog.installAndConnect"]);
+    await click(".add-host-submit");
+    expect(getCard().dataset.view).toBe("run");
 
-    act(() => { activeHandle = mountScreen(root, winBundle.slots); });
-    await flushUi();
-    act(() => { openAddServerModal(); });
-    await flushUi();
+    // 처음 보는 서버는 지문을 확인하기 전에는 이어지지 않고, 확인한 그 지문만 믿는다.
+    await act(async () => { jobs.set([job("check", { ok: false, failure: { reason: "host-unknown", fingerprint: "SHA256:abc" } })]); });
+    expect(getCard().dataset.view).toBe("key");
+    expect(getCard().querySelector(".add-host-code")?.textContent).toBe("SHA256:abc");
+    await click(".add-host-submit");
+    expect(calls).toEqual(["connect build-box", "trust build-box SHA256:abc", "connect build-box"]);
 
-    card = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    const wslBtn = card.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!;
-    const linkBtn = card.querySelector<HTMLButtonElement>('[data-choice="link"]')!;
-    expect(wslBtn).not.toBeNull();
-    expect(linkBtn).not.toBeNull();
-
-    // Link choice -> switches to link screen with back button, back returns to choice screen
-    act(() => { linkBtn.click(); });
-    await flushUi();
-    const backBtn = card.querySelector<HTMLButtonElement>(".add-host-back")!;
-    expect(backBtn).not.toBeNull();
-    expect(card.querySelector("textarea")).not.toBeNull();
-
-    act(() => { backBtn.click(); });
-    await flushUi();
-    expect(card.querySelector(".add-host-choices")).not.toBeNull();
-
-    // WSL choice -> calls openAddManaged({ onBack }) and closes dialog; calling onBack reopens in choice mode with focus on WSL row
-    act(() => { card.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!.click(); });
-    await flushUi();
-    expect(document.body.querySelector(".add-host-card")).toBeNull();
-    expect(managed.openAddManagedCalls).toBe(1);
-    const onBack = managed.openAddManagedOptions[0]?.onBack;
-    expect(typeof onBack).toBe("function");
-
-    act(() => { onBack!(); });
-    await flushUi();
-    const reopenedCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(reopenedCard).not.toBeNull();
-    expect(reopenedCard.querySelector(".add-host-choices")).not.toBeNull();
-    expect(document.activeElement).toBe(reopenedCard.querySelector('[data-choice="wsl"]'));
-
-    // Re-pair path (initialStep: "link") skips path choice even when openAddManaged exists
+    // 창을 닫아도 일감은 이어지고, 다시 열면 그 일감이 보인다.
+    await act(async () => { jobs.set([job("install")]); });
     act(() => { closeAddServerModal(); });
     await flushUi();
-    act(() => { openAddServerModal({ initialStep: "link" }); });
+    act(() => { openAddServerModal(); });
     await flushUi();
-    const repairCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(repairCard.querySelector(".add-host-choices")).toBeNull();
-    expect(repairCard.querySelector(".add-host-back")).toBeNull();
-    expect(repairCard.querySelector("textarea")).not.toBeNull();
+    expect(getCard().querySelector('[aria-current="step"]')?.textContent).toContain(screenKo["screen.addDialog.step.install.on"]);
+
+    // 지문이 바뀐 서버에는 무시하고 넘어가는 단추가 없다.
+    await act(async () => { jobs.set([job("check", { ok: false, failure: { reason: "host-changed", command: "ssh-keygen -R build-box" } })]); });
+    expect([...getCard().querySelectorAll(".add-host-foot button")].map((button) => button.textContent)).toEqual([screenKo["screen.addDialog.changeAddress"], screenKo["screen.addDialog.retry"]]);
+    act(() => { closeAddServerModal(); });
+    await flushUi();
+    expect(root.querySelector(".screen-add-notice")?.textContent).toContain("build-box");
+
+    act(() => { openAddServerModal(); });
+    await flushUi();
+    await act(async () => { jobs.set([job("tunnel", { ok: true, target: "ssh-1", autostart: true, claudeMissing: true })]); });
+    expect(getCard().querySelector(".add-host-code")?.textContent).toContain("claude.ai/install.sh");
+    await act(async () => { getCard().querySelector<HTMLInputElement>('.add-host-check input')!.click(); });
+    await click(".add-host-submit");
+    expect(calls.slice(-2)).toEqual(["autostart ssh-1 false", "dismiss build-box"]);
+    expect(getCard()).toBeNull();
   });
 
-  it("shows cause-specific polite errors (not link / truncated / unreachable) and preserves draft across close until add succeeds", async () => {
-    let nextResult: ServerAddResult = { ok: false, reason: "pairing_target_invalid" };
-    const manage = createFakeServerManagement({
-      onAdd: () => nextResult,
-    });
-    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
-    const bundle = createFakeScreenSlots({
-      connections: [conn],
-      home: conn,
-      manage,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-
+  it("hands a picked WSL distribution to the runtime's own flow and comes back from it, in Settings too", async () => {
+    const bundle = slotsWith({ withManaged: true });
+    const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
+    Object.assign(bundle.managed!, { servers: { jobs, candidates: async () => [{ address: "Ubuntu-26.04", detail: null, via: "wsl" }], connect: vi.fn(), trust: vi.fn(), dismiss: vi.fn(), setAutostart: vi.fn() } });
+    stubAppExtra = () => <RemoteAccessSection saving={false} remote={{ enabled: false, publicEndpointEnabled: false, listenAddress: "", listenPort: { mode: "auto", value: 0 }, advertisedHost: "", advertisedPort: { mode: "auto", value: 0 }, acknowledgment: null }} />;
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi();
-    act(() => { openAddServerModal(); });
+    act(() => { root.querySelectorAll<HTMLButtonElement>('[role="tab"].remote-subtab')[1]!.click(); });
     await flushUi();
-
-    const getTextarea = () => document.body.querySelector<HTMLTextAreaElement>(".add-host-card textarea")!;
-    const getAlert = () => document.body.querySelector<HTMLElement>('.add-host-error[role="alert"]')!;
-    const submitEnter = () => {
-      const textarea = getTextarea();
-      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    };
-
-    // 1) Not an access link
-    act(() => { setTextareaValue(getTextarea(), "hello"); });
-    await act(async () => { submitEnter(); });
+    act(() => { root.querySelector<HTMLButtonElement>('[data-remote-card="hosts"] .remote-create.is-primary')!.click(); });
     await flushUi();
-    expect(getAlert().textContent).toBe(screenKo["screen.addError.notAccessLink"]);
-
-    // 2) Truncated fleet:// link
-    nextResult = { ok: false, reason: "pairing_target_invalid" };
-    act(() => { setTextareaValue(getTextarea(), "fleet://join?code=abc\n"); });
-    expect(getTextarea().value).toBe("fleet://join?code=abc");
-    await act(async () => { submitEnter(); });
+    await click(".add-host-known button");
+    await click(".add-host-submit");
+    expect(getCard()).toBeNull();
+    const handed = bundle.managed!.openAddManagedOptions[0];
+    expect(handed).toMatchObject({ distro: "Ubuntu-26.04" });
+    act(() => { handed!.onBack!(); });
     await flushUi();
-    expect(getAlert().textContent).toBe(screenKo["screen.addError.linkTruncated"]);
+    expect(getInput()).not.toBeNull();
 
-    // 3) Unreachable console + auto-grow textarea fallback for long links (L-F11)
-    nextResult = { ok: false, reason: "unreachable" };
-    const longLink = "fleet://join?code=" + "a1B2c3D4".repeat(31);
-    const textarea = getTextarea();
-    expect(textarea.rows).toBe(3);
-    Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 114 });
-    act(() => { setTextareaValue(textarea, longLink); });
-    expect(textarea.style.height).toBe("114px");
-    await act(async () => { submitEnter(); });
+    // 다시 페어링하는 자리는 링크만 받는다.
+    act(() => { closeAddServerModal(); openAddServerModal({ initialStep: "link" }); });
     await flushUi();
-    expect(getAlert().textContent).toBe(screenKo["screen.addError.unreachable"]);
-
-    // 4) Close via Cancel -> reopen preserves draft in memory (not storage) and clears error
-    act(() => { document.body.querySelector<HTMLButtonElement>(".add-host-cancel")!.click(); });
-    await flushUi();
-    expect(document.body.querySelector(".add-host-card")).toBeNull();
-    expect(bundle.storage.get("fleet-console.add-host-draft")).toBeNull();
-
-    act(() => { openAddServerModal(); });
-    await flushUi();
-    expect(getTextarea().value).toBe(longLink);
-    expect(getAlert().textContent).toBe("");
-
-    // 5) Successful add clears draft and closes
-    nextResult = { ok: true, id: "srv-added" };
-    await act(async () => { submitEnter(); });
-    await flushUi();
-    expect(document.body.querySelector(".add-host-card")).toBeNull();
-
-    act(() => { openAddServerModal(); });
-    await flushUi();
-    expect(getTextarea().value).toBe("");
-  });
-
-  it("supports WSL onBack reopening from RemoteAccessSection", async () => {
-    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
-    const bundle = createFakeScreenSlots({
-      connections: [conn],
-      home: conn,
-      withManage: true,
-      withManaged: true,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-    const managed = bundle.managed!;
-    const remoteState: ComponentProps<typeof RemoteAccessSection>["remote"] = {
-      enabled: false,
-      publicEndpointEnabled: false,
-      listenAddress: "",
-      listenPort: { mode: "auto", value: 0 },
-      advertisedHost: "",
-      advertisedPort: { mode: "auto", value: 0 },
-      acknowledgment: null,
-    };
-    stubAppExtra = () => <RemoteAccessSection remote={remoteState} saving={false} />;
-
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
-    await flushUi();
-
-    const subTabs = root.querySelectorAll<HTMLButtonElement>('[role="tab"].remote-subtab');
-    expect(subTabs.length).toBeGreaterThanOrEqual(2);
-    act(() => { subTabs[1]!.click(); });
-    await flushUi();
-
-    const addBtn = root.querySelector<HTMLButtonElement>('[data-remote-card="hosts"] .remote-create.is-primary')!;
-    expect(addBtn).not.toBeNull();
-    act(() => { addBtn.click(); });
-    await flushUi();
-
-    const wslBtn = document.body.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!;
-    expect(wslBtn).not.toBeNull();
-    act(() => { wslBtn.click(); });
-    await flushUi();
-
-    expect(document.body.querySelector(".add-host-card")).toBeNull();
-    const onBack = managed.openAddManagedOptions[0]?.onBack;
-    expect(typeof onBack).toBe("function");
-
-    act(() => { onBack!(); });
-    await flushUi();
-    const reopened = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(reopened).not.toBeNull();
-    expect(document.activeElement).toBe(reopened.querySelector('[data-choice="wsl"]'));
+    expect([...document.body.querySelectorAll(".add-host-card")].at(-1)!.querySelector(".add-host-known")).toBeNull();
   });
 });

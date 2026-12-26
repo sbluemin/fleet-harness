@@ -54,6 +54,7 @@ export interface AddManagedDialogProps {
   readonly placement?: "inline" | "popup-layer";
   readonly onClose: () => void;
   readonly onBack?: () => void;
+  readonly initialDistro?: string;
   readonly onAdded?: (target: string) => void;
 }
 
@@ -72,6 +73,7 @@ export function AddManagedDialog({
   placement = "popup-layer",
   onClose,
   onBack,
+  initialDistro,
   onAdded,
 }: AddManagedDialogProps) {
   const titleId = useId();
@@ -166,6 +168,7 @@ export function AddManagedDialog({
           setWsl2Unavailable(res.wsl2Unavailable === true);
           setListFailed(false);
           setError(null);
+          if (mode === "initial" && res.distros.some((distro) => distro.name === initialDistro && !distro.managed)) setPicked(initialDistro!);
           if (mode === "refresh") {
             setPicked((prev) => {
               if (!prev) return null;
@@ -196,7 +199,7 @@ export function AddManagedDialog({
         }
       }
     },
-    [bridge],
+    [bridge, initialDistro],
   );
 
   useEffect(() => {

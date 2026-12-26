@@ -37,12 +37,13 @@ import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js
 import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "./sidebar-presence-avatars.js";
 import "./conversation-dock.css";
 
-type ConsoleKind = "local" | "wsl" | "remote";
+type ConsoleKind = "local" | "wsl" | "ssh" | "remote";
 
 const SWITCH_PULSE_MS = 720;
 
 function kindLabelKey(kind: ConsoleKind): CoreMessageKey {
   if (kind === "wsl") return "chrome.consoles.wslTag";
+  if (kind === "ssh") return "chrome.consoles.sshTag";
   if (kind === "remote") return "chrome.consoles.remote";
   return "chrome.consoles.local";
 }
@@ -56,7 +57,7 @@ function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
       </svg>
     );
   }
-  if (kind === "remote") {
+  if (kind === "remote" || kind === "ssh") {
     return (
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
         <circle cx="8" cy="8" r="5.8" />
@@ -231,7 +232,7 @@ function useActiveConsole() {
   const isHome = store === null
     ? true
     : (homeStoreId !== null ? store.id === homeStoreId : store.kind === "home");
-  const kind: ConsoleKind = store?.connection.accessPath === "loopback" ? "local" : store?.connection.accessPath === "wsl" ? "wsl" : "remote";
+  const kind: ConsoleKind = store?.connection.accessPath === "loopback" ? "local" : store?.connection.accessPath === "wsl" ? "wsl" : store?.connection.accessPath === "ssh" ? "ssh" : "remote";
   return {
     store,
     id: store?.id ?? null,
@@ -340,19 +341,16 @@ export function SidebarEmblemMenu() {
 
   // 로컬 정상이면 앰블럼에 아무것도 두지 않는다. 비로컬은 콘솔 종류 표식을 두고, 원격 연결 초록 점과 모든 콘솔의 끊김·재연결·중지 신호는 유지한다.
   const showKindBadge = active.kind !== "local";
-  const showStatus = active.dotConnection !== "live" || active.kind === "remote";
+  const showStatus = active.dotConnection !== "live" || active.kind === "remote" || active.kind === "ssh";
   const sideSubmenus = useSideSubmenuGroup();
 
   const shellManaged = slots?.shell.managed ?? null;
-  const openAddManaged = shellManaged?.openAddManaged ?? null;
   const homeStoreId = slots?.connections.home?.id ?? null;
   const homeStore = homeStoreId !== null
     ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
     : null;
   const canReturnHome = !active.isHome && homeStore !== null && serverRegistry !== null;
   const canAddConsole = slots !== null && slots.connections.manage !== null;
-  const canAddWslConsole = openAddManaged !== null;
-  const hasAddSection = canAddConsole || canAddWslConsole;
 
   const handleManageThis = () => {
     const opener = triggerRef.current;
@@ -371,13 +369,6 @@ export function SidebarEmblemMenu() {
     setMenu(null);
     triggerRef.current?.focus({ preventScroll: true });
     openAddServerModal();
-  };
-
-  const handleAddWslConsole = () => {
-    if (!openAddManaged) return;
-    setMenu(null);
-    triggerRef.current?.focus({ preventScroll: true });
-    openAddManaged();
   };
 
   return (
@@ -483,33 +474,19 @@ export function SidebarEmblemMenu() {
             <span className="conversation-dock-label">{t("chrome.consoles.chooseStartup")}</span>
           </button>
         ) : null}
-        {hasAddSection ? (
+        {canAddConsole ? (
           <>
             <div className="sidebar-emblem-menu-sep" role="separator" />
-            {canAddConsole ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="sidebar-emblem-menu-item"
-                data-action="add-console"
-                onClick={handleAddConsole}
-              >
-                <ConsoleGlyph remote />
-                <span className="conversation-dock-label">{t("chrome.hosts.add")}</span>
-              </button>
-            ) : null}
-            {canAddWslConsole ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="sidebar-emblem-menu-item"
-                data-action="add-wsl-console"
-                onClick={handleAddWslConsole}
-              >
-                <ConsoleKindGlyph kind="wsl" />
-                <span className="conversation-dock-label">{t("chrome.hosts.addWsl")}</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              role="menuitem"
+              className="sidebar-emblem-menu-item"
+              data-action="add-console"
+              onClick={handleAddConsole}
+            >
+              <ConsoleGlyph remote />
+              <span className="conversation-dock-label">{t("chrome.hosts.add")}</span>
+            </button>
           </>
         ) : null}
         <div className="sidebar-emblem-menu-sep" role="separator" />

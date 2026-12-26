@@ -602,7 +602,7 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
   const attention = update.outcome === "failed" || update.outcome === "unconfirmed" || !!update.error;
   const updateLabel = attention ? t(update.outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown")
     : update.watching && t("chrome.system.update.updating");
-  const machine = [row.machineLabel, store.connection.accessPath === "wsl" && t("chrome.consoles.wslTag"), updateLabel].filter(Boolean).join(" · ");
+  const machine = [row.machineLabel, machineTag(store, t), updateLabel].filter(Boolean).join(" · ");
   const label = t("sidebar.unified.machineManage", { machine });
   return <button type="button" className="unified-machine-chip"
     style={{ "--mc": `var(--id-${tone})` } as CSSProperties}
@@ -841,7 +841,7 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
     >
       <p>
         <b>{label}</b>
-        {store.connection.accessPath === "wsl" ? <>{" "}<span className="side-console-tag">{t("chrome.consoles.wslTag")}</span></> : null}
+        {machineTag(store, t) ? <>{" "}<span className="side-console-tag">{machineTag(store, t)}</span></> : null}
         {" · "}
         {statusText}
       </p>
@@ -867,4 +867,10 @@ export function ConsoleManagementPopover({ store, anchor, opener, onClose }: {
   return <SectionMenu anchor={anchor} opener={opener} label={label} focusFirst={false} onClose={onClose} dialog>
     <ConsoleManagementSurface key={store.id} store={store} onClose={onClose} />
   </SectionMenu>;
+}
+
+/** 이 앱이 관리하는 콘솔에 닿는 길. 이 컴퓨터와 링크로 연결한 콘솔에는 표지가 없다. */
+function machineTag(store: ServerStore, t: ReturnType<typeof useT>): string | null {
+  const path = store.connection.accessPath;
+  return path === "wsl" ? t("chrome.consoles.wslTag") : path === "ssh" ? t("chrome.consoles.sshTag") : null;
 }

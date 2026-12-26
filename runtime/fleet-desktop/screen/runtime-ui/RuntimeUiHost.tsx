@@ -109,6 +109,7 @@ export function RuntimeUiHost({
           placement={openDecision.placement}
           onClose={() => controller.close()}
           {...(state.dialog.onBack ? { onBack: state.dialog.onBack } : {})}
+          {...(state.dialog.distro ? { initialDistro: state.dialog.distro } : {})}
           {...(onManagedAdded ? { onAdded: onManagedAdded } : {})}
         />
       ) : null}

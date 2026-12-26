@@ -27,10 +27,10 @@ export function createRuntimeUiController(initialLocale: string = "en"): Runtime
     },
     openAddManaged(options?: OpenAddManagedOptions) {
       const nextOnBack = options?.onBack;
-      if (state.dialog?.kind === "add-managed" && state.dialog.onBack === nextOnBack) return;
+      if (state.dialog?.kind === "add-managed" && state.dialog.onBack === nextOnBack && state.dialog.distro === options?.distro) return;
       publish({
         ...state,
-        dialog: nextOnBack ? { kind: "add-managed", onBack: nextOnBack } : { kind: "add-managed" },
+        dialog: { kind: "add-managed", ...(nextOnBack ? { onBack: nextOnBack } : {}), ...(options?.distro ? { distro: options.distro } : {}) },
       });
     },
     openDetails(target: string) {

@@ -24,6 +24,8 @@ export type {
   ServerConnection,
   ServerEventStream,
   ServerManagement,
+  ServerSetupControls,
+  ServerSetupJob,
   ShellBrowserOpenHandoff,
   ShellSlot,
   SlotValue,

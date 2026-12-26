@@ -17,6 +17,8 @@ import type {
   ManagedConsoleControls,
   ManagedRemoteStreamSender,
   ManagedServerState,
+  ServerSetupControls,
+  ServerSetupJob,
   ShellBrowserOpenHandoff,
   ShellSlot,
   TitleBar,
@@ -214,8 +216,29 @@ export function createShellSlot(
   const streamSenderHandle = bootstrap.managed.canCaptureWindow
     ? (options.createStreamSender ?? createDesktopStreamSender)(bridge)
     : null;
+  const setupJobs = createSlotValue<readonly ServerSetupJob[]>([]);
+  const unsubSetupJobs = bridge.on.managedSshJobsChanged?.(({ jobs }) => { setupJobs.set(jobs); });
+  const servers: ServerSetupControls | null = bootstrap.managed.canAddServers !== true ? null : {
+    jobs: setupJobs,
+    async candidates() {
+      const [ssh, wsl] = await Promise.all([
+        bridge.shell.managedSshList(),
+        bootstrap.managed.canAddManaged ? bridge.shell.managedWslList().catch(() => null) : null,
+      ]);
+      setupJobs.set(ssh.jobs);
+      return [
+        ...ssh.candidates.map((entry) => ({ ...entry, via: "ssh" as const })),
+        ...(wsl?.ok ? wsl.distros.filter((distro) => !distro.managed).map((distro) => ({ address: distro.name, detail: null, via: "wsl" as const })) : []),
+      ];
+    },
+    connect: async (address) => (await bridge.shell.managedSshConnect({ address })).job,
+    trust: async (address, fingerprint) => (await bridge.shell.managedSshTrust({ address, fingerprint })).ok,
+    dismiss: (address) => { void bridge.shell.managedSshDismiss({ address }).catch(() => undefined); },
+    setAutostart: async (target, on) => (await bridge.shell.managedSetAutostart({ target, on })).ok,
+  };
   const managed: ManagedConsoleControls = {
     states,
+    servers,
     targets: managedTargets,
     run(target, action) {
       return bridge.shell.managedRun({ target, action });
@@ -435,6 +458,7 @@ export function createShellSlot(
       unsubCutouts();
       unsubManagedTargets();
       unsubManagedDetails();
+      unsubSetupJobs?.();
       unsubCompanionState();
       unsubBrowserOpenHandoff();
       companionEnterListeners.clear();

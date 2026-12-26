@@ -2038,7 +2038,7 @@ describe("Console core design contract", () => {
     expect(settings).toContain("<AddHostDialog");
     expect(settings).not.toContain("settings.remote.hosts.addPlaceholder");
     expect(settings).not.toContain("addRemoteHost");
-    expect(dialog).toContain("settings.remote.hosts.addPlaceholder");
+    expect(dialog).toContain("screen.addDialog.placeholder");
     expect(dialog).toContain("addRemoteHost");
 
     // 포털이 아니면 팝업이 자기 자신을 inert로 만든다.

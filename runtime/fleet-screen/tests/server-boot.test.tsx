@@ -1146,9 +1146,12 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     // 2) Every new M1/M2 screen.ts message uses 콘솔/console (0 occurrences of '서버' or 'server')
     for (const [key, value] of Object.entries(screenKo)) {
+      // In the add window "server" is the computer reached over SSH, never the Console on it.
+      if (key.startsWith("screen.addDialog.")) continue;
       expect(value, `screenKo[${key}] must not contain '서버'`).not.toContain("서버");
     }
     for (const [key, value] of Object.entries(screenEn)) {
+      if (key.startsWith("screen.addDialog.")) continue;
       expect(value, `screenEn[${key}] must not contain 'server'`).not.toMatch(/\bservers?\b/i);
     }
     expect(tKo("screen.servers.addManaged")).toBe("이 기기 콘솔 추가");

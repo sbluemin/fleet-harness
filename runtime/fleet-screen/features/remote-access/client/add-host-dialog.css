@@ -1,0 +1,41 @@
+/* 콘솔 추가 창의 본문. 카드·머리·발의 틀은 components.css의 .add-host-*가 소유한다. */
+/* 단계마다 글 길이가 달라도 카드가 들썩이지 않게 본문 높이의 바닥을 둔다. */
+.add-host-card .add-host-body { min-height: 194px; align-content: start; padding-top: var(--space-4); }
+.add-host-input {
+  width: 100%; min-width: 0; height: 40px; padding: 0 var(--space-3);
+  border: 1px solid var(--surface-rim-strong); border-radius: var(--radius-xs);
+  background: var(--control-field); color: var(--text-primary);
+  font-family: var(--font-code); font-size: var(--font-code-size); text-overflow: ellipsis;
+}
+.add-host-input::placeholder { color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-md); }
+.add-host-input:focus-visible { outline: none; border-color: var(--text-tertiary); }
+.add-host-input:disabled { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
+.add-host-known { display: grid; max-height: 228px; margin: 0 calc(-1 * var(--space-3)); padding: 0; overflow-y: auto; list-style: none; }
+.add-host-known button {
+  display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--space-3);
+  padding: 9px var(--space-3); border: 0; border-radius: var(--radius-xs); background: none;
+  color: var(--text-primary); font: inherit; font-size: var(--t-md); text-align: left; cursor: pointer;
+}
+.add-host-known button > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-host-known button:hover { background: var(--wash-hover); }
+.add-host-known button:focus-visible { outline: none; background: var(--wash-hover); box-shadow: var(--focus-face); }
+.add-host-known small { color: var(--text-tertiary); font-size: var(--t-sm); }
+.add-host-code {
+  display: block; color: var(--text-primary); font-family: var(--font-code); font-size: var(--font-code-size);
+  line-height: 1.6; user-select: all; white-space: pre-wrap; word-break: break-all;
+}
+.add-host-steps { display: grid; gap: 2px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.add-host-steps li { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; min-height: 28px; color: var(--text-tertiary); font-size: var(--t-md); }
+.add-host-steps li[data-state="on"] { color: var(--text-primary); }
+.add-host-steps li[data-state="done"] { color: var(--text-secondary); }
+.add-host-steps time { color: var(--text-tertiary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.add-host-mark { display: grid; width: 14px; height: 14px; place-items: center; }
+.add-host-mark svg { width: 14px; height: 14px; }
+.add-host-mark i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
+.add-host-steps li[data-state="on"] i { width: 12px; height: 12px; border: 1.5px solid var(--surface-rim-strong); border-top-color: var(--text-primary); background: none; opacity: 1; animation: add-host-spin 900ms linear infinite; }
+.add-host-check { display: inline-flex; align-items: center; justify-self: start; gap: var(--space-2); color: var(--text-primary); font-size: var(--t-md); cursor: pointer; }
+.add-host-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--brass); }
+.add-host-check input:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.screen-add-notice .add-host-notice-open { margin-left: auto; }
+@keyframes add-host-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .add-host-steps li[data-state="on"] i { animation: none; } }

@@ -16,7 +16,7 @@ export function UpdateCurtain({ store }: { store: ServerStore }) {
   const runtime = useOptionalScreenRuntime();
   const { update, managed } = profile;
   const failure = managed.state?.failure;
-  if (profile.active && runtime?.slots.shell.screenSource === "bundled" && store.connection.accessPath === "wsl"
+  if (profile.active && runtime?.slots.shell.screenSource === "bundled" && (store.connection.accessPath === "wsl" || store.connection.accessPath === "ssh")
     && managed.isManaged && managed.displayState === "failed" && failure
     && update.targetVersion && !update.minimized && (update.watching || update.outcome === "unconfirmed" || update.outcome === "failed")) {
     return <WslUpdateFailure profile={profile} failure={failure} />;
