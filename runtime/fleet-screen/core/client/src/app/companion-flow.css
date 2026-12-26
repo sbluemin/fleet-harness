@@ -71,6 +71,8 @@
 /* 조상은 규칙만 물려준다. 조상이 그리던 그림자 띠는 복사본마다 따라오지 않게 한다. */
 .companion-flow-ghost [data-husk]::before,
 .companion-flow-ghost [data-husk]::after { content: none !important; }
+/* 복사본은 잰 높이로 굳는다. 소수점만큼만 모자라도 제목 칸이 눌리고, 줄 수를 제한한 글자가 반 줄 내려가 잘린다. */
+.companion-flow-ghost .command-board-card-title { flex-shrink: 0; }
 /* 복사하며 등장 연출이 처음부터 다시 돌지 않게 한다. */
 .companion-flow-ghost * { animation: none !important; transition: none !important; }
 
