@@ -140,7 +140,7 @@ export function MobileTurn({ owners, goals, open, show, close, onRoom, onGoal }:
     <button type="button" className="mobile-turn-open" aria-haspopup="dialog" onClick={() => {
       setQuery(""); setFilter(items.length ? "turn" : "all"); show();
     }}>
-      <span aria-live="polite">{copy.count(items.length)}</span>
+      {items.length > 0 && <span aria-live="polite">{copy.count(items.length)}</span>}
       <span>{copy.list}<ChevronGlyph direction="right" /></span>
     </button>
     <dialog className="mobile-turn" ref={dialog} aria-labelledby={heading}

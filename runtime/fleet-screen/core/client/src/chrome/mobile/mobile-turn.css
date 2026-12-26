@@ -73,6 +73,6 @@
 .mobile-turn-open:focus-visible, .mobile-turn button:focus-visible { box-shadow: var(--focus-face); }
 .mobile-console .mobile-owner .mobile-row > span { word-break: keep-all; overflow-wrap: anywhere; }
 @media (max-height: 450px) {
-  .mobile-turn-open { margin-block: 0 2px; min-height: 34px; padding-block: 4px; }
+  .mobile-turn-open { display: none; }
   .mobile-turn-body { gap: 4px; padding-block: 4px; }
 }
