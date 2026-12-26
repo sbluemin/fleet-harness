@@ -102,6 +102,13 @@ export interface WorldSeatSpec {
   readonly allowDoze?: boolean | undefined;
   readonly camera?: WorldSeatCameraSpec | undefined;
   readonly bannerLabel?: ActivityLocalizedText | undefined;
+  /** 날씨·시간 등 현재 환경 변화에 따라 착석 배너 문구를 동적으로 갱신할 때 사용(없으면 `bannerLabel` 사용). */
+  readonly getBannerLabel?:
+    | ((env: {
+        readonly weatherMode: WorldWeatherMode;
+        readonly timeMode: WorldTimeMode;
+      }) => ActivityLocalizedText)
+    | undefined;
   /** 착석 중 집중 타이머를 함께 표시할지 여부(예: 14 명당 자리). */
   readonly showFocusTimer?: boolean | undefined;
 }
