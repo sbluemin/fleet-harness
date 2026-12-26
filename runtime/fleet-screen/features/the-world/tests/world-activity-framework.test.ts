@@ -27,6 +27,7 @@ import {
   enterTheWorld,
   getWorldStoreSnapshot,
   mutateWorldActivityState,
+  resetWorldProgressData,
   setSittingAtCampfire,
 } from "../client/world-store.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -451,6 +452,162 @@ describe("world activity framework contracts", () => {
     expect(snapAfter.activityItems).toEqual({});
     expect(snapAfter.activityRecords).toEqual({});
     expect(snapAfter.activityNotes).toEqual({});
+  });
+
+  it("ignores stale older-updatedAt reads for activity fields and prevents pre-reset late responses from resurrecting cleared state", async () => {
+    const kv = new Map<string, string>();
+    const retained = new Map<string, unknown>();
+    const postBodies: Record<string, unknown>[] = [];
+    let releaseSlowGet: (() => void) | null = null;
+    let releaseSlowPreResetMutate: (() => void) | null = null;
+    let getCallCount = 0;
+
+    const makeStateResponse = (
+      updatedAt: number,
+      overrides: {
+        activityItems?: Record<string, number>;
+        activityRecords?: Record<string, number>;
+        activityNotes?: Record<string, string>;
+        activityMutationResult?: { applied: true };
+      } = {},
+    ) => ({
+      state: {
+        version: 1,
+        weatherMode: "clear",
+        auroraEnabled: true,
+        unlockedStamps: [],
+        caughtFishCounts: {},
+        releasedFishIds: [],
+        operationFlag: null,
+        pinnedDestinations: [],
+        mailboxReadKeys: [],
+        focusDailySessions: null,
+        activityItems: overrides.activityItems ?? {},
+        activityRecords: overrides.activityRecords ?? {},
+        activityNotes: overrides.activityNotes ?? {},
+        updatedAt,
+      },
+      persisted: true,
+      persistedFields: ["weatherMode", "activityItems", "activityRecords", "activityNotes"],
+      updatedAt,
+      ...(overrides.activityMutationResult ? { activityMutationResult: overrides.activityMutationResult } : {}),
+    });
+
+    const fakeServer = {
+      key: "test-server-stale-reset",
+      connection: { kind: "home" },
+      storage: {
+        get: (k: string) => kv.get(k) ?? null,
+        set: (k: string, v: string | null) => {
+          if (v === null) kv.delete(k);
+          else kv.set(k, v);
+        },
+      },
+      sessionStorage: { get: () => null, set: () => {} },
+      isOpen: () => true,
+      isReadOnly: () => false,
+      request: async (_pathname: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET") {
+          getCallCount += 1;
+          // Hold initial GET (updatedAt 1000) until after a pickup completes at updatedAt 2000.
+          if (getCallCount === 1) {
+            await new Promise<void>((resolve) => {
+              releaseSlowGet = resolve;
+            });
+          }
+          return new Response(JSON.stringify(makeStateResponse(1000)), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(body);
+        if (body.clearActivityState === true) {
+          return new Response(JSON.stringify(makeStateResponse(3000)), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (body.activityMutation) {
+          const mut = body.activityMutation as { itemDeltas?: Array<{ id: string }> };
+          const id = mut.itemDeltas?.[0]?.id ?? "";
+          if (id === "shell:late_pre_reset") {
+            await new Promise<void>((resolve) => {
+              releaseSlowPreResetMutate = resolve;
+            });
+            return new Response(
+              JSON.stringify(
+                makeStateResponse(2500, {
+                  activityItems: { "shell:a": 1, "shell:late_pre_reset": 1 },
+                  activityMutationResult: { applied: true },
+                }),
+              ),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify(
+              makeStateResponse(2000, {
+                activityItems: { "shell:a": 1 },
+                activityRecords: { "visit:forest-gate": 1 },
+                activityNotes: { "constellation:1": "star" },
+                activityMutationResult: { applied: true },
+              }),
+            ),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify(makeStateResponse(2900)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      retain<T>(key: string, create: () => T): T {
+        if (!retained.has(key)) retained.set(key, create());
+        return retained.get(key) as T;
+      },
+      getRetained<T>(key: string): T | undefined {
+        return retained.get(key) as T | undefined;
+      },
+    } as unknown as ServerStore;
+
+    // 1. Trigger initial GET (held at updatedAt 1000), then pick up shell:a at updatedAt 2000.
+    getWorldStoreSnapshot(fakeServer);
+    const pickupRes = await mutateWorldActivityState(
+      { itemDeltas: [{ id: "shell:a", delta: 1 }] },
+      fakeServer,
+    );
+    expect(pickupRes).toEqual({ applied: true });
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:a": 1 });
+
+    // Release stale GET (updatedAt 1000 < 2000): picked-up item must NOT disappear.
+    (releaseSlowGet as (() => void) | null)?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:a": 1 });
+    expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({ "visit:forest-gate": 1 });
+    expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({ "constellation:1": "star" });
+
+    // 2. Start a pre-reset mutate, then call resetWorldProgressData before it resolves.
+    const lateMutatePromise = mutateWorldActivityState(
+      { itemDeltas: [{ id: "shell:late_pre_reset", delta: 1 }] },
+      fakeServer,
+    );
+    resetWorldProgressData(fakeServer);
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
+    expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
+    expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(postBodies.some((b) => b.clearActivityState === true && Object.keys(b).length === 1)).toBe(true);
+
+    // Release the late pre-reset mutate response: it must NOT resurrect cleared activity fields.
+    (releaseSlowPreResetMutate as (() => void) | null)?.();
+    await lateMutatePromise;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
+    expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
+    expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});
   });
 
   it("updates open overlay immediately when storage changes after mutate without closing the overlay", async () => {
