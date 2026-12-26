@@ -26,6 +26,7 @@ import {
   useManagedDesktopConnection,
 } from "../../computer-use/client/computer-screen-share.js";
 import { useBrowserEngine } from "./browser-engine.js";
+import { useHandoffClock } from "./use-handoff-clock.js";
 import {
   clearBrowserHandoffReturnStrip,
   executeBrowserHandoffReturn,
@@ -220,42 +221,10 @@ function BrowserTabPreviewItem({
     readonly session: RemoteStreamTargetSession;
   } | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatusState>(EMPTY_STREAM_STATUS);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const handoffExpiresAt = preview.action === "handoff" && typeof preview.handoffExpiresAt === "number" && Number.isFinite(preview.handoffExpiresAt)
     ? preview.handoffExpiresAt
     : null;
-
-  useEffect(() => {
-    if (handoffExpiresAt === null) return undefined;
-    let timer: number | null = null;
-    const stop = (): void => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const sync = (): void => {
-      const current = Date.now();
-      setNowMs(current);
-      if (current >= handoffExpiresAt || document.visibilityState === "hidden") {
-        stop();
-        return;
-      }
-      if (timer === null) {
-        timer = window.setInterval(() => {
-          const next = Date.now();
-          setNowMs(next);
-          if (next >= handoffExpiresAt) stop();
-        }, 1000);
-      }
-    };
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [handoffExpiresAt]);
+  const nowMs = useHandoffClock(handoffExpiresAt ?? undefined);
 
   const isChrome = preview.source === "chrome";
   const previewSpaceId = preview.spaceId;

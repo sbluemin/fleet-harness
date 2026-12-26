@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { getT as getBrowserT } from "./i18n.js";
 import { useBrowserEngine } from "./browser-engine.js";
+import { useHandoffClock } from "./use-handoff-clock.js";
 import {
   extendBrowserHandoff,
   openBrowserHandoffTab,
@@ -31,42 +32,9 @@ function BrowserHandoffCard({
   readonly surfaceOpen: boolean;
   readonly t: ReturnType<typeof getBrowserT>;
 }) {
-  const [now, setNow] = useState(() => Date.now());
+  const now = useHandoffClock(handoff.expiresAt);
   const [busy, setBusy] = useState(false);
-  const expiresAt = handoff.expiresAt;
-  const hasTimer = expiresAt !== undefined;
-
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    let timer: number | null = null;
-    const stop = (): void => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const sync = (): void => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= expiresAt || document.visibilityState === "hidden") {
-        stop();
-        return;
-      }
-      if (timer === null) {
-        timer = window.setInterval(() => {
-          const next = Date.now();
-          setNow(next);
-          if (next >= expiresAt) stop();
-        }, 1_000);
-      }
-    };
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [expiresAt]);
+  const hasTimer = handoff.expiresAt !== undefined;
 
   const countdown = handoff.expiresAt !== undefined ? formatHandoffCountdown(handoff.expiresAt, now) : null;
   const tabLabel = handoff.tabTitle
