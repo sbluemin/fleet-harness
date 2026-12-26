@@ -5,6 +5,8 @@ import { createAskDraft, type AskDraft } from "./ask-draft.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import type { SendReceipt } from "@fleet-console/protocol/features/execution/shared/send-receipt";
+import type { MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
@@ -1259,25 +1261,29 @@ export async function messageCommodore(
   text: string,
   attachmentIds?: readonly string[],
   references?: readonly CommodoreOutgoingReference[],
-  options?: { readonly threadObjectiveId?: string; readonly clientSendId?: string },
+  options?: { readonly threadObjectiveId?: string; readonly clientSendId?: string; readonly delivery?: MessageDelivery | undefined },
 ): Promise<CommodoreMessageReceipt | undefined> {
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
   const wireReferences = toWireCommodoreReferences(references);
-  const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(
-    client,
-    "/commodore/message",
-    withBucketLanguage(bucket, {
-      commodoreId,
-      text,
-      ...(attachmentIds?.length ? { attachmentIds } : {}),
-      ...(wireReferences?.length ? { references: wireReferences } : {}),
-      ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
-    }),
-    undefined, options?.clientSendId,
-  );
-  if (bucket.disposed || result?.commodoreId !== commodoreId) return;
+  const body = withBucketLanguage(bucket, {
+    commodoreId,
+    text,
+    ...(attachmentIds?.length ? { attachmentIds } : {}),
+    ...(wireReferences?.length ? { references: wireReferences } : {}),
+    ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
+  });
+  type Response = { readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry } & NonNullable<SendReceipt["result"]>;
+  const result = options?.delivery
+    ? await options.delivery.post<Response>("/commodore/message", body, options.clientSendId)
+    : await post<Response>(client, "/commodore/message", body, undefined, options?.clientSendId);
+  if (bucket.disposed) return;
+  if (result?.position) {
+    const { seq, at } = result.position;
+    if (Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && at >= 0) return { entryId: `c${seq}`, at };
+  }
+  if (result?.commodoreId !== commodoreId) return;
   const entry = result.entry;
   if (entry?.kind !== "message" || !Number.isSafeInteger(entry.seq) || entry.seq <= 0 || !Number.isSafeInteger(entry.at) || entry.at < 0) return;
   const current = bucket.theaters.get(commodoreId);

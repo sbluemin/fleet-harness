@@ -719,6 +719,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
           await upload;
           return jsonResponse({ id: `${id}-image` });
         }
+        if (path === "/api/v1/admiral/message-receipt") return jsonResponse({ status: "missing" });
         if (path === "/api/v1/admiral/message") {
           messages.push({ server: id, body: JSON.parse(String(init?.body)) });
           const status = await delivery;
@@ -786,6 +787,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await act(async () => { failing.release(503); await failing.promise; });
     expect(readAdmiralDraft().read().text).toBe("home text");
     await go("lab");
+    expect(readAdmiralDraft().read().text).toBe("");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    const restore = [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => ["Restore", "복원"].includes(button.textContent?.trim() ?? ""));
+    expect(restore).toBeTruthy();
+    await act(async () => { restore!.click(); });
     expect(readAdmiralDraft().read()).toMatchObject({ text: "lab text", references: [{ id: "obj" }] });
     expect(readAdmiralDraft().attachments.ids()).toEqual(["lab-image"]);
 

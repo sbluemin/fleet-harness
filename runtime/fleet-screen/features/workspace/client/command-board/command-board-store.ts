@@ -2,6 +2,7 @@ import { readConversationDraft, saveConversationDraft } from "../../../commodore
 import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
+import { DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
@@ -135,6 +136,8 @@ function createConversationDrawer() {
 
 // 타이핑은 해당 트레이만 구독한다. 보드 전체 스냅샷이나 기기 저장소에는 넣지 않는다.
 function createQuickDraft(key: string, server: ServerStore | null) {
+  const delivery = messageDelivery(server, key);
+  delivery?.onRecovered((seq, at) => recordCardInstruction(key, { entryId: `c${seq}`, at }, server));
   let current: CommodoreReferenceValue & { sending: boolean } = { ...readConversationDraft(server, key), sending: false };
   const subscribers = new Set<() => void>();
   const update = (next: typeof current) => {
@@ -154,18 +157,25 @@ function createQuickDraft(key: string, server: ServerStore | null) {
       ...current, ...(typeof value === "string" ? { text: value, references: [] } : value),
     }),
     async send(dispatch: (value: CommodoreReferenceValue) => Promise<void>, preset?: string) {
-      if (current.sending) return false;
-      const sent = { ...current, sending: true };
-      update(sent);
+      if (current.sending || delivery?.busy) return false;
+      const sent = current;
+      const next = { ...(preset === undefined ? { text: "", references: [] } : sent), sending: true };
+      update(next);
       try {
         await dispatch({ text: (preset ?? sent.text).trim(), references: preset === undefined ? sent.references : [] });
       } catch (error) {
-        update({ ...current, sending: false });
+        if (error instanceof DeliveryReturned && !current.text) {
+          update({ text: preset ?? sent.text, references: preset === undefined ? sent.references : [], sending: false });
+          throw error;
+        }
+        const restore = preset === undefined && !(error instanceof DeliveryDismissed);
+        if (restore && current !== next) delivery?.keepRejected(sent.text);
+        update({ ...(restore && current === next ? sent : current), sending: false });
         throw error;
       }
       // 같은 문장을 다시 입력해도 다른 편집이다. 즉시 전송 칩은 입력 중인 문장을 소비하지 않는다.
-      const unchanged = current === sent;
-      update(unchanged && preset === undefined ? { text: "", references: [], sending: false } : { ...current, sending: false });
+      const unchanged = current === next;
+      update({ ...current, sending: false });
       return unchanged;
     },
   };

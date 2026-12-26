@@ -6,6 +6,8 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
+import { DeliveryNotice } from "../../../execution/client/composer-primitives/delivery-notice.js";
+import { DeliveryDismissed, useMessageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -2947,7 +2949,7 @@ function CommandBoardCard({
   dragging,
   settling = false,
   movePending,
-  pendingDispatch,
+  pendingDispatch: dispatch,
   asks,
   onAnswer,
   onCheckMove,
@@ -3003,10 +3005,15 @@ function CommandBoardCard({
   const t = useT();
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const openButtonRef = useRef<HTMLButtonElement | null>(null);
-  const dispatching = pendingDispatch?.acceptedAt === null;
+  const dispatching = dispatch?.acceptedAt === null;
   const quickEnabled = onQuickOpenChange !== undefined && onQuickDispatch !== undefined;
   const quickActive = quickEnabled && quickOpen;
   const quickMotion = usePresenceMotion(quickActive, EXIT_MOTION_FALLBACK_MS);
+  const delivery = useMessageDelivery(dispatching || quickActive ? cardDraftKey(item.commodoreId, item.id) : null);
+  const openChat = () => onSelect(openButtonRef.current, { decisionsOnly: false });
+  // 미확정 원문은 한 곳에서만 다룬다. 접수 뒤에는 원문으로 가는 기존 기록 줄이 맡는다.
+  const phase = delivery?.read()?.phase;
+  const pendingDispatch = phase && phase !== "sending" && phase !== "accepted" ? null : dispatch;
   const quickMountedRef = useRef(quickMotion.mounted);
   // 닫힘 언마운트를 같은 커밋(페인트 전)에 알려 형제 카드가 한 프레임 튐 없이 FLIP으로 복귀하게 한다.
   useLayoutEffect(() => {
@@ -3274,6 +3281,7 @@ function CommandBoardCard({
         </div>
       ) : null}
 
+      {!quickActive && delivery && phase !== "accepted" && <DeliveryNotice delivery={delivery} language={language} openChat={openChat} />}
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
       {pendingDispatch ? (
         <div className="command-board-dispatch-bar" data-sent={!dispatching && !pendingTargetCol} role="status">
@@ -3365,6 +3373,7 @@ function CommandBoardCard({
           returnFocusRef={openButtonRef}
           onExited={quickMotion.finishClosing}
           onClose={() => onQuickOpenChange?.(false)}
+          onChat={openChat}
           onDecision={(target) => onSelect(openButtonRef.current, target)}
           onDispatch={onQuickDispatch}
         />
@@ -3405,6 +3414,7 @@ function CommandBoardQuickTray({
   onExited,
   onClose,
   onDecision,
+  onChat,
   onDispatch,
 }: {
   readonly item: CommandBoardCardItem;
@@ -3417,16 +3427,21 @@ function CommandBoardQuickTray({
   readonly onExited: () => void;
   readonly onClose: () => void;
   readonly onDecision: (target: PersonHoldTarget) => void;
+  readonly onChat: () => void;
   readonly onDispatch: (value: CommodoreReferenceValue) => Promise<void>;
 }) {
   const t = useT();
   const trayRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<CommodoreReferenceInputHandle>(null);
-  const ct = getCommodoreT(useConsoleLocale() === "ko" ? "ko" : "en");
+  const language = useConsoleLocale();
+  const ct = getCommodoreT(language);
   const server = useOptionalActiveServerStore() ?? getActiveServer();
-  const draft = getQuickDraft(cardDraftKey(item.commodoreId, item.id), server);
+  const room = cardDraftKey(item.commodoreId, item.id);
+  const draft = getQuickDraft(room, server);
+  const delivery = useMessageDelivery(room);
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
-  const { text, sending } = value;
+  const { text } = value;
+  const sending = value.sending || delivery?.busy;
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const presets = commandBoardPresets(item);
@@ -3465,7 +3480,7 @@ function CommandBoardQuickTray({
       return;
     }
     // React가 버튼을 비활성화하기 전 같은 이벤트 루프의 연타도 실패로 표시하지 않는다.
-    if (submitting.current || sending) return;
+    if (submitting.current || sending || delivery?.busy) return;
     submitting.current = true;
     const tray = trayRef.current;
     const focusWasInside = tray?.contains(document.activeElement) === true;
@@ -3477,7 +3492,7 @@ function CommandBoardQuickTray({
       onClose();
       if (focusWasInside) restoreCardFocus();
     } catch (caught) {
-      if (!stillOpen()) return;
+      if (!stillOpen() || caught instanceof DeliveryDismissed) return;
       const code = caught instanceof Error && caught.message ? caught.message : "failed";
       setError(t("commandBoard.error.sendFailed", { code }));
       inputRef.current?.focus();
@@ -3571,6 +3586,7 @@ function CommandBoardQuickTray({
         })}
       </div>
 
+      {delivery?.read()?.phase !== "accepted" && <DeliveryNotice delivery={delivery} hasDraft={!!text.trim()} language={language} openChat={onChat} />}
       <div className="command-board-quick-composer">
         <CommodoreReferenceInput
           ref={inputRef}

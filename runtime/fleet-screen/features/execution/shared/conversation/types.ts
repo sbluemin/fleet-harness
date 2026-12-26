@@ -74,6 +74,8 @@ export interface ConversationDecision {
   }[];
   /** 사람이 직접 쓰는 답 한 칸의 글자 수 상한 — 플러그인이 받는 상한을 그대로 건넨다. 없으면 호스트가 막지 않는다. */
   readonly answerMaxLength?: number;
+  /** 이 질문에서 선택지를 고른 뒤 입력하는 덧붙임의 이름. */
+  readonly noteLabel?: LocalizedText;
   /** 결정 쓰기는 플러그인의 승인 표면을 통해서만 한다. 열 곳이 없는 요청(보드 밖의 질문)은 주지 않고, 그때 열기 단추가 서지 않는다. */
   readonly open?: () => void;
   /** 기존 질문 제출 경로. 오래된 요청/전달 실패는 reject한다. 목표 보드 결정은 이 카드로 받지 않는다. */

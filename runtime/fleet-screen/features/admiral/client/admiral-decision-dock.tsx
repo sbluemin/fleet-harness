@@ -182,6 +182,7 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
   const decision = useMemo<ConversationDecision>(() => ({
     draft,
     id: item.ask.id,
+    noteLabel: locale => getAdmiralT(locale)("admiral.conversation.noteLabel"),
     title: item.ask.questions[0]?.text ?? reason ?? item.ask.reason,
     createdAt: 0,
     questions: item.ask.questions.map((question) => ({

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** 발신자가 실제로 접수한 행만 연결한다. 수신·기록 복원·다른 창의 같은 본문은 대상이 아니다. */
-type BeginSend = (capsule: HTMLElement | null) => { clientSendId?: string; finish: (entryId?: string) => void };
+type BeginSend = (capsule: HTMLElement | null, animateOnEcho?: boolean) => { clientSendId?: string; finish: (entryId?: string) => void };
 const noMotion = { finish: () => {} };
 export const SentBubbleContext = createContext<BeginSend>(() => noMotion);
 
@@ -249,7 +249,7 @@ export function useSentBubble(surface: SendSurface) {
     current.current.onFinish(log, arrived);
   }, [forget, logRef]);
   const cancel = useCallback(() => finish(false), [finish]);
-  const begin = useCallback<BeginSend>((capsule) => {
+  const begin = useCallback<BeginSend>((capsule, animateOnEcho = false) => {
     const log = logRef.current;
     if (!capsule || !log?.clientHeight || !capsule.isConnected) return noMotion;
     forget();
@@ -295,7 +295,7 @@ export function useSentBubble(surface: SendSurface) {
       if (!ready) echoed = entryId;
       setDeparture({ entryId, capsule, box, inset, radius, background, ready });
     };
-    if (ticket.clientSendId) pendingEchoes.set(ticket.clientSendId, (id) => claim(id, false));
+    if (ticket.clientSendId) pendingEchoes.set(ticket.clientSendId, (id) => claim(id, animateOnEcho));
     return { ...ticket, finish: (id) => claim(id, true) };
   }, [cancel, forget, logRef]);
 

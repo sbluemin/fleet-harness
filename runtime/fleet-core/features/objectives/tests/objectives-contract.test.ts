@@ -398,7 +398,7 @@ title: input.title});
     ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}),
     composerTools: options?.composerTools,
     ...(options?.objectivePlugins ? { objectivePlugins: options.objectivePlugins } : {}),
-    paths: { workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
+    paths: { consoleDataDir: dir, workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
   const launchOptions = { now: () => clock, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
   vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
@@ -2454,6 +2454,10 @@ describe("Objectives contract", () => {
     const broadcastId = randomUUID();
     const partial = await route("conversation/broadcast", { objectiveId: commander, text: "continue" }, { "x-fleet-client-send": broadcastId });
     expect(deliveries.at(-1)?.clientSendId).toBe(broadcastId);
+    const beforeRetry = deliveries.length;
+    const retried = await route("conversation/broadcast", { objectiveId: commander, text: "continue" }, { "x-fleet-client-send": broadcastId });
+    expect(retried.value).toMatchObject({ humanId: partial.value.humanId, targets: [{ outcome: "failed" }, { outcome: "sent" }] });
+    expect(deliveries).toHaveLength(beforeRetry);
     expect(partial.value).toMatchObject({ humanId: deliveries.at(-1)!.humanInput!.id, targets: [
       { targetId: commander, outcome: "failed", reason: "session_awaiting_input" }, { targetId: member, outcome: "sent" },
     ] });

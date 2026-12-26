@@ -1,7 +1,10 @@
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreReference, CommodoreReferenceValue } from "./commodore-reference-input.js";
 
-type SavedDraft = CommodoreReferenceValue & { composing?: "chat" | "plan" };
+type SavedDraft = CommodoreReferenceValue & {
+  composing?: "chat" | "plan";
+  report?: { readonly seq: number; readonly delegationId: string; readonly title: string } | null;
+};
 
 function validReference(ref: CommodoreReference) {
   return typeof ref?.id === "string" && typeof ref.title === "string" &&
@@ -16,7 +19,11 @@ export function readConversationDraft(server: ServerStore | null, key: string): 
     try {
       const value = JSON.parse(raw);
       if (typeof value?.text === "string" && Array.isArray(value.references) && value.references.every(validReference)) {
-        return { text: value.text, references: value.references, composing: value.composing === "plan" ? "plan" : "chat" };
+        const link = value.report;
+        const report = Number.isSafeInteger(link?.seq) && link.seq > 0 && typeof link.delegationId === "string" &&
+          link.delegationId.length > 0 && link.delegationId.length <= 128 && typeof link.title === "string"
+          ? { seq: link.seq, delegationId: link.delegationId, title: link.title } : null;
+        return { text: value.text, references: value.references, report, composing: value.composing === "plan" ? "plan" : "chat" };
       }
     } catch { /* 손상된 초안은 비운다. */ }
   }
@@ -24,6 +31,6 @@ export function readConversationDraft(server: ServerStore | null, key: string): 
 }
 
 // 첨부 파일, 전송 중 표시와 오류는 새로고침으로 이어받지 않는다.
-export function saveConversationDraft(server: ServerStore | null, key: string, { text, references, composing }: SavedDraft) {
-  server?.conversations?.saveDraft(key, text ? JSON.stringify({ text, references, composing }) : null);
+export function saveConversationDraft(server: ServerStore | null, key: string, { text, references, composing, report }: SavedDraft) {
+  server?.conversations?.saveDraft(key, text || report ? JSON.stringify({ text, references, composing, report }) : null);
 }

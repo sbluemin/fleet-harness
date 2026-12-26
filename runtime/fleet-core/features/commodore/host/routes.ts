@@ -1,3 +1,5 @@
+import { createSendReceipts, ReceiptConflict, receiptQuery } from "../../execution/host/send-receipts.js";
+import { SEND_RECEIPT_PATH } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isDefaultMemoryBranch } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreListResponse, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -22,6 +24,7 @@ import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { personModelRow } from "./creation.js";
 
 export interface CommodoreRouteContext {
+  readonly consoleDataDir: string;
   readonly host: { readonly experiments?: ExperimentsHost; readonly attachments?: AttachmentHost; readonly http: HttpPort; readonly security: HttpSecurityPort; };
 }
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
@@ -146,6 +149,7 @@ function publishRosterCommodore(row: ConsoleRosterCommodore, sectionIds: Readonl
 }
 
 export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: CommodoreStore, hooks: CommodoreRouteHooks = {}): readonly CommodoreRoute[] {
+  const receipts = createSendReceipts(ctx.consoleDataDir, "commodore");
   const experiments = () => ctx.host.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS;
   const view = (commodoreId: string, state: CommodoreState): CommodoreStateView => {
     const settings = experiments();
@@ -160,22 +164,28 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     }));
     return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
   };
-  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown, persistLanguage = true): RouteHandler => async ({ req, res }) => {
+  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown, persistLanguage = true, operation?: "commodore/message"): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     const body = await ctx.host.http.readJsonBody<unknown>(req);
     const parsed = schema.safeParse(body ?? {});
     if (!parsed.success) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     try {
-      const { commodoreId, language } = parsed.data as { readonly commodoreId?: string; readonly language?: "en" | "ko" };
-      if (commodoreId) hooks.assertWritable?.(commodoreId);
-      if (persistLanguage && commodoreId && language && store.read(commodoreId)) store.setLanguage(commodoreId, language);
-      const value = await run(parsed.data, req);
+      const execute = () => {
+        const { commodoreId, language } = parsed.data as { readonly commodoreId?: string; readonly language?: "en" | "ko" };
+        if (commodoreId) hooks.assertWritable?.(commodoreId);
+        if (persistLanguage && commodoreId && language && store.read(commodoreId)) store.setLanguage(commodoreId, language);
+        return run(parsed.data, req);
+      };
+      const value = operation
+        ? await receipts.send(req, operation, parsed.data, execute, error => error instanceof CommodoreStoreError)
+        : await execute();
       ctx.host.http.writeJson(res, 200, value ?? { ok: true });
     } catch (error) { fail(res, error); }
     return true;
   };
   const fail = (res: http.ServerResponse, error: unknown) => {
+    if (error instanceof ReceiptConflict) { ctx.host.http.writeJson(res, 409, { error: error.message }); return; }
     if (error instanceof CommodoreStoreError) {
       const status = error.code === "unknown_commodore" || error.code === "theater_unavailable" || error.code === "unknown_routine" || error.code === "unknown_ask" || error.code === "unknown_memory" ? 404 : error.code === "invalid_request" || error.code === "invalid_folder_grant" || error.code === "invalid_ref" || error.code.startsWith("attachment_") ? 400 : 409;
       ctx.host.http.writeJson(res, status, error.details ? { error: error.code, details: error.details } : { error: error.code });
@@ -459,7 +469,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return view(commodoreId, store.routineRemove(commodoreId, routineId, "person"));
     }) },
-    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores, their objectives ({kind: peerObjective, id, commodoreId}), installed global plugins, Fleet tools or open tabs in this Commodore's space. References do not change the recipient. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: messageReferencesSchema.optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), async ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
+    { name: `commodore/${SEND_RECEIPT_PATH}`, method: "POST", summary: "Reserve or check one Commodore message without delivering it.", handler: json(receiptQuery, receipts.query) },
+    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores, their objectives ({kind: peerObjective, id, commodoreId}), installed global plugins, Fleet tools or open tabs in this Commodore's space. References do not change the recipient. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ receiptKey: z.uuid().optional(), text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: messageReferencesSchema.optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), async ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
       if (referenceIds.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
         if (!await computerReferenceAllowed(hooks.composerTools, req)) throw new CommodoreStoreError("invalid_context_reference");
         hooks.assertWritable?.(commodoreId);
@@ -511,7 +522,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         if (attachmentIds.length) ctx.host.attachments!.rollbackClaim(commodoreId, messageId);
         throw error;
       }
-    }) },
+    }, true, "commodore/message") },
     // 사령관의 질문에 대한 사람의 답 — 자율 운영이 꺼져 있어도 받는다(답은 상태에 남고, 사령관은 다음에 돌 때 읽는다). 끝난 질문은 다시 답하지 못한다.
     { name: "commodore/ask/answer", method: "POST", summary: "Answer one of the Commodore's open questions to the person: every question at once. The answer is kept with the question, logged, and wakes a running Commodore, which reads it with its asks tool. An answered or withdrawn question cannot be answered again.", handler: json(commodoreRef.extend({ askId: ids, answers: decisionAnswersSchema.shape.answers }).strict(), ({ commodoreId, askId, answers }) => {
       read(commodoreId);

@@ -337,7 +337,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       return id ? supervisor.coordinates(id) : null;
     },
   };
-  const context = { host: { experiments: deps.experiments, attachments: deps.attachments, http: deps.http, security: deps.security } };
+  const context = { consoleDataDir: deps.paths.consoleDataDir, host: { experiments: deps.experiments, attachments: deps.attachments, http: deps.http, security: deps.security } };
   const summary = (commodoreId: string, isEnabled?: () => boolean): ConsoleCommodoreSummary => {
     const state = store.read(commodoreId);
     if (!state) throw new CommodoreStoreError("commodore_unavailable");

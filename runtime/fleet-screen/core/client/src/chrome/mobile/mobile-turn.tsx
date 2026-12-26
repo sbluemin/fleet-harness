@@ -118,7 +118,17 @@ export function MobileTurn({ owners, goals, open, show, close, onRoom, onGoal }:
           if (matches(name)) options.push({ id: "room:" + id, label: t("mobile.commodore"), title: name, select: () => onRoom(id) });
         }
       }
-      const list = filter === "done" ? goals.filter(g => g.done).sort((a, b) => b.done!.at - a.done!.at) : goals;
+      // Prefer the live board when an objective is restored before its archive cache refreshes.
+      const byId = new Map(goals.map(goal => [goal.id, goal]));
+      if (filter !== "running") {
+        for (const source of sources) {
+          for (const goal of source.finished ?? []) {
+            if (goal.done && !byId.has(goal.id)) byId.set(goal.id, goal);
+          }
+        }
+      }
+      const all = Array.from(byId.values());
+      const list = filter === "done" ? all.filter(g => g.done).sort((a, b) => b.done!.at - a.done!.at) : all;
       const format = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
       for (const goal of list) {
         const owner = lookup(goal.commodoreId);
