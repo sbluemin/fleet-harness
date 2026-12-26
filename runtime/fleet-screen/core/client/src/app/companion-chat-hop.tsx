@@ -48,11 +48,12 @@ export function claimChatOpenHopForWelcome(): boolean {
   return activeOpenHopCount > 0;
 }
 
-/** 떠 있던 제독 3D 아바타의 발 중앙 좌표와 캔버스 크기. 작전 입안 갑판(`admiral-deck.tsx`)과 같은 식이다. */
+/** 떠 있던 제독 3D 아바타의 발 중앙 좌표와 캔버스 크기.
+ * `AdmiralAvatar` 캔버스는 아래 여백이 있어, `anchor.y`(몸 중심)에서 `size * 0.26`만큼 더 내려야 실제 몸이 겹친다. */
 export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
   const actorSize = anchor.actorSize ?? 45;
   const size = Math.round(actorSize * 1.63);
-  return { x: anchor.x, y: anchor.y + actorSize * 0.42, size };
+  return { x: anchor.x, y: anchor.y + actorSize * 0.42 + size * 0.26, size };
 }
 
 function readReducedMotion(override: boolean | undefined): boolean {
