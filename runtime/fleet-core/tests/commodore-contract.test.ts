@@ -2844,9 +2844,10 @@ describe("commodore session", () => {
     const errandTool = createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store, turnMeta: () => ({ admiralDelegationId: "d1" }) }).find((tool) => tool.name === "errand")!;
     await errandTool.execute({ action: "save", title: "Merge it", next: "Wait" }, { cwd: h.objectivesDir });
     const origin = h.store.read("t1")!.errands![0]!;
-    expect(origin.admiralDelegationId).toBe("d1");
+    const { admiralDelegationId, ...withoutOrigin } = origin;
+    expect(admiralDelegationId).toBe("d1");
     expect((await call("errand", { action: "list" })).structuredContent).toEqual({ errands: [{ id: origin.id, title: "Merge it", next: "Wait" }] });
-    expect(errandNote([origin])).not.toContain("d1");
+    expect(errandNote([origin])).toBe(errandNote([withoutOrigin]));
     h.store.errandDone("t1", origin.id);
 
     // 새 출처는 보드에서 확인하고, 사라진 목표는 같은 항목에 저장된 근거만 유지한다.
