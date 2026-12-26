@@ -1293,6 +1293,12 @@ export async function capturePreview(tabId, isCurrent, options) {
   }
 }
 
+// A minimized window still has a selected tab. Check the document in the
+// isolated world, and avoid emulation if its visibility cannot be read.
+function isDocumentHidden(tabId) {
+  return runScript(tabId, () => document.hidden).catch(() => false);
+}
+
 // Only an explicit capture can ask a background document to paint. This
 // sends visibility/focus events to the page, so previews must never use it.
 // Page actions (including keyboard emulation) share the per-tab queue.
@@ -1335,6 +1341,7 @@ function waitForCapturePaint() {
 }
 
 async function handleCapture(tabId, input) {
+  let background = false;
   const region = Array.isArray(input.region) && input.region.length === 4
     ? { x: input.region[0], y: input.region[1], width: input.region[2], height: input.region[3] }
     : null;
@@ -1345,7 +1352,7 @@ async function handleCapture(tabId, input) {
     const viewport = metrics?.cssVisualViewport ?? { clientWidth: 1280, clientHeight: 720 };
     const params = { format: "jpeg", quality: 75 };
     if (region) params.clip = { ...region, scale: 1 };
-    const background = !(await getTabInfo(tabId)).active;
+    background = await isDocumentHidden(tabId);
     const render = background && input.render === true;
     const shot = render
       ? await captureRendered(tabId, params)
@@ -1363,7 +1370,7 @@ async function handleCapture(tabId, input) {
     // Fallback for active tab when debugger cannot attach.
     const tab = await getTabInfo(tabId);
     assertScriptableUrl(tab.url);
-    if (!tab.active || region) throw err;
+    if (background || !tab.active || region) throw err;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
     if (!(await getTabInfo(tabId)).active) throw new Error("chrome_tab_changed");
     const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, "");
@@ -1528,8 +1535,8 @@ async function dispatchMouse(tabId, params) {
   const state = tabStates.get(tabId);
   let pending = true;
   const timer = setTimeout(async () => {
-    const tab = await getTabInfo(tabId).catch(() => null);
-    if (!pending || !tab || tab.active || !state?.attached || tabStates.get(tabId) !== state) return;
+    if (!await isDocumentHidden(tabId)) return;
+    if (!pending || !state?.attached || tabStates.get(tabId) !== state) return;
     await cdpSend(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 1 }).catch(() => {});
   }, 150);
   try {

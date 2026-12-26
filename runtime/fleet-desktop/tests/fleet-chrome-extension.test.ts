@@ -18,7 +18,7 @@ async function worker() {
   let emit!: (source: { tabId: number }, method: string, params: object) => void;
   let next = 0;
   let close!: (tabId: number) => void;
-  const tab = { url: "https://example.org/", active: false, width: 1200, height: 800 };
+  const tab = { url: "https://example.org/", active: false, hidden: true, width: 1200, height: 800 };
   let nextGroup = 100;
   const groups = new Map<number, { id: number; title: string }>();
   const tabs = new Map<number, { id: number; groupId: number; title: string }>();
@@ -33,7 +33,7 @@ async function worker() {
     return { ...tab, ...item };
   };
   let saved = {};
-  const executeScript = vi.fn(async (_request: unknown) => []);
+  const executeScript = vi.fn(async ({ args }: { args?: unknown[] }) => args?.length === 0 ? [{ result: tab.hidden }] : []);
   const captureVisibleTab = vi.fn();
   const screenshot = vi.fn(async () => ({ data: "/9j/2Q==" }));
   const attach = vi.fn(async () => {});
@@ -159,10 +159,13 @@ it("limits focus emulation to requested background renders and releases it even 
     .map(([, , params]) => params?.enabled);
   expect(await w.call("capture")).toMatchObject({ background: true });
   w.tab.active = true;
+  w.tab.hidden = false;
   await w.call("capture", { render: true });
   expect(focusChanges()).toEqual([]);
 
-  w.tab.active = false;
+  // Minimizing the window hides the document without deselecting the tab.
+  w.tab.hidden = true;
+  expect(await w.call("capture")).toMatchObject({ background: true });
   vi.useFakeTimers();
   const shot = deferred<{ data: string }>();
   w.screenshot.mockReturnValueOnce(shot.promise);
@@ -172,6 +175,7 @@ it("limits focus emulation to requested background renders and releases it even 
   await vi.runAllTimersAsync();
   await stalled;
   expect(focusChanges()).toEqual([true, false]);
+  expect(w.captureVisibleTab).not.toHaveBeenCalled();
 });
 
 it("completes a stalled background wheel event without a preview or duplicate input", async () => {
