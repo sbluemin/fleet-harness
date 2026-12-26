@@ -8,6 +8,7 @@ import { createSkyAndLighting } from "../client/engine/sky-and-lighting.js";
 
 import {
   createActivityStorageReader,
+  formatActivityInteractPrompt,
   isRestingWorldMonggle,
   type WorldActivityActionContext,
   type WorldActivityDefinition,
@@ -1161,5 +1162,38 @@ describe("world activity framework contracts", () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("prepends E · prefix to activity proximity prompts once without duplicating existing prefixes", () => {
+    expect(
+      formatActivityInteractPrompt(
+        { ko: "윗탕에 몸 담그기", en: "Soak in the Upper Bath" },
+        "ko",
+      ),
+    ).toBe("E · 윗탕에 몸 담그기");
+    expect(
+      formatActivityInteractPrompt(
+        { ko: "윗탕에 몸 담그기", en: "Soak in the Upper Bath" },
+        "en",
+      ),
+    ).toBe("E · Soak in the Upper Bath");
+    expect(
+      formatActivityInteractPrompt(
+        { ko: "E · 유적의 숲 쉼터에 앉기", en: "E · Rest at Forest Gate" },
+        "ko",
+      ),
+    ).toBe("E · 유적의 숲 쉼터에 앉기");
+    expect(
+      formatActivityInteractPrompt(
+        { ko: "E·나룻배 타기", en: "e · Board Rowboat" },
+        "ko",
+      ),
+    ).toBe("E·나룻배 타기");
+    expect(
+      formatActivityInteractPrompt(
+        { ko: "E·나룻배 타기", en: "e · Board Rowboat" },
+        "en",
+      ),
+    ).toBe("e · Board Rowboat");
   });
 });
