@@ -67,7 +67,8 @@ export function ObjectiveStatusSection({
   );
 }
 
-function ObjectiveSectionFold({
+/** 섹션과 제독 작전 행이 함께 쓰는 접기. 접히면 내용을 걷고, 펼칠 때 높이를 이어 움직인다. */
+export function ObjectiveSectionFold({
   id,
   open,
   children,

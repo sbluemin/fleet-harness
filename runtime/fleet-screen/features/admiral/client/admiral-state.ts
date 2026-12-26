@@ -107,6 +107,13 @@ const DEFAULT_ACTIVITY_SECTION_COLLAPSED: AdmiralActivitySectionCollapsed = Obje
   recent: false,
 });
 
+export interface AdmiralReportFocusRequest {
+  readonly seq: number;
+  readonly nonce: number;
+  /** 요청할 때의 `focusComposerNonce`. 그 뒤에 보고를 입력창에 연결하면 연결한 쪽이 앞선다. */
+  readonly afterFocus: number;
+}
+
 export interface AdmiralClientSnapshot {
   readonly installed: boolean;
   readonly connectionEpoch: number;
@@ -134,10 +141,10 @@ export interface AdmiralClientSnapshot {
   readonly revealTaskId: string | null;
   /** 영속 활동 패널 섹션 접힘 상태 (`ADMIRAL_ACTIVITY_SECTIONS_KEY` 동기화). 기본 모두 펼침(`false`). */
   readonly activitySectionCollapsed: AdmiralActivitySectionCollapsed;
-  /** 태스크별 사용자 접기/펼치기 재정의(`true` 펼침, `false` 접힘). 미등록 태스크는 기본 규칙을 따른다. */
-  readonly taskFoldOverrides: ReadonlyMap<string, boolean>;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
+  /** 작전 패널에서 보러 간 보고. 대화가 닫히면 비운다. */
+  readonly requestedReport: AdmiralReportFocusRequest | null;
   /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이다. */
   readonly composing: "chat" | "plan";
   /** 명령 방식을 바꾸는 요청이 도는 중이다. 뒤에 고른 방식이 앞 요청의 응답에 묻히지 않게 그동안 고르지 못한다. */
@@ -178,9 +185,9 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railOpenRequestNonce: 0,
   revealTaskId: null,
   activitySectionCollapsed: DEFAULT_ACTIVITY_SECTION_COLLAPSED,
-  taskFoldOverrides: new Map<string, boolean>(),
   requestedAsk: null,
   focusComposerNonce: 0,
+  requestedReport: null,
   composing: "chat",
   commandPending: false,
   planWaitingSince: null,
@@ -538,27 +545,6 @@ function prependActivity(
 
 const MAX_HELD_ENTRIES = 2_000;
 
-function pruneTaskFoldOverrides(
-  overrides: ReadonlyMap<string, boolean>,
-  tasks: readonly AdmiralTask[],
-): ReadonlyMap<string, boolean> {
-  if (overrides.size === 0) return overrides;
-  const liveIds = new Set(tasks.map((task) => task.id));
-  let hasStale = false;
-  for (const taskId of overrides.keys()) {
-    if (!liveIds.has(taskId)) {
-      hasStale = true;
-      break;
-    }
-  }
-  if (!hasStale) return overrides;
-  const next = new Map<string, boolean>();
-  for (const [taskId, expanded] of overrides) {
-    if (liveIds.has(taskId)) next.set(taskId, expanded);
-  }
-  return next;
-}
-
 function appendTranscript(
   list: readonly AdmiralTranscriptEntry[],
   entry: AdmiralTranscriptEntry,
@@ -652,7 +638,6 @@ function handleAdmiralEvent(raw: unknown): void {
         state: event.state,
         loaded: true,
         error: null,
-        taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.state.tasks),
         ...planChangeFor(event.state.planning?.id ?? null),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
@@ -786,7 +771,6 @@ function handleAdmiralEvent(raw: unknown): void {
       };
       update({
         state: nextState,
-        taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.tasks),
       });
       scheduleAutoSettleIfComplete(nextState);
       break;
@@ -910,7 +894,6 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       loaded: true,
       loading: false,
       error: null,
-      taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, state.tasks),
       ...planChangeFor(state.planning?.id ?? null),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
@@ -1534,17 +1517,10 @@ export function openAdmiralRailOverview(
   if (canSettleResponse(snapshot.state)) {
     void acknowledgeAdmiral();
   }
-  let taskFoldOverrides = snapshot.taskFoldOverrides;
-  if (expandTaskId) {
-    const next = new Map(taskFoldOverrides);
-    next.set(expandTaskId, true);
-    taskFoldOverrides = next;
-  }
   update({
     ...(isDrawerViewport ? { railDrawerOpen: true } : { railOpen: true }),
     railOpenRequestNonce: snapshot.railOpenRequestNonce + 1,
     revealTaskId: expandTaskId ?? null,
-    taskFoldOverrides,
   });
 }
 
@@ -1577,6 +1553,15 @@ export function setAdmiralError(error: string | null): void {
 
 export function focusAdmiralComposer(): void {
   update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
+}
+
+/** 대화를 그 보고 자리로 옮긴다. 입력창의 보고 연결과 초점은 건드리지 않는다. */
+export function focusAdmiralReport(seq: number): void {
+  update({ requestedReport: { seq, nonce: (snapshot.requestedReport?.nonce ?? 0) + 1, afterFocus: snapshot.focusComposerNonce } });
+}
+
+export function clearAdmiralReportFocus(): void {
+  if (snapshot.requestedReport) update({ requestedReport: null });
 }
 
 /** 제독 대화창에서 바로 보일 것. 비우면 입력창에 바로 말을 걸 수 있게 연다. */

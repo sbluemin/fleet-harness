@@ -29,3 +29,26 @@ export function admiralSummaryLines(text: string | null | undefined, language: A
 export function admiralSummaryLine(text: string | null | undefined, language: AdmiralLanguage): string {
   return admiralSummaryLines(text, language).join(" · ");
 }
+
+/** 문장 뒤에 따로 선 링크. 요약에서는 누를 수 없어 글자만 남으면 앞 문장에 섞인다. */
+const TRAILING_LINK_RE = /(^|[.!?…]\s+)\[[^\]]+\]\([^)]*\)(?:\s*\([^)]*\))?\s*$/u;
+
+/**
+ * 제독이 글을 쓰지 못해 서버가 대신 적은 보고(core `admiral/host/reports.ts`의 `fallbackReport`)의 첫 줄, `이름 · 상태`.
+ * 보고 언어는 서버 설정을 따르므로 두 언어를 함께 본다.
+ */
+const FALLBACK_HEAD_RE = /^\s*\S.* · (?:대기|진행 중|완료|확인 필요|실패|취소|Queued|In progress|Completed|Needs input|Failed|Cancelled)\s*(?:\n|$)/u;
+
+/**
+ * 보고 본문에서 표·제목·따로 선 링크를 뺀 줄. 전문은 채팅에서만 본다.
+ * 서버가 대신 적은 보고는 위임 기록을 늘어놓은 것이라 비운다. 부르는 쪽이 그 기록을 직접 쓴다.
+ */
+export function admiralReportLines(text: string | null | undefined, language: AdmiralLanguage): string[] {
+  if (!text || FALLBACK_HEAD_RE.test(text)) return [];
+  const prose = admiralReplyBody(text)
+    .split("\n")
+    .filter((line) => !/^\s*(?:\||#{1,6}\s|[-*_=]{3,}\s*$|\*\*[^*]+\*\*\s*:?\s*$)/u.test(line))
+    .map((line) => line.replace(TRAILING_LINK_RE, "$1"))
+    .join("\n");
+  return admiralSummaryLines(prose, language);
+}

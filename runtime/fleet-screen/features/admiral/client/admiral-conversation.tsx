@@ -47,6 +47,7 @@ import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
   clearAdmiralLastRecall,
+  clearAdmiralReportFocus,
   clearAdmiralTranscript,
   decideAdmiralApproval,
   enterAdmiralPlanning,
@@ -777,13 +778,21 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
   );
 
   const linkedReport = draftValue.report;
-  // 별도 보고 목록에만 있던 과거 글은 연결한 동안만 원래 번호로 보여 준다.
+  // 별도 보고 목록에만 있던 과거 글은 연결했거나 보러 간 동안만 원래 번호로 보여 준다.
   // 같은 글을 대화에서 불러오면 그 자리의 한 건만 남긴다.
+  const requestedReport = snap.requestedReport;
+  const linkedSeq = linkedReport?.seq;
+  const requestedSeq = requestedReport?.seq;
   const transcript = useMemo(() => {
-    if (!linkedReport || snap.transcript.some((row) => row.seq === linkedReport.seq)) return snap.transcript;
-    const past = snap.olderReports?.find((row) => row.seq === linkedReport.seq);
-    return past ? [past, ...snap.transcript] : snap.transcript;
-  }, [linkedReport, snap.transcript, snap.olderReports]);
+    const past = snap.olderReports?.filter((row) => (row.seq === linkedSeq || row.seq === requestedSeq)
+      && !snap.transcript.some((item) => item.seq === row.seq));
+    return past?.length ? [...past, ...snap.transcript] : snap.transcript;
+  }, [linkedSeq, requestedSeq, snap.transcript, snap.olderReports]);
+  useEffect(() => clearAdmiralReportFocus, []);
+  // 두 요청의 번호가 겹치면 이미 본 요청으로 여겨 옮기지 않으므로, 보러 간 보고는 음수로 센다.
+  const reveal = requestedReport && (!linkedReport || requestedReport.afterFocus === snap.focusComposerNonce)
+    ? { entryId: `a${requestedReport.seq}`, nonce: -requestedReport.nonce, align: "top" as const }
+    : linkedReport ? { entryId: `a${linkedReport.seq}`, nonce: snap.focusComposerNonce, align: "top" as const } : null;
 
   const reportContent = useMemo(() => {
     const byId = new Map(transcript.map((entry) => [`a${entry.seq}`, entry]));
@@ -1130,7 +1139,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
                 inheritAccent
                 entries={entries}
                 messageContent={reportContent}
-                reveal={linkedReport ? { entryId: `a${linkedReport.seq}`, nonce: snap.focusComposerNonce, align: "top" } : null}
+                reveal={reveal}
                 participants={participants}
                 speakerMarks={false}
                 speakerNames={false}
