@@ -13,6 +13,17 @@ export interface HideSeekCardProps {
   readonly onPlayAgain?: (() => void) | undefined;
 }
 
+function hasKoreanBatchim(word: string): boolean {
+  for (let i = word.length - 1; i >= 0; i -= 1) {
+    const code = word.charCodeAt(i);
+    if (code >= 0xac00 && code <= 0xd7a3) {
+      return (code - 0xac00) % 28 !== 0;
+    }
+    if (/[A-Za-z0-9]/.test(word[i]!)) return false;
+  }
+  return false;
+}
+
 export function HideSeekCard({
   round,
   foundTotal,
@@ -25,6 +36,8 @@ export function HideSeekCard({
   const isEn = locale === "en";
   const isSeeking = round.phase === "seeking" || round.phase === "hiding";
   const who = round.actorName ?? (isEn ? "Monggle" : "몽글");
+  const whoSubject = hasKoreanBatchim(who) ? `${who}이` : `${who}가`;
+  const whoObject = hasKoreanBatchim(who) ? `${who}을` : `${who}를`;
   const clueText = round.spot
     ? pickHideSeekText(round.spot.clue, locale)
     : isEn
@@ -55,10 +68,10 @@ export function HideSeekCard({
           : isSeeking
             ? isEn
               ? `${who} is hiding nearby. ${clueText}`
-              : `${who}가 해바라기 사이에 숨었어요. ${clueText}`
+              : `${whoSubject} 해바라기 사이에 숨었어요. ${clueText}`
             : isEn
               ? `You found ${who}! Every round picks a fresh spot in the sunflower field.`
-              : `${who}를 찾았어요! 매 판 해바라기밭의 다른 자리에 숨어요.`}
+              : `${whoObject} 찾았어요! 매 판 해바라기밭의 다른 자리에 숨어요.`}
       </p>
 
       <div className="the-world-hide-seek-actions">

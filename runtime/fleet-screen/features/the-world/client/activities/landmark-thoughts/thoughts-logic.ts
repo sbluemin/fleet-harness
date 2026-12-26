@@ -122,7 +122,11 @@ export function pickArrivalThoughtTrigger(
   }
   if (!best) return null;
 
-  const variant = selectLandmarkThoughtVariant(regionId, best.actorId);
+  let variant = selectLandmarkThoughtVariant(regionId, best.actorId);
+  const recent = state.recentByRegion[regionId];
+  if (recent && recent.actorId !== best.actorId && recent.variant.voiceId === variant.voiceId) {
+    variant = selectLandmarkThoughtVariant(regionId, best.actorId, 1);
+  }
   return { regionId, companion: best, variant };
 }
 

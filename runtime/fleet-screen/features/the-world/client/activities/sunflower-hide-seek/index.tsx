@@ -25,6 +25,7 @@ import {
 } from "./hide-seek-logic.js";
 import { createHideSeekProps } from "./hide-seek-props.js";
 import {
+  HIDE_SEEK_DUTY_RETURN_LINES,
   HIDE_SEEK_FOUND_EMOTES,
   HIDE_SEEK_FOUND_LINES,
   HIDE_SEEK_GIGGLE_LINES,
@@ -85,22 +86,34 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
 
   const props = createHideSeekProps(signWorldX, signWorldY, signWorldZ);
   let activeLease: WorldMonggleLease | null = null;
+  let relocatedOrigin: { readonly x: number; readonly z: number } | null = null;
   let sitRefreshElapsed = 0;
 
-  function clearRound(releaseLease: boolean): void {
+  function clearRound(releaseLease: boolean, restoreRelocatedOrigin = false): void {
     if (releaseLease && activeLease?.active) {
+      if (restoreRelocatedOrigin && relocatedOrigin && !currentRound.wasCompanion) {
+        activeLease.placeAt(relocatedOrigin.x, relocatedOrigin.z, { allowNearPlayer: true });
+      }
       activeLease.setLabelHidden(false);
       activeLease.release();
     }
     activeLease = null;
+    relocatedOrigin = null;
     sitRefreshElapsed = 0;
     props.setRustleTarget(0, 0, 0, false);
     currentRound = finishHideSeekRound(currentRound);
     syncDynamicFindSpot();
   }
 
-  function handleRevoked(): void {
+  function handleRevoked(_actorId: string, reason: "duty" | "removed" | "disposed"): void {
     // Duty revocation automatically restores the nameplate and returns the monggle to its village.
+    // Non-companion monggles do not trigger onCompanionDutyReturn, so give them a brief farewell line (no toast).
+    if (reason === "duty" && !currentRound.wasCompanion && activeLease) {
+      activeLease.speak(
+        pickHideSeekLine(HIDE_SEEK_DUTY_RETURN_LINES, currentRound.roundNumber, ctx.getLocale()),
+        3.6,
+      );
+    }
     clearRound(false);
   }
 
@@ -148,6 +161,9 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
     const pos = lease.getPosition();
     const distFromFarm = pos ? Math.hypot(pos.x - signWorldX, pos.z - signWorldZ) : Number.POSITIVE_INFINITY;
     if (distFromFarm > DISTANT_MONGGLE_THRESHOLD) {
+      if (pos && !candidate.isCompanion) {
+        relocatedOrigin = { x: pos.x, z: pos.z };
+      }
       // Bring distant plaza monggles behind the red barn first so they never pop in front of the player.
       lease.placeAt(stagingWorldX, stagingWorldZ, { faceX: playerX, faceZ: playerZ });
     }
@@ -306,10 +322,12 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
         handleFound(coords.playerX, coords.playerZ);
       } else if (command === "cancel") {
         clearRound(true);
+      } else if (command === "world-leave") {
+        clearRound(true, true);
       }
     },
     dispose() {
-      clearRound(true);
+      clearRound(true, true);
       props.dispose();
     },
   };

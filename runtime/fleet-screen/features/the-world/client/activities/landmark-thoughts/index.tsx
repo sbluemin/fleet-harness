@@ -51,7 +51,7 @@ const LANDMARK_SPOTS: readonly WorldActivitySpot[] = LANDMARK_THOUGHT_REGION_ORD
     },
     icon: "sparkle",
     tone: "amber",
-    priority: "ambient",
+    priority: "facility",
     isAvailable: (ctx) => ctx.companionActorIds.length > 0,
   };
 });
@@ -70,11 +70,13 @@ function createLandmarkThoughtsStage(ctx: WorldActivityEngineContext): WorldActi
   const activeLeases: ActiveThoughtLease[] = [];
   const candidateScratch: LandmarkThoughtTriggerCandidate[] = [];
 
-  function releaseFinishedLeases(dt: number): void {
+  function releaseFinishedLeases(dt: number, playerX: number, playerZ: number): void {
     for (let i = activeLeases.length - 1; i >= 0; i -= 1) {
       const entry = activeLeases[i]!;
       entry.remainingSec -= dt;
-      if (!entry.lease.active || entry.remainingSec <= 0) {
+      const pos = entry.lease.getPosition();
+      const tooFar = pos !== null && Math.hypot(pos.x - playerX, pos.z - playerZ) > 28;
+      if (!entry.lease.active || entry.remainingSec <= 0 || tooFar) {
         if (entry.lease.active) {
           entry.lease.release();
         }
@@ -133,7 +135,11 @@ function createLandmarkThoughtsStage(ctx: WorldActivityEngineContext): WorldActi
     root,
     update(frame) {
       if (activeLeases.length > 0) {
-        releaseFinishedLeases(frame.dt);
+        if (frame.currentRegionId !== visitState.currentRegionId) {
+          releaseAllActiveLeases();
+        } else {
+          releaseFinishedLeases(frame.dt, frame.playerX, frame.playerZ);
+        }
       }
 
       const companionIds = ctx.getCompanionActorIds();
@@ -185,6 +191,10 @@ function createLandmarkThoughtsStage(ctx: WorldActivityEngineContext): WorldActi
       );
     },
     onCommand(command, payload) {
+      if (command === "world-leave") {
+        releaseAllActiveLeases();
+        return;
+      }
       if (command !== "listen") return;
       if (!payload || typeof payload !== "object") return;
       const req = payload as {

@@ -299,7 +299,10 @@ describe("world activity framework contracts", () => {
         expect(companions).toContain(companionSpec.id);
 
         leaseA = ctx.borrowMonggle(restingSpec.id, {
-          onRevoked: (id, reason) => revoked.push({ id, reason }),
+          onRevoked: (id, reason) => {
+            revoked.push({ id, reason });
+            if (reason === "duty") leaseA?.speak("Duty calls!", 3.5);
+          },
         });
         expect(leaseA).not.toBeNull();
         // placeAt rejects spots too close to player (<6m) or unwalkable.
@@ -355,12 +358,59 @@ describe("world activity framework contracts", () => {
       playSfx: () => {},
     });
 
-    // When the leased monggle starts working, the framework auto-revokes and restores the hidden label.
+    // When the leased monggle starts working, the framework auto-revokes, allows a duty farewell line, and restores the hidden label.
     motions.get(restingSpec.id)!.spec = makeActorSpec({ id: restingSpec.id, state: "running", activity: "run" });
     runtime.reconcileLeases();
     expect((leaseA as WorldMonggleLease | null)?.active).toBe(false);
     expect(hiddenLabels.has(restingSpec.id)).toBe(false);
     expect(revoked).toEqual([{ id: restingSpec.id, reason: "duty" }]);
+    expect(mockDirector.setActivityActorSpeech).toHaveBeenCalledWith(restingSpec.id, "Duty calls!", 3.5);
+
+    // Releasing all leases on World leave/suspend restores labels and clears active leases.
+    motions.get(restingSpec.id)!.spec = makeActorSpec({ id: restingSpec.id, state: "idle" });
+    const leaveLeases: WorldMonggleLease[] = [];
+    const leaveAct: WorldActivityDefinition = {
+      id: "act-leave",
+      onInteract: () => {},
+      createStage(ctx) {
+        const l = ctx.borrowMonggle(restingSpec.id);
+        if (l) {
+          l.setLabelHidden(true);
+          leaveLeases.push(l);
+        }
+        return { root: new Group() };
+      },
+    };
+    const leaveRuntime = createWorldActivityRuntime([leaveAct], {
+      parent: new Group(),
+      assets: {} as WorldAssetRegistry,
+      director: mockDirector,
+      getGroundHeight: () => 0.4,
+      getWaterLevel: () => null,
+      isWalkable: (x) => x < 50,
+      resolveMovement: (_cx, _cz, nx, nz) => ({ x: nx, z: nz }),
+      isReducedMotion: () => false,
+      getPlayerPosition: () => ({ x: 0, z: 0 }),
+      getBusyActorIds: () => new Set(),
+      getStorage: () => dummyStorage,
+      getLocale: () => "ko",
+      pushToast: () => {},
+      triggerPlayerEmote: () => {},
+      setSeat: () => {},
+      getActiveSeat: () => null,
+      startRide: () => true,
+      stopRide: () => {},
+      getActiveRideId: () => null,
+      setCameraOverride: () => {},
+      playSfx: () => {},
+    });
+    expect(leaveLeases[0]?.active).toBe(true);
+    expect(hiddenLabels.has(restingSpec.id)).toBe(true);
+    leaveRuntime.releaseAllLeases();
+    expect(leaveLeases[0]?.active).toBe(false);
+    expect(hiddenLabels.has(restingSpec.id)).toBe(false);
+    leaveRuntime.dispose();
+
     runtime.dispose();
   });
 

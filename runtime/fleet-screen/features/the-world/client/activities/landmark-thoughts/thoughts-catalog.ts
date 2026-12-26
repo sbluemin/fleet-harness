@@ -461,9 +461,8 @@ export function selectLandmarkThoughtVariant(
   extraOffset = 0,
 ): LandmarkThoughtVariant {
   const spec = LANDMARK_THOUGHTS[regionId];
-  const actorHash = hashString(actorId);
-  const regionIdx = LANDMARK_THOUGHT_REGION_ORDER.indexOf(regionId);
-  const slot = (actorHash + Math.max(0, regionIdx) + Math.max(0, extraOffset)) % spec.variants.length;
+  const pairHash = hashString(`${regionId}:${actorId}`);
+  const slot = (pairHash + Math.max(0, extraOffset)) % spec.variants.length;
   return spec.variants[slot]!;
 }
 
