@@ -1,3 +1,4 @@
+import { MAX_ACTIVITY_NOTE_LEN } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { FRONT, SCOPE } from "../../engine/regions/maple/maple-layout.js";
 
 export type ConstellationSeason = "spring" | "summer" | "autumn" | "winter";
@@ -18,7 +19,7 @@ export const CONSTELLATION_NOTE_PREFIX = "constellation:" as const;
 export const MAX_CONSTELLATIONS_PER_SEASON = 4;
 export const MAX_CONSTELLATION_NAME_LEN = 24;
 export const MAX_CONSTELLATION_EDGES = 24;
-export const MAX_CONSTELLATION_NOTE_LEN = 240;
+export const MAX_CONSTELLATION_NOTE_LEN = MAX_ACTIVITY_NOTE_LEN;
 
 export interface StarNode {
   readonly index: number;
@@ -309,9 +310,10 @@ export function serializeConstellationNote(
   if (parts.length === 0) return null;
 
   const serialized = `${name}|${parts.join(",")}`;
-  return serialized.length <= MAX_CONSTELLATION_NOTE_LEN
-    ? serialized
-    : serialized.slice(0, MAX_CONSTELLATION_NOTE_LEN);
+  if (serialized.length > MAX_CONSTELLATION_NOTE_LEN) {
+    return null;
+  }
+  return serialized;
 }
 
 const NOTE_ID_RE = /^constellation:(spring|summer|autumn|winter)-([1-4])$/;
