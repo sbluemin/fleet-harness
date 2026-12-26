@@ -101,7 +101,8 @@ function NextFailureDetails({ cause, summary, t }: { readonly cause: NonNullable
 }
 
 /** 구성원 탭의 명단 — 머리(셈) 아래 첫 줄에 지휘관 실행 설정이 같은 줄 문법으로 서고, 이어서 구성원 줄이다. 탭이 접힘을 대신하므로 머리는 접지 않는다. */
-export function MemberRoster({ objective, t, call, request, objectiveRecordState, objectiveRecordOwnState, touchable }: {
+export function MemberRoster({ objective, t, call, request, objectiveRecordState, objectiveRecordOwnState, touchable, onRequest }: {
+  onRequest?: (member: ObjectiveMember) => void;
   objective: Objective;
   t: T;
   call: (path: string, body: Record<string, unknown>) => Promise<unknown>;
@@ -189,6 +190,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
 
   const commanderStateWord = (state: string, outcome?: string) => {
     const isWorkingOrAwaiting = state === "running" || state === "awaiting";
+    if (objective.stoppedAt != null && !isWorkingOrAwaiting) return t("objectives.members.stopped");
     if (outcome === "failed" && !isWorkingOrAwaiting) return t("objectives.members.failed");
     if (state === "archived") return t("objectives.members.archived");
     if (state === "ended") return t("objectives.members.dormant");
@@ -221,7 +223,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
         </div>
         <div className="objectives-member-meta">
           {commanderHasSession ? <CommanderLaunchControl t={t} commander={objective.commander} state={commanderState} rows={rows} touchable={touchable} onPick={pickCommander} /> : null}
-          {commanderState !== "closed" ? <span className={`objectives-member-status is-${commanderState}${objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{commanderStateWord(commanderState, objective.commander.outcome)}</span> : null}
+          {commanderState !== "closed" ? <span className={`objectives-member-status is-${objective.stoppedAt != null ? "stopped" : commanderState}${objective.stoppedAt == null && objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{commanderStateWord(commanderState, objective.commander.outcome)}</span> : null}
         </div>
         <NextModelBubble role={t("objectives.commander.title")} reserved={commanderReserved} failure={commanderFailure} applied={commanderApplied} touchable={touchable} rows={rows} labels={labels} t={t} onCancel={cancelCommanderNext} />
       </div>
@@ -242,9 +244,9 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       const picked = launched && fault?.id === member.id ? fault.picked ?? null : null;
       const failure: NextBubbleFailure | null = picked && fault ? { model: picked.model, effort: picked.effort, code: fault.code, dismiss: () => setFault(null) }
         : next?.failed ? { model: next.model, effort: next.effort, code: next.failed, cause: next.cause?.message, dismiss: () => cancelNext(member) } : null;
-      const { text: status, failed } = memberStatus(member, state, objective, t);
+      const { text, status } = memberStatus(member, state, objective, t);
       return (
-        <div key={member.id} className="objectives-member-slot">
+        <div key={member.id} className="objectives-member-slot" data-member-id={member.id}>
         <div className="objectives-member" {...(readOnly ? { "data-toolbar-tip": "", ...(member.brief ? { "data-tip": member.brief } : {}) } : {})}>
             <MemberMark objective={objective} member={member} objectiveRecordState={objectiveRecordState} still={false} size={28} />
           <div className="objectives-member-body">
@@ -265,7 +267,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
               onPickLaunched={(launch) => pickLaunched(member, launch)}
               onPatchLaunch={(launch) => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch } })}
               onClearLaunch={() => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch: null } })} />
-            <span className={`objectives-member-status is-${state}${failed ? " is-failed" : ""}`} title={state === "ended" ? t("objectives.members.dormantHint") : undefined}>{status}</span>
+            <span className={`objectives-member-status is-${status ?? state}`} title={!status && state === "ended" ? t("objectives.members.dormantHint") : undefined}>{text}</span>
           </div>
           {/* 모델 변경의 경과는 칩 아래(설명 줄의 오른쪽 칸)에 서서 칩을 가리키는 한 줄 말풍선이다 — 행의 칸이라 다른 행이나 조작을 덮지
               않고 레일 밖으로 넘치지 않는다. 실패의 사유는 길어서 말풍선의 title(과 읽기 도구용 문장)로 싣고, 다른 모델은 칩에서 고른다. */}
@@ -273,11 +275,13 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
           {touchable ? <button type="button" className="objectives-glyph objectives-member-remove" title={t("objectives.members.remove")} aria-label={t("objectives.members.removeAria", { role: member.role })} onClick={() => remove(member)}><TrashGlyph /></button> : null}
         </div>
         <SubagentLines role={member.role} subagents={member.subagents} t={t} />
-        {member.failure ? <details className="objectives-member-note is-error objectives-member-failure">
-          <summary>{noteOf("failure")?.text}</summary>
+        {member.failure && !(status === "stopped" && member.failure.error === "cancelled") ? <details data-turn-failure="" className={`objectives-member-note objectives-member-failure${status === "failed" ? " is-error" : ""}`}>
+          <summary>{status === "failed" ? noteOf("failure")?.text : t("objectives.members.previousFailure")}</summary>
           <p>{t("objectives.members.failureData")}</p>
           <pre>{[member.failure.error, member.failure.error_details, member.failure.last_assistant_message].filter((value) => value !== undefined).join("\n")}</pre>
-        </details> : null}
+        </details> : status === "failed" ? <p className="objectives-member-note">{t("objectives.members.noReason")}</p> : null}
+        {touchable && onRequest && member.sessionName && (status === "failed" || status === "stopped") ?
+          <button type="button" className="objectives-member-request" onClick={() => onRequest(member)}>{t("objectives.members.request", { role: member.role })} ↗</button> : null}
         {/* 바뀌지 않은 모델 전환의 사유 — 세션이 거절하며 남긴 원문을 자르지 않고 펼쳐 보인다(말풍선 title 만으로는 마우스를 올려야 읽힌다). */}
         {launched && member.next?.failed && member.next.cause ? <NextFailureDetails cause={member.next.cause} summary={noteOf("switch")?.text} t={t} /> : null}
         {member.noReportTool ? <p className="objectives-member-note is-warn" role="status">{noteOf("noReportTool")?.text}</p> : null}
