@@ -11,6 +11,7 @@
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { createTopicEmitter } from "./topic-emitter.js";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
@@ -857,23 +858,6 @@ export interface MemoryDesktopBridgeController {
   setNextSocketOpenResult(result: BridgeSocketOpenResult | null): void;
 }
 
-function createTopicEmitter<T>() {
-  const listeners = new Set<(payload: T) => void>();
-  return {
-    subscribe(listener: (payload: T) => void): BridgeUnsubscribe {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    emit(payload: T): void {
-      for (const listener of [...listeners]) {
-        listener(payload);
-      }
-    },
-  };
-}
-
 export function createMemoryChromeBridgeClient(
   onCall?: (action: string, args: unknown) => void,
 ): ChromeBridgeClient {
@@ -1129,6 +1113,21 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     burstCounts.set(action, count);
     if (count > rateLimitBurst) {
       throw createBridgeRejectionError("rate_limited");
+    }
+  };
+
+  const recordManagedTarget = (action: string, input: { readonly target: string }) => {
+    record(action, input);
+    if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+      throw createBridgeRejectionError("invalid_args");
+    }
+    return managedDetailsMap.get(input.target);
+  };
+
+  const recordStreamInput = (action: keyof typeof STREAM_SENDER_BRIDGE_ACTIONS, input: unknown) => {
+    record(`streamSender.${action}`, input);
+    if (STREAM_SENDER_BRIDGE_ACTIONS[action].validate(input) === null) {
+      throw createBridgeRejectionError("invalid_args");
     }
   };
 
@@ -1593,18 +1592,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true, target };
       },
       async managedGetDetails(input) {
-        record("shell.managedGetDetails", input);
-        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        return { details: managedDetailsMap.get(input.target) ?? null };
+        const existing = recordManagedTarget("shell.managedGetDetails", input);
+        return { details: existing ?? null };
       },
       async managedCheckTools(input) {
-        record("shell.managedCheckTools", input);
-        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const existing = managedDetailsMap.get(input.target);
+        const existing = recordManagedTarget("shell.managedCheckTools", input);
         if (!existing || existing.home) return { ok: false };
         const missingTools: readonly string[] = [];
         const clearBuildToolsFailure = existing.failure === "build-tools";
@@ -1620,11 +1612,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true, missingTools };
       },
       async managedTakeOver(input) {
-        record("shell.managedTakeOver", input);
-        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const existing = managedDetailsMap.get(input.target);
+        const existing = recordManagedTarget("shell.managedTakeOver", input);
         if (!existing || !existing.takeover) return { ok: false, reason: "not_allowed" };
         const next: BridgeManagedConsoleDetails = {
           ...existing,
@@ -1643,11 +1631,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true };
       },
       async managedMaintenance(input) {
-        record("shell.managedMaintenance", input);
-        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const existing = managedDetailsMap.get(input.target);
+        const existing = recordManagedTarget("shell.managedMaintenance", input);
         if (!existing || existing.maintenance?.kind !== input.kind) return { ok: false, reason: "no_update" };
         const next: BridgeManagedConsoleDetails = {
           ...existing,
@@ -1664,11 +1648,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true };
       },
       async managedRemove(input) {
-        record("shell.managedRemove", input);
-        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const existing = managedDetailsMap.get(input.target);
+        const existing = recordManagedTarget("shell.managedRemove", input);
         if (!existing || !existing.removable) return { ok: false, reason: "not_removable" };
         managedDetailsMap.delete(input.target);
         managedTargetsList = managedTargetsList.filter((t) => t !== input.target);
@@ -1916,39 +1896,24 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     streamSender: {
       async reportCapabilities(input) {
-        record("streamSender.reportCapabilities", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.reportCapabilities.validate(input) === null) {
-          throw createBridgeRejectionError("invalid_args");
-        }
+        recordStreamInput("reportCapabilities", input);
         return { ok: true };
       },
       async syncComputerTargets(input) {
-        record("streamSender.syncComputerTargets", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.syncComputerTargets.validate(input) === null) {
-          throw createBridgeRejectionError("invalid_args");
-        }
+        recordStreamInput("syncComputerTargets", input);
         return { ok: true };
       },
       async sendPacket(input) {
-        record("streamSender.sendPacket", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.sendPacket.validate(input) === null) {
-          throw createBridgeRejectionError("invalid_args");
-        }
+        recordStreamInput("sendPacket", input);
         sentStreamPackets.push({ streamKey: input.streamKey, packet: new Uint8Array(input.packet) });
         return { ok: true };
       },
       async reportTargetEvent(input) {
-        record("streamSender.reportTargetEvent", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.reportTargetEvent.validate(input) === null) {
-          throw createBridgeRejectionError("invalid_args");
-        }
+        recordStreamInput("reportTargetEvent", input);
         return { ok: true };
       },
       async ackFrame(input) {
-        record("streamSender.ackFrame", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.ackFrame.validate(input) === null) {
-          throw createBridgeRejectionError("invalid_args");
-        }
+        recordStreamInput("ackFrame", input);
         return { ok: true };
       },
     },

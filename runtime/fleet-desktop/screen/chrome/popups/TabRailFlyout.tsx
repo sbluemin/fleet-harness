@@ -11,9 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type MouseEvent,
   type PointerEvent,
   type ReactElement,
   type TransitionEvent,
@@ -21,10 +18,10 @@ import {
 
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
-import { AgentGlyph, GlobeGlyph, PinGlyph } from "../icons.js";
+import { GlobeGlyph, PinGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { deriveTabStripModel, type TabRowModel } from "../model.js";
-import { moveVerticalTabFocus, revealActiveTabInStrip } from "../TabStrip.js";
+import { deriveTabStripModel } from "../model.js";
+import { NewTabButton, revealActiveTabInStrip, TabRows } from "../TabStrip.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 import { computeRailFlyoutRect, useChromePopupPool } from "./pool-context.js";
@@ -162,27 +159,6 @@ export function TabRailFlyout({
     onCollapseComplete();
   };
 
-  const handleTabClick = (tab: TabRowModel): void => {
-    if (!tab.active) {
-      void actions.selectTab({ surface: state.surface, tabId: tab.id });
-    }
-  };
-
-  const handleTabMouseDown = (event: MouseEvent<HTMLDivElement>, tab: TabRowModel): void => {
-    if (event.button === 1 && !tab.closeLocked) {
-      event.preventDefault();
-      void actions.closeTab({ surface: state.surface, tabId: tab.id });
-    }
-  };
-
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
-    moveVerticalTabFocus(event);
-    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-      event.preventDefault();
-      handleTabClick(tab);
-    }
-  };
-
   return (
     <ChromePopupPortal
       name="rail-flyout"
@@ -248,97 +224,17 @@ export function TabRailFlyout({
             aria-label={model.listLabel}
             hidden={model.tabs.length === 0}
           >
-            {model.tabs.map((tab, index) => {
-              const hasStatus = tab.isWorking || tab.isAgent;
-              return (
-                <div
-                  key={tab.id}
-                  className={`fc-tab${tab.id === keyboardTabId ? " is-keyboard-focused" : ""}${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
-                  role="tab"
-                  tabIndex={0}
-                  data-id={tab.id}
-                  aria-selected={tab.active}
-                  aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
-                  title={tab.tooltip}
-                  onMouseDown={(event) => handleTabMouseDown(event, tab)}
-                  onClick={() => handleTabClick(tab)}
-                  onKeyDown={(event) => handleTabKeyDown(event, tab)}
-                >
-                  <FlyoutTabFavicon src={tab.favicon} />
-                  <span className="fc-tab-title">
-                    <span className="fc-tab-position" aria-hidden="true">{index + 1} / {model.tabs.length}</span>
-                    {tab.title}
-                  </span>
-                  {tab.activeActor && (
-                    <span
-                      className="fc-tab-operator"
-                      style={{ "--fc-op-hue": String(tab.operatorHueDeg) } as CSSProperties}
-                      title={t("tab.workingBy", { actor: tab.activeActor })}
-                    >
-                      <span className="fc-tab-operator-avatar" aria-hidden="true">
-                        {tab.operatorInitial}
-                      </span>
-                      <span className="fc-tab-operator-name">{tab.activeActor}</span>
-                    </span>
-                  )}
-                  <span className="fc-tab-tail">
-                    {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
-                    {(hasStatus || !model.viewLocked) && (
-                      <span className={`fc-tab-action-slot${hasStatus ? " has-status" : ""}${tab.closeLocked ? " is-close-locked" : ""}`}>
-                        {hasStatus && (
-                          <span className="fc-tab-status-group">
-                            {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
-                            {tab.isAgent && (
-                              <span
-                                className="fc-tab-agent"
-                                role="img"
-                                title={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
-                                aria-label={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
-                              >
-                                <AgentGlyph />
-                              </span>
-                            )}
-                          </span>
-                        )}
-                        {!model.viewLocked && (
-                          <button
-                            className="fc-tab-close"
-                            type="button"
-                            disabled={tab.closeLocked}
-                            title={tab.closeTitle}
-                            aria-label={t("closeTab")}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!tab.closeLocked) {
-                                void actions.closeTab({ surface: state.surface, tabId: tab.id });
-                              }
-                            }}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
+            <TabRows
+              model={model}
+              state={state}
+              actions={actions}
+              t={t}
+              flyout={{ keyboardTabId }}
+              renderFavicon={(tab) => <FlyoutTabFavicon src={tab.favicon} />}
+            />
           </div>
 
-          {!model.newTabHidden && (
-            <button
-              className="fc-row fc-new"
-              type="button"
-              disabled={model.newTabDisabled}
-              title={model.newTabLabel}
-              aria-label={model.newTabLabel}
-              onClick={() => {
-                void actions.newTab({ surface: state.surface });
-              }}
-            >
-              <span className="fc-glyph">+</span>
-            </button>
-          )}
+          <NewTabButton model={model} state={state} actions={actions} />
         </div>
       </div>
     </ChromePopupPortal>

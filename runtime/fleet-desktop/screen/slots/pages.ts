@@ -1,6 +1,6 @@
 import { getActiveServer, getServerStorePresenceSurface } from "@fleet-console/screen";
 
-import type { ChromeBridgeClient, ChromeLang, ChromeSnapshot } from "../../bridge/chrome.js";
+import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
   type BrowserChromeHandle,
@@ -9,9 +9,11 @@ import {
   type RemoteFrameSource,
 } from "../chrome/index.js";
 import {
-  createAppSchemeRemoteFrameSource,
-  resolveChromeRemoteStreamControl,
-} from "../chrome/remote-frame-source.js";
+  bindRemoteFrames,
+  boundsEqual,
+  emptyChromeSnapshot,
+  resolveChromeLang,
+} from "../chrome/surface.js";
 import {
   type BridgePageBounds,
   type BridgePagePresentation,
@@ -49,12 +51,6 @@ function viewportEqual(a: BridgePageViewport | null, b: BridgePageViewport | nul
   return a.width === b.width && a.height === b.height;
 }
 
-function boundsEqual(a: BridgePageBounds | null, b: BridgePageBounds | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-}
-
 function measureElementBounds(element: HTMLElement): BridgePageBounds {
   const rect = element.getBoundingClientRect();
   return {
@@ -65,36 +61,13 @@ function measureElementBounds(element: HTMLElement): BridgePageBounds {
   };
 }
 
-function resolveChromeLang(locale: string): ChromeLang {
-  return locale.toLowerCase().startsWith("ko") ? "ko" : "en";
-}
-
 function createInitialChromeSnapshot(surface: PageSurface, bridge: DesktopBridgeClient): ChromeSnapshot {
-  return {
+  return emptyChromeSnapshot({
     surface: { connectionId: surface.connectionId, surfaceId: surface.surfaceId },
     lang: resolveChromeLang(bridge.bootstrap.locale),
     platform: bridge.bootstrap.platform,
     mode: "pane",
-    chrome: null,
-    spaceId: "default",
-    pinned: false,
-    orientation: "horizontal",
-    autoExpand: false,
-    leading: 0,
-    trailing: 0,
-    zoom: 1,
-    busy: false,
-    notice: null,
-    info: null,
-    suggest: null,
-    captureAvailable: false,
-    importUnavailable: false,
-    draft: null,
-    control: null,
-    passwordPrompt: null,
-    passwordPicker: null,
-    viewOnly: null,
-  };
+  }, 0, 0);
 }
 
 interface ActiveAttachment {
@@ -351,27 +324,12 @@ export function createPageSlot(
         }
       };
 
-      const remoteStreamControl = resolveChromeRemoteStreamControl(chromeActions);
-      const ownedRemoteFrames =
-        options.getRemoteFrames === undefined
-          ? createAppSchemeRemoteFrameSource({
-              surface,
-              openRemoteFrames: (input) => chromeActions.openRemoteFrames(input),
-              ...(remoteStreamControl ? { remoteStreamControl } : {}),
-            })
-          : null;
-      const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {
-        if (!ownedRemoteFrames) return;
-        const nextTabId =
-          snapshot?.viewOnly?.status === "connected" && snapshot.chrome?.activeTabId
-            ? snapshot.chrome.activeTabId
-            : null;
-        ownedRemoteFrames.setActiveTab(nextTabId);
-      };
-      syncOwnedRemoteTab(snapshotSlot.get());
-      const unsubOwnedRemoteFrames = ownedRemoteFrames
-        ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
-        : null;
+      const { ownedRemoteFrames, unsubOwnedRemoteFrames } = bindRemoteFrames(
+        surface,
+        chromeActions,
+        snapshotSlot,
+        options.getRemoteFrames === undefined,
+      );
       const remoteFrames = options.getRemoteFrames ? options.getRemoteFrames(surface) : ownedRemoteFrames;
       const presenceLayer = options.getPresenceLayer
         ? options.getPresenceLayer(surface, doc)

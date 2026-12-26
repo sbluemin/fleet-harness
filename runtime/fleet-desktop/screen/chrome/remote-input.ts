@@ -1,36 +1,39 @@
 /**
- * Pure remote-frame input coordinate mapping, Console shortcut exclusion, and coalescing batch sender.
- *
- * Lives under `screen/chrome/` so renderer code never imports main-process `src/**`.
- * Uses only `@fleet-console/protocol/desktop/browser-remote`.
+ * Renderer input geometry uses the actually painted frame. The shared sender and event
+ * conversions live in bridge/ so this module never imports main-process code.
  */
 
 import {
-  REMOTE_INPUT_MAX_EVENTS,
   type RemoteBrowserImeEvent,
   type RemoteBrowserInputBatch,
-  type RemoteBrowserInputEvent,
   type RemoteBrowserKeyEvent,
   type RemoteBrowserMouseEvent,
 } from "@fleet-console/protocol/desktop/browser-remote";
 import type { RemoteStreamTargetSession } from "@fleet-console/screen/remote-stream";
 
-export interface ViewportBox {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
+import {
+  contentRect,
+  createRemoteInputSender as createSender,
+  toRemoteMouseEvent as mouseEvent,
+  type ContentAlign,
+  type CssSize,
+  type DomKeySnapshot,
+  type ViewportBox,
+} from "../../bridge/remote-browser-input.js";
 
-export interface CssSize {
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface ContentAlign {
-  readonly x: "left" | "center" | "right";
-  readonly y: "top" | "center" | "bottom";
-}
+export {
+  contentRect,
+  formatRemoteChord,
+  isComposingKey,
+  matchesConsoleShortcut,
+  toRemoteKeyEvent,
+  toRemoteModifiers,
+  type ChordInput,
+  type ContentAlign,
+  type CssSize,
+  type DomKeySnapshot,
+  type ViewportBox,
+} from "../../bridge/remote-browser-input.js";
 
 export interface RemoteFrameMeta {
   readonly cssWidth: number;
@@ -56,23 +59,6 @@ export interface RemoteFrameSource {
 }
 
 export const REMOTE_FRAME_ALIGN: ContentAlign = { x: "center", y: "top" };
-
-/** Compute actual drawn content box inside an `object-fit: contain` frame element. */
-export function contentRect(
-  box: ViewportBox,
-  css: CssSize,
-  align: ContentAlign = { x: "center", y: "center" },
-): ViewportBox {
-  if (!(box.width > 0 && box.height > 0 && css.width > 0 && css.height > 0)) {
-    return { x: box.x, y: box.y, width: 0, height: 0 };
-  }
-  const scale = Math.min(box.width / css.width, box.height / css.height);
-  const width = css.width * scale;
-  const height = css.height * scale;
-  const x = align.x === "left" ? box.x : align.x === "right" ? box.x + box.width - width : box.x + (box.width - width) / 2;
-  const y = align.y === "top" ? box.y : align.y === "bottom" ? box.y + box.height - height : box.y + (box.height - height) / 2;
-  return { x, y, width, height };
-}
 
 const ASPECT_MATCH_TOLERANCE = 0.02;
 
@@ -128,86 +114,6 @@ export function toViewportPoint(
   };
 }
 
-export interface ChordInput {
-  readonly meta: boolean;
-  readonly ctrl: boolean;
-  readonly alt: boolean;
-  readonly shift: boolean;
-  readonly code: string;
-}
-
-/** Format a keyboard chord identically to the Console / executing-host shortcut registry. */
-export function formatRemoteChord(input: ChordInput, platform: string): string | null {
-  if (platform !== "darwin" && input.alt && input.ctrl) return null;
-  if (!input.code) return null;
-  const parts: string[] = [];
-  if (platform === "darwin") {
-    if (input.meta) parts.push("Mod");
-    if (input.ctrl) parts.push("Ctrl");
-  } else {
-    if (input.ctrl) parts.push("Mod");
-  }
-  if (input.alt) parts.push("Alt");
-  if (input.shift) parts.push("Shift");
-  parts.push(input.code);
-  return parts.join("+");
-}
-
-/** Return true when the key chord belongs to Console's global shortcuts and must not be forwarded remotely. */
-export function matchesConsoleShortcut(
-  input: ChordInput,
-  registered: ReadonlySet<string>,
-  platform: string,
-): boolean {
-  if (registered.size === 0) return false;
-  const chord = formatRemoteChord(input, platform);
-  if (chord && registered.has(chord)) return true;
-  if (platform !== "darwin" && input.ctrl && !input.alt) {
-    const fallback: string[] = ["Ctrl"];
-    if (input.shift) fallback.push("Shift");
-    fallback.push(input.code);
-    if (registered.has(fallback.join("+"))) return true;
-  }
-  return false;
-}
-
-export interface DomKeySnapshot {
-  readonly key: string;
-  readonly code: string;
-  readonly keyCode: number;
-  readonly isComposing: boolean;
-  readonly repeat: boolean;
-  readonly alt: boolean;
-  readonly ctrl: boolean;
-  readonly meta: boolean;
-  readonly shift: boolean;
-}
-
-export function isComposingKey(event: Pick<DomKeySnapshot, "keyCode" | "isComposing" | "key">): boolean {
-  return event.isComposing || event.keyCode === 229 || event.key === "Process";
-}
-
-export function toRemoteModifiers(event: Pick<DomKeySnapshot, "alt" | "ctrl" | "meta" | "shift">): {
-  readonly alt: boolean;
-  readonly ctrl: boolean;
-  readonly meta: boolean;
-  readonly shift: boolean;
-} {
-  return { alt: event.alt, ctrl: event.ctrl, meta: event.meta, shift: event.shift };
-}
-
-export function toRemoteKeyEvent(event: DomKeySnapshot, type: "keyDown" | "keyUp"): RemoteBrowserKeyEvent {
-  const keyEvent: RemoteBrowserKeyEvent = {
-    kind: "key",
-    type,
-    key: event.key,
-    code: event.code,
-    keyCode: event.keyCode,
-    modifiers: toRemoteModifiers(event),
-  };
-  return event.repeat ? { ...keyEvent, repeat: true } : keyEvent;
-}
-
 export function toRemoteMouseEvent(
   type: RemoteBrowserMouseEvent["type"],
   point: { readonly x: number; readonly y: number },
@@ -218,27 +124,7 @@ export function toRemoteMouseEvent(
     readonly deltaY?: number;
   },
 ): RemoteBrowserMouseEvent {
-  const button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
-  const mouse: RemoteBrowserMouseEvent = {
-    kind: "mouse",
-    type,
-    x: point.x,
-    y: point.y,
-    modifiers: toRemoteModifiers(event),
-  };
-  if (type === "down" || type === "up") {
-    return { ...mouse, button, ...(event.clickCount !== undefined ? { clickCount: event.clickCount } : {}) };
-  }
-  if (type === "wheel") {
-    let deltaX = event.deltaX ?? 0;
-    let deltaY = event.deltaY ?? 0;
-    if (event.shift && deltaX === 0 && deltaY !== 0) {
-      deltaX = deltaY;
-      deltaY = 0;
-    }
-    return { ...mouse, deltaX, deltaY };
-  }
-  return mouse;
+  return mouseEvent(type, point, event);
 }
 
 export interface RemoteInputTransport {
@@ -261,76 +147,6 @@ export interface RemoteInputSender {
   readonly flush: () => void;
 }
 
-const isCoalescibleMove = (event: RemoteBrowserInputEvent): event is RemoteBrowserMouseEvent =>
-  event.kind === "mouse" && (event.type === "move" || event.type === "wheel");
-
 export function createRemoteInputSender(options: RemoteInputSenderOptions): RemoteInputSender {
-  const maxEvents = Math.max(1, REMOTE_INPUT_MAX_EVENTS);
-  let seq = Number.isSafeInteger(options.startSeq) ? Math.max(0, options.startSeq as number) : 0;
-  let outbox: RemoteBrowserInputEvent[] = [];
-  let inflight: Promise<void> | null = null;
-
-  const takeBatch = (): RemoteBrowserInputEvent[] => {
-    const batch = outbox.slice(0, maxEvents);
-    outbox = outbox.slice(batch.length);
-    return batch;
-  };
-
-  const flush = (): void => {
-    if (inflight !== null || outbox.length === 0) return;
-    seq += 1;
-    const batch: RemoteBrowserInputBatch = {
-      tabId: options.tabId,
-      ...(options.spaceId ? { spaceId: options.spaceId } : {}),
-      seq,
-      events: takeBatch(),
-    };
-    let sending: Promise<void>;
-    try {
-      sending = options.transport.send(batch);
-    } catch {
-      inflight = null;
-      return;
-    }
-    inflight = sending;
-    void Promise.resolve(sending).then(
-      () => {
-        if (inflight === sending) inflight = null;
-        flush();
-      },
-      () => {
-        if (inflight === sending) inflight = null;
-        flush();
-      },
-    );
-  };
-
-  const enqueue = (event: RemoteBrowserInputEvent): void => {
-    const last = outbox[outbox.length - 1];
-    if (inflight !== null && last && isCoalescibleMove(last) && isCoalescibleMove(event) && last.type === event.type) {
-      if (event.type === "wheel") {
-        outbox[outbox.length - 1] = {
-          ...event,
-          deltaX: (last.deltaX ?? 0) + (event.deltaX ?? 0),
-          deltaY: (last.deltaY ?? 0) + (event.deltaY ?? 0),
-        };
-      } else {
-        outbox[outbox.length - 1] = event;
-      }
-      return;
-    }
-    outbox.push(event);
-    flush();
-  };
-
-  return {
-    get pendingCount(): number {
-      return outbox.length + (inflight !== null ? 1 : 0);
-    },
-    pushMouse: (event) => enqueue(event),
-    pushKey: (event) => enqueue(event),
-    pushIme: (event) => enqueue(event),
-    pushFocus: (focused) => enqueue({ kind: "focus", focused }),
-    flush,
-  };
+  return createSender(options);
 }

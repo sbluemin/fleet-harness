@@ -828,6 +828,65 @@ function BrowserChromeInner({
   const effectiveSuggestSettings = suggestSettingsOverride ?? state.suggest;
   const hostDocument = (chromeRootEl ?? chromeRootRef.current)?.ownerDocument ?? null;
 
+  const tabStrip = (
+    <TabStrip
+      state={state}
+      t={t}
+      actions={tabActions}
+      activePopover={activePopover}
+      onPopoverChange={handlePopoverChange}
+      railRef={railRef}
+      {...(horizontal ? {} : { autoCollapsed: railAutoCollapsed, onKeyboardFocus: setKeyboardTabId })}
+      onFlyoutPointerEnter={handleFlyoutPointerEnter}
+      onFlyoutPointerLeave={handleFlyoutPointerLeave}
+    />
+  );
+
+  const addressBar = (
+    <AddressBar
+      state={state}
+      t={t}
+      actions={actions}
+      activePopover={activePopover}
+      onPopoverChange={handlePopoverChange}
+      stripRef={stripRef}
+      urlBoxRef={urlBoxRef}
+      spacesButtonRef={spacesButtonRef}
+      moreButtonRef={moreButtonRef}
+      suggestions={suggestions}
+      selectedSuggestionIndex={selectedSuggestionIndex}
+      onSelectedSuggestionChange={setSelectedSuggestionIndex}
+      submitApiRef={submitApiRef}
+      overflow={addressBarOverflow}
+      pageAreaSize={pageAreaSize}
+      pendingNavKind={pendingNavKind}
+      onNavigate={handleNavigate}
+    />
+  );
+
+  const handoffBanner = crossSpaceHandoff && (
+    <CrossSpaceHandoffBanner
+      state={state}
+      handoff={crossSpaceHandoff}
+      t={t}
+      actions={actions}
+      onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
+    />
+  );
+
+  const pageArea = (
+    <PageArea
+      state={state}
+      t={t}
+      actions={actions}
+      onPageAreaElement={handlePageAreaRef}
+      onOuterSizeChange={setPageAreaSize}
+      onPanChange={setViewportPan}
+      remoteFrames={remoteFrames}
+      presenceLayer={presenceLayer}
+    />
+  );
+
   return (
     <ChromePopupPoolProvider
       pool={chromePool}
@@ -861,110 +920,20 @@ function BrowserChromeInner({
       )}
       {horizontal ? (
         <>
-          <TabStrip
-            state={state}
-            t={t}
-            actions={tabActions}
-            activePopover={activePopover}
-            onPopoverChange={handlePopoverChange}
-            railRef={railRef}
-            onFlyoutPointerEnter={handleFlyoutPointerEnter}
-            onFlyoutPointerLeave={handleFlyoutPointerLeave}
-          />
-          <AddressBar
-            state={state}
-            t={t}
-            actions={actions}
-            activePopover={activePopover}
-            onPopoverChange={handlePopoverChange}
-            stripRef={stripRef}
-            urlBoxRef={urlBoxRef}
-            spacesButtonRef={spacesButtonRef}
-            moreButtonRef={moreButtonRef}
-            suggestions={suggestions}
-            selectedSuggestionIndex={selectedSuggestionIndex}
-            onSelectedSuggestionChange={setSelectedSuggestionIndex}
-            submitApiRef={submitApiRef}
-            overflow={addressBarOverflow}
-            pageAreaSize={pageAreaSize}
-            pendingNavKind={pendingNavKind}
-            onNavigate={handleNavigate}
-          />
+          {tabStrip}
+          {addressBar}
           {incompleteBanner}
-          {crossSpaceHandoff && (
-            <CrossSpaceHandoffBanner
-              state={state}
-              handoff={crossSpaceHandoff}
-              t={t}
-              actions={actions}
-              onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
-            />
-          )}
-          <PageArea
-            state={state}
-            t={t}
-            actions={actions}
-            onPageAreaElement={handlePageAreaRef}
-            onOuterSizeChange={setPageAreaSize}
-            onPanChange={setViewportPan}
-            remoteFrames={remoteFrames}
-            presenceLayer={presenceLayer}
-          />
+          {handoffBanner}
+          {pageArea}
         </>
       ) : (
         <>
-          <AddressBar
-            state={state}
-            t={t}
-            actions={actions}
-            activePopover={activePopover}
-            onPopoverChange={handlePopoverChange}
-            stripRef={stripRef}
-            urlBoxRef={urlBoxRef}
-            spacesButtonRef={spacesButtonRef}
-            moreButtonRef={moreButtonRef}
-            suggestions={suggestions}
-            selectedSuggestionIndex={selectedSuggestionIndex}
-            onSelectedSuggestionChange={setSelectedSuggestionIndex}
-            submitApiRef={submitApiRef}
-            overflow={addressBarOverflow}
-            pageAreaSize={pageAreaSize}
-            pendingNavKind={pendingNavKind}
-            onNavigate={handleNavigate}
-          />
+          {addressBar}
           {incompleteBanner}
-          {crossSpaceHandoff && (
-            <CrossSpaceHandoffBanner
-              state={state}
-              handoff={crossSpaceHandoff}
-              t={t}
-              actions={actions}
-              onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
-            />
-          )}
+          {handoffBanner}
           <div className="fc-chrome-body">
-            <TabStrip
-              state={state}
-              t={t}
-              actions={tabActions}
-              activePopover={activePopover}
-              onPopoverChange={handlePopoverChange}
-              railRef={railRef}
-              autoCollapsed={railAutoCollapsed}
-              onKeyboardFocus={setKeyboardTabId}
-              onFlyoutPointerEnter={handleFlyoutPointerEnter}
-              onFlyoutPointerLeave={handleFlyoutPointerLeave}
-            />
-            <PageArea
-              state={state}
-              t={t}
-              actions={actions}
-              onPageAreaElement={handlePageAreaRef}
-              onOuterSizeChange={setPageAreaSize}
-              onPanChange={setViewportPan}
-              remoteFrames={remoteFrames}
-              presenceLayer={presenceLayer}
-            />
+            {tabStrip}
+            {pageArea}
           </div>
         </>
       )}

@@ -23,7 +23,7 @@ import {
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, PinGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
-import { deriveTabStripModel, type TabRowModel } from "./model.js";
+import { deriveTabStripModel, type TabRowModel, type TabStripModel } from "./model.js";
 import type { ChromePopoverRequest } from "./types.js";
 
 const TIGHT_TAB_PX = 112;
@@ -132,6 +132,143 @@ function TabFavicon({
       )}
     </span>
   );
+}
+
+type TabControlsProps = Pick<TabStripProps, "state" | "actions"> & {
+  readonly model: TabStripModel;
+};
+
+export function NewTabButton({ model, state, actions }: TabControlsProps): ReactElement | null {
+  return !model.newTabHidden ? (
+    <button
+      className="fc-row fc-new"
+      type="button"
+      disabled={model.newTabDisabled}
+      title={model.newTabLabel}
+      aria-label={model.newTabLabel}
+      onClick={() => {
+        void actions.newTab({ surface: state.surface });
+      }}
+    >
+      <span className="fc-glyph">+</span>
+    </button>
+  ) : null;
+}
+
+export function TabRows({
+  model,
+  actions,
+  state,
+  t,
+  renderFavicon,
+  onKeyboardFocus,
+  flyout,
+}: TabControlsProps & Pick<TabStripProps, "t" | "onKeyboardFocus"> & {
+  readonly renderFavicon: (tab: TabRowModel) => ReactElement;
+  readonly flyout?: { readonly keyboardTabId: string | null };
+}): ReactElement[] {
+  const handleTabClick = (tab: TabRowModel): void => {
+    if (!tab.active) {
+      void actions.selectTab({ surface: state.surface, tabId: tab.id });
+    }
+  };
+
+  const handleTabMouseDown = (event: MouseEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    if (event.button === 1 && !tab.closeLocked) {
+      event.preventDefault();
+      void actions.closeTab({ surface: state.surface, tabId: tab.id });
+    }
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    moveVerticalTabFocus(event);
+    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      handleTabClick(tab);
+    }
+  };
+
+  return model.tabs.map((tab, index) => {
+    const hasStatus = tab.isWorking || tab.isAgent;
+    return (
+      <div
+        key={tab.id}
+        className={`fc-tab${tab.id === flyout?.keyboardTabId ? " is-keyboard-focused" : ""}${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
+        role="tab"
+        tabIndex={0}
+        data-id={tab.id}
+        aria-selected={tab.active}
+        aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
+        title={tab.tooltip}
+        onFocus={flyout ? undefined : (event) => {
+          if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) {
+            onKeyboardFocus?.(tab.id);
+          }
+        }}
+        onBlur={flyout ? undefined : () => onKeyboardFocus?.(null)}
+        onMouseDown={(event) => handleTabMouseDown(event, tab)}
+        onClick={() => handleTabClick(tab)}
+        onKeyDown={(event) => handleTabKeyDown(event, tab)}
+      >
+        {renderFavicon(tab)}
+        <span className="fc-tab-title">
+          {flyout && <span className="fc-tab-position" aria-hidden="true">{index + 1} / {model.tabs.length}</span>}
+          {tab.title}
+        </span>
+        {tab.activeActor && (
+          <span
+            className="fc-tab-operator"
+            style={{ "--fc-op-hue": String(tab.operatorHueDeg) } as CSSProperties}
+            title={t("tab.workingBy", { actor: tab.activeActor })}
+          >
+            <span className="fc-tab-operator-avatar" aria-hidden="true">
+              {tab.operatorInitial}
+            </span>
+            <span className="fc-tab-operator-name">{tab.activeActor}</span>
+          </span>
+        )}
+        <span className="fc-tab-tail">
+          {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
+          {(hasStatus || !model.viewLocked) && (
+            <span className={`fc-tab-action-slot${hasStatus ? " has-status" : ""}${tab.closeLocked ? " is-close-locked" : ""}`}>
+              {hasStatus && (
+                <span className="fc-tab-status-group">
+                  {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
+                  {tab.isAgent && (
+                    <span
+                      className="fc-tab-agent"
+                      role="img"
+                      title={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                      aria-label={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                    >
+                      <AgentGlyph />
+                    </span>
+                  )}
+                </span>
+              )}
+              {!model.viewLocked && (
+                <button
+                  className="fc-tab-close"
+                  type="button"
+                  disabled={tab.closeLocked}
+                  title={tab.closeTitle}
+                  aria-label={t("closeTab")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (!tab.closeLocked) {
+                      void actions.closeTab({ surface: state.surface, tabId: tab.id });
+                    }
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  });
 }
 
 export function TabStrip({
@@ -265,41 +402,7 @@ export function TabStrip({
     onPopoverChange({ kind: "tabs-menu", x: event.clientX, y: event.clientY, ...(tabId ? { tabId } : {}) });
   };
 
-  const handleTabClick = (tab: TabRowModel): void => {
-    if (!tab.active) {
-      void actions.selectTab({ surface: state.surface, tabId: tab.id });
-    }
-  };
-
-  const handleTabMouseDown = (event: MouseEvent<HTMLDivElement>, tab: TabRowModel): void => {
-    if (event.button === 1 && !tab.closeLocked) {
-      event.preventDefault();
-      void actions.closeTab({ surface: state.surface, tabId: tab.id });
-    }
-  };
-
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
-    moveVerticalTabFocus(event);
-    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-      event.preventDefault();
-      handleTabClick(tab);
-    }
-  };
-
-  const newTabButton = !model.newTabHidden ? (
-    <button
-      className="fc-row fc-new"
-      type="button"
-      disabled={model.newTabDisabled}
-      title={model.newTabLabel}
-      aria-label={model.newTabLabel}
-      onClick={() => {
-        void actions.newTab({ surface: state.surface });
-      }}
-    >
-      <span className="fc-glyph">+</span>
-    </button>
-  ) : null;
+  const newTabButton = <NewTabButton model={model} state={state} actions={actions} />;
 
   return (
     <div
@@ -341,98 +444,30 @@ export function TabStrip({
           aria-label={model.listLabel}
           hidden={model.tabs.length === 0}
         >
-          {model.tabs.map((tab) => {
-            const hasStatus = tab.isWorking || tab.isAgent;
-            return (
-              <div
-                key={tab.id}
-                className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
-                role="tab"
-                tabIndex={0}
-                data-id={tab.id}
-                aria-selected={tab.active}
-                aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
-                title={tab.tooltip}
-                onFocus={(event) => {
-                  if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) {
-                    onKeyboardFocus?.(tab.id);
-                  }
+          <TabRows
+            model={model}
+            state={state}
+            actions={actions}
+            t={t}
+            onKeyboardFocus={onKeyboardFocus}
+            renderFavicon={(tab) => (
+              <TabFavicon
+                src={tab.favicon}
+                monogram={tab.collapsedMonogram}
+                onError={() => {
+                  if (tab.favicon === null) return;
+                  const failedSrc = tab.favicon;
+                  setFailedFavicons((prev) => {
+                    const next: Record<string, string> = { [tab.id]: failedSrc };
+                    for (const other of state.chrome?.tabs ?? []) {
+                      if (other.favicon && prev[other.id] === other.favicon) next[other.id] = other.favicon;
+                    }
+                    return next;
+                  });
                 }}
-                onBlur={() => onKeyboardFocus?.(null)}
-                onMouseDown={(event) => handleTabMouseDown(event, tab)}
-                onClick={() => handleTabClick(tab)}
-                onKeyDown={(event) => handleTabKeyDown(event, tab)}
-              >
-                <TabFavicon
-                  src={tab.favicon}
-                  monogram={tab.collapsedMonogram}
-                  onError={() => {
-                    if (tab.favicon === null) return;
-                    const failedSrc = tab.favicon;
-                    setFailedFavicons((prev) => {
-                      const next: Record<string, string> = { [tab.id]: failedSrc };
-                      for (const other of state.chrome?.tabs ?? []) {
-                        if (other.favicon && prev[other.id] === other.favicon) next[other.id] = other.favicon;
-                      }
-                      return next;
-                    });
-                  }}
-                />
-                <span className="fc-tab-title">{tab.title}</span>
-                {tab.activeActor && (
-                  <span
-                    className="fc-tab-operator"
-                    style={{ "--fc-op-hue": String(tab.operatorHueDeg) } as CSSProperties}
-                    title={t("tab.workingBy", { actor: tab.activeActor })}
-                  >
-                    <span className="fc-tab-operator-avatar" aria-hidden="true">
-                      {tab.operatorInitial}
-                    </span>
-                    <span className="fc-tab-operator-name">{tab.activeActor}</span>
-                  </span>
-                )}
-                <span className="fc-tab-tail">
-                  {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
-                  {(hasStatus || !model.viewLocked) && (
-                    <span className={`fc-tab-action-slot${hasStatus ? " has-status" : ""}${tab.closeLocked ? " is-close-locked" : ""}`}>
-                      {hasStatus && (
-                        <span className="fc-tab-status-group">
-                          {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
-                          {tab.isAgent && (
-                            <span
-                              className="fc-tab-agent"
-                              role="img"
-                              title={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
-                              aria-label={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
-                            >
-                              <AgentGlyph />
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      {!model.viewLocked && (
-                        <button
-                          className="fc-tab-close"
-                          type="button"
-                          disabled={tab.closeLocked}
-                          title={tab.closeTitle}
-                          aria-label={t("closeTab")}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (!tab.closeLocked) {
-                              void actions.closeTab({ surface: state.surface, tabId: tab.id });
-                            }
-                          }}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  )}
-                </span>
-              </div>
-            );
-          })}
+              />
+            )}
+          />
         </div>
 
         {!model.horizontal && newTabButton}
