@@ -30,7 +30,7 @@ function setShell() {
     return () => act(() => root.unmount());
   };
   const fly = () => flyChatSeat(shell, { to: "corner", durationMs: 1, onLeft: () => undefined, onLanded: () => undefined });
-  return { open, fly };
+  return { shell, open, fly };
 }
 
 it("still flies between the chat and Flow each time the window is closed and opened again", () => {
@@ -49,4 +49,30 @@ it("keeps the newer flight layer when the older one is taken down after it", () 
   open();
   closeOlder();
   expect(fly()).toBe(true);
+});
+
+it("waits at the place it leaves from, not where the flight before it ended", async () => {
+  const { shell } = setShell();
+  shell.querySelector<HTMLElement>('[data-testid="admiral-header-avatar"]')!.dataset.starRenderer = "fallback";
+  const root = createRoot(shell.appendChild(document.createElement("div")));
+  const shellRef = { current: shell };
+  const landed = vi.fn();
+  const gone = vi.fn();
+  const show = (phase: "idle" | "open" | "close", seq: number, x: number) => act(() => root.render(
+    <CompanionChatHop shellRef={shellRef} request={{ phase, seq, anchor: { x, y: 300, actorSize: 58 } }} admiralFace={{ state: "idle" }} onLanded={landed} onGone={gone} />,
+  ));
+  show("open", 1, 900);
+  await vi.waitFor(() => expect(landed).toHaveBeenCalled(), { timeout: 3_000 });
+  show("idle", 1, 900);
+  // Closing leaves from the seat only once the flight that brought the Admiral there has been put away.
+  await vi.waitFor(() => expect(shell.querySelector<HTMLElement>(".companion-chat-hop-layer")!.style.visibility).toBe("hidden"));
+  show("close", 2, 900);
+  await vi.waitFor(() => expect(gone).toHaveBeenCalled(), { timeout: 3_000 });
+  show("idle", 2, 900);
+  // The window is narrower now. With the last flight's offset left on, the Admiral would wait off the screen and never be drawn.
+  show("open", 3, 200);
+  const { left, transform } = shell.querySelector<HTMLElement>(".companion-chat-hop-actor")!.style;
+  expect(Number.parseFloat(left) + 56).toBeCloseTo(200, 0);
+  expect(Number(/translate\(([-\d.]+)px/.exec(transform)?.[1] ?? 0)).toBeCloseTo(0, 1);
+  act(() => root.unmount());
 });
