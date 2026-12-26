@@ -38,6 +38,14 @@ export const REPO_ROOT = path.resolve(__dirname, "..");
 const CLIENT_INDEX_MISSING_REASON =
   "missing dist/client/index.html — required to guarantee old Desktop shells and old Mobile apps can open /console/";
 
+function freezeExportContract({ runtime, typeOnly, ...entry }) {
+  return Object.freeze({
+    ...entry,
+    runtime: Object.freeze(runtime),
+    declaration: Object.freeze([...runtime, ...typeOnly].sort()),
+  });
+}
+
 /**
  * v1.324.0 릴리스 자산(태그 v1.324.0)에서 잰 `@dotobokuri/fleet-console` 게시 표면 기준표.
  *
@@ -133,12 +141,12 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
     ]),
   }),
   exports: Object.freeze({
-    desktopProtocol: Object.freeze({
+    desktopProtocol: freezeExportContract({
       subpath: "./desktop-protocol",
       jsPath: "dist/desktop-protocol.mjs",
       dtsPath: "dist/desktop-protocol.d.ts",
       zeroExternalImport: true,
-      runtime: Object.freeze([
+      runtime: [
         "DESKTOP_DEVELOPMENT_ENV",
         "DESKTOP_OWNER_ID_ENV",
         "DESKTOP_OWNER_KIND_ENV",
@@ -153,37 +161,23 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
         "resolveCanonicalStableConsolePaths",
         "validateDesktopDevelopmentResourceRoot",
         "validateDesktopResourceRoot",
-      ]),
-      declaration: Object.freeze([
+      ],
+      typeOnly: [
         "CanonicalConsolePaths",
         "ConsoleOwnerKind",
         "ConsoleOwnerMetadata",
-        "DESKTOP_DEVELOPMENT_ENV",
-        "DESKTOP_OWNER_ID_ENV",
-        "DESKTOP_OWNER_KIND_ENV",
-        "DESKTOP_PROTOCOL_VERSION",
-        "DESKTOP_PROTOCOL_VERSION_ENV",
-        "DESKTOP_RESOURCE_ROOT_ENV",
-        "DESKTOP_RESOURCE_ROOT_MARKER",
         "DesktopProtocolEnvironment",
         "DesktopProtocolValidationDeps",
         "ResolveCanonicalConsolePathsInput",
         "ResolveCanonicalLocalConsolePathsInput",
-        "isCompatibleDesktopOwner",
-        "isDesktopDevelopmentEnvironment",
-        "readDesktopProtocolEnvironment",
-        "resolveCanonicalLocalConsolePaths",
-        "resolveCanonicalStableConsolePaths",
-        "validateDesktopDevelopmentResourceRoot",
-        "validateDesktopResourceRoot",
-      ]),
+      ],
     }),
-    accessProtocol: Object.freeze({
+    accessProtocol: freezeExportContract({
       subpath: "./access-protocol",
       jsPath: "dist/access-protocol.mjs",
       dtsPath: "dist/access-protocol.d.ts",
       zeroExternalImport: true,
-      runtime: Object.freeze([
+      runtime: [
         "ACCESS_JOIN_PATH",
         "ACCESS_LINK_HOST",
         "ACCESS_LINK_PREFIX",
@@ -196,30 +190,18 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
         "parseAccessLink",
         "pinHostname",
         "sanitizeAccessLabel",
-      ]),
-      declaration: Object.freeze([
-        "ACCESS_JOIN_PATH",
-        "ACCESS_LINK_HOST",
-        "ACCESS_LINK_PREFIX",
-        "ACCESS_LINK_SCHEME",
-        "ACCESS_LINK_VERSION",
+      ],
+      typeOnly: [
         "AccessLinkPayload",
-        "MAX_ACCESS_LABEL_LENGTH",
         "ValidatedAccessLink",
-        "encodeAccessLink",
-        "isAccessLinkInput",
-        "normalizeFingerprint",
-        "parseAccessLink",
-        "pinHostname",
-        "sanitizeAccessLabel",
-      ]),
+      ],
     }),
-    cli: Object.freeze({
+    cli: freezeExportContract({
       subpath: "./cli",
       jsPath: "dist/cli.mjs",
       dtsPath: "dist/cli.d.ts",
       zeroExternalImport: false,
-      runtime: Object.freeze([
+      runtime: [
         "assertCliCanControlDaemon",
         "buildConsoleHelpText",
         "createConsoleDaemonLifecycle",
@@ -232,8 +214,8 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
         "runConsoleStatus",
         "runConsoleStop",
         "startFleetConsole",
-      ]),
-      declaration: Object.freeze([
+      ],
+      typeOnly: [
         "BuildConsoleHelpTextOptions",
         "ConsoleCliInvocation",
         "ConsoleCliMode",
@@ -246,19 +228,7 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
         "ConsoleStopResult",
         "StartFleetConsoleDeps",
         "StartFleetConsoleResult",
-        "assertCliCanControlDaemon",
-        "buildConsoleHelpText",
-        "createConsoleDaemonLifecycle",
-        "isCliDirectRun",
-        "main",
-        "parseConsoleCliInvocation",
-        "parseConsoleCliMode",
-        "resolveDefaultServerModulePath",
-        "runConsoleRestart",
-        "runConsoleStatus",
-        "runConsoleStop",
-        "startFleetConsole",
-      ]),
+      ],
     }),
   }),
   sourceDependencyManifests: Object.freeze([
@@ -615,7 +585,30 @@ function checkClientBundleRefs(indexHtml, availablePaths) {
   return { referenced, problems };
 }
 
-async function verifyExportPair({ contract, jsText, dtsText, importPath }) {
+async function verifyExports(contracts, problems, readPair) {
+  const report = {};
+  for (const [key, contract] of Object.entries(contracts)) {
+    const pair = readPair(contract);
+    if ("missing" in pair) {
+      report[key] = {
+        ok: false,
+        subpath: contract.subpath,
+        runtimeCount: 0,
+        declarationCount: 0,
+        dtsBytes: 0,
+        dynamicImportVerified: false,
+        problems: [`${contract.subpath}: missing ${pair.missing}`],
+      };
+      continue;
+    }
+    const result = await verifyExportPair(contract, pair);
+    report[key] = result;
+    problems.push(...result.problems);
+  }
+  return report;
+}
+
+async function verifyExportPair(contract, { jsText, dtsText, importPath }) {
   const problems = [];
   const dtsResult = inspectDtsSurface(dtsText, contract.declaration, contract.dtsPath);
   problems.push(...dtsResult.problems);
@@ -770,38 +763,24 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
     problems.push(...depSync.problems);
   }
 
-  const exportsReport = {};
+  let exportsReport;
   const tempImportDir = mkdtempSync(path.join(os.tmpdir(), "fleet-surface-exports-"));
   try {
-    for (const [key, contract] of Object.entries(surface.exports)) {
+    exportsReport = await verifyExports(surface.exports, problems, (contract) => {
       const jsEntry = byRelativePath.get(contract.jsPath);
       const dtsEntry = byRelativePath.get(contract.dtsPath);
-      if (!jsEntry || !dtsEntry) {
-        exportsReport[key] = {
-          ok: false,
-          subpath: contract.subpath,
-          runtimeCount: 0,
-          declarationCount: 0,
-          dtsBytes: 0,
-          dynamicImportVerified: false,
-          problems: [`${contract.subpath}: missing ${!jsEntry ? contract.jsPath : contract.dtsPath}`],
-        };
-        continue;
-      }
+      if (!jsEntry || !dtsEntry) return { missing: !jsEntry ? contract.jsPath : contract.dtsPath };
       let importPath = null;
       if (contract.zeroExternalImport) {
         importPath = path.join(tempImportDir, path.posix.basename(contract.jsPath));
         writeFileSync(importPath, jsEntry.content);
       }
-      const result = await verifyExportPair({
-        contract,
+      return {
         jsText: jsEntry.content.toString("utf8"),
         dtsText: dtsEntry.content.toString("utf8"),
         importPath,
-      });
-      exportsReport[key] = result;
-      problems.push(...result.problems);
-    }
+      };
+    });
   } finally {
     rmSync(tempImportDir, { recursive: true, force: true });
   }
@@ -1036,31 +1015,18 @@ export async function checkWorkspacePackageSurface(rootDir = REPO_ROOT) {
     problems.push(...refCheck.problems);
   }
 
-  const exportsReport = {};
-  for (const [key, contract] of Object.entries(FROZEN_V1_324_0_SURFACE.exports)) {
+  const exportsReport = await verifyExports(FROZEN_V1_324_0_SURFACE.exports, problems, (contract) => {
     const jsAbs = path.join(consoleDir, contract.jsPath);
     const dtsAbs = path.join(consoleDir, contract.dtsPath);
     if (!existsSync(jsAbs) || !existsSync(dtsAbs)) {
-      exportsReport[key] = {
-        ok: false,
-        subpath: contract.subpath,
-        runtimeCount: 0,
-        declarationCount: 0,
-        dtsBytes: 0,
-        dynamicImportVerified: false,
-        problems: [`${contract.subpath}: missing ${!existsSync(jsAbs) ? contract.jsPath : contract.dtsPath}`],
-      };
-      continue;
+      return { missing: !existsSync(jsAbs) ? contract.jsPath : contract.dtsPath };
     }
-    const result = await verifyExportPair({
-      contract,
+    return {
       jsText: readFileSync(jsAbs, "utf8"),
       dtsText: readFileSync(dtsAbs, "utf8"),
       importPath: jsAbs,
-    });
-    exportsReport[key] = result;
-    problems.push(...result.problems);
-  }
+    };
+  });
 
   return {
     ok: problems.length === 0,
