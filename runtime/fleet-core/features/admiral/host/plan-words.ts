@@ -73,11 +73,14 @@ export function planMoveText(words: readonly PlanWord[], language: "en" | "ko"):
   return [...lines.slice(0, MAX_WORDS), ...(more > 0 ? [language === "ko" ? `외 ${more}건` : `and ${more} more`] : [])].join(" · ");
 }
 
-/** "보리와 마루", "보리와 마루 외 2명". */
+/** "보리와 마루", "보리, 마루, 단풍", "보리, 마루 외 2명". */
 function people(names: readonly string[], language: "en" | "ko"): string {
   const shown = names.length > MAX_NAMES ? names.slice(0, MAX_NAMES - 1) : names;
   const more = names.length - shown.length;
-  if (language === "ko") return shown.map((name, index) => index < shown.length - 1 ? `${josa(clip(name), "과", "와")} ` : clip(name)).join("") + (more ? ` 외 ${more}명` : "");
+  if (language === "ko") {
+    if (names.length === 2) return `${josa(clip(names[0]!), "과", "와")} ${clip(names[1]!)}`;
+    return shown.map(clip).join(", ") + (more ? ` 외 ${more}명` : "");
+  }
   const row = [...shown.map(clip), ...(more ? [`${more} more`] : [])];
   return row.length > 2 ? `${row.slice(0, -1).join(", ")} and ${row.at(-1)}` : row.join(" and ");
 }
