@@ -931,7 +931,7 @@ function projectAdmiralEntries(
     }
   }
 
-  const liveText = !live.reportDelegationIds?.length ? live.text.trim() : "";
+  const liveText = !live.reportDelegationIds?.length && !live.planId ? live.text.trim() : "";
   if (liveText) {
     const lastAt = entries.at(-1)?.at ?? Date.now();
     out.push({
@@ -1137,7 +1137,8 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
       ) {
         combined.push(...cached.projected);
       } else {
-        const recent = admiralSnap.transcript.slice(-45);
+        // 입안에서 오간 말은 갑판이 사령관의 말까지 함께 보인다. 여기서는 제독과 사람의 말만 남아 앞뒤가 끊긴다.
+        const recent = admiralSnap.transcript.filter((entry) => !("planId" in entry && entry.planId)).slice(-45);
         const projected = projectAdmiralEntries(recent, admiralSnap.live, admiralTone, locale);
         admiralCacheRef.current = {
           entries: admiralSnap.transcript,
