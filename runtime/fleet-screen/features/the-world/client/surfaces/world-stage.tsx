@@ -58,6 +58,7 @@ import {
   CAMPFIRE_SEAT_ID,
   CAMPFIRE_SEAT_SPEC,
   createActivityStorageReader,
+  formatActivityInteractPrompt,
   pickActivityText,
   resolveWorldSeason,
   selectRestingWorldMonggles,
@@ -7208,7 +7209,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   data-interact-prompt="activity"
                   data-activity-id={nearActivitySpot.activityId}
                   data-activity-spot-id={nearActivitySpot.spot.id}
-                  aria-label={pickActivityText(nearActivitySpot.spot.prompt, locale)}
+                  aria-label={formatActivityInteractPrompt(nearActivitySpot.spot.prompt, locale)}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={handleInteractActivity}
                 >
@@ -7218,7 +7219,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                     tone={nearActivitySpot.spot.tone ?? "teal"}
                   />
                   <span className="the-world-field-review-chip-label">
-                    {pickActivityText(nearActivitySpot.spot.prompt, locale)}
+                    {formatActivityInteractPrompt(nearActivitySpot.spot.prompt, locale)}
                   </span>
                 </button>
               ) : activeInteractTarget === "fishing" ? (

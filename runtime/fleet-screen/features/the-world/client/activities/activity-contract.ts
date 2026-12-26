@@ -41,6 +41,22 @@ export function pickActivityText(
   return locale === "en" ? text.en : text.ko;
 }
 
+const ACTIVITY_E_PROMPT_PREFIX_RE = /^\s*E\s*·\s*/i;
+
+/**
+ * 활동 근접 안내 칩 문구에 `E · ` 단축키 접두사를 일관되게 붙인다.
+ * 이미 `E ·`로 시작하는 문구에는 중복으로 붙이지 않는다.
+ */
+export function formatActivityInteractPrompt(
+  text: ActivityLocalizedText,
+  locale: ConsoleLocale | undefined,
+): string {
+  const raw = pickActivityText(text, locale).trim();
+  if (!raw) return "E ·";
+  if (ACTIVITY_E_PROMPT_PREFIX_RE.test(raw)) return raw;
+  return `E · ${raw}`;
+}
+
 export type WorldSeason = "spring" | "summer" | "autumn" | "winter";
 
 /** 로컬 달력 기준 계절(3~5월 spring, 6~8월 summer, 9~11월 autumn, 12~2월 winter). */
