@@ -87,13 +87,14 @@ function deckScene(turn: DeckTurn, said: readonly DeckLine[], partial: boolean):
 }
 
 /**
- * 물음과 가까운 기억. 갑판의 앞말까지 섞어 견주면 흔한 말이 점수를 먹어 맞는 기억이 밀린다. "그 기준이 몇 건이야?"처럼
- * 앞말에 기대어 물음만으로는 하나도 걸리지 않을 때만, 바로 앞말과 가장 가까운 하나를 싣는다.
+ * 물음과 가까운 기억에, 바로 앞말과 가장 가까운 하나를 더한다. "그 기준이 몇 건이야?"처럼 짧게 이어 묻는 말은 물음만으로
+ * 맞는 기억을 찾지 못한다. 앞말을 물음에 섞어 견주면 흔한 말이 점수를 먹어 맞는 기억이 밀리므로 따로 고른다.
  */
 function memoriesFor(memories: readonly MemoryEntry[], { ask, said }: DeckTurn): readonly MemoryEntry[] {
   const known = relevantMemories(memories, ask);
   const before = said.findLast((line) => line.text !== ask)?.text;
-  return known.length || !before ? known : relevantMemories(memories, before).slice(0, 1);
+  const nearest = before ? relevantMemories(memories, before)[0] : undefined;
+  return !nearest || known.includes(nearest) ? known : [...known, nearest];
 }
 
 const VOICE: Record<CommodoreLanguage, string> = {
