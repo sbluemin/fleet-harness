@@ -52,6 +52,12 @@ export type AgentEvent =
   | { readonly kind: "input-cancelled"; readonly id: string }
   /** 자식의 백그라운드 작업(예: Bash `run_in_background`) 활성이 바뀌었다 — 턴 밖에서도 올 수 있다. 모르는 소비자는 무시한다. */
   | { readonly kind: "background-tasks"; readonly active: boolean }
+  /** 상주 세션에서 백그라운드 작업 하나가 시작되거나 끝났다 — 자동 턴의 출처를 확인하는 데 쓴다. 모르는 소비자는 무시한다. */
+  | { readonly kind: "task"; readonly phase: "started" | "ended"; readonly taskId: string; readonly outcome?: "success" | "failed" | "cancelled" }
+  /** 런타임이 호스트 전송 없이 스스로 턴을 열었다(백그라운드 완료·늦게 집힌 steer). 모르는 소비자는 무시한다. */
+  | { readonly kind: "turn-started"; readonly by: "runtime" }
+  /** 런타임이 스스로 연 턴이 완전히 닫혔다(중단 정리 포함). 모르는 소비자는 무시한다. */
+  | { readonly kind: "turn-ended" }
   /** 런타임 세션(자식 프로세스·연결)이 끝났다 — 이후 턴은 이 세션으로 보낼 수 없다. 모르는 소비자는 무시한다. */
   | { readonly kind: "session-ended" };
 

@@ -4339,8 +4339,9 @@ describe("commodore supervisor", () => {
               const push = (message: ClaudeMessage) => { queue.push(message); wake?.(); };
               return {
                 send: (input: unknown, opts?: { messageId?: string }) => {
-                  if (opts?.messageId) return;
-                  record.prompts.push(typeof input === "string" ? input : JSON.stringify(input));
+                  const text = typeof input === "string" ? input : JSON.stringify(input);
+                  if (opts?.messageId && record.prompts.length > 0) return;
+                  record.prompts.push(text);
                   if (replyMode === "reply-ok") push({ type: "result", is_error: false });
                 },
                 close: () => { record.closed = true; done = true; wake?.(); },
@@ -6218,6 +6219,268 @@ describe("commodore supervisor", () => {
       expect(mixedText).not.toHaveProperty("report");
       expect(mixedText).not.toHaveProperty("threadObjectiveId");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("attributes unambiguous runtime turns to their delegation, refuses ambiguous ones without leaking, and blocks recalled ones", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const events: CommodoreEvent[] = [];
+    type ManualSession = {
+      readonly sent: string[];
+      readonly options: AgentSessionOptions;
+      cancelled: number;
+      emit(event: AgentEvent): void;
+      finish(): void;
+    };
+    const sessions: ManualSession[] = [];
+    const agent: AgentHost = {
+      createSession: async (options) => {
+        let resolveTurn: (() => void) | null = null;
+        const handle: ManualSession = {
+          sent: [],
+          options,
+          cancelled: 0,
+          emit: (event) => { options.onEvent?.(event); },
+          finish: () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolveTurn?.(); resolveTurn = null; },
+        };
+        sessions.push(handle);
+        return {
+          send: async (input) => {
+            handle.sent.push(typeof input === "string" ? input : input.filter((block) => block.type === "text").map((block) => block.text).join("\n"));
+            await new Promise<void>((resolve) => { resolveTurn = resolve; });
+          },
+          steer: () => true,
+          cancel: () => {
+            handle.cancelled += 1;
+            options.onEvent?.({ kind: "cancelled" });
+            resolveTurn?.();
+            resolveTurn = null;
+          },
+          dispose: async () => { resolveTurn?.(); resolveTurn = null; },
+        };
+      },
+    };
+    const supervisor = createHostSupervisor({
+      store: h.store,
+      agent,
+      theaterIds: () => ["t1"],
+      cwd: () => h.objectivesDir,
+      theater: () => ({ label: "T1", root: h.objectivesDir }),
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({
+        tools: () => [],
+        watch: () => ({
+          recount: () => new Map(),
+          scope: () => null,
+          empty: () => true,
+          brief: () => null,
+          attribute: (tool) => tool,
+          dispose: () => undefined,
+        }),
+        objective: () => null,
+      }),
+      emit: (event) => { events.push(event); },
+    });
+    const runReport = (input: Record<string, unknown>, toolCallId: string) =>
+      sessions[0]!.options.tools!.custom![0]!.tools.find((tool) => tool.name === "admiral_report")!.execute(input, { cwd: h.objectivesDir, toolCallId });
+    const startDelegationTurn = async (delegationId: string, taskId: string) => {
+      h.store.transcriptAppend("t1", { kind: "message", text: `Run ${delegationId}`, admiralDelegationId: delegationId });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      sessions[0]!.emit({ kind: "task", phase: "started", taskId });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    try {
+      h.store.read("t1");
+      supervisor.sync("started");
+
+      // 1. 단일 위임(d1)이 띄운 백그라운드 작업 완료 → 자동 턴이 d1에 귀속되고 1:1·라이브로 새지 않는다.
+      await startDelegationTurn("d1", "bg-d1");
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d1", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      expect(supervisor.status("t1")?.phase).toBe("turn");
+      const d1Res = await runReport({ status: "completed", summary: "D1_AUTO_OK" }, "rep-d1");
+      expect(d1Res).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "text", text: "D1_SECRET_TEXT" });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      const d1Result = h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result");
+      expect(d1Result).toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d1", delegationReport: { status: "completed", summary: "D1_AUTO_OK" } });
+      expect(JSON.stringify((await h.route("commodore/transcript", { commodoreId: "t1" })).value)).not.toContain("D1_SECRET_TEXT");
+      expect(JSON.stringify(events.map(commodoreScreenEvent).filter((event) => event !== null))).not.toContain("D1_SECRET_TEXT");
+
+      // 2. 두 위임(d2·d3)의 작업이 함께 끝나 모호하면 귀속을 추측하지 않고 보고를 거절하며 1:1·라이브로 새지 않는다.
+      await startDelegationTurn("d2", "bg-d2");
+      await startDelegationTurn("d3", "bg-d3");
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d2", outcome: "success" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d3", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      const ambRes = await runReport({ status: "completed", summary: "WRONG_GUESS" }, "rep-amb");
+      expect(ambRes).toMatchObject({ isError: true });
+      expect(JSON.stringify(ambRes)).toContain("no_active_delegation");
+      sessions[0]!.emit({ kind: "text", text: "AMBIGUOUS_SECRET_TEXT" });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(JSON.stringify((await h.route("commodore/transcript", { commodoreId: "t1" })).value)).not.toContain("AMBIGUOUS_SECRET_TEXT");
+      expect(JSON.stringify(events.filter((event) => event.op === "live"))).not.toContain("AMBIGUOUS_SECRET_TEXT");
+      expect(JSON.stringify(h.store.transcriptRead("t1").entries)).not.toContain("WRONG_GUESS");
+
+      // 3. 자동 턴이 열리기 전에 위임(d4)을 거두면 자동 턴을 막고 즉시 cancel()한다.
+      await startDelegationTurn("d4", "bg-d4");
+      supervisor.recallDelegation("t1", "d4");
+      const cancelledBefore = sessions[0]!.cancelled;
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d4", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      expect(sessions[0]!.cancelled).toBe(cancelledBefore + 1);
+      const recalledRes = await runReport({ status: "completed", summary: "SHOULD_NOT_RECORD" }, "rep-d4");
+      expect(recalledRes).toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(JSON.stringify(h.store.transcriptRead("t1").entries)).not.toContain("SHOULD_NOT_RECORD");
+      expect(supervisor.status("t1")?.phase).toBe("idle");
+
+      // 4. 정식 턴 안에서 이미 끝난 d5의 묵은 출처가 다음 턴 d6의 자동 턴에 섞이지 않는다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Run d5", admiralDelegationId: "d5" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      sessions[0]!.emit({ kind: "task", phase: "started", taskId: "bg-d5" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d5", outcome: "success" });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await startDelegationTurn("d6", "bg-d6");
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d6", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      const d6Res = await runReport({ status: "completed", summary: "D6_OK" }, "rep-d6");
+      expect(d6Res).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result"))
+        .toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d6", delegationReport: { status: "completed", summary: "D6_OK" } });
+
+      // 5. 턴 끝 직전에 끝나 곧바로 자동 턴을 여는 작업(d7)은 출처가 보존된다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Run d7", admiralDelegationId: "d7" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      sessions[0]!.emit({ kind: "task", phase: "started", taskId: "bg-d7" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d7", outcome: "success" });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      const d7Res = await runReport({ status: "completed", summary: "D7_IMMEDIATE_OK" }, "rep-d7");
+      expect(d7Res).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "result", isError: false, source: "message" });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result"))
+        .toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d7", delegationReport: { status: "completed", summary: "D7_IMMEDIATE_OK" } });
+
+      // 6. 거둔 위임(d8)이 섞인 자동 턴(d8+d9)은 위임 id만 빼지 않고 턴·도구를 함께 막는다.
+      await startDelegationTurn("d8", "bg-d8");
+      await startDelegationTurn("d9", "bg-d9");
+      supervisor.recallDelegation("t1", "d8");
+      const cancelledBeforeMixed = sessions[0]!.cancelled;
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d8", outcome: "success" });
+      sessions[0]!.emit({ kind: "task", phase: "ended", taskId: "bg-d9", outcome: "success" });
+      sessions[0]!.emit({ kind: "turn-started", by: "runtime" });
+      expect(sessions[0]!.cancelled).toBe(cancelledBeforeMixed + 1);
+      const mixedRecalledRes = await runReport({ status: "completed", summary: "MIXED_RECALLED_NOPE" }, "rep-d8-d9");
+      expect(mixedRecalledRes).toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "turn-ended" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(JSON.stringify(h.store.transcriptRead("t1").entries)).not.toContain("MIXED_RECALLED_NOPE");
+      expect(supervisor.status("t1")?.phase).toBe("idle");
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it.each(["queued-then-init", "init-then-queued"] as const)("attributes a preempting runtime turn to OLD instead of a queued NEW directive (%s)", async (order) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const h = harness(Date.now);
+    let push!: (m: ClaudeMessage) => void;
+    let req: { mcpServers: Record<string, { instance: { server?: { _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>> }; _requestHandlers?: Map<string, (req: unknown, extra: unknown) => Promise<unknown>> } }> } | null = null;
+    const sent: (string | undefined)[] = [];
+    const host = createConsoleResidentAgentHost({
+      runtimes: { homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "account") }) } },
+      resolveExecutablePath: async () => "/unused/claude",
+      createSdk: async () => ({
+        dispose: async () => undefined,
+        openSession: async (options: unknown) => {
+          req = options as typeof req;
+          const queue: ClaudeMessage[] = [];
+          let wake: (() => void) | null = null;
+          let done = false;
+          push = (m) => { queue.push(m); wake?.(); };
+          return {
+            send: (_: unknown, opts?: { messageId?: string }) => { sent.push(opts?.messageId); },
+            close: () => { done = true; wake?.(); },
+            interrupt: async () => undefined,
+            getContextUsage: async () => null,
+            async *[Symbol.asyncIterator]() {
+              for (;;) {
+                while (queue.length) yield queue.shift()!;
+                if (done) return;
+                await new Promise<void>((resolve) => { wake = resolve; });
+                wake = null;
+              }
+            },
+          };
+        },
+      }) as unknown as ClaudeSdk,
+    });
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent: host, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const until = async (fn: () => boolean, label: string) => {
+      for (let i = 0; i < 400; i += 1) {
+        if (fn()) return;
+        await vi.advanceTimersByTimeAsync(20);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      throw new Error(`timeout ${label}`);
+    };
+    try {
+      h.setExperiments({ commodore: true });
+      h.store.setCoordinates("t1", { model: "sonnet", effort: "high" });
+      h.store.transcriptAppend("t1", { kind: "message", text: "old", admiralDelegationId: "OLD" });
+      await until(() => sent.length === 1, "first");
+      push({ type: "system", subtype: "task_started", task_id: "bg" } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "started" } as ClaudeMessage);
+      await until(() => supervisor.status("t1")?.phase === "idle", "idle1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "new", admiralDelegationId: "NEW" });
+      await until(() => sent.length === 2, "second");
+      push({ type: "system", subtype: "task_notification", task_id: "bg", status: "completed" } as ClaudeMessage);
+      if (order === "queued-then-init") {
+        push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "queued" } as ClaudeMessage);
+        push({ type: "system", subtype: "init", session_id: "x" } as ClaudeMessage);
+      } else {
+        push({ type: "system", subtype: "init", session_id: "x" } as ClaudeMessage);
+        push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "queued" } as ClaudeMessage);
+      }
+      for (let i = 0; i < 5; i += 1) await vi.advanceTimersByTimeAsync(10);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const servers = req!.mcpServers;
+      const key = Object.keys(servers).find((name) => name.includes("commodore"))!;
+      const inst = servers[key]!.instance;
+      const low = inst.server ?? inst;
+      const reportRes = await low._requestHandlers!.get("tools/call")!(
+        { method: "tools/call", params: { name: "admiral_report", arguments: { status: "completed", summary: "OLD_DONE" }, _meta: { "claudecode/toolUseId": "tu1" } } },
+        { signal: new AbortController().signal, _meta: {} },
+      );
+      expect(reportRes).not.toMatchObject({ isError: true });
+      push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "OLD_TEXT" } } } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "auto" } as ClaudeMessage);
+      push({ type: "command_lifecycle", command_uuid: sent[1]!, state: "started" } as ClaudeMessage);
+      push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "NEW_TEXT" } } } as ClaudeMessage);
+      push({ type: "result", is_error: false, result: "new" } as ClaudeMessage);
+      await until(() => supervisor.status("t1")?.phase === "idle", "idle2");
+      const entries = h.store.transcriptRead("t1").entries;
+      expect(entries.some((entry) => entry.kind === "result" && entry.admiralDelegationId === "OLD" && entry.delegationReport?.summary === "OLD_DONE")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "text" && entry.admiralDelegationId === "OLD" && entry.text === "OLD_TEXT")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "text" && entry.admiralDelegationId === "NEW" && entry.text === "NEW_TEXT")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "result" && entry.admiralDelegationId === "NEW" && entry.delegationReport !== undefined)).toBe(false);
+    } finally {
+      await supervisor.dispose();
+      await host.dispose();
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -9,7 +9,9 @@ import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSe
 export { type AgentWorkspace, type WorkspaceBuiltin } from "./agent-session.js";
 
 export interface ConsoleResidentSession extends AgentSession {
-  send(input: AgentInput): Promise<void>;
+  send(input: AgentInput, options?: { readonly onAdmitted?: () => void }): Promise<void>;
+  /** true면 `send`가 런타임 수락 직후 `onAdmitted`를 호출한다. 없는 대역 세션은 호출 직전에 깨움을 기록한다. */
+  readonly reportsAdmission?: true;
   cancel(mode?: "close"): void;
   steer(input: AgentInput, id: string): boolean;
   contextUsage?(): Promise<AgentContextBreakdown | null>;
@@ -71,7 +73,7 @@ export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): 
     browserTools: !!deps.browserMcp,
     async createSession(options) {
       const session = await host.createSession(options);
-      return { ...session, steer: (input, id) => session.steer!(input, id), contextUsage: () => session.contextUsage!() };
+      return { ...session, reportsAdmission: true as const, steer: (input, id) => session.steer!(input, id), contextUsage: () => session.contextUsage!() };
     },
     dispose: () => host.dispose(),
   };
