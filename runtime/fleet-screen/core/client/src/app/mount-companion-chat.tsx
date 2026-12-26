@@ -45,7 +45,8 @@ import { OBJECTIVE_ARCHIVE_CHANGED_EVENT } from "@fleet-console/protocol/feature
 import { refreshObjectiveArchive } from "../integration/objective-archive.js";
 import { matchesShortcutCommand } from "../integration/shortcut-bindings.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
-import { CompanionChatHop, type ChatAvatarHopPhase } from "./companion-chat-hop.js";
+import { pictureOf } from "./companion-partner-header.js";
+import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
@@ -649,7 +650,7 @@ const travels = (animation: Animation): boolean => "animationName" in animation
   : !("transitionProperty" in animation) || /^(?:left|top|width|height)$/u.test(String(animation.transitionProperty));
 
 /** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
-function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenMainWindow }: {
+function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, standRef, onTalk, onDeck, onReady, onGone, onOpenMainWindow }: {
   readonly store: ServerStore;
   readonly place: CompanionDeckPlace;
   readonly open: boolean;
@@ -657,6 +658,8 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
   readonly locale: CompanionChatLocale;
   readonly zoom: number;
   readonly popupRoot: RefObject<HTMLElement | null>;
+  /** 갑판이 걷힐 때 선 제독의 모습을 남긴다. 채팅을 여는 비행이 이어받는다. */
+  readonly standRef: RefObject<ChatHopStand | null>;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
   readonly onReady: (() => void) | undefined;
@@ -665,6 +668,19 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
 }) {
   useModelsInMainWindow(store.id, onOpenMainWindow);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    return () => {
+      // 접히며 닫힌 갑판의 제독은 이미 바탕화면으로 돌아갔다.
+      if (!openRef.current) return;
+      const star = root?.querySelector(".admiral-deck-star .admiral-avatar");
+      const spot = star && root ? avatarSpotIn(star, root) : null;
+      const picture = star && root ? pictureOf(star, root.ownerDocument) : null;
+      standRef.current = spot && picture ? { picture, spot } : null;
+    };
+  }, [standRef]);
   const rects = useCallback((): CompanionBounds[] => {
     const found = [
       ...rootRef.current?.querySelectorAll<HTMLElement>(`[data-admiral-deck-hit], ${OVERFLOWING}`) ?? [],
@@ -806,6 +822,7 @@ function CompanionChatApp({
   const activeServer = useActiveServerStore();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
+  const standRef = useRef<ChatHopStand | null>(null);
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const popupRootReleaseRef = useRef<(() => void) | null>(null);
   const strings = companionStrings(locale);
@@ -837,6 +854,11 @@ function CompanionChatApp({
   } else if (heldChat && !open && (!hopPlace || hopPlace.phase !== "close")) {
     setHeldChat(null);
   }
+  useLayoutEffect(() => {
+    if (ui.form === "chat") return;
+    standRef.current?.picture.remove();
+    standRef.current = null;
+  }, [ui.form]);
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
   const chatGone = ui.form !== "chat" && !closingChat;
   useEffect(() => { if (chatGone) closeCommandBoard(activeServer); }, [activeServer, chatGone]);
@@ -1158,6 +1180,7 @@ function CompanionChatApp({
                 locale={locale}
                 zoom={zoom}
                 popupRoot={popupRootRef}
+                standRef={standRef}
                 onTalk={uiStore.send}
                 onDeck={onDeck}
                 onReady={onReady}
@@ -1180,6 +1203,7 @@ function CompanionChatApp({
             shellRef={shellRef}
             request={hopRequest}
             admiralFace={lastAdmiralFaceRef.current}
+            standRef={standRef}
             onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
             onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}
             onGone={() => {

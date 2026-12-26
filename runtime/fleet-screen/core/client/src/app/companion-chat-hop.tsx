@@ -74,6 +74,13 @@ export function avatarSpotIn(element: Element, layer: HTMLElement): AvatarHopSpo
   };
 }
 
+/** 떠나온 자리가 먼저 사라질 때 그 자리에 세워 두는 제독의 모습. */
+export interface ChatHopStand {
+  readonly picture: HTMLElement;
+  /** 창 안의 자리(CSS px). */
+  readonly spot: AvatarHopSpot;
+}
+
 interface ResolvedSpot {
   readonly kind: ChatAvatarHopTargetKind;
   readonly element: Element;
@@ -171,6 +178,8 @@ export interface CompanionChatHopProps {
   readonly shellRef: RefObject<HTMLElement | null>;
   readonly request: ChatAvatarHopRequest;
   readonly admiralFace: AdmiralAvatarProps;
+  /** 열기 비행이 그려질 때까지 세워 둘 모습. 있으면 거기서 뜬다. */
+  readonly standRef?: RefObject<ChatHopStand | null> | undefined;
   /** 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다. */
   readonly onDrawn?: (() => void) | undefined;
   /** 열기 이동이 도착해 실제 아바타가 드러났다. */
@@ -183,6 +192,7 @@ export function CompanionChatHop({
   shellRef,
   request,
   admiralFace,
+  standRef,
   onDrawn,
   onLanded,
   onGone,
@@ -241,8 +251,15 @@ export function CompanionChatHop({
     releaseOpenFlagRef.current = null;
   };
 
+  const dropStand = (): void => {
+    if (!standRef?.current) return;
+    standRef.current.picture.remove();
+    standRef.current = null;
+  };
+
   const hideHop = (clearShell = true): void => {
     clearTimers();
+    dropStand();
     releaseOpenFlag();
     setWaitingPaint(false);
     lastTargetRef.current = null;
@@ -402,7 +419,8 @@ export function CompanionChatHop({
   useLayoutEffect(() => {
     const layer = layerRef.current;
     const actor = actorRef.current;
-    const { phase, seq, anchor, from, reducedMotion } = request;
+    const { phase, seq, anchor, reducedMotion } = request;
+    const from = standRef?.current?.spot ?? request.from;
     if (phase === "idle") {
       if (lastPhaseRef.current !== "idle") {
         const landing = lastPhaseRef.current === "open" && layer !== null && layer.style.visibility === "visible";
@@ -477,6 +495,14 @@ export function CompanionChatHop({
         }
         return hit.spot;
       };
+
+      const stand = standRef?.current;
+      if (stand) {
+        const { x, y, size } = stand.spot;
+        // 움직임을 줄이면 이 층은 숨어 있다. 그래도 세워 둔 모습은 보인다.
+        stand.picture.style.cssText = `position: absolute; left: ${x - size / 2}px; top: ${y - size}px; width: ${size}px; height: ${size}px; visibility: visible;`;
+        layer.append(stand.picture);
+      }
 
       if (calm) {
         hop?.cancel();
@@ -620,6 +646,7 @@ export function CompanionChatHop({
         // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
         waitFramesThen(DRAWN_DELAY_FRAMES, () => {
           if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+          dropStand();
           notifyDrawnOnce();
           fly();
         });
@@ -684,6 +711,7 @@ export function CompanionChatHop({
 
     // phase === "close"
     releaseOpenFlag();
+    dropStand();
     const handleCloseDone = (result: AvatarHopResult): void => {
       if (result.outcome !== "arrived") return;
       clearTimers();

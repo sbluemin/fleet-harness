@@ -984,18 +984,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     anchor: chatAnchor,
   });
 
-  const startOpenChatHop = (resumingClose: boolean): void => {
+  /** `held`면 제독이 이미 채팅 창 안에 서 있다. 바탕화면의 제독은 그사이 나서지 않는다. */
+  const startOpenChatHop = (held: boolean): void => {
     clearChatHopTimers();
     closeReleases = false;
     chatHopSeq += 1;
     chatHopPhase = "open";
-    if (!resumingClose) {
-      chatHopDrawn = false;
-      chatAvatarHeld = false;
-    } else {
-      chatHopDrawn = true;
-      chatAvatarHeld = true;
-    }
+    chatHopDrawn = held;
+    chatAvatarHeld = held;
     chatHopTimer = setTimeout(() => {
       chatHopTimer = null;
       if (chatHopPhase !== "open") return;
@@ -2069,7 +2065,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
     else if (!wasOpen && before.form === "away" && !resumingClose) chatAnchor = null;
     if (next.form === "chat" && before.form !== "chat") {
-      if (overlayVisible && !snoozed && chatAnchor !== null) startOpenChatHop(resumingClose);
+      if (overlayVisible && !snoozed && chatAnchor !== null) startOpenChatHop(resumingClose || (before.form === "deck" && deckDrawn));
       else endChatHop();
     } else if (next.form !== "chat") {
       endChatHop();

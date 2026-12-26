@@ -892,7 +892,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       let saved: CompanionPrefs = { enabled: true };
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown } }[] = [];
+      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly hop?: { readonly seq: number } }[] = [];
       const restoreFrontmostApp = vi.fn();
       const controller = createCompanionController({
         platform: "darwin",
@@ -992,6 +992,15 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.savePosition({ xRatio: 0.45, yRatio: 0.5, anchor: { x: 598, y: 318, actorSize: 32 } });
       expect(targets.at(-1)!.deck).toEqual({ area: { x: 1920, y: 0, width: 1280, height: 720 }, anchor: { x: 598, y: 318, actorSize: 32 } });
       expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.45, yRatio: 0.5 } });
+      expect(state()).toEqual([true, true]);
+
+      // Going from the deck to Flow never sends the Admiral back to the desktop on the way.
+      controller.talk({ event: { type: "flow" } });
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", openFlow: true }, hop: { phase: "open" } });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
+      controller.talk({ event: { type: "planning", on: true } });
+      drawn();
       expect(state()).toEqual([true, true]);
 
       // Launching ends the same way, with the Admiral's word left beside it.
