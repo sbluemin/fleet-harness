@@ -7,6 +7,7 @@ import { computeAvatarHopDurationMs, createAvatarHop, type AvatarHopHandle, type
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
+import { DRAWN_DELAY_FRAMES, isAvatarPainted, waitAnimationFrames, waitPaintedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import "./companion-chat-hop.css";
 
 export type ChatAvatarHopPhase = "idle" | "open" | "close";
@@ -138,22 +139,10 @@ export function flyChatSeat(shell: HTMLElement, flight: ChatSeatFlight): boolean
   return seatPilots.get(shell)?.(flight) ?? false;
 }
 
-/** 3D 캔버스 또는 폴백 2D 캔버스가 최소 한 장 그려졌는지 확인한다. */
-function isAvatarPainted(container: Element | null): boolean {
-  if (!container) return false;
-  const canvas = container.querySelector<HTMLCanvasElement>("canvas");
-  if (canvas && (canvas.width <= 0 || canvas.height <= 0)) return false;
-  return container.matches('[data-star-frames], [data-star-renderer="fallback"]')
-    || container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
-}
-
 const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
-/** 창을 열 때. 3D의 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로, 그려지기 전에는 넘겨받지 않는다. */
-const OPEN_PAINT_WAIT_MS = Number.POSITIVE_INFINITY;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
-const DRAWN_DELAY_FRAMES = 2;
 const MAX_ACTOR_CANVAS_PX = 112;
 
 function setShellHopState(
@@ -219,9 +208,8 @@ export function CompanionChatHop({
   const releaseOpenFlagRef = useRef<(() => void) | null>(null);
   const drawnSentForSeqRef = useRef(-1);
   const waitTimerRef = useRef(0);
-  const paintTimerRef = useRef(0);
-  const paintFrameRef = useRef(0);
-  const drawnFrameRef = useRef(0);
+  const cancelPaintRef = useRef<(() => void) | null>(null);
+  const cancelFramesRef = useRef<(() => void) | null>(null);
   const visibilityOffRef = useRef<(() => void) | null>(null);
   /** 창 안에서 자리를 옮기는 중. `flying`이 되기 전에는 비행 아바타가 출발 자리에 겹쳐 그려지기를 기다린다. */
   const insideRef = useRef<{ readonly flight: ChatSeatFlight; flying: boolean } | null>(null);
@@ -229,12 +217,10 @@ export function CompanionChatHop({
   const clearTimers = (): void => {
     if (waitTimerRef.current) window.clearTimeout(waitTimerRef.current);
     waitTimerRef.current = 0;
-    if (paintTimerRef.current) window.clearTimeout(paintTimerRef.current);
-    paintTimerRef.current = 0;
-    if (paintFrameRef.current) window.cancelAnimationFrame(paintFrameRef.current);
-    paintFrameRef.current = 0;
-    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
-    drawnFrameRef.current = 0;
+    cancelPaintRef.current?.();
+    cancelPaintRef.current = null;
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = null;
     visibilityOffRef.current?.();
     visibilityOffRef.current = null;
   };
@@ -277,41 +263,15 @@ export function CompanionChatHop({
     actor.style.top = `${spot.y - spot.size}px`;
   };
 
-  const waitPaintedThen = (container: () => Element | null, done: () => void, deadlineMs: number): void => {
-    if (paintTimerRef.current) window.clearTimeout(paintTimerRef.current);
-    if (paintFrameRef.current) window.cancelAnimationFrame(paintFrameRef.current);
-    const deadline = performance.now() + deadlineMs;
-    const poll = (): void => {
-      paintFrameRef.current = 0;
-      if (isAvatarPainted(container()) || performance.now() >= deadline) {
-        // 한 프레임을 더 기다려 실제 화면에 오른 뒤에 이전 아바타를 내린다.
-        paintFrameRef.current = window.requestAnimationFrame(() => {
-          paintFrameRef.current = 0;
-          done();
-        });
-        return;
-      }
-      paintTimerRef.current = window.setTimeout(() => {
-        paintTimerRef.current = 0;
-        paintFrameRef.current = window.requestAnimationFrame(poll);
-      }, 16);
-    };
-    paintFrameRef.current = window.requestAnimationFrame(poll);
+  /** `timeoutMs`가 없으면 그려질 때까지 기다린다. */
+  const whenPainted = (container: () => Element | null, done: () => void, timeoutMs?: number): void => {
+    cancelPaintRef.current?.();
+    cancelPaintRef.current = waitPaintedThen(container, done, { timeoutMs });
   };
 
-  const waitFramesThen = (frames: number, done: () => void): void => {
-    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
-    let left = frames;
-    const step = (): void => {
-      drawnFrameRef.current = 0;
-      left -= 1;
-      if (left <= 0) {
-        done();
-        return;
-      }
-      drawnFrameRef.current = window.requestAnimationFrame(step);
-    };
-    drawnFrameRef.current = window.requestAnimationFrame(step);
+  const afterFrames = (frames: number, done: () => void): void => {
+    cancelFramesRef.current?.();
+    cancelFramesRef.current = waitAnimationFrames(frames, done);
   };
 
   const showLayer = (shown: boolean): void => {
@@ -349,7 +309,7 @@ export function CompanionChatHop({
     const own = { flight, flying: before?.flying ?? false };
     const release = (): void => {
       if (insideRef.current !== own) return;
-      waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
         if (insideRef.current !== own) return;
         insideRef.current = null;
         hopRef.current?.cancel();
@@ -364,7 +324,7 @@ export function CompanionChatHop({
         reducedMotion: false,
         onDone: (result) => {
           if (result.outcome !== "arrived" || insideRef.current !== own) return;
-          waitPaintedThen(
+          whenPainted(
             () => findSeat(shellRef.current, layer, flight.to)?.element ?? null,
             () => { if (insideRef.current === own) flight.onLanded(release); },
             SEAT_PAINT_WAIT_MS,
@@ -386,10 +346,10 @@ export function CompanionChatHop({
     hopRef.current.start({ from: source.spot, to: () => null, rest: "hold", reducedMotion: false });
     setWaitingPaint(true);
     showLayer(true);
-    waitPaintedThen(() => actorRef.current, () => {
+    whenPainted(() => actorRef.current, () => {
       if (insideRef.current !== own) return;
       setWaitingPaint(false);
-      waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
         if (insideRef.current !== own) return;
         own.flying = true;
         flight.onLeft();
@@ -433,7 +393,7 @@ export function CompanionChatHop({
           clearTimers();
           releaseOpenFlag();
           setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
-          waitPaintedThen(() => findShownSeat(shellRef.current, layer!)?.element ?? null, () => hideHop(), SEAT_PAINT_WAIT_MS);
+          whenPainted(() => findShownSeat(shellRef.current, layer!)?.element ?? null, () => hideHop(), SEAT_PAINT_WAIT_MS);
           return;
         }
         hideHop();
@@ -520,7 +480,7 @@ export function CompanionChatHop({
             window.clearTimeout(waitTimerRef.current);
             waitTimerRef.current = 0;
           }
-          waitPaintedThen(
+          whenPainted(
             () => {
               const hit = findShownSeat(shellRef.current, layer);
               if (hit && lastTargetRef.current !== hit.kind) {
@@ -538,13 +498,12 @@ export function CompanionChatHop({
               // 바탕화면 제독을 내리는 신호를 먼저 보내고 한 프레임 뒤 대상 아바타를 드러내 콘솔의 두 프레임 겹침을 막는다.
               releaseOpenFlag();
               notifyDrawnOnce();
-              waitFramesThen(1, () => {
+              afterFrames(1, () => {
                 if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
                 hideHop();
                 callbacksRef.current.onLanded?.();
               });
             },
-            OPEN_PAINT_WAIT_MS,
           );
         };
         const armCalmHiddenWait = (): void => {
@@ -592,7 +551,7 @@ export function CompanionChatHop({
         releaseOpenFlag();
         setWaitingPaint(false);
         // 도착 자리의 캔버스가 아직 첫 장을 안 그렸으면 잠깐 비행 아바타를 남겨 빈 순간을 막는다.
-        waitPaintedThen(
+        whenPainted(
           () => findShownSeat(shellRef.current, layer)?.element ?? null,
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
@@ -644,7 +603,7 @@ export function CompanionChatHop({
         }
         // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
         // 그동안은 같은 자리에 겹쳐 서 있는다. 먼저 떠나면 프레임이 느릴 때 둘로 벌어진다.
-        waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+        afterFrames(DRAWN_DELAY_FRAMES, () => {
           if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
           dropStand();
           notifyDrawnOnce();
@@ -662,8 +621,8 @@ export function CompanionChatHop({
           return;
         }
         setWaitingPaint(true);
-        waitPaintedThen(
-          // 앉을 자리도 있어야 뜬다. 창의 속이 늦게 서면 그동안도 떠나기 전의 제독이 서 있는다.
+        whenPainted(
+          // 3D의 첫 장이나 창의 속이 아무리 늦어도 떠나기 전의 제독이 서 있다. 한도를 두지 않고 기다린다.
           () => (readTarget() ? actorRef.current : null),
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
@@ -678,7 +637,6 @@ export function CompanionChatHop({
             }
             launchOpenNow();
           },
-          OPEN_PAINT_WAIT_MS,
         );
       };
 
@@ -756,7 +714,7 @@ export function CompanionChatHop({
       setWaitingPaint(false);
       hop.start({ from: latestStart.spot, to: () => null, rest: "hold", reducedMotion: false });
       // 비행 아바타를 두 프레임 먼저 합성한 뒤에 실제 상단·첫 화면 아바타를 숨겨 빈 프레임을 막는다. 떠나는 것도 숨긴 다음이다.
-      waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+      afterFrames(DRAWN_DELAY_FRAMES, () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
         setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
         hop.start({ to: readHomeSpot, kind: "fold", rest: "hold", reducedMotion: false, onDone: handleCloseDone });
@@ -773,7 +731,7 @@ export function CompanionChatHop({
     // 이제부터는 이 이동이 제독을 맡는다. 거두고 펼치던 시간축은 앉은 자리를 더 바꾸지 않는다.
     if (shellRef.current) shellRef.current.dataset.hopLeaving = "true";
     setWaitingPaint(true);
-    waitPaintedThen(
+    whenPainted(
       () => actorRef.current,
       () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;

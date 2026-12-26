@@ -23,12 +23,14 @@ export interface WaitPaintedResult {
   readonly painted: boolean;
 }
 
-/** 3D 캔버스 또는 폴백 2D 캔버스가 최소 한 장 그려졌는지 확인한다. */
+const PAINTED = '[data-star-frames], [data-star-renderer="fallback"]';
+
+/** 3D 캔버스 또는 폴백 2D 캔버스가 최소 한 장 그려졌는지 확인한다. `container`가 아바타 자신이어도 된다. */
 export function isAvatarPainted(container: Element | null): boolean {
   if (!container) return false;
   const canvas = container.querySelector<HTMLCanvasElement>("canvas");
   if (canvas && (canvas.width <= 0 || canvas.height <= 0)) return false;
-  return container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
+  return container.matches(PAINTED) || container.querySelector(PAINTED) !== null;
 }
 
 /** 지정한 수의 애니메이션 프레임이 지난 뒤 `onDone`을 부른다. 반환 함수로 취소한다. */
