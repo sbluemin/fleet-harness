@@ -198,45 +198,50 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   return <RightRail {...props} hidden={props.hidden === true || stageViewOpen || stageConnectionStopped} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
 }
 
-export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
-  const t = useT();
-  const sections = usePanelSections();
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const moreRef = useRef<HTMLButtonElement | null>(null);
-  const [overflow, setOverflow] = useState<readonly OverflowTab[]>([]);
+function useOverflowMenu(moreRef: RefObject<HTMLButtonElement | null>, count: number, rightOffset: number) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const moreLayerId = usePopupLayerId();
-  const moreOpen = menuOpen && overflow.length > 0;
-  const moreAnchorRefs = useMemo(() => [moreRef] as const, []);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const layerId = usePopupLayerId();
+  const menuVisible = menuOpen && count > 0;
+  const anchorRefs = useMemo(() => [moreRef] as const, [moreRef]);
   // 레일 칸(.right-rail-panel-slot)은 overflow: hidden 이라 단추 아래 absolute 로 열면 레일 왼쪽 경계 밖이 잘린다.
   // 정식 팝업 층(PopupPortal)에 단추 맞춘 fixed 로 띄우고, Console 영역 밖으로 나가는 몫은 뒤이은 useViewportFit 이 밀어 넣는다.
   useLayoutEffect(() => {
-    const menu = moreMenuRef.current;
+    const menu = menuRef.current;
     const anchor = moreRef.current;
-    if (!moreOpen || !menu || !anchor) return;
+    if (!menuVisible || !menu || !anchor) return;
     const place = () => {
       const area = getConsoleAreaRect();
       const origin = getFixedOrigin(menu);
       const rect = anchor.getBoundingClientRect();
       menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
-      menu.style.right = `${Math.round(area.right - rect.right)}px`;
+      menu.style.right = `${Math.round(area.right - rect.right - rightOffset)}px`;
     };
     place();
     return subscribeConsoleAreaResize(place);
-  }, [moreOpen]);
-  useViewportFit(moreMenuRef, moreOpen);
+  }, [menuVisible, moreRef, rightOffset]);
+  useViewportFit(menuRef, menuVisible);
   usePopupDismiss({
-    open: moreOpen,
-    layerId: moreLayerId,
-    surfaceRef: moreMenuRef,
-    anchorRefs: moreAnchorRefs,
+    open: menuVisible,
+    layerId,
+    surfaceRef: menuRef,
+    anchorRefs,
     outsidePolicy: "topmost",
     onDismiss: (reason) => {
       setMenuOpen(false);
       if (reason === "escape") moreRef.current?.focus();
     },
   });
+  return { menuOpen, setMenuOpen, menuRef, layerId, menuVisible };
+}
+
+export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
+  const t = useT();
+  const sections = usePanelSections();
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const [overflow, setOverflow] = useState<readonly OverflowTab[]>([]);
+  const { menuOpen, setMenuOpen, menuRef, layerId, menuVisible } = useOverflowMenu(moreRef, overflow.length, 0);
   // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailToolIcons 의 것 그대로이고(켜짐·순서·배지),
   // 이 머리는 어느 단추가 줄에 들어가는지만 잰다. 메뉴의 항목은 걷힌 단추를 대신 누른다.
   useLayoutEffect(() => {
@@ -327,8 +332,8 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
           </button>
-          <PopupPortal open={moreOpen} layerId={moreLayerId} mode="modal">
-            <div ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
+          <PopupPortal open={menuVisible} layerId={layerId} mode="modal">
+            <div ref={menuRef} className="conversation-panel-more-menu" role="menu">
               {overflow.map((tab) => (
                 <button
                   key={tab.label}
@@ -1084,37 +1089,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
   const itemsRef = useRef<HTMLSpanElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [hidden, setHidden] = useState<readonly HiddenTool[]>([]);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
-  const toolsLayerId = usePopupLayerId();
-  const toolsMenuOpen = menuOpen && hidden.length > 0;
-  const toolsAnchorRefs = useMemo(() => [moreRef] as const, []);
-  useLayoutEffect(() => {
-    const menu = toolsMenuRef.current;
-    const anchor = moreRef.current;
-    if (!toolsMenuOpen || !menu || !anchor) return;
-    const place = () => {
-      const area = getConsoleAreaRect();
-      const origin = getFixedOrigin(menu);
-      const rect = anchor.getBoundingClientRect();
-      menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
-      menu.style.right = `${Math.round(area.right - rect.right - 4)}px`;
-    };
-    place();
-    return subscribeConsoleAreaResize(place);
-  }, [toolsMenuOpen]);
-  useViewportFit(toolsMenuRef, toolsMenuOpen);
-  usePopupDismiss({
-    open: toolsMenuOpen,
-    layerId: toolsLayerId,
-    surfaceRef: toolsMenuRef,
-    anchorRefs: toolsAnchorRefs,
-    outsidePolicy: "topmost",
-    onDismiss: (reason) => {
-      setMenuOpen(false);
-      if (reason === "escape") moreRef.current?.focus();
-    },
-  });
+  const { menuOpen, setMenuOpen, menuRef, layerId, menuVisible } = useOverflowMenu(moreRef, hidden.length, 4);
   const bindings = useDesktopRailEntries();
   // 켜짐은 이 대화의 도구 칸이 말한다 — 배치가 바뀌면 다시 그린다.
   useWorkbenchLayout();
@@ -1316,8 +1291,8 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
         >
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
         </button>
-        <PopupPortal open={toolsMenuOpen} layerId={toolsLayerId} mode="modal">
-          <div ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
+        <PopupPortal open={menuVisible} layerId={layerId} mode="modal">
+          <div ref={menuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
             {hidden.map((tool) => {
               const entry = bindings.find((binding) => binding.entry.id === tool.entryId)?.entry ?? null;
               const icon = entry === null ? null : typeof entry.icon === "function" ? entry.icon() : entry.icon;

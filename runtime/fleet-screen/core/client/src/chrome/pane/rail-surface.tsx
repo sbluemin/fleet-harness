@@ -264,6 +264,19 @@ export const RailSurface = memo(function RailSurface({
   const split = standing.length > 0;
   const primaryTitle = resolveLocalizedText(binding.entry.title, language);
 
+  const paneProps = {
+    theaterId,
+    commodoreId,
+    api,
+    language,
+    theme,
+    surfaces,
+    onRequestExtraWidth,
+    onLaunchObjective,
+    openLink,
+    conversation,
+  };
+
   const primaryHost = (
     <PaneHost
       key={`${primary.id}:${commodoreId ?? ""}:${theaterId ?? ""}`}
@@ -272,16 +285,7 @@ export const RailSurface = memo(function RailSurface({
       params={primaryInstance?.params ?? EMPTY_PARAMS}
       visible
       focused={focusedPaneId === primary.id}
-      theaterId={theaterId}
-      commodoreId={commodoreId}
-      api={api}
-      language={language}
-      theme={theme}
-      surfaces={surfaces}
-      onRequestExtraWidth={onRequestExtraWidth}
-      onLaunchObjective={onLaunchObjective}
-      openLink={openLink}
-      conversation={conversation}
+      {...paneProps}
       {...(split ? { width: primaryWidth } : {})}
     />
   );
@@ -307,16 +311,7 @@ export const RailSurface = memo(function RailSurface({
           overlay={overlayDetails && instance.visible}
           returnFocus={returnFocus}
           focused={focusedPaneId === descriptor.id}
-          theaterId={theaterId}
-          commodoreId={commodoreId}
-          api={api}
-          language={language}
-          theme={theme}
-          surfaces={surfaces}
-          onRequestExtraWidth={onRequestExtraWidth}
-          onLaunchObjective={onLaunchObjective}
-          openLink={openLink}
-          conversation={conversation}
+          {...paneProps}
         />
       ))}
       {split ? (
@@ -334,22 +329,12 @@ export const RailSurface = memo(function RailSurface({
   );
 });
 
-interface PaneHostProps {
+interface PaneHostProps extends Omit<RailSurfaceProps, "binding" | "overlayDetails"> {
   readonly descriptor: PaneDescriptor;
   readonly instanceId: string;
   readonly params: Readonly<Record<string, string>>;
   readonly visible: boolean;
   readonly focused: boolean;
-  readonly theaterId: string | null;
-  readonly commodoreId?: string | null | undefined;
-  readonly api: ClientApiCapability;
-  readonly language: ConsoleLocale;
-  readonly theme?: ConsoleTheme;
-  readonly surfaces?: ClientExpandedSurfacesCapability;
-  readonly onRequestExtraWidth?: (px: number | null) => void;
-  readonly onLaunchObjective?: (pluginId: string | null, kind: ObjectiveLaunchKind) => void;
-  readonly openLink?: OpenLinkHandler;
-  readonly conversation?: ConversationToolScope | undefined;
   /** 표면이 정한 이 열의 폭(px). 생략하면 남는 자리를 채운다. */
   readonly width?: number;
   readonly overlay?: boolean;
