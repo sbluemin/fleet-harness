@@ -1,58 +1,90 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { composerQuoteValues, normalizeComposerQuotes, type ComposerQuote, type ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import { isChromeSendFailure } from "../../../browser/client/fleet-chrome-recovery.js";
+import type { ComposerAttachments } from "./attachment-store.js";
 import { CLIENT_SEND_HEADER, SEND_RECEIPT_PATH, type SendReceipt, type SendReceiptQuery } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 const destinations = ["/admiral/message", "/admiral/plan-say", "/commodore/message", "/objectives/commander/message", "/objectives/conversation/broadcast"];
+// Editor state is local to this tab. Never add it to the wire body.
+export type DeliveryDraft = { text: string; data?: string; quotes?: readonly ComposerQuote[] };
+export type DeliveryEditor = {
+  read(): DeliveryDraft;
+  write(value: DeliveryDraft): void;
+  ready?(): Promise<void>;
+  blocked?: boolean;
+  attachments?: ComposerAttachments;
+  quotes?: ComposerQuotes;
+  hasReport?(): boolean;
+};
+type Rejection = { draft: DeliveryDraft; code: string; images: boolean };
+type Editing = { item: Rejection; parked: DeliveryDraft };
 type Attempt = {
+  draft?: DeliveryDraft;
   path: string;
   body: Record<string, unknown>;
   id: string;
   key: string;
   prepared: boolean;
 };
-type Phase = "sending" | "checking" | "offline" | "unknown" | "missing" | "accepted" | "rejected" | "saved";
-type View = { phase: Phase; text: string; checking?: boolean };
+type Phase = "sending" | "checking" | "offline" | "unknown" | "missing" | "accepted" | "rejected" | "editing" | "saved";
+type View = { phase: Phase; text: string; checking?: boolean; rejection?: Rejection; autoEdit?: boolean };
 export class DeliveryDismissed extends Error {}
 export class DeliveryReturned extends DeliveryDismissed {}
+export class DeliveryRejected extends DeliveryDismissed {}
 
-function restore(raw: string | null): { current: Attempt | null; saved: Attempt[] } {
+function restore(raw: string | null): { current: Attempt | null; saved: Attempt[]; rejected: Rejection[]; editing: Editing | null } {
+  const draft = (value: DeliveryDraft) => typeof value?.text === "string" && (value.data === undefined || typeof value.data === "string")
+    && normalizeComposerQuotes(value.quotes) !== null;
+  const rejection = (item: Rejection) => draft(item?.draft) && typeof item.code === "string" && typeof item.images === "boolean";
   const valid = (item: Attempt) => destinations.includes(item?.path) && typeof item.body?.text === "string"
-    && typeof item.id === "string" && typeof item.key === "string" && typeof item.prepared === "boolean";
+    && typeof item.id === "string" && typeof item.key === "string" && typeof item.prepared === "boolean" && (!item.draft || draft(item.draft));
   if (raw) {
     try {
       const data = JSON.parse(raw);
-      return { current: valid(data.current) ? data.current : null, saved: Array.isArray(data.saved) ? data.saved.filter(valid) : [] };
+      return {
+        current: valid(data.current) ? data.current : null,
+        saved: Array.isArray(data.saved) ? data.saved.filter(valid) : [],
+        rejected: Array.isArray(data.rejected) ? data.rejected.filter(rejection) : [],
+        editing: rejection(data.editing?.item) && draft(data.editing.parked) ? data.editing : null,
+      };
     } catch { /* A malformed tab entry is never sent. */ }
   }
-  return { current: null, saved: [] };
+  return { current: null, saved: [], rejected: [], editing: null };
 }
 
 /** One unresolved submission per server, tab and composer. The next draft is independent. */
 function createDelivery(server: ServerStore, room: string) {
-  const storageKey = "delivery:" + room;
   const listeners = new Set<() => void>();
-  let { current, saved } = restore(server.conversations?.readDraft(storageKey) ?? null);
-  const persist = () => server.conversations?.saveDraft(storageKey, current || saved.length ? JSON.stringify({ current, saved }) : null);
-  const savedView = (): View | null => saved.length ? { phase: "saved", text: String(saved[0]!.body.text) } : null;
+  let { current, saved, rejected, editing } = restore(server.conversations?.readDelivery(room) ?? null);
+  const persist = () => server.conversations?.saveDelivery(room, current || saved.length || rejected.length || editing
+    ? JSON.stringify({ current, saved, rejected, editing }) : null);
+  const savedView = (): View | null => {
+    if (editing) return { phase: "editing", text: "", rejection: editing.item };
+    if (rejected[0]) return { phase: "rejected", text: rejected[0].draft.text, rejection: rejected[0] };
+    return saved.length ? { phase: "saved", text: String(saved[0]!.body.text) } : null;
+  };
+  let outgoing: DeliveryDraft | undefined;
   let view: View | null = current ? { phase: current.prepared ? "offline" : "missing", text: String(current.body.text) } : savedView();
   let deferred: { resolve(value: unknown): void; reject(error: Error): void } | undefined;
   let recovered: ((seq: number, at: number) => void) | undefined;
   let active = false;
   let interrupted = !!current;
 
-  function show(phase: Phase | null, checking = false) {
+  function show(phase: Phase | null, checking = false, autoEdit = false) {
     view = phase ? { phase, text: String(current?.body.text ?? ""), ...(checking && { checking }) } : savedView();
+    if (autoEdit && view?.phase === "rejected") view.autoEdit = true;
     for (const notify of listeners) notify();
   }
 
-  function finish(result: unknown, error?: Error) {
+  function finish(result: unknown, error?: Error, autoEdit = false) {
     const callback = deferred;
     deferred = undefined;
     current = null;
     persist();
-    show(!error && interrupted ? "accepted" : null);
+    show(!error && interrupted ? "accepted" : null, false, autoEdit);
     if (error) callback?.reject(error);
     else if (callback) callback.resolve(result);
     else if (recovered) {
@@ -114,8 +146,17 @@ function createDelivery(server: ServerStore, room: string) {
       if (response.status >= 400 && response.status < 500 && ![401, 408, 429].includes(response.status)
         && value?.error !== "send_in_progress" && value?.error !== "send_id_conflict") {
         const code = typeof value?.error === "string" && /^[a-z_]+$/.test(value.error) ? value.error : "invalid_request";
-        if (!deferred) return show("rejected");
-        return finish(null, Object.assign(new Error(code), { status: response.status, details: value?.details }));
+        // A definite refusal ends this receipt, including manual retries after reload.
+        // Only the editable draft survives. A correction must use fresh send and receipt IDs.
+        const draft = item.draft ?? { text: String(item.body.text).replaceAll("\ufffc", "").trim() };
+        const refs = item.body.references ?? item.body.contextReferences;
+        const chrome = await isChromeSendFailure(code, Array.isArray(refs) ? refs : [], server);
+        if (item !== current) return;
+        const reason = chrome ? "chrome_disconnected" : response.status === 403 ? "forbidden" : code;
+        rejected.unshift({ draft, code: reason,
+          images: Array.isArray(item.body.attachmentIds) && item.body.attachmentIds.length > 0 });
+        const hasChips = rejected[0]!.images || !!draft.quotes?.length;
+        return finish(null, new DeliveryRejected(reason), !deferred || !hasChips);
       }
       throw new Error("receipt_unconfirmed");
     } catch {
@@ -132,22 +173,103 @@ function createDelivery(server: ServerStore, room: string) {
 
   const unsubscribe = server.conversations?.onReset(() => {
     saved = [];
+    rejected = [];
+    editing = null;
+    outgoing = undefined;
     finish(null, new DeliveryDismissed());
   });
   return {
     read: () => view,
     onRecovered(listener: (seq: number, at: number) => void) { recovered = listener; },
-    keepRejected(text: string) {
+    // Called synchronously before the composer hands off its text. Preset
+    // actions send their own draft without consuming the active editor.
+    begin(draft: DeliveryDraft, preset = false) {
+      outgoing = draft;
+      if (!editing || preset) return null;
+      const { parked } = editing;
+      editing = null;
+      return parked;
+    },
+    keepRejected(draft: DeliveryDraft) {
       if (current) return;
-      view = { phase: "rejected", text };
-      for (const notify of listeners) notify();
+      rejected.push({ draft, code: "invalid_request", images: false });
+      persist();
+      show(null);
+    },
+    // The live composer still owns the submitted chips. Keep them in place
+    // only if they belong to the text being restored, never to the next draft.
+    async recoverChips(editor: DeliveryEditor, imageKeys: readonly string[], quoteKeys: readonly string[] = []) {
+      const item = rejected[0];
+      if (!item || (!imageKeys.length && !quoteKeys.length)) return;
+      if (editor.ready) await editor.ready();
+      if (item !== rejected[0] || current || editing) return;
+      const next = editor.read();
+      const newImages = editor.attachments?.read().items.some(image => !imageKeys.includes(image.key));
+      const newQuotes = editor.quotes?.read().some(quote => !quoteKeys.includes(quote.key));
+      const occupied = next.text || editor.hasReport?.() || newImages || newQuotes || editor.blocked;
+      if (occupied || item.code === "attachment_not_found") editor.attachments?.releaseSent(imageKeys, true);
+      if (occupied) {
+        editor.quotes?.releaseSent(quoteKeys);
+        return;
+      }
+      editing = { item, parked: next };
+      rejected.shift();
+      editor.write(item.draft);
+      persist();
+      show(null);
+    },
+    bindQuotes(quotes: ComposerQuotes) {
+      const edit = editing;
+      if (!edit) return;
+      if (!quotes.read().length) {
+        for (const quote of normalizeComposerQuotes(edit.item.draft.quotes) ?? []) quotes.add(quote);
+      }
+      return quotes.subscribe(() => {
+        if (editing !== edit) return;
+        edit.item.draft.quotes = composerQuoteValues(quotes.read());
+        persist();
+      });
+    },
+    async edit(editor: DeliveryEditor, automatic = false) {
+      const item = rejected[0];
+      if (editor.ready) await editor.ready();
+      if (!item || item !== rejected[0] || current || editing || editor.blocked ||
+        editor.attachments?.read().items.length || editor.quotes?.read().length) return;
+      const parked = editor.read();
+      if (automatic && (parked.text || editor.hasReport?.() || !view?.autoEdit)) return;
+      editing = { item, parked };
+      rejected.shift();
+      editor.write(item.draft);
+      persist();
+      show(null);
+    },
+    cancel(editor: DeliveryEditor) {
+      if (!editing || current || editor.blocked) return;
+      const { item, parked } = editing;
+      const draft = editor.read();
+      if (editor.quotes) draft.quotes = composerQuoteValues(editor.quotes.read());
+      const images = item.images || !!editor.attachments?.read().items.length;
+      rejected.push({ ...item, images, draft: draft.text.trim() || draft.quotes?.length ? draft : item.draft });
+      editing = null;
+      editor.quotes?.clear();
+      editor.attachments?.discardAll();
+      editor.write(parked);
+      persist();
+      show(null);
+    },
+    discardRejected() {
+      if (view?.phase !== "rejected") return;
+      rejected.shift();
+      persist();
+      show(null);
     },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     get busy() { return current !== null; },
     post<T>(path: string, body: Record<string, unknown>, clientSendId?: string): Promise<T> {
       if (current || !destinations.includes(path)) return Promise.reject(new Error("send_in_progress"));
       interrupted = false;
-      current = { path, body, id: clientSendId ?? crypto.randomUUID(), key: crypto.randomUUID(), prepared: false };
+      current = { ...(outgoing && { draft: outgoing }), path, body, id: clientSendId ?? crypto.randomUUID(), key: crypto.randomUUID(), prepared: false };
+      outgoing = undefined;
       persist();
       return new Promise<T>((resolve, reject) => {
         deferred = { resolve: value => resolve(value as T), reject };

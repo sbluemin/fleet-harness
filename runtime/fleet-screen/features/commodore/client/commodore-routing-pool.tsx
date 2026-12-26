@@ -28,7 +28,7 @@ import {
   type ModelPoolSettings,
 } from "../../settings/client/execution-settings.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
-import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores } from "./commodore-intelligence.js";
+import { effortWord, hasAnyScore, qualifying, type IntelligenceScores } from "./commodore-intelligence.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -174,6 +174,7 @@ export interface RoutingPoolData {
   readonly addModel: (provider: ModelCatalogProvider, model: ModelCatalogModel, insertIndex?: number) => void;
   readonly removeModel: (modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, t?: T) => void;
   readonly toggleEffort: (entry: PoolEntryView, level: string) => void;
+  // 한 항목은 일반·Fast·Ultrafast 중 하나만 고른다 — 다른 등급을 누르면 앞 선택이 풀린다.
   readonly toggleSpeed: (entry: PoolEntryView, speed: "standard" | "fast" | "ultrafast") => void;
   readonly togglePriority: (providerId: ModelProviderId) => void;
   readonly findCatalogModel: (modelId: string) => { readonly provider: ModelCatalogProvider; readonly model: ModelCatalogModel } | null;
@@ -221,6 +222,8 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     }
     return ids;
   }, [launchRoster]);
+  // 담기 목록은 선택기 로스터에 나오는 공급자만 보인다(로스터가 signed_out·not_connected를 거르고, 사용량을 읽지 못했거나
+  // 아직 모르는 상태는 남긴다). 이미 담긴 칩은 이 거름과 무관하게 「로그인 대기」로 남는다.
   const providerVisible = useCallback(
     (providerId: ModelProviderId): boolean => rosterProviders === null || rosterProviders.has(providerId),
     [rosterProviders],
@@ -253,6 +256,11 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     return [...result].sort((left, right) => compareModelProviders(left.provider, right.provider));
   }, [enabled, catalogByModelId, launchRoster, providerVisible, selection.providerPriority, quotaSnapshot.data, locale, thresholds]);
 
+  /**
+   * 이전 모바일 화면에서 공급자 목록을 표시하던 방식.
+   * 사이드바 「플러그인」 알약 문법(2장 + "+N", 빈 풀 "＋", 호버/열림 시 벌어짐과 첫 장 -8도)으로
+   * 사령관·지휘관 칩과 동일한 박스 없는 ProviderMark를 겹쳐 그린다.
+   */
   const poolProviders = useMemo(() => {
     const grouped = new Map<ModelProviderId, PoolEntryView[]>();
     for (const item of entries) {
@@ -430,410 +438,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   };
 }
 
-/**
- * 사이드바 「플러그인」 알약 문법(2장 + "+N", 빈 풀 "＋", 호버/열림 시 벌어짐과 첫 장 -8도)으로
- * 사령관·지휘관 칩과 동일한 박스 없는 ProviderMark를 겹쳐 그린다.
- */
-export function RoutingPoolGlyphStack({ providers, animatePop = false }: {
-  readonly providers: readonly { readonly id: ModelProviderId; readonly waiting?: boolean }[];
-  readonly animatePop?: boolean;
-}) {
-  const shown = providers.slice(0, providers.length > 3 ? 2 : 3);
-  return (
-    <span className="commodore-pool-stack" aria-hidden="true">
-      {shown.map((item) => (
-        <span
-          key={item.id}
-          className={`commodore-pool-st is-${item.id}${item.waiting ? " is-waiting" : ""}${animatePop ? " is-pop" : ""}`}
-        >
-          {launchProviderGlyph(item.id)}
-        </span>
-      ))}
-      {providers.length > 3 ? <span className="commodore-pool-st is-more">+{providers.length - 2}</span> : null}
-      {providers.length === 0 ? <span className="commodore-pool-plus">＋</span> : null}
-    </span>
-  );
-}
-
 /* ── 라우팅 풀 본문 + '?' 5단계 모션 설명 ─────────────────────────────────── */
-
-export function RoutingPoolHelpButton({ pressed, label, title, onClick }: {
-  readonly pressed: boolean;
-  readonly label: string;
-  readonly title: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="commodore-pool-help-btn"
-      aria-pressed={pressed}
-      aria-label={label}
-      title={title}
-      onClick={onClick}
-    >
-      ?
-    </button>
-  );
-}
-
-export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProviders }: {
-  readonly t: T;
-  readonly pool: RoutingPoolData;
-  readonly showHelp: boolean;
-  readonly onCloseHelp: () => void;
-  readonly onOpenProviders: () => void;
-}) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [undo, setUndo] = useState<{ readonly text: string; readonly restore: () => void } | null>(null);
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (expandedId && !pool.entries.some((item) => item.entry.id === expandedId)) {
-      setExpandedId(null);
-    }
-  }, [expandedId, pool.entries]);
-
-  useEffect(() => () => {
-    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-  }, []);
-
-  const triggerUndo = useCallback((next: { readonly text: string; readonly restore: () => void }) => {
-    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-    setUndo(next);
-    undoTimerRef.current = window.setTimeout(() => {
-      setUndo(null);
-      undoTimerRef.current = null;
-    }, 5000);
-  }, []);
-
-  const handleAdd = (provider: ModelCatalogProvider, model: ModelCatalogModel, sourceEl: HTMLElement | null) => {
-    const fromRect = !prefersReducedMotion() && sourceEl ? sourceEl.getBoundingClientRect() : null;
-    pool.addModel(provider, model);
-    if (!fromRect) return;
-    requestAnimationFrame(() => {
-      const chip = stripRef.current?.querySelector<HTMLElement>(`[data-pool-id="${CSS.escape(model.id)}"]`);
-      if (!chip || typeof chip.animate !== "function") return;
-      const toRect = chip.getBoundingClientRect();
-      chip.animate(
-        [
-          { transform: `translate(${fromRect.left - toRect.left}px, ${fromRect.top - toRect.top}px) scale(0.82)`, opacity: 0.45 },
-          { transform: "none", opacity: 1 },
-        ],
-        { duration: 480, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-      );
-    });
-  };
-
-  const handleRemove = (modelId: string) => {
-    const chip = stripRef.current?.querySelector<HTMLElement>(`[data-pool-id="${CSS.escape(modelId)}"]`);
-    if (chip && !prefersReducedMotion() && typeof chip.animate === "function") {
-      const anim = chip.animate(
-        [{ transform: "none", opacity: 1 }, { transform: "scale(0.6)", opacity: 0 }],
-        { duration: 180, easing: "cubic-bezier(0.4, 0.14, 0.2, 1)", fill: "forwards" },
-      );
-      anim.onfinish = () => {
-        anim.cancel();
-        pool.removeModel(modelId, triggerUndo, t);
-      };
-      return;
-    }
-    pool.removeModel(modelId, triggerUndo, t);
-  };
-
-  if (showHelp) {
-    return (
-      <div className="commodore-pool-view">
-        <button type="button" className="commodore-pool-ex-back" onClick={onCloseHelp}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
-          {t("commodore.pool.helpBack")}
-        </button>
-        <RoutingPoolExplainer t={t} entries={pool.entries} />
-        {pool.intelligenceIndex ? (
-          <p className="commodore-pool-ex-source">{t("commodore.intel.source", { name: pool.intelligenceIndex.name, date: pool.intelligenceIndex.observedAt })}</p>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (pool.loading) {
-    return (
-      <div className="commodore-pool-view">
-        <p className="commodore-composer-panel-note">{t("commodore.pool.loading")}</p>
-      </div>
-    );
-  }
-
-  if (pool.unavailable) {
-    return (
-      <div className="commodore-pool-view">
-        <p className="commodore-composer-panel-note">{t("commodore.pool.unavailable")}</p>
-      </div>
-    );
-  }
-
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0);
-  const matchesModel = (providerId: ModelProviderId, model: ModelCatalogModel) => {
-    if (tokens.length === 0) return true;
-    const haystack = `${providerId} ${launchProviderCaption(providerId)} ${model.name} ${model.id}`.toLowerCase();
-    return tokens.every((token) => haystack.includes(token));
-  };
-
-  const expandedView = expandedId ? pool.entries.find((item) => item.entry.id === expandedId) ?? null : null;
-  const enabledSet = new Set(pool.entries.map((item) => item.entry.id));
-  // 담기 목록은 선택기 로스터에 나오는 공급자만 보인다(로스터가 signed_out·not_connected를 거르고, 사용량을 읽지 못했거나
-  // 아직 모르는 상태는 남긴다). 이미 담긴 칩은 이 거름과 무관하게 「로그인 대기」로 남는다.
-  const catalogGroups = pool.providers.filter((group) => pool.providerVisible(group.id));
-  const anyVisibleGroups = catalogGroups.some((group) => group.models.some((model) => matchesModel(group.id, model)));
-
-  return (
-    <div className="commodore-pool-view">
-      {pool.error ? <p className="commodore-composer-panel-note" role="alert">{pool.error}</p> : null}
-
-      <div className="commodore-pool-sum">
-        <b>{t("commodore.pool.count", { n: pool.entries.length })}</b>
-        {pool.entries.length > 0 ? <span>{t("commodore.pool.usableCount", { n: pool.usableCount })}</span> : null}
-      </div>
-
-      <div ref={stripRef} className="commodore-pool-strip">
-        {pool.entries.length === 0 ? (
-          <div className="commodore-pool-empty">
-            <b>{t("commodore.pool.emptyTitle")}</b>
-            <span>{t("commodore.pool.emptyBody")}</span>
-          </div>
-        ) : null}
-        {pool.entries.map((item) => {
-          const isExpanded = expandedId === item.entry.id;
-          const stText = item.status.kind === "wait"
-            ? t("commodore.pool.stateWaiting")
-            : item.status.kind === "rest"
-              ? t("commodore.pool.stateResting")
-              : "";
-          const leadText = item.lead ? t("commodore.intel.chipLead", { effort: effortWord(item.lead.effort), n: item.lead.score }) : "";
-          const title = [`${item.name} · ${stText || t("commodore.pool.ready")}`, leadText].filter(Boolean).join("\n");
-          const chipClass = `commodore-pool-pchip${item.status.kind === "wait" ? " is-waiting" : item.status.kind === "rest" ? " is-resting" : ""}${isExpanded ? " is-expanded" : ""}`;
-          return (
-            <span key={item.entry.id} data-pool-id={item.entry.id} className={chipClass}>
-              <button
-                type="button"
-                className="commodore-pool-pchip-main"
-                aria-expanded={isExpanded}
-                title={title}
-                onClick={() => setExpandedId((current) => (current === item.entry.id ? null : item.entry.id))}
-              >
-                <ProviderMark provider={item.provider} />
-                <span className="commodore-pool-pchip-nm">{item.name}</span>
-                {stText ? <span className="commodore-pool-pchip-st">{stText}</span> : null}
-                {item.lead ? <RankMark role="lead" className="commodore-pool-pchip-rank" /> : null}
-                <span className={`commodore-pool-sdot is-${item.status.kind}`} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="commodore-pool-pchip-x"
-                disabled={pool.saving}
-                aria-label={t("commodore.pool.removeAria", { name: item.name })}
-                onClick={() => handleRemove(item.entry.id)}
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-              </button>
-            </span>
-          );
-        })}
-      </div>
-
-      {expandedView ? (
-        <PoolDetailBox
-          t={t}
-          view={expandedView}
-          leadThreshold={pool.thresholds?.lead ?? null}
-          saving={pool.saving}
-          onToggleEffort={(level) => pool.toggleEffort(expandedView, level)}
-          onToggleSpeed={(speed) => pool.toggleSpeed(expandedView, speed)}
-          onOpenProviders={onOpenProviders}
-        />
-      ) : null}
-
-      {pool.thresholds ? (
-        <PoolIntelligence
-          t={t}
-          entries={pool.entries}
-          leadThreshold={pool.thresholds.lead}
-          showSpread
-        />
-      ) : null}
-
-      <div className="commodore-pool-add-head">
-        <b>{t("commodore.pool.addHead")}</b>
-        <input
-          type="search"
-          className="commodore-pool-find"
-          value={query}
-          placeholder={t("commodore.pool.findPlaceholder")}
-          aria-label={t("commodore.pool.findAria")}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
-      </div>
-
-      {!anyVisibleGroups && tokens.length > 0 ? (
-        <p className="commodore-composer-panel-note">{t("commodore.pool.findEmpty", { query: query.trim() })}</p>
-      ) : null}
-
-      <div className="commodore-pool-groups">
-        {catalogGroups.map((group) => {
-          const rows = group.models.filter((model) => matchesModel(group.id, model));
-          if (rows.length === 0) return null;
-          const inPool = pool.entries.some((item) => item.provider === group.id);
-          const priorityIndex = pool.priority.indexOf(group.id);
-          return (
-            <div key={group.id} className="commodore-pool-pgroup">
-              <div className="commodore-pool-pgroup-head">
-                <span className="commodore-composer-group-caption">{launchProviderCaption(group.id)}</span>
-                {inPool ? (
-                  <button
-                    type="button"
-                    className="commodore-pool-pin"
-                    aria-pressed={priorityIndex >= 0}
-                    disabled={pool.saving}
-                    title={t("commodore.pool.pinHint")}
-                    onClick={() => pool.togglePriority(group.id)}
-                  >
-                    {priorityIndex >= 0 ? <span className="commodore-pool-pin-n">{priorityIndex + 1}</span> : null}
-                    {t("commodore.pool.pin")}
-                  </button>
-                ) : null}
-              </div>
-              {rows.map((model) => {
-                const isIn = enabledSet.has(model.id);
-                const subtitle = shortModelSubtitle(model.id, t, model.description);
-                const addScores: IntelligenceScores = model.intelligence ?? {};
-                const addPick = pool.thresholds ? qualifying(addScores, model.effort?.levels ?? [], pool.thresholds.lead) : null;
-                const addBest = Object.values(addScores).filter((score): score is number => typeof score === "number");
-                return (
-                  <div key={model.id} className="commodore-pool-mrow">
-                    <ProviderMark provider={group.id} />
-                    <span className="commodore-pool-mrow-nm">
-                      {model.name}
-                      {subtitle ? <small>{subtitle}</small> : null}
-                    </span>
-                    {pool.thresholds ? (
-                      addPick ? (
-                        <span className="commodore-intel-from commodore-pool-mrow-intel"><RankMark role="lead" />{t("commodore.intel.addLead", { effort: effortWord(addPick.effort) })}</span>
-                      ) : (
-                        <span className="commodore-intel-none commodore-pool-mrow-intel">{addBest.length > 0 ? t("commodore.intel.addBest", { n: Math.max(...addBest) }) : t("commodore.intel.noScore")}</span>
-                      )
-                    ) : null}
-                    <button
-                      type="button"
-                      className={`commodore-pool-add-btn${isIn ? " is-in" : ""}`}
-                      disabled={pool.saving}
-                      aria-label={isIn ? t("commodore.pool.removeRowAria", { name: model.name }) : t("commodore.pool.addAria", { name: model.name })}
-                      onClick={(event) => (isIn ? handleRemove(model.id) : handleAdd(group, model, event.currentTarget))}
-                    >
-                      {isIn ? t("commodore.pool.addedBtn") : t("commodore.pool.addBtn")}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-
-      {undo ? (
-        <div className="commodore-pool-toast" role="status">
-          <span>{undo.text}</span>
-          <button type="button" onClick={() => { undo.restore(); setUndo(null); }}>{t("commodore.pool.undo")}</button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggleSpeed, onOpenProviders }: {
-  readonly t: T;
-  readonly view: PoolEntryView;
-  readonly leadThreshold: number | null;
-  readonly saving: boolean;
-  readonly onToggleEffort: (level: string) => void;
-  readonly onToggleSpeed: (speed: "standard" | "fast" | "ultrafast") => void;
-  readonly onOpenProviders: () => void;
-}) {
-  const exposed = view.entry.efforts ?? view.ladder;
-  return (
-    <div className="commodore-pool-detail">
-      {view.status.kind === "wait" ? (
-        <div className="commodore-pool-state-line">
-          <span className="commodore-pool-sdot is-wait" aria-hidden="true" />
-          <span>{t("commodore.pool.detailWait", { provider: launchProviderCaption(view.provider) })}</span>
-          <button type="button" className="commodore-pool-link-btn" onClick={onOpenProviders}>{t("commodore.pool.detailWaitAction")}</button>
-        </div>
-      ) : null}
-      {view.status.kind === "rest" ? (
-        <div className="commodore-pool-state-line">
-          <span className="commodore-pool-sdot is-rest" aria-hidden="true" />
-          <span>{view.status.resetAtText ? t("commodore.pool.detailRest", { time: view.status.resetAtText }) : t("commodore.pool.detailRestNoTime")}</span>
-        </div>
-      ) : null}
-      <div className="commodore-pool-detail-row">
-        <span>{t("commodore.pool.detailEffort")}</span>
-        {view.ladder.length === 0 ? (
-          <span className="commodore-pool-detail-muted">{t("commodore.pool.detailNoEffort")}</span>
-        ) : (
-          view.ladder.map((level) => {
-            const score = view.scores[level];
-            const met = leadThreshold !== null && meetsRoleThreshold(score, leadThreshold);
-            const scoreTag = leadThreshold !== null ? <em className={`commodore-pool-opt-score${typeof score === "number" ? "" : " is-none"}`}>{typeof score === "number" ? score : "–"}</em> : null;
-            if (BASE_EFFORTS.has(level)) {
-              return <span key={level} className={`commodore-pool-opt is-fixed${met ? " is-met" : ""}`}>{level.toUpperCase()}{scoreTag}</span>;
-            }
-            const on = exposed.includes(level);
-            return (
-              <button
-                key={level}
-                type="button"
-                className={`commodore-pool-opt${met ? " is-met" : ""}`}
-                aria-pressed={on}
-                disabled={saving}
-                onClick={() => onToggleEffort(level)}
-              >
-                {on ? "✓ " : "+ "}{level.toUpperCase()}{scoreTag}
-              </button>
-            );
-          })
-        )}
-      </div>
-      {view.fastSupported || view.ultrafastSupported ? (
-        <div className="commodore-pool-detail-row">
-          <span>{t("commodore.pool.detailSpeed")}</span>
-          {(["standard", "fast", "ultrafast"] as const).map((speed) => {
-            if (speed === "fast" && !view.fastSupported) return null;
-            if (speed === "ultrafast" && !view.ultrafastSupported) return null;
-            // 한 항목은 일반·Fast·Ultrafast 중 하나만 고른다 — 다른 등급을 누르면 앞 선택이 풀린다.
-            const current = view.entry.speed ?? (view.entry.fast === true ? "fast" : "standard");
-            const on = current === speed;
-            const label = speed === "standard" ? t("commodore.settings.speedStandard") : speed === "fast" ? t("commodore.settings.fast") : t("commodore.settings.ultrafast");
-            return (
-              <button
-                key={speed}
-                type="button"
-                className="commodore-pool-opt"
-                aria-pressed={on}
-                disabled={saving}
-                onClick={() => onToggleSpeed(speed)}
-              >
-                {on ? "✓ " : ""}{label}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-      {leadThreshold !== null ? <p className="commodore-pool-detail-intel">{detailIntelligenceNote(t, view, leadThreshold)}</p> : null}
-      <p className="commodore-pool-detail-hint">{t("commodore.pool.detailEffortHint")}</p>
-    </div>
-  );
-}
 
 export function detailIntelligenceNote(t: T, view: PoolEntryView, leadThreshold: number): string {
   if (!hasAnyScore(view.scores)) return t("commodore.intel.readNone");

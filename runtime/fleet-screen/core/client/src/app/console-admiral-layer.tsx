@@ -36,10 +36,11 @@ const UPDATE_NOTICE_SELECTOR = ".command-band-update-bubble";
 const OPEN_MENU_SELECTOR = ".console-shell [role='menu'], .the-world-debug-popover, .the-world-quick-menu";
 /** 사람이 놓은 자리여도 비켜서는 것. */
 const FIRM_SELECTOR = `${UPDATE_NOTICE_SELECTOR}, ${OPEN_MENU_SELECTOR}`;
-/** 제독이 스스로는 가리지 않는 것. 입력창과 보내기 단추, 목표 흐름, 알림, 월드의 지도와 도구 줄이다. */
+/** 제독이 스스로는 가리지 않는 것. 사이드바, 입력창과 보내기 단추, 목표 흐름, 알림, 월드의 지도와 도구 줄이다. */
 const CONTENT_SELECTOR = ".group-chat-column, .command-board-sheet-preview-stage, .objectives-shared-text-viewer, .objectives-result-markdown";
 const KEEP_OUT_SELECTOR = [
   CONTENT_SELECTOR,
+  ".objective-records-side-bar",
   ".group-chat-dock",
   ".commodore-decision-shell",
   ".commodore-decision-line",

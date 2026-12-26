@@ -437,6 +437,7 @@ describe("ChromeSnapshotPublisher", () => {
           activeActor: "Worker A",
           activeParticipantId: "part-1",
           displayNumber: 71,
+          alias: "Seoul",
           ...({ strayTabSecret: "drop-me" } as Record<string, unknown>),
         } as DesktopBrowserChrome["tabs"][number],
       ],
@@ -490,6 +491,7 @@ describe("ChromeSnapshotPublisher", () => {
     });
 
     expect(localSnap.chrome?.tabs[0]?.displayNumber).toBe(71);
+    expect(localSnap.chrome?.tabs[0]?.alias).toBe("Seoul");
     expect(localSnap.chrome?.tabs[0]?.activeParticipantId).toBe("part-1");
     expect(localSnap.chrome?.spaces[0]?.activeOperators).toEqual([
       { participantId: "part-1", actor: "Worker A", tabId: "tab-1", active: true },
@@ -533,6 +535,7 @@ describe("ChromeSnapshotPublisher", () => {
     });
 
     expect(remoteSnap.chrome?.tabs[0]?.displayNumber).toBe(71);
+    expect(remoteSnap.chrome?.tabs[0]?.alias).toBe("Seoul");
     expect(remoteSnap.chrome?.spaces[0]?.attention?.kind).toBe("login");
     expect(remoteSnap.chrome?.spaces[0]?.attention?.sameSiteOtherTabCount).toBe(2);
     expect(remoteSnap.control?.attention?.kind).toBe("login");

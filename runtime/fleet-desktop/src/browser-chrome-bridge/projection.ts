@@ -363,6 +363,7 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
         : {}),
       ...(tab.activeActor !== undefined ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId !== undefined ? { activeParticipantId: tab.activeParticipantId } : {}),
+      ...(tab.alias !== undefined ? { alias: tab.alias } : {}),
       ...(tab.displayNumber !== undefined ? { displayNumber: tab.displayNumber } : {}),
       ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}),
       ...(tab.presenceMask !== undefined

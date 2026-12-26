@@ -169,7 +169,8 @@
   background: transparent;
 }
 
-.command-board-icon-btn:hover {
+.command-board-icon-btn:hover,
+.command-board-filter-trigger:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
@@ -261,11 +262,6 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--duration-fast), color var(--duration-fast);
-}
-
-.command-board-filter-trigger:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .command-board-filter-trigger.is-active {
@@ -589,7 +585,8 @@
   font-weight: var(--weight-medium);
 }
 
-.command-board-filter-btn.is-attention[aria-pressed="true"] {
+.command-board-filter-btn.is-attention[aria-pressed="true"],
+.command-board-active-chip.is-attention {
   color: var(--warn-ink);
 }
 
@@ -685,10 +682,6 @@
 
 .command-board-active-chip:hover {
   background: var(--wash-hover);
-}
-
-.command-board-active-chip.is-attention {
-  color: var(--warn-ink);
 }
 
 .command-board-active-chip.is-overdue {
@@ -1054,7 +1047,8 @@
   transition: background var(--duration-fast), color var(--duration-fast);
 }
 
-.command-board-quick-add-btn:hover {
+.command-board-quick-add-btn:hover,
+.command-board-link-btn:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
@@ -1161,11 +1155,6 @@
   white-space: nowrap;
   flex: none;
   cursor: pointer;
-}
-
-.command-board-link-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
 }
 
 .command-board-link-btn svg {

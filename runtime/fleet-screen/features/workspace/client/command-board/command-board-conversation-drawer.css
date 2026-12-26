@@ -57,6 +57,20 @@
   touch-action: none;
   cursor: grab;
 }
+.mobile-console .command-board-chat[data-reading] .command-board-chat-people { display: none; }
+.mobile-console .command-board-chat[data-reading] .command-board-chat-head > .group-chat-latest {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 3px;
+  padding: 7px 6px;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: var(--surface-row-selected);
+  border-radius: var(--radius-pill);
+  font-size: var(--t-xs);
+}
+.mobile-console .command-board-chat[data-reading] .command-board-chat-head > .group-chat-latest:is(:hover, :focus-visible) { background: var(--wash-hover); }
 .command-board-chat-head::before {
   content: "";
   position: absolute;

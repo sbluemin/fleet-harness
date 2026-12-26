@@ -10,6 +10,8 @@ import { CommandBoardGlyph } from "../../workspace/client/components/command-boa
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
+import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
+import { useOsReducedMotion } from "./use-os-reduced-motion.js";
 import "./objectives-board-intro.css";
 
 type MiniColumnId = "fresh" | "active" | "review" | "done";
@@ -31,16 +33,8 @@ interface PresetAction {
   readonly next: MiniColumnId | "archive";
 }
 
-interface ObjectivesBoardIntroCopy {
-  readonly eyebrow: string;
+interface ObjectivesBoardIntroCopy extends IntroCardCopy {
   readonly badge: string;
-  readonly title: string;
-  readonly bodyPre: string;
-  readonly bodyEm1: string;
-  readonly bodyMid: string;
-  readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly link: string;
   readonly boardTitle: string;
   readonly summary: (commodores: number, total: number) => string;
   readonly views: Readonly<Record<MiniViewMode, string>>;
@@ -159,20 +153,6 @@ const LANE_BASES: readonly { readonly baseId: number; readonly tone: MiniTone }[
   { baseId: 1, tone: "cerulean" },
   { baseId: 3, tone: "amber" },
 ];
-
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
 
 /** 플로우 소개 카드 본문 — 추상 모션 대신 실제 4열·3종 보기·인라인 지시를 축소 보드로 직접 체험한다. */
 export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
@@ -352,12 +332,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
   );
 
   return (
-    <>
-      <div className="tfi-head">
-        <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
-      </div>
-      <h2 id={titleId} className="tfi-title">{copy.title}</h2>
+    <IntroCard titleId={titleId} copy={copy}>
       <div className={`obi-stage${reduced ? " is-reduced" : ""}`}>
         <div className="obi-shell">
           <div className="obi-topbar">
@@ -531,14 +506,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
           {toast ? <div className="obi-toast" role="status">✦ {toast}</div> : null}
         </div>
       </div>
-      <p className="tfi-body">
-        {copy.bodyPre}
-        <strong>{copy.bodyEm1}</strong>
-        {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
-      </p>
-    </>
+    </IntroCard>
   );
 }
 
@@ -549,9 +517,5 @@ export function ObjectivesBoardIntroLink({ onLeave }: FeatureCardLinkProps): Rea
     onLeave();
     openCommandBoard();
   };
-  return (
-    <button type="button" className="tfi-link" onClick={goBoard}>
-      {copy.link} <span aria-hidden="true">→</span>
-    </button>
-  );
+  return <IntroLink label={copy.link} onClick={goBoard} />;
 }

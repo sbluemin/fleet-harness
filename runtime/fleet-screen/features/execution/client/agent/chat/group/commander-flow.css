@@ -170,7 +170,9 @@
   cursor: pointer;
 }
 
-.commander-flow-plate-ribbon:focus-visible {
+.commander-flow-plate-ribbon:focus-visible,
+.commander-flow-ribbon:focus-visible,
+.commander-flow-waypoint-dot.is-interactive:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -208,11 +210,6 @@
 
 .commander-flow-ribbon:hover {
   background: var(--surface-panel-raised);
-}
-
-.commander-flow-ribbon:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .commander-flow-ribbon-check {
@@ -695,7 +692,8 @@
   color: var(--text-primary);
 }
 
-.commander-flow-wire-badge:focus-visible {
+.commander-flow-wire-badge:focus-visible,
+.commander-flow-action-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -846,11 +844,6 @@
   background: var(--wash-hover);
 }
 
-.commander-flow-action-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .commander-flow-action-btn.is-coral {
   border-color: color-mix(in oklab, var(--coral) 54%, transparent);
   color: var(--coral-ink);
@@ -925,11 +918,6 @@
 
 .commander-flow-waypoint-dot.is-interactive:hover::after {
   background: var(--wash-hover);
-}
-
-.commander-flow-waypoint-dot.is-interactive:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .commander-flow-waypoint-dot.is-done {
@@ -1034,7 +1022,8 @@
   text-underline-offset: 3px;
 }
 
-.commander-flow-stage-title-btn:focus-visible {
+.commander-flow-stage-title-btn:focus-visible,
+.commander-flow-record-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -1085,11 +1074,6 @@
 .commander-flow-record-btn:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
-}
-
-.commander-flow-record-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .commander-flow-directive {
@@ -1333,6 +1317,15 @@
   min-width: 0;
 }
 
+.commander-flow-thread-toggle,
+.commander-flow-thread-step {
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  text-align: left;
+}
+
 .commander-flow-thread-toggle {
   display: flex;
   align-items: center;
@@ -1341,11 +1334,6 @@
   width: 100%;
   padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  text-align: left;
   cursor: pointer;
 }
 
@@ -1371,11 +1359,6 @@
   margin-left: calc(-1 * var(--space-2));
   border: 0;
   border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  text-align: left;
 }
 
 .commander-flow-thread-step .group-chat-name {

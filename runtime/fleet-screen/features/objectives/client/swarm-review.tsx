@@ -44,7 +44,7 @@ export function ReviewFiles({ objective, report, t }: {
         </button>
         {open && (entry.kind === "image"
           ? <img src={href} alt={path} />
-          : <SharedFileTextContent key={entry.modifiedAt} objectiveId={objective.id} entry={entry} t={t} plain loadMoreLabel={t("objectives.packet.loadMore")} />)}
+          : <SharedFileTextContent key={entry.modifiedAt} objectiveId={objective.id} entry={entry} t={t} loadMoreLabel={t("objectives.packet.loadMore")} />)}
       </div>
     );
   };
