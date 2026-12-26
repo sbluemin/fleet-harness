@@ -381,6 +381,13 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
   const goalOpen = plan?.ships.some((ship) => ship.goalOpen) === true;
   const ready = plan !== null && plan.ships.length > 0 && !goalOpen && !busy && !plan.talking && options.length === 0 && talk.some((line) => line.by === "admiral");
 
+  /** 개시 연출. 도는 동안 접고 다른 입안을 열면, 늦게 온 신호가 새 갑판을 닫지 않게 함께 거둔다. */
+  const voyage = useRef<number[]>([]);
+  const afloat = useRef(true);
+  useEffect(() => {
+    afloat.current = true;
+    return () => { afloat.current = false; for (const timer of voyage.current) window.clearTimeout(timer); };
+  }, []);
   const sail = async (): Promise<void> => {
     if (!plan || launching) return;
     setPane(null);
@@ -388,14 +395,17 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     // 서버가 응답 전에 입안부터 비워 방송하므로 누른 순간의 편성을 잡아 둔다.
     setLaunching({ plan, step: "ask" });
     const result = await launchAdmiralPlan(plan.id, plan.rev);
+    if (!afloat.current) return;
     if (!result.ok) {
       setLaunching(null);
       return;
     }
     if (!calm) ringRef.current?.pulseBlast();
     setLaunching({ plan, step: "cry" });
-    window.setTimeout(() => setLaunching({ plan, step: "go" }), calm ? 500 : CRY_MS);
-    window.setTimeout(() => onTalk({ type: "launched" }), (calm ? 500 : CRY_MS) + (calm ? 100 : SAIL_MS));
+    voyage.current = [
+      window.setTimeout(() => setLaunching({ plan, step: "go" }), calm ? 500 : CRY_MS),
+      window.setTimeout(() => onTalk({ type: "launched" }), (calm ? 500 : CRY_MS) + (calm ? 100 : SAIL_MS)),
+    ];
   };
 
   // Esc는 열린 것부터 하나씩. 안쪽 목록과 메뉴가 먼저 듣는다. 마지막에 접는다.
