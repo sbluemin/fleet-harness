@@ -26,6 +26,7 @@ import {
 } from "../core/client/src/app/companion-chat.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
+import { getState } from "../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import {
   createFakeScreenSlots,
@@ -51,6 +52,7 @@ import {
   failGlobalSettingsLoad,
   hydrateGlobalSettings,
 } from "../features/settings/client/global-settings-store.js";
+import { listedObjectiveSummaries, openObjectiveFromCluster, runtimeHydration } from "../features/objectives/client/objectives-state.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
 import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
 import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds, unloadTheWorld } from "../features/the-world/client/world-store.js";
@@ -1065,6 +1067,74 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(root.querySelector(".companion-notice-cards")).toBeNull();
   });
 
+  it("lists the picked Commodore's running and finished objectives and opens one in place", async () => {
+    // jsdom has no CSS.escape, and the partner list looks its rows up with it.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const objective = (id: string, commodoreId: string, title: string, done = false) => ({
+      ...reviewObjective([]), id, commodoreId, title, awaitingReview: false, done: done ? { at: 5, by: "person" } : null, removed: null, archived: null,
+    });
+    const boards: Record<string, unknown[]> = {
+      [COMMODORE_A]: [objective("a-running", COMMODORE_A, "Alpha running"), objective("a-done", COMMODORE_A, "Alpha finished", true)],
+      [COMMODORE_B]: [objective("b-running", COMMODORE_B, "Beta running"), objective("b-done", COMMODORE_B, "Beta finished", true)],
+    };
+    const row = (commodoreId: string, alias: string) => ({ commodoreId, alias, label: alias, theaters: [] });
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
+      onRequest: async (path, init) => {
+        const body = init?.body ? JSON.parse(String(init.body)) as { commodoreId?: string } : {};
+        const id = body.commodoreId ?? COMMODORE_A;
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") {
+          return jsonResponse({ entries: [{ kind: "text", seq: 1, at: 1, text: "Hello" }], clearedThrough: 0, hasMore: false });
+        }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [row(COMMODORE_A, "Alpha"), row(COMMODORE_B, "Beta")] });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(id, id === COMMODORE_A ? "Alpha" : "Beta", THEATER_B));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: boards[id], launch: { available: true } });
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+    });
+    const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
+    const listed = () => [...root.querySelectorAll("[data-objective-panel-item]")].map((item) => item.getAttribute("data-objective-panel-item"));
+    const pick = async (commodoreId: string) => {
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy();
+      });
+      click('[data-testid="companion-partner-avatar"]');
+      await flushUi();
+      click(`[data-partner-id="${commodoreId}"]`);
+      await flushUi();
+      if (!root.querySelector(".commodore-objective-panel-list")) click('[data-edge-chip="goals"]');
+    };
+
+    for (const [commodoreId, prefix, title] of [[COMMODORE_A, "a", "Alpha running"], [COMMODORE_B, "b", "Beta running"]] as const) {
+      await pick(commodoreId);
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(listed()).toContain(`${prefix}-running`);
+      });
+      if (!listed().includes(`${prefix}-done`)) click('[data-objective-panel-section-toggle="completed"]');
+      await flushUi();
+      expect(listed()).toEqual([`${prefix}-running`, `${prefix}-done`]);
+      click(`[data-objective-panel-item="${prefix}-running"] [role="button"], [data-objective-panel-item="${prefix}-running"] button`);
+      await flushUi();
+      expect(root.querySelector(`[data-command-board-sheet="${prefix}-running"]`)?.textContent).toContain(title);
+    }
+  });
+
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
     const fixture = createCompanionFixture();
     const { slots } = createFakeScreenSlots({
@@ -1102,6 +1172,134 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     } finally {
       localStorageSetSpy.mockRestore();
     }
+  });
+
+  it("follows which objectives are running on the active server only, over one stream, until it unmounts", async () => {
+    const session = (sessionId: string, modelActivity: "working" | "not-working") => ({
+      sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
+    });
+    const now = { home: "working", lab: "not-working" } as Record<"home" | "lab", "working" | "not-working">;
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+        // Both servers hold a session with the same id.
+        if (path === "/api/v1/agent/sessions") return jsonResponse({ sessions: [session("goal", now[id])] });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const lab = server("lab");
+    const update = (connection: FakeServerConnection, modelActivity: "working" | "not-working", more: object = {}) =>
+      act(() => connection.emitEvent("session:updated", JSON.stringify({ session: { ...session("goal", modelActivity), ...more } })));
+    const goal = () => getState().objectiveRecordRuntime.goal;
+    const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+    });
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+    update(home, "not-working", { attentionPending: true });
+    expect(goal()).toEqual({ lifecycle: "live", activity: "awaiting" });
+
+    // Closing and opening the chat does not pile up streams.
+    const streams = home.openStreams.size;
+    for (let i = 0; i < 3; i += 1) {
+      act(() => tell({ type: "close" }));
+      await flushUi();
+      act(() => tell({ type: "chat" }));
+      await flushUi();
+    }
+    expect(home.openStreams.size).toBe(streams);
+
+    // The other server's session does not take over the one with the same id here.
+    act(() => tell({ type: "chat" }, "lab"));
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+    expect(home.openStreams.size).toBe(0);
+    update(home, "working");
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+
+    // What changed while away or while the stream was down is read again.
+    now.home = "not-working";
+    act(() => tell({ type: "chat" }, "home"));
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
+    expect(home.openStreams.size).toBe(streams);
+    act(() => { for (const stream of home.openStreams) stream.state.set("connecting"); });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("degraded");
+    now.home = "working";
+    act(() => { for (const stream of home.openStreams) stream.state.set("open"); });
+    await flushUi();
+    expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
+    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+
+    const closing = handle!;
+    handle = null;
+    act(() => { closing.unmount(); });
+    expect(home.openStreams.size).toBe(0);
+    expect(lab.openStreams.size).toBe(0);
+  });
+
+  it("knows a goal's Commander and members, not only the goal, and opens a started one in the main window", async () => {
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const server = (id: "home" | "lab") => {
+      const goal = {
+        ...reviewObjective([]), id: `${id}-goal`, title: `${id} goal`, awaitingReview: false,
+        commander: { started: true, sessionName: "commander" },
+        members: [{ id: `${id}-member`, role: "Builder", sessionName: "builder" }],
+      };
+      const session = (sessionId: string, modelActivity: string) => ({
+        sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
+      });
+      const ts = { createdAt: 1, updatedAt: 1 };
+      return createFakeServerConnection({
+        id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+        onRequest: async (path) => {
+          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] });
+          if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+          if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [goal], launch: { available: true } });
+          if (path === "/api/v1/objectives/records") {
+            return jsonResponse({ objectiveRecords: [{
+              id: goal.id, commodoreId: COMMODORE_B, theaterId: THEATER_B, title: goal.title, ts, sessions: [{ id: `${id}-member`, ts }],
+            }] });
+          }
+          if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+          if (path === "/api/v1/agent/sessions") {
+            if (id === "home") await answered;
+            return jsonResponse({ sessions: [session(goal.id, "not-working"), session(`${id}-member`, "working")] });
+          }
+          return jsonResponse({ error: "not_found" }, 404);
+        },
+      });
+    };
+    const home = server("home");
+    const lab = server("lab");
+    const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
+    const onOpenMainWindow = vi.fn();
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow });
+    });
+    await flushUi();
+    // Until the sessions are read, no one is taken to be resting.
+    expect(runtimeHydration()).toBe("pending");
+    answer();
+    await flushUi();
+    expect(runtimeHydration()).toBe("ready");
+    const known = () => listedObjectiveSummaries().map(({ id, ownActivity, activity }) => [id, ownActivity ?? activity]);
+    expect(known()).toEqual([["home-goal", "idle"], ["home-member", "running"]]);
+
+    act(() => { openObjectiveFromCluster(THEATER_B, "home-goal"); });
+    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", objectiveId: "home-goal" }]]);
+
+    act(() => tell({ type: "chat" }, "lab"));
+    await flushUi();
+    expect(known()).toEqual([["lab-goal", "idle"], ["lab-member", "running"]]);
   });
 
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
