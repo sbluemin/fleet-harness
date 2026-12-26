@@ -118,7 +118,7 @@ export interface BrowserPluginOptions {
   readonly enabled: () => boolean;
 }
 
-export type ChromeRecording = (command: DesktopRecordCommand, signal?: AbortSignal) => Promise<DesktopRecordReply>;
+export type ChromeRecording = (command: DesktopRecordCommand, signal?: AbortSignal, render?: boolean) => Promise<DesktopRecordReply>;
 
 export interface BrowserPluginConnection {
   chromeRecording?(tabId?: string): ChromeRecording;

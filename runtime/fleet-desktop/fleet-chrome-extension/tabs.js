@@ -8,7 +8,7 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { capturePreview, releaseTabState, runAction, stopPreview } from "./actions.js";
+import { capturePreview, endRecordingRender, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
@@ -818,9 +818,16 @@ async function handleRecordFrame(caller, input) {
   }
   return withQueue(captureQueues, tab.id, async () => {
     await check();
-    const { data } = await runAction(tab.id, "capture", { region: input.region, hideOverlay: true });
-    await check();
-    return { data, controlId };
+    try {
+      const { data } = await runAction(tab.id, "capture", {
+        region: input.region, hideOverlay: true, renderId: input.renderId,
+      });
+      await check();
+      return { data, controlId };
+    } catch (error) {
+      await endRecordingRender(tab.id, input.renderId).catch(() => {});
+      throw error;
+    }
   });
 }
 
@@ -1035,6 +1042,12 @@ async function dispatchCommand(cmd) {
     throw new Error("participant_required");
   }
 
+  if (action === "record_end") {
+    const current = currentTabByParticipant.get(participantKey(owner, participant));
+    const target = tabsByOpaque.get(current)?.chromeTabId;
+    if (target != null) await withQueue(captureQueues, target, () => endRecordingRender(target, input.renderId));
+    return null;
+  }
   if (action === "record_frame") return handleRecordFrame(caller, input);
   const group = groupByKey.get(caller.groupKey);
   if (action !== "preview" && group?.groupId != null && group.groupLabel !== caller.groupLabel) {
