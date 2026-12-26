@@ -20,7 +20,7 @@ import { BrowserActivityLines } from "../../../../../browser/client/browser-acti
 import { ChatFileDialog } from "../../chat-file-dialog.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
 import { useObjectiveLinks } from "../../objective-links.js";
-import { isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, useGroupTimeline } from "../group-timeline-store.js";
+import { useGroupClusters, useGroupConversationStatus, useGroupTimeline } from "../group-timeline-store.js";
 import { DecisionCard, UseRequestGroupCard } from "./group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "./group-composer.js";
 import { CommanderFlowConversation } from "./commander-flow.js";
@@ -43,11 +43,6 @@ export function installGroupConversationSurface(): () => void {
   const disposeComposer = setConversationStandInComposer((objectiveId, language) => <StandInComposer key={objectiveId} rootId={objectiveId} language={language} />);
   const disposeRail = registerObjectiveContextRail();
   return () => { disposeRail(); disposeComposer(); disposeBody(); };
-}
-
-/** 이 채팅 루트의 가운데 칸이 그룹 대화인가 — 목표 대화의 뿌리이거나 구성원을 가진 채팅. */
-export function isGroupConversationObjective(objectiveRecord: ObjectiveRecord, hasNested: boolean): boolean {
-  return hasNested || isGroupConversationRoot(objectiveRecord.id);
 }
 
 function renderConversationBody(context: ConversationBodyContext): React.ReactNode {

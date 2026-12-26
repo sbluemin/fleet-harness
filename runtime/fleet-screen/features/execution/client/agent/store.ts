@@ -1,4 +1,3 @@
-import { useCallback, useSyncExternalStore } from "react";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
@@ -71,15 +70,6 @@ agentStoreBucket.subscribeActive(() => {
   emit();
   emitAllSteps();
 }, { immediate: false });
-
-export function useAgentState(): AgentClientState {
-  const bucket = agentStoreBucket.useActive();
-  const getSnapshot = useCallback(
-    () => bucket.state,
-    [bucket],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
 
 export function getAgentState(targetStore?: ServerStore | null): AgentClientState {
   return getBucket(targetStore).state;

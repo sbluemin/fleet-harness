@@ -7,14 +7,6 @@ import type { ClientConsoleStateCapability } from "../../workspace/shared/consol
 
 import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./agent/api.js";
 
-export interface ComposerDraftAttachment {
-  readonly key: string;
-  readonly id: string | null;
-  readonly name: string;
-  readonly previewUrl: string;
-  readonly uploading: boolean;
-}
-
 interface ComposerDraft {
   readonly text: string;
   readonly revision: number;

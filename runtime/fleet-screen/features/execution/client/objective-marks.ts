@@ -1,9 +1,8 @@
 // Per-Objective transient marks. Each is state the server never stores: a card is
 // leaving, a card went idle while unwatched, or a status line needs a detail suffix.
-// All three are read by chrome that must repaint on change, so each keeps its own
-// subscribe seam rather than sharing one store. Isolated per server via ServerStore.retain.
+// Departure and idle arrival have independent subscriptions. Status details are
+// read from a snapshot. All three are isolated per server via ServerStore.retain.
 
-import { useSyncExternalStore } from "react";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveActivityVisual } from "./objective-activity.js";
@@ -211,29 +210,22 @@ export function resetIdleArrivalForTests(targetStore?: ServerStore | null): void
 
 // ─── status detail ─────────────────────────────────────────────────────────────
 
-type Listener = () => void;
-
 export interface ObjectiveStatusDetailSnapshot {
   readonly detail: string | null;
   readonly activityChangedAt: number | null;
 }
 
-const statusDetailListeners = new Set<Listener>();
-let revision = 0;
-
 export function setObjectiveStatusDetail(objectiveId: string, detail: string, targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   if (bucket.details.get(objectiveId) === detail) return;
   bucket.details.set(objectiveId, detail);
-  emitStatusDetail();
 }
 
 export function clearObjectiveStatusDetail(objectiveId: string, targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
-  const detailChanged = bucket.details.delete(objectiveId);
-  const activityChanged = bucket.activities.delete(objectiveId);
-  const timestampChanged = bucket.activityChangedAt.delete(objectiveId);
-  if (detailChanged || activityChanged || timestampChanged) emitStatusDetail();
+  bucket.details.delete(objectiveId);
+  bucket.activities.delete(objectiveId);
+  bucket.activityChangedAt.delete(objectiveId);
 }
 
 export function clearObjectiveMarks(objectiveId: string, targetStore?: ServerStore | null): void {
@@ -251,27 +243,22 @@ export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, targetStore?: 
       idleChanged = true;
     }
   }
-  let statusChanged = false;
   for (const id of [...bucket.details.keys()]) {
     if (!liveIds.has(id)) {
       bucket.details.delete(id);
-      statusChanged = true;
     }
   }
   for (const id of [...bucket.activities.keys()]) {
     if (!liveIds.has(id)) {
       bucket.activities.delete(id);
-      statusChanged = true;
     }
   }
   for (const id of [...bucket.activityChangedAt.keys()]) {
     if (!liveIds.has(id)) {
       bucket.activityChangedAt.delete(id);
-      statusChanged = true;
     }
   }
   if (idleChanged) emitIdleArrival();
-  if (statusChanged) emitStatusDetail();
 }
 
 export function recordObjectiveActivityTransition(
@@ -284,7 +271,6 @@ export function recordObjectiveActivityTransition(
   if (bucket.activities.get(objectiveId) === activity) return;
   bucket.activities.set(objectiveId, activity);
   bucket.activityChangedAt.set(objectiveId, now);
-  emitStatusDetail();
 }
 
 export function getObjectiveStatusDetailSnapshot(objectiveId: string, targetStore?: ServerStore | null): ObjectiveStatusDetailSnapshot {
@@ -295,30 +281,7 @@ export function getObjectiveStatusDetailSnapshot(objectiveId: string, targetStor
   };
 }
 
-function subscribeObjectiveStatusDetail(listener: Listener): () => void {
-  statusDetailListeners.add(listener);
-  return () => statusDetailListeners.delete(listener);
-}
-
-function getObjectiveStatusDetailRevision(): number {
-  return revision;
-}
-
-export function useObjectiveStatusDetails(): number {
-  return useSyncExternalStore(
-    subscribeObjectiveStatusDetail,
-    getObjectiveStatusDetailRevision,
-    getObjectiveStatusDetailRevision,
-  );
-}
-
-function emitStatusDetail(): void {
-  revision += 1;
-  for (const listener of [...statusDetailListeners]) listener();
-}
-
 objectiveMarksBucket.subscribeActive(() => {
   emitDeparture();
   emitIdleArrival();
-  emitStatusDetail();
 }, { immediate: false });

@@ -1,15 +1,6 @@
 import type { ReactNode } from "react";
 
-/**
- * 캡션 밴드의 동작 선반.
- *
- * 밴드는 호스트 소유다 — 기하·면·모서리·창 컨트롤은 프레임이 진다. 이 모듈은 그 밴드에 서는
- * 버튼 한 벌과 마크를 호스트와 플러그인이 **같은 모듈에서** 가져다 쓰게 해, 같은 줄에 두 벌의
- * 문법이 서지 않게 한다(`launch-provider-glyphs`와 같은 이유의 공유 모듈이다).
- *
- * 클래스 이름을 이 모듈이 고정하는 것도 그래서다: 호출부가 자기 클래스를 실어 오면 밴드마다
- * 다른 모양이 태어난다. 실제 규칙은 코어 `components.css`가 창 컨트롤과 한 선택자로 적는다.
- */
+/** 호스트와 플러그인이 캡션 밴드에서 공유하는 마크와 말풍선이다. */
 
 /** 마크 하나 크기의 뷰박스 — 캡션 아이콘은 전부 이 격자 위에 그린다. */
 function CaptionGlyph({ children }: { readonly children: ReactNode }) {
@@ -103,66 +94,5 @@ export function CaptionTipHost({ label, children }: CaptionTipHostProps) {
       {children}
       <span className="fleet-caption-tip" aria-hidden="true">{label}</span>
     </span>
-  );
-}
-
-export interface CaptionActionButtonProps {
-  /** 접근 이름이자 말풍선 문장 — 하나의 문자열이 둘을 함께 진다. */
-  readonly label: string;
-  readonly children: ReactNode;
-  /** 이 면이 지금 서 있는가. brass 채움(위치 채널)으로 그려진다. */
-  readonly pressed?: boolean;
-  readonly disabled?: boolean;
-  /** 뒤에서 무언가 돌고 있다 — 모서리 aurora 점(상태 채널). */
-  readonly busy?: boolean;
-  /** 명령을 받았고 아직 안 끝났다 — 마크가 돈다. */
-  readonly pending?: boolean;
-  /**
-   * 사람의 손을 기다리는 수 — 버튼 모서리에 brass 테두리 수 배지로 선다(레일 도구 배지와 같은 문법). 0 이하는 그리지 않는다.
-   * 배지는 장식이라 그 뜻은 `label` 이 함께 말해야 한다.
-   */
-  readonly badge?: number;
-  /** 에이전트가 이 면을 쓰는 중 — 버튼 자체가 표식이 된다(agent-control 채널 채움 + 퍼지는 링). */
-  readonly agent?: boolean;
-  /**
-   * 이 동작이 무엇인지 밴드에게 알리는 이름(`data-caption-action`). 좁은 밴드에서 무엇이 먼저
-   * 물러나는지는 폭을 아는 쪽 — 즉 밴드의 CSS — 가 정하고, 이 이름이 그 규칙의 손잡이다.
-   */
-  readonly actionId?: string;
-  readonly onClick: () => void;
-}
-
-/** 캡션에 서는 동작 버튼. 창 컨트롤과 같은 24px 격자·같은 hover 문법을 쓴다. */
-export function CaptionActionButton({
-  label,
-  children,
-  pressed,
-  disabled = false,
-  busy = false,
-  pending = false,
-  badge = 0,
-  actionId,
-  agent = false,
-  onClick,
-}: CaptionActionButtonProps) {
-  const className = `fleet-caption-action${pending ? " is-pending" : ""}${agent ? " is-agent" : ""}`;
-  return (
-    <CaptionTipHost label={label}>
-      <button
-        type="button"
-        className={className}
-        aria-label={label}
-        {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
-        {...(actionId === undefined ? {} : { "data-caption-action": actionId })}
-        disabled={disabled}
-        // 캡션은 창을 끄는 면이다 — 여기서 멈추지 않으면 버튼을 누르는 순간 패널이 따라온다.
-        onPointerDown={(event) => { event.stopPropagation(); }}
-        onClick={onClick}
-      >
-        {children}
-        {busy ? <span className="fleet-caption-action-live" aria-hidden="true" /> : null}
-        {badge > 0 ? <span className="fleet-caption-action-badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span> : null}
-      </button>
-    </CaptionTipHost>
   );
 }

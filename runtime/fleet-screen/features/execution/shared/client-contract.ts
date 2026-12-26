@@ -71,12 +71,6 @@ export interface ConsoleObjectiveSummary {
 }
 
 
-export interface UseObjectiveRecordsResult {
-  readonly objectiveRecords: readonly ObjectiveRecord[];
-  readonly refresh: () => Promise<void>;
-}
-
-
 export interface ObjectiveKindDescriptor {
   readonly pluginId: string | null;
   readonly type: string;
