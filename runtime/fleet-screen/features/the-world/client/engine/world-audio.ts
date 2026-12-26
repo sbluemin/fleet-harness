@@ -1,4 +1,8 @@
 import type { WorldWeatherMode } from "../../shared/world-types.js";
+import type {
+  WorldActivityAmbientSound,
+  WorldActivitySfxKind,
+} from "../activities/activity-contract.js";
 
 /**
  * 「더 월드 (The World)」 프로시저럴 Web Audio API 게임 사운드스케이프 (SFX + 힐링 BGM).
@@ -41,6 +45,11 @@ let bgmRainFilter: BiquadFilterNode | null = null;
 let bgmRainGain: GainNode | null = null;
 let audioVisBound = false;
 
+let activityAmbientDesired: WorldActivityAmbientSound | null = null;
+let activityAmbientStop: (() => void) | null = null;
+let activityAmbientGain: GainNode | null = null;
+let activityAmbientCtx: AudioContext | null = null;
+
 const MASTER_VOLUME = 0.16;
 const HOVER_COOLDOWN_MS = 90;
 const CHIME_COOLDOWN_MS = 380;
@@ -66,6 +75,7 @@ function initAudioContext(Ctx: typeof AudioContext): AudioContext {
     if (!muted && audioCtx && audioCtx.state === "running") {
       if (rainDesired && !rainSource) startRainAmbienceInternal();
       if (bgmDesired && bgmIntervalId === null) startBgmInternal();
+      if (activityAmbientDesired && !activityAmbientStop) startActivityAmbientInternal();
     }
   };
   return ctx;
@@ -162,6 +172,7 @@ export function setWorldAudioSuspended(nextSuspended: boolean): void {
     stopRainAmbienceInternal();
     stopBgmInternal();
     stopSpatialAmbienceInternal();
+    stopActivityAmbientInternal();
     if (audioCtx && audioCtx.state !== "closed") {
       void audioCtx.suspend().catch(() => {
         // 일시정지 실패는 무해하므로 무시한다.
@@ -181,6 +192,9 @@ export function setWorldAudioSuspended(nextSuspended: boolean): void {
     if (bgmDesired) {
       startBgmInternal();
     }
+    if (activityAmbientDesired) {
+      startActivityAmbientInternal();
+    }
   }
 }
 
@@ -197,6 +211,7 @@ export function setWorldAudioMuted(nextMuted: boolean): void {
     stopRainAmbienceInternal();
     stopBgmInternal();
     stopSpatialAmbienceInternal();
+    stopActivityAmbientInternal();
   } else if (!audioSuspended) {
     if (rainDesired) {
       startRainAmbienceInternal();
@@ -204,6 +219,100 @@ export function setWorldAudioMuted(nextMuted: boolean): void {
     if (bgmDesired) {
       startBgmInternal();
     }
+    if (activityAmbientDesired) {
+      startActivityAmbientInternal();
+    }
+  }
+}
+
+function stopActivityAmbientInternal(): void {
+  if (activityAmbientStop) {
+    try {
+      activityAmbientStop();
+    } catch {
+      // ignore stop errors
+    }
+    activityAmbientStop = null;
+  }
+  if (activityAmbientGain) {
+    try {
+      activityAmbientGain.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    activityAmbientGain = null;
+    activityAmbientCtx = null;
+  }
+}
+
+function startActivityAmbientInternal(): void {
+  stopActivityAmbientInternal();
+  if (!activityAmbientDesired || muted || audioSuspended) return;
+  const eng = getAudioEngine();
+  if (!eng) return;
+  try {
+    const gain = eng.ctx.createGain();
+    gain.gain.value = 0.65;
+    gain.connect(eng.out);
+    activityAmbientGain = gain;
+    activityAmbientCtx = eng.ctx;
+    activityAmbientStop = activityAmbientDesired.start(eng.ctx, gain);
+  } catch {
+    stopActivityAmbientInternal();
+  }
+}
+
+/** 소리병(6) 등 활동 배경음을 공용 오디오 엔진(음소거·절전 연동)에 연결한다. */
+export function setActivityAmbientSound(sound: WorldActivityAmbientSound | null): void {
+  if (activityAmbientDesired?.id === sound?.id && (sound === null || activityAmbientStop !== null || activityAmbientCtx !== null)) {
+    return;
+  }
+  activityAmbientDesired = sound;
+  stopActivityAmbientInternal();
+  if (sound && !muted && !audioSuspended) {
+    ensureAudioEngine();
+    startActivityAmbientInternal();
+  }
+}
+
+export function getActiveActivityAmbientSoundId(): string | null {
+  return activityAmbientDesired?.id ?? null;
+}
+
+/** 명소·광장 놀이 공용 경량 효과음(메아리·비눗방울·물수제비·반짝임 등). */
+export function playActivitySfx(kind: WorldActivitySfxKind): void {
+  const eng = getAudioEngine();
+  if (!eng) return;
+  const { ctx, out } = eng;
+  switch (kind) {
+    case "select":
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 520, freqEnd: 680, duration: 0.11, peakGain: 0.24 });
+      return;
+    case "chime":
+      scheduleTone(ctx, out, { type: "sine", freqStart: 660, duration: 0.22, peakGain: 0.22 });
+      scheduleTone(ctx, out, { type: "sine", freqStart: 990, delay: 0.08, duration: 0.28, peakGain: 0.18 });
+      return;
+    case "sparkle":
+      scheduleTone(ctx, out, { type: "sine", freqStart: 880, freqEnd: 1320, duration: 0.16, peakGain: 0.18 });
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 1320, freqEnd: 1760, delay: 0.07, duration: 0.18, peakGain: 0.14 });
+      return;
+    case "pop":
+      scheduleTone(ctx, out, { type: "sine", freqStart: 320, freqEnd: 740, duration: 0.075, peakGain: 0.26, attack: 0.005 });
+      return;
+    case "splash":
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 460, freqEnd: 220, duration: 0.14, peakGain: 0.22, attack: 0.006 });
+      scheduleTone(ctx, out, { type: "sine", freqStart: 620, freqEnd: 340, delay: 0.05, duration: 0.12, peakGain: 0.14 });
+      return;
+    case "echo":
+      scheduleTone(ctx, out, { type: "sine", freqStart: 523, duration: 0.24, peakGain: 0.22 });
+      scheduleTone(ctx, out, { type: "sine", freqStart: 523, delay: 0.24, duration: 0.24, peakGain: 0.11 });
+      scheduleTone(ctx, out, { type: "sine", freqStart: 523, delay: 0.48, duration: 0.24, peakGain: 0.05 });
+      return;
+    case "cheer":
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 523, duration: 0.12, peakGain: 0.2 });
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 659, delay: 0.09, duration: 0.12, peakGain: 0.22 });
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 784, delay: 0.18, duration: 0.22, peakGain: 0.22 });
+      return;
   }
 }
 

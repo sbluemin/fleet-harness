@@ -358,6 +358,7 @@ export type WorldActiveInteractTarget =
   | "actor"
   | "campfire"
   | "pond"
+  | "activity"
   | "fishing"
   | null;
 

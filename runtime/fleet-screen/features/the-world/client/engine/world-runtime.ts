@@ -1,3 +1,4 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -96,6 +97,21 @@ import {
 } from "./actor-presentation-policy.js";
 import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
+import {
+  createActivityStorageReader,
+  resolveWorldSeason,
+  type ActivityLocalizedText,
+  type WorldActivityEngineFrame,
+  type WorldActivityStorage,
+  type WorldCameraOverrideSpec,
+  type WorldRestingMonggleQuery,
+  type WorldRestingMonggleSnapshot,
+  type WorldRideHandle,
+  type WorldSeatSpec,
+} from "../activities/activity-contract.js";
+import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
+import { WORLD_ACTIVITIES } from "../activities/index.js";
+import type { WorldRegionId } from "./regions/region-contract.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -154,6 +170,7 @@ import {
   resolveVillageWorkSource,
 } from "../village-aura-state.js";
 import {
+  playActivitySfx,
   playBarrelRoll,
   playEmoteSparkle,
   playFireworkBurst,
@@ -368,6 +385,16 @@ export interface WorldRuntimeConfig {
   readonly onBootProgress?: ((progress: WorldRuntimeBootProgress) => void) | undefined;
   /** 내 캐릭터(`playerRig`) 5초 유휴 대기 트릭 및 직접 조작 우선 상태가 바뀔 때 보고한다. */
   readonly onAdmiralTrickStatusChange?: ((status: WorldAdmiralTrickStatus) => void) | undefined;
+  /** 공용 활동 틀: 착석 상태 변경 콜백. */
+  readonly onActivitySeatChange?: ((seat: WorldSeatSpec | null) => void) | undefined;
+  /** 공용 활동 틀: 탈것 탑승/하차 변경 콜백. */
+  readonly onActivityRideChange?: ((rideId: string | null) => void) | undefined;
+  /** 공용 활동 틀: 탈것 동적 안내 배너 문구 변경 콜백(글이 바뀔 때만 호출). */
+  readonly onActivityRideBannerChange?: ((text: ActivityLocalizedText | null) => void) | undefined;
+  /** 공용 활동 틀: 3D 스테이지에서 저장·로케일·토스트 접근용 브리지. */
+  readonly getActivityStorage?: (() => WorldActivityStorage) | undefined;
+  readonly getActivityLocale?: (() => ConsoleLocale | undefined) | undefined;
+  readonly onActivityToast?: ((message: string | ActivityLocalizedText) => void) | undefined;
 }
 
 export interface WorldPlayerScreenSpot {
@@ -431,6 +458,18 @@ export interface WorldRuntimeHandle {
   triggerCustomizerPreviewBounce(view?: "front" | "back"): void;
   setPhotoFov(fov: number | null): void;
   setCampfireSit(sitting: boolean): void;
+  setSeat(seat: WorldSeatSpec | null): void;
+  getActiveSeat(): WorldSeatSpec | null;
+  startRide(ride: WorldRideHandle): boolean;
+  stopRide(): void;
+  getActiveRideId(): string | null;
+  setCameraOverride(spec: WorldCameraOverrideSpec | null): void;
+  getCameraOverride(): WorldCameraOverrideSpec | null;
+  getRestingMonggles(filter?: WorldRestingMonggleQuery): readonly WorldRestingMonggleSnapshot[];
+  sendActivityCommand(activityId: string, command: string, payload?: unknown): void;
+  getCurrentRegionId(): WorldRegionId | null;
+  getNightFactor(): number;
+  isRainbowActive(): boolean;
   setCompanionActors(actorIds: readonly string[]): void;
   triggerWelcomeBriefing(speech: string): void;
   spawnJointMissionArch(fromX: number, fromZ: number, toX: number, toZ: number, colorHex?: number): void;
@@ -1069,6 +1108,109 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
   const christmasDecor = createChristmasDecorations(scene, meadow.getGroundHeight);
   const fishing = createFishingController(scene);
+  const fallbackActivityStorage: WorldActivityStorage = {
+    ...createActivityStorageReader({}, {}, {}),
+    async mutate() {
+      return { applied: false, reason: "request_failed" };
+    },
+  };
+  let previousWeatherMode: WorldWeatherMode | null = null;
+  let weatherChangedAt = 0;
+  const busyActorIdsScratch = new Set<string>();
+  const standupBusyActorIds = new Set<string>();
+  const roundtableBusyActorIds = new Set<string>();
+  const getBusyActorIds = (): ReadonlySet<string> => {
+    busyActorIdsScratch.clear();
+    if (selectedActorId && currentInteractionMode !== "closed") {
+      busyActorIdsScratch.add(selectedActorId);
+    }
+    if (standupActive) {
+      for (const id of standupBusyActorIds) busyActorIdsScratch.add(id);
+    }
+    if (roundtableBusyActorIds.size > 0) {
+      for (const id of roundtableBusyActorIds) busyActorIdsScratch.add(id);
+    }
+    return busyActorIdsScratch;
+  };
+  const activityFrameScratch: { -readonly [K in keyof WorldActivityEngineFrame]: WorldActivityEngineFrame[K] } = {
+    dt: 0,
+    elapsed: 0,
+    night: 0,
+    timeMode: "day",
+    weather: "clear",
+    previousWeather: null,
+    weatherChangedAt: 0,
+    season: resolveWorldSeason(),
+    rainbowActive: false,
+    quality: "auto",
+    currentRegionId: null,
+    playerX: 0,
+    playerY: 0,
+    playerZ: 0,
+    playerYaw: 0,
+    cameraX: 0,
+    cameraZ: 0,
+  };
+  const activityRuntime = createWorldActivityRuntime(WORLD_ACTIVITIES, {
+    parent: scene as unknown as Group,
+    assets: meadow.getAssetRegistry(),
+    director,
+    getGroundHeight: meadow.getGroundHeight,
+    getWaterLevel: meadow.getWaterLevel,
+    isWalkable: meadow.isWalkable,
+    resolveMovement: meadow.resolveMovement,
+    isReducedMotion: config.isReducedMotion,
+    getPlayerPosition: () => ({ x: playerCtrl.player.x, z: playerCtrl.player.z }),
+    getBusyActorIds,
+    getStorage: () => config.getActivityStorage?.() ?? fallbackActivityStorage,
+    getLocale: () => config.getActivityLocale?.(),
+    pushToast: (msg) => config.onActivityToast?.(msg),
+    triggerPlayerEmote: (emote) => {
+      if (emote === "sit") {
+        playerEmoteKind = "wave";
+        playerEmoteTimer = 0.8;
+        playerEmotePhase = 0;
+        playerEmoteHop = 0;
+        return;
+      }
+      playerEmoteKind = emote === "stardust" ? "spin" : emote;
+      playerEmoteTimer = emote === "twirl" || emote === "stardust" ? 1.4 : 1.1;
+      playerEmotePhase = 0;
+      playerEmoteHop = emote === "cheer" || emote === "twirl" || emote === "stardust" ? 0.85 : 0;
+    },
+    setSeat: (seat) => {
+      if (seat) cancelFishingInternal();
+      playerCtrl.setSeat(seat, {
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+    },
+    getActiveSeat: () => playerCtrl.getActiveSeat(),
+    startRide: (ride) => {
+      cancelFishingInternal();
+      const started = playerCtrl.startRide(ride, {
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+      if (started) {
+        config.onActivityRideChange?.(ride.id);
+        config.onActivityRideBannerChange?.(ride.getBannerText?.() ?? ride.bannerLabel ?? null);
+      }
+      return started;
+    },
+    stopRide: () => {
+      playerCtrl.stopRide({
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+    },
+    getActiveRideId: () => playerCtrl.getActiveRide()?.id ?? null,
+    setCameraOverride: (spec) => {
+      playerCtrl.setCameraOverride(spec);
+      syncPlayerVisibility();
+    },
+    playSfx: playActivitySfx,
+  });
 
   // 플레이어 + 모든 액터 발밑 배치 Soft AO 접촉 그림자 (단일 InstancedMesh 1 draw call, 점프 높이 반응)
   const aoBlobGeo = new CircleGeometry(0.86, 24);
@@ -2036,7 +2178,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       !pondViewOpen
       && !districtFocusActive
       && !(customizerOpen && customizerFocusActorId !== null)
-      && !admiralHandoffHidden;
+      && !admiralHandoffHidden
+      && playerCtrl.getCameraOverride()?.hidePlayer !== true;
   };
   let lastDiveFromSky = false;
   let lastNotifiedFishingPhase: WorldFishingPhase = "idle";
@@ -2769,6 +2912,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     camera,
     getGroundHeight: meadow.getGroundHeight,
     resolveMovement: meadow.resolveMovement,
+    isWalkable: meadow.isWalkable,
+    getWaterLevel: meadow.getWaterLevel,
     getCameraOccluders: getCameraOccludersFn,
     queryCameraOccludersInBox: meadow.queryCameraOccludersInBox,
     onDustParticle: director.spawnDust,
@@ -2776,6 +2921,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     onJump: resolvePlayerJump,
     onLand: resolvePlayerLand,
     onStandUp: config.onCampfireStandUp,
+    onSeatChange: (seat) => {
+      config.onActivitySeatChange?.(seat);
+    },
+    onRideExit: () => {
+      config.onActivityRideChange?.(null);
+      config.onActivityRideBannerChange?.(null);
+    },
+    onRideBannerTextChange: (text) => {
+      config.onActivityRideBannerChange?.(text);
+    },
     onStarTakeoffCharge: resolveStarTakeoffCharge,
     onStarTakeoffAscend: resolveStarTakeoffAscend,
     onMeteorDive: resolveMeteorDive,
@@ -3529,12 +3684,38 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 플레이어 아바타 포즈 · 전용 애니메이션 · 표정 · 2차 모자 스프링 · 시선 추적 갱신
     const p = playerCtrl.player;
-    const pGround = Math.max(-0.05, meadow.getGroundHeight(p.x, p.z));
+    const activeSeatNow = playerCtrl.getActiveSeat();
+    const activeRidePoseNow = playerCtrl.getActiveRidePose();
+    const rawGround = Math.max(-0.05, meadow.getGroundHeight(p.x, p.z));
+    const pGround = activeRidePoseNow
+      ? activeRidePoseNow.y + (activeRidePoseNow.seatHeight ?? 0)
+      : activeSeatNow
+        ? meadow.getGroundHeight(p.x, p.z) + (activeSeatNow.yOffset ?? 0)
+        : rawGround;
     const pHop = p.walking && p.onGround ? Math.abs(Math.sin(elapsed * (p.sprinting ? 15 : 10))) * 0.14 : 0;
     const pEmoteLift = playerEmoteHop > 0
       ? Math.sin(Math.min(1, playerEmoteHop) * Math.PI) * (playerEmoteKind === "spin" || playerEmoteKind === "twirl" ? 0.68 : 0.42)
       : 0;
-    const pTotalLift = p.playerJumpY + pHop + pEmoteLift;
+    const pTotalLift = activeRidePoseNow || activeSeatNow ? 0 : p.playerJumpY + pHop + pEmoteLift;
+
+    activityFrameScratch.dt = dt;
+    activityFrameScratch.elapsed = elapsed;
+    activityFrameScratch.night = skyLighting.getNightFactor();
+    activityFrameScratch.timeMode = currentTimeMode;
+    activityFrameScratch.weather = currentWeather;
+    activityFrameScratch.previousWeather = previousWeatherMode;
+    activityFrameScratch.weatherChangedAt = weatherChangedAt;
+    activityFrameScratch.season = resolveWorldSeason();
+    activityFrameScratch.rainbowActive = rainbowLookTimer > 0;
+    activityFrameScratch.quality = currentGraphicsQuality;
+    activityFrameScratch.currentRegionId = meadow.getRegionAt(p.x, p.z);
+    activityFrameScratch.playerX = p.x;
+    activityFrameScratch.playerY = pGround + pTotalLift;
+    activityFrameScratch.playerZ = p.z;
+    activityFrameScratch.playerYaw = p.yaw;
+    activityFrameScratch.cameraX = camera.position.x;
+    activityFrameScratch.cameraZ = camera.position.z;
+    activityRuntime.update(activityFrameScratch);
 
     // 🌠 3D 쌍발 윙팁 별빛 리본 갱신 (좌/우 28세그먼트 0-GC 링버퍼, 에이스 추격 시점 눈부심 방지 · 정지 호버 감쇠)
     const ribbonActive = currentLifecycle === "open" && (p.diving || (p.flying && p.takeoffPhase !== "charge"));
@@ -3714,6 +3895,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 플레이어 전용 애니메이션 모드 & 표정 결정
     const sittingCampfire = playerCtrl.isSittingAtCampfire();
+    const sittingAny = playerCtrl.isSitting();
+    const ridingAny = activeRidePoseNow !== null;
     let playerAnim: WorldAnimMode = "idle";
     let playerExpr: WorldExpression = "normal";
     let playerBlush = 0;
@@ -3758,8 +3941,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerAnim = "fish-wait";
       playerExpr = "normal";
       playerBlush = 0.16;
-    } else if (sittingCampfire) {
-      if (p.campfireSitSec > 8.0) {
+    } else if (ridingAny && activeRidePoseNow) {
+      playerAnim = activeRidePoseNow.playerPose ?? "sit";
+      playerExpr = "happy";
+      playerBlush = 0.35;
+    } else if (sittingAny) {
+      const allowDoze = activeSeatNow?.allowDoze !== false;
+      if (allowDoze && p.campfireSitSec > 8.0) {
         playerAnim = "doze";
         playerExpr = "sleepy";
         playerBlush = 0.25;
@@ -3883,7 +4071,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       || playerEmoteHop > 0.02;
     const suppressAdmiralTricks =
       admiralRuntimeState.suppressIdleTricks
-      || sittingCampfire
+      || sittingAny
+      || ridingAny
       || playerCtrl.isOverviewMode()
       || p.flying
       || p.diving
@@ -4357,6 +4546,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (
           topOk
           && bodyOk
+          && !director.isActorLabelHidden(m.spec.id)
           && projTop.w < maxLabelDist
           && projTop.y >= TOP_ACTOR_LABEL_SAFE_Y
           && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
@@ -5868,6 +6058,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       christmasDecor.setWeather(mode);
       markShadowDirty(2);
       director.setWeather(mode);
+      if (mode !== currentWeather) {
+        previousWeatherMode = currentWeather;
+        weatherChangedAt = Date.now();
+      }
       fishing.setFrozenWater(mode === "snow");
       setRainAmbience(mode === "rain");
       updateBgmEnvironment(skyLighting.nightFactor, mode);
@@ -5948,6 +6142,59 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     setCampfireSit(sitting) {
       if (sitting) cancelFishingInternal();
       playerCtrl.setCampfireSit(sitting);
+    },
+    setSeat(seat) {
+      if (seat) cancelFishingInternal();
+      playerCtrl.setSeat(seat, {
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+    },
+    getActiveSeat() {
+      return playerCtrl.getActiveSeat();
+    },
+    startRide(ride) {
+      cancelFishingInternal();
+      const started = playerCtrl.startRide(ride, {
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+      if (started) {
+        config.onActivityRideChange?.(ride.id);
+        config.onActivityRideBannerChange?.(ride.getBannerText?.() ?? ride.bannerLabel ?? null);
+      }
+      return started;
+    },
+    stopRide() {
+      playerCtrl.stopRide({
+        isWalkable: meadow.isWalkable,
+        getGroundHeight: meadow.getGroundHeight,
+      });
+    },
+    getActiveRideId() {
+      return playerCtrl.getActiveRide()?.id ?? null;
+    },
+    setCameraOverride(spec) {
+      playerCtrl.setCameraOverride(spec);
+      syncPlayerVisibility();
+    },
+    getCameraOverride() {
+      return playerCtrl.getCameraOverride();
+    },
+    getRestingMonggles(filter) {
+      return activityRuntime.getRestingMonggles(filter);
+    },
+    sendActivityCommand(activityId, command, payload) {
+      activityRuntime.sendCommand(activityId, command, payload);
+    },
+    getCurrentRegionId() {
+      return meadow.getRegionAt(playerCtrl.player.x, playerCtrl.player.z);
+    },
+    getNightFactor() {
+      return skyLighting.getNightFactor();
+    },
+    isRainbowActive() {
+      return rainbowLookTimer > 0;
     },
     setPhotoFov(fov) {
       playerCtrl.setPhotoFov(fov);
@@ -6089,6 +6336,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     syncStandupParticipants(participants, active) {
       standupActive = active;
+      standupBusyActorIds.clear();
+      if (active) {
+        for (const p of participants) standupBusyActorIds.add(p.actorId);
+      }
+      activityRuntime.reconcileLeases();
       director.syncStandupParticipants(participants, active);
     },
     rallyForStandup(viewerX, viewerZ) {
@@ -6098,6 +6350,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       director.focusStandupActor(actor);
     },
     syncRoundtableParticipants(participants, active) {
+      roundtableBusyActorIds.clear();
+      if (active) {
+        for (const p of participants) roundtableBusyActorIds.add(p.actorId);
+      }
+      activityRuntime.reconcileLeases();
       director.syncRoundtableParticipants(participants, active);
     },
     rallyForRoundtable(participants) {
@@ -7177,6 +7434,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       admiralAuraFx.dispose();
       scene.remove(playerRig.group);
       playerRig.dispose();
+      activityRuntime.dispose();
       fishing.dispose();
       livingWorkflowFx.setLandingPreview(null);
       livingWorkflowFx.dispose();

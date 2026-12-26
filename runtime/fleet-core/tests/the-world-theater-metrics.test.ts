@@ -9,8 +9,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import {
   DEFAULT_WORLD_WEATHER_MODE,
+  MAX_ACTIVITY_ITEM_STACK,
+  MAX_ACTIVITY_ITEM_TYPES,
+  MAX_ACTIVITY_NOTE_ENTRIES,
+  MAX_ACTIVITY_NOTE_LEN,
+  MAX_ACTIVITY_RECORD_ENTRIES,
   THE_WORLD_CHANNEL,
   THE_WORLD_STATE_PATH,
+  THE_WORLD_STATE_VERSION,
   resolveEffectiveCommodoreHat,
   type TheWorldStateResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -430,5 +436,247 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(resolveEffectiveCommodoreHat(null, "snow")).toBe("santa");
     expect(resolveEffectiveCommodoreHat(null, "clear")).toBeNull();
     expect(resolveEffectiveCommodoreHat("none", "snow")).toBe("none");
+  });
+
+  it("preserves legacy v1 saves, keeps unknown prefix:name IDs, merges activityMutation atomically, and enforces add-only caps", async () => {
+    const tmpBase = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-world-activity-store-")));
+    tempDirs.push(tmpBase);
+    const worldDir = path.join(tmpBase, "the-world");
+    const worldStateFile = path.join(worldDir, "state.json");
+    fs.mkdirSync(worldDir, { recursive: true, mode: 0o700 });
+
+    // 1. Seed a legacy v1 save file without activityItems/activityRecords/activityNotes, plus an unknown top-level field.
+    const legacyDisk = {
+      version: 1,
+      weatherMode: "sakura",
+      auroraEnabled: false,
+      unlockedStamps: ["first_dive", "photo_snap"],
+      caughtFishCounts: { meadow_minnow: 4 },
+      releasedFishIds: ["meadow_minnow"],
+      futureTopLevel: { preserved: true },
+      updatedAt: 1_700_000_000_000,
+    };
+    fs.writeFileSync(worldStateFile, JSON.stringify(legacyDisk, null, 2), "utf8");
+
+    const writes: { status: number; body: unknown }[] = [];
+    let nextBody: unknown = {};
+    const httpPort: HttpPort = {
+      writeJson: (_res, status, body) => {
+        writes.push({ status, body });
+      },
+      readJsonBody: async <T>() => nextBody as T,
+      securityHeaders: () => ({}),
+    };
+    const security: HttpSecurityPort = {
+      validateHost: () => true,
+      isLockAuthorized: () => true,
+      isTerminalAuthorized: () => true,
+      isWriteAdmitted: () => true,
+      expectedOrigin: () => "http://127.0.0.1:47470",
+    };
+    const published: { channel: string; payload: unknown }[] = [];
+    const events: EventPort = {
+      registerSseChannel: () => () => {},
+      publish: (channel, payload) => {
+        published.push({ channel, payload });
+      },
+      subscribe: () => () => {},
+    };
+    const fakeReq = (method: string) => ({ method, url: THE_WORLD_STATE_PATH }) as http.IncomingMessage;
+    const fakeRes = () => ({}) as http.ServerResponse;
+
+    const feature = createTheWorldFeature({
+      isEnabled: () => true,
+      consoleDataDir: tmpBase,
+      events,
+      listCommodoreTheaters: () => [],
+      http: httpPort,
+      security,
+    });
+    const stateRoute = feature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
+
+    // Legacy v1 fields load untouched and version remains 1.
+    expect(THE_WORLD_STATE_VERSION).toBe(1);
+    await stateRoute.handler({ req: fakeReq("GET"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const initial = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(initial.state).toMatchObject({
+      version: 1,
+      weatherMode: "sakura",
+      auroraEnabled: false,
+      unlockedStamps: ["first_dive", "photo_snap"],
+      caughtFishCounts: { meadow_minnow: 4 },
+      releasedFishIds: ["meadow_minnow"],
+      activityItems: {},
+      activityRecords: {},
+      activityNotes: {},
+    });
+
+    // 2. Reject invalid IDs (e.g. "constructor" / missing prefix:name) and reject mixing activityMutation with other fields or ifUnset.
+    for (const badBody of [
+      { activityMutation: { itemDeltas: [{ id: "constructor", delta: 1 }] } },
+      { activityMutation: { itemDeltas: [{ id: "no_colon_id", delta: 1 }] } },
+      { weatherMode: "rain", activityMutation: { itemDeltas: [{ id: "mushroom:red", delta: 1 }] } },
+      { ifUnset: true, activityMutation: { itemDeltas: [{ id: "mushroom:red", delta: 1 }] } },
+      { activityMutation: { noteOps: [{ id: "constellation:custom", value: "a".repeat(MAX_ACTIVITY_NOTE_LEN + 1) }] } },
+    ]) {
+      nextBody = badBody;
+      await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+      expect(writes.at(-1)).toEqual({ status: 400, body: { error: "invalid_request" } });
+    }
+
+    // 3. Concurrent-style host delta merge: two independent additions + unknown future prefix:name IDs preserved.
+    nextBody = {
+      activityMutation: {
+        itemDeltas: [{ id: "mushroom:glow_cap", delta: 3 }, { id: "future:unknown_orb", delta: 2 }],
+        recordOps: [{ id: "stele:forest_1", mode: "set", value: 1 }],
+        noteOps: [{ id: "constellation:summer", value: "여름별|0-1,1-2" }],
+      },
+    };
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(writes.at(-1)?.status).toBe(200);
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({ applied: true });
+
+    nextBody = {
+      activityMutation: {
+        itemDeltas: [{ id: "shell:star_conch", delta: 1 }],
+        recordOps: [{ id: "stone_tower:best", mode: "max", value: 7 }],
+        noteOps: [{ id: "constellation:summer", value: "여름별자리|0-1,1-2,2-3" }],
+      },
+    };
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const merged = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(merged.activityMutationResult).toEqual({ applied: true });
+    expect(merged.state.activityItems).toEqual({
+      "mushroom:glow_cap": 3,
+      "future:unknown_orb": 2,
+      "shell:star_conch": 1,
+    });
+    expect(merged.state.activityRecords).toEqual({
+      "stele:forest_1": 1,
+      "stone_tower:best": 7,
+    });
+    // Later note value wins.
+    expect(merged.state.activityNotes).toEqual({
+      "constellation:summer": "여름별자리|0-1,1-2,2-3",
+    });
+
+    // 4. Atomic craft succeeds when sufficient, and rejects atomically on insufficient items (no partial writes).
+    nextBody = {
+      activityMutation: {
+        itemDeltas: [
+          { id: "mushroom:glow_cap", delta: -2 },
+          { id: "shell:star_conch", delta: -1 },
+          { id: "snack:skewer", delta: 1 },
+        ],
+        recordOps: [{ id: "recipe:skewer", mode: "set", value: 1 }],
+      },
+    };
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const crafted = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(crafted.activityMutationResult).toEqual({ applied: true });
+    expect(crafted.state.activityItems).toEqual({
+      "mushroom:glow_cap": 1,
+      "future:unknown_orb": 2,
+      "snack:skewer": 1,
+    });
+
+    const eventsBeforeFail = published.length;
+    nextBody = {
+      activityMutation: {
+        itemDeltas: [
+          { id: "mushroom:glow_cap", delta: -2 },
+          { id: "snack:skewer", delta: 1 },
+        ],
+        recordOps: [{ id: "recipe:should_not_commit", mode: "set", value: 1 }],
+      },
+    };
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const failedCraft = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(failedCraft.activityMutationResult).toEqual({ applied: false, reason: "insufficient_items" });
+    expect(failedCraft.state.activityItems["mushroom:glow_cap"]).toBe(1);
+    expect(failedCraft.state.activityItems["snack:skewer"]).toBe(1);
+    expect(failedCraft.state.activityRecords["recipe:should_not_commit"]).toBeUndefined();
+    expect(published.length).toBe(eventsBeforeFail);
+    feature.dispose();
+
+    // 5. Caps enforced on ADD only; pre-existing disk values above cap are NOT truncated on READ,
+    // while adding new types or stacking above cap is blocked and consuming still works.
+    const overCapItems: Record<string, number> = {};
+    for (let i = 0; i < MAX_ACTIVITY_ITEM_TYPES + 2; i += 1) {
+      overCapItems[`item:k_${i}`] = i === 0 ? MAX_ACTIVITY_ITEM_STACK + 10 : 1;
+    }
+    const overCapRecords: Record<string, number> = {};
+    for (let i = 0; i < MAX_ACTIVITY_RECORD_ENTRIES + 2; i += 1) {
+      overCapRecords[`rec:k_${i}`] = 1;
+    }
+    const overCapNotes: Record<string, string> = {};
+    for (let i = 0; i < MAX_ACTIVITY_NOTE_ENTRIES + 1; i += 1) {
+      overCapNotes[`note:k_${i}`] = `n${i}`;
+    }
+    fs.writeFileSync(worldStateFile, JSON.stringify({
+      ...legacyDisk,
+      activityItems: overCapItems,
+      activityRecords: overCapRecords,
+      activityNotes: overCapNotes,
+    }, null, 2), "utf8");
+
+    const cappedFeature = createTheWorldFeature({
+      isEnabled: () => true,
+      consoleDataDir: tmpBase,
+      events,
+      listCommodoreTheaters: () => [],
+      http: httpPort,
+      security,
+    });
+    const cappedRoute = cappedFeature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
+    const loadedCap = cappedFeature.stateStore!.readState();
+    expect(Object.keys(loadedCap.state.activityItems).length).toBe(MAX_ACTIVITY_ITEM_TYPES + 2);
+    expect(loadedCap.state.activityItems["item:k_0"]).toBe(MAX_ACTIVITY_ITEM_STACK + 10);
+    expect(Object.keys(loadedCap.state.activityRecords).length).toBe(MAX_ACTIVITY_RECORD_ENTRIES + 2);
+    expect(Object.keys(loadedCap.state.activityNotes).length).toBe(MAX_ACTIVITY_NOTE_ENTRIES + 1);
+
+    // Adding a brand-new item ID is blocked; existing items preserved.
+    nextBody = { activityMutation: { itemDeltas: [{ id: "item:brand_new", delta: 1 }] } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({
+      applied: false,
+      reason: "item_type_cap",
+    });
+
+    // Adding to an already-over-cap stack is blocked, while consuming (-1) succeeds without truncating.
+    nextBody = { activityMutation: { itemDeltas: [{ id: "item:k_0", delta: 1 }] } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({
+      applied: false,
+      reason: "item_stack_cap",
+    });
+
+    nextBody = { activityMutation: { itemDeltas: [{ id: "item:k_0", delta: -1 }] } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const afterConsume = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(afterConsume.activityMutationResult).toEqual({ applied: true });
+    expect(afterConsume.state.activityItems["item:k_0"]).toBe(MAX_ACTIVITY_ITEM_STACK + 9);
+
+    // Adding a brand-new record or note past cap is blocked while preserving existing entries.
+    nextBody = { activityMutation: { recordOps: [{ id: "rec:brand_new", mode: "set", value: 1 }] } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({
+      applied: false,
+      reason: "record_entry_cap",
+    });
+
+    nextBody = { activityMutation: { noteOps: [{ id: "note:brand_new", value: "hello" }] } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({
+      applied: false,
+      reason: "note_entry_cap",
+    });
+
+    // Legacy top-level unknown field & legacy world fields remained intact on disk.
+    const finalDisk = JSON.parse(fs.readFileSync(worldStateFile, "utf8")) as Record<string, unknown>;
+    expect(finalDisk.version).toBe(1);
+    expect(finalDisk.weatherMode).toBe("sakura");
+    expect(finalDisk.futureTopLevel).toEqual({ preserved: true });
+    cappedFeature.dispose();
   });
 });

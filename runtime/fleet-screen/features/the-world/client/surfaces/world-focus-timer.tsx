@@ -1,4 +1,8 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import {
+  pickActivityText,
+  type WorldActivityAmbientSound,
+} from "../activities/activity-contract.js";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
@@ -17,6 +21,10 @@ export interface WorldFocusTimerProps {
   readonly todaySessions?: number | undefined;
   readonly startRequest?: { readonly minutes: number; readonly nonce: number } | null | undefined;
   readonly locale?: ConsoleLocale | undefined;
+  /** 해금된 활동 배경음(소리병 등). 1개 이상일 때만 선택 버튼을 노출한다. */
+  readonly ambientSounds?: readonly WorldActivityAmbientSound[] | undefined;
+  readonly activeAmbientSoundId?: string | null | undefined;
+  readonly onSelectAmbientSound?: ((soundId: string | null) => void) | undefined;
   readonly onComplete: (minutes: number) => void;
   readonly onDismiss?: (() => void) | undefined;
   readonly onDockedVisibleChange?: ((dockedVisible: boolean) => void) | undefined;
@@ -49,6 +57,9 @@ export const WorldFocusTimer = memo(function WorldFocusTimer({
   todaySessions = 0,
   startRequest = null,
   locale,
+  ambientSounds,
+  activeAmbientSoundId = null,
+  onSelectAmbientSound,
   onComplete,
   onDismiss,
   onDockedVisibleChange,
@@ -224,6 +235,28 @@ export const WorldFocusTimer = memo(function WorldFocusTimer({
           ) : null}
         </div>
       )}
+
+      {ambientSounds && ambientSounds.length > 0 && onSelectAmbientSound ? (
+        <div
+          className="the-world-focus-timer-ambient"
+          style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginLeft: "4px" }}
+        >
+          {ambientSounds.map((sound) => {
+            const active = activeAmbientSoundId === sound.id;
+            return (
+              <button
+                key={sound.id}
+                type="button"
+                className={`the-world-focus-timer-btn${active ? " is-primary" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSelectAmbientSound(active ? null : sound.id)}
+              >
+                {pickActivityText(sound.label, locale)}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 });

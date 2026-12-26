@@ -1,0 +1,445 @@
+// @vitest-environment jsdom
+import { Group, PerspectiveCamera } from "three";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  isRestingWorldMonggle,
+  type WorldActivityDefinition,
+  type WorldActivityStorage,
+  type WorldMonggleLease,
+  type WorldRideHandle,
+  type WorldSeatSpec,
+} from "../client/activities/activity-contract.js";
+import { createWorldActivityRuntime } from "../client/activities/activity-runtime.js";
+import type { ChoreographyDirector, LiveActorMotion } from "../client/engine/choreography-director.js";
+import { createPlayerAndCameraController } from "../client/engine/player-controller.js";
+import type { WorldAssetRegistry } from "../client/engine/world-asset-registry.js";
+import { resolveActiveInteractTarget } from "../client/surfaces/use-world-shortcuts.js";
+import {
+  getWorldStoreSnapshot,
+  mutateWorldActivityState,
+} from "../client/world-store.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { WORLD_ADMIRAL_ACTOR_ID, type WorldActorSpec } from "../shared/world-types.js";
+
+function makeActorSpec(overrides: Partial<WorldActorSpec>): WorldActorSpec {
+  return {
+    id: "commodore:c1",
+    role: "commodore",
+    name: "Alpha",
+    subtitle: "",
+    zoneId: "plaza",
+    homeX: 0,
+    homeZ: 0,
+    state: "idle",
+    activity: null,
+    workStep: null,
+    isRetrying: false,
+    workTicker: null,
+    needsAttention: false,
+    askCount: 0,
+    tone: "cerulean",
+    baseId: 0,
+    shape: "tteok",
+    quaker: null,
+    hat: null,
+    summaryLines: [],
+    ...overrides,
+  };
+}
+
+describe("world activity framework contracts", () => {
+  it("preserves existing E priority while allowing region activity spots over passing actors", () => {
+    // Existing plaza facility wins over activity spot.
+    expect(
+      resolveActiveInteractTarget({
+        nearMailbox: true,
+        nearParadeBell: false,
+        nearCampfire: false,
+        nearPond: false,
+        nearActivity: true,
+        activityPriority: "facility",
+        nearActor: true,
+        nearFishingWater: false,
+        mailboxDist: 1.5,
+        paradeBellDist: 99,
+        campfireDist: 99,
+        pondEdgeDist: 99,
+        activityDist: 0.8,
+        actorDist: 1.0,
+        brookEdgeDist: 99,
+      }),
+    ).toBe("mailbox");
+
+    // Region activity spot (facility priority) wins over passing actor when outside plaza facilities.
+    expect(
+      resolveActiveInteractTarget({
+        nearMailbox: false,
+        nearParadeBell: false,
+        nearCampfire: false,
+        nearPond: false,
+        nearActivity: true,
+        activityPriority: "facility",
+        nearActor: true,
+        nearFishingWater: false,
+        mailboxDist: 99,
+        paradeBellDist: 99,
+        campfireDist: 99,
+        pondEdgeDist: 99,
+        activityDist: 2.2,
+        actorDist: 1.0,
+        brookEdgeDist: 99,
+      }),
+    ).toBe("activity");
+
+    // Ambient activity spot yields to nearby actor and fishing.
+    expect(
+      resolveActiveInteractTarget({
+        nearMailbox: false,
+        nearParadeBell: false,
+        nearCampfire: false,
+        nearPond: false,
+        nearActivity: true,
+        activityPriority: "ambient",
+        nearActor: true,
+        nearFishingWater: false,
+        mailboxDist: 99,
+        paradeBellDist: 99,
+        campfireDist: 99,
+        pondEdgeDist: 99,
+        activityDist: 0.5,
+        actorDist: 2.0,
+        brookEdgeDist: 99,
+      }),
+    ).toBe("actor");
+  });
+
+  it("restores safe walkable exit coordinates when leaving a water seat or ride via setSeat(null), suspend, or exit", () => {
+    const ctrl = createPlayerAndCameraController();
+    const camera = new PerspectiveCamera(44, 16 / 9, 0.1, 500);
+    // Water zone is x >= 10 (not walkable).
+    const isWalkable = (x: number, _z: number) => x < 10;
+    const getGroundHeight = () => 0.4;
+    const resolveMovement = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
+
+    // Start on dry land (x = 4, z = 6).
+    ctrl.teleportTo(4, 6, getGroundHeight, resolveMovement, { snapCamera: true });
+    expect(isWalkable(ctrl.player.x, ctrl.player.z)).toBe(true);
+    const startX = ctrl.player.x;
+    const startZ = ctrl.player.z;
+
+    // 1) Onsen seat inside water (x = 18) with walkable explicit exitX/exitZ (x = 7, z = 9).
+    const seatWithExit: WorldSeatSpec = {
+      id: "onsen:pool",
+      kind: "onsen",
+      x: 18,
+      z: 12,
+      faceX: 18,
+      faceZ: 8,
+      exitX: 7,
+      exitZ: 9,
+      pose: "soak",
+    };
+    ctrl.setSeat(seatWithExit, { isWalkable, getGroundHeight });
+    expect(ctrl.player.x).toBe(18);
+    ctrl.setSeat(null, { isWalkable, getGroundHeight });
+    expect(ctrl.player.x).toBe(7);
+    expect(ctrl.player.z).toBe(9);
+    expect(isWalkable(ctrl.player.x, ctrl.player.z)).toBe(true);
+
+    // 2) Seat inside water whose exitX/exitZ is ALSO non-walkable -> falls back to pre-sit walkable spot.
+    ctrl.teleportTo(startX, startZ, getGroundHeight, resolveMovement, { snapCamera: true });
+    const preX = ctrl.player.x;
+    const preZ = ctrl.player.z;
+    ctrl.setSeat(
+      { ...seatWithExit, exitX: 22, exitZ: 15 },
+      { isWalkable, getGroundHeight },
+    );
+    expect(ctrl.player.x).toBe(18);
+    ctrl.setSuspended(true);
+    expect(ctrl.getActiveSeat()).toBeNull();
+    expect(ctrl.player.x).toBeCloseTo(preX, 4);
+    expect(ctrl.player.z).toBeCloseTo(preZ, 4);
+    ctrl.setSuspended(false);
+
+    // 3) Seat without exitX/exitZ released by lifecycle escaping -> returns to pre-sit walkable spot.
+    ctrl.setSeat(
+      { id: "onsen:no-exit", kind: "onsen", x: 19, z: 10, faceX: 19, faceZ: 6 },
+      { isWalkable, getGroundHeight },
+    );
+    expect(ctrl.player.x).toBe(19);
+    ctrl.update({
+      dt: 0.016,
+      lifecycle: "escaping",
+      cameraMode: "follow",
+      reducedMotion: true,
+      inputLocked: false,
+      focusActorPos: null,
+      camera,
+      getGroundHeight,
+      resolveMovement,
+      isWalkable,
+      onDustParticle: () => {},
+    });
+    expect(ctrl.getActiveSeat()).toBeNull();
+    expect(isWalkable(ctrl.player.x, ctrl.player.z)).toBe(true);
+
+    // 4) Boat ride on water: dismount via lifecycle suspend falls back to pre-ride walkable spot if onDismount is in water.
+    const boatRide: WorldRideHandle = {
+      id: "wetland:boat",
+      step: () => ({ x: 25, y: -0.05, seatHeight: 0.25, z: 14, yaw: 0, speed: 3 }),
+      onDismount: () => ({ x: 24, z: 14 }), // blocked water -> must fall back to pre-ride walkable spot
+    };
+    ctrl.startRide(boatRide, { isWalkable, getGroundHeight });
+    ctrl.update({
+      dt: 0.016,
+      lifecycle: "open",
+      cameraMode: "follow",
+      reducedMotion: true,
+      inputLocked: false,
+      focusActorPos: null,
+      camera,
+      getGroundHeight,
+      resolveMovement,
+      isWalkable,
+      onDustParticle: () => {},
+    });
+    expect(ctrl.player.x).toBe(25);
+    expect(ctrl.player.y).toBeCloseTo(0.2, 4);
+    ctrl.setSuspended(true);
+    expect(ctrl.getActiveRide()).toBeNull();
+    expect(isWalkable(ctrl.player.x, ctrl.player.z)).toBe(true);
+
+    ctrl.dispose();
+  });
+
+  it("selects only resting monggles, enforces exclusive leases, auto-revokes on duty, and restores labels/companions", () => {
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle" }))).toBe(true);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "fresh" }))).toBe(true);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "done" }))).toBe(true);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "ended" }))).toBe(true);
+    expect(isRestingWorldMonggle(makeActorSpec({ id: WORLD_ADMIRAL_ACTOR_ID, state: "idle" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "running" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "awaiting" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "decision" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "review" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "error" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "unseen" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle", needsAttention: true }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle", isRetrying: true }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle", activity: "background" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle", workStep: "edit" }))).toBe(false);
+    expect(isRestingWorldMonggle(makeActorSpec({ state: "idle", askCount: 1 }))).toBe(false);
+
+    const restingSpec = makeActorSpec({ id: "commodore:rest", name: "Rest", state: "idle" });
+    const companionSpec = makeActorSpec({ id: "commodore:comp", name: "Comp", state: "idle" });
+    const workingSpec = makeActorSpec({ id: "commodore:work", name: "Work", state: "running", activity: "edit" });
+
+    const motions = new Map<string, LiveActorMotion>([
+      [restingSpec.id, { spec: restingSpec, x: 20, z: 20, tx: 20, tz: 20 } as LiveActorMotion],
+      [companionSpec.id, { spec: companionSpec, x: 5, z: 5, tx: 5, tz: 5 } as LiveActorMotion],
+      [workingSpec.id, { spec: workingSpec, x: 10, z: 10, tx: 10, tz: 10 } as LiveActorMotion],
+    ]);
+    const hiddenLabels = new Set<string>();
+    const companions = [companionSpec.id];
+    const leaseTargets = new Map<string, unknown>();
+
+    const mockDirector = {
+      motions,
+      getCompanionActorIds: () => companions,
+      setActivityLeaseTarget: (id: string, target: unknown) => {
+        if (target) leaseTargets.set(id, target);
+        else leaseTargets.delete(id);
+      },
+      placeActivityActor: (id: string, x: number, z: number) => {
+        const m = motions.get(id);
+        if (!m) return false;
+        m.x = x;
+        m.z = z;
+        return true;
+      },
+      playActivityActorEmote: vi.fn(() => true),
+      setActivityActorSpeech: vi.fn(() => true),
+      setActorLabelHidden: (id: string, hidden: boolean) => {
+        if (hidden) hiddenLabels.add(id);
+        else hiddenLabels.delete(id);
+      },
+      isActorLabelHidden: (id: string) => hiddenLabels.has(id),
+      spawnBurst: () => {},
+      spawnTrailSparkle: () => {},
+    } as unknown as ChoreographyDirector;
+
+    const revoked: { id: string; reason: string }[] = [];
+    let leaseA: WorldMonggleLease | null = null;
+    let leaseB: WorldMonggleLease | null = null;
+    let compLease: WorldMonggleLease | null = null;
+
+    const actA: WorldActivityDefinition = {
+      id: "act-a",
+      onInteract: () => {},
+      createStage(ctx) {
+        // Working monggle cannot be borrowed.
+        expect(ctx.borrowMonggle(workingSpec.id)).toBeNull();
+        // Companion excluded by default.
+        expect(ctx.borrowMonggle(companionSpec.id)).toBeNull();
+        // Companion allowed when explicitly requested.
+        compLease = ctx.borrowMonggle(companionSpec.id, { includeCompanions: true });
+        expect(compLease).not.toBeNull();
+        compLease?.release();
+        expect(companions).toContain(companionSpec.id);
+
+        leaseA = ctx.borrowMonggle(restingSpec.id, {
+          onRevoked: (id, reason) => revoked.push({ id, reason }),
+        });
+        expect(leaseA).not.toBeNull();
+        // placeAt rejects spots too close to player (<6m) or unwalkable.
+        expect(leaseA!.placeAt(1, 1)).toBe(false);
+        expect(leaseA!.placeAt(15, 15)).toBe(true);
+        leaseA!.setLabelHidden(true);
+        expect(hiddenLabels.has(restingSpec.id)).toBe(true);
+        return { root: new Group() };
+      },
+    };
+    const actB: WorldActivityDefinition = {
+      id: "act-b",
+      onInteract: () => {},
+      createStage(ctx) {
+        // Exclusive lease: act-b cannot borrow the same monggle while act-a holds it.
+        leaseB = ctx.borrowMonggle(restingSpec.id);
+        expect(leaseB).toBeNull();
+        return { root: new Group() };
+      },
+    };
+
+    const dummyStorage: WorldActivityStorage = {
+      items: {},
+      records: {},
+      notes: {},
+      getItemCount: () => 0,
+      getRecord: () => 0,
+      getNote: () => null,
+      mutate: async () => ({ applied: true }),
+    };
+
+    const runtime = createWorldActivityRuntime([actA, actB], {
+      parent: new Group(),
+      assets: {} as WorldAssetRegistry,
+      director: mockDirector,
+      getGroundHeight: () => 0.4,
+      getWaterLevel: () => null,
+      isWalkable: (x) => x < 50,
+      resolveMovement: (_cx, _cz, nx, nz) => ({ x: nx, z: nz }),
+      isReducedMotion: () => false,
+      getPlayerPosition: () => ({ x: 0, z: 0 }),
+      getBusyActorIds: () => new Set(),
+      getStorage: () => dummyStorage,
+      getLocale: () => "ko",
+      pushToast: () => {},
+      triggerPlayerEmote: () => {},
+      setSeat: () => {},
+      getActiveSeat: () => null,
+      startRide: () => true,
+      stopRide: () => {},
+      getActiveRideId: () => null,
+      setCameraOverride: () => {},
+      playSfx: () => {},
+    });
+
+    // When the leased monggle starts working, the framework auto-revokes and restores the hidden label.
+    motions.get(restingSpec.id)!.spec = makeActorSpec({ id: restingSpec.id, state: "running", activity: "run" });
+    runtime.reconcileLeases();
+    expect((leaseA as WorldMonggleLease | null)?.active).toBe(false);
+    expect(hiddenLabels.has(restingSpec.id)).toBe(false);
+    expect(revoked).toEqual([{ id: restingSpec.id, reason: "duty" }]);
+    runtime.dispose();
+  });
+
+  it("handles old hosts without new fields and avoids optimistic pickups or retries when activityMutation returns 400", async () => {
+    const retained = new Map<string, unknown>();
+    const kv = new Map<string, string>();
+    const calls: { method: string; path: string }[] = [];
+    const oldHostResponse = {
+      state: {
+        version: 1,
+        weatherMode: "sakura",
+        auroraEnabled: true,
+        unlockedStamps: ["first_dive"],
+        caughtFishCounts: {},
+        releasedFishIds: [],
+        operationFlag: null,
+        pinnedDestinations: [],
+        mailboxReadKeys: [],
+        focusDailySessions: null,
+        // Intentionally omitting activityItems, activityRecords, activityNotes (old host)
+        updatedAt: 1_700_000_000_000,
+      },
+      persisted: true,
+      persistedFields: ["weatherMode", "unlockedStamps"],
+      updatedAt: 1_700_000_000_000,
+    };
+
+    const fakeServer = {
+      id: "old-host-test",
+      kind: "home",
+      connection: { kind: "home" },
+      storage: {
+        get: (k: string) => kv.get(k) ?? null,
+        set: (k: string, v: string | null) => {
+          if (v === null) kv.delete(k);
+          else kv.set(k, v);
+        },
+      },
+      sessionStorage: {
+        get: () => null,
+        set: () => {},
+      },
+      isOpen: () => true,
+      isReadOnly: () => false,
+      request: async (pathname: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ method, path: pathname });
+        if (method === "GET") {
+          return new Response(JSON.stringify(oldHostResponse), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        // Old host rejects unknown activityMutation with 400.
+        return new Response(JSON.stringify({ error: "invalid_request" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      retain<T>(key: string, create: () => T): T {
+        if (!retained.has(key)) retained.set(key, create());
+        return retained.get(key) as T;
+      },
+      getRetained<T>(key: string): T | undefined {
+        return retained.get(key) as T | undefined;
+      },
+    } as unknown as ServerStore;
+
+    // Wait for initial bucket load GET if any, then assert exact single POST + reconcile GET on 400.
+    getWorldStoreSnapshot(fakeServer);
+    await new Promise((r) => setTimeout(r, 10));
+    calls.length = 0;
+
+    // Old host rejects activityMutation with 400 -> no optimistic pickup, single POST (no auto-retry),
+    // triggers reconcile GET that omits activityItems/activityRecords/activityNotes and loads cleanly.
+    const res = await mutateWorldActivityState(
+      { itemDeltas: [{ id: "mushroom:glow_cap", delta: 1 }] },
+      fakeServer,
+    );
+    expect(res).toEqual({ applied: false, reason: "unsupported_host" });
+    await new Promise((r) => setTimeout(r, 10));
+    const postCount = calls.filter((c) => c.method === "POST").length;
+    const getCount = calls.filter((c) => c.method === "GET").length;
+    expect(postCount).toBe(1);
+    expect(getCount).toBe(1);
+    const snapAfter = getWorldStoreSnapshot(fakeServer);
+    expect(snapAfter.weatherMode).toBe("sakura");
+    expect(snapAfter.activityItems).toEqual({});
+    expect(snapAfter.activityRecords).toEqual({});
+    expect(snapAfter.activityNotes).toEqual({});
+  });
+});

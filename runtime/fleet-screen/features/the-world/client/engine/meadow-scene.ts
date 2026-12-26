@@ -57,6 +57,7 @@ import {
   getGroundHeight,
   getSurfaceMaterial,
   getSurfaceType,
+  getWaterLevel,
   initTerrainState,
   isOnDeck,
   isWalkable,
@@ -233,6 +234,9 @@ export function createMeadowScene(
       syncVillageBiomeParticlesInternal(ctx, villages);
     },
     getGroundHeight: (x, z) => getGroundHeight(ctx, x, z),
+    getWaterLevel: (x, z) => getWaterLevel(ctx, x, z),
+    getRegionAt: (x, z) => ctx.regions.regionField.regionAt(x, z),
+    getAssetRegistry: () => ctx.core.assetRegistry,
     getVillageTrophyStatuePos(villageId) {
       return ctx.dynamicLayers.villageTrophyEntries.get(villageId)?.statuePos ?? null;
     },

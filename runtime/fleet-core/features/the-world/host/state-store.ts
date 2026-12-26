@@ -3,8 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  applyWorldActivityMutation,
   createDefaultTheWorldPersistedState,
   isWorldWeatherMode,
+  sanitizeWorldActivityItems,
+  sanitizeWorldActivityNotes,
+  sanitizeWorldActivityRecords,
   sanitizeWorldCaughtFishCounts,
   sanitizeWorldFocusDailySessions,
   sanitizeWorldMailboxReadKeys,
@@ -18,6 +22,7 @@ import {
   type TheWorldPersistedState,
   type TheWorldStatePatch,
   type TheWorldStateResponse,
+  type WorldActivityMutationResult,
   type WorldFocusDailySessions,
   type WorldOperationFlag,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -134,7 +139,17 @@ function areNumberRecordsEqual(a: Readonly<Record<string, number>>, b: Readonly<
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (a[key] !== b[key]) return false;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function areStringRecordsEqual(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
   }
   return true;
 }
@@ -192,6 +207,12 @@ function parseKnownField<K extends TheWorldPersistedField>(
       return parsed(sanitizeWorldMailboxReadKeys(rawValue) ?? undefined);
     case "focusDailySessions":
       return parsed(sanitizeWorldFocusDailySessions(rawValue));
+    case "activityItems":
+      return parsed(sanitizeWorldActivityItems(rawValue) ?? undefined);
+    case "activityRecords":
+      return parsed(sanitizeWorldActivityRecords(rawValue) ?? undefined);
+    case "activityNotes":
+      return parsed(sanitizeWorldActivityNotes(rawValue) ?? undefined);
   }
 }
 
@@ -210,9 +231,16 @@ function areWorldFieldValuesEqual<K extends TheWorldPersistedField>(
     case "mailboxReadKeys":
       return areStringArraysEqual(a as readonly string[], b as readonly string[]);
     case "caughtFishCounts":
+    case "activityItems":
+    case "activityRecords":
       return areNumberRecordsEqual(
         a as Readonly<Record<string, number>>,
         b as Readonly<Record<string, number>>,
+      );
+    case "activityNotes":
+      return areStringRecordsEqual(
+        a as Readonly<Record<string, string>>,
+        b as Readonly<Record<string, string>>,
       );
     case "operationFlag":
       return areOperationFlagsEqual(a as WorldOperationFlag | null, b as WorldOperationFlag | null);
@@ -226,13 +254,17 @@ interface InternalSnapshot {
   readonly persistedFields: ReadonlySet<TheWorldPersistedField>;
 }
 
-function buildResponse(snapshot: InternalSnapshot): TheWorldStateResponse {
+function buildResponse(
+  snapshot: InternalSnapshot,
+  activityMutationResult?: WorldActivityMutationResult,
+): TheWorldStateResponse {
   const persistedFields = THE_WORLD_PERSISTED_FIELDS.filter((field) => snapshot.persistedFields.has(field));
   return {
     state: snapshot.state,
     persisted: persistedFields.length > 0,
     persistedFields,
     updatedAt: snapshot.state.updatedAt,
+    ...(activityMutationResult ? { activityMutationResult } : {}),
   };
 }
 
@@ -304,11 +336,14 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
       const nextState: Record<string, unknown> = { ...snapshot.state };
       const nextPersistedFields = new Set<TheWorldPersistedField>(snapshot.persistedFields);
       let changed = false;
+      let activityMutationResult: WorldActivityMutationResult | undefined;
 
+      const directPatchFields = patch as Partial<Record<TheWorldPersistedField, unknown>>;
       for (const field of THE_WORLD_PERSISTED_FIELDS) {
-        if (!Object.hasOwn(patch, field) || patch[field] === undefined) continue;
+        if (field === "activityItems" || field === "activityRecords" || field === "activityNotes") continue;
+        if (!Object.hasOwn(directPatchFields, field) || directPatchFields[field] === undefined) continue;
         if (setOptions?.ifUnset && snapshot.persistedFields.has(field)) continue;
-        const parsed = parseKnownField(field, patch[field]);
+        const parsed = parseKnownField(field, directPatchFields[field]);
         if (!parsed.ok) continue;
         const wasPersisted = snapshot.persistedFields.has(field);
         const sameValue = areWorldFieldValuesEqual(field, snapshot.state[field], parsed.value);
@@ -319,9 +354,38 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         }
       }
 
+      if (patch.activityMutation) {
+        const outcome = applyWorldActivityMutation(
+          snapshot.state.activityItems,
+          snapshot.state.activityRecords,
+          snapshot.state.activityNotes,
+          patch.activityMutation,
+        );
+        if (!outcome.ok) {
+          activityMutationResult = { applied: false, reason: outcome.reason };
+        } else {
+          activityMutationResult = { applied: true };
+          if (outcome.itemsChanged) {
+            nextState.activityItems = outcome.items;
+            nextPersistedFields.add("activityItems");
+            changed = true;
+          }
+          if (outcome.recordsChanged) {
+            nextState.activityRecords = outcome.records;
+            nextPersistedFields.add("activityRecords");
+            changed = true;
+          }
+          if (outcome.notesChanged) {
+            nextState.activityNotes = outcome.notes;
+            nextPersistedFields.add("activityNotes");
+            changed = true;
+          }
+        }
+      }
+
       if (!changed) {
         return {
-          response: buildResponse(snapshot),
+          response: buildResponse(snapshot, activityMutationResult),
           changed: false,
         };
       }
@@ -332,7 +396,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
       const finalized = nextState as unknown as TheWorldPersistedState;
       persistState(finalized, nextPersistedFields);
       return {
-        response: buildResponse(snapshot),
+        response: buildResponse(snapshot, activityMutationResult),
         changed: true,
       };
     },
