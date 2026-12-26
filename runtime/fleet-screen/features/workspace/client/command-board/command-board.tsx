@@ -22,6 +22,7 @@ import {
 } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { setExpandedObjective } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { PanelFadeSwitch } from "../../../commodore/client/panel-fade.js";
@@ -56,6 +57,7 @@ import {
   type CommandBoardCardItem,
   type CommandBoardColumnId,
   type CommandBoardCommodore,
+  type CommandBoardOpenAsk,
   type CommandBoardPendingDispatch,
 } from "./command-board-data.js";
 import {
@@ -984,10 +986,22 @@ export function CommandBoardStage() {
   const listedCount = board.items.filter((item) => !item.objective.archived).length;
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
+  const boardOpenAsks = board.openAsks;
+  // 질문은 카드에 연결만 한다. 대기함에서는 같은 질문을 별도 항목으로 한 번만 센다.
+  const asksByCard = useMemo(() => {
+    const grouped = new Map<string, CommandBoardOpenAsk[]>();
+    for (const row of boardOpenAsks) {
+      if (!row.objectiveId || itemMap.get(row.objectiveId)?.commodoreId !== row.commodoreId) continue;
+      const group = grouped.get(row.objectiveId);
+      if (group) group.push(row);
+      else grouped.set(row.objectiveId, [row]);
+    }
+    return grouped;
+  }, [boardOpenAsks, itemMap]);
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     return board.items.filter((item) => {
       if (!ignoreCommodoreFilter && store.selectedCommodores.size > 0 && !store.selectedCommodores.has(item.commodoreId)) return false;
-      if (onlyAttention && !item.needsAttention) return false;
+      if (onlyAttention && !item.needsAttention && !asksByCard.has(item.id)) return false;
       if (onlyDue && item.due === null) return false;
       if (onlyOverdue && item.due?.overdue !== true) return false;
       if (query) {
@@ -997,14 +1011,16 @@ export function CommandBoardStage() {
       }
       return true;
     });
-  }, [board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query, store.selectedCommodores]);
+  }, [asksByCard, board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query, store.selectedCommodores]);
 
   const allFilteredItems = useMemo(() => filterItems(true), [filterItems]);
   const allFiltered = useMemo(() => allFilteredItems.filter((item) => !item.objective.archived), [allFilteredItems]);
   const matchingItems = useMemo(() => filterItems(false), [filterItems]);
   const visibleItems = useMemo(() => matchingItems.filter((item) => !item.objective.archived), [matchingItems]);
+  const visibleQuestionCount = onlyAttention && !inTriage
+    ? visibleItems.reduce((count, item) => count + (asksByCard.get(item.id)?.length ?? 0), 0)
+    : 0;
   const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done"), [visibleItems]);
-  const boardOpenAsks = board.openAsks ?? [];
   const triageItems = useMemo(() => selectTriageItems(matchingItems), [matchingItems]);
   const triageAsks = useMemo(
     () => selectTriageOpenAsks(boardOpenAsks, {
@@ -1020,11 +1036,11 @@ export function CommandBoardStage() {
     () => selectTriageOpenAsks(boardOpenAsks, { searchQuery, onlyDue, onlyOverdue }),
     [boardOpenAsks, onlyDue, onlyOverdue, searchQuery],
   );
-  const personItems = triageItems.filter((item) => item.personHolds.length > 0);
-  const commodoreItems = triageItems.filter((item) => !item.personHolds.length);
+  const personItems = useMemo(() => triageItems.filter((item) => board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
+  const commodoreItems = useMemo(() => triageItems.filter((item) => !board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
   const personTotal = triageAsks.length + personItems.length;
   const packetEntries = useMemo<readonly DecisionPacketObjectiveEntry[]>(
-    () => triageItems.map((item) => ({
+    () => [...personItems, ...commodoreItems].map((item) => ({
       id: item.id,
       commodoreId: item.commodoreId,
       commodoreName: commodoreMap.get(item.commodoreId)?.name ?? t("sidebar.commodore.fallback"),
@@ -1034,7 +1050,7 @@ export function CommandBoardStage() {
       reviewNote: item.reviewNote,
       updatedAt: item.updatedAt,
     })),
-    [commodoreMap, t, triageItems],
+    [commodoreMap, t, personItems, commodoreItems],
   );
   const packetAsks = useMemo<readonly DecisionPacketAskEntry[]>(
     () => triageAsks.map((item) => ({
@@ -1059,6 +1075,11 @@ export function CommandBoardStage() {
     [board.commodores],
   );
   const triageItemIdSet = useMemo(() => new Set(triageItems.map((item) => item.id)), [triageItems]);
+  useLayoutEffect(() => {
+    if (inTriage && triageMode === "list" && selectedCardId && !triageItemIdSet.has(selectedCardId)) {
+      setCommandBoardSelectedCardId(null, activeServer);
+    }
+  }, [activeServer, inTriage, selectedCardId, triageItemIdSet, triageMode]);
   const resetTriageScrollTop = useCallback(() => {
     if (triageScrollRef.current) triageScrollRef.current.scrollTop = 0;
   }, []);
@@ -1162,8 +1183,12 @@ export function CommandBoardStage() {
   };
 
   const handleOpenCommodoreChat = useCallback((commodoreId: string, ask?: DecisionPacketAskEntry["ask"], packet?: DecisionPacketResume) => {
-    const navigate = () => { openCommodoreConversation(commodoreId); };
-    if (!ask) {
+    const navigate = () => {
+      if (!openCommodoreConversation(commodoreId, ask ? { askId: ask.id } : {})) return;
+      setExpandedObjective(commodoreId, null);
+      if (ask) setCommandBoardSelectedCardId(null);
+    };
+    if (!ask || !inTriage) {
       enterConversationFromCommandBoard(navigate);
       return;
     }
@@ -1171,18 +1196,20 @@ export function CommandBoardStage() {
     const review = packet ?? {
       keys: [
         ...triageAsks.map((row) => `ask:${row.commodoreId}:${row.id}`),
-        ...triageItems.map((row) => `objective:${row.id}`),
+        ...[...personItems, ...commodoreItems].map((row) => `objective:${row.id}`),
       ],
       index: triageAsks.findIndex((row) => row.commodoreId === commodoreId && row.id === ask.id),
       resolvedCount: 0,
     };
     enterConversationFromCommandBoard(navigate, { ...review, mode: packet ? "packet" : "list", commodoreId, askId: ask.id });
-  }, [triageAsks, triageItems]);
+  }, [commodoreItems, inTriage, personItems, triageAsks]);
 
   const handleOpenSentMessage = useCallback(({ commodoreId, receipt }: Pick<ToastNotice, "commodoreId" | "receipt">) => {
     if (!commodoreId) return;
     enterConversationFromCommandBoard(() => {
-      if (openCommodoreConversation(commodoreId) && receipt) {
+      if (!openCommodoreConversation(commodoreId)) return;
+      setExpandedObjective(commodoreId, null);
+      if (receipt) {
         revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
       }
     });
@@ -1384,6 +1411,8 @@ export function CommandBoardStage() {
         settling={settlingCardIds.has(item.id)}
         movePending={movePending}
         pendingDispatch={pendingDispatch}
+        asks={inTriage ? [] : asksByCard.get(item.id) ?? []}
+        onAnswer={(ask) => handleOpenCommodoreChat(item.commodoreId, ask)}
         onCheckMove={() => handleOpenSentMessage({ commodoreId: item.commodoreId, receipt: pendingDispatch?.receipt })}
         hideCommodore={options?.hideCommodore === true}
         showColumnBadge={options?.showColumnBadge === true}
@@ -1788,6 +1817,11 @@ export function CommandBoardStage() {
                 <span className="command-board-active-label">
                   {t("commandBoard.filter.scopeSummary", { shown: headerCount, total: scopeTotalCount })}
                 </span>
+                {visibleQuestionCount > 0 ? (
+                  <span className="command-board-active-label">
+                    {t("commandBoard.filter.turns", { reviews: visibleItems.filter((item) => board.personObjectiveIds.has(item.id)).length, asks: visibleQuestionCount })}
+                  </span>
+                ) : null}
                 {[...store.selectedCommodores].map((cid) => {
                   const comm = commodoreMap.get(cid);
                   if (!comm) return null;
@@ -2191,11 +2225,7 @@ export function CommandBoardStage() {
                             type="button"
                             className={`command-board-triage-switch-btn${triageMode === "packet" ? " is-active" : ""}`}
                             aria-pressed={triageMode === "packet"}
-                            onClick={() => {
-                              setPacketFocus((prev) => ({ id: null, nonce: prev.nonce }));
-                              setTriageMode("packet");
-                              resetTriageScrollTop();
-                            }}
+                            onClick={() => openDecisionPacketFor()}
                           >
                             {t("commandBoard.triage.modePacket")}
                           </button>
@@ -2248,7 +2278,13 @@ export function CommandBoardStage() {
                             setTriageMode("list");
                             setCommandBoardViewMode("unified");
                           }}
-                          onStepChange={resetTriageScrollTop}
+                          onStepChange={(key) => {
+                            resetTriageScrollTop();
+                            // 수동 이동과 검토 처리 뒤 자동 이동 모두 현재 패킷에 열린 상세만 따라간다.
+                            if (!selectedCardId || triageMode !== "packet") return;
+                            if (key?.startsWith("objective:")) handleOpenCard(key.slice("objective:".length), null);
+                            else setCommandBoardSelectedCardId(null, activeServer);
+                          }}
                         />
                       </div>
                     ) : (
@@ -2579,6 +2615,7 @@ export function CommandBoardStage() {
                 onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
                 onSelectObjective={(nextId) => {
                   if (!itemMap.has(nextId)) return false;
+                  if (inTriage) setCommandBoardViewMode("unified");
                   setCardTarget(undefined);
                   setSheetSection(undefined);
                   setCommandBoardSelectedCardId(nextId);
@@ -2847,6 +2884,8 @@ function CommandBoardCard({
   settling = false,
   movePending,
   pendingDispatch,
+  asks,
+  onAnswer,
   onCheckMove,
   hideCommodore,
   showColumnBadge = false,
@@ -2873,6 +2912,8 @@ function CommandBoardCard({
   readonly settling?: boolean;
   readonly movePending: boolean;
   readonly pendingDispatch: CommandBoardPendingDispatch | null;
+  readonly asks: readonly CommandBoardOpenAsk[];
+  readonly onAnswer: (ask: CommandBoardOpenAsk["ask"]) => void;
   readonly onCheckMove?: () => void;
   readonly hideCommodore: boolean;
   readonly showColumnBadge?: boolean;
@@ -3025,6 +3066,20 @@ function CommandBoardCard({
         <div className="command-board-card-recent" title={recentCompletion}>
           <span className="command-board-card-recent-k">{t("commandBoard.col.doneDesc")} · </span>
           {recentCompletion}
+        </div>
+      ) : null}
+
+      {asks.length > 0 ? (
+        <div className="command-board-holds-stack">
+          {asks.map(({ id, ask, text }) => (
+            <button key={id} type="button" className="command-board-review-pill is-decision" title={text} onClick={() => onAnswer(ask)}>
+              <span className="command-board-review-head">
+                <strong>{t("commandBoard.decision.answer")}</strong>
+                <span className="command-board-review-arrow" aria-hidden="true">→</span>
+              </span>
+              <span className="command-board-review-text">{text}</span>
+            </button>
+          ))}
         </div>
       ) : null}
 

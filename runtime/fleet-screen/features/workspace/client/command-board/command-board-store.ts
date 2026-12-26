@@ -561,6 +561,7 @@ export function setCommandBoardViewMode(viewMode: CommandBoardViewMode): void {
   const activeBucket = resolveBucket();
   if (!activeBucket.unifiedOnEntry && deviceViewMode === viewMode) return;
   activeBucket.unifiedOnEntry = false;
+  if (viewMode === "triage") activeBucket.selectedCardId = null;
   deviceViewMode = viewMode;
   writeSavedViewMode(viewMode);
   activeBucket.snapshot = makeSnapshot(activeBucket);
