@@ -66,7 +66,7 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, fading = false }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, fading = false, hideClosingAvatars = false }: {
   readonly server: ServerStore;
   readonly talk: AdmiralTalk;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
@@ -88,6 +88,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   readonly closing?: boolean | undefined;
   /** 날아갈 제독 없이 흐려지기만 한다. */
   readonly fading?: boolean | undefined;
+  /** 바탕 제독이 이미 복귀한 닫기 마무리 프레임 동안 카드·플로우 안의 아바타를 숨겨 겹침을 막는다. */
+  readonly hideClosingAvatars?: boolean | undefined;
 }) {
   const shellRef = useRef<HTMLElement | null>(null);
   const bindShellRef = useCallback((node: HTMLElement | null) => {
@@ -260,6 +262,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
       data-fading={fading || undefined}
+      data-closing-handoff={hideClosingAvatars || undefined}
       inert={closing || undefined}
       style={{
         left: bounds.x,
