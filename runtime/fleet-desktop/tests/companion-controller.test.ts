@@ -9,6 +9,7 @@ import {
   DESKTOP_BRIDGE_EVENTS,
   type CompanionAnchor,
   type CompanionChatBootstrapData,
+  type CompanionChatTarget,
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
 } from "../bridge/index.js";
@@ -779,13 +780,128 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chats[0]!.win.isDestroyed()).toBe(true);
   });
 
-  it("clamps chat bounds strictly inside small work areas", () => {
+  it("clamps chat bounds strictly inside small work areas and keeps open companion windows in bounds across DPI changes", () => {
     const small: CompanionWorkArea = { x: 100, y: 50, width: 420, height: 420, scaleFactor: 1 };
     const bounds = computeCompanionChatBounds(small, { x: 410, y: 410 });
     expect(bounds.x).toBeGreaterThanOrEqual(small.x);
     expect(bounds.y).toBeGreaterThanOrEqual(small.y);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(small.x + small.width);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
+
+    // Stale anchor coordinates from a wider workArea must still clamp strictly inside the smaller area.
+    const shrunk125: CompanionWorkArea = { x: 0, y: 0, width: 1580, height: 850, scaleFactor: 1.25 };
+    const shrunk150: CompanionWorkArea = { x: 0, y: 0, width: 1316, height: 709, scaleFactor: 1.5 };
+    for (const area of [shrunk125, shrunk150]) {
+      const clamped = computeCompanionChatBounds(area, { x: 1804, y: 900 });
+      expect(clamped.x).toBeGreaterThanOrEqual(area.x);
+      expect(clamped.y).toBeGreaterThanOrEqual(area.y);
+      expect(clamped.x + clamped.width).toBeLessThanOrEqual(area.x + area.width);
+      expect(clamped.y + clamped.height).toBeLessThanOrEqual(area.y + area.height);
+    }
+
+    vi.useFakeTimers();
+    try {
+      const area100: CompanionWorkArea = { x: 0, y: 0, width: 1974, height: 1063, scaleFactor: 1 };
+      const displays = createFakeDisplays(area100);
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const targets: CompanionChatTarget[] = [];
+      const controller = createCompanionController({
+        platform: "win32",
+        store: createInMemoryCompanionStore({ enabled: true }),
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays: displays.source,
+        createOverlayWindow: (area) => {
+          const fake = createFakeOverlayWindow(area);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (b) => {
+          const fake = createFakeChatWindow(b);
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: vi.fn(),
+        getBridge: () => ({
+          attach: () => () => undefined,
+          emit: (topic: string, payload: unknown) => {
+            if (topic === "companion.chatTargetChanged") targets.push(payload as CompanionChatTarget);
+          },
+        }) as unknown as ScreenBridge,
+      });
+
+      controller.enter();
+      controller.talk({ event: { type: "chat" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
+      const overlay = overlays[0]!;
+      const chat = chats[0]!;
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 1268, width: 460, height: 620 });
+
+      // 100% -> 125% -> 150%: anchor scales with workArea and card stays strictly inside bounds.
+      displays.setWorkArea(shrunk125);
+      const card125 = cardOnScreen(chat, controller);
+      expect(card125.x).toBeGreaterThanOrEqual(0);
+      expect(card125.x + card125.width).toBeLessThanOrEqual(shrunk125.width);
+      expect(card125.y).toBeGreaterThanOrEqual(0);
+      expect(card125.y + card125.height).toBeLessThanOrEqual(shrunk125.height);
+      expect(targets.at(-1)?.hop?.anchor?.x).toBeLessThan(shrunk125.width);
+
+      displays.setWorkArea(shrunk150);
+      const card150 = cardOnScreen(chat, controller);
+      expect(card150.x).toBeGreaterThanOrEqual(0);
+      expect(card150.x + card150.width).toBeLessThanOrEqual(shrunk150.width);
+      expect(card150.y).toBeGreaterThanOrEqual(0);
+      expect(card150.y + card150.height).toBeLessThanOrEqual(shrunk150.height);
+
+      // 150% -> 100%: simulate Windows WM_DPICHANGED reverting both windows back to the 150% size.
+      displays.setWorkArea(area100);
+      overlay.win.setBounds({ x: 0, y: 0, width: shrunk150.width, height: shrunk150.height });
+      chat.win.setBounds({ x: 0, y: 0, width: shrunk150.width, height: shrunk150.height });
+      const shapesBeforeSettle = vi.mocked(chat.win.setShape!).mock.calls.length;
+      vi.advanceTimersByTime(200);
+      expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height });
+      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height });
+      expect(vi.mocked(chat.win.setShape!).mock.calls.length).toBeGreaterThan(shapesBeforeSettle);
+
+      // User-moved card stays put when it fits inside the new workArea, clamps only on overflow, and restores on grow-back.
+      controller.moveChat({ x: 120, y: 140, phase: "start" });
+      controller.moveChat({ x: 120, y: 140, phase: "move" });
+      controller.moveChat({ x: 120, y: 140, phase: "end" });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+
+      displays.setWorkArea(shrunk125);
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+
+      displays.setWorkArea(shrunk150);
+      const clampedMoved = cardOnScreen(chat, controller);
+      expect(clampedMoved.x).toBe(120);
+      expect(clampedMoved.y + clampedMoved.height).toBeLessThanOrEqual(shrunk150.height);
+
+      displays.setWorkArea(area100);
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+
+      // Quick input and planning deck also stay inside the scaled workArea.
+      controller.talk({ event: { type: "close" } });
+      controller.talk({ event: { type: "press" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
+      displays.setWorkArea(shrunk150);
+      const quick150 = cardOnScreen(chat, controller);
+      expect(quick150.x).toBeGreaterThanOrEqual(0);
+      expect(quick150.x + quick150.width).toBeLessThanOrEqual(shrunk150.width);
+      expect(quick150.y).toBeGreaterThanOrEqual(0);
+      expect(quick150.y + quick150.height).toBeLessThanOrEqual(shrunk150.height);
+
+      controller.talk({ event: { type: "planning", on: true } });
+      displays.setWorkArea(shrunk125);
+      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: shrunk125.width, height: shrunk125.height });
+      expect(targets.at(-1)?.deck?.area).toEqual({ x: 0, y: 0, width: shrunk125.width, height: shrunk125.height });
+      expect(targets.at(-1)?.deck?.anchor?.x).toBeLessThan(shrunk125.width);
+
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("hides the macOS Admiral only on the display showing a full-screen app, and brings it back when that ends", async () => {
