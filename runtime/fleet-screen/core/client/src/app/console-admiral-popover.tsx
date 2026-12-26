@@ -20,7 +20,9 @@ import type { AdmiralNavigationOverrides } from "../../../../features/admiral/cl
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import type { CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
+import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
+import { openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { ContextRailZone } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -123,6 +125,11 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   } : {
     openObjective: (objectiveId, commodoreId) => openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }),
   }, [theWorld]);
+  // 플로우는 가운데 화면에 선다. 월드 위에서는 월드를 잠시 내려야 보인다.
+  const openFlow = useMemo(() => theWorld ? (commodoreId: string, searchQuery: string): void => {
+    openCommandBoard({ commodoreId, searchQuery });
+    suspendTheWorld();
+  } : undefined, [theWorld]);
 
   /** 사람이 옮기거나 키운 자리만 기억한다. */
   const settle = (start: CompanionBounds, latest: CompanionBounds, resized: boolean): void => {
@@ -244,6 +251,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onTalk={onTalk}
           onQuickHeight={setQuickHeight}
           navigation={navigation}
+          openFlow={openFlow}
           server={server}
           events={events}
           onReady={undefined}

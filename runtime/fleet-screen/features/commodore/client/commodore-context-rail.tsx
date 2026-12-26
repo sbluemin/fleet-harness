@@ -40,6 +40,7 @@ import {
   useTaskforceActivityPanelState,
 } from "./taskforce/taskforce-activity-panel-store.js";
 import { getT } from "./i18n/index.js";
+import { CommodorePanelHostContext } from "./commodore-panel-host.js";
 
 const GoalsChipGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -70,6 +71,7 @@ export const CommodoreContextRailNavigationContext = createContext<CommodoreCont
  */
 const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const nav = useContext(CommodoreContextRailNavigationContext);
+  const panelHost = useContext(CommodorePanelHostContext);
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = getT(language);
   const commodoreId = scope.kind === "surface" && scope.surfaceId === COMMODORE_SURFACE_ID && scope.params.readOnly !== true && typeof scope.params.commodoreId === "string"
@@ -140,7 +142,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
   const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const hasActiveSession = hasActiveCommanderSession(allGoals);
-  const panelOpen = usesObjectivePanel && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  const panelOpen = panelHost ? panelHost.open : usesObjectivePanel && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
   const extras: ContextRailExtraItem[] = [];
   if (usesObjectivePanel) {
     extras.push({
@@ -150,7 +152,10 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       value: t("commodore.tasks.goals"),
       dot: hasPanelUnread || activeGoals.length > 0,
       pressed: panelOpen,
-      onPress: () => toggleObjectivePanel(commodoreId, hasActiveSession, isDrawerViewport),
+      onPress: () => {
+        if (panelHost) panelHost.setOpen(!panelHost.open);
+        else toggleObjectivePanel(commodoreId, hasActiveSession, isDrawerViewport);
+      },
       bubbleTitle: goalsBubbleTitle,
       bubbleDetail: goalsBubbleDetail,
       panelTitle: t("commodore.tasks.goals"),

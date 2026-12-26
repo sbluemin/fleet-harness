@@ -52,6 +52,10 @@
   user-select: none;
 }
 
+/* 아바타와 이름표가 떠도 끄는 자리는 창의 윗줄이다. 그 아래는 대화의 몫이다. */
+.companion-admiral.has-partner > .companion-chat-handle { height: 52px; }
+.companion-partner-slot { display: contents; }
+
 /* 맨 위 카드를 펼치면 상세의 윗부분이 손잡이 위에 뜬다. */
 .companion-admiral .context-rail-fly { -webkit-app-region: no-drag; }
 
@@ -394,6 +398,15 @@
   padding-bottom: 6px;
   /* 스크롤된 대화가 반투명한 서버 단추와 그 사이로 비치지 않게 한다. */
   background: var(--canvas-abyss);
+}
+
+/* 이름표가 있으면 그 아래에 선다. 끄는 자리는 그대로 윗줄이다. */
+.companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 132px; }
+.companion-admiral.has-partner > .companion-chat-handle:has(.companion-server-switch) { background: none; }
+.companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { position: absolute; top: 102px; left: 50%; transform: translateX(-50%); }
+@container companion-chat (max-height: 560px) {
+  .companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 108px; }
+  .companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { top: 82px; }
 }
 
 .companion-server-switch {

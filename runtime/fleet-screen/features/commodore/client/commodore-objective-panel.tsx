@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
@@ -13,6 +13,7 @@ import { openCommanderConversation } from "../../workspace/client/commander-tab/
 import { useCommanderRows } from "../../workspace/client/commander-tab/commander-rows.js";
 import { groupObjectiveCardRows } from "../../workspace/client/commander-tab/commander-sort.js";
 import { commanderObjectiveId } from "../../workspace/client/objective-clusters.js";
+import { CommodorePanelHostContext } from "./commodore-panel-host.js";
 import { openCommanderRowMenu } from "../../workspace/client/sidebar/commander-row-menu-store.js";
 import {
   isSideBarRailCompact,
@@ -1005,7 +1006,9 @@ export function CommodoreObjectivePanel({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
-  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const host = useContext(CommodorePanelHostContext);
+  const stage = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
@@ -1024,11 +1027,11 @@ export function CommodoreObjectivePanel({
   );
   const hasActiveSession = hasActiveCommanderSession(allGoals);
   useEffect(() => {
-    if (board.loaded) {
+    if (board.loaded && !host) {
       latchInitialObjectivePanelDockedOpen(hasActiveSession);
     }
-  }, [board.loaded, hasActiveSession]);
-  const visible = isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  }, [board.loaded, hasActiveSession, host]);
+  const visible = host ? host.open : isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
 
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const split = useMemo(
@@ -1047,6 +1050,13 @@ export function CommodoreObjectivePanel({
     [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff],
   );
 
+  const closePanel = useCallback(() => {
+    if (host) host.setOpen(false);
+    else if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+    else setObjectivePanelOpen(commodoreId, false, false);
+  }, [commodoreId, host, isDrawerViewport]);
+  const uncoverChat = useCallback(() => { if (isDrawerViewport) closePanel(); }, [closePanel, isDrawerViewport]);
+
   const lastRowRef = useRef<string | null>(null);
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
@@ -1057,13 +1067,11 @@ export function CommodoreObjectivePanel({
         lastRowRef.current = null;
         event.stopPropagation();
       }
-    } else if (isDrawerViewport) {
-      event.stopPropagation();
-      closeObjectivePanelDrawer(commodoreId);
     } else {
-      setObjectivePanelOpen(commodoreId, false, false);
+      if (isDrawerViewport) event.stopPropagation();
+      closePanel();
     }
-  }, [panelState.expandedObjectiveId, commodoreId, isDrawerViewport]);
+  }, [panelState.expandedObjectiveId, closePanel, commodoreId, isDrawerViewport]);
 
   const { open, active, fresh, completed } = useMemo(() => groupObjectiveCardRows(sorted), [sorted]);
   const totalCount = open.length + completed.length;
@@ -1130,9 +1138,10 @@ export function CommodoreObjectivePanel({
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
     clearObjectiveDetailReturn();
-    if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
-    openCommanderConversation(commodoreId, objectiveId);
-  }, [commodoreId, isDrawerViewport]);
+    uncoverChat();
+    if (host) host.openObjective(objectiveId);
+    else openCommanderConversation(commodoreId, objectiveId);
+  }, [commodoreId, host, uncoverChat]);
 
   const handleClosePanel = useCallback(() => {
     const closingId = panelState.expandedObjectiveId;
@@ -1141,18 +1150,17 @@ export function CommodoreObjectivePanel({
       setExpandedObjective(commodoreId, null);
       return;
     }
-    if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
-    else setObjectivePanelOpen(commodoreId, false, false);
-  }, [commodoreId, isDrawerViewport, panelState.expandedObjectiveId]);
+    closePanel();
+  }, [closePanel, commodoreId, panelState.expandedObjectiveId]);
 
   const handleCloseDrawer = useCallback(() => {
     const closingId = panelState.expandedObjectiveId;
-    closeObjectivePanelDrawer(commodoreId);
+    closePanel();
     if (closingId && consumeObjectiveDetailReturn(closingId)) {
       lastRowRef.current = null;
       setExpandedObjective(commodoreId, null);
     }
-  }, [commodoreId, panelState.expandedObjectiveId]);
+  }, [closePanel, commodoreId, panelState.expandedObjectiveId]);
 
   const hasAnyRows = totalCount > 0;
   const errands = view?.state.errands ?? [];
@@ -1239,6 +1247,7 @@ export function CommodoreObjectivePanel({
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleCloseDrawer}
       onEscape={handleEscape}
+      widthKey={host?.widthKey}
       renderBody={() => (
         <>
           <ObjectivePanelSearch
@@ -1269,8 +1278,9 @@ export function CommodoreObjectivePanel({
                     type="button"
                     className="commodore-edge-board-link"
                     onClick={() => {
-                      if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
-                      openCommandBoard({ commodoreId, searchQuery: query });
+                      uncoverChat();
+                      if (host?.openFlow) host.openFlow(query);
+                      else openCommandBoard({ commodoreId, searchQuery: query });
                     }}
                   >
                     <span className="commodore-edge-board-link-main">
@@ -1358,7 +1368,7 @@ export function CommodoreObjectivePanel({
                 }}
                 onOpenCommodore={() => {
                   clearObjectiveDetailReturn();
-                  if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+                  uncoverChat();
                 }}
                 onOpenObjective={() => handleOpenObjective(expandedId)}
               /> : null}

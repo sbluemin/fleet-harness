@@ -11,6 +11,6 @@ export function admiralChatShouldClose(
 ): boolean {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (popupRoot && popupRoot.childElementCount > 0) return false;
-  if (shell?.querySelector(`[data-modal-open="true"], .context-rail-fly, ${COMPOSER_LIST}`)) return false;
+  if (shell?.querySelector(`[data-modal-open="true"], .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], ${COMPOSER_LIST}`)) return false;
   return !readAdmiralSnapshot().railDrawerOpen;
 }

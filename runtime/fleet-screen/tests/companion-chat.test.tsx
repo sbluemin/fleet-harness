@@ -98,7 +98,7 @@ function makeCommodoreView(
 
 function reviewObjective(held: readonly string[]) {
   return {
-    id: "33333333-3333-4333-8333-333333333333", commodoreId: COMMODORE_B, title: "Contrast check", createdAt: 1, updatedAt: held.length ? 1 : 9, boardUpdatedAt: held.length ? 1 : 9,
+    id: "33333333-3333-4333-8333-333333333333", commodoreId: COMMODORE_B, title: "Contrast check", note: "", createdAt: 1, updatedAt: held.length ? 1 : 9, boardUpdatedAt: held.length ? 1 : 9,
     awaitingReview: true, done: null, removed: false, archived: false, commenced: true,
     hasSession: true, commander: { started: true, sessionName: "review" }, missions: [], members: [], criteria: [], decisions: [], consultations: [], extensions: [], attachments: [], results: [], merged: [],
     criteriaProposals: held.includes("criteria") ? [{ id: "p", kind: "add", text: "Stay readable" }] : [], followups: [], followupBatches: [], followupHistory: null,
@@ -286,7 +286,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     })));
     await flushUi();
     expect(root.textContent).toContain("Remote report");
-    const context = root.querySelector<HTMLButtonElement>(".context-rail-chip:not(.is-extra)");
+    const context = root.querySelector<HTMLButtonElement>("[data-context-header-trigger]");
     expect(context).toBeTruthy();
     act(() => { context!.click(); });
     await flushUi();

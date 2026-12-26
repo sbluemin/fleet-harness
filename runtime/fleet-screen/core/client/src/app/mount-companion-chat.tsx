@@ -34,6 +34,7 @@ import { installCommodoreBoard } from "../../../../features/commodore/client/boa
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { connectWorldStoreEvents } from "../../../../features/the-world/client/world-store.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
+import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
@@ -1018,6 +1019,7 @@ function CompanionServerBody({
       onOpenMainWindow({ connectionId, screen: { surface: "taskforce", taskforceId } });
     },
   }), [onOpenMainWindow, connectionId]);
+  const openFlow = useCallback(() => onOpenMainWindow({ connectionId, screen: { surface: "flow" } }), [onOpenMainWindow, connectionId]);
 
   const unreachable = status === "closed" || status === "unauthorized" || status === "incompatible";
   useEffect(() => {
@@ -1038,7 +1040,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} openFlow={openFlow} host="desktop" />;
 }
 
 /**
@@ -1448,6 +1450,7 @@ export function mountCompanionChat(
     }),
   );
   cleanups.push(registerAdmiralContextRail());
+  cleanups.push(registerCommodoreContextRail());
   cleanups.push(registerObjectiveDetailOpener(({ objectiveId, commodoreId }) => {
     openInMainWindow({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
   }));
