@@ -160,3 +160,44 @@
   .mobile-console .admiral-welcome-body { font-size: var(--t-base); }
   .mobile-console .admiral-thought-bubble { font-size: var(--t-md); }
 }
+
+.mobile-replies {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--warn-ink);
+}
+.mobile-room-title {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.mobile-room-title[aria-expanded="true"] { max-height: 25dvh; overflow: auto; display: block; }
+.mobile-room-title > span { white-space: pre; }
+.mobile-room-title > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.mobile-room-title > span:last-child { flex: none; }
+.mobile-console .admiral-welcome-create {
+  color: var(--canvas-abyss);
+  background: var(--text-primary);
+  border: 0;
+  border-radius: 14px;
+  padding: 10px 16px;
+  min-height: 44px;
+  margin-top: 12px;
+  font: inherit;
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+.mobile-console :is(.admiral-welcome-create,.mobile-room-title):focus-visible { box-shadow: var(--focus-face); }
+.mobile-console .mobile-room-title:is(:hover,:active) { background: var(--wash-hover); }
