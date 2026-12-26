@@ -287,7 +287,7 @@ export interface CompanionOverlayHostCallbacks {
   readonly onDragToDisplay?: ((displayId: number) => Promise<unknown>) | undefined;
   /** 옮겨 간 창에 제독을 그렸다. */
   readonly onDisplayDrawn?: (() => void) | undefined;
-  /** `destination`으로 떠나려는 제독을 선 자세로 그렸다. `nonce`는 그때의 `talk.selectionNonce`다. */
+  /** 채팅이나 갑판으로 떠나려는 제독을 선 자세로 그렸다. `nonce`는 그때의 `talk.selectionNonce`다. */
   readonly onStood?: ((nonce: number) => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;

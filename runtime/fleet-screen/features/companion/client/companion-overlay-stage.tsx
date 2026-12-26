@@ -314,7 +314,7 @@ export interface CompanionOverlayMountState {
   /** 제독과 말하는 자리의 상태. 대화 창이 다른 앱 뒤에 있으면 호스트가 접힌 것으로 알린다. */
   readonly talk: AdmiralTalk;
   /**
-   * 채팅과 갑판을 다른 창에 그리는 쪽만 준다. 그 창이 아직 그려지기 전이라도 정해진 `talk.form`이다.
+   * 제독이 향하는 곳. 대화 창이 아직 그려지지 않아 `talk`를 접힌 것으로 알리는 쪽만 따로 주고, 없으면 `talk.form`이다.
    * 제독은 여기 남는 퀵 입력에만 인사하고, 떠날 때는 선 자세로 돌아와 `onStood`로 알린다.
    */
   readonly destination?: AdmiralTalkForm | undefined;
@@ -732,7 +732,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
-      onStood: initial.destination && (() => latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce)),
+      onStood: () => latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce),
       onExternalPointer: (point, onActor) => {
         externalPointer.current = point !== null;
         if (point) waysRef.current?.move(point, onActor, false);
@@ -744,7 +744,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         if (hit) {
           const next: CompanionPlacementAnchor = {
             x: Math.round(hit.hitX),
-            y: Math.round((latestPropsRef.current.destination && hit.restY) ?? hit.hitY),
+            y: Math.round(hit.restY ?? hit.hitY),
             actorSize: runtimeRef.current?.getPerfStats().admiral?.actorSizePx,
           };
           anchorRef.current = next;
@@ -775,7 +775,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     });
     runtimeRef.current = runtime;
     latestPropsRef.current.onRuntimeReady?.(runtime);
-    if (!initial.destination && initial.talk.form !== "away") runtime.setSelected(true);
 
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
@@ -1214,8 +1213,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setPaused(paused);
   }, [paused]);
 
-  const { destination } = props;
-  const calling = destination ? destination !== "away" : chatOpen;
+  const { destination = talk.form } = props;
+  const calling = destination !== "away";
   const leaving = destination === "chat" || destination === "deck";
   // 접었다가 곧바로 다시 열면 떠나는 것도 새로 시작한다.
   const leaveNonce = leaving ? talk.selectionNonce : 0;

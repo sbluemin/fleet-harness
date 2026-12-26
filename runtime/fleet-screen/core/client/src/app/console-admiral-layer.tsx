@@ -112,6 +112,9 @@ const subscribeSystemReducedMotion = (listener: () => void): (() => void) => {
 
 const readWorldLifecycle = () => getWorldStoreSnapshot().lifecycle;
 
+/** 떠나려는 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. */
+const STAND_LIMIT_MS = 300;
+
 type WorldAdmiralHandoffPhase = "console" | "to-world" | "world" | "to-console";
 
 /** 사진이나 관전 화면에는 제독을 얹지 않는다. */
@@ -209,6 +212,9 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const [chatAvatarHeld, setChatAvatarHeld] = useState(false);
   const chatAvatarHeldRef = useRef(chatAvatarHeld);
   chatAvatarHeldRef.current = chatAvatarHeld;
+  /** 떠 있는 제독이 마지막으로 선 자세를 알린 `selectionNonce`와, 그 소식을 기다리는 채팅 열기 비행. */
+  const stoodNonceRef = useRef(-1);
+  const standWaiterRef = useRef<(() => void) | null>(null);
   const [closingChat, setClosingChat] = useState(false);
   /** 숨긴 제독의 창은 날아갈 제독이 없어 제자리에서 흐려지기만 한다. */
   const [fadingChat, setFadingChat] = useState(false);
@@ -664,7 +670,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
       }
     }
     const drawn = runtimeRef.current?.getPerfStats().admiral;
-    if (drawn) return { x: drawn.hitX, y: drawn.hitY, actorSize: drawn.actorSizePx };
+    if (drawn) return { x: drawn.hitX, y: drawn.restY, actorSize: drawn.actorSizePx };
     const button = layerRef.current?.querySelector<HTMLElement>(".console-admiral-still");
     if (button) return { x: button.offsetLeft + button.offsetWidth / 2, y: button.offsetTop + button.offsetHeight / 2, actorSize: button.offsetHeight };
     const bounds = computeSafeRoamBounds(width, height, preferences.actorSize);
@@ -771,6 +777,22 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     setDecked(false);
   }
 
+  /** 떠 있는 제독이 하던 몸짓을 접고 설 때까지 비행 아바타를 붙든다. 보이는 제독이 없으면 기다릴 것도 없다. */
+  const handleChatHopLeaving = useCallback((): Promise<void> | undefined => {
+    standWaiterRef.current?.();
+    if (deckedRef.current || chatAvatarHeldRef.current || stoodNonceRef.current === store.get().selectionNonce) return undefined;
+    if (!runtimeRef.current?.getPerfStats().admiral) return undefined;
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        window.clearTimeout(timer);
+        if (standWaiterRef.current === finish) standWaiterRef.current = null;
+        resolve();
+      };
+      const timer = window.setTimeout(finish, STAND_LIMIT_MS);
+      standWaiterRef.current = finish;
+    });
+  }, [store]);
+
   const handleChatHopDrawn = useCallback((): void => {
     if (chatHopRef.current.phase !== "open" || chatHopRef.current.seq !== chatHopSeqRef.current) return;
     chatAvatarHeldRef.current = true;
@@ -859,6 +881,10 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   const callbacks = useMemo<CompanionOverlayHostCallbacks>(() => ({
     onTalk: send,
+    onStood(nonce) {
+      stoodNonceRef.current = nonce;
+      standWaiterRef.current?.();
+    },
     onOpenFlow: () => openFleetFlow(),
     onResumeWriting: focusAdmiralComposer,
     onPositionChange(position, at) {
@@ -1046,6 +1072,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
         shellRef={popoverRef}
         request={chatHopRequest}
         admiralFace={admiralFace}
+        onLeaving={handleChatHopLeaving}
         onDrawn={handleChatHopDrawn}
         onLanded={handleChatHopLanded}
         onGone={handleChatHopGone}

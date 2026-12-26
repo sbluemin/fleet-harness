@@ -47,7 +47,7 @@ import { refreshObjectiveArchive } from "../integration/objective-archive.js";
 import { matchesShortcutCommand } from "../integration/shortcut-bindings.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { pictureOf } from "./companion-partner-header.js";
-import { avatarSpotIn, CompanionChatHop, standingAdmiralHopSpot, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
+import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
@@ -1216,7 +1216,6 @@ function CompanionChatApp({
             request={hopRequest}
             admiralFace={lastAdmiralFaceRef.current}
             standRef={standRef}
-            homeSpot={standingAdmiralHopSpot}
             acrossWindows
             onLeaving={() => onChatHop?.({ phase: "leaving", seq: hopPlace.seq })}
             onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}

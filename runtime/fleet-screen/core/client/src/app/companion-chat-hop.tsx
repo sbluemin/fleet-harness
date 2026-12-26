@@ -46,19 +46,11 @@ export function claimChatOpenHopForWelcome(): boolean {
   return activeOpenHopCount > 0;
 }
 
-/** 떠 있던 제독 3D 아바타의 발 중앙 좌표와 캔버스 크기.
- * `AdmiralAvatar` 캔버스는 아래 여백이 있어, `anchor.y`(몸 중심)에서 `size * 0.26`만큼 더 내려야 실제 몸이 겹친다. */
-export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
-  const actorSize = anchor.actorSize ?? 45;
-  const size = Math.round(actorSize * 1.63);
-  return { x: anchor.x, y: anchor.y + actorSize * 0.42 + size * 0.26, size };
-}
-
 /**
- * 선 자세로 돌아온 제독과 겹쳐 설 자리. 두 그림의 원근이 달라 `floatingAdmiralHopSpot`은 몸이 5%쯤 작고 조금 아래에 선다.
- * 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
+ * 떠 있던 제독의 선 자세와 겹쳐 설 발 중앙 좌표와 캔버스 크기.
+ * 두 그림은 여백과 원근이 다르다. 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
  */
-export function standingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
+export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
   const actorSize = anchor.actorSize ?? 45;
   return { x: anchor.x, y: anchor.y + actorSize * 0.8, size: Math.round(actorSize * 1.707) };
 }
@@ -182,8 +174,6 @@ export interface CompanionChatHopProps {
   readonly admiralFace: AdmiralAvatarProps;
   /** 열기 비행이 그려질 때까지 세워 둘 모습. 있으면 거기서 뜬다. */
   readonly standRef?: RefObject<ChatHopStand | null> | undefined;
-  /** 떠 있던 제독의 자리에 비행 아바타를 세우는 법. 기본은 `floatingAdmiralHopSpot`이다. */
-  readonly homeSpot?: ((anchor: CompanionPlacementAnchor) => AvatarHopSpot) | undefined;
   /** 떠 있던 제독이 다른 창에 있다. 두 창은 따로 화면에 오르므로 이 창의 그림이 오른 것을 확인하고 넘겨준다. */
   readonly acrossWindows?: boolean | undefined;
   /**
@@ -207,7 +197,6 @@ export function CompanionChatHop({
   request,
   admiralFace,
   standRef,
-  homeSpot: spotOf = floatingAdmiralHopSpot,
   acrossWindows = false,
   onLeaving,
   onDrawn,
@@ -478,8 +467,8 @@ export function CompanionChatHop({
       return;
     }
 
-    const homeSpot = spotOf(anchor);
-    const readHomeSpot = (): AvatarHopSpot | null => (anchorRef.current ? spotOf(anchorRef.current) : null);
+    const homeSpot = floatingAdmiralHopSpot(anchor);
+    const readHomeSpot = (): AvatarHopSpot | null => (anchorRef.current ? floatingAdmiralHopSpot(anchorRef.current) : null);
     if (!calm && !hopRef.current) {
       placeActorBase({ x: homeSpot.x, y: homeSpot.y, size: MAX_ACTOR_CANVAS_PX });
       hopRef.current = createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
