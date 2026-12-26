@@ -1025,7 +1025,7 @@ export function mountDesktopCompanionChat(
       if (slotsHandle.isAllowedConnectionId(connectionId)) void bridge.companion.talk({ event: { type: "chat" }, connectionId }).catch(() => undefined);
     },
     onOpenMainWindow: ({ screen, ...target }) => {
-      if (!slotsHandle.isAllowedConnectionId(target.connectionId)) return;
+      if (target.connectionId !== undefined && !slotsHandle.isAllowedConnectionId(target.connectionId)) return;
       void bridge.companion.openMainWindow?.({ ...target, ...screen }).catch(() => undefined);
     },
   });

@@ -9,7 +9,7 @@ export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 /** 채팅 안의 입력창과 같은 폭. */
 export const ADMIRAL_QUICK_WIDTH = 352;
-export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
+export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 112;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
@@ -196,10 +196,17 @@ export interface AdmiralWaysPlacement {
   readonly y: number;
 }
 
-/** '채팅 열기'와 '콘솔 열기'가 함께 선 팝오버의 크기. */
-export const ADMIRAL_WAYS_SIZE = { width: 156, height: 34 } as const;
+/** '채팅', '플로우', '콘솔'이 함께 선 팝오버의 크기. */
+export const ADMIRAL_WAYS_SIZE = { width: 210, height: 34 } as const;
 
-/** 두 갈래 팝오버가 설 자리. `workArea` 왼쪽 위에서 잰다. */
+/** 팝오버에 놓인 단추 수에 맞춘 폭. */
+export function admiralWaysWidth(count: number): number {
+  if (count >= 3) return ADMIRAL_WAYS_SIZE.width;
+  if (count === 2) return 156;
+  return 84;
+}
+
+/** 팝오버가 설 자리. `workArea` 왼쪽 위에서 잰다. */
 export function computeAdmiralWaysPlacement(
   workArea: Pick<CompanionPlacementArea, "width" | "height">,
   anchor: CompanionPlacementAnchor,
@@ -210,7 +217,10 @@ export function computeAdmiralWaysPlacement(
   const radius = actorRadius(anchor);
   const clampX = (x: number): number => Math.round(Math.max(edge, Math.min(workArea.width - edge - width, x)));
   if (standsLow({ x: 0, y: 0, ...workArea }, anchor)) {
-    return { side: "below", x: clampX(anchor.x - width / 2), y: Math.round(Math.min(workArea.height - 6 - height, anchor.y + radius + 14)) };
+    const belowY = anchor.y + radius + 14;
+    if (belowY + height <= workArea.height - 6) {
+      return { side: "below", x: clampX(anchor.x - width / 2), y: Math.round(belowY) };
+    }
   }
   const gap = radius + 12;
   const left = anchor.x - gap - width;
@@ -218,7 +228,11 @@ export function computeAdmiralWaysPlacement(
   const x = anchor.x > workArea.width / 2
     ? left >= edge ? left : right
     : right + width <= workArea.width - edge ? right : left;
-  return { side: x < anchor.x ? "left" : "right", x: clampX(x), y: Math.round(Math.max(edge, anchor.y - height / 2 - 4)) };
+  return {
+    side: x < anchor.x ? "left" : "right",
+    x: clampX(x),
+    y: Math.round(Math.max(edge, Math.min(workArea.height - edge - height, anchor.y - height / 2 - 4))),
+  };
 }
 
 export const COMPANION_CHAT_EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;

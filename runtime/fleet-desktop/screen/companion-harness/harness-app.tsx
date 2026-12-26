@@ -530,7 +530,7 @@ export function HarnessApp() {
           </h2>
           {bridgeSnapshot?.lastConsoleTarget && (
             <div data-testid="harness-console-target">
-              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.surface}
+              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId ?? (isKo ? "현재 창" : "last")} / {bridgeSnapshot.lastConsoleTarget.surface ?? (isKo ? "그대로" : "keep")}
             </div>
           )}
           <div className="companion-harness-stat-grid">

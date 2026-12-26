@@ -1440,10 +1440,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           t={t}
           boxRef={waysBoxRef}
           onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
-          onConsole={callbacks?.onOpenFlow && (() => chooseWay(() => {
+          onFlow={callbacks?.onOpenFlow && (() => chooseWay(() => {
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
             tell({ type: "console" });
             if (connectionId) callbacks.onOpenFlow?.(connectionId);
+          }))}
+          onConsole={callbacks?.onOpenConsoleWindow && (() => chooseWay(() => {
+            tell({ type: "console" });
+            callbacks.onOpenConsoleWindow?.();
           }))}
           onLeave={leaveWays}
         />
