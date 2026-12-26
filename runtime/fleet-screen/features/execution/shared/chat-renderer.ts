@@ -101,7 +101,7 @@ export interface AgentConversationProps {
   /** Bring this entry into view and mark it briefly. A new `nonce` repeats the request for the same entry. */
   readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly align?: "center" | "top"; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
   /** The speaker identifies the owning Commodore in multi-participant rooms. */
-  readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string) => void) | undefined;
+  readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string, entryId?: string) => void) | undefined;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
   readonly openBoardAction?: { readonly label: string; readonly open: (entry: Extract<GroupTimelineEntry, { kind: "board-action" }>) => void } | null;
   /** Render Commodore consultations, human questions and runtime alerts as cards. */

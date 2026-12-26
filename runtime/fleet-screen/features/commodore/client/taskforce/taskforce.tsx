@@ -26,6 +26,8 @@ import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreFileTarget, commodoreConversationRenderer } from "../commodore-state.js";
+import { getConversationSurface, setTaskforceOrigin } from "../../../workspace/client/conversation/conversation-surface-store.js";
+import { getSideBarState } from "../../../workspace/client/sidebar/objective-records-side-bar-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -639,10 +641,14 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     }
     return grouped;
   }, [entries, bySeq]);
-  const openReport = useCallback((objectiveId: string, owner?: string) => {
+  const openReport = useCallback((objectiveId: string, owner?: string, entryId?: string) => {
     if (owner && onOpenReportDetail) onOpenReportDetail(owner, objectiveId);
     else openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
-  }, [onOpenReportDetail]);
+    const surface = getConversationSurface();
+    if (entryId && owner && surface?.surfaceId === "commodore" && surface.params.commodoreId === owner && !getSideBarState().viewportCompact) {
+      setTaskforceOrigin({ taskforceId: id, seq: Number(entryId), objectiveId });
+    }
+  }, [id, onOpenReportDetail]);
   const actionTarget = useActionTargets(entries.flatMap((entry) => entry.actions?.length && entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []), language);
   const speaker = useCallback((commodoreId: string): ConversationSpeaker => {
     const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId));
