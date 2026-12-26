@@ -31,6 +31,8 @@ import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/comm
 import { CommodoreObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
 import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodore, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
+import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
+import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
@@ -38,7 +40,7 @@ import { ConversationDockHost } from "../../../../features/workspace/client/conv
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { CompanionCommodoreBody } from "./companion-commodore.js";
+import { CompanionCommodoreBody, CompanionTaskforceBody } from "./companion-commodore.js";
 import {
   CompanionNoticeCards,
   useCompanionApprovals,
@@ -94,7 +96,7 @@ function focusPartnerComposer(stage: HTMLElement | null): () => void {
   let frame = 0;
   let left = COMPOSER_FRAMES;
   const look = (): void => {
-    const field = stage.querySelector<HTMLElement>('.objectives-commodore-foot :is([contenteditable="true"], textarea)');
+    const field = stage.querySelector<HTMLElement>(':is(.objectives-commodore-foot, .taskforce-foot) :is([contenteditable="true"], textarea)');
     if (field) field.focus({ preventScroll: true });
     else if (--left > 0) frame = requestAnimationFrame(look);
   };
@@ -127,12 +129,15 @@ function CompanionAdmiralStageContent({
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
-  /** 지금 말하는 사령관. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
+  /** 지금 말하는 사령관이나 태스크포스. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
   const [picked, setPicked] = useState<string | null>(null);
   const chatting = enabled && snap.installed && talk.form === "chat";
   if (picked !== null && !chatting) setPicked(null);
   const partners = useCompanionPartners(picked);
-  const partnerId = picked !== null && partners.some(({ id }) => id === picked) ? picked : null;
+  const partner = partners.find(({ id }) => id === picked);
+  const partnerId = partner?.id ?? null;
+  const taskforceId = partner?.members ? partner.id : null;
+  const commodoreId = partner?.members ? null : partnerId;
   if (picked !== null && partnerId === null && partners.length > 0) setPicked(null);
   // 제독과 아직 나눈 말이 없는 첫 화면은 가운데 제독이 대신한다. 사령관과의 대화는 비어 있어도 돌아갈 길을 남긴다.
   const headed = chatting && (partnerId !== null || hasVisibleAdmiralTranscript(snap));
@@ -324,11 +329,11 @@ function CompanionAdmiralStageContent({
   };
 
   const ct = getCommodoreT(language);
-  const { view: partnerView } = useCommodore(partnerId);
-  const partnerName = useCommodoreName(partnerId ?? "", ct);
+  const { view: partnerView } = useCommodore(commodoreId);
+  const partnerName = useCommodoreName(commodoreId ?? "", ct);
   const session = partnerId === null
     ? admiralContextSession(t("admiral.name"), snap.state?.run.context, language)
-    : commodoreContextSession(partnerId, partnerName, partnerView?.run?.context, ct);
+    : commodoreId === null ? null : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
   const star = snap.state?.star;
   const admiralFace: AdmiralAvatarProps = {
     state: star?.state ?? "idle",
@@ -337,7 +342,9 @@ function CompanionAdmiralStageContent({
   };
   const partnerRail = useMemo<ContextRailScope>(() => partnerId === null
     ? ADMIRAL_RAIL_SCOPE
-    : { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }, [partnerId]);
+    : taskforceId === null
+      ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }
+      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [partnerId, taskforceId]);
   // 고른 사령관의 검토는 그 대화의 입력창 위에 선다. 두 번 나오지 않게 여기서는 뺀다.
   const otherReviews = useMemo(() => reviews.items.filter((objective) => objective.commodoreId !== partnerId), [partnerId, reviews.items]);
   const showLaunch = useCallback(() => {
@@ -353,7 +360,8 @@ function CompanionAdmiralStageContent({
     areaWidth,
     // 작전 패널과 같은 폭으로 서서 상대를 바꿔도 대화의 폭이 흔들리지 않는다.
     widthKey: ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY,
-    openObjective: (objectiveId) => navigation.openObjective?.(objectiveId, partnerId),
+    openObjective: (objectiveId, ownerId = partnerId) => navigation.openObjective?.(objectiveId, ownerId),
+    openCommodore: setPicked,
     openFlow: openFlow && ((searchQuery) => openFlow(partnerId, searchQuery)),
   }, [areaWidth, dockStageWidth, isDrawerViewport, navigation, openFlow, panelOpen, partnerId]);
 
@@ -388,7 +396,7 @@ function CompanionAdmiralStageContent({
           ) : null}
           <ContextRailHost
             scope={partnerRail}
-            headerSessionId={headed ? session.id : undefined}
+            headerSessionId={headed ? session?.id : undefined}
             hidden={!enabled || !snap.installed}
           >
             <div className="conversation-body is-surface">
@@ -409,7 +417,9 @@ function CompanionAdmiralStageContent({
                   />
                   {partnerId === null
                     ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
-                    : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
+                    : taskforceId !== null
+                      ? <CompanionTaskforceBody key={taskforceId} taskforceId={taskforceId} language={language} navigation={navigation} />
+                      : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
                 </>
               ) : (
                 <p className="companion-chat-empty" role="status">
@@ -425,7 +435,9 @@ function CompanionAdmiralStageContent({
         </div>
         {!enabled || !snap.installed || quick ? null : partnerId === null
           ? <AdmiralActivityPanel language={language} />
-          : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
+          : taskforceId !== null
+            ? <TaskforceActivityPanel id={taskforceId} language={language} />
+            : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
       </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
   );

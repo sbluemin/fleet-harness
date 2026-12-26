@@ -271,9 +271,11 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
   const { state } = useTaskforce(taskforceId ?? "");
   const members = state?.members;
+  const panelHost = useContext(CommodorePanelHostContext);
   const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
     ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
     : undefined;
+  const openMember = onOpenCommodore ?? panelHost?.openCommodore;
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const activityPanelState = useTaskforceActivityPanelState(taskforceId);
   const activity = useTaskforceActivitySummary(taskforceId, members, language);
@@ -293,20 +295,20 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
           id: "open-commodore",
           label: chromeT("conversation.rail.openCommodore"),
           onPress: () => {
-            if (onOpenCommodore) onOpenCommodore(id);
+            if (openMember) openMember(id);
             else openCommodoreConversation(id);
           },
         }],
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
-  }, [members, revision, language, onOpenCommodore, chromeT]);
+  }, [members, revision, language, openMember, chromeT]);
   if (taskforceId === null || !state) return null;
 
   const tfT = taskforceT(language);
   const usesActivityPanel = !onOpenCommodore;
   void activityPanelState;
-  const activityVisible = usesActivityPanel && isTaskforceActivityPanelVisible(isDrawerViewport);
+  const activityVisible = panelHost ? panelHost.open : usesActivityPanel && isTaskforceActivityPanelVisible(isDrawerViewport);
   const activityBubbleTitle = activity.totalCount > 0
     ? tfT("taskforce.activity.bubbleCount", { n: activity.totalCount })
     : tfT("taskforce.activity.title");
@@ -327,7 +329,10 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
       badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
       dot: activity.attentionCount === 0 && activity.activeCount > 0,
       pressed: activityVisible,
-      onPress: () => toggleTaskforceActivityPanel(isDrawerViewport),
+      onPress: () => {
+        if (panelHost) panelHost.setOpen(!panelHost.open);
+        else toggleTaskforceActivityPanel(isDrawerViewport);
+      },
       separateFromSessions: true,
       bubbleTitle: activityBubbleTitle,
       bubbleDetail: activityBubbleDetail,
@@ -358,7 +363,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
 
   const extras: ContextRailExtraItem[] = [
     activityCard,
-    ...taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore, separateFromSessions: false }),
+    ...taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore: openMember, separateFromSessions: false }),
   ];
 
   // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).

@@ -44,6 +44,9 @@
 .companion-partner-side button:focus-visible,
 .companion-partner-side.is-back:focus-visible { outline: none; box-shadow: var(--focus-face); }
 
+/* 이름이 길어도 몇 명에게 가는지는 잘리지 않는다. */
+.companion-partner > .avatar-context-trigger .conversation-avatar-roster-count { flex: none; }
+
 .companion-partner-face,
 .companion-partner-row-face { display: grid; place-items: center; }
 
@@ -218,6 +221,7 @@
 }
 .companion-partner-row-face { flex: none; width: 32px; height: 32px; }
 .companion-partner-row b { flex: 0 1 auto; max-width: 58%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-bold); }
+.companion-partner-row-count { flex: none; margin-left: -4px; color: var(--text-secondary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 .companion-partner-row-last { flex: 1 1 34px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: var(--t-sm); }
 .companion-partner-row-note { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); }
 .companion-partner-row-note.is-ask { color: var(--warn-ink); }

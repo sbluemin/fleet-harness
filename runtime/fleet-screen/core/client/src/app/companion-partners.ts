@@ -5,15 +5,19 @@ import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/comm
 import { hasCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { useCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { commodoreRevision, openAsks, subscribeCommodore } from "../../../../features/commodore/client/commodore-state.js";
+import { computeTaskforceUnreadCount } from "../../../../features/commodore/client/taskforce/display-model.js";
+import { readTaskforceCursor, readTaskforces, subscribeTaskforces, useTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
 import { useConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 
-/** 제독 대화창에서 고를 수 있는 사령관 하나. */
+/** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. */
 export interface CompanionPartner {
   readonly id: string;
   readonly name: string;
+  /** 태스크포스에 있는 사령관들. 사령관 한 명이면 비운다. */
+  readonly members?: readonly string[];
   readonly state: "ask" | "new" | "running" | "idle";
   /** 마지막 말. 목록에서 무슨 대화였는지 알아보게 한다. */
   readonly last: string;
@@ -47,7 +51,7 @@ export function useCompanionPartners(viewing: string | null): readonly Companion
   const surface = useConversationSurface();
   const inConsole = surface?.surfaceId === COMMODORE_SURFACE_ID && typeof surface.params.commodoreId === "string" ? surface.params.commodoreId : null;
   const handed = useMemo(() => new Set(objectives.filter((objective) => livePersonHolds(objective).length > 0).map(({ commodoreId }) => commodoreId)), [objectives]);
-  return useMemo(() => rows.map((row): CompanionPartner => {
+  const commodores = useMemo(() => rows.map((row): CompanionPartner => {
     const id = row.commodoreId;
     const repliedAt = row.lastResponse?.at ?? 0;
     if (!seen.has(id) || id === viewing || id === inConsole) seen.set(id, repliedAt);
@@ -62,9 +66,38 @@ export function useCompanionPartners(viewing: string | null): readonly Companion
     };
     // `revision`이 질문의 변화를 알린다.
   }), [handed, inConsole, revision, rows, seen, viewing]);
+  const rooms = useTaskforces();
+  // 읽은 자리는 요약과 따로 바뀐다.
+  const unread = useSyncExternalStore(subscribeTaskforces, unreadTaskforces, unreadTaskforces);
+  return useMemo(() => {
+    const names = new Map(commodores.map(({ id, name }) => [id, name]));
+    return [...commodores, ...rooms.map((room): CompanionPartner => {
+      const { preview } = room;
+      const speaker = preview?.speaker.kind === "commodore" ? names.get(preview.speaker.commodoreId) : undefined;
+      const lastAt = preview?.at ?? room.createdAt;
+      return {
+        id: room.id,
+        name: room.name,
+        members: room.members,
+        // 멈춘 논의는 사람이 이어 주기를 기다린다.
+        state: room.chainPaused ? "ask" : room.judging.length > 0 ? "running" : unread.split(",").includes(room.id) ? "new" : "idle",
+        last: preview ? `${speaker ? `${speaker}: ` : ""}${previewPlainText(preview.text)}` : "",
+        lastAt,
+        waitingSince: lastAt,
+      };
+    })];
+  }, [commodores, rooms, unread]);
 }
 
-/** 목록을 펼친 순간 쓰던 글이 남아 있는 사령관들. */
+/** 읽지 않은 답이 있는 태스크포스들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
+function unreadTaskforces(): string {
+  return readTaskforces()
+    .filter((room) => computeTaskforceUnreadCount({ lastSeq: room.lastSeq, counts: room.counts }, readTaskforceCursor(room.id)) > 0)
+    .map(({ id }) => id)
+    .join(",");
+}
+
+/** 목록을 펼친 순간 쓰던 글이 남아 있는 상대들. */
 export function partnersWithDrafts(ids: readonly string[]): ReadonlySet<string> {
   return new Set(ids.filter((id) => hasCommodoreComposerDraft(id)));
 }

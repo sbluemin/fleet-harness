@@ -6,7 +6,11 @@ import { takeAdmiralWelcomeAvatarRect } from "../../../../features/admiral/clien
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../../features/commodore/client/commodore-header.js";
+import { taskforceAccent } from "../../../../features/commodore/client/taskforce/taskforce-accent.js";
+import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
+import { ConversationRosterPopover } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
+import { ChevronGlyph } from "../../../../foundation/ui/react.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { matchesPartnerName, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
@@ -19,7 +23,8 @@ const TEXT = {
     asks: (name: string) => `${name}, 답을 기다려요`, replied: (name: string) => `${name}, 새 답을 남겼어요`,
     more: (n: number) => `${n}명 더 보기`,
     current: "지금 상대", ask: "답 기다림", new: "새 답", running: "답하는 중", draft: "쓰던 글",
-    now: (name: string) => `이제 ${name}에게 말해요`,
+    now: (name: string) => `이제 ${name}에게 말해요`, nowRoom: (name: string, n: number) => `이제 ${name}의 ${n}명에게 함께 말해요`,
+    people: (n: number) => `${n}명`, members: (n: number) => `함께 듣는 사령관 ${n}명`, paused: "이어갈지 확인", asksRoom: (name: string) => `${name}, 논의를 이어갈지 기다려요`,
   },
   en: {
     change: (name: string) => `Talking to ${name}. Press to change`,
@@ -28,7 +33,8 @@ const TEXT = {
     asks: (name: string) => `${name} is waiting for your answer`, replied: (name: string) => `${name} left a new reply`,
     more: (n: number) => `Show ${n} more`,
     current: "Talking now", ask: "Needs answer", new: "New reply", running: "Working", draft: "Draft",
-    now: (name: string) => `Now talking to ${name}`,
+    now: (name: string) => `Now talking to ${name}`, nowRoom: (name: string, n: number) => `Now talking to all ${n} in ${name}`,
+    people: (n: number) => `${n} people`, members: (n: number) => `${n} Commodores listening`, paused: "Continue?", asksRoom: (name: string) => `${name} is waiting for you to continue`,
   },
 } as const;
 type Text = (typeof TEXT)["ko"] | (typeof TEXT)["en"];
@@ -48,15 +54,86 @@ function CommodoreFace({ id, size, name }: { readonly id: string; readonly size:
   return <CommodoreAvatar commodoreId={id} state={useCommodoreMongleState(id)} size={size} label={name} decorative figure={size === AVATAR_PX} />;
 }
 
+/** 태스크포스는 겹쳐 선 여럿으로, 사령관은 한 명으로 보인다. */
+function PartnerFace({ partner, size }: { readonly partner: CompanionPartner; readonly size: number }) {
+  return partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />;
+}
+
+/** 태스크포스의 이름표. 컨텍스트가 여럿이라 레일에 두고, 여기서는 함께 듣는 사령관을 펼친다. */
+function PartnerRosterPill({ partner, partners, text, onOpen }: {
+  readonly partner: CompanionPartner;
+  readonly partners: readonly CompanionPartner[];
+  readonly text: Text;
+  readonly onOpen: (commodoreId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const pillRef = useRef<HTMLButtonElement | null>(null);
+  const members = partner.members ?? [];
+  return (
+    <>
+      <button
+        ref={pillRef}
+        type="button"
+        className="conversation-pill conversation-avatar-pill avatar-context-trigger"
+        style={taskforceAccent}
+        data-testid="companion-partner-roster"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${partner.name} · ${text.members(members.length)}`}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="conversation-pill-details">
+          <span className="conversation-pill-title is-avatar-tone">{partner.name}</span>
+          <span className="conversation-pill-sub conversation-avatar-roster-count">· {text.people(members.length)}</span>
+          <ChevronGlyph direction="down" className="avatar-context-chevron" />
+        </span>
+      </button>
+      {open ? (
+        <ConversationRosterPopover
+          title={text.members(members.length)}
+          subtitle={partner.name}
+          entries={members.map((id) => {
+            const member = partners.find((other) => other.id === id);
+            return { id, name: member?.name ?? id.slice(0, 8), avatarKey: commodoreAvatarKey(id), role: "commodore" as const, state: member?.state === "running" ? "running" as const : "idle" as const, onPress: () => onOpen(id) };
+          })}
+          anchorRef={pillRef}
+          triggerRef={pillRef}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** 나는 그림의 틀. 몽글 하나는 그 캔버스, 태스크포스는 겹친 자리 전체다. */
+function boxOf(source: Element): DOMRect {
+  return (source.querySelector(".taskforce-stack") ?? source.querySelector("canvas") ?? source).getBoundingClientRect();
+}
+
 /** 지금 그려진 몽글을 그대로 옮겨 담은 그림. 새로 그리면 첫 장이 비어 깜빡인다. */
 function pictureOf(source: Element | null, doc: Document): HTMLCanvasElement | null {
-  const canvas = source instanceof HTMLCanvasElement ? source : source?.querySelector("canvas") ?? null;
-  if (!canvas || canvas.width === 0 || canvas.height === 0) return null;
+  const view = doc.defaultView;
+  if (!source || !view) return null;
+  const frame = boxOf(source);
+  if (frame.width <= 0 || frame.height <= 0) return null;
+  const density = Math.max(2, view.devicePixelRatio);
   const copy = doc.createElement("canvas");
-  copy.width = canvas.width;
-  copy.height = canvas.height;
+  copy.width = Math.round(frame.width * density);
+  copy.height = Math.round(frame.height * density);
   try {
-    copy.getContext("2d")?.drawImage(canvas, 0, 0);
+    const paint = copy.getContext("2d");
+    for (const canvas of source.querySelectorAll("canvas")) {
+      if (canvas.width === 0 || canvas.height === 0 || view.getComputedStyle(canvas).visibility === "hidden") continue;
+      // 움직임을 이어 붙인 큰 그림은 창으로 보이는 한 장면만 옮긴다.
+      const whole = canvas.getBoundingClientRect();
+      const shown = canvas.parentElement && view.getComputedStyle(canvas.parentElement).overflow === "hidden" ? canvas.parentElement.getBoundingClientRect() : whole;
+      const zoom = canvas.width / whole.width;
+      paint?.drawImage(
+        canvas,
+        (shown.left - whole.left) * zoom, (shown.top - whole.top) * zoom, shown.width * zoom, shown.height * zoom,
+        (shown.left - frame.left) * density, (shown.top - frame.top) * density, shown.width * density, shown.height * density,
+      );
+    }
   } catch {
     return null;
   }
@@ -85,14 +162,13 @@ function usePartnerFlight(rowRef: RefObject<HTMLElement | null>, avatarRef: RefO
     const doc = row.ownerDocument;
     const origin = row.getBoundingClientRect();
     const scale = origin.width / row.offsetWidth || 1;
-    const spot = (element: Element): Spot => {
-      const box = element.getBoundingClientRect();
+    const spot = (box: DOMRect): Spot => {
       return { x: (box.left - origin.left) / scale, y: (box.top - origin.top) / scale, size: box.width / scale };
     };
     const rising = pictureOf(source, doc);
     const leaving = pictureOf(avatar, doc);
-    const from = spot(source.querySelector("canvas") ?? source);
-    const old = spot(flying.current ?? avatar);
+    const from = spot(boxOf(source));
+    const old = spot((flying.current ?? avatar).getBoundingClientRect());
     flight.current?.stop();
     prepared.current = (fromAdmiral) => {
       const home: Spot = { x: avatar.offsetLeft, y: avatar.offsetTop, size: AVATAR_PX };
@@ -162,6 +238,8 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
     return () => { for (const animation of running) animation.cancel(); };
   }, [avatarRef, rowRef]);
 }
+
+const askText = ({ members, name }: CompanionPartner, text: Text): string => members ? text.asksRoom(name) : text.asks(name);
 
 /** 아바타에서 자라나는 목록. 열 때의 순서를 지켜, 고르는 사이 자리가 바뀌어 잘못 누르지 않게 한다. */
 function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFace, text, seedRef, onPick, onClose }: {
@@ -327,7 +405,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
           {ids.map((id, index) => {
             const partner = id === null ? null : byId.get(id)!;
             const state = id === partnerId ? null : partner?.state ?? null;
-            const note = id === partnerId ? text.current : state && state !== "idle" ? text[state] : id !== null && drafts.has(id) ? text.draft : "";
+            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : id !== null && drafts.has(id) ? text.draft : "";
             return (
               <div
                 key={id ?? "admiral"}
@@ -343,9 +421,10 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
                 onClick={() => pick(id, false)}
               >
                 <span className="companion-partner-row-face">
-                  {partner ? <CommodoreFace id={partner.id} size={32} name={partner.name} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
+                  {partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
                 </span>
                 <b>{partner?.name ?? admiralName}</b>
+                {partner?.members ? <span className="companion-partner-row-count">{text.people(partner.members.length)}</span> : null}
                 <span className="companion-partner-row-last">{partner?.last}</span>
                 <span key={note} className={`companion-partner-row-note${state ? ` is-${state}` : ""}`}>{note}</span>
               </div>
@@ -355,7 +434,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
         </div>
         {ahead && byId.has(ahead.id) ? (
           <button type="button" className="companion-partner-ahead" onClick={() => { move(ahead.id); inputRef.current?.focus({ preventScroll: true }); }}>
-            {ahead.up ? "↑" : "↓"} {text.asks(byId.get(ahead.id)!.name)}
+            {ahead.up ? "↑" : "↓"} {askText(byId.get(ahead.id)!, text)}
           </button>
         ) : null}
       </div>
@@ -371,7 +450,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   readonly language: AdmiralLanguage;
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
-  readonly session: ContextRailSession;
+  /** 이름표가 여는 컨텍스트. 태스크포스는 사령관마다 따로 있어 없다. */
+  readonly session: ContextRailSession | null;
   readonly admiralFace: AdmiralAvatarProps;
   /** 제독 쪽에 사람이 볼 일이 있다. 사령관과 말하는 동안에도 놓치지 않게 한다. */
   readonly admiralWaiting: boolean;
@@ -386,7 +466,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   const [list, setList] = useState<"open" | "closing" | null>(null);
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
   useRiseFromWelcome(rowRef, avatarRef);
-  const name = partners.find(({ id }) => id === partnerId)?.name ?? (partnerId === null ? admiralName : session.name);
+  const partner = partners.find(({ id }) => id === partnerId);
+  const name = partner?.name ?? admiralName;
 
   const close = (refocus: boolean): void => {
     setList((current) => current === "open" ? "closing" : current);
@@ -423,7 +504,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   const pointed = useRef<string | null>(null);
   const [, release] = useState(0);
   const caller = callers.find(({ id }) => id === pointed.current) ?? callers[0];
-  const callText = caller ? caller.state === "ask" ? text.asks(caller.name) : text.replied(caller.name) : "";
+  const callText = caller ? caller.state === "ask" ? askText(caller, text) : text.replied(caller.name) : "";
 
   return (
     <div className="companion-partner-host" data-list={list === "open" || undefined} data-testid="companion-partner-header">
@@ -461,10 +542,12 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           <span key={partnerId ?? "admiral"} className="companion-partner-face">
             {partnerId === null
               ? <AdmiralAvatar {...admiralFace} size={AVATAR_PX} decorative testId="admiral-header-avatar" />
-              : <CommodoreFace id={partnerId} size={AVATAR_PX} name={name} />}
+              : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
-        <AvatarContextPill key={session.id} session={session} avatarKey={partnerId === null ? null : commodoreAvatarKey(partnerId)} titleTone={partnerId !== null} />
+        {session
+          ? <AvatarContextPill key={session.id} session={session} avatarKey={partnerId === null ? null : commodoreAvatarKey(partnerId)} titleTone={partnerId !== null} />
+          : partner ? <PartnerRosterPill key={partner.id} partner={partner} partners={partners} text={text} onOpen={(id) => pick(id, null, false)} /> : null}
         {caller ? (
           <div
             key={caller.id}
@@ -479,7 +562,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
               data-testid="companion-partner-waiting"
               onClick={(event) => pick(caller.id, event.currentTarget, event.detail === 0)}
             >
-              <CommodoreFace id={caller.id} size={38} name={caller.name} />
+              <PartnerFace partner={caller} size={38} />
               <i className={`companion-partner-mark is-${caller.state}`} aria-hidden="true">{caller.state === "ask" ? "?" : null}</i>
             </button>
             {callers.length > 1 ? (
@@ -502,7 +585,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           onClose={close}
         />
       ) : null}
-      <span className="companion-partner-status" role="status">{partnerId === null ? "" : text.now(name)}</span>
+      <span className="companion-partner-status" role="status">{partner ? partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>
     </div>
   );
 }

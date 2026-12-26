@@ -1,6 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../../core/client/src/i18n/index.js";
@@ -37,6 +37,7 @@ import {
   useObjectivePanelList,
 } from "../commodore-objective-panel.js";
 import { useObjectivePanelDrawerMode } from "../commodore-objective-panel-store.js";
+import { CommodorePanelHostContext } from "../commodore-panel-host.js";
 import { loadCommodore } from "../commodore-state.js";
 import { PanelFadeSwitch } from "../panel-fade.js";
 import { ObjectiveStatusSection } from "../objective-status-section.js";
@@ -569,7 +570,9 @@ export function TaskforceActivityPanel({
   readonly language: "ko" | "en";
 }) {
   const t = taskforceT(language);
-  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const host = useContext(CommodorePanelHostContext);
+  const stage = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const panelState = useTaskforceActivityPanelState(id);
   const {
     searchQuery: query,
@@ -578,7 +581,7 @@ export function TaskforceActivityPanel({
     searchCompletedOpenOverrides,
     expandedObjectiveId,
   } = panelState;
-  const visible = isTaskforceActivityPanelVisible(isDrawerViewport);
+  const visible = host ? host.open : isTaskforceActivityPanelVisible(isDrawerViewport);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const sectionIdBase = useId();
   const summary = useTaskforceActivitySummary(id, undefined, language);
@@ -659,13 +662,11 @@ export function TaskforceActivityPanel({
   );
 
   const handleClosePanel = useCallback(() => {
-    if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
+    if (host) host.setOpen(false);
+    else if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
     else setTaskforceActivityPanelOpen(false, false);
-  }, [isDrawerViewport]);
-
-  const handleCloseDrawer = useCallback(() => {
-    closeTaskforceActivityPanelDrawer();
-  }, []);
+  }, [host, isDrawerViewport]);
+  const uncoverChat = useCallback(() => { if (isDrawerViewport) handleClosePanel(); }, [handleClosePanel, isDrawerViewport]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
@@ -674,18 +675,14 @@ export function TaskforceActivityPanel({
       setTaskforceActivityExpandedObjective(id, null);
       return;
     }
-    if (isDrawerViewport) {
-      event.stopPropagation();
-      closeTaskforceActivityPanelDrawer();
-    } else {
-      setTaskforceActivityPanelOpen(false, false);
-    }
-  }, [expandedObjectiveId, id, isDrawerViewport]);
+    if (isDrawerViewport) event.stopPropagation();
+    handleClosePanel();
+  }, [expandedObjectiveId, handleClosePanel, id, isDrawerViewport]);
 
   const handleOpenCommodore = useCallback((commodoreId: string) => {
-    if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
-    openCommodoreConversation(commodoreId);
-  }, [isDrawerViewport]);
+    uncoverChat();
+    (host?.openCommodore ?? openCommodoreConversation)(commodoreId);
+  }, [host, uncoverChat]);
 
   const handleSelectObjective = useCallback((objectiveId: string) => {
     lastRowRef.current = objectiveId;
@@ -700,13 +697,10 @@ export function TaskforceActivityPanel({
 
   const handleOpenSheetObjective = useCallback(() => {
     if (!expandedObjectiveId || !shownOwnerCommodoreId) return;
-    if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
-    openCommanderConversation(shownOwnerCommodoreId, expandedObjectiveId);
-  }, [isDrawerViewport, expandedObjectiveId, shownOwnerCommodoreId]);
-
-  const handleOpenSheetCommodore = useCallback(() => {
-    if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
-  }, [isDrawerViewport]);
+    uncoverChat();
+    if (host) host.openObjective(expandedObjectiveId, shownOwnerCommodoreId);
+    else openCommanderConversation(shownOwnerCommodoreId, expandedObjectiveId);
+  }, [expandedObjectiveId, host, shownOwnerCommodoreId, uncoverChat]);
 
   const handleSelectRelatedObjective = useCallback((targetId: string) => {
     if (!summary.objectiveOwnerById.has(targetId)) return false;
@@ -748,8 +742,9 @@ export function TaskforceActivityPanel({
       accent={taskforceAccent}
       panelMode={detailOpen ? "detail" : "list"}
       closeButtonRef={closeButtonRef}
-      onCloseDrawer={handleCloseDrawer}
+      onCloseDrawer={handleClosePanel}
       onEscape={handleEscape}
+      widthKey={host?.widthKey}
       tab={{
         id: "activity",
         label: t("taskforce.activity.title"),
@@ -867,7 +862,7 @@ export function TaskforceActivityPanel({
                   backLabel={t("taskforce.activity.backToList")}
                   autoFocusClose={autoFocusClose}
                   onClose={handleBackToList}
-                  onOpenCommodore={handleOpenSheetCommodore}
+                  onOpenCommodore={uncoverChat}
                   onOpenObjective={shownOwnerCommodoreId ? handleOpenSheetObjective : undefined}
                   onSelectObjective={handleSelectRelatedObjective}
                 />

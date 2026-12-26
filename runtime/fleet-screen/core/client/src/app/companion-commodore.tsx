@@ -17,6 +17,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/com
 import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
 import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { getT } from "../../../../features/commodore/client/i18n/index.js";
+import { TaskforceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { ShareStackHost } from "../../../../foundation/share-card/index.js";
@@ -93,4 +94,15 @@ export function CompanionCommodoreBody({ commodoreId, language, navigation }: {
       ) : null}
     />
   );
+}
+
+/** 제독 대화창에서 고른 태스크포스의 대화. 받는 사람은 입력창 위 줄이 알린다. */
+export function CompanionTaskforceBody({ taskforceId, language, navigation }: {
+  readonly taskforceId: string;
+  readonly language: "en" | "ko";
+  readonly navigation: AdmiralNavigationOverrides;
+}) {
+  const chatWidth = useCommodoreChatWidth();
+  const openObjective = useCallback((commodoreId: string, objectiveId: string) => navigation.openObjective?.(objectiveId, commodoreId), [navigation]);
+  return <TaskforceBody id={taskforceId} language={language} chatWidth={chatWidth} onOpenReportDetail={openObjective} onOpenBoardAction={openObjective} />;
 }
