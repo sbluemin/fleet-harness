@@ -179,16 +179,6 @@ export interface CommodoreReferenceInputProps {
 
 /* ── 순수 판정 ─────────────────────────────────────────────────────── */
 
-/** 채팅 컴포저 덱의 '@' 규칙(readAgentToken)과 같다 — 같은 글자에 두 규칙을 두면 표면마다 다르게 눕는다. */
-export function readReferenceToken(value: string, caret: number): { readonly at: number; readonly query: string } | null {
-  const at = value.lastIndexOf("@", caret - 1);
-  if (at < 0 || at >= caret) return null;
-  if (at > 0 && !/\s/.test(value[at - 1] ?? "")) return null;
-  const query = value.slice(at + 1, caret);
-  if (/[\s@]/.test(query)) return null;
-  return { at, query };
-}
-
 function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
   if (ref.kind === "tool" || ref.kind === "tab") return inlineToolRef(ref, ref.title);
   if (ref.kind === "peerObjective") {
