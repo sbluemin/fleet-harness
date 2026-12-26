@@ -42,6 +42,10 @@ const HIDE_SEEK_RECORD_ID = "hide_seek:found" as const;
 const GIGGLE_REVEAL_RADIUS = 6.5;
 const FARM_COMPANION_NEAR_DIST = 38;
 const DISTANT_MONGGLE_THRESHOLD = 32;
+const HIDE_SETTLE_PLAYER_MIN_DIST = 20;
+const LEAVE_FARM_CANCEL_DIST = 148;
+const FARM_PROPS_SHOW_DIST = 125;
+const FARM_PROPS_HIDE_DIST = 145;
 const SIT_REFRESH_INTERVAL_SEC = 6.5;
 
 const EMPTY_SPOTS: readonly WorldActivitySpot[] = Object.freeze([]);
@@ -66,8 +70,8 @@ function syncDynamicFindSpot(): void {
       z: currentRound.targetWorldZ,
       radius: HIDE_SEEK_INTERACT_FIND_RADIUS,
       prompt: {
-        ko: "E · 찾았다!",
-        en: "E · Found you!",
+        ko: "찾았다!",
+        en: "Found you!",
       },
       icon: "sparkle",
       tone: "amber",
@@ -85,6 +89,7 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
   const stagingWorldZ = farm.z + SUNFLOWER_BARN_STAGING.lz;
 
   const props = createHideSeekProps(signWorldX, signWorldY, signWorldZ);
+  props.root.visible = false;
   let activeLease: WorldMonggleLease | null = null;
   let relocatedOrigin: { readonly x: number; readonly z: number } | null = null;
   let sitRefreshElapsed = 0;
@@ -187,7 +192,12 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
       : Number.POSITIVE_INFINITY;
 
     if (distToTarget > 1.2) {
-      // If a barn wall or fence slowed the straight walk, settle at the target spot once away from the player.
+      // Burst golden sunflower petals as the monggle ducks deep into the rows so the dive feels natural.
+      if (curPos) {
+        const curY = ctx.getGroundHeight(curPos.x, curPos.z);
+        ctx.spawnBurst(curPos.x, curY + 0.95, curPos.z, 0xfacc15, 22);
+        ctx.spawnBurst(curPos.x, curY + 1.25, curPos.z, 0xfde047, 14);
+      }
       activeLease.placeAt(currentRound.targetWorldX, currentRound.targetWorldZ, {
         faceX: playerX,
         faceZ: playerZ,
@@ -198,6 +208,9 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
     const hx = finalPos?.x ?? currentRound.targetWorldX;
     const hz = finalPos?.z ?? currentRound.targetWorldZ;
     const hy = ctx.getGroundHeight(hx, hz);
+    if (distToTarget > 1.2) {
+      ctx.spawnBurst(hx, hy + 1.0, hz, 0xfacc15, 10);
+    }
 
     currentRound = {
       ...transitionHideSeekToSeeking(currentRound),
@@ -243,18 +256,24 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
 
   return {
     root: props.root,
-    culling: {
-      x: farm.x,
-      z: farm.z,
-      showDistance: 125,
-      hideDistance: 145,
-    },
     update(frame) {
-      props.update(frame.elapsed, frame.playerX, frame.playerZ, ctx.isReducedMotion());
+      const camDistFromFarm = Math.hypot(frame.cameraX - farm.x, frame.cameraZ - farm.z);
+      const propLimit = props.root.visible ? FARM_PROPS_HIDE_DIST : FARM_PROPS_SHOW_DIST;
+      props.root.visible = camDistFromFarm <= propLimit;
+      if (props.root.visible) {
+        props.update(frame.elapsed, frame.playerX, frame.playerZ, ctx.isReducedMotion());
+      }
 
       if (currentRound.phase === "idle") return;
       if (activeLease && !activeLease.active) {
         clearRound(false);
+        return;
+      }
+
+      // Quietly end the round (no toast) if the Admiral leaves Sunflower Farm with margin past the 104m border.
+      const playerDistFromFarm = Math.hypot(frame.playerX - farm.x, frame.playerZ - farm.z);
+      if (playerDistFromFarm > LEAVE_FARM_CANCEL_DIST) {
+        clearRound(true, true);
         return;
       }
 
@@ -271,7 +290,7 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
 
         if (
           distToTarget <= 1.2 ||
-          (currentRound.phaseElapsedSec >= HIDE_SEEK_HIDE_SETTLE_SEC && distToPlayer >= 11) ||
+          (currentRound.phaseElapsedSec >= HIDE_SEEK_HIDE_SETTLE_SEC && distToPlayer >= HIDE_SETTLE_PLAYER_MIN_DIST) ||
           currentRound.phaseElapsedSec >= HIDE_SEEK_MAX_HIDE_WAIT_SEC
         ) {
           settleIntoHiding(frame.playerX, frame.playerZ);
@@ -386,8 +405,8 @@ export const sunflowerHideSeekActivity: WorldActivityDefinition = {
       lz: SUNFLOWER_HIDE_SEEK_START.lz,
       radius: SUNFLOWER_HIDE_SEEK_START.radius,
       prompt: {
-        ko: `E · ${SUNFLOWER_HIDE_SEEK_START.prompt.ko}`,
-        en: `E · ${SUNFLOWER_HIDE_SEEK_START.prompt.en}`,
+        ko: SUNFLOWER_HIDE_SEEK_START.prompt.ko,
+        en: SUNFLOWER_HIDE_SEEK_START.prompt.en,
       },
       icon: "sun",
       tone: "amber",
@@ -429,6 +448,9 @@ export const sunflowerHideSeekActivity: WorldActivityDefinition = {
       playerX: ctx.playerX,
       playerZ: ctx.playerZ,
     });
+    if (currentRound.phase !== "idle") {
+      ctx.openOverlay({ mode: "hint" });
+    }
   },
   Overlay: HideSeekOverlay,
 };

@@ -46,8 +46,8 @@ const LANDMARK_SPOTS: readonly WorldActivitySpot[] = LANDMARK_THOUGHT_REGION_ORD
     lz: spec.lz,
     radius: spec.radius,
     prompt: {
-      ko: "E · 동행 속마음 듣기",
-      en: "E · Hear Companion's Thought",
+      ko: "동행 속마음 듣기",
+      en: "Hear Companion's Thought",
     },
     icon: "sparkle",
     tone: "amber",

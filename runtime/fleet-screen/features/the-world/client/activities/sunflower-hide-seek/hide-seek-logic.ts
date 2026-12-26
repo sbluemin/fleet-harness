@@ -33,7 +33,7 @@ export interface HideSeekStartInput {
 export const HIDE_SEEK_AUTO_FIND_RADIUS = 2.65;
 export const HIDE_SEEK_INTERACT_FIND_RADIUS = 4.2;
 export const HIDE_SEEK_GIGGLE_TRIGGER_RADIUS = 10.5;
-export const HIDE_SEEK_HIDE_SETTLE_SEC = 1.65;
+export const HIDE_SEEK_HIDE_SETTLE_SEC = 2.6;
 export const HIDE_SEEK_MAX_HIDE_WAIT_SEC = 5.5;
 export const HIDE_SEEK_CELEBRATE_SEC = 3.2;
 
