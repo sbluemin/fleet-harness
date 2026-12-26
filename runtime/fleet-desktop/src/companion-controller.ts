@@ -1000,6 +1000,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatHopTimer = null;
       if (chatHopPhase !== "open") return;
       const visible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      // 앱을 켠 뒤 처음에는 3D의 첫 장이 몇 초 걸린다. 창이 제독을 그렸다고 알릴 때까지 바탕화면의 제독이 서 있는다.
+      if (visible && !chatHopDrawn) return;
       chatHopPhase = "idle";
       chatHopDrawn = visible;
       chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;

@@ -1124,6 +1124,19 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.talk({ event: { type: "close" } });
 
+      // A chat window that is slow to draw its first Admiral leaves the overlay Admiral standing past the limit.
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const slowSeq = targets.at(-1)!.hop!.seq;
+      vi.advanceTimersByTime(3_000);
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.chatHop({ phase: "drawn", seq: slowSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      controller.chatHop({ phase: "landed", seq: slowSeq });
+      expect(targets.at(-1)!.hop?.phase).toBe("idle");
+      controller.talk({ event: { type: "close" } });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      vi.advanceTimersByTime(100);
+
       // Flow opens inside the chat window without waking the Console, and enlarging it never replaces the size the person chose.
       controller.talk({ event: { type: "flow" }, connectionId: "home", anchor: { x: 1200, y: 760, actorSize: 45 } });
       const flow = targets.at(-1)!;
