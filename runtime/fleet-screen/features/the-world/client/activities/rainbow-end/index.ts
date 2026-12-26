@@ -10,27 +10,30 @@ import {
   getActiveRainbowSession,
   markRainbowReached,
   RAINBOW_ACTIVITY_ID,
+  RAINBOW_LIFETIME_SEC,
+  RAINBOW_REACHED_LINGER_SEC,
   RAINBOW_RECORD_ID,
   RAINBOW_SPOT_ID,
   RAINBOW_SPOT_RADIUS,
   RAINBOW_TEXT,
-  syncRainbowSession,
 } from "./rainbow-logic.js";
 import { createRainbowEndStage } from "./rainbow-stage.js";
 
 const EMPTY_SPOTS: readonly WorldActivitySpot[] = [];
 
 function getDynamicSpots(ctx: WorldActivityQueryContext): readonly WorldActivitySpot[] {
-  const { session } = syncRainbowSession({
-    weatherMode: ctx.weatherMode,
-    previousWeatherMode: ctx.previousWeatherMode,
-    weatherChangedAt: ctx.weatherChangedAt,
-    rainbowActive: ctx.rainbowActive,
-    currentRegionId: ctx.currentRegionId,
-    playerX: ctx.playerX,
-    playerZ: ctx.playerZ,
-  });
+  if (ctx.weatherMode !== "clear") return EMPTY_SPOTS;
+  const session = getActiveRainbowSession();
   if (!session) return EMPTY_SPOTS;
+  const nowMs = Date.now();
+  if ((nowMs - session.startedAtMs) / 1000 >= RAINBOW_LIFETIME_SEC) return EMPTY_SPOTS;
+  if (
+    session.reached
+    && session.reachedAtMs !== null
+    && (nowMs - session.reachedAtMs) / 1000 >= RAINBOW_REACHED_LINGER_SEC
+  ) {
+    return EMPTY_SPOTS;
+  }
 
   return [
     {
@@ -54,6 +57,7 @@ function createStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage 
     spawnBurst: ctx.spawnBurst,
     triggerPlayerEmote: ctx.triggerPlayerEmote,
     playSfx: ctx.playSfx,
+    setSkyRainbowSuppressed: ctx.setSkyRainbowSuppressed,
     onRainbowAppeared: () => {
       ctx.pushToast(RAINBOW_TEXT.appearedToast);
     },

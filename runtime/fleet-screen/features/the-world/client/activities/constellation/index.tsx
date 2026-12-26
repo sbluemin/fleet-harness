@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import {
   type WorldActivityDefinition,
@@ -68,14 +68,17 @@ function createStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage 
 }
 
 function ConstellationActivityOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
+  const setCameraOverrideRef = useRef(ctx.setCameraOverride);
+  setCameraOverrideRef.current = ctx.setCameraOverride;
+
   useEffect(() => {
     return () => {
-      ctx.setCameraOverride(null);
+      setCameraOverrideRef.current(null);
     };
-  }, [ctx]);
+  }, []);
 
   const handleClose = () => {
-    ctx.setCameraOverride(null);
+    setCameraOverrideRef.current(null);
     onClose();
   };
 
