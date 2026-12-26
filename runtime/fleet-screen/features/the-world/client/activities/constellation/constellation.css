@@ -1,0 +1,505 @@
+/*
+ * 단풍 천문대 별자리 잇기 망원경 오버레이 스타일 (`.the-world-constellation-` 격리).
+ * `theme.css` 및 `.the-world-root` 시맨틱 토큰 사다리만 소비한다.
+ */
+
+.the-world-constellation-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px var(--space-4) 54px calc(var(--world-sidebar-inset, 0px) + var(--space-4));
+  box-sizing: border-box;
+  background: radial-gradient(circle at 38% 50%, rgba(10, 12, 18, 0.22), rgba(8, 10, 15, 0.62) 72%);
+  z-index: 46;
+  pointer-events: auto;
+}
+
+.the-world-constellation-layout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  max-width: min(820px, 100%);
+  width: 100%;
+  min-width: 0;
+}
+
+.the-world-constellation-scope-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.the-world-constellation-scope-ring {
+  width: min(400px, calc(100vh - 200px), 100%);
+  min-width: 180px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 6px;
+  border: 2px solid color-mix(in oklab, var(--world-ink-amber, var(--warn)) 45%, white);
+  background: rgba(12, 14, 20, 0.66);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.the-world-constellation-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+}
+
+.the-world-constellation-aperture-bg {
+  fill: rgba(11, 13, 20, 0.72);
+}
+
+.the-world-constellation-reticle {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.2);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+}
+
+.the-world-constellation-bg-star {
+  fill: rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+.the-world-constellation-saved-line {
+  stroke: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 62%, white);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.the-world-constellation-saved-name {
+  fill: rgba(255, 255, 255, 0.96);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  pointer-events: none;
+}
+
+.the-world-constellation-draft-line {
+  stroke: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 74%, white);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.the-world-constellation-preview-line {
+  stroke: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 65%, white);
+  stroke-width: 1.8;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.the-world-constellation-star {
+  cursor: pointer;
+}
+
+.the-world-constellation-star:focus-visible {
+  outline: none;
+}
+
+.the-world-constellation-star-hit {
+  fill: transparent;
+}
+
+.the-world-constellation-star-halo {
+  fill: rgba(255, 255, 255, 0.26);
+  transition: opacity 140ms ease;
+}
+
+.the-world-constellation-star:hover .the-world-constellation-star-halo,
+.the-world-constellation-star.is-connected .the-world-constellation-star-halo {
+  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 55%, white);
+  opacity: 0.55;
+}
+
+.the-world-constellation-star-ring {
+  fill: none;
+  stroke: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 55%, white);
+  stroke-width: 1.8;
+}
+
+.the-world-constellation-star-core {
+  fill: white;
+}
+
+.the-world-constellation-star.is-tint-gold .the-world-constellation-star-core {
+  fill: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 46%, white);
+}
+
+.the-world-constellation-star.is-tint-blue .the-world-constellation-star-core {
+  fill: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 42%, white);
+}
+
+.the-world-constellation-star.is-tint-warm .the-world-constellation-star-core {
+  fill: color-mix(in oklab, var(--world-ink-rose, var(--coral)) 38%, white);
+}
+
+.the-world-constellation-sky-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-glass, var(--dialog-face));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-constellation-sky-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-sky-note {
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+/* ── 우측 성도 컨트롤 패널 ── */
+
+.the-world-constellation-panel {
+  width: min(332px, 44%);
+  min-width: 260px;
+  flex-shrink: 0;
+  max-height: calc(100vh - 120px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--world-read-glass-strong, var(--dialog-face));
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  box-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
+  backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  color: var(--world-hud-ink, var(--text-secondary));
+}
+
+.the-world-constellation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.the-world-constellation-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.the-world-constellation-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink, var(--text-secondary));
+  cursor: pointer;
+}
+
+.the-world-constellation-close:hover {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-seasons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.the-world-constellation-season-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-glass-sub, var(--control-rest));
+  color: var(--world-hud-ink, var(--text-secondary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.the-world-constellation-season-btn:hover {
+  background: var(--wash-hover);
+}
+
+.the-world-constellation-season-btn.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--world-read-border, var(--hairline-strong));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-constellation-now-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--positive);
+}
+
+.the-world-constellation-hint {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-constellation-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.the-world-constellation-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-constellation-editor-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.the-world-constellation-ghost-btn {
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink, var(--text-secondary));
+  cursor: pointer;
+}
+
+.the-world-constellation-ghost-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-ghost-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.the-world-constellation-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.the-world-constellation-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-field, var(--control-field));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-sm);
+  box-sizing: border-box;
+}
+
+.the-world-constellation-input:focus {
+  border-color: var(--hairline-strong);
+  outline: none;
+}
+
+.the-world-constellation-save-btn {
+  height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.the-world-constellation-save-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.the-world-constellation-save-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.the-world-constellation-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--world-read-border-subtle, var(--hairline));
+  overflow-y: auto;
+}
+
+.the-world-constellation-saved-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-empty {
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--world-read-glass-sub, var(--control-rest));
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-constellation-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-constellation-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-card, var(--control-rest));
+}
+
+.the-world-constellation-item.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--world-read-border, var(--hairline-strong));
+}
+
+.the-world-constellation-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+  text-align: left;
+}
+
+.the-world-constellation-item-main:hover {
+  background: var(--wash-hover);
+}
+
+.the-world-constellation-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-bold);
+}
+
+.the-world-constellation-item-count {
+  flex-shrink: 0;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-constellation-item-del {
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+  cursor: pointer;
+}
+
+.the-world-constellation-item-del:hover {
+  background: var(--wash-hover);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-constellation-footer {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-constellation-exit-btn {
+  width: 100%;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--world-read-chip, var(--control-rest));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.the-world-constellation-exit-btn:hover {
+  background: var(--wash-hover);
+}
+
+@media (max-width: 900px) {
+  .the-world-constellation-layout {
+    flex-direction: column;
+    justify-content: flex-start;
+    max-height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .the-world-constellation-scope-wrap {
+    flex: 0 0 auto;
+  }
+
+  .the-world-constellation-scope-ring {
+    width: min(280px, calc(100vh - 380px), 100%);
+    min-width: 180px;
+  }
+
+  .the-world-constellation-panel {
+    width: min(380px, 100%);
+    min-width: 0;
+    max-height: none;
+  }
+}
