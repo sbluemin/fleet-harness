@@ -98,12 +98,6 @@ export function isCliRuntimeInProgress(item: CliRuntimeItemDto): boolean {
   return CLI_RUNTIME_PROGRESS_PHASES.includes(item.action.phase);
 }
 
-/** 설치된(버전을 읽을 수 있는) 런타임 수 — 탭 머리 `installed/3` 숫자. */
-export function countInstalledCliRuntimes(snapshot: CliRuntimesSnapshotDto | null): { readonly installed: number; readonly total: number } | null {
-  if (!snapshot) return null;
-  return { installed: snapshot.runtimes.filter((item) => item.status !== "missing").length, total: snapshot.runtimes.length };
-}
-
 function isSnapshot(value: unknown): value is CliRuntimesSnapshotDto {
   const data = value as Partial<CliRuntimesSnapshotDto> | null;
   return Boolean(data) && typeof data === "object" && typeof data!.canManage === "boolean" && Array.isArray(data!.runtimes)

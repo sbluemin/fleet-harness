@@ -379,19 +379,6 @@ export function commodoreConversationLiveEntries(t: T, entries: readonly Commodo
   return messages.length ? [...confirmed, ...messages] : confirmed;
 }
 
-
-/** 문맥 토큰을 사람이 읽는 크기로(1.2k·750k·1M). */
-export function formatContextTokens(tokens: number): string {
-  if (tokens < 1_000) return String(Math.round(tokens));
-  if (tokens >= 1_000_000) {
-    const millions = tokens / 1_000_000;
-    const text = millions < 10 ? millions.toFixed(1) : String(Math.round(millions));
-    return `${text.endsWith(".0") ? text.slice(0, -2) : text}M`;
-  }
-  const thousands = tokens / 1_000;
-  return thousands < 10 ? `${thousands.toFixed(1)}k` : `${Math.round(thousands)}k`;
-}
-
 /** 도구 action 낱말과 보드 행위 kind 의 대응표 — 다른 행위나 실패 호출이 이웃 행위의 `why` 를 잘못 물려받지 않게 거른다. */
 const TOOL_ACTION_BOARD_KINDS: Readonly<Record<string, readonly string[]>> = {
   commence: ["commence"],
