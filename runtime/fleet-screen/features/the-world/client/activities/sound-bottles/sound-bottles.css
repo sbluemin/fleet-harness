@@ -1,0 +1,261 @@
+/*
+ * 전 명소 소리병 오버레이 스타일.
+ * 모든 색·활자·굵기는 theme.css 및 .the-world-root 시맨틱 토큰만 소비한다.
+ */
+
+.the-world-soundbottle-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px var(--space-4) 54px calc(var(--world-sidebar-inset, 0px) + var(--space-4));
+  background: transparent;
+  pointer-events: auto;
+}
+
+.the-world-soundbottle-sheet {
+  width: min(580px, 100%);
+  max-height: min(84vh, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--world-read-glass-strong, var(--dialog-face));
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  box-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  color: var(--world-hud-ink, var(--text-secondary));
+  overflow-y: auto;
+}
+
+.the-world-soundbottle-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.the-world-soundbottle-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-soundbottle-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-soundbottle-title {
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-soundbottle-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--control-rest);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  cursor: pointer;
+}
+
+.the-world-soundbottle-close:hover {
+  background: var(--control-rest-hover);
+  border-color: var(--control-hover-rim);
+}
+
+.the-world-soundbottle-close:focus-visible,
+.the-world-soundbottle-btn:focus-visible,
+.the-world-soundbottle-stop-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-soundbottle-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.the-world-soundbottle-pill,
+.the-world-soundbottle-now-playing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-card, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-soundbottle-now-playing {
+  background: var(--world-hud-glass-active, var(--control-wash));
+  border-color: var(--world-read-border, var(--hairline-strong));
+}
+
+.the-world-soundbottle-stop-btn {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--control-rest);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-soundbottle-stop-btn:hover {
+  background: var(--control-rest-hover);
+}
+
+.the-world-soundbottle-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--control-tint-fill);
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-soundbottle-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.the-world-soundbottle-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--world-read-card, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-soundbottle-row.is-locked {
+  opacity: 0.72;
+}
+
+.the-world-soundbottle-row.is-playing,
+.the-world-soundbottle-row.is-highlight {
+  border-color: var(--control-open-rim);
+  background: var(--world-read-card-hover, var(--control-rest-hover));
+}
+
+.the-world-soundbottle-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--world-read-glass-sub, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-soundbottle-glyph {
+  display: block;
+}
+
+.the-world-soundbottle-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.the-world-soundbottle-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-soundbottle-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-soundbottle-region {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-soundbottle-desc {
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink, var(--text-secondary));
+}
+
+.the-world-soundbottle-actions {
+  flex-shrink: 0;
+}
+
+.the-world-soundbottle-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  background: var(--control-rest);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-soundbottle-btn:hover:not(.is-primary) {
+  background: var(--control-rest-hover);
+  border-color: var(--control-hover-rim);
+}
+
+.the-world-soundbottle-btn.is-primary {
+  background: var(--brass);
+  border-color: transparent;
+  color: var(--text-on-brass);
+}
+
+.the-world-soundbottle-btn.is-primary:hover {
+  filter: brightness(1.08);
+}
+
+.the-world-soundbottle-undiscovered {
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-soundbottle-footer {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}

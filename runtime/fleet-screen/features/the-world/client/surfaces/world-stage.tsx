@@ -7348,6 +7348,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldActivityHost
             locale={locale}
             suppressed={store.photoMode || anyModalOpen}
+            weatherMode={store.weatherMode}
+            timeMode={store.timeMode}
             activeSession={activeActivitySession}
             activeActivity={activeOverlayActivity}
             actionCtx={activeOverlayActionCtx}
@@ -7589,7 +7591,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             controlsGuideOpen={controlsGuideOpen}
             debugPanelVisible={debugPanelVisible}
           />
-          {snapshot.villages.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode && store.interactionMode === "closed" ? (
+          {snapshot.villages.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode && store.interactionMode === "closed" && !effectiveSeat && !activeActivitySession ? (
             <section
               className="the-world-empty-welcome"
               aria-label={t("theWorld.emptyWorld.title")}

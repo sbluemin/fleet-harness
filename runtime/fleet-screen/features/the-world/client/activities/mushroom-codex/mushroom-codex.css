@@ -1,0 +1,237 @@
+/*
+ * 온천 버섯 도감 오버레이 스타일.
+ * 모든 색·활자·굵기는 theme.css 및 .the-world-root 시맨틱 토큰만 소비한다.
+ */
+
+.the-world-mushroom-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px var(--space-4) 54px calc(var(--world-sidebar-inset, 0px) + var(--space-4));
+  background: transparent;
+  pointer-events: auto;
+}
+
+.the-world-mushroom-sheet {
+  width: min(620px, 100%);
+  max-height: min(82vh, 660px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--world-read-glass-strong, var(--dialog-face));
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  box-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  color: var(--world-hud-ink, var(--text-secondary));
+  overflow-y: auto;
+}
+
+.the-world-mushroom-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.the-world-mushroom-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-mushroom-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-mushroom-title {
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-mushroom-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--control-rest);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  cursor: pointer;
+}
+
+.the-world-mushroom-close:hover {
+  background: var(--control-rest-hover);
+  border-color: var(--control-hover-rim);
+}
+
+.the-world-mushroom-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-mushroom-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.the-world-mushroom-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-card, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-mushroom-pill.is-night {
+  background: var(--world-hud-glass-active, var(--control-wash));
+  border-color: var(--world-read-border, var(--hairline-strong));
+}
+
+.the-world-mushroom-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--control-tint-fill);
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-mushroom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (max-width: 560px) {
+  .the-world-mushroom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.the-world-mushroom-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--world-read-card, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-mushroom-card.is-locked {
+  opacity: 0.78;
+}
+
+.the-world-mushroom-card.is-highlight {
+  border-color: var(--control-open-rim);
+  background: var(--world-read-card-hover, var(--control-rest-hover));
+}
+
+.the-world-mushroom-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.the-world-mushroom-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--world-read-glass-sub, var(--control-rest));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
+}
+
+.the-world-mushroom-glyph {
+  display: block;
+}
+
+.the-world-mushroom-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.the-world-mushroom-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.the-world-mushroom-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-mushroom-time-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  background: var(--control-rest);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-mushroom-time-tag.is-night-only {
+  background: var(--control-wash);
+  color: var(--world-ink-cerulean, var(--aurora-ink));
+}
+
+.the-world-mushroom-counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
+
+.the-world-mushroom-note {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink, var(--text-secondary));
+}
+
+.the-world-mushroom-footer {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted, var(--text-tertiary));
+}
