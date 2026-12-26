@@ -508,6 +508,50 @@
   .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 }
 
+.companion-chat-close {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  -webkit-app-region: no-drag;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  /* 대화가 머리 아래로 지나가도 단추가 글과 겹쳐 보이지 않는다. */
+  background: var(--canvas-abyss);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.companion-chat-close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.companion-chat-close:hover {
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)) var(--canvas-abyss);
+  color: var(--text-primary);
+}
+
+.companion-chat-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* 입안 무대에는 '대화로'가 있고, 실수로 닫지 않도록 닫기 단추를 두지 않는다. */
+.companion-chat-card:has(.admiral-stage-root) > .companion-chat-close {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .companion-chat-close:focus-visible { outline: 2px solid Highlight; }
+}
+
 .companion-chat-edge {
   /* 대화와 입안 무대의 머리 위에서도 창 이동보다 크기 조절이 먼저다. */
   -webkit-app-region: no-drag;

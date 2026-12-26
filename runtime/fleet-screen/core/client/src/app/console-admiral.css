@@ -56,48 +56,8 @@
   -webkit-app-region: no-drag;
 }
 
-.console-admiral-close {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  /* 대화가 머리 아래로 지나가도 단추가 글과 겹쳐 보이지 않는다. */
-  background: var(--canvas-abyss);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.console-admiral-close svg {
-  width: 12px;
-  height: 12px;
-}
-
-.console-admiral-close:hover {
-  background: linear-gradient(var(--wash-hover), var(--wash-hover)) var(--canvas-abyss);
-  color: var(--text-primary);
-}
-
-.console-admiral-close:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-/* 입안 무대에는 '대화로'가 있고, 실수로 닫지 않도록 닫기 단추를 두지 않는다. */
-.console-admiral-popover:has(.admiral-stage-root) > .console-admiral-close {
-  display: none;
-}
-
 @media (forced-colors: active) {
   .console-admiral-popover { border: 1px solid CanvasText; }
-  .console-admiral-close:focus-visible { outline: 2px solid Highlight; }
 }
 
 /* ── 월드 위의 대화창 ──
@@ -189,7 +149,7 @@
   background: linear-gradient(to bottom, color-mix(in oklab, var(--canvas-abyss) 70%, transparent), transparent);
 }
 
-:root[data-the-world-open="true"] .console-admiral-close {
+:root[data-the-world-open="true"] .companion-chat-close {
   background: var(--surface-capsule);
 }
 

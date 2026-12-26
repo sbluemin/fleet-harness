@@ -64,6 +64,7 @@ async function consoleHost() {
     async does(event: AdmiralTalkEvent) {
       await act(async () => {
         if (event.type === "outside") outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        else if (event.type === "close" && store.get().form === "chat") element.querySelector<HTMLButtonElement>(".companion-chat-close")!.click();
         // 대화 화면이 알리는 일과 제독이 알리는 일은 들어오는 문이 다르다.
         else if (event.type === "sent" || event.type === "shown" || event.type === "planning") given.chat?.onTalk(event);
         else given.stage?.callbacks?.onTalk?.(event, PLACE);

@@ -168,7 +168,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [store]);
   const close = useCallback(() => send({ type: "close" }), [send]);
 
-  // 바깥을 누르면 접는다. 누른 것은 막지 않는다. 월드에서는 빈 곳 끌기가 시점을 돌린다.
+  // 바깥 누름은 퀵 입력만 접는다. 누른 것은 막지 않는다. 월드에서는 빈 곳 끌기가 시점을 돌린다.
   useEffect(() => {
     if (!shown) return undefined;
     const onPointerDown = (event: PointerEvent): void => {

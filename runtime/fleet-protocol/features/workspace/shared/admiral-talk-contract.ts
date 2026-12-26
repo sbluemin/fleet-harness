@@ -67,7 +67,7 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
-    name: "바깥을 누르면 접히고, 기다리는 답과 못 본 답은 남는다",
+    name: "바깥을 누르면 퀵 입력만 접히고, 채팅과 기다리는 답은 남는다",
     steps: [
       { does: { type: "press" }, shows: "quick" },
       { does: { type: "sent" }, shows: "away", words: "sent" },
@@ -77,7 +77,8 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
       { does: { type: "replied" }, shows: "quick", words: "reply" },
       { does: { type: "outside" }, shows: "away", words: "passed" },
       { does: { type: "toggle-chat" }, shows: "chat" },
-      { does: { type: "outside" }, shows: "away" },
+      { does: { type: "outside" }, shows: "chat" },
+      { does: { type: "close" }, shows: "away" },
     ],
   },
   {
@@ -87,7 +88,8 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
       { does: { type: "sent" }, shows: "chat", words: "sent" },
       { does: { type: "replied" }, shows: "chat" },
       { does: { type: "sent" }, shows: "chat", words: "sent" },
-      { does: { type: "outside" }, shows: "away", words: "sent" },
+      { does: { type: "outside" }, shows: "chat", words: "sent" },
+      { does: { type: "close" }, shows: "away", words: "sent" },
       { does: { type: "silent" }, shows: "away" },
     ],
   },
@@ -110,7 +112,8 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
       { does: { type: "summon" }, shows: "chat", planning: true },
       { does: { type: "outside" }, shows: "chat", planning: true },
       { does: { type: "pick", notice: ask }, shows: "chat" },
-      { does: { type: "outside" }, shows: "away" },
+      { does: { type: "outside" }, shows: "chat" },
+      { does: { type: "close" }, shows: "away" },
     ],
   },
   {
