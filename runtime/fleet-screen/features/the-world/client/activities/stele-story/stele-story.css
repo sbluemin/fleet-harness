@@ -1,0 +1,336 @@
+/* 유적의 숲 비석 이야기 오버레이 — theme.css 시맨틱 토큰만 소비한다. */
+
+.the-world-stele-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(68vh, 460px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--surface-rim-strong);
+  box-shadow: var(--dialog-shadow);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  color: var(--text-primary);
+  z-index: var(--z-overlay);
+}
+
+.the-world-stele-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.the-world-stele-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.the-world-stele-badge {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--id-amber) 16%, var(--surface-panel-raised));
+  border: 1px solid color-mix(in oklab, var(--id-amber) 34%, var(--surface-rim));
+  color: var(--warn-ink);
+}
+
+.the-world-stele-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.the-world-stele-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.the-world-stele-count {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--id-teal) 16%, var(--surface-panel-raised));
+  color: var(--aurora-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-stele-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.the-world-stele-close {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.the-world-stele-close:hover {
+  background: var(--control-hover-fill);
+  border-color: var(--control-hover-rim);
+  color: var(--text-primary);
+}
+
+.the-world-stele-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-stele-chapters {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.the-world-stele-slot {
+  position: relative;
+  height: 40px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
+  color: var(--text-tertiary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+}
+
+.the-world-stele-slot.is-unlocked {
+  background: color-mix(in oklab, var(--id-amber) 11%, var(--surface-panel-raised));
+  border-color: color-mix(in oklab, var(--id-amber) 32%, var(--surface-rim));
+  color: var(--warn-ink);
+}
+
+.the-world-stele-slot.is-locked {
+  opacity: 0.72;
+}
+
+.the-world-stele-slot:hover:not(.is-active) {
+  background: var(--control-hover-fill);
+  border-color: var(--control-hover-rim);
+  color: var(--text-primary);
+}
+
+.the-world-stele-slot.is-active {
+  background: var(--control-wash);
+  border-color: var(--control-open-rim);
+  color: var(--text-primary);
+}
+
+.the-world-stele-slot:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-stele-slot-num {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+}
+
+.the-world-stele-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+}
+
+.the-world-stele-body.is-mystery {
+  border-style: dashed;
+}
+
+.the-world-stele-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.the-world-stele-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.the-world-stele-new {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--positive) 18%, var(--surface-panel));
+  color: var(--positive-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-stele-verse {
+  margin: 0;
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.62;
+  color: var(--text-primary);
+}
+
+.the-world-stele-mystery-label {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.the-world-stele-clue-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.the-world-stele-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-stele-next-clue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--id-teal) 9%, var(--surface-panel));
+  border: 1px solid color-mix(in oklab, var(--id-teal) 24%, var(--hairline));
+}
+
+.the-world-stele-next-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--aurora-ink);
+}
+
+.the-world-stele-next-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.the-world-stele-complete-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-stele-complete-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--warn-ink);
+}
+
+.the-world-stele-action {
+  padding: 6px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--control-hover-rim);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-stele-action:hover {
+  background: var(--control-hover-fill);
+}
+
+.the-world-stele-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-stele-complete {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.the-world-stele-epilogue {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.55;
+  color: var(--warn-ink);
+}
+
+.the-world-stele-full-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.the-world-stele-full-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+}
+
+.the-world-stele-full-name {
+  display: block;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  margin-bottom: 3px;
+}
+
+.the-world-stele-full-verse {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
+}

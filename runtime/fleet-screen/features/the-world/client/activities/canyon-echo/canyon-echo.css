@@ -1,0 +1,355 @@
+.the-world-canyon-echo {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 42;
+  width: min(360px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 15px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklch, var(--surface-panel) 88%, transparent);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 14px 36px oklch(0% 0 0 / 38%);
+  backdrop-filter: blur(14px);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  pointer-events: auto;
+}
+
+.the-world-canyon-echo-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-canyon-echo-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.the-world-canyon-echo-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in oklch, var(--id-amber) 14%, var(--surface-panel-raised));
+  border: 1px solid color-mix(in oklch, var(--id-amber) 32%, var(--hairline));
+}
+
+.the-world-canyon-echo-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.the-world-canyon-echo-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-canyon-echo-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-subtitle {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.the-world-canyon-echo-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+}
+
+.the-world-canyon-echo-badge.is-hidden-spot {
+  background: color-mix(in oklch, var(--id-cerulean) 16%, transparent);
+  color: var(--aurora-ink);
+}
+
+.the-world-canyon-echo-badge.is-new {
+  background: color-mix(in oklch, var(--positive) 16%, transparent);
+  color: var(--positive-ink);
+}
+
+.the-world-canyon-echo-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.the-world-canyon-echo-close:hover {
+  background: var(--control-rest-hover);
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-canyon-echo-wave-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  min-height: 92px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--surface-panel-raised) 76%, transparent);
+  border: 1px solid var(--hairline);
+}
+
+.the-world-canyon-echo-call-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.the-world-canyon-echo-call-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.the-world-canyon-echo-call-text {
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-replies {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-canyon-echo-reply {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--warn-ink);
+  animation: the-world-canyon-echo-ripple 0.34s ease-out both;
+}
+
+.the-world-canyon-echo-reply[data-depth="1"] {
+  padding-left: 10px;
+  opacity: 0.88;
+}
+
+.the-world-canyon-echo-reply[data-depth="2"] {
+  padding-left: 20px;
+  opacity: 0.74;
+}
+
+.the-world-canyon-echo-reply[data-depth="3"] {
+  padding-left: 28px;
+  opacity: 0.62;
+}
+
+.the-world-canyon-echo-reply[data-depth="4"] {
+  padding-left: 34px;
+  opacity: 0.52;
+}
+
+.the-world-canyon-echo-reply-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--id-amber) 72%, var(--text-primary));
+  flex: none;
+}
+
+.the-world-canyon-echo-reply-text {
+  line-height: 1.35;
+}
+
+@keyframes the-world-canyon-echo-ripple {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.the-world-canyon-echo-shouts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.the-world-canyon-echo-shout-btn {
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  font-family: var(--font-ui);
+  text-align: center;
+  cursor: pointer;
+}
+
+.the-world-canyon-echo-shout-btn:hover {
+  background: var(--control-hover-fill);
+  border-color: var(--control-hover-rim);
+}
+
+.the-world-canyon-echo-shout-btn.is-selected {
+  background: color-mix(in oklch, var(--id-amber) 16%, var(--surface-panel-raised));
+  border-color: color-mix(in oklch, var(--id-amber) 48%, var(--hairline));
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-shout-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-canyon-echo-footer {
+  display: flex;
+  align-items: center;
+}
+
+.the-world-canyon-echo-journal-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+.the-world-canyon-echo-journal-toggle:hover {
+  background: var(--control-rest-hover);
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-journal-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-canyon-echo-journal-label {
+  flex: 1;
+  text-align: left;
+}
+
+.the-world-canyon-echo-journal-count {
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+}
+
+.the-world-canyon-echo-journal-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  border-top: 1px solid var(--hairline);
+}
+
+.the-world-canyon-echo-journal-item {
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklch, var(--surface-panel-raised) 62%, transparent);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.the-world-canyon-echo-journal-item.is-current {
+  border-color: color-mix(in oklch, var(--id-amber) 48%, var(--hairline));
+  background: color-mix(in oklch, var(--id-amber) 10%, var(--surface-panel-raised));
+}
+
+.the-world-canyon-echo-journal-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-canyon-echo-journal-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+}
+
+.the-world-canyon-echo-journal-name {
+  flex: 1;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.the-world-canyon-echo-journal-status {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.the-world-canyon-echo-journal-item.is-found .the-world-canyon-echo-journal-status {
+  color: var(--positive-ink);
+}
+
+.the-world-canyon-echo-journal-note {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-canyon-echo-reply {
+    animation: none;
+  }
+}
