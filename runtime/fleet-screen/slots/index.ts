@@ -254,6 +254,8 @@ export interface DesktopCompanionShortcutState {
 export type DesktopCompanionMainWindowScreen =
   | { readonly surface: "models"; readonly section?: "pool" | "providers" }
   | { readonly surface: "admiral" }
+  /** 모든 사령관의 목표를 보는 플로우. */
+  | { readonly surface: "flow" }
   | { readonly surface: "taskforce"; readonly taskforceId: string };
 
 /** 바탕화면과 콘솔 안의 제독이 함께 쓰는 크기와 움직임. 자리는 저마다 기억한다. */

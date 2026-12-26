@@ -1,0 +1,75 @@
+import type { AdmiralEvent } from "@fleet-console/protocol/features/admiral/shared/contracts";
+
+/** 제독 곁에 띄울 말. 사람이 건넨 말, 그 말에 온 답, 답 없이 끝남이다. */
+export type AdmiralSpeech =
+  | { readonly kind: "said"; readonly text: string }
+  | { readonly kind: "replied"; readonly text: string }
+  | { readonly kind: "silent" };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * 제독 사건에서 사람의 말과 그 답을 짝짓는다.
+ * 보고와 작전 입안의 말은 저마다 보이는 곳이 있어 답으로 세지 않는다.
+ */
+export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => AdmiralSpeech | null {
+  /** 지금 흐르는 턴. 사람이 말하기 전부터 돌던 턴의 말은 그 말의 답이 아니다. */
+  let turn: string | null = null;
+  let before: string | null = null;
+  let waiting = false;
+  let text = "";
+  /** 이번 턴이 맡긴 일의 보고를 전했다. */
+  let reported = false;
+  return (event) => {
+    if (!isRecord(event)) return null;
+    if (event.op === "live") {
+      if (isRecord(event.event) && typeof event.event.turnId === "string") turn = event.event.turnId;
+      return null;
+    }
+    if (event.op !== "transcript" || !isRecord(event.entry)) return null;
+    const { entry } = event;
+    const turnId = typeof entry.turnId === "string" ? entry.turnId : null;
+    if (entry.kind === "message") {
+      if (entry.planId !== undefined || typeof entry.text !== "string") return null;
+      waiting = true;
+      before = turn;
+      text = "";
+      return { kind: "said", text: entry.text };
+    }
+    if (entry.kind === "clear") {
+      const wasWaiting = waiting;
+      waiting = false;
+      return wasWaiting ? { kind: "silent" } : null;
+    }
+    if (entry.kind !== "result") {
+      if (turnId !== null) turn = turnId;
+      if (entry.reportDelegationIds !== undefined) reported = true;
+      if (entry.kind === "text" && waiting && turnId !== before && entry.planId === undefined && entry.reportDelegationIds === undefined && typeof entry.text === "string") {
+        text = entry.text;
+      }
+      return null;
+    }
+    const answers = waiting && (turnId === null || turnId !== before);
+    const onlyReported = reported;
+    turn = null;
+    reported = false;
+    if (!answers) {
+      // 먼저 돌던 턴이 끝났다. 다음 턴부터가 이 말의 답이다.
+      before = null;
+      return null;
+    }
+    if (text) {
+      waiting = false;
+      const reply = text;
+      text = "";
+      return { kind: "replied", text: reply };
+    }
+    // 보고만 전한 턴이면 답은 다음 턴에 온다.
+    if (entry.outcome === "ok" && onlyReported) return null;
+    // 다시 보낼 말은 아직 답을 기다린다.
+    if (isRecord(entry.undelivered) && entry.undelivered.retrying === true) return null;
+    waiting = false;
+    return { kind: "silent" };
+  };
+}

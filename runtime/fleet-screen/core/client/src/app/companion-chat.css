@@ -469,3 +469,242 @@
 @media (forced-colors: active) {
   .companion-notice-cards-list > :focus { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* ── 카드 ──
+   콘솔에서는 화면 위에, 바탕화면에서는 투명한 창 안에 이 카드 하나가 선다. 퀵 입력에서 채팅으로 넓어지는 동안만 움직이고,
+   끌거나 크기를 바꿀 때는 손을 바로 따른다. */
+.companion-chat-shell.companion-chat-card {
+  position: absolute;
+  border-radius: 14px;
+}
+
+/* 움직임을 줄이면 전역 규칙이 모든 전환을 한 장짜리로 남긴다. 그러면 처음 서는 카드의 높이가 한두 장 늦는다. */
+.companion-chat-shell.companion-chat-card { transition: none; }
+
+.companion-chat-shell.companion-chat-card[data-moves]:not([data-gesture]) {
+  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
+}
+
+/* 퀵 입력의 높이는 안쪽이 스스로 펴지며 바뀐다. 카드가 따로 뒤따르면 그동안 입력창이 카드 밖에 놓인다. */
+.companion-chat-shell.companion-chat-card[data-form="quick"][data-moves]:not([data-gesture]) {
+  justify-content: flex-end;
+  transition: none;
+}
+
+/* 퀵 입력에서 넓어질 때 머리와 대화는 카드가 자란 뒤에 나온다. 먼저 나오면 아직 작은 카드에서 입력창과 겹친다. */
+.companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
+/* 대화의 여백이 아직 작은 카드에서 입력창을 아래로 밀어내지 않게 한다. 넘치는 것은 위로 간다. */
+.companion-chat-card[data-widened] .group-chat { justify-content: flex-end; }
+@keyframes companion-chat-unfold {
+  0%, 45% { opacity: 0; }
+}
+:root[data-reduce-motion="on"] .companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: none; }
+}
+
+/* 높이를 재기 전의 모습은 보이지 않는다. */
+.companion-chat-card:not([data-placed]) { opacity: 0; }
+
+:root[data-reduce-motion="on"] .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
+}
+
+.companion-chat-edge {
+  position: absolute;
+  z-index: 61;
+  touch-action: none;
+}
+
+.companion-chat-edge:is(.is-n, .is-s) { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.companion-chat-edge:is(.is-e, .is-w) { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.companion-chat-edge.is-n { top: 0; }
+.companion-chat-edge.is-s { bottom: 0; }
+.companion-chat-edge.is-e { right: 0; }
+.companion-chat-edge.is-w { left: 0; }
+.companion-chat-edge:is(.is-ne, .is-nw, .is-se, .is-sw) { width: 12px; height: 12px; }
+.companion-chat-edge.is-ne { top: 0; right: 0; cursor: nesw-resize; }
+.companion-chat-edge.is-nw { top: 0; left: 0; cursor: nwse-resize; }
+.companion-chat-edge.is-se { bottom: 0; right: 0; cursor: nwse-resize; }
+.companion-chat-edge.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+
+/* ── 퀵 입력 ──
+   채팅과 같은 화면에서 머리와 대화만 걷은 모습이다. 입력창을 새로 만들지 않아 넓어져도 쓰던 글, 커서, 조합이 이어진다.
+   사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다.
+   바탕화면 묶음은 스타일이 실리는 순서가 다르다. 카드 이름까지 붙여 순서로 지지 않게 한다. */
+.companion-chat-shell.companion-chat-card[data-form="quick"] {
+  border-radius: 22px;
+  overflow: visible;
+  background: var(--popover-face);
+  container-type: normal;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: auto;
+  overflow: visible;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(
+  .companion-chat-body,
+  .conversation-main,
+  .conversation-body,
+  .admiral-conversation-shell,
+  .objectives-commodore-conversation-stage,
+  .objectives-commodore-conversation-chat,
+  .objectives-commodore-conversation-log,
+  .group-chat
+) {
+  display: contents;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(
+  .companion-chat-pill-row,
+  .context-rail-overlay,
+  .group-chat-log,
+  .conversation-composer-top,
+  .group-chat-working,
+  .group-chat-working-track,
+  .admiral-composer-mode-note
+) {
+  display: none;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .group-chat-dock {
+  position: static;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
+
+/* 제독 쪽에서 자라며 나온다. 콘솔에서든 바탕화면의 창에서든 같은 움직임이다. */
+.companion-chat-card[data-form="quick"][data-placed] { animation: companion-quick-in 260ms var(--ease-spring); }
+@keyframes companion-quick-in {
+  from { opacity: 0; transform: translateY(8px) scale(.97); }
+}
+/* 제독 곁의 말을 눌러 폈으면 카드의 면은 그 말을 바로 덮고, 담긴 것만 떠오른다. 면까지 움직이면 뒤에 남은 말의 끝이 비어져 나온다. */
+.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) { animation: none; }
+.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: companion-quick-unfold 200ms ease-out; }
+@keyframes companion-quick-unfold {
+  from { opacity: .35; }
+}
+:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed],
+:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-card[data-form="quick"][data-placed],
+  .companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) > .companion-admiral-stage { animation: none; }
+}
+
+/* 질문 줄도 입력창과 한 면이다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell {
+  padding: 1px 1px 0;
+  border-width: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* 펼친 질문은 대화 높이의 몫으로 자라는데 퀵에는 대화가 없다. 소식과 같은 키까지 자란다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .commodore-decision-shell .commodore-decision-card { max-height: min(320px, 100vh - 180px); }
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-failure {
+  margin: 0;
+  padding: 10px 16px 4px;
+}
+
+/* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. 테두리의 색은 테마, 초점, 모드가 저마다 정하므로 굵기를 없앤다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .fc-composer-capsule.admiral-composer-with-modes {
+  padding: 1px;
+  border-width: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* 금줄과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-composer-modes { grid-column: 1 / -1; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-composer-mode-btn { flex: 1; padding-inline: 6px; }
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .companion-notice-cards {
+  min-height: 0;
+  max-height: 320px;
+  padding: 6px 12px 0;
+}
+
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .companion-notice-cards,
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .admiral-conversation-shell .admiral-composer-modebar {
+  border-top: 1px solid var(--hairline);
+}
+
+.companion-quick-words {
+  max-height: 320px;
+  margin: 0;
+  padding: 11px 17px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  font-size: var(--t-base);
+}
+
+.companion-quick-words.is-sent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.companion-quick-words-title {
+  margin: 0 0 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+}
+
+.companion-quick-words > button {
+  margin: 6px 0 0 -8px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.companion-quick-words > button:hover { background: var(--wash-hover); color: var(--text-primary); }
+.companion-quick-words:focus-visible,
+.companion-quick-words > button:focus-visible { box-shadow: var(--focus-face); outline: none; }
+
+@media (forced-colors: active) {
+  .companion-chat-shell[data-form="quick"] { border: 1px solid CanvasText; }
+  .companion-quick-words:focus-visible,
+  .companion-quick-words > button:focus-visible { outline: 2px solid Highlight; }
+}
+
+.companion-chat-card[data-form="quick"] > .companion-chat-empty { flex: none; }
+
+/* 바탕화면에서 퀵 입력 다음에 Tab이 닿는 제독. 모습은 뒤 창의 제독이 가진다. */
+.companion-keyboard-ways-stop {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

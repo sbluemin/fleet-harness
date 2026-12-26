@@ -16,14 +16,20 @@ export interface FinishedWorkView {
   add(work: CompanionFinishedWork, live: boolean): void;
   /** 사람이 지금 글을 봤다. 이 글은 지나간 뒤 표시를 남기지 않는다. */
   markSeen(): void;
+  /** 이 일을 골라 열었다. 나머지는 차례를 기다린다. */
+  open(work: CompanionFinishedWork): void;
   /** 채팅을 열었거나 다른 곳에서 확인했다. */
   clear(): void;
 }
 
-/** 끝난 일을 하나씩 차례로 말하고, 보지 못한 것이 있으면 표시 하나만 남긴다. `muted`인 동안 온 것은 이미 보고 있는 것이다. */
-export function useFinishedWork({ visible, muted, isPointerOnText }: {
+/**
+ * 끝난 일을 하나씩 차례로 말하고, 보지 못한 것이 있으면 표시 하나만 남긴다. `muted`인 동안 온 것은 이미 보고 있는 것이다.
+ * `held`이면 설 자리가 날 때까지 차례를 미룬다.
+ */
+export function useFinishedWork({ visible, muted, held, isPointerOnText }: {
   readonly visible: boolean;
   readonly muted: boolean;
+  readonly held: boolean;
   readonly isPointerOnText: () => boolean;
 }): FinishedWorkView {
   const [queue, setQueue] = useState<readonly CompanionFinishedWork[]>([]);
@@ -54,8 +60,12 @@ export function useFinishedWork({ visible, muted, isPointerOnText }: {
     else replaceQueue([...queueRef.current, work]);
   }, [leaveMark, replaceQueue]);
   const markSeen = useCallback((): void => { seen.current = true; }, []);
+  const open = useCallback((work: CompanionFinishedWork): void => {
+    replaceQueue(queueRef.current.filter((item) => item !== work));
+    setPassed((left) => left === work ? null : left);
+  }, [replaceQueue]);
 
-  const current = queue[0] ?? null;
+  const current = held ? null : queue[0] ?? null;
   useEffect(() => {
     if (!current) return undefined;
     seen.current = false;
@@ -81,5 +91,5 @@ export function useFinishedWork({ visible, muted, isPointerOnText }: {
     replaceQueue([]);
   }, [leaveMark, replaceQueue, visible]);
 
-  return { current, passed, add, markSeen, clear };
+  return { current, passed, add, markSeen, open, clear };
 }

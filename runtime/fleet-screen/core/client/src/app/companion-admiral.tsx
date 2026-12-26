@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { buildAdmiralAvatarHeaderConfig } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
@@ -36,7 +37,8 @@ import {
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
-import type { CompanionChatNotice, CompanionChatSignals } from "./companion-chat-target.js";
+import { companionChatSignals } from "./companion-chat-target.js";
+import { CompanionQuickWords } from "./companion-quick-words.js";
 import "../../../../features/admiral/client/admiral.css";
 import "./companion-chat.css";
 
@@ -49,12 +51,16 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
 /** 소식을 끝내 받지 못하면 더 기다리지 않는다. 늦게 와도 쓰던 글에서 끌고 가지 않게 한다. */
 const NOTICE_WAIT_MS = 8_000;
 
-export interface CompanionAdmiralChatProps extends CompanionChatSignals {
+export interface CompanionAdmiralChatProps {
+  /** 퀵 입력으로 뜰지 채팅으로 뜰지, 무엇을 골라 열었는지. */
+  readonly talk: AdmiralTalk;
+  /** 여기서 일어난 일. 어떻게 바뀔지는 공용 규칙이 정한다. */
+  readonly onTalk: (event: AdmiralTalkEvent) => void;
+  /** 퀵 입력이 차지할 높이. 채팅일 때는 알리지 않는다. */
+  readonly onQuickHeight: ((height: number) => void) | undefined;
   readonly language: AdmiralLanguage;
   /** 사령관·목표·태스크포스를 여는 곳. 별도 창은 콘솔 본 창에서 열고, 콘솔 안에서는 가운데 화면이나 월드에서 연다. */
   readonly navigation: AdmiralNavigationOverrides;
-  /** 고른 소식을 보여 줬다. 받은 쪽이 `notice`를 비운다. */
-  readonly onNoticeShown: () => void;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
@@ -101,18 +107,21 @@ function CompanionAdmiralStageContent({
   language,
   enabled,
   navigation,
-  askNonce,
-  planNonce,
-  composerNonce,
-  leaveStageNonce,
-  notice,
-  onNoticeShown,
+  talk,
+  onTalk,
   server,
   events,
   onReady,
   onSelectServer,
   host,
-}: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
+}: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean }) {
+  const { askNonce, planNonce, composerNonce, leaveStageNonce, notice } = companionChatSignals(talk);
+  const quick = talk.form === "quick";
+  /** 퀵 입력에서 골라 펼친 보고. 채팅에서는 활동 패널이 보인다. */
+  const [reportId, setReportId] = useState<string | null>(null);
+  const onNoticeShown = useCallback(() => onTalk({ type: "shown" }), [onTalk]);
+  const onSent = useCallback(() => onTalk({ type: "sent" }), [onTalk]);
+  const onChat = useCallback(() => onTalk({ type: "toggle-chat" }), [onTalk]);
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
@@ -148,7 +157,7 @@ function CompanionAdmiralStageContent({
   }, []);
 
   /** 고른 소식을 보여 줬으면 true. 아직 받지 못했거나 그사이 끝났으면 false. */
-  const show = ({ kind, id }: CompanionChatNotice): boolean => {
+  const show = ({ kind, id }: AdmiralTalkNotice): boolean => {
     if (kind === "ask") {
       const askId = id.slice(id.indexOf(":") + 1);
       const delegated = collectAdmiralAskItems(branches ?? []).find((item) => item.ask.id === askId);
@@ -173,15 +182,22 @@ function CompanionAdmiralStageContent({
       return true;
     }
     if (!branches?.some((item) => item.id === id)) return false;
-    openAdmiralDelegationInRail(id);
+    if (quick) {
+      setReportId(id);
+      // 끝난 일을 읽고 바로 이어서 말할 수 있다.
+      focusAdmiralComposer();
+    } else openAdmiralDelegationInRail(id);
     return true;
   };
+  // 바탕화면에서는 보여 줬다는 소식이 창을 가진 쪽을 다녀온 뒤에야 `notice`가 비워진다. 그동안 다시 보여 주지 않는다.
+  const shownNotice = useRef(0);
   const allLoaded = Boolean(branches) && approvals.loaded && directAsks.loaded && reviews.loaded;
   useEffect(() => {
     // 제독 상태를 받기 전에는 질문이 어느 쪽 것인지 정해지지 않는다.
-    if (!enabled || !notice || !branches) return undefined;
+    if (!enabled || !notice || !branches || shownNotice.current === talk.selectionNonce) return undefined;
     closeAdmiralRailDrawer();
     if (show(notice)) {
+      shownNotice.current = talk.selectionNonce;
       onNoticeShown();
       return undefined;
     }
@@ -196,6 +212,7 @@ function CompanionAdmiralStageContent({
     if (approval) show({ kind: "approval", id: approval });
     else if (ask) show({ kind: "ask", id: `:${ask}` });
     else if (review) show({ kind: "review", id: review });
+    shownNotice.current = talk.selectionNonce;
     onNoticeShown();
     return undefined;
   });
@@ -205,9 +222,10 @@ function CompanionAdmiralStageContent({
     ...navigation,
     onPlanStage: (shown: boolean) => {
       setPlanStage(shown);
+      onTalk({ type: "planning", on: shown });
       navigation.onPlanStage?.(shown);
     },
-  }), [navigation]);
+  }), [navigation, onTalk]);
 
   const [body, setBody] = useState<HTMLElement | null>(null);
   useQuickAnswerFit(body);
@@ -262,8 +280,9 @@ function CompanionAdmiralStageContent({
   }, [askNonce, composerNonce, ready]);
 
   useEffect(() => {
-    if (enabled && snap.state?.star.state === "complete") void acknowledgeAdmiral();
-  }, [enabled, snap.state?.star.state]);
+    // 퀵 입력에는 보고가 보이지 않으므로 본 것으로 치지 않는다.
+    if (enabled && !quick && snap.state?.star.state === "complete") void acknowledgeAdmiral();
+  }, [enabled, quick, snap.state?.star.state]);
 
   const avatarHeaderConfig = enabled ? buildAdmiralAvatarHeaderConfig(snap, language) : null;
   const title = t("admiral.name");
@@ -296,6 +315,7 @@ function CompanionAdmiralStageContent({
           <div ref={setBody} className="conversation-body is-surface">
             {enabled && snap.installed ? (
               <>
+                {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
                 {planStage ? null : (
                   <CompanionNoticeCards
                     approvals={approvals.items}
@@ -303,13 +323,14 @@ function CompanionAdmiralStageContent({
                     launches={launches.length}
                     reviews={reviews.items}
                     focus={noticeFocus}
+                    folded={quick}
                     language={language}
                     host={host}
                     openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
                   />
                 )}
                 {/* 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다. */}
-                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} directAsks={directAsks} />
+                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded={!quick} language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
               </>
             ) : (
               <p className="companion-chat-empty" role="status">
@@ -323,20 +344,34 @@ function CompanionAdmiralStageContent({
           </div>
         </ContextRailHost>
       </div>
-      {enabled && snap.installed ? <AdmiralActivityPanel language={language} /> : null}
+      {enabled && snap.installed && !quick ? <AdmiralActivityPanel language={language} /> : null}
     </AdmiralNavigationContext.Provider>
   );
 }
 
-export function CompanionAdmiralChat(props: CompanionAdmiralChatProps) {
+/** 퀵 입력은 담긴 만큼만 자란다. 창이나 껍데기가 맞출 높이를 알린다. */
+export function useQuickHeight(element: HTMLElement | null, onHeight: ((height: number) => void) | undefined): void {
+  useLayoutEffect(() => {
+    if (!element || !onHeight || typeof ResizeObserver === "undefined") return undefined;
+    const measure = (): void => onHeight(Math.ceil(element.offsetHeight));
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(element);
+    measure();
+    return () => sizes.disconnect();
+  }, [element, onHeight]);
+}
+
+export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmiralChatProps) {
   const settings = useGlobalSettingsStore();
   const enabled = settings.state?.experiments.admiral === true;
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  useQuickHeight(stageEl, props.talk.form === "quick" ? onQuickHeight : undefined);
 
   return (
     <div
       ref={setStageEl}
       className={`conversation-stage companion-admiral-stage${enabled ? " has-side-panel" : ""}`}
+      data-form={props.talk.form}
     >
       <ConversationDockHost.Provider value={stageEl}>
         <CompanionAdmiralStageContent {...props} enabled={enabled} />

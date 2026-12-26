@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_CONTRACT, admiralTalkContractView } from "@fleet-console/protocol/features/workspace/shared/admiral-talk-contract";
+
+import type { CompanionOverlayStageProps } from "../features/companion/client/companion-overlay-stage.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** 3D와 대화 화면은 그리지 않고, 콘솔의 연결부가 그 둘에게 준 것만 잡아 둔다. */
+const given = vi.hoisted(() => ({
+  stage: null as null | Pick<CompanionOverlayStageProps, "talk" | "callbacks">,
+  chat: null as null | { readonly talk: AdmiralTalk; readonly onTalk: (event: AdmiralTalkEvent) => void },
+}));
+vi.mock("../features/companion/client/companion-overlay-stage.js", () => ({
+  CompanionOverlayStage: (props: CompanionOverlayStageProps) => { given.stage = props; return <button type="button" data-testid="admiral" />; },
+}));
+vi.mock("../core/client/src/app/companion-admiral.js", () => ({
+  CompanionAdmiralChat: (props: NonNullable<typeof given.chat>) => { given.chat = props; return <textarea data-testid="input" />; },
+}));
+vi.mock("../core/client/src/app/console-admiral-still.js", () => ({ canDrawAdmiral3d: () => true, StillAdmiral: () => null }));
+vi.mock("@fleet-console/ui/console-area", async (original) => ({
+  ...await original<object>(),
+  useConsoleAreaRect: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+}));
+
+const { default: ConsoleAdmiralLayer } = await import("../core/client/src/app/console-admiral-layer.js");
+const { createAdmiralTalkStore } = await import("../core/client/src/app/companion-chat-target.js");
+const { createFakeScreenSlots, createFakeServerConnection } = await import("../core/client/src/runtime/fake-slots.js");
+const { createServerStoreRegistry } = await import("../core/client/src/runtime/server-store.js");
+const { createActiveServerController } = await import("../core/client/src/runtime/server-bucket.js");
+const { createScreenStorage } = await import("../core/client/src/runtime/screen-storage.js");
+const { bindScreenRuntimeHost } = await import("../core/client/src/runtime/screen-runtime.js");
+const { ScreenRuntimeProvider } = await import("../core/client/src/runtime/screen-context.js");
+
+const PLACE = { connectionId: "home", anchor: { x: 1300, y: 760, actorSize: 45 } };
+const cleanups: Array<() => void> = [];
+afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
+
+/** 콘솔의 진짜 연결부를, 제독과 대화 화면과 사람이 하는 대로 부른다. */
+async function consoleHost() {
+  const home = createFakeServerConnection({ id: "home", kind: "home", label: "Console", status: "open", access: "full" });
+  const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+  const storage = createScreenStorage({ backend: slots.shell.storage });
+  cleanups.push(bindScreenRuntimeHost({ slots, storage }));
+  const servers = createServerStoreRegistry({ connections: slots.connections, screenStorage: storage });
+  const serverAccess = createActiveServerController(servers);
+  const store = createAdmiralTalkStore({ hidden: false });
+  const element = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("main"));
+  const root: Root = createRoot(element);
+  const render = () => act(async () => {
+    root.render(
+      <ScreenRuntimeProvider value={{ slots, storage, servers, serverAccess }}>
+        <ConsoleAdmiralLayer server={servers.get("home")!} store={store} ui={store.get()} />
+      </ScreenRuntimeProvider>,
+    );
+  });
+  await render();
+  cleanups.push(() => { act(() => root.unmount()); element.remove(); outside.remove(); });
+  return {
+    async does(event: AdmiralTalkEvent) {
+      await act(async () => {
+        if (event.type === "outside") outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        // 대화 화면이 알리는 일과 제독이 알리는 일은 들어오는 문이 다르다.
+        else if (event.type === "sent" || event.type === "shown" || event.type === "planning") given.chat?.onTalk(event);
+        else given.stage?.callbacks?.onTalk?.(event, PLACE);
+      });
+      await render();
+    },
+    talk: () => given.stage!.talk,
+    isShown: () => element.querySelector('[data-testid="console-admiral-popover"]') !== null,
+  };
+}
+
+describe("Admiral talk contract in the Console", () => {
+  it.each(ADMIRAL_TALK_CONTRACT)("$name", async ({ steps }) => {
+    const host = await consoleHost();
+    const seen = [];
+    for (const { does } of steps) {
+      await host.does(does);
+      seen.push({ does, view: admiralTalkContractView(host.talk()), window: host.isShown() });
+    }
+    expect(seen).toEqual(steps.map(({ does, ...view }) => ({ does, view, window: view.shows !== "away" })));
+  });
+});

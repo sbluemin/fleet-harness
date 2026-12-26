@@ -116,6 +116,8 @@ export interface CommodoreReferenceInputHandle {
 }
 
 export interface SlashCommandOverrides {
+  /** 제독 입력창에서 대화 폭 명령을 둘지. 대화가 없는 자리에는 바꿀 폭이 없다. */
+  readonly chatWidth?: true;
   readonly roster?: ModelRoster | null;
   readonly currentModelId?: string;
   readonly currentEffort?: string;
@@ -993,7 +995,7 @@ function CommodoreReferenceDeck({
       }
     }
 
-    if (!threadObjectiveId) settingItems.push({
+    if (!threadObjectiveId && (!isAdmiral || slashOverrides?.chatWidth)) settingItems.push({
       id: "set:width",
       label: "/width",
       searchText: "width wide narrow",

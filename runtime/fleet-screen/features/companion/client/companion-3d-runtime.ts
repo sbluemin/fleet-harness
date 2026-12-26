@@ -135,11 +135,15 @@ export interface Companion3dRuntimeOptions {
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+  readonly callbacks?: Pick<CompanionOverlayHostCallbacks, "onPointerPassthroughChange" | "onPositionChange"> & {
+    readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
+  };
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
   readonly onOverlayMarkerChange?: ((marker: CompanionOverlayMarker | null) => void) | undefined;
   /** 그린 몸의 자리. 보이지 않으면 null이다. 몸만 포인터를 받는 호스트가 단추를 그 위에 둔다. */
   readonly onActorHitChange?: ((hit: CompanionActorProjection | null) => void) | undefined;
+  /** 운영체제에서 읽어 온 커서. 작업 영역을 떠나면 `null`이다. */
+  readonly onExternalPointer?: ((point: { readonly x: number; readonly y: number } | null, onActor: boolean) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
   readonly requestAnimationFrameImpl?: ((cb: FrameRequestCallback) => number) | undefined;
@@ -161,6 +165,8 @@ export interface Companion3dRuntimeHandle {
   setVisible(visible: boolean): void;
   setPaused(paused: boolean): void;
   setInteractionLocked(locked: boolean): void;
+  /** 그 자리에 세워 둔다. 메뉴의 잠금과 달리 빈자리의 클릭은 그대로 통과한다. */
+  setHeld(held: boolean): void;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
   setBatteryStillActive(active: boolean): void;
   /** 호스트가 움직임을 줄였다. 운영체제 설정과 어느 한쪽만 켜져도 선다. */
@@ -625,6 +631,7 @@ export function createCompanion3dRuntime(
   };
   let baseDpr = resolveBaseDpr(simulation.workArea.scaleFactor);
   let interactionLocked = false;
+  let held = false;
   let badgeHovering = false;
   let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "empty-stopped" : "hidden-stopped";
   let lastRendererInfo: CompanionRendererInfoSnapshot = {
@@ -779,7 +786,7 @@ export function createCompanion3dRuntime(
 
   const setHovered = (hovered: boolean): boolean => {
     // 메뉴나 배지·목록으로 커서가 옮겨 가도 제독은 그 자리에 선다.
-    if (!simulation.setHovered(hovered || interactionLocked || badgeHovering)) return false;
+    if (!simulation.setHovered(hovered || interactionLocked || held || badgeHovering)) return false;
     dirty = true;
     emitOverlayMarker();
     return true;
@@ -879,7 +886,7 @@ export function createCompanion3dRuntime(
     !needsHighRateRender() && !hasCalmMotion();
 
   const ensureIdleRoamTimerScheduled = (): void => {
-    if (roamTimer === null && activeGesture === null && !interactionLocked) {
+    if (roamTimer === null && activeGesture === null && !interactionLocked && !held) {
       if (!hasStartedFirstRoam) {
         hasStartedFirstRoam = true;
         scheduleRoamTimer(initialRoamDelayMs, true);
@@ -1328,6 +1335,15 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     },
 
+    setHeld(next) {
+      if (disposed || held === next) return;
+      held = next;
+      if (next) clearRoamTimer();
+      const hovered = lastPointerPos !== null && isEffectivelyVisible() && pickPoseAt(lastPointerPos.x, lastPointerPos.y) !== null;
+      setHovered(hovered);
+      ensureFrameScheduled();
+    },
+
     setSelected(selected) {
       if (disposed || !simulation.setSelected(selected)) return;
       emitOverlayMarker();
@@ -1475,6 +1491,7 @@ export function createCompanion3dRuntime(
         return;
       }
       if (nextPointer === null) {
+        options.onExternalPointer?.(null, false);
         if (lastPointerPos === null && pointerPassthrough) return;
         lastPointerPos = null;
         if (setHovered(false)) ensureFrameScheduled();
@@ -1482,7 +1499,8 @@ export function createCompanion3dRuntime(
         return;
       }
       lastPointerPos = nextPointer;
-      updatePointerHitAt(nextPointer.x, nextPointer.y, true);
+      const onActor = updatePointerHitAt(nextPointer.x, nextPointer.y, true);
+      options.onExternalPointer?.(nextPointer, onActor);
     },
 
     pickAdmiralAt(clientX, clientY) {
@@ -1510,7 +1528,7 @@ export function createCompanion3dRuntime(
     },
 
     leaveKeepOut() {
-      if (disposed || activeGesture !== null || interactionLocked || !isEffectivelyVisible()) return;
+      if (disposed || activeGesture !== null || interactionLocked || held || !isEffectivelyVisible()) return;
       if (!simulation.leaveKeepOut()) return;
       clearRoamTimer();
       dirty = true;

@@ -6,7 +6,8 @@
   height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  /* hidden이면 가장자리의 제독에 초점이 갈 때 층 전체가 스크롤된다. */
+  overflow: clip;
   background: transparent;
   user-select: none;
   -webkit-user-select: none;
@@ -56,7 +57,7 @@
 .companion-overlay-surface {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   touch-action: none;
 }
 

@@ -4,7 +4,7 @@
   position: absolute;
   inset: 0;
   z-index: 70;
-  overflow: hidden;
+  overflow: clip;
   pointer-events: none;
 }
 
@@ -17,8 +17,6 @@
 }
 
 .console-admiral-popover {
-  position: absolute;
-  border-radius: 14px;
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -27,6 +25,9 @@
   box-shadow: var(--companion-chat-drop, none);
 }
 
+/* 입력창 밖으로 펼친 목록 위에 테두리가 지나가지 않게, 껍데기가 직접 두른다. */
+.console-admiral-popover[data-form="quick"]::after { display: none; }
+.companion-chat-shell.console-admiral-popover[data-form="quick"] { box-shadow: var(--companion-chat-rim, none), var(--companion-chat-drop, none); }
 /* 대화와 입안 무대의 배경이 안쪽 테두리를 덮으므로 맨 위에 한 겹 두른다. */
 .console-admiral-popover::after {
   content: "";
@@ -93,24 +94,6 @@ html[data-window-drag="true"] .console-shell.is-objective-records-view .console-
 .console-admiral-popover:has(.admiral-stage-root) > .console-admiral-close {
   display: none;
 }
-
-.console-admiral-edge {
-  position: absolute;
-  z-index: 61;
-  touch-action: none;
-}
-
-.console-admiral-edge:is(.is-n, .is-s) { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-.console-admiral-edge:is(.is-e, .is-w) { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-.console-admiral-edge.is-n { top: 0; }
-.console-admiral-edge.is-s { bottom: 0; }
-.console-admiral-edge.is-e { right: 0; }
-.console-admiral-edge.is-w { left: 0; }
-.console-admiral-edge:is(.is-ne, .is-nw, .is-se, .is-sw) { width: 12px; height: 12px; }
-.console-admiral-edge.is-ne { top: 0; right: 0; cursor: nesw-resize; }
-.console-admiral-edge.is-nw { top: 0; left: 0; cursor: nwse-resize; }
-.console-admiral-edge.is-se { bottom: 0; right: 0; cursor: nwse-resize; }
-.console-admiral-edge.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
 
 @media (forced-colors: active) {
   .console-admiral-popover { border: 1px solid CanvasText; }

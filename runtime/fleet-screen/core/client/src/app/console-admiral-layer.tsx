@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getConsoleAreaPopupRoot, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { admiralTalkReturnsFocus, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
 import type { CompanionAdmiralSource } from "../../../../features/companion/client/companion-admiral-source.js";
 import type { Companion3dRuntimeHandle } from "../../../../features/companion/client/companion-3d-runtime.js";
 import { CompanionOverlayStage, type CompanionMenuToggle } from "../../../../features/companion/client/companion-overlay-stage.js";
 import { computeSafeRoamBounds, resolveDefaultPosition, type CompanionKeepOutRect } from "../../../../features/companion/client/companion-roam-simulation.js";
-import type { CompanionChatRequest, CompanionOverlayHostCallbacks, CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
+import type { CompanionOverlayHostCallbacks, CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 import { useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { getWorldStoreSnapshot, subscribeWorldStore } from "../../../../features/the-world/client/world-store.js";
 import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
@@ -20,7 +22,8 @@ import { subscribeServerConsoleReconnect } from "../integration/objective-record
 import { useOptionalSlotValue, useScreenSlots, useScreenStorage } from "../runtime/screen-context.js";
 import { CONSOLE_ADMIRAL_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import type { CompanionChatSelection, CompanionChatTarget, CompanionChatTargetStore } from "./companion-chat-target.js";
+import type { AdmiralTalkStore, CompanionChatSelection } from "./companion-chat-target.js";
+import { openFleetFlow } from "../integration/fleet-flow.js";
 import { canDrawAdmiral3d, StillAdmiral } from "./console-admiral-still.js";
 import { ConsoleAdmiralPopover } from "./console-admiral-popover.js";
 import { readConsoleAdmiralMemory, rememberConsoleAdmiral } from "./console-admiral-memory.js";
@@ -70,12 +73,12 @@ export interface ConsoleAdmiralUi extends CompanionChatSelection {
   readonly hidden: boolean;
 }
 
-export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
+export default function ConsoleAdmiralLayer({ server, store, ui }: {
   readonly server: ServerStore;
-  readonly store: CompanionChatTargetStore<{ readonly hidden: boolean }>;
+  readonly store: AdmiralTalkStore<{ readonly hidden: boolean }>;
   readonly ui: ConsoleAdmiralUi;
-  readonly open: (target: Omit<CompanionChatTarget, "open" | "connectionId" | "notice"> & Pick<CompanionChatRequest, "notice">) => void;
 }) {
+  const shown = ui.form !== "away";
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const consoleTheme = useConsoleState().activeTheme;
   // 월드 위에서는 메뉴와 배지도 대화창처럼 콘솔 테마가 아니라 하늘 시간대를 따른다.
@@ -109,7 +112,9 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
   const sourceRef = useRef<CompanionAdmiralSource | null>(null);
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   /** 입안 무대 안에도 제독이 서므로, 그동안 화면 위의 제독은 내린다. 바탕화면과 같다. */
-  const [planning, setPlanning] = useState(false);
+  const { planning } = ui;
+  /** 퀵 입력이 선 자리. 완료 두 줄이 비켜 선다. */
+  const [quickBounds, setQuickBounds] = useState<CompanionBounds | null>(null);
   /** 대화창을 열기 전에 쓰던 자리. 닫으면 초점을 돌려준다. */
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -133,34 +138,58 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
 
   // 여는 순간의 제독 옆에 선다. 연 뒤에 제독을 옮겨도 대화창은 그 자리에 남는다.
   const [opened, setOpened] = useState(false);
-  if (ui.open !== opened) {
-    setOpened(ui.open);
-    if (ui.open) {
+  if (shown !== opened) {
+    setOpened(shown);
+    if (shown) {
       setAnchor(findAnchor());
       const active = document.activeElement;
       returnFocusRef.current = active instanceof HTMLElement && active !== document.body && !layerRef.current?.contains(active) ? active : null;
     }
   }
 
-  const close = useCallback(() => {
+  // 화면 크기가 바뀌면 제독도 옮겨 선다. 제독 곁에 붙은 퀵 입력만 따라간다. 채팅은 사람이 둔 자리를 지킨다.
+  const isQuick = ui.form === "quick";
+  useEffect(() => {
+    if (!isQuick) return undefined;
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => setAnchor(findAnchor())));
+    return () => cancelAnimationFrame(frame);
+  }, [findAnchor, isQuick]);
+
+  /** 일어난 일을 규칙에 넘기고, 접혔으면 초점을 쓰던 곳으로 돌려준다. */
+  const send = useCallback((event: AdmiralTalkEvent) => {
     const active = document.activeElement;
     const hadFocus = active === document.body || (active instanceof Node && layerRef.current?.contains(active) === true);
-    store.setTarget({ open: false, connectionId: server.id });
+    const before = store.get().form;
+    store.send(event);
+    if (before === "away" || store.get().form !== "away") return;
     const back = returnFocusRef.current;
     returnFocusRef.current = null;
-    if (hadFocus && back?.isConnected) back.focus({ preventScroll: true });
-  }, [server.id, store]);
+    if (hadFocus && admiralTalkReturnsFocus(event) && back?.isConnected) back.focus({ preventScroll: true });
+  }, [store]);
+  const close = useCallback(() => send({ type: "close" }), [send]);
+
+  // 바깥을 누르면 접는다. 누른 것은 막지 않는다. 월드에서는 빈 곳 끌기가 시점을 돌린다.
+  useEffect(() => {
+    if (!shown) return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      const { target } = event;
+      if (!(target instanceof Element) || !target.isConnected) return;
+      // 대화에서 연 메뉴와 창은 다른 층에 뜬다.
+      if (layerRef.current?.contains(target) || getConsoleAreaPopupRoot()?.contains(target) || document.documentElement.hasAttribute("data-modal-open")) return;
+      send({ type: "outside" });
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [send, shown]);
 
   const callbacks = useMemo<CompanionOverlayHostCallbacks>(() => ({
-    onOpenChat({ openAsk, openMode, notice }) {
-      if (openMode === "plan" && theWorld?.getContext() === "world") {
-        openAdmiralPlanningInConsole();
-        return;
-      }
-      // 열린 채 제독을 다시 누르면 닫는다. 배지와 메뉴는 고른 것을 보인다.
-      if (store.get().open && openMode === undefined) close();
-      else open({ openAsk, ...(openMode ? { openMode } : {}), ...(notice ? { notice } : {}) });
+    onTalk(event) {
+      // 월드에는 입안 무대를 펼 자리가 없다.
+      if (event.type === "chat" && event.mode === "plan" && theWorld?.getContext() === "world") openAdmiralPlanningInConsole();
+      else send(event);
     },
+    onOpenFlow: () => openFleetFlow(),
+    onResumeWriting: focusAdmiralComposer,
     onPositionChange: (position) => rememberConsoleAdmiral(storage, { position }),
     onResetPosition() {
       rememberConsoleAdmiral(storage, { position: undefined, chatPosition: undefined });
@@ -178,7 +207,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
       close();
       store.update({ hidden: true });
     },
-  }), [close, companion, open, storage, store, theWorld]);
+  }), [close, companion, send, storage, store, theWorld]);
 
   const roamConfig = useMemo(() => ({
     keepOut: (): readonly CompanionKeepOutRect[] => {
@@ -215,26 +244,26 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
 
   // 아무 데도 초점이 없을 때의 Esc도 대화창을 닫는다. 월드에서는 Esc가 월드의 몫이라 대화창 안에서만 듣는다.
   useEffect(() => {
-    if (!ui.open || inWorld) return undefined;
+    if (!shown || inWorld) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       const focused = document.activeElement;
       if (focused !== null && focused !== document.body && !layerRef.current?.contains(focused)) return;
-      if (!admiralChatShouldClose(event, layerRef.current, getConsoleAreaPopupRoot(), store.planning())) return;
+      if (!admiralChatShouldClose(event, layerRef.current, getConsoleAreaPopupRoot(), store.get().planning)) return;
       event.preventDefault();
       close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, inWorld, store, ui.open]);
+  }, [close, inWorld, shown, store]);
 
   if (width <= 0 || height <= 0) return null;
   const still = ui.hidden || filming || planning ? null : (
     <StillAdmiral
       area={workArea}
       initialPosition={memory.position}
-      chatOpen={ui.open}
+      chatOpen={shown}
       language={language}
-      onPress={() => ui.open ? close() : open({})}
+      onPress={() => send({ type: "press" })}
       onMoved={(position) => rememberConsoleAdmiral(storage, { position })}
     />
   );
@@ -245,18 +274,18 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
       // 월드는 창 전체의 Enter와 스페이스를 듣는다. 제독을 누르는 키는 넘기지 않는다.
       onKeyDown={(event) => { if (inWorld && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); }}
     >
-      {ui.open ? (
+      {shown ? (
         <ConsoleAdmiralPopover
           server={server}
-          store={store}
-          ui={ui}
+          talk={ui}
+          onTalk={send}
+          onQuickBounds={setQuickBounds}
           language={language}
           theWorld={inWorld ? theWorld : null}
           area={workArea}
           anchor={anchor}
           initialSize={memory.chatSize}
           initialPosition={memory.chatPosition}
-          onPlanning={setPlanning}
           onPlaced={(placed) => rememberConsoleAdmiral(storage, placed)}
           onClose={close}
         />
@@ -273,7 +302,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
             visible={!ui.hidden && !filming && !planning}
             theme={theme}
             locale={language}
-            chatOpen={ui.open}
+            talk={ui}
+            quickBounds={quickBounds}
             initialPosition={memory.position}
             behaviorPreferences={preferences}
             batteryStillActive={shared?.batteryStillActive === true}

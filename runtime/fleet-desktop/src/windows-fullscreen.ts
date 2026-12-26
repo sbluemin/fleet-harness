@@ -146,7 +146,8 @@ export function createWindowsFullScreenDetector(
       const script = buildWindowsFullScreenProbeScript(selfPid);
       // Use UTF-16LE -EncodedCommand so Win32 CreateProcess / PowerShell -Command never strips quotes or newlines.
       const encodedScript = Buffer.from(script, "utf16le").toString("base64");
-      const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encodedScript];
+      // 창은 아래 windowsHide가 감춘다. `-WindowStyle Hidden`까지 주면 띄운 뒤 몇 초 동안 메인 스레드를 붙들어 새 창이 뜨지 못한다.
+      const args = ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedScript];
       const spawned = spawnProcess
         ? spawnProcess(powershellPath, args, {
             stdio: ["pipe", "pipe", "ignore"],

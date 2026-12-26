@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CompanionChatHandle, CompanionChatOptions, CompanionChatTarget } from "@fleet-console/screen/companion-chat";
 import type { ScreenSlots } from "@fleet-console/screen/slots";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 import {
   COMPANION_CHAT_REQUIRED_METHODS,
@@ -16,6 +17,10 @@ import { createScreenPreloadApi } from "../preload/api.js";
 import themeBootSource from "./public/theme-boot.js?raw";
 
 const COMMODORE_B = "22222222-2222-4222-8222-222222222222";
+const CHAT = { ...ADMIRAL_TALK_AWAY, form: "chat" } as const;
+const CHAT_ASK = { ...CHAT, openAsk: true } as const;
+const CARD = { x: 28, y: 22, width: 460, height: 620 } as const;
+const MOVED_CARD = { x: 28, y: 60, width: 530, height: 485 } as const;
 
 afterEach(() => {
   delete (window as unknown as Record<string, unknown>).fleetDesktop;
@@ -31,7 +36,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       locale: "ko",
       theme: "light",
       homeConnectionId: "home",
-      open: true,
+      talk: CHAT,
       connectionId: "home",
     });
     (window as unknown as Record<string, unknown>).fleetDesktop = fake.bridge;
@@ -61,7 +66,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     expect(partial.mode).toBe("preload");
     expect(partial.missingMethods).toEqual([...COMPANION_CHAT_REQUIRED_METHODS]);
     expect(partial.missingTopics).toEqual([...COMPANION_CHAT_REQUIRED_TOPICS]);
-    await expect(partial.bridge.companion.closeChat()).rejects.toThrow("bridge_rejected:unknown_action");
+    await expect(partial.bridge.companion.talk({ event: { type: "close" } })).rejects.toThrow("bridge_rejected:unknown_action");
   });
 
   it("routes HTTP directly over /s/<homeConnectionId>/api/v1/... with zero IPC and blocks invalid paths", async () => {
@@ -161,8 +166,9 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
 
     const bootstrapOverrides: Partial<CompanionChatBootstrapData> = {
       homeConnectionId: "home",
-      open: true,
+      talk: CHAT,
       connectionId: "home",
+      card: CARD,
       theme: "dark",
       locale: "en",
     };
@@ -202,17 +208,17 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     expect(document.documentElement.style.colorScheme).toBe("dark");
 
     // Initial selection is recovered from bootstrap even before any companionChatTargetChanged arrives.
-    expect(captured.options?.initialTarget).toEqual({ open: true, connectionId: "home" });
+    expect(captured.options?.initialTarget).toEqual({ talk: CHAT, connectionId: "home", card: CARD });
     expect(captured.options?.initialTheme).toBe("dark");
     expect(captured.options?.initialLocale).toBe("en");
 
     // Non-home connectionId target events are rejected (strict homeConnectionId-only boundary).
-    fake.emitTargetChanged({ open: true, connectionId: "remote-server-99" });
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-server-99", card: MOVED_CARD });
     expect(targetUpdates).toEqual([]);
 
     // Valid home target change updates the mounted screen.
-    fake.emitTargetChanged({ open: true, connectionId: "home", openAsk: true });
-    expect(targetUpdates).toEqual([{ open: true, connectionId: "home", openAsk: true }]);
+    fake.emitTargetChanged({ talk: CHAT_ASK, connectionId: "home", card: MOVED_CARD });
+    expect(targetUpdates).toEqual([{ talk: CHAT_ASK, connectionId: "home", card: MOVED_CARD }]);
 
     fake.emitThemeChanged("light");
     fake.emitLocaleChanged("ko");
@@ -222,11 +228,11 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     expect(document.documentElement.style.colorScheme).toBe("light");
 
     // Close, openMainWindow, and openExternal delegate to companion IPC.
-    captured.options?.onClose();
+    captured.options?.onTalk({ type: "close" });
     captured.options?.onOpenMainWindow({ connectionId: "home", commodoreId: COMMODORE_B });
     captured.options?.onOpenMainWindow({ connectionId: "rogue", commodoreId: COMMODORE_B });
     captured.openExternal?.("https://example.com/pr/1");
-    expect(fake.closeCalls).toBe(1);
+    expect(fake.talkEvents).toEqual([{ type: "close" }]);
     expect(fake.openMainWindowCalls).toEqual([{ connectionId: "home", commodoreId: COMMODORE_B }]);
     expect(fake.openExternalCalls).toEqual([{ url: "https://example.com/pr/1" }]);
 
@@ -244,9 +250,9 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
         { id: "home", kind: "home", label: "Windows native" },
         { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu" },
       ],
-      open: true,
+      talk: CHAT_ASK,
       connectionId: "wsl-ubuntu",
-      openAsk: true,
+      card: CARD,
     });
     let slots!: ScreenSlots;
     let options!: CompanionChatOptions;
@@ -267,9 +273,9 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     });
     const labels = (): string[] => slots.connections.all.get().map((c) => c.label.get());
 
-    expect(options.initialTarget).toEqual({ open: true, connectionId: "wsl-ubuntu", openAsk: true });
+    expect(options.initialTarget).toEqual({ talk: CHAT_ASK, connectionId: "wsl-ubuntu", card: CARD });
     expect(labels()).toEqual(["This computer", "Ubuntu"]);
-    fake.emitTargetChanged({ open: true, connectionId: "remote-lab" });
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab", card: CARD });
     expect(targets).toEqual([]);
 
     fake.emitStateChanged({
@@ -279,8 +285,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
         { id: "remote-lab", kind: "remote", label: "Lab Server" },
       ],
     });
-    fake.emitTargetChanged({ open: true, connectionId: "remote-lab" });
-    expect(targets).toEqual([{ open: true, connectionId: "remote-lab" }]);
+    fake.emitTargetChanged({ talk: CHAT, connectionId: "remote-lab", card: CARD });
+    expect(targets).toEqual([{ talk: CHAT, connectionId: "remote-lab", card: CARD }]);
     fake.emitLocaleChanged("ko");
     expect(labels()).toEqual(["이 컴퓨터", "Lab Server"]);
 
@@ -290,14 +296,14 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     handle.unmount();
   });
 
-  it("switches servers from the chip through the surface the real preload exposes, and shows no chips without it", async () => {
+  it("switches servers from the chip through the surface the real preload exposes", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     Element.prototype.scrollIntoView ??= () => undefined;
     const invoke = vi.fn(async (..._args: [string, string, unknown]) => ({ ok: true }));
     const preload = createScreenPreloadApi({
       sendSync: () => ({
         schemaVersion: 1, document: "companion-chat", platform: "darwin", locale: "en", theme: "dark", enabled: true,
-        mainWindowVisible: false, homeConnectionId: "home", open: true, connectionId: "home",
+        mainWindowVisible: false, homeConnectionId: "home", talk: CHAT, connectionId: "home", card: CARD,
         connections: [{ id: "home", kind: "home", label: "Home" }, { id: "lab", kind: "remote", label: "Lab" }],
       }),
       invoke,
@@ -315,14 +321,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     const real = mount(preload);
     await vi.waitFor(() => expect(real.chip()).toBeTruthy());
     real.chip()!.click();
-    expect(invoke.mock.calls.filter(([, action]) => action === "companion.openChat").map(([, , args]) => args)).toEqual([{ connectionId: "lab" }]);
+    expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
     real.handle.unmount();
-
-    const { openChat: _removed, ...companion } = preload.companion;
-    const without = mount({ ...preload, companion });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(without.chip()).toBeNull();
-    without.handle.unmount();
     vi.unstubAllGlobals();
   });
 });

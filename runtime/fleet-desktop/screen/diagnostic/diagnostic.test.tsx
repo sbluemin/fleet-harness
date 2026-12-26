@@ -301,10 +301,6 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "companion.summonChat", args: {} });
           return { ok: true };
         },
-        async closeChat() {
-          realCalls.push({ method: "companion.closeChat", args: {} });
-          return { ok: true };
-        },
         async openMainWindow(args) {
           realCalls.push({ method: "companion.openMainWindow", args: args ?? {} });
           return { ok: true };

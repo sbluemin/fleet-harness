@@ -43,6 +43,7 @@ import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js"
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { openFleetFlow } from "../integration/fleet-flow.js";
 import { openAdmiralConversation } from "../../../../features/admiral/client/admiral-state.js";
 import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
 import { openTaskforceInConsole, syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
@@ -871,8 +872,12 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
       }
-      if (screen?.surface === "admiral" || screen?.surface === "taskforce") {
+      if (screen?.surface === "admiral" || screen?.surface === "taskforce" || screen?.surface === "flow") {
         if (serverRegistry.getActive()?.id !== targetConnectionId) return;
+        if (screen.surface === "flow") {
+          openFleetFlow();
+          return;
+        }
         closeSettingsModal();
         closeObjectiveSearch();
         if (screen.surface === "admiral") {

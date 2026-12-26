@@ -294,22 +294,24 @@ function renderHighlightedText(text: string, query: string): ReactNode {
   );
 }
 
-/** 위 공간이 너무 좁고 아래가 더 넓을 때만 아래로 뒤집는다. */
-function shouldFlipBelow(deckEl: HTMLElement): boolean {
+/** 입력창 위와 아래에 남은 높이. */
+function readDeckRoom(deckEl: HTMLElement): { readonly above: number; readonly below: number } | null {
   const anchor = deckEl.offsetParent;
-  if (!(anchor instanceof HTMLElement)) return false;
+  if (!(anchor instanceof HTMLElement)) return null;
   let top = 0;
   let bottom = window.innerHeight;
   for (let node = anchor.parentElement; node; node = node.parentElement) {
-    if (window.getComputedStyle(node).overflowY === "visible") continue;
+    const style = window.getComputedStyle(node);
+    // 자리를 내어 준 상자는 아무것도 자르지 않는다. 크기도 0으로 재인다.
+    if (style.overflowY === "visible" || style.display === "contents") continue;
     const rect = node.getBoundingClientRect();
     top = Math.max(top, rect.top);
     bottom = Math.min(bottom, rect.bottom);
   }
   const box = anchor.getBoundingClientRect();
-  const above = box.top - top - 8;
-  const below = bottom - box.bottom - 8;
-  return above < 150 && below > above;
+  // 사각형은 화면 px이고 목록의 높이는 CSS px다.
+  const scale = anchor.offsetHeight > 0 && box.height > 0 ? box.height / anchor.offsetHeight : 1;
+  return { above: (box.top - top) / scale - 8, below: (bottom - box.bottom) / scale - 8 };
 }
 
 export interface UnifiedComposerDeckProps {
@@ -333,11 +335,18 @@ export function UnifiedComposerDeck({
 }: UnifiedComposerDeckProps) {
   const deckRef = useRef<HTMLDivElement | null>(null);
   const [below, setBelow] = useState(false);
+  const [room, setRoom] = useState<number | null>(null);
 
   useLayoutEffect(() => {
     const deck = deckRef.current;
     if (!deck || typeof window === "undefined") return;
-    setBelow(shouldFlipBelow(deck));
+    const found = readDeckRoom(deck);
+    if (!found) return;
+    // 위에 다 들어가지 않고 아래가 더 넓을 때만 뒤집는다. 뒤집은 목록은 걸러서 짧아져도 그 자리에 둔다.
+    const flips = below || (found.above < deck.offsetHeight && found.below > found.above);
+    setBelow(flips);
+    setRoom(Math.floor(flips ? found.below : found.above));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller.sections.length, controller.submenuParent?.id]);
 
   // 키보드 ↑↓·순환(wrap)·서브메뉴 전환 시에만 deckEl.scrollTop 을 직접 보정한다.
@@ -364,6 +373,7 @@ export function UnifiedComposerDeck({
         below ? "is-below" : null,
         className,
       ].filter(Boolean).join(" ")}
+      style={room !== null && room > 0 ? { maxHeight: `min(384px, 46vh, ${room}px)` } : undefined}
       {...(hasRows ? { role: "listbox", "aria-label": t("composer.deck.aria") } : {})}
       onMouseDown={(event) => event.preventDefault()}
     >

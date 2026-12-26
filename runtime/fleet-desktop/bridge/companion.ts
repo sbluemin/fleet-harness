@@ -9,10 +9,17 @@
  */
 
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { readAdmiralTalkEvent, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  COMPANION_CHAT_EDGES,
+  type AdmiralWaysPlacement,
+  type CompanionBounds,
+  type CompanionChatEdge,
+} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { isValidConnectionId } from "./connections.js";
 import {
@@ -44,9 +51,6 @@ export interface CompanionAnchor {
 }
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
-
-/** `plan`은 작전 입안을 고른 채 연다. */
-export type CompanionChatOpenMode = "chat" | "ask" | "plan";
 
 export interface CompanionDisplayDescriptor {
   readonly id: number;
@@ -139,36 +143,53 @@ export interface CompanionStateSnapshot {
   readonly batteryStillActive?: boolean;
 }
 
+/** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
 export interface CompanionChatTarget {
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
+  /** 투명한 창 안에서 카드가 선 자리. 창 왼쪽 위에서 잰다. */
+  readonly card: CompanionBounds;
+  /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
+  readonly quickBounds?: CompanionBounds;
+  /** 키보드로 펴는 두 갈래가 설 자리. 창 왼쪽 위에서 잰다. */
+  readonly ways?: AdmiralWaysPlacement;
+  /** `card`가 안쪽에서 잰 높이로 정해졌다. 그전의 퀵 카드는 보이지 않는다. */
+  readonly measured?: true;
+  /** 접었지만 제독 곁의 말이 아직 그려지지 않았다. 카드는 남고 말은 카드 크기로 기다린다. */
+  readonly folding?: true;
 }
 
-/** 바탕화면 목록이나 배지에서 고른 소식. 같은 대상을 다시 알려도 `seq`가 같으면 화면은 한 번만 옮겨 간다. */
-export interface CompanionChatNoticeTarget extends CompanionChatNoticeInput {
-  readonly seq: number;
+/** 퀵 입력의 높이와, 카드 밖으로 편 것이 네 쪽으로 넘친 만큼. */
+export interface CompanionQuickSizeInput {
+  readonly height: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+  /** 이 높이의 카드가 화면에 그려졌다. */
+  readonly drawn: boolean;
 }
 
-export interface CompanionChatNoticeInput {
-  readonly kind: "approval" | "ask" | "review";
-  readonly id: string;
+export interface CompanionPickedImages {
+  readonly files: readonly { readonly name: string; readonly type: string; readonly data: Uint8Array }[];
 }
 
-export interface CompanionOpenChatInput {
+export interface CompanionResizeChatInput {
+  readonly edge: CompanionChatEdge;
+  readonly dx: number;
+  readonly dy: number;
+  readonly phase: "start" | "move" | "end";
+}
+
+export interface CompanionTalkInput {
+  readonly event: AdmiralTalkEvent;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
-  /** 답을 기다리는 질문이 있는가. */
-  readonly openAsk?: boolean;
-  /** 배지나 메뉴로 무엇을 열지 골랐을 때만 온다. 제독의 몸을 누르면 없다. */
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeInput;
 }
 
 /** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
-export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce";
+/** `flow`는 모든 사령관의 목표를 보는 플로우다. */
+export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce" | "flow";
 export type CompanionModelsSection = "pool" | "providers";
 
 export interface CompanionOpenMainWindowInput {
@@ -229,6 +250,7 @@ export interface CompanionOverlayBootstrapData {
   /** `CompanionStateSnapshot`의 같은 값. */
   readonly chatPlanning: boolean;
   readonly chatInFront: boolean;
+  readonly talk: AdmiralTalk;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
   readonly preferences?: CompanionBehaviorPreferences;
@@ -248,11 +270,9 @@ export interface CompanionChatBootstrapData {
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
+  readonly card: CompanionBounds;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -339,11 +359,6 @@ function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough
   return { passthrough: raw.passthrough };
 }
 
-function validateSetChatPlanningArgs(raw: unknown): { readonly planning: boolean } | null {
-  if (!isPlainRecord(raw) || typeof raw.planning !== "boolean") return null;
-  return { planning: raw.planning };
-}
-
 function validateAnchor(raw: unknown): CompanionAnchor | null {
   if (!isPlainRecord(raw)) return null;
   const { x, y, actorSize } = raw;
@@ -363,32 +378,39 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
   return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
 }
 
-const NOTICE_ID = /^[\w:.-]{1,200}$/u;
-
-function validateChatNotice(raw: unknown): CompanionChatNoticeInput | null {
+function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { kind, id } = raw;
-  if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
-  return typeof id === "string" && NOTICE_ID.test(id) ? { kind, id } : null;
-}
-
-function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
-  if (!isPlainRecord(raw)) return null;
-  const { connectionId, openAsk, openMode } = raw;
+  const { connectionId } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
-  if (openAsk !== undefined && typeof openAsk !== "boolean") return null;
-  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan") return null;
+  const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
-  if (anchor === null) return null;
-  const notice = raw.notice === undefined ? undefined : validateChatNotice(raw.notice);
-  if (notice === null) return null;
+  if (event === null || anchor === null) return null;
   return {
+    event,
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
-    ...(notice !== undefined ? { notice } : {}),
-    ...(openAsk !== undefined ? { openAsk } : {}),
-    ...(openMode !== undefined ? { openMode } : {}),
   };
+}
+
+const MAX_QUICK_SPAN = 4_000;
+const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= from && value <= limit;
+
+function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { height, top, right, bottom, left, drawn } = raw;
+  return isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left) && typeof drawn === "boolean"
+    ? { height: Math.ceil(height), top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left), drawn }
+    : null;
+}
+
+function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { edge, dx, dy, phase } = raw;
+  if (!isSpan(dx, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD) || !isSpan(dy, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD)) return null;
+  if (phase !== "start" && phase !== "move" && phase !== "end") return null;
+  const known = COMPANION_CHAT_EDGES.find((item) => item === edge);
+  return known ? { edge: known, dx: Math.round(dx), dy: Math.round(dy), phase } : null;
 }
 
 export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
@@ -517,7 +539,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       askId = raw.askId;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
-      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce") return null;
+      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce" && raw.surface !== "flow") return null;
       surface = raw.surface;
     } else if (key === "section") {
       if (raw.section === undefined) continue;
@@ -533,7 +555,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   }
   if (section !== undefined && surface !== "models") return null;
   if ((surface === "taskforce") !== (taskforceId !== undefined)) return null;
-  if ((surface === "admiral" || surface === "taskforce") && (commodoreId || objectiveId)) return null;
+  if ((surface === "admiral" || surface === "taskforce" || surface === "flow") && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
     ...(askId ? { askId } : {}),
@@ -585,20 +607,53 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateSetPointerPassthroughArgs,
   }),
-  openChat: defineCompanionAction<"companion.openChat", CompanionOpenChatInput, { readonly ok: true }>({
-    name: "companion.openChat",
-    budget: { capacity: 20, refillPerSecond: 5 },
+  /** 제독이나 채팅에서 일어난 일. 무엇이 열리고 닫히는지는 메인 프로세스가 공용 규칙으로 정한다. */
+  talk: defineCompanionAction<"companion.talk", CompanionTalkInput, { readonly ok: true }>({
+    name: "companion.talk",
+    budget: { capacity: 40, refillPerSecond: 10 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay", "companion-chat"],
-    validate: validateOpenChatArgs,
+    validate: validateTalkArgs,
   }),
-  /** 채팅이 입안 무대를 보이기 시작했거나 끝냈다. 창의 크기와 자리는 메인 프로세스가 정한다. */
-  setChatPlanning: defineCompanionAction<"companion.setChatPlanning", { readonly planning: boolean }, { readonly ok: true }>({
-    name: "companion.setChatPlanning",
-    budget: { capacity: 20, refillPerSecond: 5 },
+  /** 퀵 입력에 담긴 것의 높이가 바뀌었다. 창의 크기와 자리는 메인 프로세스가 정한다. */
+  setQuickSize: defineCompanionAction<"companion.setQuickSize", CompanionQuickSizeInput, { readonly ok: true }>({
+    name: "companion.setQuickSize",
+    budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
-    validate: validateSetChatPlanningArgs,
+    validate: validateQuickSizeArgs,
+  }),
+  /** 채팅의 변이나 모서리를 끌고 있다. */
+  resizeChat: defineCompanionAction<"companion.resizeChat", CompanionResizeChatInput, { readonly ok: true }>({
+    name: "companion.resizeChat",
+    budget: { capacity: 240, refillPerSecond: 120 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateResizeChatArgs,
+  }),
+  /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
+  pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({
+    name: "companion.pointerPressed",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
+  }),
+  /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. 이제 카드를 거둔다. */
+  wordsShown: defineCompanionAction<"companion.wordsShown", Record<string, never>, { readonly ok: true }>({
+    name: "companion.wordsShown",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateEmptyObject,
+  }),
+  /** 채팅에 붙일 이미지를 고른다. 고른 파일의 내용만 돌려주고 경로는 싣지 않는다. */
+  pickImages: defineCompanionAction<"companion.pickImages", Record<string, never>, CompanionPickedImages>({
+    name: "companion.pickImages",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateEmptyObject,
   }),
   /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
   chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({
@@ -606,13 +661,6 @@ export const COMPANION_BRIDGE_ACTIONS = {
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
-    validate: validateEmptyObject,
-  }),
-  closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
-    name: "companion.closeChat",
-    budget: { capacity: 20, refillPerSecond: 5 },
-    detachedAllowed: false,
-    allowedRoles: ["companion-chat", "companion-overlay", "main"],
     validate: validateEmptyObject,
   }),
   openMainWindow: defineCompanionAction<

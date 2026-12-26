@@ -81,6 +81,9 @@ export interface AdmiralDirectAsks {
 
 const DIRECT_PREFIX = "direct:";
 
+/** 이미 펼쳐 보인 요청. 대화를 닫았다 다시 열 때 같은 질문이 또 펼쳐지며 초점을 가져가지 않게 한다. */
+const appliedRequests = new WeakSet<AdmiralAskFocusRequest>();
+
 /** 직접 시킨 일의 질문을 `focusAdmiralAsk`로 가리킬 때 쓰는 위임 자리의 id. */
 export function directAskDelegationId(commodoreId: string): string {
   return `${DIRECT_PREFIX}${commodoreId}`;
@@ -416,7 +419,7 @@ export function useAdmiralDecisionDock({
   const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
   const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
+  const [appliedNonce, setAppliedNonce] = useState(() => requestedAsk && appliedRequests.has(requestedAsk) ? requestedAsk.nonce : null);
   const [cardFocusRequest, setCardFocusRequest] = useState<{ readonly key: string; readonly nonce: number } | null>(null);
 
   const allItems = useMemo(
@@ -470,6 +473,7 @@ export function useAdmiralDecisionDock({
       setFocus({ key: currentKey, index });
       setOpenKey(currentKey);
       setAppliedNonce(requestedAsk.nonce);
+      appliedRequests.add(requestedAsk);
       setCardFocusRequest({ key: currentKey, nonce: requestedAsk.nonce });
       return;
     }

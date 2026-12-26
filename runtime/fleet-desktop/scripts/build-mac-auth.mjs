@@ -27,6 +27,8 @@ execFileSync("/usr/bin/clang++", [
   "-undefined",
   "dynamic_lookup",
   "-framework",
+  "AppKit",
+  "-framework",
   "Foundation",
   "-framework",
   "LocalAuthentication",

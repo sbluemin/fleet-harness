@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <stddef.h>
@@ -41,6 +42,7 @@ typedef struct {
 
 extern "C" {
 napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
+napi_status napi_create_int32(napi_env env, int32_t value, napi_value* result);
 napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t* argc, napi_value* argv, napi_value* this_arg, void** data);
 napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char* buf, size_t bufsize, size_t* result);
 napi_status napi_create_string_utf8(napi_env env, const char* str, size_t length, napi_value* result);
@@ -163,12 +165,32 @@ napi_value Authenticate(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+// 다른 앱에서 누르고 있는 단추까지 본다. 권한을 묻지 않는다.
+napi_value IsPointerPressed(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  napi_get_boolean(env, [NSEvent pressedMouseButtons] != 0, &result);
+  return result;
+}
+
+// 앞에 있는 보통 앱의 PID. 메뉴 막대 도우미처럼 앞에 설 수 없는 것이면 0이다.
+napi_value FrontmostAppPid(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  @autoreleasepool {
+    NSRunningApplication* app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    bool regular = app != nil && app.activationPolicy == NSApplicationActivationPolicyRegular;
+    napi_create_int32(env, regular ? app.processIdentifier : 0, &result);
+  }
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"authenticate", nullptr, Authenticate, nullptr, nullptr, nullptr, 0, nullptr},
+    {"isPointerPressed", nullptr, IsPointerPressed, nullptr, nullptr, nullptr, 0, nullptr},
+    {"frontmostAppPid", nullptr, FrontmostAppPid, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 2, descs);
+  napi_define_properties(env, exports, 4, descs);
   return exports;
 }
 

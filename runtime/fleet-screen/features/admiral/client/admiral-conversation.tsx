@@ -1,13 +1,11 @@
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
-  ADMIRAL_DEFAULT_COORDINATES,
   DELEGATION_FIELD_KEYS,
   delegationFieldTitle,
   type AdmiralApproval,
-  type AdmiralCommandMode,
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
   type AdmiralPlan,
@@ -20,18 +18,12 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentChatReferenceHost, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
-import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
-import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
-import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
-import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
-import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
@@ -43,16 +35,7 @@ import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTo
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
-import {
-  CommodoreReferenceInput,
-  canAppendReferences,
-  EMPTY_REFERENCE_VALUE,
-  outgoingReference,
-  ReferenceMark,
-  type CommodoreReferenceInputHandle,
-  type CommodoreReferenceValue,
-  type SlashCommandOverrides,
-} from "../../commodore/client/commodore-reference-input.js";
+import { ReferenceMark } from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
@@ -64,18 +47,15 @@ import { findAnyObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
-import { useAdmiralModelRoster } from "./admiral-context-rail.js";
+import { AdmiralComposer, AdmiralComposerNotices, AdmiralComposerRow, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
 import { useAdmiralDraft } from "./admiral-draft.js";
-import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
-import { admiralStageComponent, LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
-import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
+import { admiralStageComponent } from "./admiral-stage-lazy.js";
+import type { StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
   clearAdmiralLastRecall,
-  clearAdmiralPendingDraft,
-  clearAdmiralPlanStageError,
   clearAdmiralTranscript,
   closeAdmiralPlan,
   decideAdmiralApproval,
@@ -88,18 +68,13 @@ import {
   isAdmiralRailVisible,
   launchAdmiralPlan,
   leaveAdmiralPlanStage,
-  loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
   openAdmiralRailOverview,
   sendAdmiralMessage,
-  setAdmiralCommandMode,
-  setAdmiralComposing,
-  setAdmiralCoordinates,
   setAdmiralError,
   setAdmiralRailOpen,
-  stopAdmiralTurn,
   undoAdmiralPlan,
   useAdmiralSnapshot,
   type AdmiralRecallNotice,
@@ -112,6 +87,10 @@ export interface AdmiralConversationBodyProps {
   /** 사람이 직접 시킨 일의 질문도 같은 자리에서 답하게 할 때만 넘긴다. */
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
+  /** 대화 기록 없이 입력창만 쓴다. 기록을 지우거나 대화 폭을 바꾸는 것은 두지 않는다. */
+  readonly composerOnly?: boolean | undefined;
+  /** 보낸 말을 서버가 받았다. */
+  readonly onSent?: (() => void) | undefined;
 }
 
 function toConversationReferences(
@@ -656,21 +635,6 @@ function AdmiralClearButton({
   );
 }
 
-/** 보내지 못한 글을 그사이 쓴 글 앞에 되돌린다. 겹치거나 한도를 넘는 멘션은 이름만 글로 남긴다. */
-function prependUnsent(unsent: CommodoreReferenceValue, rest: CommodoreReferenceValue): CommodoreReferenceValue {
-  if (!rest.text.trim()) return { text: unsent.text, references: unsent.references };
-  const references = [...unsent.references];
-  let index = 0;
-  const text = rest.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => {
-    const reference = rest.references[index++];
-    if (!reference) return "";
-    if (!canAppendReferences([...references, reference])) return reference.title;
-    references.push(reference);
-    return CONVERSATION_REFERENCE_MARK;
-  });
-  return { text: `${unsent.text}\n${text}`, references };
-}
-
 /** 등장 연출은 무대가 뜰 때 정하고, 떠 있는 동안에는 바꾸지 않는다. 도중에 바뀌면 연출이 끊긴 채 멈춘다. */
 function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof admiralStageComponent>>, "skipEntry"> & { readonly fresh: boolean }) {
   const [skipEntry] = useState(!fresh);
@@ -685,96 +649,32 @@ function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof ad
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
- * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `useConversationDockHeight`)를 공유한다.
+ * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널과 입안 무대만 여기서 더한다.
  */
-export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
-  const compT = composerT(language);
   const snap = useAdmiralSnapshot();
-  const roster = useAdmiralModelRoster();
   const { isDrawer: isDrawerViewport } = useAdmiralDrawerMode();
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
   const { draft, value: draftValue } = useAdmiralDraft();
   const sending = snap.sending || draftValue.sending;
-  const attachments = useComposerAttachmentSnapshot(draft.attachments);
-  const notice = composerAttachmentNoticeText(attachments.notice, compT);
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const addFiles = (files: readonly File[]) => {
-    // 보내는 동안 붙인 파일은 다음 말의 첨부로 남는다.
-    draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
-  };
-  const operations = useAdmiralOperationMentions(language);
-  const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
-  // 입력칸은 대화와 무대 사이를 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
-  const inputElementRef = useRef<HTMLElement | null>(null);
-  const carryInputFocusRef = useRef(false);
-  const composingRef = useRef(false);
-  const compositionWaitersRef = useRef(new Set<() => void>());
-  const endComposition = useCallback(() => {
-    composingRef.current = false;
-    for (const resolve of compositionWaitersRef.current) resolve();
-    compositionWaitersRef.current.clear();
-  }, []);
-  /** 한글을 조합하는 중에 입력칸의 글을 바꾸면 조합하던 글자가 빠지거나 겹친다. 이어지는 조합까지 끝나기를 기다린다. */
-  const compositionSettled = useCallback(async () => {
-    while (composingRef.current) {
-      await new Promise<void>((resolve) => { compositionWaitersRef.current.add(resolve); });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }, []);
-  const attachInput = useCallback((handle: CommodoreReferenceInputHandle | null) => {
-    inputRef.current = handle;
-    if (!handle) {
-      // 조합하던 입력칸이 사라지면 끝났다는 알림이 오지 않는다.
-      endComposition();
-      carryInputFocusRef.current = inputElementRef.current !== null && inputElementRef.current === document.activeElement;
-      inputElementRef.current = null;
-      return;
-    }
-    inputElementRef.current = handle.getElement();
-    const free = document.activeElement === null || document.activeElement === document.body;
-    if (carryInputFocusRef.current && free) handle.focus({ preventScroll: true });
-    carryInputFocusRef.current = false;
-  }, [endComposition]);
+  const composer = useAdmiralComposer(language);
+  const { inputRef } = composer;
   const dockRef = useRef<HTMLElement | null>(null);
-  const chatCapsuleRef = useRef<HTMLDivElement | null>(null);
-  const chatRingRef = useRef<AdmiralComposerRingHandle | null>(null);
-  const modeBarRef = useRef<HTMLDivElement | null>(null);
   const [launchingPlan, setLaunchingPlan] = useState<AdmiralPlan | null>(null);
   const [previewShips, setPreviewShips] = useState<readonly AdmiralPlanShip[] | null>(null);
   const [ringPulseKey, setRingPulseKey] = useState(0);
   const [ringPulseSend, setRingPulseSend] = useState(0);
   const [waitingClock, setWaitingClock] = useState(0);
-  const prevDelegationCountRef = useRef(0);
   useConversationDockHeight(dockRef);
 
   useEffect(() => {
     if (!snap.installed) return;
-    void loadAdmiralState(language);
     void loadAdmiralTranscript();
   }, [language, snap.installed]);
-
-  useEffect(() => {
-    if (snap.focusComposerNonce > 0) {
-      inputRef.current?.focus({ preventScroll: true });
-    }
-  }, [snap.focusComposerNonce]);
-
-  useEffect(() => {
-    const pending = snap.pendingDraft;
-    if (!pending) return;
-    const safeText = pending.text.replaceAll(CONVERSATION_REFERENCE_MARK, "");
-    const prev = draft.read();
-    draft.set({
-      text: prev.text.trim() ? `${prev.text}\n${safeText}` : safeText,
-      references: prev.references,
-    });
-    clearAdmiralPendingDraft(pending.nonce);
-    inputRef.current?.focus({ preventScroll: true });
-  }, [draft, snap.pendingDraft]);
 
   useRegisterStageComposer({
     focus: () => {
@@ -1002,72 +902,21 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   // 대화창을 닫으면 무대에서도 나온다. 다시 열었을 때 대화부터 보인다.
   useEffect(() => canOpenInlineStage ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage]);
 
-  // 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
-  const uiMode: "ask" | "full" | "plan" = useMemo(() => {
-    if (activePlan !== null) return "plan";
-    if (state?.command === "full") return "full";
-    return canOpenInlineStage && snap.composing === "plan" ? "plan" : "ask";
-  }, [activePlan, canOpenInlineStage, snap.composing, state?.command]);
-
-  const handleSelectMode = useCallback((nextMode: "ask" | "full" | "plan") => {
-    if (nextMode === "plan") {
-      if (nav?.openPlanning) {
-        nav.openPlanning();
-        return;
-      }
-      void enterAdmiralPlanning();
-      if (!serverPlan) inputRef.current?.focus({ preventScroll: true });
+  const handlePlanPick = useCallback(() => {
+    if (nav?.openPlanning) {
+      nav.openPlanning();
       return;
     }
-    setAdmiralComposing("chat");
-    const targetCommand: AdmiralCommandMode = nextMode;
-    if ((state?.command ?? "ask") !== targetCommand) {
-      void setAdmiralCommandMode(targetCommand);
-    }
-    inputRef.current?.focus({ preventScroll: true });
-  }, [nav, serverPlan, state?.command]);
+    void enterAdmiralPlanning();
+    if (!serverPlan) inputRef.current?.focus({ preventScroll: true });
+  }, [inputRef, nav, serverPlan]);
 
-  const handleModeKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (!delta) return;
-    event.preventDefault();
-    const modes: readonly ("ask" | "full" | "plan")[] = ["ask", "full", "plan"];
-    const buttons = [...(modeBarRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
-    const focused = buttons.indexOf(event.target as HTMLButtonElement);
-    const from = focused < 0 ? modes.indexOf(uiMode) : focused;
-    // 화살표는 초점만 옮긴다. 지나가기만 해도 전권 위임이 켜지면 승인 없이 일이 나간다. 고르는 것은 Enter나 스페이스다.
-    buttons[(from + delta + modes.length) % modes.length]?.focus();
-  }, [uiMode]);
+  const handlePlanSend = useCallback(() => {
+    setRingPulseSend((n) => n + 1);
+    setPreviewShips(null);
+  }, []);
 
-  const handleSend = useCallback(async () => {
-    const value = draft.read();
-    const text = value.text.trim();
-    const sent = draft.attachments.read();
-    if (!text || sending || value.sending || sent.uploading) return;
-    // 화면 표시(uiMode)로 정하지 않는다. 전권 위임을 끄는 요청이 도는 동안에는 입안을 골랐어도 전권 위임으로 보이고, 그때 보통 말로 나가면 승인 없이 일이 시작된다.
-    const sendAsPlan = canOpenInlineStage && (activePlan !== null || snap.composing === "plan");
-    if (sendAsPlan) {
-      setRingPulseSend((n) => n + 1);
-      setPreviewShips(null);
-    } else {
-      chatRingRef.current?.pulseSend();
-    }
-    // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
-    draft.set(EMPTY_REFERENCE_VALUE);
-    // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
-    inputRef.current?.focus({ preventScroll: true });
-    const ok = await sendAdmiralMessage(text, language, {
-      references: value.references.map(outgoingReference),
-      attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
-      ...(sendAsPlan ? { plan: true } : {}),
-    });
-    if (ok) {
-      draft.attachments.releaseSent(sent.items.map((item) => item.key));
-    } else {
-      await compositionSettled();
-      draft.set(prependUnsent(value, draft.read()));
-    }
-  }, [activePlan, canOpenInlineStage, compositionSettled, draft, language, sending, snap.composing]);
+  const handleStageType = useCallback(() => { setRingPulseKey((n) => n + 1); }, []);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -1096,32 +945,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     describe: (reference) => ct("commodore.reference.open", { title: reference.label }),
   }), [ct, nav]);
 
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-      event.preventDefault();
-      if (!event.repeat) void handleSend();
-    }
-  }, [handleSend]);
-
-  const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
-  const slashOverrides = useMemo<SlashCommandOverrides>(() => ({
-    roster,
-    currentModelId: coords.model,
-    currentEffort: coords.effort,
-    onSelectModel: (model) => {
-      void setAdmiralCoordinates({
-        model,
-        effort: coords.effort,
-        ...(coords.speed ? { speed: coords.speed } : {}),
-      });
-    },
-    onSelectEffort: (effort) => {
-      void setAdmiralCoordinates({
-        model: coords.model,
-        effort: effort as AgentEffort,
-        ...(coords.speed ? { speed: coords.speed } : {}),
-      });
-    },
+  const slashCommands = useMemo<AdmiralComposerSlashCommands>(() => ({
+    chatWidth: true,
     panelOpen: nav?.activityPanel ? nav.activityPanel.open : railVisible,
     onSetPanelOpen: (open) => {
       if (nav?.activityPanel) {
@@ -1137,7 +962,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     },
     // 보내는 동안에는 지우기 단추처럼 막는다.
     ...(sending ? {} : { onSelectClear: () => void clearAdmiralTranscript() }),
-  }), [sending, roster, coords.model, coords.effort, coords.speed, nav?.activityPanel, railVisible, isDrawerViewport, t]);
+  }), [sending, nav?.activityPanel, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {
     void sendAdmiralMessage(text, language);
@@ -1151,15 +976,12 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     if (sending) return;
     const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
     draft.set({ text: safeText, references: [] });
-    if (attachments.notice) draft.attachments.clearNotice();
+    draft.attachments.clearNotice();
     inputRef.current?.focus({ preventScroll: true });
-  }, [attachments.notice, draft, sending]);
+  }, [draft, inputRef, sending]);
 
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
-
-  const armed = draftValue.text.trim().length > 0 && !sending && !attachments.uploading;
-  const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !sending;
 
   // 입안 무대의 응답 대기 경과 시간(1분 넘게 늦어지면 안내 문구를 바꾼다).
   const activePlanId = activePlan?.id ?? null;
@@ -1319,7 +1141,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true });
     });
-  }, [activePlan]);
+  }, [activePlan, inputRef]);
 
   const handleStageEdit = useCallback((edit: AdmiralPlanEdit) => {
     if (!activePlan) return;
@@ -1358,99 +1180,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     void closeAdmiralPlan(activePlan.id).then((closed) => { if (closed) focusAdmiralComposer(); });
   }, [activePlan]);
 
-  const handleDraftChange = useCallback((next: CommodoreReferenceValue) => {
-    draft.set(next);
-    if (attachments.notice) draft.attachments.clearNotice();
-    if (snap.planStageError) clearAdmiralPlanStageError();
-    if (activePlan) setRingPulseKey((n) => n + 1);
-    else chatRingRef.current?.pulseKey();
-  }, [activePlan, attachments.notice, draft, snap.planStageError]);
-
-  const sharedInputPlaceholder = activePlan
-    ? t("admiral.composer.placeholderStage")
-    : uiMode === "full"
-      ? t("admiral.composer.placeholderFull")
-      : uiMode === "plan"
-        ? t("admiral.composer.placeholderPlan")
-        : t("admiral.composer.placeholder");
-
-  const modeNoteText = uiMode === "full"
-    ? t("admiral.composer.modeNoteFull")
-    : uiMode === "plan"
-      ? t("admiral.composer.modeNotePlan")
-      : t("admiral.composer.modeNoteAsk");
-
-  const composerCoreControls = (inStage: boolean) => (
-    <>
-      <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
-      <ComposerAttachmentMenu t={ct} ct={compT} referenceLabel={t("admiral.composer.mention")} disabled={false} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
-      <CommodoreReferenceInput
-        ref={attachInput}
-        selectionMemory={draft.selectionMemory}
-        onFiles={addFiles}
-        isFile={isComposerAttachmentCandidate}
-        onAttachImage={() => fileRef.current?.click()}
-        t={ct}
-        theaterId="admiral"
-        surface="admiral"
-        operations={operations}
-        slashOverrides={slashOverrides}
-        className="fc-composer-input objectives-commodore-composer-input"
-        value={draftValue}
-        placeholder={sharedInputPlaceholder}
-        ariaLabel={t("admiral.composer.aria")}
-        testId="admiral-composer-input"
-        onChange={handleDraftChange}
-        onCompositionStart={() => { composingRef.current = true; }}
-        onCompositionEnd={endComposition}
-        onKeyDown={handleKeyDown}
-      />
-      {!inStage ? (
-        <div className="objectives-commodore-composer-actions">
-          <AdmiralClearButton
-            language={language}
-            disabled={snap.transcript.length === 0 || sending}
-            onClear={clearAdmiralTranscript}
-          />
-          <CommodoreChatWidthButton t={ct} variant="composer" />
-        </div>
-      ) : null}
-      {stopMode ? (
-        <ComposerSendButton
-          className="is-stop"
-          aria-label={t("admiral.composer.stop")}
-          title={t("admiral.composer.stop")}
-          data-testid="admiral-stop-button"
-          onClick={() => void stopAdmiralTurn()}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
-        </ComposerSendButton>
-      ) : (
-        <ComposerSendButton
-          className={armed ? undefined : "is-idle"}
-          aria-busy={sending || undefined}
-          aria-label={t("admiral.composer.send")}
-          title={t("admiral.composer.send")}
-          disabled={!armed}
-          data-testid="admiral-send-button"
-          onClick={() => void handleSend()}
-        />
-      )}
-    </>
-  );
-
-  const showChatRing = canOpenInlineStage && activePlan === null && (uiMode === "full" || uiMode === "plan");
-
-  // 전권 위임 중 새 위임이 나가면 입력창 금줄에 도장 파동을 보낸다.
-  useEffect(() => {
-    const count = delegations.length;
-    const prev = prevDelegationCountRef.current;
-    prevDelegationCountRef.current = count;
-    if (prev > 0 && count > prev && state?.command === "full") {
-      chatRingRef.current?.pulseDeed();
-    }
-  }, [delegations.length, state?.command]);
-
   const handleOpenRecallObjective = useCallback((objectiveId: string, commodoreId?: string) => {
     if (nav?.openObjective) {
       nav.openObjective(objectiveId, commodoreId ?? null);
@@ -1476,21 +1205,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
 
   const composerNode = activePlan !== null ? null : (
     <footer ref={dockRef} className="objectives-commodore-foot">
-      {snap.error ? (
-        <p className="objectives-commodore-failure" role="alert">
-          {snap.error === "attachment_budget_exceeded"
-            ? compT("composer.attach.commodoreBudget")
-            : snap.error === "unknown_operation"
-              ? compT("composer.deck.invalidReference")
-            : snap.error === "approval_limit"
-              ? t("admiral.approval.error.approval_limit")
-              // 코드는 안내 문구로 바꾸고, 이미 문장인 오류는 그대로 둔다.
-              : /^[\w-]+$/u.test(snap.error)
-                ? formatAdmiralTurnFailure(snap.error, undefined, language)
-                : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
-        </p>
-      ) : null}
-      {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
+      <AdmiralComposerNotices language={language} />
       {snap.lastRecall ? (
         <AdmiralRecallResultBanner
           notice={snap.lastRecall}
@@ -1514,64 +1229,25 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
           {decisionDock.line}
         </div>
       ) : null}
-      <div
-        ref={chatCapsuleRef}
-        className={`fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes${attachments.items.length ? " has-attachments" : ""}${uiMode === "full" ? " is-admiral-mode-full" : uiMode === "plan" ? " is-admiral-mode-plan" : ""}`}
-        data-admiral-mode={uiMode}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) inputRef.current?.focus();
-        }}
-      >
-        {showChatRing ? (
-          <Suspense fallback={null}>
-            <LazyAdmiralComposerRing
-              hostRef={chatCapsuleRef}
-              mode={uiMode === "full" ? "auto" : "plan"}
-              working={isTurning || sending}
-              ringRef={chatRingRef}
+      <AdmiralComposer
+        composer={composer}
+        language={language}
+        slashCommands={composerOnly ? undefined : slashCommands}
+        onSent={onSent}
+        actions={composerOnly ? undefined : (
+          <>
+            <AdmiralClearButton
+              language={language}
+              disabled={snap.transcript.length === 0 || sending}
+              onClear={clearAdmiralTranscript}
             />
-          </Suspense>
-        ) : null}
-        <div className="admiral-composer-modebar">
-          <div
-            ref={modeBarRef}
-            className="admiral-composer-modes"
-            role="radiogroup"
-            aria-label={t("admiral.composer.modesAria")}
-            onKeyDown={handleModeKeyDown}
-          >
-            {(["ask", "full", "plan"] as const).map((modeKey) => {
-              const checked = uiMode === modeKey;
-              const label = modeKey === "ask"
-                ? t("admiral.composer.modeAsk")
-                : modeKey === "full"
-                  ? t("admiral.composer.modeFull")
-                  : t("admiral.composer.modePlan");
-              return (
-                <button
-                  key={modeKey}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  tabIndex={checked ? 0 : -1}
-                  disabled={snap.commandPending}
-                  className="admiral-composer-mode-btn"
-                  data-mode={modeKey}
-                  data-label={label}
-                  data-testid={`admiral-mode-${modeKey}`}
-                  onClick={() => handleSelectMode(modeKey)}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="admiral-composer-mode-note">{modeNoteText}</span>
-        </div>
-        <div className="admiral-composer-input-row">
-          {composerCoreControls(false)}
-        </div>
-      </div>
+            <CommodoreChatWidthButton t={ct} variant="composer" />
+          </>
+        )}
+        onPlanPick={handlePlanPick}
+        onPlanSend={canOpenInlineStage ? handlePlanSend : undefined}
+        ringHost={composerOnly ? stageHost : null}
+      />
     </footer>
   );
 
@@ -1590,7 +1266,17 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       typing={draftValue.text.trim().length > 0}
       ringPulseKey={ringPulseKey}
       ringPulseSend={ringPulseSend}
-      composerSlot={composerCoreControls(true)}
+      composerSlot={(
+        <AdmiralComposerRow
+          composer={composer}
+          language={language}
+          slashCommands={slashCommands}
+          placeholder={t("admiral.composer.placeholderStage")}
+          plan
+          onType={handleStageType}
+          onSend={handlePlanSend}
+        />
+      )}
       onHoverOption={(opt) => setPreviewShips(opt?.ships ?? null)}
       onSelectOption={handleStageSelectOption}
       onEdit={handleStageEdit}

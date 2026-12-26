@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
+  ADMIRAL_QUICK_WIDTH,
   COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM,
   COMPANION_CHAT_ANCHOR_CLEARANCE_TOP,
   COMPANION_CHAT_DEFAULT_HEIGHT,
   COMPANION_CHAT_DEFAULT_WIDTH,
   COMPANION_CHAT_MIN_HEIGHT,
-  COMPANION_CHAT_MIN_WIDTH,
+  computeAdmiralQuickBounds,
   computeCompanionChatBounds,
   computeCompanionPlanningBounds,
   fitCompanionBounds,
+  resizeCompanionBounds,
   type CompanionBounds,
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
@@ -25,38 +28,18 @@ import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { useCardMoves, useWidened } from "./companion-chat-card.js";
+import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
-import { companionChatSignals, type CompanionChatSelection, type CompanionChatTargetStore } from "./companion-chat-target.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 
-const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
-type Edge = typeof EDGES[number];
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
 const HANDLE_SELECTOR = ".companion-chat-pill-row, .admiral-stage-helm, .companion-chat-empty";
 const NARROW_MARGIN_PX = 14;
 /** 이보다 좁으면 대화창이 가운데 화면을 거의 덮는다. 거기서 다른 대화를 열면 대화창이 물러난다. */
 const NARROW_AREA_PX = 700;
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
-
-function resized(start: CompanionBounds, edge: Edge, dx: number, dy: number, area: CompanionWorkArea): CompanionBounds {
-  const minWidth = Math.min(COMPANION_CHAT_MIN_WIDTH, start.width);
-  const minHeight = Math.min(COMPANION_CHAT_MIN_HEIGHT, start.height);
-  let { x, y, width, height } = start;
-  if (edge.includes("e")) width = Math.max(minWidth, Math.min(area.width - x, width + dx));
-  if (edge.includes("s")) height = Math.max(minHeight, Math.min(area.height - y, height + dy));
-  if (edge.includes("w")) {
-    const shift = Math.max(-x, Math.min(width - minWidth, dx));
-    x += shift;
-    width -= shift;
-  }
-  if (edge.includes("n")) {
-    const shift = Math.max(-y, Math.min(height - minHeight, dy));
-    y += shift;
-    height -= shift;
-  }
-  return { x, y, width, height };
-}
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
 function keepVisible(area: CompanionWorkArea, bounds: CompanionBounds): CompanionBounds {
@@ -79,13 +62,15 @@ function placeBesideAdmiral(
 }
 
 /**
- * 콘솔 위에 뜨는 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
+ * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, area, anchor, initialSize, initialPosition, onPlanning, onPlaced, onClose }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose }: {
   readonly server: ServerStore;
-  readonly store: Pick<CompanionChatTargetStore<object>, "planning" | "setPlanning"> & { update(patch: { readonly notice: null }): void };
-  readonly ui: CompanionChatSelection;
+  readonly talk: AdmiralTalk;
+  readonly onTalk: (event: AdmiralTalkEvent) => void;
+  /** 퀵 입력이 선 자리. 채팅이 되거나 닫히면 `null`이다. */
+  readonly onQuickBounds: (bounds: CompanionBounds | null) => void;
   readonly language: "en" | "ko";
   /** 월드 위에 떠 있을 때만 있다. */
   readonly theWorld: TheWorldClient | null;
@@ -94,7 +79,6 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
   readonly initialSize: { readonly width: number; readonly height: number } | undefined;
   /** 사람이 놓은 자리. 없으면 제독 옆에 선다. */
   readonly initialPosition: { readonly x: number; readonly y: number } | undefined;
-  readonly onPlanning: (planning: boolean) => void;
   readonly onPlaced: (placed: Pick<ConsoleAdmiralMemory, "chatPosition" | "chatSize">) => void;
   readonly onClose: () => void;
 }) {
@@ -102,12 +86,23 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
   const sizeRef = useRef(initialSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT });
   /** 사람이 놓은 자리. 창이 좁아져 잠시 비켜선 자리로 덮지 않는다. */
   const positionRef = useRef(initialPosition);
-  const [bounds, setBounds] = useState(() => positionRef.current
+  const quick = talk.form === "quick";
+  const [quickHeight, setQuickHeight] = useState(0);
+  const quickBounds = useMemo(
+    () => quick ? computeAdmiralQuickBounds(area, anchor, { width: ADMIRAL_QUICK_WIDTH, height: quickHeight }) : null,
+    [anchor, area, quick, quickHeight],
+  );
+  useLayoutEffect(() => {
+    onQuickBounds(quickBounds);
+    return () => onQuickBounds(null);
+  }, [onQuickBounds, quickBounds]);
+  const [chatBounds, setBounds] = useState(() => positionRef.current
     ? keepVisible(area, { ...positionRef.current, ...sizeRef.current })
     : placeBesideAdmiral(area, anchor, sizeRef.current));
   /** 입안 무대를 펴기 전의 자리. 무대가 걷히면 돌아온다. */
   const beforePlanning = useRef<CompanionBounds | null>(null);
-  const [gesture, setGesture] = useState<"move" | Edge | null>(null);
+  const [gesture, setGesture] = useState<"move" | "resize" | null>(null);
+  const bounds = quickBounds ?? chatBounds;
 
   const placedArea = useRef(area);
   useLayoutEffect(() => {
@@ -118,9 +113,8 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       : keepVisible(area, { ...current, ...positionRef.current, ...sizeRef.current }));
   }, [area]);
 
-  const onPlanStage = useCallback((planning: boolean) => {
-    store.setPlanning(planning);
-    onPlanning(planning);
+  const { planning } = talk;
+  useLayoutEffect(() => {
     if (planning === (beforePlanning.current !== null)) return;
     setBounds((current) => {
       if (planning) {
@@ -131,10 +125,10 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       beforePlanning.current = null;
       return back ? keepVisible(placedArea.current, { ...back, ...positionRef.current }) : current;
     });
-  }, [anchor, onPlanning, store]);
+  }, [anchor, planning]);
 
   const narrow = area.width < NARROW_AREA_PX;
-  useEffect(() => narrow ? subscribeConversationSurface(onClose) : undefined, [narrow, onClose]);
+  useEffect(() => narrow && !quick ? subscribeConversationSurface(onClose) : undefined, [narrow, onClose, quick]);
 
   const events = useMemo<CompanionChatEvents>(() => ({
     subscribe: (channel, listener) => subscribeServerConsoleChannel(server, channel, listener),
@@ -142,7 +136,6 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
   }), [server]);
 
   const navigation = useMemo<AdmiralNavigationOverrides>(() => theWorld ? {
-    onPlanStage,
     openPlanning: openAdmiralPlanningInConsole,
     openCommodore: (commodoreId, options) => {
       if (options?.objectiveId) theWorld.focusObjective(commodoreId, options.objectiveId);
@@ -151,13 +144,34 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
     openObjective: (objectiveId, commodoreId) => theWorld.focusObjective(commodoreId ?? "", objectiveId),
     openTaskforce: theWorld.openTaskforce,
   } : {
-    onPlanStage,
     openObjective: (objectiveId, commodoreId) => openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }),
-  }, [onPlanStage, theWorld]);
+  }, [theWorld]);
 
-  const startGesture = (kind: "move" | Edge, event: PointerEvent<HTMLElement>): void => {
+  /** 사람이 옮기거나 키운 자리만 기억한다. 입안 중에 바꾼 것은 그 입안에만 쓴다. */
+  const settle = (start: CompanionBounds, latest: CompanionBounds, resized: boolean): void => {
+    setGesture(null);
+    const changed = latest.x !== start.x || latest.y !== start.y || latest.width !== start.width || latest.height !== start.height;
+    if (!changed || beforePlanning.current) return;
+    positionRef.current = { x: latest.x, y: latest.y };
+    if (resized) sizeRef.current = { width: latest.width, height: latest.height };
+    onPlaced({ chatPosition: positionRef.current, ...(resized ? { chatSize: sizeRef.current } : {}) });
+  };
+
+  const resizeStart = useRef(bounds);
+  const onResize = ({ edge, dx, dy, phase }: CompanionChatResize): void => {
+    if (phase === "start") {
+      resizeStart.current = bounds;
+      setGesture("resize");
+      return;
+    }
+    const latest = resizeCompanionBounds(resizeStart.current, edge, dx, dy, { ...area, x: 0, y: 0 });
+    setBounds(latest);
+    if (phase === "end") settle(resizeStart.current, latest, true);
+  };
+
+  const startMove = (event: PointerEvent<HTMLElement>): void => {
     const shell = shellRef.current;
-    if (event.button !== 0 || !shell) return;
+    if (event.button !== 0 || !shell || quick) return;
     event.preventDefault();
     const { pointerId, clientX, clientY } = event;
     const start = bounds;
@@ -171,13 +185,11 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       }
       const dx = next.clientX - clientX;
       const dy = next.clientY - clientY;
-      latest = kind === "move"
-        ? {
-            ...start,
-            x: Math.max(0, Math.min(area.width - start.width, start.x + dx)),
-            y: Math.max(0, Math.min(area.height - start.height, start.y + dy)),
-          }
-        : resized(start, kind, dx, dy, area);
+      latest = {
+        ...start,
+        x: Math.max(0, Math.min(area.width - start.width, start.x + dx)),
+        y: Math.max(0, Math.min(area.height - start.height, start.y + dy)),
+      };
       setBounds(latest);
     };
     const end = (next: globalThis.PointerEvent): void => {
@@ -186,19 +198,14 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       shell.removeEventListener("pointerup", end);
       shell.removeEventListener("pointercancel", end);
       shell.removeEventListener("lostpointercapture", end);
-      setGesture(null);
-      const changed = latest.x !== start.x || latest.y !== start.y || latest.width !== start.width || latest.height !== start.height;
-      if (!changed || beforePlanning.current) return;
-      positionRef.current = { x: latest.x, y: latest.y };
-      if (kind !== "move") sizeRef.current = { width: latest.width, height: latest.height };
-      onPlaced({ chatPosition: positionRef.current, ...(kind === "move" ? {} : { chatSize: sizeRef.current }) });
+      settle(start, latest, false);
     };
     shell.setPointerCapture(pointerId);
     shell.addEventListener("pointermove", move);
     shell.addEventListener("pointerup", end);
     shell.addEventListener("pointercancel", end);
     shell.addEventListener("lostpointercapture", end);
-    setGesture(kind);
+    setGesture("move");
   };
 
   const onPointerDown = (event: PointerEvent<HTMLElement>): void => {
@@ -209,7 +216,7 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       const box = handle.getBoundingClientRect();
       return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
     });
-    if (onHandle) startGesture("move", event);
+    if (onHandle) startMove(event);
   };
 
   // 뒤에 열린 월드 지휘실이나 콘솔 패널도 문서에서 Esc를 듣는다. 대화창에서 누른 Esc는 그보다 먼저 받아 대화창만 닫는다.
@@ -219,25 +226,32 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       if (!(event.target instanceof Element) || !shell?.contains(event.target)) return;
       // 대화 안에서 펼친 창은 스스로 닫는다.
       if (shell.contains(event.target.closest("[role='dialog']"))) return;
-      if (!admiralChatShouldClose(event, shell, getConsoleAreaPopupRoot(), store.planning())) return;
+      if (!admiralChatShouldClose(event, shell, getConsoleAreaPopupRoot(), planning)) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
     };
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
-  }, [onClose, store]);
+  }, [onClose, planning]);
 
   // 월드는 창 전체의 키를 듣고, 월드 밖 입력창의 초점을 거둔다. 대화창에서 친 키는 월드로 보내지 않는다.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => { if (theWorld) event.stopPropagation(); };
 
+  const placed = !quick || quickHeight > 0;
+  const moves = useCardMoves(placed);
+  const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
   return (
     <section
       ref={shellRef}
-      className="companion-chat-shell console-admiral-popover"
+      className="companion-chat-shell companion-chat-card console-admiral-popover"
       role="region"
-      aria-label={t("admiral.popover.aria")}
+      aria-label={t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
+      data-form={talk.form}
+      data-placed={placed || undefined}
+      data-moves={moves}
+      data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
       style={{
@@ -253,8 +267,9 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
       <ContextRailZone.Provider value="admiral">
         <CompanionAdmiralChat
           language={language}
-          {...companionChatSignals(ui)}
-          onNoticeShown={() => store.update({ notice: null })}
+          talk={talk}
+          onTalk={onTalk}
+          onQuickHeight={setQuickHeight}
           navigation={navigation}
           server={server}
           events={events}
@@ -263,7 +278,7 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
           host="console"
         />
       </ContextRailZone.Provider>
-      <button
+      {quick ? null : <button
         type="button"
         className="console-admiral-close"
         aria-label={t("admiral.popover.close")}
@@ -272,10 +287,8 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
         onClick={onClose}
       >
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-      </button>
-      {EDGES.map((edge) => (
-        <span key={edge} className={`console-admiral-edge is-${edge}`} aria-hidden="true" onPointerDown={(event) => { event.stopPropagation(); startGesture(edge, event); }} />
-      ))}
+      </button>}
+      {quick ? null : <CompanionChatEdges onResize={onResize} />}
     </section>
   );
 }

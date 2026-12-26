@@ -11,6 +11,7 @@ import {
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
 } from "../bridge/index.js";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
@@ -28,6 +29,7 @@ import {
   createCompanionController,
   createElectronCompanionDisplaySource,
   type CompanionChatWindowLike,
+  type CompanionController,
   type CompanionDisplaySource,
   type CompanionOverlayWindowLike,
   type CompanionWebContentsLike,
@@ -52,10 +54,10 @@ import {
 import { createShellUpdater } from "../src/shell-update.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { isMacFullScreenSpace, type MacWindowRow } from "../src/macos-fullscreen.js";
-import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
+import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
-import { showsAdmiral } from "../bridge/companion.js";
+import { showsAdmiral, type CompanionResizeChatInput } from "../bridge/companion.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -198,6 +200,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
   const focusCalls = vi.fn();
   const blurCalls = vi.fn();
   const hideCalls = vi.fn(() => { visible = false; });
+  const ignoreCalls: boolean[] = [];
 
   const emit = (event: string, ...args: unknown[]): void => {
     for (const listener of [...(listeners.get(event) ?? [])]) {
@@ -212,7 +215,8 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     isFocused: () => visible && !destroyed,
     setOpacity: vi.fn(),
     getBounds: () => ({ ...bounds }),
-    setMinimumSize: vi.fn(),
+    setIgnoreMouseEvents: (ignore) => { ignoreCalls.push(ignore); },
+    setShape: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
@@ -254,9 +258,23 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     focusCalls,
     blurCalls,
     hideCalls,
+    ignoreCalls,
     getBounds: () => bounds,
     emit,
   };
+}
+
+/** The chat window is a transparent room. What a person sees is the card, so placement is about the card on the screen. */
+function cardOnScreen(chat: { getBounds(): CompanionBounds }, controller: Pick<CompanionController, "getChatBootstrapData">): CompanionBounds {
+  const { x, y } = chat.getBounds();
+  const { card } = controller.getChatBootstrapData();
+  return { ...card, x: x + card.x, y: y + card.y };
+}
+
+function dragChatEdge(controller: Pick<CompanionController, "resizeChat">, edge: CompanionResizeChatInput["edge"], dx: number, dy: number): void {
+  controller.resizeChat({ edge, dx: 0, dy: 0, phase: "start" });
+  controller.resizeChat({ edge, dx, dy, phase: "move" });
+  controller.resizeChat({ edge, dx, dy, phase: "end" });
 }
 
 function createFakeIpcMain() {
@@ -355,7 +373,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(displays.listenerCount()).toBe(0);
 
     // Selecting while disabled is a no-op and spawns no chat window.
-    controller.openChat({
+    controller.talk({
+      event: { type: "chat" },
       anchor: { x: 400, y: 300 },
     });
     expect(chats).toHaveLength(0);
@@ -455,7 +474,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(displays.listenerCount()).toBe(0);
   });
 
-  it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on closeChat", async () => {
+  it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on close", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
@@ -517,7 +536,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const overlay = overlays[0]!;
 
     // First selection: authoritative state is set BEFORE chat document finishes loading.
-    controller.openChat({
+    controller.talk({
+      event: { type: "chat" },
       anchor: { x: 1380, y: 780 },
     });
     expect(chats).toHaveLength(1);
@@ -527,10 +547,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
     // A new window stays invisible until its composer can take keys, so nobody types into a page that drops them.
     expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
     controller.chatReady();
-    expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
+    await vi.waitFor(() => expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1));
 
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
-    const chatBounds = chat.getBounds();
+    const chatBounds = cardOnScreen(chat, controller);
     expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
     expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
@@ -541,26 +561,29 @@ describe("companion controller: default off, overlay visibility, click-through, 
     // Preload synchronous bootstrap sees the first request immediately.
     const initialBootstrap = ipc.sendSyncBootstrap(chat.webContents) as CompanionChatBootstrapData;
     expect(initialBootstrap.document).toBe("companion-chat");
-    expect(initialBootstrap.open).toBe(true);
+    expect(initialBootstrap.talk.form).toBe("chat");
     expect(initialBootstrap.connectionId).toBe("home");
     expect(initialBootstrap.homeConnectionId).toBe("home");
 
-    chat.emit("will-resize");
-    chat.win.setBounds({ ...chatBounds, width: 530, height: 485 });
-    chat.emit("resized");
+    dragChatEdge(controller, "se", 530 - chatBounds.width, 485 - chatBounds.height);
+    expect(cardOnScreen(chat, controller)).toEqual({ ...chatBounds, width: 530, height: 485 });
     // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
-    controller.openChat({ anchor: { x: 200, y: 200 }, openMode: "ask", notice: { kind: "ask", id: "branch:ask" } });
+    controller.talk({ event: { type: "pick", notice: { kind: "ask", id: "branch:ask" } }, anchor: { x: 200, y: 200 } });
     expect(chats).toHaveLength(1);
-    expect(chat.getBounds()).toMatchObject({ width: 530, height: 485 });
+    expect(cardOnScreen(chat, controller)).toMatchObject({ width: 530, height: 485 });
     chat.webContents.sent.length = 0;
     chat.webContents.emit("did-finish-load");
 
     const targetPush = chat.webContents.sent.find((m) => m.envelope.topic === "companion.chatTargetChanged");
-    expect(targetPush?.envelope.payload).toEqual({ open: true, connectionId: "home", openAsk: true, openMode: "ask", notice: { kind: "ask", id: "branch:ask", seq: 1 } });
+    expect(targetPush?.envelope.payload).toEqual({
+      talk: { ...ADMIRAL_TALK_AWAY, form: "chat", notice: { kind: "ask", id: "branch:ask" }, selectionNonce: 2 },
+      connectionId: "home",
+      card: controller.getChatBootstrapData().card,
+    });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and resets overlay passthrough.
     controller.setPointerPassthrough(false);
-    controller.closeChat();
+    controller.talk({ event: { type: "close" } });
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
     expect(chat.hideCalls).toHaveBeenCalledTimes(1);
     expect(overlay.ignoreCalls.at(-1)).toEqual({ ignore: true, forward: true });
@@ -568,20 +591,35 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(controller.getState().chatConnectionId).toBeNull();
 
     // Switching to another app closes the chat without yielding focus again.
-    controller.openChat({ anchor: { x: 300, y: 300 } });
+    controller.talk({ event: { type: "chat" }, anchor: { x: 300, y: 300 } });
     expect(chat.win.isVisible()).toBe(true);
     expect(chat.webContents.sent.findLast((m) => m.envelope.topic === "companion.chatTargetChanged")?.envelope.payload)
-      .toEqual({ open: true, connectionId: "home" });
+      .toEqual({ talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 }, connectionId: "home", card: controller.getChatBootstrapData().card });
     chat.emit("blur");
     expect(chat.win.isVisible()).toBe(false);
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
 
-    controller.openChat({ anchor: { x: 200, y: 200 } });
+    controller.talk({ event: { type: "chat" }, anchor: { x: 200, y: 200 } });
     const closeEvent = { preventDefault: vi.fn() };
     chat.emit("close", closeEvent);
     expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
     expect(chat.win.isDestroyed()).toBe(false);
     expect(controller.getState().chatOpen).toBe(false);
+
+    // Quick input becomes the chat inside a window that stays put and keeps its focus, so an IME composition survives.
+    controller.talk({ event: { type: "press" }, anchor: { x: 1380, y: 780 } });
+    const room = chat.getBounds();
+    const quickCard = cardOnScreen(chat, controller);
+    const presented = [chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length];
+    controller.setQuickSize({ height: quickCard.height + 60, top: 0, right: 0, bottom: 0, left: 0, drawn: false });
+    expect(cardOnScreen(chat, controller)).toMatchObject({ width: quickCard.width, height: quickCard.height + 60 });
+    expect(chat.getBounds()).toEqual(room);
+    controller.talk({ event: { type: "chat" } });
+    expect(controller.getChatBootstrapData().talk.form).toBe("chat");
+    expect(cardOnScreen(chat, controller)).toMatchObject({ width: 530, height: 485 });
+    expect(chat.getBounds()).toEqual(room);
+    expect([chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length]).toEqual(presented);
+    controller.talk({ event: { type: "close" } });
 
     // Ordinary companion.enter() rejects unexpected resume payloads and keeps admiral select validation intact.
     controller.setMainWindowVisible(true);
@@ -591,13 +629,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
       .rejects.toThrow("bridge_rejected:invalid_args");
     await ipc.invokeCall(main, "companion.enter", {});
     expect(controller.getState().mainWindowVisible).toBe(false);
-    const validate = COMPANION_BRIDGE_ACTIONS.openChat.validate;
-    const ask = { connectionId: "home", anchor: { x: 1, y: 2 }, openAsk: true, openMode: "ask" };
+    const validate = COMPANION_BRIDGE_ACTIONS.talk.validate;
+    const ask = { event: { type: "chat", openAsk: true, mode: "ask" }, connectionId: "home", anchor: { x: 1, y: 2 } };
     expect(validate(ask)).toEqual(ask);
     expect(validate({ ...ask, connectionId: "../rogue" })).toBeNull();
-    expect(validate({ ...ask, openMode: "objectives" })).toBeNull();
-    expect(validate({ ...ask, notice: { kind: "ask", id: "branch:ask" } })).toMatchObject({ notice: { kind: "ask", id: "branch:ask" } });
-    expect(validate({ ...ask, notice: { kind: "ask", id: "<script>" } })).toBeNull();
+    expect(validate({ ...ask, event: { type: "chat", mode: "objectives" } })).toBeNull();
+    expect(validate({ ...ask, event: { type: "pick", notice: { kind: "ask", id: "branch:ask" } } })).toMatchObject({ event: { notice: { kind: "ask", id: "branch:ask" } } });
+    expect(validate({ ...ask, event: { type: "pick", notice: { kind: "ask", id: "<script>" } } })).toBeNull();
     expect(validate({ ...ask, anchor: { x: "1", y: 2 } })).toBeNull();
 
     bridge.dispose();
@@ -656,7 +694,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     );
     await lifecycle.start();
     controller.enter();
-    controller.openChat({ anchor: { x: 100, y: 100 } });
+    controller.talk({ event: { type: "chat" }, anchor: { x: 100, y: 100 } });
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
 
@@ -794,9 +832,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(await moveTo(false)).toEqual([true, true]);
       expect(await moveTo(true)).toEqual([false, false]);
       // The shortcut still opens the chat there, without bringing the Admiral out.
-      controller.openChat({ connectionId: "home" });
+      controller.talk({ event: { type: "chat" }, connectionId: "home" });
       expect(controller.getState()).toMatchObject({ chatOpen: true, chatInFront: true, overlayVisible: false });
-      controller.closeChat();
+      controller.talk({ event: { type: "close" } });
       // An unreadable answer changes nothing.
       expect(await moveTo(null)).toEqual([false, false]);
       expect(await moveTo(false)).toEqual([true, true]);
@@ -890,32 +928,32 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const BEHIND = [true, true, false];
     const CLOSED = [false, false, false];
 
-    controller.setChatPlanning(true);
+    controller.talk({ event: { type: "planning", on: true } });
     expect(state()).toEqual(CLOSED);
     controller.enter();
-    controller.openChat({ connectionId: "home", anchor: near });
+    controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: near });
     const chat = chats[0]!;
-    const original = chat.getBounds();
+    const card = () => cardOnScreen(chat, controller);
+    const original = card();
     // Without this, macOS turns Fleet into an app with no Dock icon and the way back to the Console is gone.
     const keepsDock = () => vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.calls.every(([, options]) => options?.skipTransformProcessType === true);
     expect(chat.win.setVisibleOnAllWorkspaces).toHaveBeenCalled();
     expect(keepsDock()).toBe(true);
     const plan = () => {
-      controller.setChatPlanning(true);
+      controller.talk({ event: { type: "planning", on: true } });
       expect(state()).toEqual(PLANNING);
       expect(onTop()).toBe(false);
       // It stays on its own Space and never covers a full-screen app. The chat does.
       expect(vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.lastCall).toMatchObject([false, { visibleOnFullScreen: false }]);
-      expect(chat.getBounds()).toMatchObject({ width: 960, height: 720 });
+      expect(card()).toMatchObject({ width: 960, height: 720 });
     };
 
     // Resizing while planning is not remembered, and leaving the stage restores the chat exactly.
     plan();
-    chat.emit("will-resize");
-    chat.win.setBounds({ ...chat.getBounds(), width: 1100 });
-    chat.emit("resized");
-    controller.setChatPlanning(false);
-    expect(chat.getBounds()).toEqual(original);
+    dragChatEdge(controller, "w", -140, 0);
+    expect(card()).toMatchObject({ width: 1100, height: 720 });
+    controller.talk({ event: { type: "planning", on: false } });
+    expect(card()).toEqual(original);
     expect(saved.chatSize ?? original).toMatchObject({ width: original.width, height: original.height });
     expect(state()).toEqual(TALKING);
     expect(onTop()).toBe(true);
@@ -923,29 +961,37 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
     // Switching servers inside the chat leaves a moved, resized window alone, also when it was planning.
     const moved = { x: 40, y: 50, width: 520, height: 560 };
-    chat.win.setBounds(moved);
-    controller.openChat({ connectionId: "lab" });
-    expect(chat.getBounds()).toEqual(moved);
+    const placeByHand = (to: CompanionBounds) => {
+      const from = card();
+      const room = chat.getBounds();
+      chat.win.setBounds({ ...room, x: room.x + to.x - from.x, y: room.y + to.y - from.y });
+      chat.emit("moved");
+      dragChatEdge(controller, "se", to.width - from.width, to.height - from.height);
+      expect(card()).toEqual(to);
+    };
+    placeByHand(moved);
+    controller.talk({ event: { type: "chat" }, connectionId: "lab" });
+    expect(card()).toEqual(moved);
     expect(controller.getState().chatConnectionId).toBe("lab");
-    controller.openChat({ connectionId: "gone" });
+    controller.talk({ event: { type: "chat" }, connectionId: "gone" });
     expect(controller.getState().chatConnectionId).toBe("lab");
     plan();
-    controller.openChat({ connectionId: "home" });
+    controller.talk({ event: { type: "chat" }, connectionId: "home" });
     expect(state()).toEqual(TALKING);
-    expect(chat.getBounds()).toEqual(moved);
-    chat.win.setBounds(original);
+    expect(card()).toEqual(moved);
+    placeByHand(original);
 
     // Another app sends it behind. The Admiral's body and the shortcut bring it back in place.
     plan();
-    const inPlace = chat.getBounds();
-    for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 }, openAsk: true }), () => controller.openChat({ connectionId: "home", openMode: "plan" }), () => controller.summonChat()]) {
+    const inPlace = card();
+    for (const back of [() => controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 10, y: 10 } }), () => controller.talk({ event: { type: "chat", mode: "plan" }, connectionId: "home" }), () => controller.summonChat()]) {
       chat.emit("blur");
       expect(state()).toEqual(BEHIND);
       expect(chat.win.isVisible()).toBe(true);
       const sent = targets.length;
       back();
       expect(state()).toEqual(PLANNING);
-      expect(chat.getBounds()).toEqual(inPlace);
+      expect(card()).toEqual(inPlace);
       expect(targets.length).toBe(sent);
     }
     await controller.withNativeDialogFocusGuard(async () => { chat.emit("blur"); });
@@ -960,65 +1006,67 @@ describe("companion controller: default off, overlay visibility, click-through, 
     clock += 5_000;
     const blur = () => { chat.emit("blur"); };
     for (const leave of [[blur, switchSpace], [switchSpace, blur]]) {
-      for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 } }), () => controller.summonChat()]) {
+      for (const back of [() => controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 10, y: 10 } }), () => controller.summonChat()]) {
         for (const step of leave) step();
         expect(state()).toEqual(BEHIND);
         expect(chat.win.isVisible()).toBe(false);
         back();
         expect(state()).toEqual(PLANNING);
         expect(chat.win.isVisible()).toBe(true);
-        expect(chat.getBounds()).toEqual(inPlace);
+        expect(card()).toEqual(inPlace);
         clock += 5_000;
       }
     }
 
     // A badge, or another server, returns to the chat it names.
-    for (const input of [{ connectionId: "home", openMode: "ask" }, { connectionId: "lab" }] as const) {
-      controller.openChat({ ...input, anchor: near });
+    for (const input of [{ connectionId: "home", event: { type: "chat", mode: "ask" } }, { connectionId: "lab", event: { type: "chat" } }] as const) {
+      controller.talk({ ...input, anchor: near });
       expect(state()).toEqual(TALKING);
       expect(onTop()).toBe(true);
-      expect(chat.getBounds()).toEqual(original);
-      expect(targets.at(-1)).toMatchObject({ open: true, ...input });
+      expect(card()).toEqual(original);
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", planning: false, openAsk: "mode" in input.event }, connectionId: input.connectionId });
       plan();
     }
 
-    // In front, the shortcut closes it. Reopening shows the chat first.
+    // In front, the shortcut leaves it open and only an explicit close ends it. Reopening shows the chat first.
     controller.summonChat();
+    expect(state()).toEqual(PLANNING);
+    controller.talk({ event: { type: "close" } });
     expect(state()).toEqual(CLOSED);
     expect(onTop()).toBe(true);
-    controller.openChat({ connectionId: "home", anchor: near });
-    expect(chat.getBounds()).toEqual(original);
+    controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: near });
+    expect(card()).toEqual(original);
 
     // A plan that ends behind another app does not come up over it or take its focus.
     plan();
     chat.emit("blur");
     switchSpace();
     restoreFrontmostApp.mockClear();
-    controller.setChatPlanning(false);
+    controller.talk({ event: { type: "planning", on: false } });
     expect(state()).toEqual(CLOSED);
     expect(chat.win.isVisible()).toBe(false);
     expect(restoreFrontmostApp).not.toHaveBeenCalled();
 
     // A smaller display keeps the whole window reachable, now and after planning.
-    controller.openChat({ connectionId: "home", anchor: near });
+    controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: near });
     plan();
     displays.setWorkArea({ x: 0, y: 0, width: 1280, height: 672, scaleFactor: 1 });
-    expect(chat.getBounds()).toMatchObject({ width: 960, height: 648, y: 12 });
-    expect(chat.getBounds().x).toBeLessThanOrEqual(1280 - 12 - 960);
-    controller.setChatPlanning(false);
-    expect(chat.getBounds().x + chat.getBounds().width).toBeLessThanOrEqual(1280 - 12);
+    expect(card()).toMatchObject({ width: 960, height: 648, y: 12 });
+    expect(card().x).toBeLessThanOrEqual(1280 - 12 - 960);
+    controller.talk({ event: { type: "planning", on: false } });
+    expect(card().x + card().width).toBeLessThanOrEqual(1280 - 12);
 
     expect(keepsDock()).toBe(true);
 
     // A crash while planning leaves nothing behind.
-    controller.setChatPlanning(true);
+    controller.talk({ event: { type: "planning", on: true } });
     chat.webContents.emit("render-process-gone");
     expect(state()).toEqual(CLOSED);
-    controller.openChat({ connectionId: "home" });
+    controller.talk({ event: { type: "chat" }, connectionId: "home" });
     expect(chats).toHaveLength(2);
     expect(state()).toEqual(TALKING);
     expect(onTop()).toBe(true);
-    expect(chats[1]!.getBounds()).toMatchObject({ width: original.width, height: original.height });
+    expect(cardOnScreen(chats[1]!, controller)).toMatchObject({ width: original.width, height: original.height });
     controller.dispose();
     expect(spaceListeners.size).toBe(0);
   });
@@ -1104,7 +1152,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       }) as unknown as {
         readonly companion: {
           setPointerPassthrough(args: { readonly passthrough: boolean }): Promise<{ readonly ok: true }>;
-          openChat(args: { readonly anchor: { readonly x: number; readonly y: number } }): Promise<{ readonly ok: true }>;
+          talk(args: { readonly event: { readonly type: "press" }; readonly anchor: { readonly x: number; readonly y: number } }): Promise<{ readonly ok: true }>;
         };
         readonly on: Record<string, ((listener: (payload: unknown) => void) => () => void) | undefined>;
       };
@@ -1134,7 +1182,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
         // Real macOS WindowServer passes clicks through whenever ignoresMouseEvents === true.
         if (isOverlayIgnoringMouse()) return false;
         if (Math.hypot(localX - actor.hitX, localY - actor.hitY) > actor.hitRadius) return false;
-        await overlayApi.companion.openChat({ anchor: { x: localX, y: localY } });
+        await overlayApi.companion.talk({ event: { type: "press" }, anchor: { x: localX, y: localY } });
         return true;
       };
 
@@ -1159,12 +1207,32 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(chats).toHaveLength(1);
 
       // 3) Moving cursor inside the open chat window restores overlay click-through; closing chat and moving to empty space stays click-through.
-      const chatBounds = chats[0]!.getBounds();
-      cursorPoint = { x: chatBounds.x + 20, y: chatBounds.y + 20 };
+      const chat = chats[0]!;
+      const quickCard = cardOnScreen(chat, controller);
+      cursorPoint = { x: quickCard.x + 20, y: quickCard.y + 20 };
       await vi.advanceTimersByTimeAsync(120);
       expect(isOverlayIgnoringMouse()).toBe(true);
 
-      controller.closeChat();
+      // The chat window is wider than its card. Only the card takes clicks; the transparent rest leaves them to the app behind,
+      // and a card that grows under a still cursor takes them again.
+      const chatTakesClicksAt = async (point: { readonly x: number; readonly y: number }): Promise<boolean> => {
+        cursorPoint = point;
+        await vi.advanceTimersByTimeAsync(20);
+        return chat.ignoreCalls.at(-1) === false;
+      };
+      const room = chat.getBounds();
+      expect(await chatTakesClicksAt({ x: room.x + 2, y: room.y + 2 })).toBe(false);
+      expect(await chatTakesClicksAt({ x: quickCard.x + 20, y: quickCard.y + 20 })).toBe(true);
+      const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
+      const onlyInChat = { x: widened.x + 20, y: widened.y + widened.height - 20 };
+      expect(await chatTakesClicksAt(onlyInChat)).toBe(false);
+      controller.talk({ event: { type: "chat" } });
+      expect(cardOnScreen(chat, controller)).toEqual(widened);
+      expect(chat.getBounds()).toEqual(room);
+      expect(await chatTakesClicksAt(onlyInChat)).toBe(true);
+      expect(await chatTakesClicksAt({ x: room.x + 2, y: room.y + 2 })).toBe(false);
+
+      controller.talk({ event: { type: "close" } });
       cursorPoint = { x: workArea.x + 60, y: workArea.y + 60 };
       await vi.advanceTimersByTimeAsync(120);
       expect(isOverlayIgnoringMouse()).toBe(true);
@@ -1199,6 +1267,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       homeConnectionId: "home",
       workArea: { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 },
       chatOpen: false, chatPlanning: false, chatInFront: false,
+      talk: ADMIRAL_TALK_AWAY,
     };
     const chatBootstrap: CompanionChatBootstrapData = {
       schemaVersion: 1,
@@ -1209,8 +1278,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       enabled: true,
       mainWindowVisible: false,
       homeConnectionId: "home",
-      open: true,
+      talk: { ...ADMIRAL_TALK_AWAY, form: "chat" },
       connectionId: "home",
+      card: { x: 28, y: 22, width: 460, height: 620 },
     };
 
     const makeIpc = (bootstrap: unknown): PreloadIpcClient => ({
@@ -1225,16 +1295,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in overlayApi.connections!).toBe(false);
     expect("add" in overlayApi.connections!).toBe(false);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
-      "closeChat",
       "getState",
-      "openChat",
       "openMainWindow",
+      "pointerPressed",
       "resetPosition",
       "savePosition",
       "selectDisplay",
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
+      "talk",
+      "wordsShown",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
     expect("openExternal" in overlayApi.companion!).toBe(false);
@@ -1261,12 +1332,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "chatReady",
-      "closeChat",
       "getState",
-      "openChat",
       "openExternal",
       "openMainWindow",
-      "setChatPlanning",
+      "pickImages",
+      "resizeChat",
+      "setQuickSize",
+      "talk",
     ]);
     expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
     expect("savePosition" in chatApi.companion!).toBe(false);
@@ -1358,9 +1430,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.8, yRatio: 0.4 }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "close" } }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openChat.name, { connectionId: "lab" }))
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "chat" }, connectionId: "lab" }))
       .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
@@ -1551,7 +1623,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       },
     };
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: Array<ReturnType<typeof createFakeChatWindow> & { readonly bgCalls: string[]; readonly createdTheme: "dark" | "light" }> = [];
     const hideMain = vi.fn();
     const showMain = vi.fn();
     const stateChangeSpy = vi.fn();
@@ -1568,14 +1639,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds, theme) => {
-        const fake = createFakeChatWindow(bounds);
-        const bgCalls: string[] = [];
-        fake.win.setBackgroundColor = (color: string) => { bgCalls.push(color); };
-        const wrapped = { ...fake, bgCalls, createdTheme: theme };
-        chats.push(wrapped);
-        return fake.win;
-      },
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
       hideMainWindow: hideMain,
       showMainWindow: showMain,
       getBridge: () => null,
@@ -1607,11 +1671,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.savePosition({ xRatio: 0.92, yRatio: 0.45 });
     expect(controller.getOverlayBootstrapData().position).toEqual({ xRatio: 0.92, yRatio: 0.45 });
 
-    // V1 + fix 3: chat opens in light theme and updates backgroundColor live on dark switch.
-    controller.openChat({ anchor: { x: 400, y: 300 }, });
-    expect(chats[0]?.createdTheme).toBe("light");
+    // V1 + fix 3: the page paints the card, so it is told the light theme before its first frame and follows the dark switch.
+    controller.talk({ event: { type: "chat" }, anchor: { x: 400, y: 300 } });
+    expect(controller.getChatBootstrapData().theme).toBe("light");
     controller.setTheme("dark");
-    expect(chats[0]?.bgCalls).toContain(resolveCompanionChatBackgroundColor("dark"));
+    expect(controller.getChatBootstrapData().theme).toBe("dark");
 
     // P3: explicit monitor switch updates overlay bounds and persists displayId.
     controller.selectDisplay(1);
@@ -1651,7 +1715,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(controller.isEnabled()).toBe(false);
     expect(controller.getState().overlayVisible).toBe(false);
 
-    // V1 window-policy: createSecureCompanionChatWindow applies light backgroundColor from first frame.
+    // V1 window-policy: around the card the window shows nothing of its own, and only the card's edges resize it.
     const capturedOpts: Array<Record<string, unknown>> = [];
     const bwCtor = vi.fn(function BrowserWindow(this: Record<string, unknown>, opts: Record<string, unknown>) {
       capturedOpts.push(opts);
@@ -1659,14 +1723,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
     createSecureCompanionChatWindow(bwCtor as never, {
       bounds: { x: 0, y: 0, width: 460, height: 620 },
-      minWidth: 320,
-      minHeight: 360,
-      theme: "light",
       iconPath: "/icon.png",
       screenPreloadPath: "/preload.cjs",
       screenSession: {} as never,
     });
-    expect(capturedOpts[0]?.backgroundColor).toBe(resolveCompanionChatBackgroundColor("light"));
+    expect(capturedOpts[0]).toMatchObject({ transparent: true, backgroundColor: "#00000000", hasShadow: false, resizable: false });
     expect(capturedOpts[0]?.acceptFirstMouse).toBe(true);
 
     controller.dispose();
@@ -1762,7 +1823,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(emitted.some((e) => e.topic === "companion.summonRequested")).toBe(true);
 
     // Opening the chat activates macOS app focus and clears hover nameplate.
-    controller.openChat({ anchor: { x: 60, y: 540 }, });
+    controller.talk({ event: { type: "chat" }, anchor: { x: 60, y: 540 } });
     expect(emitted.some((e) => e.topic === "companion.pointerChanged" && (e.payload as { inside: boolean }).inside === false)).toBe(true);
 
     // Pressing global shortcut again toggles chat closed while keeping overlay visible (no macOS app.hide()).
@@ -1775,10 +1836,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     emitted.length = 0;
     controller.openPlanning();
     expect(emitted).toContainEqual({ topic: "companion.summonRequested", payload: { openMode: "plan" } });
-    controller.openChat({ anchor: { x: 60, y: 540 }, openMode: "plan" });
+    controller.talk({ event: { type: "chat", mode: "plan" }, anchor: { x: 60, y: 540 } });
     controller.openPlanning();
     expect(controller.getState().chatOpen).toBe(true);
-    controller.closeChat();
+    controller.talk({ event: { type: "close" } });
 
     // Conflict reporting + D1 objectiveId forwarding.
     const conflictSnap = controller.setShortcut({ accelerator: "CommandOrControl+Shift+Space" });
@@ -1793,14 +1854,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // Returning to Console must not destroy the source before a matching acknowledgement.
     const target = { commodoreId: "comm-1", connectionId: "home-1" };
-    controller.openChat({ connectionId: "home-1", openMode: "ask" });
+    controller.talk({ event: { type: "chat", mode: "ask" }, connectionId: "home-1" });
     await controller.openMainWindow({ ...target, askId: "a_pending" });
     expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, "a_pending");
     controller.setMainWindowVisible(true);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isVisible()).toBe(false);
     controller.enter();
-    controller.openChat({ connectionId: "home-1" });
+    controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     expect(chats).toHaveLength(1);
 
     // 질문 없이 돌아가거나(태스크포스·Dock) 채팅을 먼저 닫아도 쓰던 글이 든 창은 남고, 컴패니언을 끌 때만 없어진다.
@@ -1809,8 +1870,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, "home-1", { surface: "taskforce", taskforceId });
     controller.setMainWindowVisible(true);
     controller.enter();
-    controller.openChat({ connectionId: "home-1" });
-    controller.closeChat();
+    controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
+    controller.talk({ event: { type: "close" } });
     controller.setMainWindowVisible(true);
     expect(chats).toHaveLength(1);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
@@ -1820,10 +1881,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // 화면이 죽은 채팅 창은 남기지 않고 다음에 새로 만든다.
     controller.setEnabled(true);
     controller.enter();
-    controller.openChat({ connectionId: "home-1" });
+    controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     chats[1]!.webContents.emit("render-process-gone");
     expect(controller.getState().chatOpen).toBe(false);
-    controller.openChat({ connectionId: "home-1" });
+    controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     expect(chats).toHaveLength(3);
 
     // P3 Korean tray menu labels.
@@ -1917,7 +1978,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       overlays[0]!.webContents.emit("did-finish-load");
 
       // Disallowed connectionId must be ignored.
-      controller.openChat({ connectionId: "rogue-conn" });
+      controller.talk({ event: { type: "chat" }, connectionId: "rogue-conn" });
       expect(controller.getState().chatOpen).toBe(false);
 
       // The shortcut opens the home Admiral even when the overlay never answers.
@@ -1927,12 +1988,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       // P1 macOS focus restore on chat close keeps overlay visible and restores captured external PID.
       expect(captureFrontmostApp).toHaveBeenCalledTimes(1);
-      controller.closeChat();
+      controller.talk({ event: { type: "close" } });
       expect(restoreFrontmostApp).toHaveBeenCalledWith(777);
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
       // A native prompt borrows focus; switching to another app dismisses chat without reactivating PID 777.
-      controller.openChat({});
+      controller.talk({ event: { type: "chat" } });
       await controller.withNativeDialogFocusGuard(async () => {
         chats[0]!.emit("blur");
         expect(controller.getState().chatOpen).toBe(true);
@@ -1943,25 +2004,26 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(restoreFrontmostApp).toHaveBeenCalledTimes(1);
 
       // P1 macOS mouse-click sequence: hover (passthrough -> false) pre-captures external PID 888
-      // before mouseDown activates Fleet (so openChat sees null), and closeChat still restores 888.
+      // before mouseDown activates Fleet (so talk sees null), and closing still restores 888.
       captureFrontmostApp.mockReturnValueOnce(888).mockReturnValueOnce(null);
       controller.setPointerPassthrough(false);
-      controller.openChat({
+      controller.talk({
+        event: { type: "chat" },
         connectionId: "home",
         anchor: { x: 200, y: 500 },
       });
-      controller.closeChat();
+      controller.talk({ event: { type: "close" } });
       expect(restoreFrontmostApp).toHaveBeenLastCalledWith(888);
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
       // H1 remote select + openAsk + openMainWindow forwards connectionId, and openMainWindow clears focus restore.
-      controller.openChat({
+      controller.talk({
+        event: { type: "chat", openAsk: true },
         connectionId: "wsl-ubuntu",
         anchor: { x: 60, y: 540 },
-        openAsk: true,
       });
       expect(controller.getChatBootstrapData().connectionId).toBe("wsl-ubuntu");
-      expect(controller.getChatBootstrapData().openAsk).toBe(true);
+      expect(controller.getChatBootstrapData().talk.openAsk).toBe(true);
       controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
       expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
 
@@ -1985,17 +2047,18 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 
-      // Phase 4 P1(fix 6): async captureFrontmostApp records external PID without blocking and restores on closeChat.
+      // Phase 4 P1(fix 6): async captureFrontmostApp records external PID without blocking and restores on close.
       controller.setPointerPassthrough(true);
       captureFrontmostApp.mockReturnValueOnce(Promise.resolve(999) as unknown as number).mockReturnValueOnce(null);
       controller.setPointerPassthrough(false);
       await Promise.resolve();
       await Promise.resolve();
-      controller.openChat({
+      controller.talk({
+        event: { type: "chat" },
         connectionId: "home",
         anchor: { x: 240, y: 500 },
       });
-      controller.closeChat();
+      controller.talk({ event: { type: "close" } });
       expect(restoreFrontmostApp).toHaveBeenLastCalledWith(999);
 
       // Phase 4 P3(fix 10): disabling companion while main window is hidden restores the main window instead of 0 visible windows.
@@ -2100,7 +2163,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
 
       controller.enter();
-      controller.openChat({
+      controller.talk({
+        event: { type: "chat" },
         anchor: { x: 200, y: 200 },
       });
       expect(chats.length).toBe(1);
@@ -2108,9 +2172,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(controller.getState().chatOpen).toBe(true);
 
       // P1: setBackgroundThrottling symmetric restore on close/reopen.
-      controller.closeChat();
+      controller.talk({ event: { type: "close" } });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
-      controller.openChat({
+      controller.talk({
+        event: { type: "chat" },
         anchor: { x: 200, y: 200 },
       });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
@@ -2345,7 +2410,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
   });
 
   it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before focusing the chat, monitors Win11 full-screen hide/restore, and handles batteryStillActive override", async () => {
-    // 1. P1: macOS async captureFrontmostApp completes before the chat takes focus and restores on closeChat
+    // 1. P1: macOS async captureFrontmostApp completes before the chat takes focus and restores on close
     const order: string[] = [];
     let resolveCapture: ((pid: number | null) => void) | null = null;
     const restoredPids: number[] = [];
@@ -2388,7 +2453,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
 
     macController.enter();
-    macController.openChat({
+    macController.talk({
+      event: { type: "chat" },
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
@@ -2396,7 +2462,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await new Promise((r) => setTimeout(r, 15));
     expect(order).toEqual(["captureStart", "focus"]);
 
-    macController.closeChat();
+    macController.talk({ event: { type: "close" } });
     expect(restoredPids).toEqual([4242]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
@@ -2457,11 +2523,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(winController.getState().overlayVisible).toBe(true);
 
     // The Admiral stays with a chat in front of a full-screen app, but not with a planning window behind it.
-    winController.openChat({ connectionId: "home" });
+    winController.talk({ event: { type: "chat" }, connectionId: "home" });
     winFullScreen = true;
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(true);
-    winController.setChatPlanning(true);
+    winController.talk({ event: { type: "planning", on: true } });
     expect(showsAdmiral(winController.getState())).toBe(false);
     winChat!.emit("blur");
     expect(showsAdmiral(winController.getState())).toBe(true);

@@ -294,7 +294,6 @@ export interface DesktopBridgeClient {
     setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
     summonChat(): Promise<{ readonly ok: true }>;
     setPreferences(input: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
-    closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
   readonly streamSender: {
@@ -529,7 +528,6 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "summonChat",
     "setPreferences",
     "enter",
-    "closeChat",
     "openMainWindow",
   ] as const satisfies readonly (keyof DesktopBridgeClient["companion"])[]),
   streamSender: Object.freeze([
@@ -1865,18 +1863,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         };
         companionStateChanged.emit(companionState);
         return companionState;
-      },
-      async closeChat() {
-        record("companion.closeChat", {});
-        companionState = {
-          ...companionState,
-          chatOpen: false,
-          chatConnectionId: null,
-          chatPlanning: false,
-          chatInFront: false,
-        };
-        companionStateChanged.emit(companionState);
-        return { ok: true };
       },
       async setShortcut(input) {
         record("companion.setShortcut", input);

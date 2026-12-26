@@ -11,6 +11,11 @@ import {
   DEFAULT_EXPERIMENT_SETTINGS,
   type ConsoleExperimentSettings,
 } from "@fleet-console/protocol/features/settings/shared/experiments";
+import {
+  ADMIRAL_TALK_AWAY,
+  stepAdmiralTalk,
+  type AdmiralTalkEvent,
+} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
@@ -135,6 +140,16 @@ function createCompanionFixture({ admiral = false }: { readonly admiral?: boolea
   return { connection, requestedPaths };
 }
 
+/** What the owner of the chat window does: runs the shared rules on what happened and hands over only the result. */
+function nextTarget(from: CompanionChatTarget, event: AdmiralTalkEvent, connectionId = from.connectionId): CompanionChatTarget {
+  const talk = connectionId === from.connectionId ? from.talk : stepAdmiralTalk(from.talk, { type: "server" });
+  return { talk: stepAdmiralTalk(talk, event), connectionId, card: from.card };
+}
+
+function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "chat" }): CompanionChatTarget {
+  return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);
+}
+
 async function flushUi(ms = 40): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
@@ -144,6 +159,12 @@ async function flushUi(ms = 40): Promise<void> {
 describe("mountCompanionChat (Admiral chat without the main window)", () => {
   let root: HTMLDivElement;
   let handle: CompanionChatHandle | null = null;
+  let target: CompanionChatTarget;
+  /** The window's owner hears an event and answers with the next state. */
+  const tell = (event: AdmiralTalkEvent, connectionId?: string) => {
+    target = nextTarget(target, event, connectionId);
+    handle!.setTarget(target);
+  };
 
   beforeEach(() => {
     handle = null;
@@ -226,9 +247,10 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
     const onOpenMainWindow = vi.fn();
     act(() => {
+      target = openTarget("lab", { type: "chat", openAsk: true });
       handle = mountCompanionChat(root, slots, {
-        initialTarget: { open: true, connectionId: "lab", openAsk: true },
-        onClose: vi.fn(), onOpenMainWindow,
+        initialTarget: target,
+        onTalk: tell, onOpenMainWindow,
       });
     });
     await flushUi();
@@ -270,21 +292,21 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     // Text typed but not sent survives closing and reopening the chat window.
     const draft = readAdmiralDraft();
     act(() => { draft.set({ text: "아직 보내지 않은 글", references: [] }); });
-    act(() => handle!.setTarget({ open: false, connectionId: "lab" }));
+    act(() => tell({ type: "close" }));
     await flushUi();
     expect(root.querySelector(".companion-admiral")).toBeNull();
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("아직 보내지 않은 글");
 
     // The desktop menu can open the chat ready to plan, without losing that text.
     click('[data-testid="admiral-mode-ask"]');
-    act(() => handle!.setTarget({ open: true, connectionId: "lab", openMode: "plan" }));
+    act(() => tell({ type: "chat", mode: "plan" }, "lab"));
     await flushUi();
     expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("아직 보내지 않은 글");
 
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");
     expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
@@ -313,15 +335,15 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       },
     });
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
-    const target = { open: true, connectionId: "home" };
     act(() => {
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
     });
     const focused = () => document.activeElement?.getAttribute("data-testid");
-    const reopen = async (next: Partial<CompanionChatTarget>) => {
-      act(() => handle!.setTarget({ ...target, open: false }));
+    const reopen = async (event: AdmiralTalkEvent) => {
+      act(() => tell({ type: "close" }));
       await flushUi();
-      act(() => handle!.setTarget({ ...target, ...next }));
+      act(() => tell(event));
       if (openAsks.length > 0) {
         await vi.waitFor(async () => {
           await flushUi(20);
@@ -334,14 +356,14 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
 
     // A waiting question opens too, but the person came to talk.
     openAsks = asks;
-    await reopen({ openAsk: true });
+    await reopen({ type: "chat", openAsk: true });
     expect(focused()).toBe("admiral-composer-input");
 
-    await reopen({ openMode: "ask", notice: { kind: "ask", id: "branch:ask", seq: 1 } });
+    await reopen({ type: "chat", notice: { kind: "ask", id: "branch:ask" } });
     expect(focused()).toBe("admiral-decision-card");
     // A notice that has already ended has no card to show. The message box still does not take the focus.
     openAsks = [];
-    await reopen({ openMode: "chat", notice: { kind: "review", id: "gone", seq: 2 } });
+    await reopen({ type: "chat", notice: { kind: "review", id: "gone" } });
     expect(focused()).not.toBe("admiral-composer-input");
   });
 
@@ -368,10 +390,16 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     const onClose = vi.fn();
     const planningCalls: boolean[] = [];
-    const target = { open: true, connectionId: "home" };
     act(() => {
+      target = openTarget("home");
       handle = mountCompanionChat(root, slots, {
-        initialTarget: target, onClose, onPlanning: (next) => planningCalls.push(next), onOpenMainWindow: vi.fn(),
+        initialTarget: target,
+        onTalk: (event) => {
+          if (event.type === "planning") planningCalls.push(event.on);
+          if (event.type === "close") onClose();
+          else tell(event);
+        },
+        onOpenMainWindow: vi.fn(),
       });
     });
     const resume = () => vi.waitFor(async () => {
@@ -390,7 +418,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
 
     // Same Admiral, chosen by a notice. The stage goes without being announced again.
     planningCalls.length = 0;
-    act(() => handle!.setTarget({ ...target, openMode: "chat" }));
+    act(() => tell({ type: "chat", mode: "chat" }));
     await flushUi();
     expect(planningCalls).not.toContain(true);
     expect(shown()).toBe(false);
@@ -402,21 +430,21 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     // Closing during planning also comes back to the chat first.
     await resume();
     await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
-    act(() => handle!.setTarget({ ...target, open: false }));
+    act(() => tell({ type: "close" }));
     await flushUi();
     expect(shown()).toBe(false);
-    act(() => handle!.setTarget(target));
+    act(() => tell({ type: "chat" }));
     await flushUi();
     expect(shown()).toBe(false);
     expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
 
     // The menu's planning entry resumes the plan, or chooses planning when there is none.
-    act(() => handle!.setTarget({ ...target, openMode: "plan" }));
+    act(() => tell({ type: "chat", mode: "plan" }));
     await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
-    act(() => handle!.setTarget({ ...target, open: false }));
+    act(() => tell({ type: "close" }));
     await flushUi();
     planning = null;
-    act(() => handle!.setTarget({ ...target, openMode: "plan" }));
+    act(() => tell({ type: "chat", mode: "plan" }));
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
@@ -450,12 +478,13 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = server("home");
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
+      target = openTarget("lab", { type: "chat", mode: "plan" });
       handle = mountCompanionChat(root, slots, {
-        initialTarget: { open: true, connectionId: "lab", openMode: "plan" }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
       });
     });
     await flushUi();
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     const checked = (mode: string) => root.querySelector(`[data-testid="admiral-mode-${mode}"]`)?.getAttribute("aria-checked");
     await vi.waitFor(async () => {
       await flushUi(20);
@@ -502,7 +531,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = server("home");
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
-      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+      target = openTarget("lab");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
     });
     const card = () => root.querySelector("[data-notice-id]");
     await vi.waitFor(async () => {
@@ -511,12 +541,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     });
     act(() => { [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click(); });
     await flushUi();
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     release();
     await flushUi();
     expect(card()).toBeNull();
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
@@ -552,7 +582,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = server("home");
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
-      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+      target = openTarget("lab");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
     });
     const ready = () => vi.waitFor(async () => {
       await flushUi(20);
@@ -560,11 +591,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     });
     await ready();
     await flushUi(100);
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await ready();
     arrived = true;
     requested.length = 0;
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="admiral-decision-line"]')?.textContent).toContain("Late question?");
@@ -606,7 +637,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = server("home");
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
-      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "home" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
     });
     const mode = () => root.querySelector('[data-testid^="admiral-mode-"][aria-checked="true"]')?.getAttribute("data-testid");
     const waitForMode = (expected: string) => vi.waitFor(async () => {
@@ -619,14 +651,14 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     choosePlan();
     type("home text");
     await waitForMode("plan");
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await waitForMode("full");
     type("lab text");
     choosePlan();
     await flushUi();
 
     // The answer for the other server arrives while this one is on screen.
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await waitForMode("plan");
     release();
     await flushUi(80);
@@ -634,7 +666,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(readAdmiralDraft().read().text).toBe("home text");
 
     // Back there, planning stands only if Full command really ended.
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await waitForMode(back);
     await flushUi(80);
     expect(mode()).toBe(`admiral-mode-${back}`);
@@ -687,9 +719,10 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const lab = server("lab");
     const bundle = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
     act(() => {
+      target = openTarget("lab");
       handle = mountCompanionChat(root, bundle.slots, {
-        initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
-        onSelectServer: (connectionId) => handle!.setTarget({ open: true, connectionId }),
+        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
+        onSelectServer: (connectionId) => tell({ type: "chat" }, connectionId),
       });
     });
     const go = async (connectionId: string) => {
@@ -806,8 +839,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
     act(() => {
+      target = openTarget("lab", { type: "chat", openAsk: true });
       handle = mountCompanionChat(root, slots, {
-        initialTarget: { open: true, connectionId: "lab", openAsk: true }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
       });
     });
     const expandCard = () => vi.waitFor(async () => {
@@ -830,18 +864,18 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(picked()).toEqual([true, false]);
 
     // Closing and reopening the chat keeps it.
-    act(() => handle!.setTarget({ open: false, connectionId: "lab" }));
+    act(() => tell({ type: "close" }));
     await flushUi();
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await expandCard();
     expect(picked()).toEqual([true, false]);
 
     // Another server does not see it, and an empty screen drawn before the state arrives does not erase it.
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     let release = () => {};
     stateGate = new Promise((resolve) => { release = resolve; });
-    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
     expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).toBeNull();
     release();
@@ -926,10 +960,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     });
     const home = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
-    const onLab = { open: true, connectionId: "lab" } as const;
-    const ownNotice = { ...onLab, notice: { kind: "ask", id: `${COMMODORE_B}:own`, seq: 1 } } as const;
+    const pick = (id: string): AdmiralTalkEvent => ({ type: "pick", notice: { kind: "ask", id } });
     act(() => {
-      handle = mountCompanionChat(root, slots, { initialTarget: ownNotice, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+      target = nextTarget(openTarget("lab"), pick(`${COMMODORE_B}:own`));
+      // The window's owner answers after a round trip, so the chosen notice is still there for a few renders.
+      const answerLater = (event: AdmiralTalkEvent) => { setTimeout(() => act(() => tell(event)), 5); };
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: answerLater, onOpenMainWindow: vi.fn() });
     });
     const shownAsk = () => root.querySelector('[data-testid="admiral-decision-card"]')?.getAttribute("data-admiral-ask-id") ?? null;
     const waitForAsk = (id: string) => vi.waitFor(async () => {
@@ -951,16 +987,16 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     // Hearing about the same target again does not pull the person back to it.
     click(".commodore-decision-nav button");
     await waitForAsk("shared");
-    act(() => handle!.setTarget(ownNotice));
+    act(() => handle!.setTarget(structuredClone(target)));
     await flushUi();
     expect(shownAsk()).toBe("shared");
 
     // Reopening before the Commodore's questions arrive keeps the unsent answer.
     let release = () => {};
     viewGate = new Promise((resolve) => { release = resolve; });
-    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    act(() => tell({ type: "chat" }, "home"));
     await flushUi();
-    act(() => handle!.setTarget({ ...ownNotice, notice: { ...ownNotice.notice, seq: 2 } }));
+    act(() => tell(pick(`${COMMODORE_B}:own`), "lab"));
     await flushUi();
     release();
     await waitForAsk("own");
@@ -972,7 +1008,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(picked()).toEqual([true, false]);
     answerFails = false;
     await send();
-    act(() => handle!.setTarget({ ...onLab, notice: { kind: "ask", id: "branch:shared", seq: 3 } }));
+    act(() => tell(pick("branch:shared")));
     await waitForAsk("shared");
     click(".group-card-choice");
     await send();
@@ -989,7 +1025,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
 
     // A notice finished elsewhere shows what is still waiting instead of an empty card.
-    act(() => handle!.setTarget({ ...onLab, notice: { kind: "ask", id: "branch:shared", seq: 4 } }));
+    act(() => tell(pick("branch:shared")));
     await flushUi();
     expect((document.activeElement as HTMLElement | null)?.dataset.noticeId).toBe("computer");
     click(".approval-btn:not(.is-primary)");
@@ -1012,12 +1048,13 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const localStorageSetSpy = vi.spyOn(Storage.prototype, "setItem");
     try {
       act(() => {
+        target = openTarget("home");
         handle = mountCompanionChat(root, slots, {
-          initialTarget: { open: true, connectionId: "home" },
+          initialTarget: target,
           onOpenMainWindow: () => undefined,
           initialTheme: "dark",
           initialLocale: "en",
-          onClose: () => undefined,
+          onTalk: tell,
         });
       });
       await flushUi(60);
@@ -1036,21 +1073,22 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }
   });
 
-  it("blurs focus and invokes onClose on non-IME Escape, and releases focus when target closes", async () => {
+  it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
     });
-    const onClose = vi.fn();
+    const heard: AdmiralTalkEvent[] = [];
 
     act(() => {
       handle = mountCompanionChat(root, slots, {
-        initialTarget: { open: true, connectionId: "home" },
+        initialTarget: openTarget("home"),
         onOpenMainWindow: vi.fn(),
         initialLocale: "ko",
-        onClose,
+        // Drawing the conversation says that no plan is on stage. Nothing else is said without the person.
+        onTalk: (event) => { if (event.type !== "planning" || event.on) heard.push(event); },
       });
     });
     await flushUi(80);
@@ -1065,7 +1103,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       Object.defineProperty(imeEsc, "isComposing", { value: true });
       window.dispatchEvent(imeEsc);
     });
-    expect(onClose).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
 
     // UnifiedMediaViewerHost mounts inside companion chat's popup root and consumes Escape before window close.
     act(() => {
@@ -1081,22 +1119,22 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(root.querySelector(".console-area-popup-root .media-viewer")).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
     resetUnifiedViewer();
 
-    // Non-IME Escape blurs composer and notifies native window to close/hide.
+    // Non-IME Escape asks the window's owner to close. Only Admiral's two ways may fold, so the composer keeps the focus until it does.
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).not.toBe(composerInput);
+    expect(heard).toEqual([{ type: "close" }]);
+    expect(document.activeElement).toBe(composerInput);
 
     // Transitioning open -> false clears active composer focus so hidden window cannot trap input.
     act(() => {
       composerInput?.focus();
     });
     act(() => {
-      handle?.setTarget({ open: false, connectionId: "home" });
+      handle?.setTarget(nextTarget(openTarget("home"), { type: "close" }));
     });
     await flushUi(40);
     expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");
@@ -2074,10 +2112,10 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       let chatHandle: CompanionChatHandle | null = null;
       act(() => {
         chatHandle = mountCompanionChat(host, slots, {
-          initialTarget: { open: true, connectionId: "home" },
+          initialTarget: openTarget("home"),
           initialTheme: "dark",
           initialLocale: "ko",
-          onClose: () => undefined,
+          onTalk: () => undefined,
           onOpenMainWindow: () => undefined,
         });
       });
@@ -2088,11 +2126,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       const baselineTotal = activeListeners.size;
       for (let i = 0; i < 8; i += 1) {
         await act(async () => {
-          chatHandle?.setTarget({ open: false, connectionId: "home" });
+          chatHandle?.setTarget(nextTarget(openTarget("home"), { type: "close" }));
           await new Promise((r) => setTimeout(r, 15));
         });
         await act(async () => {
-          chatHandle?.setTarget({ open: true, connectionId: "home" });
+          chatHandle?.setTarget(openTarget("home"));
           await new Promise((r) => setTimeout(r, 15));
         });
       }
@@ -2130,10 +2168,10 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     let chatHandle: CompanionChatHandle | null = null;
     act(() => {
       chatHandle = mountCompanionChat(host, bundle.slots, {
-        initialTarget: { open: true, connectionId: "home" },
+        initialTarget: openTarget("home"),
         initialTheme: "dark",
         initialLocale: "ko",
-        onClose: () => undefined,
+        onTalk: () => undefined,
         onOpenMainWindow: () => undefined,
       });
     });
@@ -2142,7 +2180,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     const beforeSwitch = resetCalls.length;
 
     await act(async () => {
-      chatHandle?.setTarget({ open: true, connectionId: "rem-m7" });
+      chatHandle?.setTarget(openTarget("rem-m7"));
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(resetCalls.length).toBeGreaterThan(beforeSwitch);

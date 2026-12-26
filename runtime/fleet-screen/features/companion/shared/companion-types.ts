@@ -1,4 +1,5 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { projectWorldAdmiralActor } from "../../the-world/shared/world-admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -244,9 +245,24 @@ export interface CompanionHostTransport {
   readonly openEventsSocket: (connectionId: string) => Promise<SocketLike>;
 }
 
+/** 어느 서버의 제독이, 어디에 서서 불렸는가. */
+export interface CompanionTalkPlace {
+  readonly connectionId: string;
+  readonly anchor: CompanionAnchorPoint;
+}
+
 export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
-  readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
+  /** 제독에게서 일어난 일. 무엇이 열리고 닫힐지는 공용 규칙이 정한다. */
+  readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
+  /** 팝오버의 콘솔 열기. 함대 전체를 보는 플로우로 간다. */
+  readonly onOpenFlow?: ((connectionId: string) => void) | undefined;
+  /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */
+  readonly onResumeWriting?: (() => void) | undefined;
+  /** `folding`인 동안 말이 카드의 자리에 그려졌다. 카드를 다른 창에 그리는 쪽만 듣는다. */
+  readonly onWordsShown?: (() => void) | undefined;
+  /** 이 화면이 모르는 곳에서 마우스 단추를 누르고 있는가. 화면 밖의 앱 위에도 뜨는 쪽만 준다. */
+  readonly isPointerPressed?: (() => Promise<boolean>) | undefined;
   readonly onPositionChange?: ((position: CompanionSavedPosition) => void) | undefined;
   readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;

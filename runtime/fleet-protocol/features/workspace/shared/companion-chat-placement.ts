@@ -7,6 +7,8 @@ export const COMPANION_CHAT_DEFAULT_WIDTH = 460;
 export const COMPANION_CHAT_DEFAULT_HEIGHT = 620;
 export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
+/** 채팅 안의 입력창과 같은 폭. */
+export const ADMIRAL_QUICK_WIDTH = 352;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
@@ -137,6 +139,111 @@ export function computeCompanionChatBounds(
     width,
     height,
   };
+}
+
+/** 제독의 몸이 차지하는 반지름. 누를 수 있는 둥근 자리와 같다. */
+const actorRadius = (anchor: CompanionPlacementAnchor): number => Math.ceil((anchor.actorSize ?? 45) * 0.65);
+/** 제독이 화면 아래쪽에 서 있으면 말은 위로 자라고 팝오버는 발밑에 편다. 위쪽이면 말은 아래로, 팝오버는 옆이다. */
+const standsLow = (workArea: CompanionPlacementArea, anchor: CompanionPlacementAnchor): boolean =>
+  anchor.y >= Math.min(250, workArea.height / 2);
+/** 말은 제독의 가운데에서 이만큼까지만 내려온다. 그 아래는 팝오버의 자리다. */
+const ADMIRAL_WORDS_FOOT = 14;
+
+/** 제독 곁의 말과 퀵 입력이 설 자리. 높이가 자라도 제독 쪽 변은 움직이지 않는다. 그쪽 화면이 모자라면 자르지 않고 통째로 밀어 넣는다. */
+export function computeAdmiralQuickBounds(
+  workArea: CompanionPlacementArea,
+  anchor: CompanionPlacementAnchor | null,
+  size: { readonly width: number; readonly height: number },
+): CompanionBounds {
+  const margin = COMPANION_CHAT_EDGE_MARGIN;
+  const width = Math.max(1, Math.min(Math.round(size.width), workArea.width - margin * 2));
+  if (!anchor) {
+    const height = Math.max(1, Math.min(Math.round(size.height), workArea.height - margin * 2));
+    return {
+      x: workArea.x + workArea.width - margin - width,
+      y: workArea.y + workArea.height - margin - height,
+      width,
+      height,
+    };
+  }
+  const low = standsLow(workArea, anchor);
+  const radius = actorRadius(anchor);
+  // 왼쪽 끝에서는 배지가 안쪽으로 뻗는다.
+  const gap = Math.max(40, radius + 18, anchor.x < 76 ? 62 : 0);
+  const side = anchor.x > workArea.width / 2 ? anchor.x - gap - width : anchor.x + gap;
+  const beside = side >= margin && side + width <= workArea.width - margin;
+  const x = beside ? side : Math.max(margin, Math.min(workArea.width - margin - width, anchor.x - width / 2));
+  const edge = low
+    ? beside ? anchor.y + ADMIRAL_WORDS_FOOT : anchor.y - radius - 36
+    : anchor.y + (beside ? 34 : radius + 40);
+  const height = Math.max(1, Math.min(Math.round(size.height), workArea.height - margin * 2));
+  const y = Math.max(margin, Math.min(workArea.height - margin - height, low ? edge - height : edge));
+  return {
+    x: Math.round(workArea.x + x),
+    y: Math.round(workArea.y + y),
+    width,
+    height,
+  };
+}
+
+export interface AdmiralWaysPlacement {
+  readonly side: "below" | "left" | "right";
+  readonly x: number;
+  readonly y: number;
+}
+
+/** '채팅 열기'와 '콘솔 열기'가 함께 선 팝오버의 크기. */
+export const ADMIRAL_WAYS_SIZE = { width: 156, height: 34 } as const;
+
+/** 두 갈래 팝오버가 설 자리. `workArea` 왼쪽 위에서 잰다. */
+export function computeAdmiralWaysPlacement(
+  workArea: Pick<CompanionPlacementArea, "width" | "height">,
+  anchor: CompanionPlacementAnchor,
+  size: { readonly width: number; readonly height: number },
+): AdmiralWaysPlacement {
+  const { width, height } = size;
+  const edge = 8;
+  const radius = actorRadius(anchor);
+  const clampX = (x: number): number => Math.round(Math.max(edge, Math.min(workArea.width - edge - width, x)));
+  if (standsLow({ x: 0, y: 0, ...workArea }, anchor)) {
+    return { side: "below", x: clampX(anchor.x - width / 2), y: Math.round(Math.min(workArea.height - 6 - height, anchor.y + radius + 14)) };
+  }
+  const gap = radius + 12;
+  const left = anchor.x - gap - width;
+  const right = anchor.x + gap;
+  const x = anchor.x > workArea.width / 2
+    ? left >= edge ? left : right
+    : right + width <= workArea.width - edge ? right : left;
+  return { side: x < anchor.x ? "left" : "right", x: clampX(x), y: Math.round(Math.max(edge, anchor.y - height / 2 - 4)) };
+}
+
+export const COMPANION_CHAT_EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+export type CompanionChatEdge = typeof COMPANION_CHAT_EDGES[number];
+
+/** 변이나 모서리를 끌어 바꾼 크기. 최소 크기와 작업 영역을 넘지 않는다. */
+export function resizeCompanionBounds(
+  start: CompanionBounds,
+  edge: CompanionChatEdge,
+  dx: number,
+  dy: number,
+  area: CompanionPlacementArea,
+): CompanionBounds {
+  const minWidth = Math.min(COMPANION_CHAT_MIN_WIDTH, start.width);
+  const minHeight = Math.min(COMPANION_CHAT_MIN_HEIGHT, start.height);
+  let { x, y, width, height } = start;
+  if (edge.includes("e")) width = Math.max(minWidth, Math.min(area.x + area.width - x, width + dx));
+  if (edge.includes("s")) height = Math.max(minHeight, Math.min(area.y + area.height - y, height + dy));
+  if (edge.includes("w")) {
+    const shift = Math.max(area.x - x, Math.min(width - minWidth, dx));
+    x += shift;
+    width -= shift;
+  }
+  if (edge.includes("n")) {
+    const shift = Math.max(area.y - y, Math.min(height - minHeight, dy));
+    y += shift;
+    height -= shift;
+  }
+  return { x, y, width, height };
 }
 
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */

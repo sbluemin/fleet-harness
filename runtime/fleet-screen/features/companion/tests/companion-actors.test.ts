@@ -42,6 +42,7 @@ vi.mock("three", async (importOriginal) => {
 });
 
 import { projectWorldAdmiralActor, readWorldAdmiralSnapshot } from "../../the-world/shared/world-admiral-actor.js";
+import { ADMIRAL_TALK_AWAY, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import type { SocketLike } from "../../../slots/index.js";
@@ -479,7 +480,7 @@ describe("desktop companion Admiral", () => {
       await act(async () => {
         mounted = mountCompanionOverlay(container, {
           homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
-          visible: true, theme: "dark", locale: "en", chatOpen: false,
+          visible: true, theme: "dark", locale: "en", talk: ADMIRAL_TALK_AWAY,
         }, {
           transport: {
             async request(_connectionId, path) {
@@ -519,7 +520,7 @@ describe("desktop companion Admiral", () => {
     vi.useFakeTimers();
     const container = document.body.appendChild(document.createElement("div"));
     const socket = createFakeCompanionEventsSocket();
-    const onOpenChat = vi.fn();
+    const onTalk = vi.fn();
     const work = (id: string, status: string, extra: object = {}) => ({
       id, taskId: "t", commodoreId: "c", commodoreAlias: "Bori", request: "", objectiveTitle: `Goal ${id}`, status, needsAttention: false, createdAt: 1, updatedAt: 1, ...extra,
     });
@@ -534,7 +535,7 @@ describe("desktop companion Admiral", () => {
       await act(async () => {
         mounted = mountCompanionOverlay(container, {
           homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
-          visible: true, theme: "dark", locale: "en", chatOpen: false,
+          visible: true, theme: "dark", locale: "en", talk: ADMIRAL_TALK_AWAY,
         }, {
           transport: {
             async request(_connectionId, path) {
@@ -546,7 +547,7 @@ describe("desktop companion Admiral", () => {
             },
             async openEventsSocket() { return socket.socket; },
           },
-          callbacks: { onOpenChat },
+          callbacks: { onTalk },
           initialRoamDelayMs: 60_000,
         });
       });
@@ -565,9 +566,9 @@ describe("desktop companion Admiral", () => {
       expect(text()).toBe("Goal cFailedTests failed");
       await wait(8_000);
       await act(async () => { mark()!.click(); });
-      expect(onOpenChat.mock.lastCall![0]).toMatchObject({ connectionId: "home-1", notice: { kind: "review", id: "a" } });
-      await act(async () => { mounted!.update({ chatOpen: true }); });
-      await act(async () => { mounted!.update({ chatOpen: false }); });
+      expect(onTalk.mock.lastCall).toMatchObject([{ type: "pick", notice: { kind: "review", id: "a" } }, { connectionId: "home-1" }]);
+      await act(async () => { mounted!.update({ talk: { ...ADMIRAL_TALK_AWAY, form: "chat" } }); });
+      await act(async () => { mounted!.update({ talk: ADMIRAL_TALK_AWAY }); });
       expect(mark()).toBeNull();
       // Nothing the previous server finished stays once the desktop follows another server.
       await push(work("d", "completed", { completedAt: 4 }));
@@ -927,7 +928,7 @@ describe("desktop companion Admiral", () => {
       await act(async () => {
         mounted = mountCompanionOverlay(container, {
           homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
-          visible: true, theme: "dark", locale: "en", chatOpen: false,
+          visible: true, theme: "dark", locale: "en", talk: ADMIRAL_TALK_AWAY,
         }, {
           transport: {
             async request(_connectionId, route) {
@@ -962,7 +963,7 @@ describe("desktop companion Admiral", () => {
   it("keeps hover, click, chat anchor, drag, menu, and resize in OS DIP across non-default overlay zoom levels (120% and 83.3%)", async () => {
     const workArea: CompanionWorkArea = { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 };
     const passthroughLog: boolean[] = [];
-    const selections: CompanionChatRequest[] = [];
+    const selections: { readonly event: AdmiralTalkEvent; readonly anchor: CompanionChatRequest["anchor"] }[] = [];
     let runtimeHandle: Companion3dRuntimeHandle | null = null;
     const rafQueue: FrameRequestCallback[] = [];
     let rafNow = 0;
@@ -1037,7 +1038,7 @@ describe("desktop companion Admiral", () => {
             visible: true,
             theme: "dark",
             locale: "ko",
-            chatOpen: false,
+            talk: ADMIRAL_TALK_AWAY,
           },
           {
             transport,
@@ -1049,8 +1050,8 @@ describe("desktop companion Admiral", () => {
               onPointerPassthroughChange(passthrough) {
                 passthroughLog.push(passthrough);
               },
-              onOpenChat(selection) {
-                selections.push(selection);
+              onTalk(event, { anchor }) {
+                selections.push({ event, anchor });
               },
             },
           },
@@ -1107,6 +1108,7 @@ describe("desktop companion Admiral", () => {
       dispatchPointer(canvas!, "pointerdown", css120X, css120Y, 1);
       dispatchPointer(window, "pointerup", css120X, css120Y, 1);
       expect(selections).toHaveLength(1);
+      expect(selections[0]!.event).toEqual({ type: "press" });
       expect(Math.abs(selections[0]!.anchor.x - initialActor.hitX)).toBeLessThanOrEqual(2);
       expect(Math.abs(selections[0]!.anchor.y - initialActor.hitY)).toBeLessThanOrEqual(2);
 

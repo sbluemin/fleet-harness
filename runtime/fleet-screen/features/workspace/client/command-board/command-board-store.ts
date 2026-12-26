@@ -193,6 +193,8 @@ interface CommandBoardBucket {
   resumeReview: ReviewOrigin | null;
   unifiedOnEntry: boolean;
   suspendedForWorld: boolean;
+  /** 함대 전체로 여는 동안 비켜 둔 조건. */
+  keptConditions: BoardConditions | null;
   lastSurfaceNonce: number;
   snapshot: CommandBoardStoreState;
 }
@@ -214,7 +216,7 @@ interface CommandBoardBucketPatch {
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "suspendedForWorld" | "lastSurfaceNonce" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "suspendedForWorld" | "keptConditions" | "lastSurfaceNonce" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     moves: bucket.moves,
@@ -252,6 +254,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     ...base,
     quickDrafts: new Map(),
     suspendedForWorld: false,
+    keptConditions: null,
     lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
     snapshot: makeSnapshot(base),
   };
@@ -274,6 +277,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.returnTarget = null;
   bucket.resumeReview = null;
   bucket.suspendedForWorld = false;
+  bucket.keptConditions = null;
   bucket.snapshot = makeSnapshot(bucket);
 }
 
@@ -444,7 +448,8 @@ export function openCommandBoard(
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
   // 월드나 카드에서 연 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
-  if (!bucket.open && !bucket.suspendedForWorld && !bucket.returnTarget) bucket.unifiedOnEntry = false;
+  const returning = bucket.suspendedForWorld || bucket.returnTarget !== null;
+  if (!bucket.open && !returning) bucket.unifiedOnEntry = false;
   bucket.suspendedForWorld = false;
   closeStageView();
   setContextFlyout(null, server);
@@ -461,6 +466,12 @@ export function openCommandBoard(
     });
     return true;
   }
+  // 함대 전체로 잠깐 연 보드에서 새로 고른 조건이 없으면, 그 전에 걸어 둔 조건으로 돌아온다.
+  const { keptConditions } = bucket;
+  if (keptConditions && !bucket.open && !returning) {
+    bucket.keptConditions = null;
+    if (!options?.clearCommodoreFilter && !hasBoardConditions(bucket)) updateBucket(bucket, keptConditions);
+  }
   if (options?.clearCommodoreFilter) {
     bucket.unifiedOnEntry = false;
     updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, returnTarget: null });
@@ -472,6 +483,27 @@ export function openCommandBoard(
     updateBucket(bucket, { open: true, returnTarget: null, resumeReview });
   }
   return true;
+}
+
+type BoardConditions = Pick<CommandBoardStoreState, "selectedCommodores" | keyof typeof EMPTY_BOARD_CONDITIONS>;
+
+const hasBoardConditions = (bucket: BoardConditions): boolean =>
+  bucket.selectedCommodores.size > 0 || bucket.onlyAttention || bucket.onlyDue || bucket.onlyOverdue || bucket.searchQuery !== "" || bucket.searchOpen;
+
+/** 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
+export function openWholeCommandBoard(): void {
+  const bucket = resolveBucket();
+  if (bucket.open) return;
+  if (hasBoardConditions(bucket)) {
+    const { selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen } = bucket;
+    bucket.keptConditions = { selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen };
+  }
+  const kept = bucket.keptConditions;
+  updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, returnTarget: null });
+  bucket.suspendedForWorld = false;
+  bucket.keptConditions = null;
+  openCommandBoard();
+  bucket.keptConditions = kept;
 }
 
 export function clearCommandBoardReview(targetServer?: ServerStore | null): void {

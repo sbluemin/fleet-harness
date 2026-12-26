@@ -1,3 +1,4 @@
+import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { createHash } from "node:crypto";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { execFile } from "node:child_process";
@@ -16,12 +17,9 @@ import { FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS, readConsoleReleaseT
 
 import { autoUpdater } from "electron-updater";
 
+import type { CompanionPickedImages } from "../bridge/companion.js";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
-import {
-  COMPANION_CHAT_MIN_HEIGHT,
-  COMPANION_CHAT_MIN_WIDTH,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import {
   createCompanionController,
   createElectronCompanionDisplaySource,
@@ -169,6 +167,11 @@ type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: nu
 const PACKAGE_NAME = "@dotobokuri/fleet-console";
 /** 막 열린 화면이 첫 내용을 채우는 동안에는 내려받기와 npm 설치가 끼어들지 않게 한다. */
 const CONSOLE_PREPARATION_DELAY_MS = 10_000;
+/** 컴패니언 채팅에 붙일 수 있는 이미지. 화면이 다시 확인하고 줄이므로 여기서는 읽을 만한 것만 거른다. */
+const COMPANION_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+};
+const COMPANION_IMAGE_READ_LIMIT = 64 * 1024 * 1024;
 const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
@@ -233,6 +236,11 @@ const isPackaged = app.isPackaged;
 const startInactive = !isPackaged && process.platform === "darwin" && process.env.FLEET_E2E_DESKTOP_BACKGROUND === "1";
 const desktopResources = resolveDesktopResourcePaths(isPackaged);
 
+if (process.platform === "win32") {
+  // Chromium은 창을 숨길 때 투명도를 0으로 남기고, 띄울 때 애니메이션으로 되돌린다. 그사이 Windows에서 애니메이션을 끄면
+  // 되돌리지 않아 투명 창이 앱을 다시 켤 때까지 비어 있다. 켜져 있어도 카드가 서서히 짙어져 이어져 보이지 않는다.
+  app.commandLine.appendSwitch("wm-window-animations-disabled");
+}
 // 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
 registerDesktopAppScheme(protocol);
 
@@ -461,7 +469,12 @@ async function boot(): Promise<void> {
   interface MacLocalAuthAddon {
     canAuthenticate(): boolean;
     authenticate(reason: string): Promise<void>;
+    isPointerPressed?(): boolean;
+    frontmostAppPid?(): number;
   }
+  /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean };
+  let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
     const req = createRequire(import.meta.url);
@@ -540,6 +553,22 @@ async function boot(): Promise<void> {
     log: (message) => logger.info(message),
   });
   const desktopState = createDesktopState(path.join(app.getPath("userData"), "desktop-state.json"));
+  const pickCompanionImages = async (): Promise<CompanionPickedImages> => {
+    // 패널은 앱을 앞으로 데려오지 않는다. 앞에 있지 않은 앱의 고르기 창은 쓰던 앱 뒤에 뜬다.
+    app.focus({ steal: true });
+    const chosen = await dialog.showOpenDialog({
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "Images", extensions: Object.keys(COMPANION_IMAGE_TYPES) }],
+    });
+    const files: CompanionPickedImages["files"][number][] = [];
+    for (const filePath of chosen.filePaths.slice(0, MAX_COMMODORE_MESSAGE_IMAGES)) {
+      const type = COMPANION_IMAGE_TYPES[path.extname(filePath).slice(1).toLowerCase()];
+      const stat = await fs.promises.stat(filePath);
+      if (!type || !stat.isFile() || stat.size > COMPANION_IMAGE_READ_LIMIT) continue;
+      files.push({ name: path.basename(filePath), type, data: await fs.promises.readFile(filePath) });
+    }
+    return { files };
+  };
   const pickRemoteUploadFiles = async ({ multiple }: { readonly multiple: boolean }): Promise<{
     readonly cancelled: boolean;
     readonly files?: readonly RemoteBrowserUploadFile[];
@@ -2026,6 +2055,14 @@ async function boot(): Promise<void> {
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
+    /** 이 앱 말고 마지막으로 앞에 있던 앱. 제독을 거치지 않고 옮겨 간 앱도 놓치지 않게 바뀔 때마다 적는다. */
+    let lastDarwinFrontmostPid: number | null = null;
+    if (process.platform === "darwin") {
+      systemPreferences.subscribeWorkspaceNotification("NSWorkspaceDidActivateApplicationNotification", () => {
+        const pid = macLocalAuth?.frontmostAppPid?.() ?? 0;
+        if (pid > 0 && pid !== process.pid) lastDarwinFrontmostPid = pid;
+      });
+    }
     let cachedDarwinFrontmostAtMs = 0;
     let darwinFrontmostInFlight: Promise<number | null> | null = null;
     const darwinAppMetaByPid = new Map<number, { readonly bundlePath?: string; readonly bundleId?: string }>();
@@ -2070,7 +2107,9 @@ async function boot(): Promise<void> {
           const match = /\bpid\s*=\s*(\d+)/u.exec(info);
           if (!match) return null;
           const pid = Number(match[1]);
-          if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+          if (!Number.isInteger(pid) || pid <= 0) return null;
+          // 제독을 다시 누를 때는 이미 이 앱이 앞에 있다. 그전에 쓰던 앱으로 돌려준다.
+          if (pid === process.pid) return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
           const bundleIdMatch = /bundleID\s*=\s*"([^"]+)"/u.exec(info);
           const bundleId = bundleIdMatch?.[1]?.trim();
           if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
@@ -2088,6 +2127,7 @@ async function boot(): Promise<void> {
           }
           cachedDarwinFrontmostPid = pid;
           cachedDarwinFrontmostAtMs = Date.now();
+          lastDarwinFrontmostPid = pid;
           return pid;
         } catch {
           return null;
@@ -2220,8 +2260,12 @@ async function boot(): Promise<void> {
             detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
           }
         : {}),
+      ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
+      isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      passFocusBelow: (chat) => windowsOverlayInput?.passFocusBelow?.((chat as unknown as BrowserWindow).getNativeWindowHandle()) === true,
+      ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
       globalShortcut: {
@@ -2242,8 +2286,8 @@ async function boot(): Promise<void> {
         if (process.platform === "win32") {
           try {
             // hookWindowMessage는 반환값을 바꿀 수 없어 이 창에만 네이티브 처리기를 붙인다.
-            const install = createRequire(import.meta.url)(`./companion-overlay-${process.arch}.node`) as (handle: Buffer) => void;
-            install(win.getNativeWindowHandle());
+            windowsOverlayInput ??= createRequire(import.meta.url)(`./companion-overlay-${process.arch}.node`) as WindowsOverlayInput;
+            windowsOverlayInput(win.getNativeWindowHandle());
           } catch (error) {
             logger.error(`companion overlay input unavailable: ${describeError(error)}`);
           }
@@ -2260,12 +2304,9 @@ async function boot(): Promise<void> {
         });
         return win as unknown as CompanionOverlayWindowLike;
       },
-      createChatWindow: (bounds, chatTheme) => {
+      createChatWindow: (bounds) => {
         const win = createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
-          minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
-          minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
-          theme: chatTheme,
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           screenPreloadPath: desktopResources.screenPreloadPath,

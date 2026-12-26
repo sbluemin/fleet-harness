@@ -8,7 +8,6 @@ export {
   type CompanionAnchorPoint,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
-  type CompanionChatRequest,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
   type CompanionDisplayDescriptor,

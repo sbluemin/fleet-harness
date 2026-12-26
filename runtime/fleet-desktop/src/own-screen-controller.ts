@@ -1,3 +1,4 @@
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 
 import {
@@ -247,11 +248,14 @@ export type OwnScreenCompanionPort = Pick<
   | "setPreferences"
   | "selectDisplay"
   | "setPointerPassthrough"
-  | "openChat"
-  | "setChatPlanning"
+  | "talk"
+  | "setQuickSize"
+  | "pickImages"
+  | "pointerPressed"
+  | "wordsShown"
+  | "resizeChat"
   | "chatReady"
   | "savePosition"
-  | "closeChat"
   | "openMainWindow"
   | "setTheme"
   | "setLocale"
@@ -829,23 +833,29 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.openChat": (args) => {
-      if (deps.companion) return deps.companion.openChat(args);
+    "companion.talk": (args) => {
+      if (deps.companion) return deps.companion.talk(args);
       return { ok: true as const };
     },
 
-    "companion.setChatPlanning": ({ planning }) => {
-      if (deps.companion) return deps.companion.setChatPlanning(planning);
+    "companion.setQuickSize": (size) => {
+      if (deps.companion) return deps.companion.setQuickSize(size);
+      return { ok: true as const };
+    },
+
+    "companion.wordsShown": () => deps.companion?.wordsShown() ?? { ok: true as const },
+
+    "companion.pointerPressed": () => deps.companion?.pointerPressed() ?? { pressed: false },
+
+    "companion.pickImages": () => deps.companion?.pickImages() ?? { files: [] },
+
+    "companion.resizeChat": (input) => {
+      if (deps.companion) return deps.companion.resizeChat(input);
       return { ok: true as const };
     },
 
     "companion.chatReady": () => {
       if (deps.companion) return deps.companion.chatReady();
-      return { ok: true as const };
-    },
-
-    "companion.closeChat": () => {
-      if (deps.companion) return deps.companion.closeChat();
       return { ok: true as const };
     },
 
@@ -1084,6 +1094,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         chatOpen: false,
         chatPlanning: false,
         chatInFront: false,
+        talk: ADMIRAL_TALK_AWAY,
       };
     },
 
@@ -1098,8 +1109,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         enabled: false,
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
-        open: false,
+        talk: ADMIRAL_TALK_AWAY,
         connectionId: null,
+        card: { x: 0, y: 0, width: 0, height: 0 },
       };
     },
 

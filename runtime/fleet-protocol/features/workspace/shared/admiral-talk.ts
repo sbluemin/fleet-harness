@@ -1,0 +1,255 @@
+/**
+ * 제독에게 말을 거는 자리의 상태와 규칙. 콘솔 안의 제독과 바탕화면 컴패니언이 이것 하나를 함께 쓴다.
+ * 화면은 일어난 일만 알리고, 무엇이 열리고 닫히는지는 여기서만 정한다.
+ */
+
+export type AdmiralTalkForm = "away" | "quick" | "chat";
+
+/** 제독 위에서 고른 소식. id는 승인 요청·맡기기, `맡은 곳:질문`, 목표나 위임을 가리킨다. */
+export interface AdmiralTalkNotice {
+  readonly kind: "approval" | "ask" | "review";
+  readonly id: string;
+}
+
+/** 제독 곁에 남는 말. 답을 기다리는 말, 온 답, 보지 못한 채 지나가 표시만 남은 답이다. */
+export interface AdmiralTalkWords {
+  readonly phase: "sent" | "reply" | "passed";
+  readonly seen: boolean;
+}
+
+export interface AdmiralTalk {
+  readonly form: AdmiralTalkForm;
+  /** 채팅에 작전 입안 무대가 떠 있다. 바깥을 누르거나 제독을 다시 눌러도 닫지 않는다. */
+  readonly planning: boolean;
+  /** 제독에게서 두 갈래 팝오버가 펴져 있다. */
+  readonly ways: boolean;
+  readonly words: AdmiralTalkWords | null;
+  /** 아직 보여 주지 않은 소식. */
+  readonly notice: AdmiralTalkNotice | null;
+  /** 답을 기다리는 첫 질문으로 바로 간다. */
+  readonly openAsk: boolean;
+  /** 작전 입안을 고른 채 연다. */
+  readonly openPlan: boolean;
+  /** 바로 말을 걸려고 열었다. 소식이나 입안을 골랐으면 거짓이다. */
+  readonly openComposer: boolean;
+  /** 고를 때마다 는다. 같은 것을 다시 골라도 화면이 다시 옮겨 간다. */
+  readonly selectionNonce: number;
+  /** 입안 무대를 떠나 대화로 돌아올 때마다 는다. */
+  readonly leaveStageNonce: number;
+}
+
+export type AdmiralTalkEvent =
+  /** 제독을 눌렀다. */
+  | { readonly type: "press" }
+  /** 단축키를 눌렀다. */
+  | { readonly type: "summon" }
+  /** 메뉴, 링크, 알림이 채팅을 골랐다. */
+  | { readonly type: "chat"; readonly openAsk?: boolean; readonly mode?: "chat" | "ask" | "plan"; readonly notice?: AdmiralTalkNotice }
+  /** 팝오버의 채팅 열기·닫기. */
+  | { readonly type: "toggle-chat" }
+  /** 팝오버가 펴지거나 접혔다. */
+  | { readonly type: "ways"; readonly on: boolean }
+  /** 배지, 목록, 끝난 일에서 하나를 골랐다. */
+  | { readonly type: "pick"; readonly notice: AdmiralTalkNotice }
+  /** 고른 소식을 보여 줬다. */
+  | { readonly type: "shown" }
+  /** 제독 곁의 말을 눌렀다. */
+  | { readonly type: "words" }
+  /** 콘솔 열기를 골랐다. */
+  | { readonly type: "console" }
+  | { readonly type: "outside" }
+  /** Esc나 닫기 단추. 열린 것부터 하나씩 물러난다. */
+  | { readonly type: "close" }
+  /** 다른 서버의 제독으로 바뀌었다. */
+  | { readonly type: "server" }
+  | { readonly type: "sent" }
+  | { readonly type: "replied" }
+  /** 답을 멈췄거나 답 없이 끝났다. */
+  | { readonly type: "silent" }
+  | { readonly type: "seen" }
+  /** 답이 떠 있을 만큼 떠 있었다. */
+  | { readonly type: "passed" }
+  /** 입안 무대가 떴거나 걷혔다. 퀵에서 입안을 보냈거나 하던 입안을 고르면 채팅으로 넓어진다. */
+  | { readonly type: "planning"; readonly on: boolean };
+
+export const ADMIRAL_TALK_AWAY: AdmiralTalk = {
+  form: "away",
+  planning: false,
+  ways: false,
+  words: null,
+  notice: null,
+  openAsk: false,
+  openPlan: false,
+  openComposer: false,
+  selectionNonce: 0,
+  leaveStageNonce: 0,
+};
+
+type Selection = Partial<Pick<AdmiralTalk, "notice" | "openAsk" | "openPlan" | "openComposer">>;
+
+function open(talk: AdmiralTalk, form: "quick" | "chat", selection: Selection): AdmiralTalk {
+  return {
+    ...talk,
+    form,
+    ways: false,
+    notice: null,
+    openAsk: false,
+    openPlan: false,
+    openComposer: false,
+    ...selection,
+    selectionNonce: talk.selectionNonce + 1,
+    // 채팅에는 나눈 말이 모두 있다.
+    words: form === "chat" && talk.words?.phase !== "sent" ? null : talk.words,
+  };
+}
+
+function leaveStage(talk: AdmiralTalk): AdmiralTalk {
+  return talk.planning ? { ...talk, planning: false, leaveStageNonce: talk.leaveStageNonce + 1 } : talk;
+}
+
+/** `kept`이면 아직 보지 못한 답을 표시로 남긴다. */
+function close(talk: AdmiralTalk, kept: boolean): AdmiralTalk {
+  if (talk.form === "away") return talk;
+  const { words } = talk;
+  return {
+    ...talk,
+    form: "away",
+    planning: false,
+    ways: false,
+    notice: null,
+    openAsk: false,
+    openPlan: false,
+    openComposer: false,
+    words: words === null || words.phase === "sent" ? words : kept && !words.seen ? { phase: "passed", seen: false } : null,
+  };
+}
+
+export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): AdmiralTalk {
+  switch (event.type) {
+    case "press":
+      if (talk.planning) return talk;
+      return talk.form === "away" ? open(talk, "quick", { openComposer: true }) : close(talk, false);
+    case "summon":
+      if (talk.planning) return talk;
+      if (talk.form === "away") return open(talk, "quick", { openComposer: true });
+      return talk.form === "quick" ? open(talk, "chat", { openComposer: true }) : close(talk, false);
+    case "chat": {
+      if (event.mode === "plan") return talk.planning ? talk : open(talk, "chat", { openPlan: true });
+      if (event.notice) return open(leaveStage(talk), "chat", { notice: event.notice });
+      if (event.mode === undefined && talk.planning) return talk;
+      return open(leaveStage(talk), "chat", {
+        openAsk: event.openAsk === true || event.mode === "ask",
+        openComposer: event.mode === undefined,
+      });
+    }
+    case "toggle-chat":
+      return talk.form === "chat" ? close(talk, false) : open(talk, "chat", { openComposer: true });
+    case "pick":
+      return open(leaveStage(talk), talk.form === "chat" ? "chat" : "quick", { notice: event.notice });
+    case "shown":
+      return talk.notice ? { ...talk, notice: null } : talk;
+    case "words": {
+      if (talk.form !== "away" || !talk.words) return talk;
+      const { phase } = talk.words;
+      return { ...open(talk, "quick", { openComposer: true }), words: { phase: phase === "passed" ? "reply" : phase, seen: phase !== "sent" } };
+    }
+    case "console":
+    case "outside":
+      return talk.planning && event.type === "outside" ? talk : close(talk, true);
+    case "ways":
+      return talk.ways === event.on ? talk : { ...talk, ways: event.on };
+    case "close":
+      return talk.ways ? { ...talk, ways: false } : close(talk, false);
+    case "server":
+      return { ...leaveStage(talk), notice: null, openAsk: false, openPlan: false, openComposer: false, words: null };
+    case "sent": {
+      if (talk.planning) return talk;
+      const waiting: AdmiralTalk = { ...talk, words: { phase: "sent", seen: false } };
+      return talk.form === "quick" ? close(waiting, false) : waiting;
+    }
+    case "replied":
+      if (talk.words?.phase !== "sent") return talk;
+      return { ...talk, words: talk.form === "chat" ? null : { phase: "reply", seen: false } };
+    case "silent":
+      return talk.words?.phase === "sent" ? { ...talk, words: null } : talk;
+    case "seen":
+      return talk.words?.phase === "reply" && !talk.words.seen ? { ...talk, words: { phase: "reply", seen: true } } : talk;
+    case "passed":
+      if (talk.words?.phase !== "reply" || talk.form !== "away") return talk;
+      return { ...talk, words: talk.words.seen ? null : { phase: "passed", seen: false } };
+    case "planning":
+      if (talk.form === "away" || talk.planning === event.on) return talk;
+      // 무대가 뜬 뒤에는 이미 고른 것을 다시 따르지 않는다. 따르면 입안에서 나가게 된다.
+      return event.on
+        ? { ...talk, form: "chat", planning: true, words: null, notice: null, openAsk: false, openPlan: false }
+        : { ...talk, planning: false };
+  }
+}
+
+/** 보고 있던 것과 다른 서버의 제독에게서 일어난 일. 열려 있던 자리는 접지 않고 그 서버로 옮겨 간다. */
+export function stepAdmiralTalkElsewhere(talk: AdmiralTalk, event: AdmiralTalkEvent): AdmiralTalk {
+  const moved = stepAdmiralTalk(talk, { type: "server" });
+  const reopens = event.type === "press" || event.type === "summon" || event.type === "toggle-chat";
+  return moved.form !== "away" && reopens ? open(moved, moved.form, { openComposer: true }) : stepAdmiralTalk(moved, event);
+}
+
+/** 접히면서 쓰던 곳으로 초점을 돌려줄 것인가. 바깥을 눌렀거나 콘솔을 열었으면 사람이 이미 다른 곳을 골랐다. */
+export function admiralTalkReturnsFocus(event: AdmiralTalkEvent): boolean {
+  return event.type !== "outside" && event.type !== "console";
+}
+
+const PLAIN_EVENTS: ReadonlySet<string> = new Set([
+  "press", "summon", "toggle-chat", "shown", "words", "console", "outside", "close", "server", "sent", "replied", "silent", "seen", "passed",
+]);
+const NOTICE_ID = /^[\w:.-]{1,200}$/u;
+
+function readNotice(raw: unknown): AdmiralTalkNotice | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { kind, id } = raw as Record<string, unknown>;
+  if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
+  return typeof id === "string" && NOTICE_ID.test(id) ? { kind, id } : null;
+}
+
+/** 다른 문서에서 온 값이 아는 일인지 확인한다. 모르는 값이면 `null`이다. */
+export function readAdmiralTalkEvent(raw: unknown): AdmiralTalkEvent | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { type, notice: rawNotice, mode, openAsk, on } = raw as Record<string, unknown>;
+  if (typeof type !== "string") return null;
+  if (PLAIN_EVENTS.has(type)) return { type } as AdmiralTalkEvent;
+  if (type === "planning" || type === "ways") return typeof on === "boolean" ? { type, on } : null;
+  const notice = rawNotice === undefined ? undefined : readNotice(rawNotice);
+  if (notice === null) return null;
+  if (type === "pick") return notice ? { type, notice } : null;
+  if (type !== "chat") return null;
+  if (mode !== undefined && mode !== "chat" && mode !== "ask" && mode !== "plan") return null;
+  if (openAsk !== undefined && typeof openAsk !== "boolean") return null;
+  return {
+    type,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(openAsk !== undefined ? { openAsk } : {}),
+    ...(notice ? { notice } : {}),
+  };
+}
+
+const count = (value: unknown): number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+/** 다른 문서에서 온 상태를 읽는다. 모르는 값은 접힌 것으로 본다. */
+export function readAdmiralTalk(raw: unknown): AdmiralTalk {
+  if (typeof raw !== "object" || raw === null) return ADMIRAL_TALK_AWAY;
+  const value = raw as Record<string, unknown>;
+  const words = typeof value.words === "object" && value.words !== null ? value.words as Record<string, unknown> : null;
+  const phase = words?.phase;
+  const form = value.form === "quick" || value.form === "chat" ? value.form : "away";
+  return {
+    form,
+    planning: form === "chat" && value.planning === true,
+    ways: value.ways === true,
+    words: phase === "sent" || phase === "reply" || phase === "passed" ? { phase, seen: words?.seen === true } : null,
+    notice: readNotice(value.notice),
+    openAsk: value.openAsk === true,
+    openPlan: value.openPlan === true,
+    openComposer: value.openComposer === true,
+    selectionNonce: count(value.selectionNonce),
+    leaveStageNonce: count(value.leaveStageNonce),
+  };
+}

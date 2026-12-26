@@ -187,20 +187,6 @@ export interface SecureCompanionWindowOptions {
   readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
 }
 
-export const COMPANION_CHAT_BACKGROUND_DARK = "#141416";
-export const COMPANION_CHAT_BACKGROUND_LIGHT = "#fcfcfc";
-
-export function resolveCompanionChatBackgroundColor(theme: "dark" | "light"): string {
-  return theme === "light" ? COMPANION_CHAT_BACKGROUND_LIGHT : COMPANION_CHAT_BACKGROUND_DARK;
-}
-
-export interface SecureCompanionChatWindowOptions extends SecureCompanionWindowOptions {
-  readonly minWidth: number;
-  readonly minHeight: number;
-  readonly theme?: "dark" | "light";
-  readonly backgroundColor?: string;
-}
-
 /**
  * 데스크톱 컴패니언 투명 오버레이 창(`companion-overlay.html`).
  * 메인 창과 동일한 샌드박스·격리·preload 배선을 이 모듈 한 곳에서 적용하고, 공유 `ownScreenSession`의
@@ -248,26 +234,25 @@ export function createSecureCompanionOverlayWindow(
 
 /**
  * 데스크톱 컴패니언 별도 대화 창(`companion-chat.html`).
+ * 보이는 카드보다 넓은 투명한 창이다. 퀵 입력과 채팅의 모습, 그림자, 크기 조절은 안쪽 화면이 맡고, 창은 카드가 설 자리만 준다.
  * 포커스 가능한 플로팅 창으로 생성하되, 동일한 샌드박스·격리·preload 배선과 `companion-chat` 역할 울타리를 적용한다.
  */
 export function createSecureCompanionChatWindow(
   BrowserWindowCtor: typeof BrowserWindow,
-  options: SecureCompanionChatWindowOptions,
+  options: SecureCompanionWindowOptions,
 ): BrowserWindow {
   const windowOptions: BrowserWindowConstructorOptions = {
     x: options.bounds.x,
     y: options.bounds.y,
     width: options.bounds.width,
     height: options.bounds.height,
-    minWidth: options.minWidth,
-    minHeight: options.minHeight,
     show: false,
     frame: false,
-    transparent: false,
-    hasShadow: true,
-    roundedCorners: true,
-    backgroundColor: options.backgroundColor ?? resolveCompanionChatBackgroundColor(options.theme ?? "dark"),
-    resizable: true,
+    transparent: true,
+    hasShadow: false,
+    roundedCorners: false,
+    backgroundColor: "#00000000",
+    resizable: false,
     movable: true,
     minimizable: false,
     maximizable: false,

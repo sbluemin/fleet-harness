@@ -1,7 +1,7 @@
+import { ADMIRAL_TALK_AWAY, stepAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type CompanionBehaviorPreferences,
-  type CompanionChatRequest,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionSavedPosition,
@@ -17,9 +17,9 @@ import type {
 import { HARNESS_HOME_CONNECTION_ID } from "./transport";
 
 export interface HarnessBridgeSnapshot {
-  readonly lastConsoleTarget: { readonly connectionId: string; readonly surface?: "admiral" } | null;
-  readonly chatRequests: readonly CompanionChatRequest[];
-  readonly chatOpen: boolean;
+  readonly lastConsoleTarget: { readonly connectionId: string; readonly surface?: "admiral" | "flow" } | null;
+  readonly talks: readonly Parameters<CompanionOverlayBridgeApi["companion"]["talk"]>[0][];
+  readonly talk: AdmiralTalk;
   readonly pointerPassthrough: boolean;
   readonly position: CompanionSavedPosition | null;
   readonly preferences: CompanionBehaviorPreferences;
@@ -78,8 +78,8 @@ export function createHarnessBridge(options: {
   ];
   let snapshot: HarnessBridgeSnapshot = {
     lastConsoleTarget: null,
-    chatRequests: [],
-    chatOpen: false,
+    talks: [],
+    talk: ADMIRAL_TALK_AWAY,
     pointerPassthrough: true,
     position: null,
     preferences: DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
@@ -119,9 +119,9 @@ export function createHarnessBridge(options: {
         async openMainWindow(args) {
           update({ lastConsoleTarget: args });
         },
-        async openChat(request) {
-          update({ chatRequests: [...snapshot.chatRequests, request], chatOpen: true });
-          chatTargetChanged.emit({ open: true });
+        async talk(input) {
+          update({ talks: [...snapshot.talks, input], talk: stepAdmiralTalk(snapshot.talk, input.event) });
+          chatTargetChanged.emit({ talk: snapshot.talk });
         },
         async savePosition(position) {
           update({ position });
@@ -157,8 +157,8 @@ export function createHarnessBridge(options: {
     summon: () => summonRequested.emit(undefined),
     resetPosition,
     closeChat() {
-      update({ chatOpen: false });
-      chatTargetChanged.emit({ open: false });
+      update({ talk: stepAdmiralTalk(snapshot.talk, { type: "close" }) });
+      chatTargetChanged.emit({ talk: snapshot.talk });
     },
     emitDisplayChanged(next) {
       workArea = next;
