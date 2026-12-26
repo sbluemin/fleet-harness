@@ -194,8 +194,7 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 34px;
-  padding: 6px 6px 6px 10px;
+  padding: 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -208,6 +207,30 @@
 
 .admiral-task-head:hover { background: var(--wash-hover); }
 .admiral-task-head:focus-visible { background: var(--focus-face); }
+
+.admiral-task-emoji-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.admiral-task-emoji {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.admiral-task-status-pin {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 1.5px var(--surface-panel);
+}
 
 .admiral-task-title {
   flex: 1;
@@ -247,7 +270,7 @@
   align-items: center;
   gap: 4px 10px;
   min-width: 0;
-  padding: 0 8px 7px 26px;
+  padding: 0 8px 7px 46px;
 }
 
 .admiral-task-need > p:first-child {
@@ -269,8 +292,10 @@
   color: var(--text-primary);
 }
 
-/* 좁은 서랍에서는 단추 옆에 몇 글자만 남으므로 질문을 두 줄까지 보인다. */
+/* 좁은 서랍에서는 단추 옆에 몇 글자만 남으므로 단추를 아래로 내리고 질문을 두 줄까지 보인다. */
 @container admiral-pane (max-width: 330px) {
+  .admiral-task-need > p:first-child { flex-basis: 100%; }
+
   .admiral-task-group:not(.is-open) .admiral-task-need > p:first-child {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -290,7 +315,7 @@
 
 .admiral-task-match {
   margin: 0;
-  padding: 0 8px 7px 26px;
+  padding: 0 8px 7px 46px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -854,7 +879,7 @@
 }
 
 .admiral-task-info {
-  padding: 0 8px 10px 26px;
+  padding: 0 8px 10px 46px;
   font-size: var(--t-md);
   color: var(--text-primary);
 }

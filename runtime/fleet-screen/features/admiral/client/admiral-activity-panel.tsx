@@ -424,28 +424,30 @@ function taskConclusion(branches: readonly TaskCommodoreBranch[], language: Admi
     ?? (lines.join(" · ") || getAdmiralT(language)("admiral.rail.taskStatus.completed"));
 }
 
-interface TaskStatusView {
-  readonly label: string;
-  readonly tone: "is-working" | "is-complete" | "is-attention" | "is-failed" | "is-cancelled";
+function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
+  if (attention) {
+    const hasFailed = branches.some((b) => !b.allExcluded && b.status === "failed" && !b.recovered);
+    return hasFailed ? "is-failed" : "is-attention";
+  }
+  if (task.status === "completed") return "is-complete";
+  if (task.status === "cancelled" || task.status === "closed") return "is-cancelled";
+  return "is-working";
 }
 
 /** 목표를 멈춘 것은 실패가 아니다. 서버는 그 이유를 `제목 · stopped`로 적는다. */
-const isStoppedReason = (reason: string | undefined) => /(?:^| · )stopped$/u.test(reason?.trim() ?? "");
+const isStoppedReason = (reason: string | null) => /(?:^| · )stopped$/u.test(reason?.trim() ?? "");
 
-function taskStatusView(row: TaskRow, language: AdmiralLanguage): TaskStatusView {
+function taskStatusLabel({ task, branches, attention }: TaskRow, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
-  const { task, branches, attention } = row;
   if (attention) {
-    if (branches.some((branch) => branch.openAsks.length > 0)) return { label: t("admiral.rail.status.needsAnswer"), tone: "is-attention" };
+    if (branches.some((branch) => branch.openAsks.length > 0)) return t("admiral.rail.status.needsAnswer");
     const failed = branches.filter((branch) => !branch.allExcluded && !branch.recovered && branch.status === "failed");
-    if (failed.some((branch) => !isStoppedReason(branch.attentionReason ?? undefined))) return { label: t("admiral.status.failed"), tone: "is-failed" };
-    if (failed.length > 0 || task.hold) return { label: t("admiral.rail.status.paused"), tone: "is-attention" };
-    return { label: t("admiral.rail.section.attention"), tone: "is-attention" };
+    if (failed.some((branch) => !isStoppedReason(branch.attentionReason))) return t("admiral.status.failed");
+    return failed.length > 0 || task.hold ? t("admiral.rail.status.paused") : t("admiral.rail.section.attention");
   }
-  if (task.status === "completed") return { label: t("admiral.status.completed"), tone: "is-complete" };
-  if (task.status === "cancelled") return { label: t("admiral.status.cancelled"), tone: "is-cancelled" };
-  if (task.status === "closed") return { label: t("admiral.rail.status.closed"), tone: "is-cancelled" };
-  return { label: t("admiral.status.working"), tone: "is-working" };
+  if (task.status === "completed") return t("admiral.status.completed");
+  if (task.status === "cancelled") return t("admiral.status.cancelled");
+  return t(task.status === "closed" ? "admiral.rail.status.closed" : "admiral.status.working");
 }
 
 function branchMongleState(branch: TaskCommodoreBranch): MongleState {
@@ -1244,7 +1246,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
     const open = openTaskId === task.id;
-    const status = taskStatusView(row, language);
+    const statusLabel = taskStatusLabel(row, language);
+    const dotClass = taskDotClass(task, attention, branches);
     const report = reportByTask.get(task.id);
     const reportLines = report && !report.shared ? admiralReportLines(report.text, language) : [];
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
@@ -1324,12 +1327,15 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           data-testid="admiral-task-row"
           aria-expanded={open}
           aria-controls={foldId}
-          title={open ? undefined : [task.title, status.label, metaLabel].join(" · ")}
+          title={open ? undefined : [task.title, statusLabel, metaLabel].join(" · ")}
           onClick={(event) => toggleTask(task.id, event.currentTarget)}
         >
-          <span className={`admiral-rail-status-dot ${status.tone}`} aria-hidden="true" />
+          <span className="admiral-task-emoji-wrap" aria-hidden="true">
+            <span className="admiral-task-emoji">{task.emoji}</span>
+            <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
+          </span>
           <span className="admiral-task-title">{markQuery(task.title, normalizedQuery)}</span>
-          <span className={`admiral-task-status ${status.tone}`}>{status.label}</span>
+          <span className={`admiral-task-status ${dotClass}`}>{statusLabel}</span>
           <span className="admiral-task-time">{metaLabel}</span>
           <span className="commodore-objective-panel-chevron" aria-hidden="true">
             <RowChevronGlyph />
