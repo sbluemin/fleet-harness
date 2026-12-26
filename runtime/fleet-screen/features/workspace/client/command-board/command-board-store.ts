@@ -1,3 +1,4 @@
+import { readConversationDraft, saveConversationDraft } from "../../../commodore/client/conversation-draft.js";
 import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
@@ -130,13 +131,15 @@ function createConversationDrawer() {
 }
 
 // 타이핑은 해당 트레이만 구독한다. 보드 전체 스냅샷이나 기기 저장소에는 넣지 않는다.
-function createQuickDraft() {
-  let current: CommodoreReferenceValue & { sending: boolean } = { text: "", references: [], sending: false };
+function createQuickDraft(key: string, server: ServerStore | null) {
+  let current: CommodoreReferenceValue & { sending: boolean } = { ...readConversationDraft(server, key), sending: false };
   const subscribers = new Set<() => void>();
   const update = (next: typeof current) => {
+    if (current.text !== next.text || current.references !== next.references) saveConversationDraft(server, key, next);
     current = next;
     for (const notify of subscribers) notify();
   };
+  server?.conversations?.onReset(() => update({ text: "", references: [], sending: false }));
   return {
     read: () => current,
     subscribe: (notify: () => void) => {
@@ -169,7 +172,7 @@ export function getQuickDraft(key: string, server: ServerStore | null) {
   const drafts = resolveBucket(server).quickDrafts;
   let draft = drafts.get(key);
   if (!draft) {
-    draft = createQuickDraft();
+    draft = createQuickDraft(key, server);
     drafts.set(key, draft);
   }
   return draft;

@@ -1,3 +1,4 @@
+import { readConversationDraft, saveConversationDraft } from "./conversation-draft.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
@@ -373,15 +374,22 @@ const CHROME_REFERENCE_NOTICE = { kind: "chromeDisconnected" } as const;
 
 export const COMMODORE_DRAFTS_RETAIN_KEY = "commodore:drafts";
 
-function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAttachmentLimits) {
+function createCommodoreDraft(server: ServerStore | null, theaterId: string, port?: ComposerAttachmentPort, limits?: ComposerAttachmentLimits) {
   const attachments = createComposerAttachments({
     upload: (file) => (port ? port.upload(file) : uploadCommodoreAttachment(file)),
     discard: (id) => (port ? port.discard(id) : discardCommodoreAttachment(id)),
   }, limits);
   const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
-  let current: CommodoreComposerDraft = { text: "", references: [], textRevision: 0, sending: false, budgetNotice: null };
+  const key = "commodore:" + theaterId;
+  let current: CommodoreComposerDraft = { ...readConversationDraft(server, key), textRevision: 0, sending: false, budgetNotice: null };
   const listeners = new Set<() => void>();
+  const unsubscribe = server?.conversations?.onReset(() => {
+    selectionMemory.current = null;
+    current = { text: "", references: [], textRevision: current.textRevision + 1, sending: false, budgetNotice: null };
+    for (const listener of listeners) listener();
+  });
   return {
+    unsubscribe,
     attachments,
     selectionMemory,
     /** 다른 표면(파일 문서)이 붙인 인용 칩 — 보낼 때 문면 끝 줄로 합성된다. */
@@ -391,6 +399,7 @@ function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAt
     update: (patch: Partial<CommodoreComposerDraft>) => {
       if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
+      if (patch.text !== undefined || patch.references !== undefined) saveConversationDraft(server, key, current);
       for (const listener of listeners) listener();
     },
   };
@@ -505,11 +514,13 @@ const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
 export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | null): void {
   evictSectionStatesFor(theaterId);
   const resolvedServer = server !== undefined ? server : getActiveServer();
+  resolvedServer?.conversations?.saveDraft("commodore:" + theaterId, null);
   const bucket = draftsBuckets.peek(resolvedServer);
   if (!bucket) return;
   const draft = bucket.drafts.get(theaterId);
   if (draft) {
     draft.attachments.dispose({ remoteDiscard: false });
+    draft.unsubscribe?.();
     bucket.drafts.delete(theaterId);
   }
   bucket.sheetDrafts.delete(theaterId);
@@ -545,7 +556,7 @@ function commodoreDraft(
 ): CommodoreDraftStore {
   const bucket = resolveDraftsBucket(server);
   let draft = bucket.drafts.get(theaterId);
-  if (!draft) { draft = createCommodoreDraft(port, limits); bucket.drafts.set(theaterId, draft); }
+  if (!draft) { draft = createCommodoreDraft(bucket.server, theaterId, port, limits); bucket.drafts.set(theaterId, draft); }
   return draft;
 }
 
@@ -578,7 +589,7 @@ export function fillCommodoreComposerDraft(
 ): void {
   const bucket = resolveDraftsBucket();
   let draft = bucket.drafts.get(theaterId);
-  if (!draft) { draft = createCommodoreDraft(); bucket.drafts.set(theaterId, draft); }
+  if (!draft) { draft = createCommodoreDraft(bucket.server, theaterId); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();
   const hasExistingText = current.text.trim().length > 0;
   const preserve = options?.preserveExisting === true && (hasExistingText || current.references.length > 0);

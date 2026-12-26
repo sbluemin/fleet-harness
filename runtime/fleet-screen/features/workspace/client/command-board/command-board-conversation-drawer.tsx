@@ -1,3 +1,5 @@
+import { JumpToLatest } from "../../../execution/client/agent/chat/group/jump-to-latest.js";
+import { captureElementScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -36,7 +38,7 @@ function DecisionRow({ item, objective, language, time, expanded, toggle, visit 
   const mission = objective.missions[index];
   const member = memberId ? objective.members.find((candidate) => candidate.id === memberId) : null;
   const details = useId();
-  return <div className="command-board-chat-decision" data-decision-id={decision.id}>
+  return <div className="command-board-chat-decision" data-chat-row={item.id} data-decision-id={decision.id}>
     <button type="button" className="command-board-chat-row" aria-expanded={expanded} aria-controls={details} onClick={toggle}>
       <span className="command-board-chat-label" data-declined={decision.declined}>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
@@ -83,7 +85,8 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const ot = getT(language);
   const { commodoreId, id } = objective;
   const server = useOptionalActiveServerStore() ?? getActiveServer();
-  const draft = getQuickDraft(cardDraftKey(commodoreId, id), server);
+  const key = cardDraftKey(commodoreId, id);
+  const draft = getQuickDraft(key, server);
   const { drawer } = draft;
   const { open, seen, decisionsOnly, expanded } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
   const { view, entries, live, transcriptLoaded, transcriptError, hasMore } = useCommodore(commodoreId);
@@ -104,6 +107,11 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   // 끝으로 이동한 뒤 scroll 이벤트가 오기 전에 OpenUI가 커져도 사용자 스크롤로 보지 않는다.
   const followTop = useRef<number | null>(null);
   const followEnd = (el: HTMLDivElement) => {
+    panel.current?.removeAttribute("data-reading");
+    if (drawer.scroll.conversation !== null) {
+      drawer.scroll.conversation = null;
+      server?.conversations?.savePosition(key, null);
+    }
     el.scrollTop = el.scrollHeight;
     followTop.current = el.scrollTop;
   };
@@ -135,8 +143,25 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   // 첫 열기 전에는 숨겨진 마크다운과 아바타를 만들지 않는다. 복원 시에도 상세보다 나중에 Esc 층을 등록한다.
   useLayoutEffect(() => { if (open) setActivated(true); }, [open]);
 
+  const restoring = useRef({ done: false, pages: 0 });
   const remember = () => {
-    if (list.current) drawer.scroll[position] = list.current.scrollTop;
+    const el = list.current;
+    if (!el || !el.clientHeight || !restoring.current.done) return;
+    if (decisionsOnly) {
+      drawer.scroll.decisions = el.scrollTop;
+      return;
+    }
+    const snapshot = captureElementScrollSnapshot(el, 2);
+    panel.current?.toggleAttribute("data-reading", snapshot.bottomDistance > 60);
+    drawer.scroll.conversation = snapshot.following ? null : snapshot.scrollTop;
+    const top = el.getBoundingClientRect().top;
+    const row = snapshot.following ? null : Array.from(content.current?.children ?? []).find(
+      child => child.hasAttribute("data-chat-row") && child.getBoundingClientRect().bottom > top,
+    );
+    server?.conversations?.savePosition(key, {
+      ...snapshot,
+      ...(row ? { anchorKey: row.getAttribute("data-chat-row"), anchorOffset: row.getBoundingClientRect().top - top } : {}),
+    });
   };
   const dismiss = (focusTrigger: boolean, blurInput = false) => {
     remember();
@@ -184,13 +209,37 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     },
   });
 
+  useLayoutEffect(() => {
+    restoring.current = { done: false, pages: 0 };
+    followTop.current = null;
+  }, [open, position, drawer]);
+
   // 과거 기록을 읽는 동안에는 새 델타가 와도 움직이지 않는다. 최초 열기와 전송 때만 끝으로 옮긴다.
   useLayoutEffect(() => {
     const el = list.current;
-    if (!activated || !open || !el) return;
-    el.scrollTop = drawer.scroll[position] ?? el.scrollHeight;
+    if (!activated || !open || !el || restoring.current.done) return;
+    if (!decisionsOnly && !transcriptLoaded) return;
+    const saved = decisionsOnly ? null : server?.conversations?.readPosition(key);
+    const anchor = saved?.anchorKey && Array.from(content.current?.children ?? []).find(
+      child => child.getAttribute("data-chat-row") === saved.anchorKey,
+    );
+    if (saved?.anchorKey && !anchor && hasMore && !transcriptError) {
+      if (loadingOlder) return;
+      if (restoring.current.pages < 10) {
+        restoring.current.pages++;
+        setLoadingOlder(true);
+        void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
+        return;
+      }
+    }
+    restoring.current.done = true;
+    el.scrollTop = anchor
+      ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - (saved?.anchorOffset ?? 0)
+      : drawer.scroll[position] ?? saved?.scrollTop ?? el.scrollHeight;
+    panel.current?.toggleAttribute("data-reading", !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop > 60);
+    if (!decisionsOnly && saved) drawer.scroll.conversation = el.scrollTop;
     followTop.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2 ? el.scrollTop : null;
-  }, [open, position, decisionsOnly, drawer, activated]);
+  }, [open, position, decisionsOnly, drawer, activated, transcriptLoaded, server, key, hasMore, transcriptError, loadingOlder, commodoreId]);
   useLayoutEffect(() => {
     const el = list.current;
     if (!open || !el) return;
@@ -278,10 +327,10 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
           </button>
         </header>
         <div className="command-board-chat-list" ref={list} tabIndex={0} onScroll={(event) => {
-          if (!open) return;
+          if (!open || !restoring.current.done) return;
           const el = event.currentTarget;
+          if (el.scrollTop === followTop.current && !decisionsOnly) return;
           remember();
-          if (el.scrollTop === followTop.current) return;
           followTop.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2 ? el.scrollTop : null;
         }}>
           {decisionsOnly ? <p className="command-board-chat-summary">{t("commandBoard.chat.summary", { n: decisions.length })}</p>
@@ -306,7 +355,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
                 : item.kind === "message" ? null : t("commandBoard.chat.reply");
               const mission = item.consultation?.missionId;
               const index = mission ? objective.missions.findIndex((candidate) => candidate.id === mission) : -1;
-              return <div key={item.id} className="command-board-chat-line" data-author={item.speaker.kind}>
+              return <div key={item.id} className="command-board-chat-line" data-chat-row={item.id} data-author={item.speaker.kind}>
                 {!human && <SpeakerMark speaker={item.speaker} />}
                 <div className="command-board-chat-message">
                   <div className="command-board-chat-meta">
@@ -326,6 +375,9 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
             })}</div>
           </OpenUIPluginBoundary>}
         </div>
+        {!decisionsOnly && <JumpToLatest language={language} onClick={() => {
+          if (list.current) followEnd(list.current);
+        }} />}
       </section>
     </div>
     <ConversationComposer objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
