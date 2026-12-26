@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { createContext, useContext, forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
@@ -289,13 +288,10 @@ export const ComposerPlusButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   },
 );
 
-/** 진행 표시가 있는 독에서는 그 옆에, 없는 대화에서는 입력창 위에 정지를 둔다. */
-export const ComposerStopHost = createContext<HTMLDivElement | null>(null);
-
+/** 입력창 위에 따로 서는 정지 — 보내기 원을 정지로 바꾸지 않는 지휘 보드 서랍이 쓴다. */
 export const ComposerStopButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
   function ComposerStopButton({ children, ...props }, ref) {
-    const host = useContext(ComposerStopHost);
-    const button = (
+    return (
       <button ref={ref} type="button" className="group-composer-stop" onMouseDown={(event) => {
         if (event.button === 0) event.preventDefault();
       }} {...props}>
@@ -303,7 +299,6 @@ export const ComposerStopButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
         {children}
       </button>
     );
-    return host ? createPortal(button, host) : button;
   },
 );
 

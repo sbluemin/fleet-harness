@@ -57,8 +57,6 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "core/client/src/chrome/pane/objective-body-pool.tsx",
   // 팝업 아님: 공용 `contenteditable` 리치 입력창의 토큰 노드에 인라인 아이콘을 꽂음.
   "features/execution/client/composer-primitives/rich-inline-editor.tsx",
-  // 팝업 아님: 입력창의 정지 단추를 같은 대화의 진행 표시 옆에 꽂는다.
-  "features/execution/client/composer-primitives/attachment-surface.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
   "features/workspace/client/conversation/conversation-shell.tsx",
 ]);

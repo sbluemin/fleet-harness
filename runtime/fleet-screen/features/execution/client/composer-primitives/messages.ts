@@ -10,7 +10,6 @@ import type { ComposerAttachmentNotice } from "./attachment-store.js";
  * 같은 자리에 둔다. 받는 이·보드처럼 표면마다 다른 말은 각 표면의 사전에 남는다.
  */
 const en = {
-  "composer.stop": "Stop",
   "composer.more": "Add to message",
   "composer.attach.image": "Attach image",
   "composer.attach.list": "Attached images",
@@ -178,7 +177,6 @@ const en = {
 export type ComposerMessageKey = keyof typeof en;
 
 const ko: Record<ComposerMessageKey, string> = {
-  "composer.stop": "정지",
   "composer.more": "메시지에 추가",
   "composer.attach.image": "이미지 첨부",
   "composer.attach.list": "첨부한 이미지",
