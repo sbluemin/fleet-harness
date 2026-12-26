@@ -57,6 +57,49 @@
   .companion-flow-admiral:focus-visible { outline: 2px solid Highlight; }
 }
 
+/* 대화의 입력창 자리에서 쓰는 새 목표. 대화의 입력창은 쓰던 글을 지킨 채 그 뒤로 물러난다. */
+.conversation-body[data-writing-goal] .group-chat-dock { visibility: hidden; }
+.companion-goal {
+  position: absolute;
+  inset: auto var(--space-4) var(--space-4);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: var(--space-2);
+}
+.companion-goal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.companion-goal-head .command-board-popover-anchor { min-width: 0; }
+.companion-goal-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: var(--space-1);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+}
+.companion-goal-mark svg { width: 12px; height: 12px; }
+.companion-goal-row { display: flex; align-items: flex-end; gap: var(--space-2); }
+.companion-goal textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 160px;
+  padding: 6px var(--space-1);
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-md);
+  line-height: 20px;
+  resize: none;
+  field-sizing: content;
+}
+.companion-goal textarea::placeholder { color: var(--text-tertiary); }
+
 @container companion-chat (max-width: 859px) {
   /* 사령관별은 네 열을 옆으로 미는 대신 한 사령관의 목표를 아래로 쌓는다. */
   .companion-flow .command-board-swim-scroll { padding-inline: var(--space-3); }

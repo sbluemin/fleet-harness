@@ -21,7 +21,7 @@ import { ConsoleAdmiralHost } from "../core/client/src/app/console-admiral.js";
 import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
-  bindFlowWindow, isCommandBoardOpen, openCommandBoard, readGoalDraft, saveGoalDraft, toggleCommandBoard,
+  bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 
@@ -77,6 +77,14 @@ describe("Flow in the chat window", () => {
     saveGoalDraft("add", { commodoreId: "b", intent: null, text: "  " }, server);
     expect(readGoalDraft("add", server)).toBeNull();
     expect(readGoalDraft("create", server)?.commodoreId).toBe("a");
+  });
+
+  it("returns from a sent goal to the column it lands in, past a filter that would hide it", () => {
+    toggleCommandBoardCommodoreFilter("a", server);
+    showSentGoal({ commodoreId: "b", receipt: undefined, text: "보낸 목표", intent: "run" }, server);
+    expect([isCommandBoardOpen(server), readCommandBoardColumn(server), getCommandBoardState(server).selectedCommodores.size]).toEqual([true, "active", 0]);
+    expect(takeSentGoal(server)?.text).toBe("보낸 목표");
+    expect(takeSentGoal(server)).toBeNull();
   });
 
   it("withdraws when the server cannot be reached and returns to the same Flow", async () => {

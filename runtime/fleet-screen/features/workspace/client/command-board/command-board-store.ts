@@ -219,10 +219,19 @@ export interface GoalDraft {
   readonly text: string;
 }
 
+export interface SentGoal {
+  readonly commodoreId: string;
+  readonly receipt: CommodoreMessageReceipt | undefined;
+  readonly text: string;
+  readonly intent: GoalDraft["intent"];
+}
+
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
   /** 플로우가 화면에서 내려가도 남는, 아직 보내지 않은 새 목표. 화면을 다시 그리지 않는다. */
   readonly goalDrafts: Map<GoalDraftPlace, GoalDraft>;
+  /** 대화의 입력창에서 막 보낸 새 목표. 플로우가 서면 한 번 알리고 비운다. */
+  sentGoal: SentGoal | null;
   readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
   firstRequest: CommandBoardStoreState["firstRequest"];
   instructions: CommandBoardStoreState["instructions"];
@@ -262,6 +271,24 @@ export function saveGoalDraft(place: GoalDraftPlace, draft: GoalDraft | null, se
   else goalDrafts.delete(place);
 }
 
+/** 새 목표를 보내고 플로우로 돌아간다. 그 목표가 설 열부터 보이고, 가리던 사령관 조건은 걷는다. */
+export function showSentGoal(sent: SentGoal, server: ServerStore | null): void {
+  const bucket = resolveBucket(server);
+  bucket.sentGoal = sent;
+  bucket.column = sent.intent === "run" ? "active" : "fresh";
+  if (server !== getActiveServer()) return;
+  updateBucket(bucket, { selectedCardId: null, resumeReview: null });
+  setCommandBoardViewMode("unified");
+  openCommandBoard({ clearCommodoreFilter: bucket.selectedCommodores.size > 0 && !bucket.selectedCommodores.has(sent.commodoreId) });
+}
+
+export function takeSentGoal(server: ServerStore | null): SentGoal | null {
+  const bucket = resolveBucket(server);
+  const { sentGoal } = bucket;
+  bucket.sentGoal = null;
+  return sentGoal;
+}
+
 interface CommandBoardBucketPatch {
   firstRequest?: CommandBoardStoreState["firstRequest"];
   instructions?: CommandBoardStoreState["instructions"];
@@ -280,7 +307,7 @@ interface CommandBoardBucketPatch {
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     firstRequest: bucket.firstRequest,
@@ -321,6 +348,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     ...base,
     quickDrafts: new Map(),
     goalDrafts: new Map(),
+    sentGoal: null,
     suspendedForWorld: false,
     column: null,
     keptConditions: null,
@@ -333,6 +361,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.unifiedOnEntry = false;
   bucket.quickDrafts.clear();
   bucket.goalDrafts.clear();
+  bucket.sentGoal = null;
   bucket.firstRequest = null;
   bucket.instructions = new Map();
   bucket.moves = new Map();
