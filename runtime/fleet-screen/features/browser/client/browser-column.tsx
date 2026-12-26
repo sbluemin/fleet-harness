@@ -43,6 +43,7 @@ import {
 } from "../../workspace/client/conversation/conversation-layout.js";
 import {
   isSideBarRailCompact,
+  setSideBarBrowserCompact,
   setSideBarMotionWidth,
   SIDE_BAR_COMPACT_VIEWPORT_MAX_PX,
   useSideBarState,
@@ -61,6 +62,11 @@ import {
 } from "./browser-surface.js";
 import { getT as getBrowserT } from "./i18n.js";
 import "./browser-column.css";
+
+// 펼친 목록의 저장 폭을 기준으로 삼아 접힌 뒤 늘어난 대화 폭으로 곧바로 복귀하지 않는다.
+function browserNeedsCompactSidebar(areaWidth: number, expandedWidth: number): boolean {
+  return areaWidth > 0 && (areaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX || areaWidth - expandedWidth < CONVERSATION_MIN_WIDTH);
+}
 
 const BROWSER_PANEL_SETTLED_EVENT = "fleet:browser-panel-settled";
 const BROWSER_CHROME_READY_EVENT = "fleet:browser-chrome-ready";
@@ -619,7 +625,7 @@ export function BrowserColumn({
         || closedNeedsSidePanelCompact;
       const openCompact = sideBar.manualCompact
         || isSideBarRailCompact()
-        || (openAreaWidth > 0 && openAreaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX)
+        || browserNeedsCompactSidebar(openAreaWidth, sideBar.width)
         || openNeedsSidePanelCompact;
 
       // 실제 시작 사이드바 폭과 목표 정착 폭이 실제로 달라질 때만 동반 보간해,
@@ -819,6 +825,14 @@ export function BrowserColumn({
     paintProgress,
     settleSpring,
   ]);
+
+  // 창 resize 시점에는 이전 브라우저 폭이 남아 있을 수 있다. 분할선과 같은 실측·클램프 결과로 판정한다.
+  const browserCompact = effectiveOpen && browserNeedsCompactSidebar(split.containerWidth - settledSplitWidth, sideBar.width);
+  useLayoutEffect(() => {
+    if (!browserCompact) return;
+    setSideBarBrowserCompact(true);
+    return () => setSideBarBrowserCompact(false);
+  }, [browserCompact]);
 
   // 모션 감소 설정 변경·실제 창 리사이즈 시 진행 중 스프링을 즉시 정착시키고, 언마운트 시 전역 모션 속성을 회수한다.
   useEffect(() => {

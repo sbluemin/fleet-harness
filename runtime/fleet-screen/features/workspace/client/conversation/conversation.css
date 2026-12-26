@@ -222,6 +222,15 @@
   background: var(--conversation-side);
 }
 
+.console-body.is-conversation .objective-records-side-bar[data-overlay="true"] {
+  max-width: calc(100% - var(--space-8));
+  box-shadow: var(--shadow-floating);
+}
+
+.console-body.is-conversation .objective-records-side-bar.is-compact .side-bar-top-strip:has(.side-bar-overlay-toggle) {
+  gap: var(--space-1);
+}
+
 .console-body.is-conversation .right-rail {
   top: 0;
   right: 0;

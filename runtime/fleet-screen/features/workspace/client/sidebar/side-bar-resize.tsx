@@ -17,7 +17,7 @@ const COMPACT_ENTER_AT_PX = MIN_EXPANDED_PX - 48;
 const COMPACT_EXIT_AT_PX = MIN_EXPANDED_PX - 24;
 
 // 사이드바 폭을 바꾸는 조작 표면 — 사이드바는 접히지 않고, 하한 아래로 끌면 좁은 열로 넘어간다.
-export function useSideBarResize(): {
+export function useSideBarResize(setOverlayOpen: (open: boolean) => void): {
   readonly resizing: boolean;
   /** 좁은 열로 넘어간 직후의 짧은 순간 — 폭이 뚝 끊기지 않고 미끄러지게 전환을 켠다. */
   readonly snapping: boolean;
@@ -36,7 +36,7 @@ export function useSideBarResize(): {
   const onPointerDown = useCallback((event: ReactPointerEvent) => {
     event.preventDefault();
     const start = getSideBarState();
-    if (!sideBarDragCanResize(start)) return;
+    if (!start.browserCompact && !sideBarDragCanResize(start)) return;
     const startX = event.clientX;
     // 포인터가 잡은 가장자리의 위치 — 좁은 열에서 시작하면 그 열의 폭에서, 펼친 폭에서 시작하면 그 폭에서 센다.
     const startEdge = sideBarOccupiedWidth(start);
@@ -44,6 +44,11 @@ export function useSideBarResize(): {
 
     const onMove = (moveEvent: PointerEvent) => {
       const edge = startEdge + (moveEvent.clientX - startX);
+      // 브라우저 옆에서 좁은 열을 끌어 열 때도 저장된 폭과 접힘 선택은 그대로 둔다.
+      if (start.browserCompact || getSideBarState().browserCompact) {
+        if (start.browserCompact && edge >= COMPACT_EXIT_AT_PX) setOverlayOpen(true);
+        return;
+      }
       const compact = getSideBarState().manualCompact
         ? edge < COMPACT_EXIT_AT_PX
         : edge < COMPACT_ENTER_AT_PX;
@@ -74,7 +79,7 @@ export function useSideBarResize(): {
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onEnd);
     document.addEventListener("pointercancel", onEnd);
-  }, []);
+  }, [setOverlayOpen]);
 
   return { resizing, snapping, onPointerDown };
 }
