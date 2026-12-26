@@ -359,6 +359,7 @@ function domBuildSnapshot(opts) {
     maxChars = 12000,
     withinTarget = null,
     formErrorsOnly = false,
+    cellQuery = "",
   } = opts || {};
 
   const INTERACTIVE_TAGS = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "OPTION"]);
@@ -400,17 +401,20 @@ function domBuildSnapshot(opts) {
   }
 
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    const labelledBy = el.getAttribute("aria-labelledby");
-    if (labelledBy) {
-      const parts = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
-      if (parts.length) return parts.join(" ").replace(/\s+/g, " ").slice(0, 120);
-    }
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const placeholder = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && placeholder?.trim()) {
       return placeholder.trim().slice(0, 120);
@@ -483,6 +487,7 @@ function domBuildSnapshot(opts) {
   if (!window.__fleetChromeRefs) window.__fleetChromeRefs = new Map();
   let nextRefNum = window.__fleetChromeRefCounter || 0;
   const lines = [];
+  const exactRows = [];
   // Reuse a ref only while the exact element is still alive in this document.
   const byElement = window.__fleetChromeElements ??= new WeakMap();
   const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
@@ -500,7 +505,11 @@ function domBuildSnapshot(opts) {
     const role = inferRole(el);
     const interactive = isInteractive(el, role);
     const name = accessibleName(el);
-    const include = filter === "all" ? (interactive || role === "heading" || role === "row" || (el.children.length === 0 && name.length > 0)) : interactive;
+    const status = role === "status" || role === "alert" || el.tagName === "OUTPUT";
+    const leaf = !el.children.length && name.length > 0;
+    const include = interactive || (status && !el.querySelector("input,textarea,select,[contenteditable]")) ||
+      (withinTarget && el === root && leaf) ||
+      (filter === "all" && (role === "heading" || role === "row" || leaf));
 
     if (include) {
       let refStr = "";
@@ -512,6 +521,7 @@ function domBuildSnapshot(opts) {
         refStr = ` [ref=${refId}]`;
       }
       const extras = [];
+      if (document.activeElement === el) extras.push("focused");
       if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.type !== "password" && el.value) {
         extras.push(`value=${JSON.stringify(String(el.value).slice(0, 60))}`);
       }
@@ -526,6 +536,17 @@ function domBuildSnapshot(opts) {
       if (totalChars + line.length + 1 > maxChars) {
         truncated = true;
         return;
+      }
+      if (cellQuery && role === "row" && el.cells && exactRows.length < 50) {
+        const exact = Array.from(el.cells).some((cell) => isVisible(cell) &&
+          cell.innerText.trim().replace(/\s+/g, " ").toLowerCase() === cellQuery);
+        if (exact) {
+          const table = el.closest("table");
+          const header = table?.tHead?.rows[0] ?? table?.rows[0];
+          const columns = Array.from(header?.cells ?? []).slice(0, 32)
+            .map((cell) => cell.tagName === "TH" && isVisible(cell) ? cell.innerText.trim().slice(0, 100) : "");
+          exactRows.push({ index: lines.length, columns });
+        }
       }
       lines.push(line);
       totalChars += line.length + 1;
@@ -543,6 +564,7 @@ function domBuildSnapshot(opts) {
   return {
     url: location.href,
     title: document.title,
+    exactRows,
     lines,
     text: lines.join("\n"),
     truncated,
@@ -577,12 +599,20 @@ function domResolveAndReadElement(target, attributes, textCheck) {
     return tag.toLowerCase();
   }
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const ph = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
     return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
@@ -639,6 +669,7 @@ function domResolveAndReadElement(target, attributes, textCheck) {
     role: inferRole(el),
     name: accessibleName(el),
     visible: isVisible(el),
+    focused: document.activeElement === el,
     enabled: !el.disabled,
     checked: typeof el.checked === "boolean" ? el.checked : null,
     value: el.value !== undefined && el.type !== "password" ? String(el.value) : null,
@@ -678,12 +709,20 @@ function domPerformAction(opts) {
     return tag.toLowerCase();
   }
   function accessibleName(el) {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
-    if (el.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-    }
+    const ids = el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const aria = labelled || el.getAttribute("aria-label")?.trim();
+    if (aria) return aria.replace(/\s+/g, " ").slice(0, 120);
+    const labels = Array.from(el.labels ?? [], (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.parentElement.closest("textarea,select,button,script,style,[hidden],[aria-hidden=true]")) text += node.data;
+      }
+      return text.trim();
+    }).join(" ").trim();
+    if (labels) return labels.replace(/\s+/g, " ").slice(0, 120);
     const ph = el.getAttribute("placeholder");
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
     return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
@@ -876,15 +915,25 @@ async function handleFind(tabId, input) {
     return { ref, ...res };
   }
 
-  const snap = await runScript(tabId, domBuildSnapshot, [{ filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS }]);
+  const words = query.toLowerCase().split(/\s+/);
+  const snap = await runScript(tabId, domBuildSnapshot, [{
+    filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS, cellQuery: words.join(" "),
+  }]);
   if (snap?.error) throw new Error(snap.error);
   const saved = saveObservation(tabId, snap.url, snap.title, snap.lines, snap.text);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = snap.lines.filter((line) => {
+  const exact = new Set(snap.exactRows.map((row) => row.index));
+  const matches = snap.exactRows.map((row) => snap.lines[row.index]);
+  for (const [index, line] of snap.lines.entries()) {
+    if (matches.length >= 50) break;
+    if (exact.has(index)) continue;
     const lower = line.toLowerCase();
-    return words.every((w) => lower.includes(w));
-  }).slice(0, 50);
-  return { observationId: saved.id, query, matches, total: matches.length };
+    if (words.every((word) => lower.includes(word))) matches.push(line);
+  }
+  return {
+    observationId: saved.id, title: snap.title, url: snap.url, query, matches, total: matches.length,
+    exactCellRows: snap.exactRows.map(({ columns }, matchIndex) => ({ matchIndex, columns })),
+    truncated: snap.truncated,
+  };
 }
 
 async function handleGetPageText(tabId) {
