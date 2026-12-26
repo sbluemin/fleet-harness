@@ -1,0 +1,119 @@
+.the-world-landmark-thoughts-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-rim);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.the-world-landmark-thoughts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-landmark-thoughts-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.the-world-landmark-thoughts-count {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-landmark-thoughts-quote {
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.the-world-landmark-thoughts-speaker {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-ink-amber, var(--text-secondary));
+}
+
+.the-world-landmark-thoughts-line {
+  margin: 0;
+  font-size: var(--t-md);
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.the-world-landmark-thoughts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.the-world-landmark-thoughts-cell {
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-landmark-thoughts-cell.is-discovered {
+  color: var(--text-primary);
+  border-color: var(--surface-rim-strong);
+}
+
+.the-world-landmark-thoughts-cell.is-current {
+  background: var(--control-rest-hover);
+}
+
+.the-world-landmark-thoughts-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.the-world-landmark-thoughts-btn {
+  appearance: none;
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  border-radius: var(--radius-xs);
+  padding: 7px 12px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-landmark-thoughts-btn:hover {
+  background: var(--control-rest-hover);
+}
+
+.the-world-landmark-thoughts-btn.is-primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  border-color: transparent;
+}
+
+.the-world-landmark-thoughts-btn.is-primary:hover {
+  background: var(--brass-bright);
+}

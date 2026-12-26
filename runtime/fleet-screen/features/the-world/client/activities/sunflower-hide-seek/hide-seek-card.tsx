@@ -1,0 +1,85 @@
+import { WorldIcon } from "../../surfaces/world-icons.js";
+import { pickHideSeekText } from "./hide-spots.js";
+import type { HideSeekRoundSnapshot } from "./hide-seek-logic.js";
+import "./hide-seek.css";
+
+export interface HideSeekCardProps {
+  readonly round: HideSeekRoundSnapshot;
+  readonly foundTotal: number;
+  readonly locale: string | undefined;
+  readonly onContinue: () => void;
+  readonly onCancelRound?: (() => void) | undefined;
+  readonly onPlayAgain?: (() => void) | undefined;
+}
+
+export function HideSeekCard({
+  round,
+  foundTotal,
+  locale,
+  onContinue,
+  onCancelRound,
+  onPlayAgain,
+}: HideSeekCardProps) {
+  const isEn = locale === "en";
+  const isSeeking = round.phase === "seeking" || round.phase === "hiding";
+  const who = round.actorName ?? (isEn ? "Monggle" : "몽글");
+  const clueText = round.spot
+    ? pickHideSeekText(round.spot.clue, locale)
+    : isEn
+      ? "Walk through the tall sunflowers to spot rustling petals."
+      : "키 큰 해바라기 고랑 사이로 바스락거리는 곳을 찾아보세요.";
+
+  return (
+    <div className="the-world-hide-seek-card" role="dialog" aria-label={isEn ? "Sunflower Hide & Seek" : "해바라기 숨바꼭질"}>
+      <div className="the-world-hide-seek-head">
+        <div>
+          <h3 className="the-world-hide-seek-title">
+            <WorldIcon name="sun" tone="amber" size={16} />
+            <span>{isEn ? "Sunflower Hide & Seek" : "해바라기 숨바꼭질"}</span>
+          </h3>
+          <div className="the-world-hide-seek-meta">
+            {isEn
+              ? `Found ${foundTotal} time${foundTotal === 1 ? "" : "s"}`
+              : `지금까지 ${foundTotal}번 찾음`}
+          </div>
+        </div>
+      </div>
+
+      <p className="the-world-hide-seek-clue">
+        {isSeeking
+          ? isEn
+            ? `${who} is hiding nearby. ${clueText}`
+            : `${who}가 해바라기 사이에 숨었어요. ${clueText}`
+          : isEn
+            ? `You found ${who}! Every round picks a fresh spot in the sunflower field.`
+            : `${who}를 찾았어요! 매 판 해바라기밭의 다른 자리에 숨어요.`}
+      </p>
+
+      <div className="the-world-hide-seek-actions">
+        {isSeeking && onCancelRound ? (
+          <button type="button" className="the-world-hide-seek-btn" onClick={onCancelRound}>
+            {isEn ? "End round" : "그만 찾기"}
+          </button>
+        ) : null}
+        {!isSeeking && onPlayAgain ? (
+          <button type="button" className="the-world-hide-seek-btn is-primary" onClick={onPlayAgain}>
+            {isEn ? "Play again" : "한 판 더"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={`the-world-hide-seek-btn${isSeeking ? " is-primary" : ""}`}
+          onClick={onContinue}
+        >
+          {isSeeking
+            ? isEn
+              ? "Keep searching"
+              : "찾으러 가기"
+            : isEn
+              ? "Close"
+              : "닫기"}
+        </button>
+      </div>
+    </div>
+  );
+}

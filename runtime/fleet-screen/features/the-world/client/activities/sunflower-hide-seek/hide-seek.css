@@ -1,0 +1,81 @@
+.the-world-hide-seek-card {
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-rim);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.the-world-hide-seek-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-hide-seek-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.the-world-hide-seek-meta {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+.the-world-hide-seek-clue {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.the-world-hide-seek-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.the-world-hide-seek-btn {
+  appearance: none;
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  border-radius: var(--radius-xs);
+  padding: 7px 12px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-hide-seek-btn:hover {
+  background: var(--control-rest-hover);
+}
+
+.the-world-hide-seek-btn.is-primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  border-color: transparent;
+}
+
+.the-world-hide-seek-btn.is-primary:hover {
+  background: var(--brass-bright);
+}
