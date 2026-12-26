@@ -334,6 +334,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-env-popover,
   .the-world-overview-banner,
   .the-world-campfire-banner,
+  .the-world-activity-seat-actions,
   .the-world-photo-studio-bar,
   .the-world-ring-combo-pill,
   .the-world-ring-guide-arrow,
@@ -6783,6 +6784,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root.is-photo-mode .the-world-district-card,
 .the-world-root.is-photo-mode .the-world-overview-banner,
 .the-world-root.is-photo-mode .the-world-campfire-banner,
+.the-world-root.is-photo-mode .the-world-seat-dock,
+.the-world-root.is-photo-mode .the-world-activity-seat-actions,
 .the-world-root.is-photo-mode .the-world-overview-drag-svg,
 .the-world-root.is-photo-mode .the-world-quick-menu,
 .the-world-root.is-photo-mode .the-world-companion-shell,
@@ -6802,6 +6805,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root.is-cinema-mode .the-world-district-card,
 .the-world-root.is-cinema-mode .the-world-overview-banner,
 .the-world-root.is-cinema-mode .the-world-campfire-banner,
+.the-world-root.is-cinema-mode .the-world-activity-seat-actions,
 .the-world-root.is-cinema-mode .the-world-quick-menu,
 .the-world-root.is-cinema-mode .the-world-companion-shell,
 .the-world-root.is-cinema-mode .the-world-companion-pill,
@@ -7409,6 +7413,60 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-campfire-banner:hover {
   background: var(--world-hud-glass-hover, oklch(16% 0.016 255 / 86%));
   border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-hud-border, transparent));
+}
+
+.the-world-seat-dock-passthrough {
+  display: contents;
+}
+
+.the-world-seat-dock {
+  position: absolute;
+  top: auto;
+  bottom: var(--space-4);
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  pointer-events: none;
+}
+
+.the-world-seat-dock .the-world-campfire-banner {
+  position: static;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+}
+
+.the-world-seat-dock .the-world-focus-timer.is-campfire {
+  position: static;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.the-world-activity-seat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  pointer-events: auto;
 }
 
 /* 하늘 조망(M) 마을→마을 드래그 합동 연락 조준선 SVG */
@@ -13861,8 +13919,15 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-focus-timer.is-cinema {
   top: auto;
   bottom: 72px;
-  left: 50%;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
   transform: translateX(-50%);
+}
+
+.the-world-focus-timer-ambient {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
 }
 
 .the-world-focus-timer.is-running {
@@ -21753,6 +21818,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .the-world-district-card,
   .the-world-overview-banner,
   .the-world-campfire-banner,
+  .the-world-activity-seat-actions,
   .the-world-quick-menu,
   .the-world-companion-pill,
   .the-world-sky-hover-card,

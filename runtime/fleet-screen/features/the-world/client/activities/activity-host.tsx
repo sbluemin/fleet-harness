@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 
 import { WorldIcon } from "../surfaces/world-icons.js";
 import {
@@ -30,6 +30,8 @@ export interface WorldActivityHostProps {
   readonly seatActions: readonly ResolvedActivitySeatAction[];
   readonly activeRideId: string | null;
   readonly rideBannerText: ActivityLocalizedText | null;
+  readonly campfireBanner?: ReactNode;
+  readonly focusTimer?: ReactNode;
   readonly onStandUpSeat: () => void;
   readonly onStopRide: () => void;
   readonly onCloseOverlay: () => void;
@@ -56,16 +58,19 @@ export const WorldActivityHost = memo(function WorldActivityHost({
   seatActions,
   activeRideId,
   rideBannerText,
+  campfireBanner,
+  focusTimer,
   onStandUpSeat,
   onStopRide,
   onCloseOverlay,
   onTriggerSeatAction,
 }: WorldActivityHostProps) {
   const Overlay = activeSession && activeActivity?.Overlay ? activeActivity.Overlay : null;
+  const isSeatedDock = activeSeat !== null;
   const showNonCampfireSeatBanner =
     !suppressed && activeSeat !== null && activeSeat.id !== CAMPFIRE_SEAT_ID;
   const showSeatExtraActions =
-    !suppressed && activeSeat !== null && seatActions.length > 0;
+    !suppressed && activeSession === null && activeSeat !== null && seatActions.length > 0;
   const showRideBanner = !suppressed && activeRideId !== null;
 
   return (
@@ -74,58 +79,53 @@ export const WorldActivityHost = memo(function WorldActivityHost({
         <Overlay session={activeSession} ctx={actionCtx} onClose={onCloseOverlay} />
       ) : null}
 
-      {showNonCampfireSeatBanner && activeSeat ? (
-        <button
-          type="button"
-          className="the-world-campfire-banner"
-          data-activity-seat-banner={activeSeat.id}
-          aria-label={pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={onStandUpSeat}
-        >
-          <WorldIcon name="sparkle" size={14} tone="teal" />
-          <span>{pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}</span>
-          <kbd className="the-world-keycap">Esc</kbd>
-        </button>
-      ) : null}
+      <div className={isSeatedDock ? "the-world-seat-dock" : "the-world-seat-dock-passthrough"}>
+        {!suppressed ? campfireBanner : null}
 
-      {showSeatExtraActions ? (
-        <div
-          className="the-world-activity-seat-actions"
-          role="toolbar"
-          style={{
-            position: "absolute",
-            left: "50%",
-            bottom: "62px",
-            transform: "translateX(-50%)",
-            display: "flex",
-            alignItems: "center",
-            gap: "6px",
-            zIndex: 26,
-            pointerEvents: "auto",
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {seatActions.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              className="the-world-field-review-chip is-review"
-              data-activity-seat-action={entry.key}
-              onClick={() => onTriggerSeatAction(entry)}
-            >
-              <WorldIcon
-                name={entry.action.icon ?? "sparkle"}
-                size={12}
-                tone={entry.action.tone ?? "amber"}
-              />
-              <span className="the-world-field-review-chip-label">
-                {pickActivityText(entry.action.label, locale)}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+        {showNonCampfireSeatBanner && activeSeat ? (
+          <button
+            type="button"
+            className="the-world-campfire-banner"
+            data-activity-seat-banner={activeSeat.id}
+            aria-label={pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onStandUpSeat}
+          >
+            <WorldIcon name="sparkle" size={14} tone="teal" />
+            <span>{pickActivityText(activeSeat.bannerLabel ?? DEFAULT_SEAT_BANNER, locale)}</span>
+            <kbd className="the-world-keycap">Esc</kbd>
+          </button>
+        ) : null}
+
+        {focusTimer}
+
+        {showSeatExtraActions ? (
+          <div
+            className="the-world-activity-seat-actions"
+            role="toolbar"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {seatActions.map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                className="the-world-field-review-chip is-review"
+                data-activity-seat-action={entry.key}
+                onClick={() => onTriggerSeatAction(entry)}
+              >
+                <WorldIcon
+                  name={entry.action.icon ?? "sparkle"}
+                  size={12}
+                  tone={entry.action.tone ?? "amber"}
+                />
+                <span className="the-world-field-review-chip-label">
+                  {pickActivityText(entry.action.label, locale)}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {showRideBanner ? (
         <button

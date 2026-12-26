@@ -357,7 +357,9 @@ export function useWorldShortcuts({
                 return;
               }
               const current = getWorldStoreSnapshot();
-              if (current.fishingPhase !== "idle") {
+              if (activityOverlayOpenRef?.current === true && onCloseActivityOverlay) {
+                onCloseActivityOverlay();
+              } else if (current.fishingPhase !== "idle") {
                 onCancelFishing();
               } else if (pondViewOpenRef.current) {
                 onClosePondView();
@@ -607,21 +609,25 @@ export function useWorldShortcuts({
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
           onCloseActivityOverlay();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
           onClearActivityCameraOverride();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
           onStopActivityRide();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
           onStandUpActivitySeat();
           blurStrandedHudControl(rootRef.current);
           return;
@@ -675,21 +681,25 @@ export function useWorldShortcuts({
         && !snap.overviewMode
       ) {
         if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
           onCloseActivityOverlay();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
           onClearActivityCameraOverride();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
           onStopActivityRide();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
           onStandUpActivitySeat();
           blurStrandedHudControl(rootRef.current);
           return;
@@ -801,21 +811,25 @@ export function useWorldShortcuts({
         event.preventDefault();
         event.stopPropagation();
         if (activityOverlayOpen && onCloseActivityOverlay) {
+          event.preventDefault();
           onCloseActivityOverlay();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityCameraOverrideActiveRef?.current === true && onClearActivityCameraOverride) {
+          event.preventDefault();
           onClearActivityCameraOverride();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activityRideActiveRef?.current === true && onStopActivityRide) {
+          event.preventDefault();
           onStopActivityRide();
           blurStrandedHudControl(rootRef.current);
           return;
         }
         if (activitySeatActiveRef?.current === true && !snap.sittingAtCampfire && onStandUpActivitySeat) {
+          event.preventDefault();
           onStandUpActivitySeat();
           blurStrandedHudControl(rootRef.current);
           return;

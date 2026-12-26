@@ -7331,18 +7331,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenCodex={handleOpenCodexFromPond}
             onClose={handleClosePondView}
           />
-          {store.sittingAtCampfire && !store.photoMode && !anyModalOpen ? (
-            <button
-              type="button"
-              className="the-world-campfire-banner"
-              aria-label={t("theWorld.campfire.standAria")}
-              onClick={() => setSittingAtCampfire(false)}
-            >
-              <WorldIcon name="fire" size={14} tone="amber" />
-              <span>{t("theWorld.campfire.sittingBanner")}</span>
-              <kbd className="the-world-keycap">Esc</kbd>
-            </button>
-          ) : null}
           <WorldActivityHost
             locale={locale}
             suppressed={store.photoMode || anyModalOpen}
@@ -7353,27 +7341,44 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             seatActions={activeSeatActions}
             activeRideId={activeActivityRideId}
             rideBannerText={activityRideBannerText}
+            campfireBanner={
+              store.sittingAtCampfire ? (
+                <button
+                  type="button"
+                  className="the-world-campfire-banner"
+                  aria-label={t("theWorld.campfire.standAria")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setSittingAtCampfire(false)}
+                >
+                  <WorldIcon name="fire" size={14} tone="amber" />
+                  <span>{t("theWorld.campfire.sittingBanner")}</span>
+                  <kbd className="the-world-keycap">Esc</kbd>
+                </button>
+              ) : null
+            }
+            focusTimer={
+              <WorldFocusTimer
+                visible={store.sittingAtCampfire || effectiveSeat?.showFocusTimer === true || store.cinemaMode || store.focusTimerOpen}
+                suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen || worldDrawerOpen}
+                cinemaMode={store.cinemaMode && !store.sittingAtCampfire && !effectiveSeat}
+                sittingAtCampfire={store.sittingAtCampfire || effectiveSeat !== null}
+                belowOnboardingHint={onboardingHintVisible}
+                dismissible={store.focusTimerOpen && !store.sittingAtCampfire && !effectiveSeat && !store.cinemaMode}
+                todaySessions={store.focusTodaySessions}
+                startRequest={focusTimerStartRequest}
+                locale={locale}
+                ambientSounds={unlockedAmbientSounds}
+                activeAmbientSoundId={activeAmbientSoundId}
+                onSelectAmbientSound={handleSelectActivityAmbientSound}
+                onComplete={handleFocusTimerComplete}
+                onDismiss={handleDismissFocusTimer}
+                onDockedVisibleChange={setFocusTimerDocked}
+              />
+            }
             onStandUpSeat={handleStandUpActivitySeat}
             onStopRide={handleStopActivityRide}
             onCloseOverlay={handleCloseActivityOverlay}
             onTriggerSeatAction={handleTriggerSeatAction}
-          />
-          <WorldFocusTimer
-            visible={store.sittingAtCampfire || effectiveSeat?.showFocusTimer === true || store.cinemaMode || store.focusTimerOpen}
-            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen || worldDrawerOpen}
-            cinemaMode={store.cinemaMode && !store.sittingAtCampfire && !effectiveSeat}
-            sittingAtCampfire={store.sittingAtCampfire || effectiveSeat !== null}
-            belowOnboardingHint={onboardingHintVisible}
-            dismissible={store.focusTimerOpen && !store.sittingAtCampfire && !effectiveSeat && !store.cinemaMode}
-            todaySessions={store.focusTodaySessions}
-            startRequest={focusTimerStartRequest}
-            locale={locale}
-            ambientSounds={unlockedAmbientSounds}
-            activeAmbientSoundId={activeAmbientSoundId}
-            onSelectAmbientSound={handleSelectActivityAmbientSound}
-            onComplete={handleFocusTimerComplete}
-            onDismiss={handleDismissFocusTimer}
-            onDockedVisibleChange={setFocusTimerDocked}
           />
           {operationFlag
             && !store.photoMode

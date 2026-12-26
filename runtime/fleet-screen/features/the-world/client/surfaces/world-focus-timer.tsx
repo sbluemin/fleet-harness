@@ -237,10 +237,7 @@ export const WorldFocusTimer = memo(function WorldFocusTimer({
       )}
 
       {ambientSounds && ambientSounds.length > 0 && onSelectAmbientSound ? (
-        <div
-          className="the-world-focus-timer-ambient"
-          style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginLeft: "4px" }}
-        >
+        <div className="the-world-focus-timer-ambient">
           {ambientSounds.map((sound) => {
             const active = activeAmbientSoundId === sound.id;
             return (

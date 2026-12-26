@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Group, PerspectiveCamera, Scene, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
@@ -21,10 +21,13 @@ import { createWorldActivityRuntime } from "../client/activities/activity-runtim
 import type { ChoreographyDirector, LiveActorMotion } from "../client/engine/choreography-director.js";
 import { createPlayerAndCameraController } from "../client/engine/player-controller.js";
 import type { WorldAssetRegistry } from "../client/engine/world-asset-registry.js";
-import { resolveActiveInteractTarget } from "../client/surfaces/use-world-shortcuts.js";
+import { resolveActiveInteractTarget, useWorldShortcuts } from "../client/surfaces/use-world-shortcuts.js";
 import {
+  beginWorldEntryReveal,
+  enterTheWorld,
   getWorldStoreSnapshot,
   mutateWorldActivityState,
+  setSittingAtCampfire,
 } from "../client/world-store.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { WORLD_ADMIRAL_ACTOR_ID, type WorldActorSpec } from "../shared/world-types.js";
@@ -648,5 +651,201 @@ describe("world activity framework contracts", () => {
     runtime.dispose();
     expect(suppressedCalls.at(-1)).toBe(false);
     sky.dispose();
+  });
+
+  it("hides seat actions while an activity overlay is open and keeps seated state on Esc", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    vi.useFakeTimers();
+    enterTheWorld({ reducedMotion: true });
+    beginWorldEntryReveal({ reducedMotion: true });
+    vi.advanceTimersByTime(1000);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("open");
+    setSittingAtCampfire(true);
+
+    const seat: WorldSeatSpec = {
+      id: "onsen-bath",
+      x: 10,
+      z: 20,
+      yaw: 0,
+      bannerLabel: { ko: "온천욕 중", en: "Soaking" },
+    };
+    const seatActions = [
+      {
+        key: "a:1",
+        activityId: "a",
+        action: { id: "1", label: { ko: "입욕제 넣기", en: "Add bath salt" }, onTrigger: () => {} },
+      },
+      {
+        key: "a:2",
+        activityId: "a",
+        action: { id: "2", label: { ko: "물장구", en: "Splash" }, onTrigger: () => {} },
+      },
+      {
+        key: "a:3",
+        activityId: "a",
+        action: { id: "3", label: { ko: "수건 얹기", en: "Towel" }, onTrigger: () => {} },
+      },
+    ];
+    let sessionOpen = true;
+    let stoodUp = 0;
+
+    const DemoOverlay = () =>
+      createElement("div", { "data-testid": "demo-overlay" }, createElement("input", { "data-testid": "demo-input" }));
+
+    const activity: WorldActivityDefinition = {
+      id: "bath-salts",
+      onInteract: () => {},
+      Overlay: DemoOverlay,
+    };
+
+    const dummyCtx = {
+      playerX: 0,
+      playerZ: 0,
+      currentRegionId: null,
+      timeMode: "day" as const,
+      nightFactor: 0,
+      weatherMode: "clear" as const,
+      previousWeatherMode: null,
+      weatherChangedAt: 0,
+      season: "winter" as const,
+      rainbowActive: false,
+      companionActorIds: [],
+      restingMonggleCount: 0,
+      locale: "ko" as const,
+      storage: {
+        items: {},
+        records: {},
+        notes: {},
+        getItemCount: () => 0,
+        getRecord: () => 0,
+        getNote: () => null,
+        mutate: async () => ({ applied: true as const }),
+      },
+      activeSeat: seat,
+      activeRideId: null,
+      activeCameraOverrideId: null,
+      restingMonggles: [],
+      activeAmbientSoundId: null,
+      unlockedAmbientSounds: [],
+      openOverlay: () => {},
+      closeOverlay: () => {},
+      setSeat: () => {},
+      startRide: () => false,
+      stopRide: () => {},
+      setCameraOverride: () => {},
+      setAmbientSound: () => {},
+      sendEngineCommand: () => {},
+      playSfx: () => {},
+      pushToast: () => {},
+    };
+
+    function Harness({ overlayOpen }: { readonly overlayOpen: boolean }) {
+      const rootRef = useRef<HTMLDivElement | null>(null);
+      const controlsGuideOpenRef = useRef(false);
+      const pondViewOpenRef = useRef(false);
+      const activeInteractTargetRef = useRef(null);
+      const activityOverlayOpenRef = useRef(overlayOpen);
+      activityOverlayOpenRef.current = overlayOpen;
+      const activitySeatActiveRef = useRef(true);
+
+      useWorldShortcuts({
+        enabled: true,
+        rootRef,
+        controlsGuideOpenRef,
+        pondViewOpenRef,
+        activeInteractTargetRef,
+        activityOverlayOpenRef,
+        activitySeatActiveRef,
+        onToggleControlsGuide: () => {},
+        onCloseControlsGuide: () => {},
+        onTogglePondView: () => {},
+        onClosePondView: () => {},
+        onToggleDebugPanel: () => {},
+        onFocusNextUrgentActor: () => {},
+        onOpenMailbox: () => {},
+        onRingParadeBell: () => {},
+        onCloseActivityOverlay: () => {
+          sessionOpen = false;
+        },
+        onStandUpActivitySeat: () => {
+          stoodUp += 1;
+        },
+        onStartFishing: () => {},
+        onReelFishing: () => {},
+        onCancelFishing: () => {},
+      });
+
+      return createElement(
+        "div",
+        { ref: rootRef, className: "the-world-root" },
+        createElement(WorldActivityHost, {
+          locale: "ko",
+          suppressed: false,
+          activeSession: overlayOpen ? { activityId: "bath-salts", spotId: "onsen" } : null,
+          activeActivity: overlayOpen ? activity : null,
+          actionCtx: overlayOpen ? dummyCtx : null,
+          activeSeat: seat,
+          seatActions,
+          activeRideId: null,
+          rideBannerText: null,
+          focusTimer: createElement("div", { className: "the-world-focus-timer is-campfire" }, "timer"),
+          onStandUpSeat: () => {},
+          onStopRide: () => {},
+          onCloseOverlay: () => {
+            sessionOpen = false;
+          },
+          onTriggerSeatAction: () => {},
+        }),
+      );
+    }
+
+    const render = () => {
+      act(() => {
+        root.render(createElement(Harness, { overlayOpen: sessionOpen }));
+      });
+    };
+
+    // While overlay is open: extra seat actions are hidden inside seat dock.
+    render();
+    expect(container.querySelector(".the-world-seat-dock")).not.toBeNull();
+    expect(container.querySelector(".the-world-activity-seat-actions")).toBeNull();
+
+    // Pressing Esc while focused inside an overlay input closes ONLY the overlay and keeps seated state.
+    const input = container.querySelector('[data-testid="demo-input"]') as HTMLInputElement;
+    input.focus();
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(sessionOpen).toBe(false);
+    expect(stoodUp).toBe(0);
+    expect(getWorldStoreSnapshot().sittingAtCampfire).toBe(true);
+
+    // Re-rendering after overlay closes restores the 3 seat action buttons without inline styles.
+    render();
+    const actionsEl = container.querySelector(".the-world-activity-seat-actions") as HTMLElement | null;
+    expect(actionsEl).not.toBeNull();
+    expect(actionsEl?.getAttribute("style")).toBeNull();
+    expect(actionsEl?.querySelectorAll("button").length).toBe(3);
+
+    // Also verify non-input Esc while overlay is open closes ONLY the overlay.
+    sessionOpen = true;
+    render();
+    expect(container.querySelector(".the-world-activity-seat-actions")).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(sessionOpen).toBe(false);
+    expect(stoodUp).toBe(0);
+    expect(getWorldStoreSnapshot().sittingAtCampfire).toBe(true);
+
+    setSittingAtCampfire(false);
+    vi.useRealTimers();
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
   });
 });
