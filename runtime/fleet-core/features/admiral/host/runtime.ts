@@ -147,7 +147,7 @@ interface PendingTurn {
   readonly human: boolean;
   /** 사람 말, 등록한 루틴, 사령관의 답. 승인 없이 맡길 수 있는지가 여기서 갈린다. */
   readonly origin: "person" | "routine" | "answer";
-  /** 입안 무대의 턴. 대기와 재시도를 지나도 이 항목에 그대로 남는다. */
+  /** 갑판의 턴. 대기와 재시도를 지나도 이 항목에 그대로 남는다. */
   readonly planId?: string;
   /** 사람이 눌러 이미 편성에 반영된 답. */
   readonly taken?: AdmiralPlanOption;
@@ -631,7 +631,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     operations.settleWaves();
   };
 
-  /** 입안 도구가 부르는 자리. 입안 무대의 턴에서만 고칠 수 있다. */
+  /** 입안 도구가 부르는 자리. 갑판의 턴에서만 고칠 수 있다. */
   const revisePlan = (input: AdmiralPlanRevision): AdmiralPlan => {
     if (!activePlanId || plans.read()?.id !== activePlanId) throw new AdmiralRefusal("plan_read_only");
     const plan = plans.revise(input);

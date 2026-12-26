@@ -35,7 +35,7 @@ export interface AdmiralTurn {
   readonly turnId?: string | undefined;
   /** 이 턴이 읽은 마지막 사람 메시지. */
   readonly messageSeq?: number | undefined;
-  /** 입안 무대의 턴이면 그 입안. */
+  /** 갑판의 턴이면 그 입안. */
   readonly planId?: string | undefined;
 }
 

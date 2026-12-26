@@ -8,7 +8,7 @@ import type { MemoryEntry } from "./memory.js";
  */
 const MAX_MEMORIES = 3;
 /** 가장 가까운 기억의 이만큼은 겹쳐야 함께 싣는다. */
-const CLOSE_ENOUGH = 0.4;
+const CLOSE_ENOUGH = 0.6;
 const MAX_TALK_LINES = 8;
 const TALK_CHARS = 240;
 

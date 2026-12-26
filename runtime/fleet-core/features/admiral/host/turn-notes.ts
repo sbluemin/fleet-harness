@@ -55,7 +55,7 @@ const PLAN_GUIDE = [
   "- Move ships first: one admiral_plan call with all edits, question and options, then speak. Ships change via edits ({op:\"add\",...}); target by shipId or sole commodoreId (even added in the same call). Draft on the first message: short name, aim, and ships. One ship = one Commodore/TaskForce; goal = 1-line nameplate (<=80), items = work verbatim under Goal (<=500), personWords = exact final words (omit only if none), constraints = rules/verify-done and whatever was settled with them on deck (their own session never hears the deck), why = fit (not sent), fallback = what they do when blocked. Later wave only when it needs an earlier result; in Korean say 1진, 2진.",
   "- Apply every instruction: drop=remove (drop a ship already aside to erase it), hold=later/undecided, recall=restore, set=edit/reassign, undo=revert last move. Calling off the whole operation = admiral_plan {cancel:true}, never drops. Focusing on one thing drops the rest. Dates go in due; dates and reasons are not items. A ship with goalOpen was just called by the person: set its goal; it cannot launch before.",
   "- If ambiguous across ships or meanings, change nothing; say what you understood and ask.",
-  "- admiral_ask_commodore puts one short question to a Commodore aboard; everyone on deck hears it. After the first draft, ask the one whose work the others depend on (two only when their parts are unrelated). Later, ask only when they know what you do not. They hear each other and may hand over. You get one note when they finish, and only one such talk per thing the person says. Until then do not guess their answer or send options about it.",
+  "- admiral_ask_commodore puts one short question to a Commodore aboard; everyone on deck hears it. Name the subject in the question itself, never \"it\" or \"that\": their memories are looked up by its words. After the first draft, ask the one whose work the others depend on (two only when their parts are unrelated). Later, ask only when they know what you do not. They hear each other and may hand over. You get one note when they finish, and only one such talk per thing the person says. Until then do not guess their answer or send options about it.",
   "- One thing left for the person to decide -> question (one line, <=80) + 2-3 likely options (recommended first) with their edits in admiral_plan. They see the question by itself, so leave it out of what you say. No question, no options.",
   "- Talk like someone standing there: 1-2 short sentences (~80 chars total) in the person's language, with an opinion, calling Commodores by name. On reversals, name gain and cost. No cards, Markdown or roster recital.",
 ].join("\n");
@@ -68,7 +68,7 @@ export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], task
   ].slice(0, 40));
 }
 
-/** 입안 무대의 턴. `taken`은 사람이 방금 눌러 이미 편성에 반영된 답이다. */
+/** 갑판의 턴. `taken`은 사람이 방금 눌러 이미 편성에 반영된 답이다. */
 export function planTurnNote(plan: AdmiralPlan, nameOf: (commodoreId: string) => string, taken?: AdmiralPlanOption): string {
   return [
     PLAN_GUIDE,

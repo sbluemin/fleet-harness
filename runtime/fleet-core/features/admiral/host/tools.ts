@@ -165,14 +165,14 @@ export function createAdmiralPluginTool() {
   return { tool, onPluginInjection };
 }
 
-/** 입안 도구가 부르는 자리. 입안 무대의 턴이 아니면 `revise`는 `plan_read_only`로 거절한다. */
+/** 입안 도구가 부르는 자리. 갑판의 턴이 아니면 `revise`는 `plan_read_only`로 거절한다. */
 export interface AdmiralPlanAccess {
   readonly read: () => AdmiralPlan | null;
   /** 한 번의 호출은 전부 되거나 전부 안 된다. 바뀐 입안 전체를 돌려준다. */
   readonly revise: (input: AdmiralPlanRevision) => AdmiralPlan;
   /** 입안 자체를 없앤다. 사람의 말에 답하는 턴이면 무대 밖에서도 된다. */
   readonly cancel: () => void;
-  /** 지금 도는 턴이 입안 무대의 턴인가. */
+  /** 지금 도는 턴이 갑판의 턴인가. */
   readonly staged: () => boolean;
 }
 
@@ -689,7 +689,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       };
 
       if (action === "recall" || action === "advance") {
-        // 멈추거나 순서를 앞당기는 일은 사람이 말했을 때만 한다. 입안 무대의 `recall`은 배를 다시 부르는 말이다.
+        // 멈추거나 순서를 앞당기는 일은 사람이 말했을 때만 한다. 갑판의 `recall`은 배를 다시 부르는 말이다.
         if (deps.plan.staged()) return errorResult("plan_turn");
         if (!deps.inHumanTurn()) return errorResult("person_request_required");
         if (action === "advance") {
