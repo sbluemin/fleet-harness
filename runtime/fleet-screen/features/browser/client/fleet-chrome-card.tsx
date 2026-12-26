@@ -369,7 +369,7 @@ export function FleetChromeCard() {
   }
   const hint = isConnected || activeStep !== null
     ? metaParts.join(" · ")
-    : [t("terminal.browser.chrome.intro"), ...metaParts].join(" · ");
+    : [t(updateAvailable ? "terminal.browser.chrome.reconnect.update" : "terminal.browser.chrome.intro"), ...metaParts].join(" · ");
 
   const feedbackText = feedback === null
     ? null
