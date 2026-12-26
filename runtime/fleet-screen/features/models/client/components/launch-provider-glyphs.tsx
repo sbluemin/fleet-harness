@@ -20,7 +20,6 @@ export type LaunchProviderGlyphSize = {
 type LaunchProviderGlyphProps = { readonly size?: LaunchProviderGlyphSize };
 
 const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "antigravity"] as const;
-const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "antigravity"];
 const LAUNCH_PROVIDER_CAPTIONS: Readonly<Record<LaunchProviderGlyphId, string>> = {
   claude: "Claude",
   anthropic: "Anthropic",
@@ -35,39 +34,6 @@ export function isLaunchProviderGlyphId(value: string): value is LaunchProviderG
 
 export function launchProviderCaption(provider: LaunchProviderGlyphId): string {
   return LAUNCH_PROVIDER_CAPTIONS[provider];
-}
-
-export type LaunchProviderModelGroup<T> = {
-  readonly provider: LaunchProviderGlyphId | null;
-  readonly models: readonly T[];
-};
-
-/**
- * Group a flat catalog by launch provider, the way the launch menu lists providers.
- *
- * `providerOf` overrides the id-format lookup for catalogs whose ids carry no provider
- * prefix (a raw Gateway catalog keyed per provider); a `null` return falls back to the id.
- */
-export function groupModelsByLaunchProvider<T extends { readonly id: string }>(
-  models: readonly T[],
-  providerOf?: (model: T) => LaunchProviderGlyphId | null,
-): readonly LaunchProviderModelGroup<T>[] {
-  const buckets = new Map<LaunchProviderGlyphId | "etc", T[]>();
-  for (const model of models) {
-    const provider = providerOf?.(model) ?? launchProviderFromModelId(model.id);
-    const key = provider ?? "etc";
-    const list = buckets.get(key) ?? [];
-    list.push(model);
-    buckets.set(key, list);
-  }
-  const groups: LaunchProviderModelGroup<T>[] = [];
-  for (const provider of LAUNCH_PROVIDER_ORDER) {
-    const list = buckets.get(provider);
-    if (list && list.length > 0) groups.push({ provider, models: list });
-  }
-  const etc = buckets.get("etc");
-  if (etc && etc.length > 0) groups.push({ provider: null, models: etc });
-  return groups;
 }
 
 function ClaudeGlyph({ size }: LaunchProviderGlyphProps) {

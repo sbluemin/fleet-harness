@@ -1,6 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../../core/client/src/i18n/index.js";
@@ -34,14 +34,13 @@ import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { useCommodoreMongleState } from "../commodore-header.js";
 import { commodoreSectionLabel, useCommodoreList } from "../commodore-list.js";
 import {
-  CloseGlyph,
-  FilterGlyph,
+  ObjectivePanelSearch,
   ObjectivePanelShell,
-  SearchGlyph,
+  useObjectivePanelList,
 } from "../commodore-objective-panel.js";
 import { useObjectivePanelDrawerMode } from "../commodore-objective-panel-store.js";
 import { loadCommodore } from "../commodore-state.js";
-import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "../panel-fade.js";
+import { PanelFadeSwitch } from "../panel-fade.js";
 import { ObjectiveStatusSection } from "../objective-status-section.js";
 import { computeTaskforceMemberStatuses, type TaskforceMemberStatusKind } from "./display-model.js";
 import { taskforceT } from "./i18n.js";
@@ -132,20 +131,6 @@ function fallbackToneForColumn(column: CommandBoardColumnId): CompactObjectiveTo
     case "active": return "running";
     case "fresh": return "idle";
   }
-}
-
-function findActivityListRowFocusTarget(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
-  if (!listEl) return null;
-  for (const item of listEl.querySelectorAll<HTMLElement>("[data-taskforce-activity-item]")) {
-    if (item.dataset.taskforceActivityItem === objectiveId) {
-      return item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item;
-    }
-  }
-  return null;
-}
-
-function activityListRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
-  return findActivityListRowFocusTarget(listEl, objectiveId)?.querySelector<HTMLElement>(".side-bar-cluster-row-head") ?? null;
 }
 
 /**
@@ -626,7 +611,6 @@ export function TaskforceActivityPanel({
   const {
     searchQuery: query,
     filter,
-    filterOpen,
     expandedCompletedCommodores,
     searchCompletedOpenOverrides,
     expandedObjectiveId,
@@ -707,49 +691,9 @@ export function TaskforceActivityPanel({
   }, [filter, memberStatuses, normalizedQuery, searchActive, summary.branches]);
 
   const lastRowRef = useRef<string | null>(null);
-  const detailOpen = expandedObjectiveId !== null;
-
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const showList = usePanelListBody(id, detailOpen, listRef);
-  const listScroll = useRef({ id, top: 0 });
-
-  const [detailAutoFocus, setDetailAutoFocus] = useState<{
-    readonly id: string;
-    readonly expandedId: string | null;
-    readonly active: boolean;
-  }>(() => ({ id, expandedId: expandedObjectiveId, active: false }));
-  if (
-    detailAutoFocus.id !== id
-    || detailAutoFocus.expandedId !== expandedObjectiveId
-    || (!visible && detailAutoFocus.active)
-  ) {
-    setDetailAutoFocus({
-      id,
-      expandedId: expandedObjectiveId,
-      active: visible && detailAutoFocus.id === id && expandedObjectiveId !== null,
-    });
-  }
-
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (listScroll.current.id !== id) {
-      listScroll.current = { id, top: 0 };
-      lastRowRef.current = null;
-    }
-    if (expandedObjectiveId) {
-      if (lastRowRef.current !== expandedObjectiveId) lastRowRef.current = null;
-      if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
-      if (lastRowRef.current) movePanelTitle(activityListRowTitle(list, expandedObjectiveId), panelSheetTitle(stageRef.current, false));
-      return;
-    }
-    if (list) list.scrollTop = listScroll.current.top;
-    if (lastRowRef.current) {
-      movePanelTitle(panelSheetTitle(stageRef.current, true), activityListRowTitle(list, lastRowRef.current));
-      findActivityListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
-      lastRowRef.current = null;
-    }
-  }, [expandedObjectiveId, id]);
+  const { stageRef, listRef, detailOpen, showList, autoFocusClose } = useObjectivePanelList(
+    id, expandedObjectiveId, visible, lastRowRef, "data-taskforce-activity-item",
+  );
 
   const handleClosePanel = useCallback(() => {
     if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
@@ -817,6 +761,16 @@ export function TaskforceActivityPanel({
           : t("taskforce.activity.filterDone")
   );
 
+  const renderObjectives = (items: readonly TaskforceActivityObjectiveItem[]) => (
+    <ul className="taskforce-activity-objectives">
+      {items.map((item) => (
+        <li key={item.objective.id} className="taskforce-activity-objective-li">
+          <TaskforceCompactObjectiveRow item={item} language={language} onSelect={handleSelectObjective} />
+        </li>
+      ))}
+    </ul>
+  );
+
   const hasEmptyMembers = summary.branches.length === 0;
   const hasVisibleContent = visibleBranches.length > 0;
 
@@ -843,78 +797,27 @@ export function TaskforceActivityPanel({
       testId="taskforce-activity-panel"
       renderBody={() => (
         <>
-          <div className="commodore-objective-panel-search-wrap taskforce-activity-search">
-            <div className="commodore-objective-panel-top-row">
-              <div className="commodore-objective-panel-search">
-                <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-                <input
-                  type="search"
-                  className="commodore-objective-panel-search-input"
-                  value={query}
-                  onChange={(event) => setTaskforceActivitySearchQuery(event.target.value)}
-                  placeholder={t("taskforce.activity.searchPlaceholder")}
-                  aria-label={t("taskforce.activity.searchPlaceholder")}
-                  data-testid="taskforce-activity-search"
-                />
-                <button
-                  type="button"
-                  className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-                  data-filter-active={filter !== "all" ? filter : undefined}
-                  aria-label={t("taskforce.activity.filterAria")}
-                  aria-pressed={filterOpen || filter !== "all"}
-                  title={t("taskforce.activity.filterAria")}
-                  onClick={() => toggleTaskforceActivityFilterOpen()}
-                >
-                  <FilterGlyph />
-                  {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
-                </button>
-              </div>
-              <button
-                ref={closeButtonRef}
-                type="button"
-                className="commodore-objective-panel-close-btn"
-                data-objective-panel-close=""
-                aria-label={t("taskforce.activity.closeToggle")}
-                title={t("taskforce.activity.closeToggle")}
-                onClick={handleClosePanel}
-              >
-                <CloseGlyph />
-              </button>
-            </div>
-            {filterOpen ? (
-              <div className="commodore-objective-panel-filters" role="group" aria-label={t("taskforce.activity.filterAria")}>
-                {(["all", "waiting", "active", "done"] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
-                    aria-pressed={filter === option}
-                    onClick={() => setTaskforceActivityFilter(option)}
-                  >
-                    {filterLabel(option)}
-                  </button>
-                ))}
-              </div>
-            ) : filter !== "all" ? (
-              <div className="commodore-objective-panel-active-filter">
-                <button
-                  type="button"
-                  className="commodore-objective-panel-active-filter-chip"
-                  data-active-filter-chip={filter}
-                  aria-label={`${filterLabel(filter)} · ${t("taskforce.activity.clearFilter")}`}
-                  onClick={() => setTaskforceActivityFilter("all")}
-                >
-                  <span>{t("taskforce.activity.activeFilterSummary", {
-                    filter: filterLabel(filter),
-                    shown: filter === "active" ? visibleBranches.length : visibleObjectiveCount,
-                    total: filter === "active" ? summary.branches.length : summary.totalCount,
-                  })}</span>
-                  <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
+          <ObjectivePanelSearch
+            className="taskforce-activity-search"
+            testId="taskforce-activity-search"
+            state={panelState}
+            options={["all", "waiting", "active", "done"]}
+            filterLabel={filterLabel}
+            summary={(label) => t("taskforce.activity.activeFilterSummary", {
+              filter: label,
+              shown: filter === "active" ? visibleBranches.length : visibleObjectiveCount,
+              total: filter === "active" ? summary.branches.length : summary.totalCount,
+            })}
+            placeholder={t("taskforce.activity.searchPlaceholder")}
+            filterAria={t("taskforce.activity.filterAria")}
+            clearLabel={t("taskforce.activity.clearFilter")}
+            closeLabel={t("taskforce.activity.closeToggle")}
+            closeButtonRef={closeButtonRef}
+            onSearch={setTaskforceActivitySearchQuery}
+            onFilter={setTaskforceActivityFilter}
+            onToggle={toggleTaskforceActivityFilterOpen}
+            onClose={handleClosePanel}
+          />
           <div key={id} ref={stageRef} className="commodore-objective-panel-stage">
             <div
               ref={listRef}
@@ -956,31 +859,11 @@ export function TaskforceActivityPanel({
                             {hasBranchContent ? (
                               <div className="taskforce-activity-branch-body">
                                 {branch.openObjectives.length > 0 ? (
-                                  <ul className="taskforce-activity-objectives">
-                                    {branch.openObjectives.map((item) => (
-                                      <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                        <TaskforceCompactObjectiveRow
-                                          item={item}
-                                          language={language}
-                                          onSelect={handleSelectObjective}
-                                        />
-                                      </li>
-                                    ))}
-                                  </ul>
+                                  renderObjectives(branch.openObjectives)
                                 ) : null}
                                 {branch.completedObjectives.length > 0 ? (
                                   filter === "done" ? (
-                                    <ul className="taskforce-activity-objectives">
-                                      {branch.completedObjectives.map((item) => (
-                                        <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                          <TaskforceCompactObjectiveRow
-                                            item={item}
-                                            language={language}
-                                            onSelect={handleSelectObjective}
-                                          />
-                                        </li>
-                                      ))}
-                                    </ul>
+                                    renderObjectives(branch.completedObjectives)
                                   ) : (
                                     <div
                                       className="taskforce-activity-completed"
@@ -993,17 +876,7 @@ export function TaskforceActivityPanel({
                                         open={completedOpen}
                                         onToggle={() => toggleTaskforceActivityCompleted(id, branch.commodoreId, searchActive)}
                                       >
-                                        <ul className="taskforce-activity-objectives">
-                                          {branch.completedObjectives.map((item) => (
-                                            <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                              <TaskforceCompactObjectiveRow
-                                                item={item}
-                                                language={language}
-                                                onSelect={handleSelectObjective}
-                                              />
-                                            </li>
-                                          ))}
-                                        </ul>
+                                        {renderObjectives(branch.completedObjectives)}
                                       </ObjectiveStatusSection>
                                     </div>
                                   )
@@ -1029,7 +902,7 @@ export function TaskforceActivityPanel({
                   language={language}
                   resolveTimeline
                   backLabel={t("taskforce.activity.backToList")}
-                  autoFocusClose={detailAutoFocus.active}
+                  autoFocusClose={autoFocusClose}
                   onClose={handleBackToList}
                   onOpenCommodore={handleOpenSheetCommodore}
                   onOpenObjective={shownOwnerCommodoreId ? handleOpenSheetObjective : undefined}

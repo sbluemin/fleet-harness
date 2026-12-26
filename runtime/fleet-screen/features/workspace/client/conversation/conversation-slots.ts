@@ -116,6 +116,31 @@ registerConnectionSwitchReset("workspace:conversation-slots", () => {
   clusters = [];
 });
 
+function createConversationSlot<T>(empty: T) {
+  let current = empty;
+  const listeners = new Set<() => void>();
+
+  function set(value: T): () => void {
+    current = value;
+    for (const listener of listeners) listener();
+    return () => {
+      if (current !== value) return;
+      current = empty;
+      for (const listener of listeners) listener();
+    };
+  }
+
+  function useValue(): T {
+    return useSyncExternalStore(
+      (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      () => current,
+      () => empty,
+    );
+  }
+
+  return { set, useValue };
+}
+
 // ── 가운데 칸 본문 ─────────────────────────────────────────────────────────
 
 export interface ConversationBodyContext {
@@ -136,26 +161,15 @@ export interface ConversationBodyContext {
 
 export type ConversationBodyRenderer = (context: ConversationBodyContext) => ReactNode | null;
 
-let bodyRenderer: ConversationBodyRenderer | null = null;
-const bodyListeners = new Set<() => void>();
+const bodyRenderer = createConversationSlot<ConversationBodyRenderer | null>(null);
 
 /** 가운데 칸 본문 렌더러를 둔다. 하나만 선다 — 나중 등록이 이긴다. 돌려준 함수로 걷는다. */
 export function setConversationBodyRenderer(renderer: ConversationBodyRenderer): () => void {
-  bodyRenderer = renderer;
-  for (const listener of bodyListeners) listener();
-  return () => {
-    if (bodyRenderer !== renderer) return;
-    bodyRenderer = null;
-    for (const listener of bodyListeners) listener();
-  };
+  return bodyRenderer.set(renderer);
 }
 
 export function useConversationBodyRenderer(): ConversationBodyRenderer | null {
-  return useSyncExternalStore(
-    (listener) => { bodyListeners.add(listener); return () => { bodyListeners.delete(listener); }; },
-    () => bodyRenderer,
-    () => null,
-  );
+  return bodyRenderer.useValue();
 }
 
 // ── 대신하는 Objective 의 입력창 ──────────────────────────────────────────
@@ -163,52 +177,30 @@ export function useConversationBodyRenderer(): ConversationBodyRenderer | null {
 /** 플러그인 대화가 대신하는 Objective(시작 전·완료한 목표)의 입력창 렌더러 — 그 id 의 묶음 대화 계약으로 그린다. */
 export type ConversationStandInComposerRenderer = (objectiveId: string, language: "en" | "ko") => ReactNode;
 
-let standInComposer: ConversationStandInComposerRenderer | null = null;
-const standInComposerListeners = new Set<() => void>();
+const standInComposer = createConversationSlot<ConversationStandInComposerRenderer | null>(null);
 
 /** 대신하는 Objective 의 입력창 렌더러를 둔다. 하나만 선다 — 나중 등록이 이긴다. 돌려준 함수로 걷는다. */
 export function setConversationStandInComposer(renderer: ConversationStandInComposerRenderer): () => void {
-  standInComposer = renderer;
-  for (const listener of standInComposerListeners) listener();
-  return () => {
-    if (standInComposer !== renderer) return;
-    standInComposer = null;
-    for (const listener of standInComposerListeners) listener();
-  };
+  return standInComposer.set(renderer);
 }
 
 export function useConversationStandInComposer(): ConversationStandInComposerRenderer | null {
-  return useSyncExternalStore(
-    (listener) => { standInComposerListeners.add(listener); return () => { standInComposerListeners.delete(listener); }; },
-    () => standInComposer,
-    () => null,
-  );
+  return standInComposer.useValue();
 }
 
 // ── Objective 이름 변경 ────────────────────────────────────────────────────
 
 type ConversationObjectiveRename = (objectiveId: string, title: string) => void;
 
-let objectiveRecordRename: ConversationObjectiveRename | null = null;
-const objectiveRecordRenameListeners = new Set<() => void>();
+const objectiveRecordRename = createConversationSlot<ConversationObjectiveRename | null>(null);
 
 /** 오른쪽 패널 머리의 이름 편집이 확정할 길 — Objective 목록을 가진 쪽이 사이드바 칩과 같은 이름 변경 핸들러를 둔다. 돌려준 함수로 걷는다. */
 export function setConversationObjectiveRename(rename: ConversationObjectiveRename): () => void {
-  objectiveRecordRename = rename;
-  for (const listener of objectiveRecordRenameListeners) listener();
-  return () => {
-    if (objectiveRecordRename !== rename) return;
-    objectiveRecordRename = null;
-    for (const listener of objectiveRecordRenameListeners) listener();
-  };
+  return objectiveRecordRename.set(rename);
 }
 
 export function useConversationObjectiveRename(): ConversationObjectiveRename | null {
-  return useSyncExternalStore(
-    (listener) => { objectiveRecordRenameListeners.add(listener); return () => { objectiveRecordRenameListeners.delete(listener); }; },
-    () => objectiveRecordRename,
-    () => null,
-  );
+  return objectiveRecordRename.useValue();
 }
 
 // ── 사이드바 행 미리보기 ───────────────────────────────────────────────────
@@ -223,27 +215,16 @@ export interface ConversationPreviewSource {
   readonly get: (objectiveId: string) => ConversationRowPreview | null;
 }
 
-let previewSource: ConversationPreviewSource | null = null;
-const previewSourceListeners = new Set<() => void>();
 const NO_PREVIEW_SOURCE: ConversationPreviewSource = { subscribe: () => () => undefined, get: () => null };
+const previewSource = createConversationSlot(NO_PREVIEW_SOURCE);
 
 /** 미리보기 원천을 둔다(그룹 타임라인 계약이 들어오면 그쪽이 부른다). 돌려준 함수로 걷는다. */
 export function setConversationPreviewSource(source: ConversationPreviewSource): () => void {
-  previewSource = source;
-  for (const listener of previewSourceListeners) listener();
-  return () => {
-    if (previewSource !== source) return;
-    previewSource = null;
-    for (const listener of previewSourceListeners) listener();
-  };
+  return previewSource.set(source);
 }
 
 /** 행 하나의 미리보기 — 원천이 없으면 늘 null 이다. 행은 그때 상태 문구를 보인다. */
 export function useConversationRowPreview(objectiveId: string): ConversationRowPreview | null {
-  const source = useSyncExternalStore(
-    (listener) => { previewSourceListeners.add(listener); return () => { previewSourceListeners.delete(listener); }; },
-    () => previewSource ?? NO_PREVIEW_SOURCE,
-    () => NO_PREVIEW_SOURCE,
-  );
+  const source = previewSource.useValue();
   return useSyncExternalStore(source.subscribe, () => source.get(objectiveId), () => null);
 }

@@ -10,12 +10,6 @@ export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, EXPERIM
 export type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 export { SHORTCUT_CHORD_PATTERN, SHORTCUT_CHORDS_PER_COMMAND_MAX, isShortcutChord, sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 
-export interface SettingsCardProps {
-  readonly title?: React.ReactNode;
-  readonly description?: string;
-  readonly children: React.ReactNode;
-}
-
 export interface SettingsRowProps {
   readonly label: string;
   /** 설명 — 글자, 또는 끝에 「기본값 사용」 같은 글자 단추를 단 노드. */
@@ -258,16 +252,6 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
         {children}
       </div>
     </span>
-  );
-}
-
-export function SettingsCard({ title, description, children }: SettingsCardProps): React.ReactElement {
-  return (
-    <section className="fc-settings-card">
-      {title ? <h3 className="fc-settings-card__title">{title}</h3> : null}
-      {description ? <p className="fc-settings-card__desc">{description}</p> : null}
-      <div className="fc-settings-card__body">{children}</div>
-    </section>
   );
 }
 
