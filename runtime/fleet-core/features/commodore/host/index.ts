@@ -581,7 +581,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         return () => { if (route === resolve) route = undefined; };
       },
       /** 갑판에서 사령관이 하는 말 한마디. 어느 세션에서 말할지는 그쪽이 정한다. */
-      speakOnDeck: (commodoreId: string, turn: DeckTurn, signal: AbortSignal) => {
+      speakOnDeck: async (commodoreId: string, turn: DeckTurn, signal: AbortSignal) => {
         ownership.assertWritable(commodoreId);
         return deckSpeech.speakOnDeck(commodoreId, turn, signal);
       },

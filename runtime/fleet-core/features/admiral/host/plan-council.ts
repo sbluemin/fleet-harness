@@ -153,10 +153,11 @@ export function createPlanCouncil(deps: PlanCouncilDeps) {
     const name = nameOf(commodoreId);
     const next = [...aboard(plan)].filter((id) => id !== commodoreId && canSpeak(current, id)).map(nameOf);
     let settled = false;
-    void deps.speak!(commodoreId, {
+    // 말을 걸자마자 던진 오류도 답하지 못한 것으로 닫는다. 그냥 두면 '생각 중'이 상한까지 남는다.
+    void (async () => deps.speak!(commodoreId, {
       planId: current.planId, plan: JSON.stringify(deckPlan(plan, nameOf)), said, from, ask,
       next: current.count < COUNCIL_LIMITS.lines ? next : [], language: deps.language(),
-    }, stop.signal).then((raw) => {
+    }, stop.signal))().then((raw) => {
       settled = round !== current || !current.active.delete(lineId);
       if (settled) return;
       const { text, handsTo } = readDeckSpeech(raw, name);

@@ -825,6 +825,21 @@ describe("Admiral operation planning", () => {
     expect(last(bay.prompts)).toMatch(/limit of one talk[^]*commodore_slow/u);
   });
 
+  it("closes a talk at once when the Commodore spoken to is already deleted", async () => {
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: () => { throw new Error("unknown_commodore"); },
+    });
+    await bay.settle();
+    await bay.say("Ship it", () => { bay.host.runtime.revisePlan({ edits: [ship("gull", "Login")] }); }, true);
+    await bay.post("planSay", { planId: bay.state().planning!.id, commodoreId: "gull", text: "Where first?" });
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(bay.state().planning!.talk).toContainEqual(expect.objectContaining({ commodoreId: "gull", status: "failed" }));
+    expect(last(bay.prompts)).toContain("unknown_commodore");
+  });
+
   it("launches what the person saw while Admiral is mid-sentence, without dropping other queued work", async () => {
     const bay = harbor();
     await bay.settle();
