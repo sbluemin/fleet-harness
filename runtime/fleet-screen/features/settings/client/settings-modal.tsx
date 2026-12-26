@@ -217,6 +217,12 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     [destinations, t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion],
   );
 
+  // 검색칸 안에 서는 짧은 표기 — 조합을 지웠거나 길게 바꿨으면 낱말로 대신해 입력 자리를 지킨다.
+  const findShortcut = shortcutCommandLabel("console.search-objectiveRecords");
+  const findText = locale === "ko" ? "찾기" : "Find";
+  const findLabel = `${findShortcut} ${findText}`.trim();
+  const findHint = findShortcut !== "" && findShortcut.length <= "Ctrl+K".length ? findShortcut : findText;
+
   const trimmed = query.trim();
   const isSearching = trimmed !== "";
   const matchedItems = useMemo(
@@ -487,11 +493,19 @@ function SettingsModal({ section, reveal, returnConversationId }: {
               >
                 ×
               </button>
+              <button
+                type="button"
+                className="settings-modal-find"
+                aria-label={findLabel}
+                title={findLabel}
+                onClick={() => {
+                  closeSettingsModal();
+                  openObjectiveSearch(query);
+                }}
+              >
+                {findHint}
+              </button>
             </div>
-            <button type="button" className="settings-modal-find" onClick={() => {
-              closeSettingsModal();
-              openObjectiveSearch(query);
-            }}>{shortcutCommandLabel("console.search-objectiveRecords")} {locale === "ko" ? "찾기" : "Find"}</button>
             <div
               ref={navRef}
               className="settings-modal-tabs"
