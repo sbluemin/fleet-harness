@@ -20,7 +20,6 @@ import {
   DETACHED_WINDOW_CHROME_ACTIONS,
   type ChromeBridgeActionKey,
   type ChromeBridgeClient,
-  type ChromeLang,
   type ChromePresenceEventPayload,
   type ChromePresenceSendInput,
   type ChromeSnapshot,
@@ -46,14 +45,17 @@ import {
   type RemoteFrameSource,
 } from "./chrome/index.js";
 import {
-  createAppSchemeRemoteFrameSource,
-  resolveChromeRemoteStreamControl,
-} from "./chrome/remote-frame-source.js";
+  bindRemoteFrames,
+  boundsEqual,
+  emptyChromeSnapshot,
+  resolveChromeLang,
+} from "./chrome/surface.js";
 import {
   createPopupLayerSlot,
   type ChildWindowPopupBackendOptions,
   type PopupLayerBackend,
 } from "./slots/popups.js";
+import { createTopicEmitter } from "./topic-emitter.js";
 import { createSlotValue } from "./slots/slot-value.js";
 
 /** Subset of `ChromeBridgeActionKey` whose spec has `detachedAllowed: true`. */
@@ -130,18 +132,8 @@ export interface DetachedBrowserWindowBridgeClient {
   };
 }
 
-function resolveChromeLang(locale: string): ChromeLang {
-  return locale.toLowerCase().startsWith("ko") ? "ko" : "en";
-}
-
 function sameSurface(a: ChromeSurfaceRef, b: ChromeSurfaceRef): boolean {
   return a.connectionId === b.connectionId && a.surfaceId === b.surfaceId;
-}
-
-function boundsEqual(a: BridgePageBounds | null, b: BridgePageBounds | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 function measureElementBounds(element: HTMLElement): BridgePageBounds {
@@ -200,31 +192,12 @@ export function createInitialDetachedChromeSnapshot(
       trailing: bootstrap.initialSnapshot.trailing ?? trailing,
     };
   }
-  return {
+  return emptyChromeSnapshot({
     surface: { ...bootstrap.surface },
     lang: resolveChromeLang(bootstrap.locale),
     platform: bootstrap.platform,
     mode: "window",
-    chrome: null,
-    spaceId: "default",
-    pinned: false,
-    orientation: "vertical",
-    autoExpand: true,
-    leading,
-    trailing,
-    zoom: 1,
-    busy: false,
-    notice: null,
-    info: null,
-    suggest: null,
-    captureAvailable: false,
-    importUnavailable: false,
-    draft: null,
-    control: null,
-    passwordPrompt: null,
-    passwordPicker: null,
-    viewOnly: null,
-  };
+  }, leading, trailing);
 }
 
 export type MountDetachedBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
@@ -495,27 +468,12 @@ export function mountDetachedBrowserWindow(
     }
   };
 
-  const remoteStreamControl = resolveChromeRemoteStreamControl(actions);
-  const ownedRemoteFrames =
-    options.remoteFrames === undefined
-      ? createAppSchemeRemoteFrameSource({
-          surface,
-          openRemoteFrames: (input) => actions.openRemoteFrames(input),
-          ...(remoteStreamControl ? { remoteStreamControl } : {}),
-        })
-      : null;
-  const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {
-    if (!ownedRemoteFrames) return;
-    const nextTabId =
-      snapshot?.viewOnly?.status === "connected" && snapshot.chrome?.activeTabId
-        ? snapshot.chrome.activeTabId
-        : null;
-    ownedRemoteFrames.setActiveTab(nextTabId);
-  };
-  syncOwnedRemoteTab(snapshotSlot.get());
-  const unsubOwnedRemoteFrames = ownedRemoteFrames
-    ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
-    : null;
+  const { ownedRemoteFrames, unsubOwnedRemoteFrames } = bindRemoteFrames(
+    surface,
+    actions,
+    snapshotSlot,
+    options.remoteFrames === undefined,
+  );
   const remoteFrames = options.remoteFrames !== undefined ? options.remoteFrames : ownedRemoteFrames;
 
   const ownedPresence =
@@ -603,21 +561,6 @@ export interface MemoryDetachedBrowserWindowController {
   emitFontsScale(scale: number): void;
 }
 
-function createEmitter<T>() {
-  const listeners = new Set<(payload: T) => void>();
-  return {
-    subscribe(listener: (payload: T) => void): BridgeUnsubscribe {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    emit(payload: T): void {
-      for (const listener of [...listeners]) listener(payload);
-    },
-  };
-}
-
 export function createMemoryDetachedBrowserWindowBridge(
   bootstrapOverride: Partial<DetachedBrowserWindowBootstrapData> = {},
 ): MemoryDetachedBrowserWindowController {
@@ -662,12 +605,12 @@ export function createMemoryDetachedBrowserWindowBridge(
     }
   }
 
-  const chromeSnapshot = createEmitter<ChromeSnapshot>();
-  const chromePresenceEvent = createEmitter<ChromePresenceEventPayload>();
-  const themeChanged = createEmitter<{ readonly theme: "dark" | "light" }>();
-  const titleBarCutoutsChanged = createEmitter<BridgeTitleBarCutouts>();
-  const localeChanged = createEmitter<{ readonly locale: string }>();
-  const fontsScaleChanged = createEmitter<{ readonly scale: number }>();
+  const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
+  const chromePresenceEvent = createTopicEmitter<ChromePresenceEventPayload>();
+  const themeChanged = createTopicEmitter<{ readonly theme: "dark" | "light" }>();
+  const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
+  const localeChanged = createTopicEmitter<{ readonly locale: string }>();
+  const fontsScaleChanged = createTopicEmitter<{ readonly scale: number }>();
 
   const bridge: DetachedBrowserWindowBridgeClient = {
     bootstrap,
