@@ -32,7 +32,7 @@ export interface CommodoreWakeSink {
   delegationFor?(objectiveId: string, origin?: string): string | undefined;
   /** 실험 기능이 꺼지면 보드 감시와 지휘관 정체 통지를 멈춘다. */
   automatic(): boolean;
-  wake(code: CommodoreBoardWakeCode, input?: { readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly objectiveId?: string }): void;
+  wake(code: CommodoreBoardWakeCode, input?: { readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly detailId?: string; readonly objectiveId?: string }): void;
   forget(objectiveId: string): void;
   stalledChanged(ids: readonly string[]): void;
   /**
@@ -54,7 +54,7 @@ export interface CommodoreBoardWatch {
    * 단계 이동. 이동 기록은 이 호출이 비운다. 집계형 깨움을 포함한 변경분은 성공한 턴에서만 확인한다.
    * 실패·중단한 턴은 이번 요약이 임시로 막은 후속 깨움을 되돌린다.
    */
-  brief(objectiveIds: readonly string[], scope?: CommodoreWakeScope | null, delegationId?: string, consultationIds?: ReadonlyMap<string, readonly string[]>): { text: string; acknowledge(): void; rollback?(): void } | null;
+  brief(objectiveIds: readonly string[], scope?: CommodoreWakeScope | null, delegationId?: string, consultationIds?: ReadonlyMap<string, readonly string[]>, returnIds?: ReadonlyMap<string, readonly string[]>): { text: string; acknowledge(): void; rollback?(): void } | null;
   attribute(tool: ConsoleMcpTool, turn: CommodoreTurnBindings): ConsoleMcpTool;
   dispose(): void;
 }

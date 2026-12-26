@@ -188,9 +188,9 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       if (typeof actor !== "object" || actor.kind !== "commodore") throw new ObjectiveStoreError("commodore_caller_required");
       return objective(store.personHold(objectiveId, { target, reason, by: actor }));
     },
-    returnToCommodore: ({ objectiveId, target }: Ref & { target: PersonHoldTarget }) => {
+    returnToCommodore: ({ objectiveId, target, annotation }: Ref & { target: PersonHoldTarget; annotation?: string | undefined }) => {
       if (commodore) throw new ObjectiveStoreError("person_caller_required");
-      return objective(store.personHoldReturn(objectiveId, target, actor));
+      return objective(store.personHoldReturn(objectiveId, target, actor, annotation));
     },
     annotate: ({ objectiveId, proposalId, annotation }: Ref & { proposalId: string; annotation: string }) => objective(store.proposalAnnotate(objectiveId, proposalId, annotation, actor)),
     consultAnswer: async ({ objectiveId, consultId, answer }: Ref & { readonly consultId: string; readonly answer?: string }) => {

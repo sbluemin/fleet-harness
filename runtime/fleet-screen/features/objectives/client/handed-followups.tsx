@@ -14,9 +14,10 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, newBatchId, openFollowups } from "./followups.js";
+import { HandedActions } from "./handed-actions.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, findAnyObjective, objectivesApi, personHoldEnded, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { applyObjectiveResponse, findAnyObjective, objectivesApi, personHoldEnded, post, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 export function HandedFollowupCard({ objectiveId, language, open, inline = false, hideReason = false, onEnded }: {
   readonly objectiveId: string;
@@ -94,12 +95,11 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
         onDiscard={(candidateId) => guarded(() => run("/followup/discard", { candidateId }))}
       />
       <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
-      <div className="group-card-foot">
-        {error ? <span className="group-card-error" role="alert">{error}</span>
-          : <span className="group-card-route">{t(chosen.length === 0 ? "objectives.followup.adoptEmpty" : "objectives.followup.adoptSome", { k: chosen.length, n: candidates.length })}</span>}
-        <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => guarded(() => returnPersonHold(objectiveId, "followup"))}>{t("objectives.decision.giveBack")}</button>
+      <HandedActions key={objectiveId} objectiveId={objectiveId} target="followup" busy={busy} error={error} t={t} onRun={guarded}
+        hint={t(chosen.length === 0 ? "objectives.followup.adoptEmpty" : "objectives.followup.adoptSome", { k: chosen.length, n: candidates.length })}
+      >
         <button type="button" className="group-card-send" disabled={busy || chosen.length === 0} aria-busy={busy || undefined} onClick={adopt}>{t("objectives.followup.adopt")}</button>
-      </div>
+      </HandedActions>
     </section>
   );
 }

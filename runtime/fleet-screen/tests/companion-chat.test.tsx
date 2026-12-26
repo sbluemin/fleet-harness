@@ -547,7 +547,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       await flushUi(20);
       expect(card()).toBeTruthy();
     });
-    act(() => { [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click(); });
+    const giveBack = () => [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click();
+    act(giveBack);
+    act(giveBack);
     await flushUi();
     act(() => tell({ type: "chat" }, "home"));
     await flushUi();

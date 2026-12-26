@@ -635,6 +635,7 @@ export interface DecisionDelivery {
 export const PERSON_HOLD_TARGETS = ["criteria", "review", "followup"] as const;
 export type PersonHoldTarget = (typeof PERSON_HOLD_TARGETS)[number];
 export const MAX_PERSON_HOLD_REASON = 300;
+export const MAX_RETURN_ANNOTATION = 300;
 export interface StoredPersonHold {
   readonly target: PersonHoldTarget;
   readonly requestId?: string;
@@ -642,7 +643,7 @@ export interface StoredPersonHold {
   readonly at: number;
   readonly by: Extract<ObjectiveActor, { kind: "commodore" }>;
   /** 끝난 넘김 — 사람 쪽이 그 항목을 처리했거나(answered) 사령관에게 돌려줬다(returned). */
-  readonly settled?: { readonly at: number; readonly by: ObjectiveReviewer; readonly outcome: "answered" | "returned" };
+  readonly settled?: { readonly at: number; readonly by: ObjectiveReviewer; readonly outcome: "answered" | "returned"; readonly annotation?: string };
 }
 
 /** 세션에 고정한 모델 속도 — 그 모델 id에만 묶인다. `standard`도 명시값이다. */

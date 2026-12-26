@@ -5434,11 +5434,13 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 4);
       // 사람이 돌려주면 바로 깨우고, 그 목표의 요약과 깨우지 않은 이동이 함께 간다. 이후 같은 대기가 계속되면 또 깨우지 않는다.
-      hold.settled = { at: Date.now(), by: { kind: "person" }, outcome: "returned" };
+      const annotation = '휴대폰에서 "대비"를\n다시 확인해 주세요.';
+      hold.settled = { at: Date.now(), by: { kind: "person" }, outcome: "returned", annotation };
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["returned:1"]);
       const returned = currentSession.sent.at(-1)!;
+      expect(returned).toContain(`Person's review annotation: ${JSON.stringify(annotation)}`);
       expect(returned).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: awaiting review · missions 0/1 done\n  waits on you: awaiting review\n  group: idle 0 min · commander idle · no members\n  since your last turn: in progress → awaiting review`);
       expect(returned).toContain('Other objectives moved since your last turn:\n- o2 "Lineup": new → lineup ready; lineup ready → in progress\n  requestSource: null');
       await vi.advanceTimersByTimeAsync(settleWait);

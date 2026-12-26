@@ -19,7 +19,7 @@ import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, MAX_RETURN_ANNOTATION, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
   OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
   OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
@@ -303,7 +303,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "objective/patch", method: "POST", summary: "Edit an objective (its title is its Commander Objective's).", handler: json(objectiveRef.extend({ patch: patchObjectiveSchema }), actions.patch) },
     // 목표를 지우면 지휘관 Objective 이 닫힌다(삭제 유예 동안 복원할 수 있고, 담당도 함께 닫힌다).
     // 사령관에게 돌려주기 — 사령관이 사람에게 넘긴 항목을 사람이 되돌린다. 넘김은 「돌려줌」으로 남고 사령관이 깨어나 그 항목을 다시 맡는다.
-    { name: "person-hold/return", method: "POST", summary: "Return an item the Commodore handed to the person (criteria, review or followup) to the Commodore; it can answer it again and is woken.", handler: json(objectiveRef.extend({ target: z.enum(PERSON_HOLD_TARGETS) }), actions.returnToCommodore) },
+    { name: "person-hold/return", method: "POST", summary: "Return an item the Commodore handed to the person (criteria, review or followup) to the Commodore; it can answer it again and is woken.", handler: json(objectiveRef.extend({ target: z.enum(PERSON_HOLD_TARGETS), annotation: z.string().max(MAX_RETURN_ANNOTATION).optional() }), actions.returnToCommodore) },
     // 옛 페이지의 restorable 필드는 받아 두되, 값과 기동 여부에 관계없이 복원 가능한 보관만 한다.
     { name: "objective/archive", method: "POST", summary: "Archive the Commander conversation restorably, including never-launched objectives. Permanent deletion is available only through archived-objective purge with its undo grace period.", handler: json(objectiveRef.extend({ restorable: z.boolean().optional() }), ({ objectiveId }) => launch.archive(objectiveId)) },
     // 후속 후보를 고른 완료는 새 경계다 — 검토 대기·스티어링 우선·제안 대기를 서버가 원자적으로 다시 따진다. 고른 것이 없으면 지금 완료 그대로.

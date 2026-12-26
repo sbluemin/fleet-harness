@@ -12,9 +12,10 @@ import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/featur
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, reviewSubKey, steeredEdits } from "./followups.js";
+import { HandedActions } from "./handed-actions.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 export function HandedInboxDetail({ objectiveId, kind, language, onEnded }: {
   readonly objectiveId: string;
@@ -106,16 +107,6 @@ function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Ex
   return { t, busy, error, run, guarded };
 }
 
-function GiveBack({ objectiveId, target, busy, label, onRun }: {
-  readonly objectiveId: string;
-  readonly target: Exclude<PersonHoldTarget, "followup">;
-  readonly busy: boolean;
-  readonly label: string;
-  readonly onRun: (work: () => Promise<void>) => void;
-}) {
-  return <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => onRun(() => returnPersonHold(objectiveId, target))}>{label}</button>;
-}
-
 function CriteriaDetail({ objective, language, onEnded }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly onEnded: (() => void) | undefined }) {
   const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "criteria", onEnded);
   const [noteId, setNoteId] = useState<string | null>(null);
@@ -159,11 +150,9 @@ function CriteriaDetail({ objective, language, onEnded }: { readonly objective: 
           </div>
         );
       })}
-      <div className="group-card-foot">
-        {error ? <span className="group-card-error" role="alert">{error}</span> : <span />}
-        <GiveBack objectiveId={objective.id} target="criteria" busy={busy} label={t("objectives.decision.giveBack")} onRun={guarded} />
+      <HandedActions key={objective.id} objectiveId={objective.id} target="criteria" busy={busy} error={error} t={t} onRun={guarded}>
         {touchable && proposals.length > 1 ? <button type="button" className="group-card-send" disabled={busy} onClick={() => guarded(() => run("/criterion/approve-all", {}))}>{t("objectives.criteria.approveAll")}</button> : null}
-      </div>
+      </HandedActions>
     </div>
   );
 }
@@ -206,14 +195,13 @@ function ReviewDetail({ objective, language, onEnded }: { readonly objective: Ob
           <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
         </>
       ) : null}
-      <div className="group-card-foot">
-        {error ? <span className="group-card-error" role="alert">{error}</span>
-          : <span className="group-card-route">{blocked
-            ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
-            : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : t(reviewSubKey(objective.executionMode, "objectives.review.sub"))}</span>}
-        <GiveBack objectiveId={objective.id} target="review" busy={busy} label={t("objectives.decision.giveBack")} onRun={guarded} />
+      <HandedActions key={objective.id} objectiveId={objective.id} target="review" busy={busy} error={error} t={t} onRun={guarded}
+        hint={blocked
+          ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
+          : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : t(reviewSubKey(objective.executionMode, "objectives.review.sub"))}
+      >
         <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>{t("objectives.review.complete")}</button>
-      </div>
+      </HandedActions>
     </div>
   );
 }
