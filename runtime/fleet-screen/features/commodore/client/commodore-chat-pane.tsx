@@ -295,6 +295,7 @@ export function CommodoreChatPane({
   }), [commodoreId, fail, clearFailure]);
   const mongleState = commodoreMongleState(view, decision !== null);
 
+  const firstMessage = !readOnly && transcriptLoaded && !transcriptError && !hasMore && entries.length === 0 && items.length === 0 && hasAuthoritativeName;
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {beforeComposer}
@@ -308,6 +309,10 @@ export function CommodoreChatPane({
             {...(decisionShell ? { decisionDock: dock, decisionShell: true } : {})}
             active={view?.boardReady === true && view.enabled}
             running={turning}
+            {...(firstMessage ? {
+              placeholder: t("commodore.composer.firstPrompt", { name: title }),
+              ariaLabel: t("commodore.composer.firstLabel", { name: title }),
+            } : {})}
             onFail={fail}
             onClear={clearFailure}
             cliGate
@@ -415,7 +420,7 @@ export function CommodoreChatPane({
                     ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
                   commodoreActivity={activity}
                   loading={!transcriptLoaded}
-                  empty={t("commodore.log.empty")}
+                  empty={firstMessage ? null : t("commodore.log.empty")}
                   older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
                   reveal={revealEntry}
                   onOpenReportObjective={onOpenReportObjective}

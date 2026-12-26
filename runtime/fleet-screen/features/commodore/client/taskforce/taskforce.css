@@ -522,6 +522,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.taskforce-activity-commodore-status {
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: nowrap;
+}
 .taskforce-activity-branch-body {
   margin: 2px 0 2px 16px;
   padding: 2px 0 2px 10px;

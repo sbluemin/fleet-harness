@@ -1,4 +1,5 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { createContext, useContext, forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 import {
@@ -292,6 +293,24 @@ export const ComposerPlusButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" /></svg>
       </button>
     );
+  },
+);
+
+/** 진행 표시가 있는 독에서는 그 옆에, 없는 대화에서는 입력창 위에 정지를 둔다. */
+export const ComposerStopHost = createContext<HTMLDivElement | null>(null);
+
+export const ComposerStopButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
+  function ComposerStopButton({ children, ...props }, ref) {
+    const host = useContext(ComposerStopHost);
+    const button = (
+      <button ref={ref} type="button" className="group-composer-stop" onMouseDown={(event) => {
+        if (event.button === 0) event.preventDefault();
+      }} {...props}>
+        <span className="group-composer-stop-mark" aria-hidden="true" />
+        {children}
+      </button>
+    );
+    return host ? createPortal(button, host) : button;
   },
 );
 

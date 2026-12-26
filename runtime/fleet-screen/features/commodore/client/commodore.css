@@ -886,6 +886,7 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 .commodore-create-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 24px 24px 28px; }
 /* 본문이 스크롤될 때도 이름 칸·아바타 격자가 눌려 얇아지지 않도록 각 자식 높이를 고정한다. */
 .commodore-create-body > * { flex-shrink: 0; }
+.commodore-create-body:has(> .commodore-create-customize) { flex-grow: 0; }
 .commodore-create-hero { display: grid; place-items: center; height: 120px; }
 .commodore-create-body .mongle-picker-preview { margin-top: -12px; }
 .commodore-create-name-group { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }

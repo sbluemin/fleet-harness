@@ -1003,11 +1003,11 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
       <button
         type="button"
         className={`side-bar-starter-primary${compact ? " conversation-round" : ""}`}
-        aria-label={compact ? t("sidebar.commodore.createTitle") : undefined}
-        title={compact ? t("sidebar.commodore.createTitle") : undefined}
+        aria-label={compact ? t("sidebar.starter.name") : undefined}
+        title={compact ? t("sidebar.starter.name") : undefined}
         onClick={requestCommodoreCreate}
       >
-        {compact ? <PlusIcon /> : t("sidebar.commodore.createTitle")}
+        {compact ? <PlusIcon /> : t("sidebar.starter.name")}
       </button>
       {!compact ? <>
         <button type="button" className="side-bar-starter-secondary" onClick={openOnboarding}>

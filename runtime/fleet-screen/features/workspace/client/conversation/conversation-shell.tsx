@@ -930,10 +930,10 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           <div className="conversation-pill-row">{tools(null)}</div>
           {!server.canCreate ? <div className="conversation-empty">{t(server.statusLabel)}</div> : <div className="conversation-empty">
             <strong>{t(hasCommodores ? "conversation.empty.title" : "conversation.empty.noCommodoreTitle")}</strong>
-            <span>{t(hasCommodores ? "conversation.empty.body" : "conversation.empty.noCommodoreBody")}</span>
+            {hasCommodores ? <span>{t("conversation.empty.body")}</span> : null}
             {!hasCommodores ? (
               <button type="button" className="conversation-empty-action" onClick={() => requestCommodoreCreate()}>
-                {t("sidebar.commodore.createTitle")}
+                {t("sidebar.starter.name")}
               </button>
             ) : null}
           </div>}
