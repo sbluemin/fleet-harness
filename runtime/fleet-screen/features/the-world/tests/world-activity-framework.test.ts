@@ -590,22 +590,23 @@ describe("world activity framework contracts", () => {
     expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({ "constellation:1": "star" });
 
     // 2. Start a pre-reset mutate, then call resetWorldProgressData before it resolves.
+    // The clear request serializes behind the pending mutate so the server always processes reset last.
     const lateMutatePromise = mutateWorldActivityState(
       { itemDeltas: [{ id: "shell:late_pre_reset", delta: 1 }] },
       fakeServer,
     );
+    await new Promise((r) => setTimeout(r, 5));
     resetWorldProgressData(fakeServer);
     expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});
 
-    await new Promise((r) => setTimeout(r, 10));
-    expect(postBodies.some((b) => b.clearActivityState === true && Object.keys(b).length === 1)).toBe(true);
-
-    // Release the late pre-reset mutate response: it must NOT resurrect cleared activity fields.
+    // Clear must wait for the in-flight mutate before sending, and the late mutate must not resurrect local state.
+    expect(postBodies.some((b) => b.clearActivityState === true)).toBe(false);
     (releaseSlowPreResetMutate as (() => void) | null)?.();
     await lateMutatePromise;
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(postBodies.some((b) => b.clearActivityState === true && Object.keys(b).length === 1)).toBe(true);
     expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});
@@ -746,6 +747,7 @@ describe("world activity framework contracts", () => {
     pickupReturnsUpdatedAt = 3000;
     pickupReturnsItems = { "shell:b": 1 };
     const p1 = mutateWorldActivityState({ itemDeltas: [{ id: "shell:b", delta: 1 }] }, fakeServer);
+    await new Promise((r) => setTimeout(r, 5));
     emitWorldSse(3500, {});
     (releasePickup as (() => void) | null)?.();
     await p1;
@@ -755,6 +757,7 @@ describe("world activity framework contracts", () => {
     pickupReturnsUpdatedAt = 4000;
     pickupReturnsItems = { "shell:c": 1 };
     const p2 = mutateWorldActivityState({ itemDeltas: [{ id: "shell:c", delta: 1 }] }, fakeServer);
+    await new Promise((r) => setTimeout(r, 5));
     emitWorldSse(3600, {});
     (releasePickup as (() => void) | null)?.();
     await p2;

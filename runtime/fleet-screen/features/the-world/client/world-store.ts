@@ -1306,6 +1306,7 @@ interface WorldBucket {
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
   activityStateUpdatedAt: number;
   activityClearGen: number;
+  activityWriteChain: Promise<void>;
   pendingSseWorldState: PendingSseWorldState | null;
   worldStateLoadPromise: Promise<TheWorldPersistedState | null> | null;
   readonly migratedCommodoreFields: Set<string>;
@@ -2517,6 +2518,7 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     worldFieldInflight: createZeroWorldFieldRecord(),
     activityStateUpdatedAt: -1,
     activityClearGen: 0,
+    activityWriteChain: Promise.resolve(),
     pendingSseWorldState: null,
     worldStateLoadPromise: null,
     migratedCommodoreFields: new Set(),
@@ -5511,8 +5513,20 @@ export async function mutateWorldActivityState(
   for (const field of activityFields) {
     bucket.worldFieldInflight[field] += 1;
   }
+  const prevWrite = bucket.activityWriteChain;
+  let releaseWrite!: () => void;
+  bucket.activityWriteChain = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
   let resStatus = 0;
   try {
+    await prevWrite;
+    if (bucket.disposed || !server.isOpen() || server.isReadOnly()) {
+      return { applied: false, reason: "request_failed" };
+    }
+    if (bucket.activityClearGen !== activityClearGenBefore) {
+      return { applied: false, reason: "request_failed" };
+    }
     const res = await server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -5547,6 +5561,7 @@ export async function mutateWorldActivityState(
     }
     return { applied: false, reason: "request_failed" };
   } finally {
+    releaseWrite();
     for (const field of activityFields) {
       bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
     }
@@ -5568,7 +5583,14 @@ async function clearWorldActivityStateOnServer(
   for (const field of activityFields) {
     bucket.worldFieldInflight[field] += 1;
   }
+  const prevWrite = bucket.activityWriteChain;
+  let releaseWrite!: () => void;
+  bucket.activityWriteChain = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
   try {
+    await prevWrite;
+    if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
     const res = await server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -5596,6 +5618,7 @@ async function clearWorldActivityStateOnServer(
       void loadWorldServerState(server, bucket, { force: true });
     }
   } finally {
+    releaseWrite();
     for (const field of activityFields) {
       bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
     }
