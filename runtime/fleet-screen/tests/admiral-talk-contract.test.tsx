@@ -6,13 +6,17 @@ import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/feat
 import { ADMIRAL_TALK_CONTRACT, admiralTalkContractView } from "@fleet-console/protocol/features/workspace/shared/admiral-talk-contract";
 
 import type { CompanionOverlayStageProps } from "../features/companion/client/companion-overlay-stage.js";
+import type { TheWorldClient } from "../features/the-world/client/index.js";
+import type { WorldAdmiralScreenSpot, WorldAdmiralSpotReading } from "../features/the-world/client/world-store.js";
+import type { WorldForegroundContext } from "../features/the-world/shared/world-types.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** 3D와 대화 화면은 그리지 않고, 콘솔의 연결부가 그 둘에게 준 것만 잡아 둔다. */
 const given = vi.hoisted(() => ({
-  stage: null as null | Pick<CompanionOverlayStageProps, "talk" | "callbacks">,
+  stage: null as null | Pick<CompanionOverlayStageProps, "talk" | "callbacks" | "visible" | "onDeck">,
   deck: null as null | ((event: AdmiralTalkEvent) => void),
+  deckOnGone: null as null | (() => void),
   chat: null as null | { readonly talk: AdmiralTalk; readonly onTalk: (event: AdmiralTalkEvent) => void },
 }));
 vi.mock("../features/companion/client/companion-overlay-stage.js", () => ({
@@ -22,7 +26,11 @@ vi.mock("../core/client/src/app/companion-admiral.js", () => ({
   CompanionAdmiralChat: (props: NonNullable<typeof given.chat>) => { given.chat = props; return <textarea data-testid="input" />; },
 }));
 vi.mock("../features/admiral/client/deck/admiral-deck.js", () => ({
-  AdmiralDeck: ({ open, onTalk }: { readonly open: boolean; readonly onTalk: (event: AdmiralTalkEvent) => void }) => { given.deck = onTalk; return open ? <section data-testid="admiral-deck" /> : null; },
+  AdmiralDeck: ({ open, onTalk, onGone }: { readonly open: boolean; readonly onTalk: (event: AdmiralTalkEvent) => void; readonly onGone: () => void }) => {
+    given.deck = onTalk;
+    given.deckOnGone = onGone;
+    return open ? <section data-testid="admiral-deck" /> : null;
+  },
 }));
 vi.mock("../core/client/src/app/console-admiral-still.js", () => ({ canDrawAdmiral3d: () => true, StillAdmiral: () => null }));
 vi.mock("@fleet-console/ui/console-area", async (original) => ({
@@ -38,6 +46,8 @@ const { createActiveServerController } = await import("../core/client/src/runtim
 const { createScreenStorage } = await import("../core/client/src/runtime/screen-storage.js");
 const { bindScreenRuntimeHost } = await import("../core/client/src/runtime/screen-runtime.js");
 const { ScreenRuntimeProvider } = await import("../core/client/src/runtime/screen-context.js");
+const { FeatureRegistryProvider } = await import("../core/client/src/integration/feature-registry-context.js");
+import type { FeatureRegistry } from "../core/client/src/integration/feature-registry-context.js";
 
 const PLACE = { connectionId: "home", anchor: { x: 1300, y: 760, actorSize: 45 } };
 const cleanups: Array<() => void> = [];
@@ -90,5 +100,151 @@ describe("Admiral talk contract in the Console", () => {
       seen.push({ does, view: admiralTalkContractView(host.talk()), window: host.isShown() });
     }
     expect(seen).toEqual(steps.map(({ does, ...view }) => ({ does, view, window: view.shows !== "away" })));
+  });
+});
+
+describe("Single-Admiral handoff with The World", () => {
+  function createFakeWorld(initialSpot: WorldAdmiralScreenSpot | null = { x: 640, y: 460, size: 110 }) {
+    let context: WorldForegroundContext = "console";
+    let spot: WorldAdmiralScreenSpot | null = initialSpot;
+    let lastSpot: WorldAdmiralScreenSpot | null = initialSpot;
+    let handoffHidden = false;
+    const listeners = new Set<() => void>();
+    const openCommandRoom = vi.fn();
+    const client = {
+      getContext: () => context,
+      subscribeContext: (fn: () => void) => {
+        listeners.add(fn);
+        return () => { listeners.delete(fn); };
+      },
+      readAdmiralScreenSpot: (): WorldAdmiralSpotReading => ({ spot, sceneHidden: false }),
+      getLastAdmiralScreenSpot: () => lastSpot,
+      setAdmiralHandoffHidden: (hidden: boolean) => { handoffHidden = hidden; },
+      openAdmiralCommandRoom: openCommandRoom,
+      focusCommodore: vi.fn(),
+      focusObjective: vi.fn(),
+      openTaskforce: vi.fn(),
+    } as unknown as TheWorldClient;
+    return {
+      client,
+      openCommandRoom,
+      isWorldHidden: () => handoffHidden,
+      setSpot: (next: WorldAdmiralScreenSpot | null) => {
+        spot = next;
+        if (next) lastSpot = next;
+      },
+      setContext: (next: WorldForegroundContext) => {
+        context = next;
+        for (const fn of [...listeners]) fn();
+      },
+    };
+  }
+
+  async function worldHost(options?: { readonly hidden?: boolean; readonly reducedMotion?: boolean; readonly spot?: WorldAdmiralScreenSpot | null }) {
+    if (typeof globalThis.ResizeObserver === "undefined") {
+      const originalResizeObserver = globalThis.ResizeObserver;
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+      cleanups.push(() => { globalThis.ResizeObserver = originalResizeObserver; });
+    }
+    if (options?.reducedMotion) {
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+      cleanups.push(() => { window.matchMedia = originalMatchMedia; });
+    }
+    const home = createFakeServerConnection({ id: "home", kind: "home", label: "Console", status: "open", access: "full" });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const storage = createScreenStorage({ backend: slots.shell.storage });
+    cleanups.push(bindScreenRuntimeHost({ slots, storage }));
+    const servers = createServerStoreRegistry({ connections: slots.connections, screenStorage: storage });
+    const serverAccess = createActiveServerController(servers);
+    const store = createAdmiralTalkStore({ hidden: options?.hidden === true });
+    const world = createFakeWorld(options?.spot);
+    const registry = { theWorld: world.client } as unknown as FeatureRegistry;
+    const element = document.body.appendChild(document.createElement("div"));
+    const root: Root = createRoot(element);
+    const render = () => act(async () => {
+      root.render(
+        <ScreenRuntimeProvider value={{ slots, storage, servers, serverAccess }}>
+          <FeatureRegistryProvider value={registry}>
+            <ConsoleAdmiralLayer server={servers.get("home")!} store={store} ui={store.get()} />
+          </FeatureRegistryProvider>
+        </ScreenRuntimeProvider>,
+      );
+    });
+    await render();
+    cleanups.push(() => { act(() => root.unmount()); element.remove(); });
+    return {
+      world,
+      store,
+      element,
+      render,
+      hopPhase: () => element.querySelector<HTMLElement>('[data-testid="console-admiral-hop"]')?.dataset.hopPhase ?? null,
+    };
+  }
+
+  it("hands off cleanly on enter/exit under reduced motion, closes floating chat, and hides World Admiral while deck is open", async () => {
+    const host = await worldHost({ reducedMotion: true });
+    expect(given.stage?.visible).toBe(true);
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    // Open floating chat on Console, then enter The World: chat closes and only World Admiral remains.
+    await act(async () => { host.store.send({ type: "chat" }); });
+    await host.render();
+    expect(host.store.get().form).toBe("chat");
+
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    expect(host.store.get().form).toBe("away");
+    expect(host.hopPhase()).toBe("world");
+    expect(given.stage?.visible).toBe(false);
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    // Opening AdmiralDeck inside The World hides World Admiral until the deck folds away.
+    await act(async () => { host.store.send({ type: "planning", on: true }); });
+    await host.render();
+    expect(host.world.isWorldHidden()).toBe(true);
+    expect(given.stage?.visible).toBe(false);
+
+    // Choosing Chat from Deck inside The World routes to World Command Room instead of floating popover.
+    await act(async () => { given.deck?.({ type: "toggle-chat" }); });
+    await host.render();
+    expect(host.world.openCommandRoom).toHaveBeenCalledTimes(1);
+    expect(host.store.get().form).toBe("away");
+
+    await act(async () => { given.deckOnGone?.(); });
+    await host.render();
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    // Exiting returns to Console floating Admiral.
+    await act(async () => { host.world.setContext("console"); });
+    await host.render();
+    expect(host.hopPhase()).toBe("console");
+    expect(given.stage?.visible).toBe(true);
+    expect(host.world.isWorldHidden()).toBe(false);
+  });
+
+  it("never hops or reveals a snoozed floating Admiral across enter and exit", async () => {
+    const host = await worldHost({ hidden: true });
+    expect(given.stage?.visible).toBe(false);
+
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    expect(host.hopPhase()).toBe("world");
+    expect(given.stage?.visible).toBe(false);
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    await act(async () => { host.world.setContext("console"); });
+    await host.render();
+    expect(host.hopPhase()).toBe("console");
+    expect(given.stage?.visible).toBe(false);
   });
 });

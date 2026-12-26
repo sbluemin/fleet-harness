@@ -4529,7 +4529,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerHitVisible = false;
     }
 
-    if (isOpen && !inOverview && !customizerOpen && !pondViewOpen && !cinemaMode && currentCameraMode === "follow" && currentInteractionMode === "closed") {
+    if (isOpen && playerRig.group.visible && !inOverview && !customizerOpen && !pondViewOpen && !cinemaMode && currentCameraMode === "follow" && currentInteractionMode === "closed") {
       tempPos.set(p.x, p.y + pHop + 1.54, p.z);
       if (
         projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
