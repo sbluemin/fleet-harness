@@ -5,6 +5,7 @@
  * 말은 머리 위에, 사람이 정할 것은 늘 갑판 안 같은 자리에 둔다. 입안은 서버에 있어 접었다 펴도 그대로 이어진다.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { AdmiralPlan, AdmiralPlanEdit, AdmiralPlanLine, AdmiralPlanShip } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
@@ -213,7 +214,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     if (!body) return undefined;
     const measure = (): void => setHeight(Math.ceil(body.offsetHeight));
     measure();
-    const sizes = new ResizeObserver(measure);
+    // 그리기 전에 바로 반영한다. 늦으면 늘어난 글이 한 장 동안 카드 밖에 보인다.
+    const sizes = new ResizeObserver(() => flushSync(measure));
     sizes.observe(body);
     return () => sizes.disconnect();
   }, []);
