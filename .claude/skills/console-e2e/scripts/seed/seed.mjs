@@ -5,7 +5,7 @@
  *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|taskforce|ledger|replies|admiral
  *        [--commodores N] [--theaters M] [--objectives K]
  *        [--root <dir for theater folders>]          default: <os tmpdir>/seed-theaters/<slot hash> (outside every repository)
- *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, inbox, taskforce, and ledger: the owned fake agent
+ *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, activity, details, inbox, taskforce, and ledger: the owned fake agent
  *        [--offline]                                 replies, admiral: seed a data dir whose Console has NOT started
  *
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
@@ -36,7 +36,7 @@ for (const key of ["commodores", "theaters", "objectives"]) if (!Number.isIntege
 const fakeDir = args.get("fake-claude-dir");
 const offline = args.get("offline") === true;
 if (spec.offline && (!offline || ["commodores", "theaters", "objectives"].some((key) => args.has(key)))) fail(`${name} needs --offline and does not take count overrides`);
-if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && typeof fakeDir !== "string") fail("objectives, inbox, taskforce, and ledger need --fake-claude-dir (the owned fake agent)");
+if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && typeof fakeDir !== "string") fail("objectives, activity, details, inbox, taskforce, and ledger need --fake-claude-dir (the owned fake agent)");
 if (spec.activity && spec.objectives < 1) fail("activity needs at least one objective (do not combine it with --objectives 0)");
 const needsBoard = spec.objectives > 0 || spec.inbox || spec.ledger;
 if (needsBoard && spec.theaters < 1) fail("objective seeds need at least one owned Theater per Commodore");
@@ -89,7 +89,7 @@ try {
     if (spec.ledger) entry.objectives = await seedLedger({ api, make, commodoreId, theater: entry.theaters[0], fakeDir, turn });
     for (let o = 1; o <= spec.objectives; o += 1) {
       const title = `Seed objective ${c}.${o}`;
-      const [found] = await addSeedObjectives(turn, make, commodoreId, entry.theaters[0].theaterId, [title]);
+      const [found] = await addSeedObjectives(turn, make, commodoreId, entry.theaters[0].theaterId, [title], spec.criteria);
       for (const mission of spec.missions ?? []) await make.mission(found.id, mission);
       entry.objectives.push({ objectiveId: found.id, title });
     }
