@@ -372,244 +372,210 @@
   background: var(--warn);
 }
 
-/* ── 2D 별빛 웜홀 진입 스플래시 (단일 2D Canvas TextureLayer) ── */
+/* ── 하늘 먼저 진입 베일 (배경 하늘 + 사이드바 제외 영역 중앙 안내) ── */
 
-.the-world-wormhole-splash {
+.the-world-entry-sky {
   position: absolute;
   inset: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
+  z-index: 25;
   overflow: hidden;
-  padding: var(--space-5) var(--space-4) 44px;
-  background: oklch(10% 0.018 258);
-  color: oklch(97% 0.006 85);
   pointer-events: auto;
   user-select: none;
+  animation: the-world-entry-sky-in 260ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
 }
 
-.the-world-wormhole-splash.is-revealing,
-.the-world-wormhole-splash.is-resume-edge {
-  background: transparent;
+.the-world-entry-sky.is-resume {
+  pointer-events: none;
+  animation: the-world-entry-sky-in 130ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+.the-world-entry-sky.is-revealing {
   pointer-events: none;
 }
 
-.the-world-wormhole-splash.is-revealing .the-world-wormhole-stage,
-.the-world-wormhole-splash.is-revealing .the-world-wormhole-caption {
-  opacity: 0;
-  transform: scale(0.94);
-  transition: opacity 130ms ease-out, transform 160ms ease-out;
+.the-world-entry-sky.is-reduced-motion {
+  animation: none;
+  opacity: 1;
 }
 
-html[data-window-drag="true"] .the-world-wormhole-splash {
+.the-world-entry-sky.is-canceling {
+  pointer-events: none;
+  animation: the-world-entry-fade-out 180ms ease-out forwards;
+}
+
+html[data-window-drag="true"] .the-world-entry-sky,
+html[data-window-drag="true"] .the-world-entry-note-layer {
   -webkit-app-region: no-drag;
 }
 
-.the-world-wormhole-canvas {
+.the-world-entry-drift {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.the-world-entry-cloud {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--entry-cloud-bg, radial-gradient(closest-side, oklch(100% 0 none / 95%), oklch(100% 0 none / 50%) 55%, transparent));
+}
+
+.the-world-entry-star {
+  position: absolute;
+  border-radius: 50%;
+  background: oklch(95% 0.015 255);
+}
+
+@media (max-width: 640px) {
+  .the-world-entry-star.is-wide-only {
+    display: none;
+  }
+}
+
+.the-world-entry-note-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  user-select: none;
+  --entry-ink: var(--text-primary);
+  --entry-track: oklch(18% 0.01 250 / 20%);
+  --entry-fill: var(--text-primary);
+  --entry-glint: var(--mongle-cerulean);
+  --entry-hover: oklch(100% 0 none / 35%);
+  --entry-text-shadow: none;
+}
+
+.the-world-entry-note-layer.is-ink-light {
+  --entry-ink: oklch(96% 0.012 250);
+  --entry-track: oklch(100% 0 none / 22%);
+  --entry-fill: oklch(96% 0.012 250);
+  --entry-glint: var(--mongle-cerulean);
+  --entry-hover: oklch(100% 0 none / 12%);
+  --entry-text-shadow: 0 1px 10px oklch(10% 0.02 255 / 38%);
+}
+
+.the-world-entry-note-layer.is-revealing {
+  animation: the-world-entry-fade-out 130ms ease-out forwards;
+}
+
+.the-world-entry-note-layer.is-canceling {
+  animation: the-world-entry-fade-out 180ms ease-out forwards;
+}
+
+.the-world-entry-note-layer.is-revealing .the-world-entry-note,
+.the-world-entry-note-layer.is-canceling .the-world-entry-note {
   pointer-events: none;
 }
 
-.the-world-wormhole-stage {
+.the-world-entry-note {
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  transform: translateY(-4%);
-  pointer-events: none;
-}
-
-.the-world-wormhole-core {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 116px;
-  height: 116px;
-}
-
-.the-world-wormhole-progress-ring {
-  position: absolute;
-  inset: 0;
-  width: 116px;
-  height: 116px;
-  transform: rotate(-90deg);
-  filter: drop-shadow(0 0 10px color-mix(in oklab, var(--mongle-cerulean) 45%, transparent));
-}
-
-.the-world-wormhole-progress-track {
-  fill: none;
-  stroke: oklch(100% 0 none / 15%);
-  stroke-width: 3.5;
-}
-
-.the-world-wormhole-progress-arc {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.the-world-wormhole-core-pct {
-  position: absolute;
-  bottom: -24px;
-  left: 50%;
+  left: calc(var(--world-sidebar-inset, 0px) + (100% - var(--world-sidebar-inset, 0px)) / 2);
+  top: 43%;
   transform: translateX(-50%);
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  background: oklch(13% 0.022 258 / 82%);
-  border: 1px solid oklch(100% 0 none / 14%);
-  color: oklch(94% 0.014 230);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.the-world-wormhole-steps {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.the-world-wormhole-step-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: oklch(100% 0 none / 22%);
-  transition: width 180ms ease-out, background 180ms ease-out;
-}
-
-.the-world-wormhole-step-dot.is-done {
-  background: color-mix(in oklab, var(--mongle-teal) 85%, white);
-}
-
-.the-world-wormhole-step-dot.is-active {
-  width: 18px;
-  background: linear-gradient(90deg, var(--mongle-cerulean), var(--mongle-amber));
-}
-
-.the-world-wormhole-core-halo {
-  position: absolute;
-  inset: -18px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at center,
-    oklch(99% 0.012 85 / 88%) 0%,
-    color-mix(in oklab, var(--mongle-cerulean) 54%, transparent) 38%,
-    color-mix(in oklab, var(--mongle-indigo) 26%, transparent) 68%,
-    transparent 100%
-  );
-  animation: the-world-wormhole-core-pulse 1.5s ease-in-out infinite;
-}
-
-.the-world-wormhole-core-sigil {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at center,
-    oklch(18% 0.028 258 / 92%) 0%,
-    oklch(12% 0.024 258 / 96%) 100%
-  );
-  border: 1px solid color-mix(in oklab, var(--mongle-amber) 56%, oklch(98% 0.008 85 / 55%));
-  box-shadow:
-    0 0 28px color-mix(in oklab, var(--mongle-cerulean) 55%, transparent),
-    inset 0 0 12px color-mix(in oklab, var(--mongle-amber) 35%, transparent);
-  color: oklch(98% 0.01 85);
-  animation: the-world-wormhole-sigil-spin 5.6s linear infinite;
-}
-
-.the-world-wormhole-caption {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
   text-align: center;
-  gap: 6px;
-  max-width: min(420px, calc(100% - 32px));
+  color: var(--entry-ink);
+  width: max-content;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 32px);
 }
 
-.the-world-wormhole-title {
+.the-world-entry-text {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.01em;
-  color: oklch(98% 0.006 85);
-  text-shadow: 0 2px 14px oklch(0% 0 none / 72%);
-}
-
-.the-world-wormhole-sub {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  line-height: 1.5;
-  color: oklch(86% 0.012 255);
-  text-shadow: 0 1px 10px oklch(0% 0 none / 70%);
-}
-
-.the-world-wormhole-cancel {
-  margin-top: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid oklch(100% 0 none / 16%);
-  border-radius: var(--radius-pill);
-  background: oklch(14% 0.02 258 / 68%);
-  color: oklch(88% 0.008 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
+  font-size: var(--t-lg);
   font-weight: var(--weight-medium);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  text-shadow: var(--entry-text-shadow);
+}
+
+.the-world-entry-line {
+  position: relative;
+  width: 180px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--entry-track);
+  overflow: hidden;
+}
+
+.the-world-entry-line-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--entry-fill);
+  border-radius: 2px;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+}
+
+.the-world-entry-line-glint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 56px;
+  margin-left: -28px;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--entry-glint), transparent);
+}
+
+.the-world-entry-cancel {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--entry-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-base);
+  font-weight: var(--weight-regular);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+  opacity: 0.86;
+  text-shadow: var(--entry-text-shadow);
+  transition: background var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
 }
 
-.the-world-wormhole-cancel:hover {
-  background: oklch(22% 0.024 258 / 86%);
-  border-color: oklch(100% 0 none / 28%);
-  color: oklch(98% 0.006 85);
+.the-world-entry-cancel:hover {
+  background: var(--entry-hover);
+  opacity: 1;
 }
 
-.the-world-wormhole-cancel:focus-visible {
+.the-world-entry-cancel:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+  opacity: 1;
 }
 
-@keyframes the-world-wormhole-core-pulse {
-  0%, 100% {
-    transform: scale(0.92);
-    opacity: 0.78;
-  }
-  50% {
-    transform: scale(1.16);
-    opacity: 1;
+@media (forced-colors: active) {
+  .the-world-entry-cancel:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
   }
 }
 
-@keyframes the-world-wormhole-sigil-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes the-world-entry-sky-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes the-world-entry-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .the-world-wormhole-core-halo,
-  .the-world-wormhole-core-sigil {
+  .the-world-entry-sky:not(.is-canceling) {
     animation: none;
+    opacity: 1;
+  }
+  .the-world-entry-sky.is-resume {
+    opacity: 0;
+  }
+  .the-world-entry-cancel {
+    transition: none;
   }
 }
 

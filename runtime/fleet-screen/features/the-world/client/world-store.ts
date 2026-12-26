@@ -167,11 +167,12 @@ export interface WorldFishCatchRecord {
 export const THE_WORLD_RETAIN_KEY = "the-world:state";
 
 const DIVE_DURATION_MS = 1_120;
-const RESUME_DIVE_DURATION_MS = 320;
-const REVEAL_DURATION_MS = 440;
+const RESUME_DIVE_DURATION_MS = 360;
+const REVEAL_DURATION_MS = 600;
 const COLD_ENTRY_FAILSAFE_MS = 15_000;
 const ESCAPE_DURATION_MS = 820;
-const REDUCED_TRANSITION_MS = 180;
+const REDUCED_TRANSITION_MS = 160;
+const ENTRY_CANCEL_FADE_MS = 180;
 
 export type WorldEntryStage =
   | "idle"
@@ -834,6 +835,10 @@ export interface WorldStoreSnapshot {
   readonly entryProgress: number;
   readonly entryCompletedCount: number;
   readonly entryTotalCount: number;
+  /** 로딩 중 '콘솔로 돌아가기'로 하늘 베일이 페이드아웃 중인 상태. */
+  readonly entryCanceling: boolean;
+  /** 콜드 진입마다 증가해 취소 직후 재진입 시 이전 스테이지 인스턴스를 깨끗이 교체한다. */
+  readonly entryGeneration: number;
   readonly selectedActorId: string | null;
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
@@ -1057,6 +1062,7 @@ const ENTRY_RESET = {
   entryProgress: 0,
   entryCompletedCount: 0,
   entryTotalCount: 0,
+  entryCanceling: false,
 } as const;
 
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
@@ -1087,6 +1093,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     lifecycle: "closed",
     resumeDive: false,
     ...ENTRY_RESET,
+    entryGeneration: 0,
     selectedActorId: null,
     nearActorId: null,
     interactionMode: "closed",
@@ -3080,7 +3087,12 @@ export function dismissTopOverlayLayer(): boolean {
 
 export function enterTheWorld(options?: { readonly reducedMotion?: boolean; readonly initialActorId?: string | null }): void {
   const { bucket, server } = resolveBucket();
-  if (bucket.disposed || bucket.state.lifecycle === "open" || bucket.state.lifecycle === "diving") return;
+  if (bucket.disposed || bucket.state.lifecycle === "open") return;
+  if (bucket.state.lifecycle === "diving") {
+    if (!bucket.state.entryCanceling) return;
+    // 취소 페이드아웃 도중 다시 진입하면 기존 취소 타이머를 정리하고 새 cold 진입을 시작한다.
+    closeWorldBucketImmediate(bucket, server, { notifyExit: false });
+  }
   clearBucketTransitionTimer(bucket);
   const resumingFromSuspend = bucket.state.lifecycle === "suspended";
   const duration = options?.reducedMotion
@@ -3089,7 +3101,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       ? RESUME_DIVE_DURATION_MS
       : DIVE_DURATION_MS;
   if (resumingFromSuspend) {
-    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 확대 없이 가장자리만 걷는다.
+    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 하늘 위로 짧게 이어진다.
     bucket.state = {
       ...bucket.state,
       ...CLOSED_HUD_POPOVERS,
@@ -3099,6 +3111,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       entryProgress: 1,
       entryCompletedCount: 0,
       entryTotalCount: 0,
+      entryCanceling: false,
       emoteWheelOpen: false,
       skyQuickMenu: null,
       districtContextMenu: null,
@@ -3113,6 +3126,8 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       entryProgress: 0.04,
       entryCompletedCount: 0,
       entryTotalCount: 0,
+      entryCanceling: false,
+      entryGeneration: bucket.state.entryGeneration + 1,
       ...WORLD_SESSION_RESET,
       companionActorIds: [],
       localSpeeches: {},
@@ -3157,6 +3172,7 @@ export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
     bucket.disposed
     || bucket.state.lifecycle !== "diving"
     || bucket.state.resumeDive
+    || bucket.state.entryCanceling
     || bucket.state.entryStage === "revealing"
   ) {
     return;
@@ -3203,7 +3219,7 @@ export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
  */
 export function beginWorldEntryReveal(options?: { readonly reducedMotion?: boolean }): void {
   const { bucket, server } = resolveBucket();
-  if (bucket.disposed || bucket.state.lifecycle !== "diving" || bucket.state.resumeDive) return;
+  if (bucket.disposed || bucket.state.lifecycle !== "diving" || bucket.state.resumeDive || bucket.state.entryCanceling) return;
   if (bucket.state.entryStage === "revealing") return;
   clearBucketTransitionTimer(bucket);
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : REVEAL_DURATION_MS;
@@ -3242,8 +3258,75 @@ export function cancelWorldEntryVeil(): void {
     resumeDive: false,
     entryStage: "ready",
     entryProgress: 1,
+    entryCanceling: false,
   };
   emitBucket(bucket, server);
+}
+
+/**
+ * 첫 진입 로딩 중 '콘솔로 돌아가기'를 눌렀을 때 우주 퇴장 화면을 거치지 않고
+ * 하늘 베일만 짧게 페이드아웃(180ms, 움직임 줄이기 시 즉시)한 뒤 월드를 닫는다.
+ */
+export function cancelColdWorldEntry(options?: { readonly reducedMotion?: boolean }): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || bucket.state.lifecycle !== "diving" || bucket.state.resumeDive || bucket.state.entryCanceling) return;
+  clearBucketTransitionTimer(bucket);
+  if (options?.reducedMotion || typeof window === "undefined") {
+    closeWorldBucketImmediate(bucket, server);
+    return;
+  }
+  bucket.state = {
+    ...bucket.state,
+    entryCanceling: true,
+  };
+  emitBucket(bucket, server);
+  bucket.transitionTimer = setTimeout(() => {
+    bucket.transitionTimer = null;
+    if (bucket.disposed || bucket.state.lifecycle !== "diving" || !bucket.state.entryCanceling) return;
+    closeWorldBucketImmediate(bucket, server);
+  }, ENTRY_CANCEL_FADE_MS);
+}
+
+export interface WorldDocumentSkyClaim {
+  readonly skyPhase: "day" | "sunset" | "night";
+  readonly highContrast?: boolean | undefined;
+}
+
+const documentSkyClaims: Record<"entry" | "stage", WorldDocumentSkyClaim | null> = {
+  entry: null,
+  stage: null,
+};
+
+function syncDocumentSkyAttrs(): void {
+  if (typeof document === "undefined") return;
+  const docEl = document.documentElement;
+  const active = documentSkyClaims.stage ?? documentSkyClaims.entry;
+  if (!active) {
+    delete docEl.dataset.theWorldOpen;
+    delete docEl.dataset.theWorldSkyPhase;
+    delete docEl.dataset.theWorldContrast;
+    return;
+  }
+  docEl.dataset.theWorldOpen = "true";
+  docEl.dataset.theWorldSkyPhase = active.skyPhase;
+  if (active.highContrast) {
+    docEl.dataset.theWorldContrast = "high";
+  } else {
+    delete docEl.dataset.theWorldContrast;
+  }
+}
+
+/**
+ * 진입 베일(`entry`)과 3D 스테이지(`stage`)가 `data-the-world-open`/`data-the-world-sky-phase`
+ * 소유권을 단일 경로로 공유해 사이드바가 월드 시간에 맞춰 처음부터 한 번만 바뀌고,
+ * 취소·오류·15초 안전장치·사령관 전환에서 잔류 속성 없이 지워지게 한다.
+ */
+export function setWorldDocumentSkyClaim(
+  owner: "entry" | "stage",
+  claim: WorldDocumentSkyClaim | null,
+): void {
+  documentSkyClaims[owner] = claim;
+  syncDocumentSkyAttrs();
 }
 
 function captureBucketLastAdmiralSpot(bucket: WorldBucket): void {
@@ -3267,7 +3350,7 @@ export function registerWorldAdmiralHandoffBridge(bridge: WorldAdmiralHandoffBri
 
 export function readWorldAdmiralScreenSpot(): WorldAdmiralSpotReading {
   const { bucket } = resolveBucket();
-  if (bucket.disposed) return { spot: null, sceneHidden: false };
+  if (bucket.disposed || bucket.state.entryCanceling) return { spot: null, sceneHidden: false };
   const reading = bucket.admiralHandoffBridge?.readSpot() ?? { spot: null, sceneHidden: false };
   if (reading.spot) {
     bucket.lastAdmiralScreenSpot = reading.spot;

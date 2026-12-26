@@ -667,6 +667,76 @@ html[data-window-drag="true"] .the-world-root :is(
   opacity: 1;
 }
 
+.the-world-root.is-entry-loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 하늘 먼저 열림: 하늘은 그대로 두고 아래에서 땅이 부드러운 경계로 차오른다. */
+.the-world-root.is-entry-revealing {
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent 0%, transparent 45%, #000 55%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 45%, #000 55%, #000 100%);
+  mask-size: 100% 250%;
+  -webkit-mask-size: 100% 250%;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  animation: the-world-entry-rise 600ms cubic-bezier(0.215, 0.61, 0.355, 1) forwards;
+}
+
+.the-world-root.is-entry-revealing.is-resume-dive {
+  animation: the-world-entry-rise-resume 360ms cubic-bezier(0.215, 0.61, 0.355, 1) forwards;
+}
+
+.the-world-root.is-entry-revealing.is-reduced-motion {
+  mask-image: none;
+  -webkit-mask-image: none;
+  transform: none;
+  animation: the-world-entry-crossfade 160ms linear forwards;
+}
+
+@keyframes the-world-entry-rise {
+  from {
+    transform: translate3d(0, 56px, 0);
+    mask-position: 0% 8.33%;
+    -webkit-mask-position: 0% 8.33%;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    mask-position: 0% 91.67%;
+    -webkit-mask-position: 0% 91.67%;
+  }
+}
+
+@keyframes the-world-entry-rise-resume {
+  from {
+    transform: translate3d(0, 14px, 0);
+    mask-position: 0% 8.33%;
+    -webkit-mask-position: 0% 8.33%;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    mask-position: 0% 91.67%;
+    -webkit-mask-position: 0% 91.67%;
+  }
+}
+
+@keyframes the-world-entry-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-root.is-entry-revealing,
+  .the-world-root.is-entry-revealing.is-resume-dive {
+    mask-image: none;
+    -webkit-mask-image: none;
+    transform: none;
+    animation: the-world-entry-crossfade 160ms linear forwards;
+    animation-duration: 160ms !important;
+  }
+}
+
 .the-world-root.is-escaping {
   pointer-events: none;
   animation: the-world-root-escape 800ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
