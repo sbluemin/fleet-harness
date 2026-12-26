@@ -54,6 +54,8 @@ const opaqueByChrome = new Map();
  * @type {Map<string, string>}
  */
 const currentTabByParticipant = new Map();
+// A hint for duplicate URLs only. Never resolve an action against this map.
+const previousTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
@@ -301,8 +303,10 @@ function dropTabRecord(chromeTabId) {
   tabQueues.delete(chromeTabId);
   if (opaqueId) {
     tabsByOpaque.delete(opaqueId);
-    for (const [key, val] of currentTabByParticipant.entries()) {
-      if (val === opaqueId) currentTabByParticipant.delete(key);
+    for (const selections of [currentTabByParticipant, previousTabByParticipant]) {
+      for (const [key, val] of selections) {
+        if (val === opaqueId) selections.delete(key);
+      }
     }
   }
 }
@@ -463,6 +467,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   if (requireSelection) assertPageSelected(caller, rec, tab);
   // Replace control atomically before waiting on any overlay scripts.
   const releasing = releaseParticipantTabControl(owner, participant, new Set([chromeTabId]));
+  previousTabByParticipant.delete(participantKey(owner, participant));
   currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
   const label = groupByKey.get(groupKey)?.title ?? "Fleet";
   const prev = controlByChromeTab.get(chromeTabId);
@@ -579,6 +584,7 @@ async function handleTabsContext(caller, all = false) {
     loadGroupTitles(),
   ]);
   const currentOpaque = currentTabByParticipant.get(participantKey(owner, participant)) ?? null;
+  const previousTabId = previousTabByParticipant.get(participantKey(owner, participant));
   const liveChromeIds = new Set();
   const formatted = [];
   for (const tab of tabs) {
@@ -597,6 +603,7 @@ async function handleTabsContext(caller, all = false) {
   await persistSessionState();
   return {
     tabs: formatted,
+    ...(formatted.some((tab) => tab.id === previousTabId) ? { previousTabId } : {}),
     currentTabId: formatted.some((tab) => tab.id === currentOpaque) ? currentOpaque : null,
     activeGroup: groupByKey.get(groupKey)?.title ?? null,
   };
@@ -677,7 +684,7 @@ async function handleTabsClose(caller, input) {
   return { closed: true, tabId: rec.opaqueId };
 }
 
-async function handleRelease(owner, participant, groupKey = null) {
+async function handleRelease(owner, participant, groupKey = null, turn = false) {
   const isFullDisconnect = owner === "*" && participant === "*";
   for (const batch of batches) {
     const match = groupKey ? batch.groupKey === groupKey : batch.owner === owner;
@@ -685,19 +692,25 @@ async function handleRelease(owner, participant, groupKey = null) {
       batch.cancelled = true;
     }
   }
-  const releasedCount = await releaseParticipantTabControl(owner, participant, null, groupKey);
-  if (isFullDisconnect) {
-    currentTabByParticipant.clear();
-  } else if (participant === "*") {
-    for (const [key, id] of currentTabByParticipant) {
-      const rec = tabsByOpaque.get(id);
-      if (key.startsWith(`${owner}\0`) || (groupKey && (rec?.groupKey === groupKey || rec?.groupedByKey === groupKey))) {
-        currentTabByParticipant.delete(key);
+  // Drop selection before asynchronous overlay teardown, never after a new selection.
+  const key = participantKey(owner, participant);
+  const previous = turn && currentTabByParticipant.get(key);
+  for (const selections of [currentTabByParticipant, previousTabByParticipant]) {
+    if (isFullDisconnect) {
+      selections.clear();
+    } else if (participant === "*") {
+      for (const [entry, id] of selections) {
+        const rec = tabsByOpaque.get(id);
+        if (entry.startsWith(`${owner}\0`) || (groupKey && (rec?.groupKey === groupKey || rec?.groupedByKey === groupKey))) {
+          selections.delete(entry);
+        }
       }
+    } else {
+      selections.delete(key);
     }
-  } else {
-    currentTabByParticipant.delete(participantKey(owner, participant));
   }
+  if (previous) previousTabByParticipant.set(key, previous);
+  const releasedCount = await releaseParticipantTabControl(owner, participant, null, groupKey);
   await persistSessionState();
   return { released: releasedCount, reason: isFullDisconnect ? "disconnected" : "released" };
 }
@@ -1039,7 +1052,7 @@ async function dispatchCommand(cmd) {
   const participant = normalizeParticipant(cmd.participant);
 
   if (action === "release") {
-    return await handleRelease(owner || "*", participant || "*");
+    return await handleRelease(owner || "*", participant || "*", null, input.reason === "turn");
   }
   if (!owner) {
     throw new Error("owner_required");

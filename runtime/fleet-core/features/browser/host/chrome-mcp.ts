@@ -211,7 +211,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "navigate",
-    description: "Navigate the selected Chrome tab. If none is selected, continues your group's free tab at the same URL without reloading (reused:true), otherwise opens a grouped tab. relatedTabs lists tabs already open on that site.",
+    description: "Navigate the target tab, keeping its document at the same URL. Ask before refreshing and use url 'reload' explicitly. Without a target or selection, reuse a free group tab at that URL or open a grouped tab. relatedTabs lists tabs already open on that site.",
     parameters: {
       type: "object",
       properties: {
@@ -746,10 +746,16 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     }
   }
 
-  // Best-effort release must not throw.
+  // Older extensions clear the selection only after removing the overlay. Keep
+  // the next turn behind all outstanding releases for this participant.
+  const pendingReleases = new Map<string, Promise<unknown>>();
   const releaseTabs = async (owner: string, participant: string, reason: string) => {
     if (!deps.chrome.connected()) return;
-    await deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => undefined);
+    const release = deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => undefined);
+    const pending = Promise.all([pendingReleases.get(participant), release]);
+    pendingReleases.set(participant, pending);
+    await pending;
+    if (pendingReleases.get(participant) === pending) pendingReleases.delete(participant);
   };
 
   const fireRelease = (owner: string, participant: string, reason = "turn") => {
@@ -806,6 +812,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     activeCalls.set(call, caller);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
+      const pending = pendingReleases.get(caller.participant);
+      if (pending) await pending;
+      combinedSignal.throwIfAborted();
       let sanitizedInput: Record<string, unknown>;
       try {
         sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, args);

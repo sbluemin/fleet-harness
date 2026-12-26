@@ -302,6 +302,7 @@ describe("fleet-chrome MCP host", () => {
     let tabs: object[] = [];
     let currentTabId: string | null = null;
     let selectError: string | undefined;
+    let releasing: Promise<void> | undefined;
     let page = {};
     const answer = (action: string, input: Record<string, unknown>): FleetChromeResult => {
       if (action === "tabs_context") return { value: { tabs, currentTabId, activeGroup: group } };
@@ -309,6 +310,10 @@ describe("fleet-chrome MCP host", () => {
       return { value: action === "tabs_create" ? { tabId: "new", url: input.url } : { ok: true } };
     };
     const { host, calls } = makeFixture({ runImpl: async ({ action, input }) => {
+      if (action === "release" && releasing) {
+        await releasing;
+        currentTabId = null;
+      }
       if (action !== "browser_batch") return answer(action, input as Record<string, unknown>);
       const actions = (input as { actions: { name: string; input: Record<string, unknown> }[] }).actions;
       return { value: { results: actions.map((step, index) => ({ index, name: step.name, ...answer(step.name, step.input) })), completed: actions.length } };
@@ -362,6 +367,21 @@ describe("fleet-chrome MCP host", () => {
       currentTabId = "selected";
       expect(await run("navigate", { url })).toEqual({ ok: true });
       expect(sent()).toEqual(["tabs_context", "navigate"]);
+
+      currentTabId = "free";
+      expect(await run("navigate", { url })).toMatchObject({ reused: true, tabId: "free" });
+      expect(sent()).toEqual(["tabs_context", "tabs_select"]);
+      await run("navigate", { url: "reload" });
+      expect(sent()).toEqual(["navigate"]);
+
+      // Legacy extensions finish clearing the selection asynchronously.
+      let finish!: () => void;
+      releasing = new Promise<void>((resolve) => { finish = resolve; });
+      session.endTurn();
+      const next = run("tabs_context", {});
+      await new Promise((resolve) => setImmediate(resolve));
+      finish();
+      expect(await next).toMatchObject({ currentTabId: null });
     } finally {
       await host.dispose();
     }

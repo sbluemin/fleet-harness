@@ -1048,7 +1048,7 @@ async function handleGetPageText(tabId) {
   return res;
 }
 
-async function handleNavigate(tabId, input) {
+async function handleNavigate(tabId, input, current) {
   const url = String(input.url ?? "").trim();
   if (!url) throw new Error("chrome_arguments_invalid");
 
@@ -1060,6 +1060,11 @@ async function handleNavigate(tabId, input) {
     await chrome.tabs.reload(tabId);
   } else {
     if (!/^https?:\/\//i.test(url)) throw new Error("chrome_restricted_url");
+    // Later steps in a batch can select a tab after Console checked the URL.
+    if (URL.parse(url)?.href === current.url && !current.pendingUrl && !current.discarded) {
+      return { ok: true, tab: { url: current.url, title: current.title ?? "" }, reused: true,
+        note: "Page preserved. Ask before refreshing with url 'reload'." };
+    }
     await chrome.tabs.update(tabId, { url });
   }
   const tab = await waitForTabLoad(tabId, 15000);
@@ -2040,14 +2045,14 @@ async function handlePageDimensions(tabId) {
 
 export async function runAction(tabId, action, input = {}, hooks = {}) {
   registerChromeListeners();
-  await getTabInfo(tabId);
+  const current = await getTabInfo(tabId);
 
   if (["navigate", "act", "form_input", "javascript_tool", "resize_window"].includes(action)
       || (action === "computer" && !["wait", "zoom", "screenshot"].includes(input.action))) {
     await assertControl(tabId);
   }
   switch (action) {
-    case "navigate": return handleNavigate(tabId, input);
+    case "navigate": return handleNavigate(tabId, input, current);
     case "observe": {
       const result = await handleObserve(tabId, input);
       if (!input.form_errors && !input.target && !input.within) await reviewComplete(tabId);
