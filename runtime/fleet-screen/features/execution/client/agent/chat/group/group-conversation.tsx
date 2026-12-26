@@ -632,6 +632,22 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     getServerScrollMemory(server).save(key, position);
     server.conversations?.savePosition(key, position);
   }, []);
+  // 스크롤 사건 뒤 가상 행이 교체되면 마지막으로 실제 보이는 행을 떠나기 직전에 다시 읽는다.
+  React.useLayoutEffect(() => {
+    const log = logRef.current;
+    if (!log || !activeServer || !scrollKey) return;
+    const remember = () => {
+      if (activeServerRef.current !== activeServer || scrollKeyRef.current !== scrollKey || nearBottomRef.current) return;
+      saveScrollSnapshot(activeServer, scrollKey, log, false);
+    };
+    window.addEventListener("pagehide", remember);
+    return () => {
+      window.removeEventListener("pagehide", remember);
+      remember();
+    };
+  }, [activeServer, scrollKey, saveScrollSnapshot]);
+
+  const waitingForPage = React.useRef(false);
   const tryApplyPendingScrollRestore = React.useCallback((log: HTMLElement, loading: boolean, entryCount: number, currentGrowth: string): boolean => {
     const pending = pendingScrollRestoreRef.current;
     if (!pending) return false;
@@ -645,7 +661,12 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       }
       return true;
     }
-    if (pending.initialGrowth !== null && pending.initialGrowth !== currentGrowth) {
+    // 새 메시지가 먼저 와도 기존 앵커가 가상 목록에 있다면 행이 실제로 배치될 때까지 기다린다.
+    const anchorKey = pending.snapshot.anchorKey;
+    const anchorEl = anchorKey ? rowElementsRef.current.get(anchorKey) : undefined;
+    const anchorRect = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
+    if (anchorKey && !anchorRect?.height && layoutRef.current.renderable[itemKeysRef.current.indexOf(anchorKey)]) return true;
+    if (!anchorEl && pending.initialGrowth !== null && pending.initialGrowth !== currentGrowth) {
       pendingScrollRestoreRef.current = null;
       return false;
     }
@@ -658,10 +679,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       if (!loading) pendingScrollRestoreRef.current = null;
       return true;
     }
-    const anchorKey = pending.snapshot.anchorKey;
-    const anchorEl = anchorKey ? rowElementsRef.current.get(anchorKey) : undefined;
     const logRect = log.getBoundingClientRect();
-    const anchorRect = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
     if (anchorKey && anchorRect && anchorRect.height > 0 && logRect.height > 0) {
       const targetOffset = pending.snapshot.anchorOffset ?? 0;
       const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) - targetOffset;
@@ -832,7 +850,6 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
 
   // 읽던 행이 첫 페이지보다 오래됐으면 지목 이동처럼 최대 열 쪽까지 찾아본다.
   const restorePages = React.useRef({ count: 0, first: "" });
-  const waitingForPage = React.useRef(false);
   React.useEffect(() => {
     if (waitingForPage.current && pendingScrollRestoreRef.current && older && !older.loading) {
       restorePages.current.count++;
@@ -941,7 +958,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           }
         }
       }
-    } else if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
+    } else if (!pendingScrollRestoreRef.current && before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
       height = log.scrollHeight;
       if (!nearBottomRef.current) {
         log.scrollTop += height - before.height;
