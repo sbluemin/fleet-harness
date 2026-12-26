@@ -18,7 +18,7 @@ async function worker() {
   let emit!: (source: { tabId: number }, method: string, params: object) => void;
   let next = 0;
   let close!: (tabId: number) => void;
-  const tab = { url: "https://example.org/", active: false, width: 1200, height: 800 };
+  const tab = { url: "https://example.org/", active: false, hidden: true, width: 1200, height: 800 };
   let nextGroup = 100;
   const groups = new Map<number, { id: number; title: string }>();
   const tabs = new Map<number, { id: number; groupId: number; title: string }>();
@@ -33,19 +33,22 @@ async function worker() {
     return { ...tab, ...item };
   };
   let saved = {};
-  const executeScript = vi.fn(async (_request: unknown) => []);
+  const executeScript = vi.fn(async ({ args }: { args?: unknown[] }) => args?.length === 0 ? [{ result: tab.hidden }] : []);
   const captureVisibleTab = vi.fn();
   const screenshot = vi.fn(async () => ({ data: "/9j/2Q==" }));
   const attach = vi.fn(async () => {});
   const detach = vi.fn(async () => {});
-  const viewport = { pageX: 40, pageY: 640, clientWidth: 960, clientHeight: 640, zoom: 1.25 };
+  // The worker normally gets these from Chrome. Model an already-small JPEG.
+  vi.stubGlobal("Uint8Array", Object.assign(class extends Uint8Array {}, {
+    fromBase64: (data: string) => Buffer.from(data, "base64"),
+  }));
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 300, height: 200, close() {} }));
   const sendCommand = vi.fn<(_target: unknown, method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (target, method) => {
     if (method === "Page.startScreencast") {
       emit(target as { tabId: number }, "Page.screencastVisibilityChanged", { visible: tab.active });
       if (!tab.active) vi.advanceTimersByTime(600);
     }
-    if (method === "Page.getLayoutMetrics") return { cssVisualViewport: viewport };
-    if (method === "Runtime.evaluate") return { result: { value: 2.5 } };
+    if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: tab.width, clientHeight: tab.height } };
     return method === "Page.captureScreenshot" ? screenshot() : {};
   });
   vi.stubGlobal("chrome", {
@@ -83,10 +86,10 @@ async function worker() {
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
   const visibility = (visible: boolean) => emit({ tabId: next }, "Page.screencastVisibilityChanged", { visible });
   const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
-  return { visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  return { visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
-it("previews only the controlled tab and never clips the selected tab on restore", async () => {
+it("previews only the controlled tab without clipping or focusing it, even in the background", async () => {
   const w = await worker();
   const { tabId } = await w.create();
   expect(await w.call("preview", { frame: true, tabId }, "other")).toBeNull();
@@ -101,8 +104,7 @@ it("previews only the controlled tab and never clips the selected tab on restore
   });
   expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
   expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", {
-    format: "jpeg", quality: 40, optimizeForSpeed: true,
-    clip: { x: 50, y: 800, width: 1200, height: 800, scale: 0.25 },
+    format: "jpeg", quality: 40,
   });
   const oversized = { data: Buffer.alloc(700 * 1024 + 1).toString("base64") };
   w.screenshot.mockResolvedValueOnce(oversized);
@@ -110,11 +112,8 @@ it("previews only the controlled tab and never clips the selected tab on restore
   w.screenshot.mockResolvedValueOnce(oversized);
   expect(await w.preview("expanded")).toEqual({ tabId });
   expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 70 });
-  w.viewport.pageY = 800;
   expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
-  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", expect.objectContaining({
-    quality: 25, clip: expect.objectContaining({ y: 1000 }),
-  }));
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 25 });
   expect(await w.preview("expanded")).toEqual({ tabId, data: "/9j/2Q==" });
   expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 55 });
   w.screenshot.mockRejectedValueOnce(new Error("capture failed"));
@@ -145,10 +144,55 @@ it("previews only the controlled tab and never clips the selected tab on restore
   expect(await w.preview()).toBeNull();
   expect(w.attach).toHaveBeenCalledTimes(1);
   expect(w.detach).not.toHaveBeenCalled();
+  expect(w.sendCommand.mock.calls.some(([, method]) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
   w.sendCommand.mockClear();
   await w.call("release");
   expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.stopScreencast", {});
   expect(w.detach).toHaveBeenCalledWith({ tabId: 1 });
+});
+
+it("limits focus emulation to requested background renders and releases it even if capture stalls", async () => {
+  const w = await worker();
+  await w.create();
+  const focusChanges = () => w.sendCommand.mock.calls
+    .filter(([, method]) => method === "Emulation.setFocusEmulationEnabled")
+    .map(([, , params]) => params?.enabled);
+  expect(await w.call("capture")).toMatchObject({ background: true });
+  w.tab.active = true;
+  w.tab.hidden = false;
+  await w.call("capture", { render: true });
+  expect(focusChanges()).toEqual([]);
+
+  // Minimizing the window hides the document without deselecting the tab.
+  w.tab.hidden = true;
+  expect(await w.call("capture")).toMatchObject({ background: true });
+  vi.useFakeTimers();
+  const shot = deferred<{ data: string }>();
+  w.screenshot.mockReturnValueOnce(shot.promise);
+  const stalled = expect(w.call("capture", { render: true })).rejects.toThrow("chrome_timeout");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(focusChanges()).toEqual([true]);
+  await vi.runAllTimersAsync();
+  await stalled;
+  expect(focusChanges()).toEqual([true, false]);
+  expect(w.captureVisibleTab).not.toHaveBeenCalled();
+});
+
+it("completes a stalled background wheel event without a preview or duplicate input", async () => {
+  const w = await worker();
+  await w.create();
+  vi.useFakeTimers();
+  const frame = deferred<void>();
+  w.sendCommand.mockImplementation(async (_target, method) => {
+    if (method === "Input.dispatchMouseEvent") await frame.promise;
+    if (method === "Page.captureScreenshot") frame.resolve();
+    return {};
+  });
+  const scroll = w.call("computer", { action: "scroll", scroll_direction: "down", scroll_amount: 3 });
+  await vi.runAllTimersAsync();
+  expect(await scroll).toMatchObject({ ok: true, deltaY: 300 });
+  expect(w.sendCommand.mock.calls.filter(([, method]) => method === "Input.dispatchMouseEvent")).toHaveLength(1);
+  expect(w.captureVisibleTab).not.toHaveBeenCalled();
 });
 
 it("reports the current overlay when a new HTTP tab finishes loading during the previous tab's release", async () => {

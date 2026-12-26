@@ -1172,30 +1172,6 @@ async function handleFormInput(tabId, input, hooks) {
   return { ref, result: res.input, ...(res.__cursor ? { __cursor: res.__cursor } : {}) };
 }
 
-async function compactClip(tabId, options) {
-  // Read both for each frame: scroll, browser zoom and display density can
-  // change independently. Under device emulation, visualViewport's legacy
-  // pixel dimensions can still reflect the host display rather than the tab.
-  const [{ cssVisualViewport: viewport }, density] = await Promise.all([
-    cdpSend(tabId, "Page.getLayoutMetrics"),
-    cdpSend(tabId, "Runtime.evaluate", {
-      expression: "window.devicePixelRatio", returnByValue: true, throwOnSideEffect: true, silent: true,
-    }),
-  ]);
-  // CDP clips use DIPs. Browser zoom converts CSS to DIPs and is already
-  // included in devicePixelRatio. Output pixels = DIPs * (DPR / zoom) * scale.
-  const zoom = viewport.zoom ?? 1;
-  const dpr = density.result?.value;
-  if (!Number.isFinite(dpr) || dpr <= 0) return;
-  const width = viewport.clientWidth * zoom || options.width;
-  const height = viewport.clientHeight * zoom || options.height;
-  const scale = Math.min(1,
-    clampInt(options.maxWidth, 1, 640, 480) / width * zoom / dpr,
-    clampInt(options.maxHeight, 1, 640, 480) / height * zoom / dpr,
-  );
-  return { x: viewport.pageX * zoom, y: viewport.pageY * zoom, width, height, scale };
-}
-
 export function stopPreview(tabId) {
   const state = tabStates.get(tabId);
   const cast = state?.cast;
@@ -1246,8 +1222,8 @@ async function readCast(tabId, state, params) {
   return cast;
 }
 
-// A window can reappear while captureScreenshot is in flight. Resize its
-// JPEG offscreen instead of applying a clip to the window's selected tab.
+// CDP's scaled screenshot clip can leave a background tab at the preview
+// dimensions. Downsample the returned pixels, never the tab's surface.
 async function compactHiddenFrame(data, { maxWidth, maxHeight, quality }) {
   const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type: "image/jpeg" }));
   try {
@@ -1265,29 +1241,14 @@ async function compactHiddenFrame(data, { maxWidth, maxHeight, quality }) {
   }
 }
 
-async function captureStalledPreview(tabId, cast, isCurrent, options, castParams) {
+async function captureStalledPreview(tabId, cast, isCurrent, castParams) {
   const { active } = await chrome.tabs.get(tabId);
-  if (!isCurrent() || cast.data) return;
-  const params = { format: "jpeg", quality: castParams.quality };
-  if (active) {
-    // Selection is per window. Only an explicit hidden event allows a
-    // screenshot of a selected tab, even when the stream has gone quiet.
-    if (!cast.hidden) return;
-    const { data } = await cdpSend(tabId, "Page.captureScreenshot", params);
-    // A screenshot can itself briefly signal visibility and wake the cast.
-    if (!isCurrent() || cast.data || !data) return;
-    return options.mode === "expanded" ? data : compactHiddenFrame(data, castParams);
-  }
-
-  if (options.mode !== "expanded") {
-    params.clip = await compactClip(tabId, options);
-    if (!params.clip) return;
-    params.optimizeForSpeed = true;
-  }
-  // Recheck selection after asynchronous layout reads before using a clip.
-  const tab = await chrome.tabs.get(tabId);
-  if (tab.active || !isCurrent() || cast.data) return;
-  return (await cdpSend(tabId, "Page.captureScreenshot", params)).data;
+  // A quiet stream alone doesn't mean the window's selected tab is hidden.
+  if ((active && !cast.hidden) || !isCurrent() || cast.data) return;
+  const { data } = await cdpSend(tabId, "Page.captureScreenshot", { format: "jpeg", quality: castParams.quality });
+  // A screenshot can itself wake the cast. Prefer the live frame.
+  if (!isCurrent() || cast.data || !data) return;
+  return castParams.maxWidth ? compactHiddenFrame(data, castParams) : data;
 }
 
 // Never use captureVisibleTab for previews, even on debugger failure.
@@ -1312,7 +1273,7 @@ export async function capturePreview(tabId, isCurrent, options) {
     let fallback;
     if (!cast.data && performance.now() - cast.lastFrame >= 500) {
       const current = () => state.cast === cast && isCurrent() && state.attached;
-      fallback = await captureStalledPreview(tabId, cast, current, options, castParams);
+      fallback = await captureStalledPreview(tabId, cast, current, castParams);
       if (!current()) return;
     }
     const data = cast.data ?? fallback;
@@ -1332,7 +1293,55 @@ export async function capturePreview(tabId, isCurrent, options) {
   }
 }
 
+// A minimized window still has a selected tab. Check the document in the
+// isolated world, and avoid emulation if its visibility cannot be read.
+function isDocumentHidden(tabId) {
+  return runScript(tabId, () => document.hidden).catch(() => false);
+}
+
+// Only an explicit capture can ask a background document to paint. This
+// sends visibility/focus events to the page, so previews must never use it.
+// Page actions (including keyboard emulation) share the per-tab queue.
+async function captureRendered(tabId, params) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("chrome_timeout")), 3000);
+  });
+  try {
+    await Promise.race([cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }), deadline]);
+    await Promise.race([runScript(tabId, waitForCapturePaint), deadline]);
+    return await Promise.race([cdpSend(tabId, "Page.captureScreenshot", params), deadline]);
+  } finally {
+    clearTimeout(timer);
+    await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false });
+  }
+}
+
+// Runs in the isolated world. Allow a paint after visibility changes and
+// give in-view canvases time to allocate their backing stores (e.g. WebGL).
+function waitForCapturePaint() {
+  return new Promise((resolve) => {
+    let frame;
+    const finish = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      resolve();
+    };
+    const timer = setTimeout(finish, 1000);
+    const check = () => {
+      const pending = Array.from(document.querySelectorAll("canvas")).some((canvas) => {
+        if (canvas.width && canvas.height) return false;
+        const rect = canvas.getBoundingClientRect();
+        return rect.width && rect.height && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+      });
+      frame = requestAnimationFrame(pending ? check : finish);
+    };
+    frame = requestAnimationFrame(check);
+  });
+}
+
 async function handleCapture(tabId, input) {
+  let background = false;
   const region = Array.isArray(input.region) && input.region.length === 4
     ? { x: input.region[0], y: input.region[1], width: input.region[2], height: input.region[3] }
     : null;
@@ -1343,9 +1352,14 @@ async function handleCapture(tabId, input) {
     const viewport = metrics?.cssVisualViewport ?? { clientWidth: 1280, clientHeight: 720 };
     const params = { format: "jpeg", quality: 75 };
     if (region) params.clip = { ...region, scale: 1 };
-    const shot = await cdpSend(tabId, "Page.captureScreenshot", params);
+    background = await isDocumentHidden(tabId);
+    const render = background && input.render === true;
+    const shot = render
+      ? await captureRendered(tabId, params)
+      : await cdpSend(tabId, "Page.captureScreenshot", params);
     return {
       data: shot.data,
+      ...(background && !render ? { background: true } : {}),
       mimeType: "image/jpeg",
       width: region ? region.width : Math.round(viewport.clientWidth),
       height: region ? region.height : Math.round(viewport.clientHeight),
@@ -1356,7 +1370,7 @@ async function handleCapture(tabId, input) {
     // Fallback for active tab when debugger cannot attach.
     const tab = await getTabInfo(tabId);
     assertScriptableUrl(tab.url);
-    if (!tab.active || region) throw err;
+    if (background || !tab.active || region) throw err;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
     if (!(await getTabInfo(tabId)).active) throw new Error("chrome_tab_changed");
     const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, "");
@@ -1514,6 +1528,25 @@ async function dispatchKeyChord(tabId, chord) {
   return { key: common.key, modifiers: common.modifiers };
 }
 
+// Chrome can hold mouse input until the next compositor frame. A hidden
+// tab may get none when the card is folded. Request one unscaled frame for
+// stalled input only, discard the pixels and never resend the input.
+async function dispatchMouse(tabId, params) {
+  const state = tabStates.get(tabId);
+  let pending = true;
+  const timer = setTimeout(async () => {
+    if (!await isDocumentHidden(tabId)) return;
+    if (!pending || !state?.attached || tabStates.get(tabId) !== state) return;
+    await cdpSend(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 1 }).catch(() => {});
+  }, 150);
+  try {
+    return await cdpSend(tabId, "Input.dispatchMouseEvent", params);
+  } finally {
+    pending = false;
+    clearTimeout(timer);
+  }
+}
+
 async function handleComputer(tabId, input, hooks) {
   const action = String(input.action ?? "");
   if (action === "screenshot") return handleCapture(tabId, {});
@@ -1545,9 +1578,9 @@ async function handleComputer(tabId, input, hooks) {
     const button = action === "right_click" ? "right" : "left";
     const clickCount = action === "double_click" ? 2 : action === "triple_click" ? 3 : 1;
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount });
+    await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
+    await dispatchMouse(tabId, { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
+    await dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount });
     return {
       ok: true,
       action,
@@ -1561,7 +1594,7 @@ async function handleComputer(tabId, input, hooks) {
   if (action === "hover") {
     const pt = await resolvePoint(tabId, input);
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "hover" });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
+    await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
     return { ok: true, action, x: pt.x, y: pt.y, __cursor: { x: pt.x, y: pt.y, kind: "move", label: "hover" } };
   }
 
@@ -1572,11 +1605,11 @@ async function handleComputer(tabId, input, hooks) {
     const [sx, sy] = input.start_coordinate.map(Math.round);
     const [ex, ey] = input.coordinate.map(Math.round);
     await notifyCursor(hooks, { tabId, x: sx, y: sy, action, phase: "drag_start" });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", clickCount: 1 });
+    await dispatchMouse(tabId, { type: "mouseMoved", x: sx, y: sy });
+    await dispatchMouse(tabId, { type: "mousePressed", x: sx, y: sy, button: "left", clickCount: 1 });
     await notifyCursor(hooks, { tabId, x: ex, y: ey, action, phase: "drag_end" });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: ex, y: ey, button: "left", buttons: 1 });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", clickCount: 1 });
+    await dispatchMouse(tabId, { type: "mouseMoved", x: ex, y: ey, button: "left", buttons: 1 });
+    await dispatchMouse(tabId, { type: "mouseReleased", x: ex, y: ey, button: "left", clickCount: 1 });
     return { ok: true, action, from: [sx, sy], to: [ex, ey], __cursor: { x: ex, y: ey, kind: "move", label: "drag" } };
   }
 
@@ -1623,7 +1656,7 @@ async function handleComputer(tabId, input, hooks) {
     const deltaX = dir === "left" ? -amount : dir === "right" ? amount : 0;
     const deltaY = dir === "up" ? -amount : dir === "down" ? amount : 0;
     await notifyCursor(hooks, { tabId, x, y, action, phase: "scroll" });
-    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    await dispatchMouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
     return { ok: true, action, deltaX, deltaY, __cursor: { x, y, kind: "move", label: "scroll" } };
   }
 
