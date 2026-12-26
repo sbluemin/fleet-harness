@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { useRetryCards } from "./commodore-retry.js";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { CommodoreLinkChoiceContext, createChatLinkInterceptor } from "../../execution/client/agent/link-open.js";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
@@ -16,7 +16,6 @@ import {
   commodoreConversationEntries,
   commodoreConversationLiveEntries,
   commodoreConversationTarget,
-  errorWord,
 } from "./commodore-chat.js";
 import type { CommodoreReveal } from "./commodore-conversation-nav.js";
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
@@ -36,9 +35,6 @@ import {
   loadTranscript,
   messageCommodore,
   noteCommodoreLanguage,
-  retryCommodore,
-  retryCommodoreNewSession,
-  skipCommodoreFailed,
   transcriptNeeded,
   useCommodore,
   useCommodoreName,
@@ -352,49 +348,11 @@ export function CommodoreChatPane({
     clearFailure,
   };
 
-  const retryCard = !readOnly && (run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
-    <div className="objectives-commodore-retry" role="status">
-      <span className="objectives-commodore-retry-label">{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
-      <div className="objectives-commodore-retry-actions">
-        <button
-          type="button"
-          className="objectives-commodore-text-button"
-          onClick={() => {
-            clearFailure();
-            void retryCommodore(commodoreId).catch(fail);
-          }}
-        >
-          {t("commodore.drawer.retryNow")}
-        </button>
-        <button
-          type="button"
-          className="objectives-commodore-text-button"
-          onClick={() => {
-            clearFailure();
-            void retryCommodoreNewSession(commodoreId).catch(fail);
-          }}
-        >
-          {t("commodore.drawer.retryNewSession")}
-        </button>
-        {run.failedMessage ? (
-          <button
-            type="button"
-            className="objectives-commodore-text-button"
-            onClick={() => {
-              clearFailure();
-              void skipCommodoreFailed(commodoreId).catch(fail);
-            }}
-          >
-            {t("commodore.drawer.skipFailed")}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  ) : null;
+  const { rows, card: retryCard, inline } = useRetryCards(commodoreId, t, entries, items, run, readOnly, clearFailure, fail);
 
   const conversationCards = readOnly ? null : (
     <>
-      {retryCard}
+      {inline ? null : retryCard}
       <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />
     </>
   );
@@ -409,7 +367,7 @@ export function CommodoreChatPane({
               {Conversation ? (
                 <Conversation
                   presence={chatInert ? undefined : { scope: "commander", conversationId: commodoreId }}
-                  entries={items}
+                  entries={rows}
                   participants={participants}
                   speakerMarks={false}
                   speakerNames={false}

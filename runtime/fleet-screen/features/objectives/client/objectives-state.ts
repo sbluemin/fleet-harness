@@ -1174,7 +1174,12 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
         bucket.finishedByOwner.set(objective.commodoreId, [...previous.filter((row) => row.id !== objective.id), objective]);
       }
       bucket.finishedRevision += 1; noteFinished();
-    } else upsertObjectiveLocally(objective, undefined, originatingStore);
+    } else {
+      // 패킷을 여는 동안 채택 결과가 먼저 도착하면 조회 전의 후보로 되돌리지 않는다.
+      const current = findAnyObjective(objectiveId, originatingStore);
+      if (current?.followupBatches?.length && !current.archived && isStaleObjectiveResponse(current, objective)) return current;
+      upsertObjectiveLocally(objective, undefined, originatingStore);
+    }
     return objective;
   }).catch((error: unknown) => {
     if (

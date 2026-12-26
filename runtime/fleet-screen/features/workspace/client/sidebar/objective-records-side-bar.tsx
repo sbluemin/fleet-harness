@@ -28,7 +28,6 @@ import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
-import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
@@ -176,7 +175,6 @@ export function ObjectiveRecordsSideBar({
   const commandBoardCounts = useCommandBoardCounts();
   const commandBoardShortcut = shortcutCommandLabel("console.command-board");
   const commandBoardTooltip = formatCommandBoardSidebarTooltip(t, commandBoardCounts, commandBoardShortcut);
-  const commandBoardBadgeTone = commandBoardCounts.overdue > 0 ? "danger" : "warn";
   const rootRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
@@ -722,12 +720,6 @@ export function ObjectiveRecordsSideBar({
             onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
           >
             <CommandBoardGlyph size={16} />
-            <SidebarCountBadge
-              count={commandBoardCounts.attention}
-              compact
-              tone={commandBoardBadgeTone}
-              className="side-bar-command-board-compact-count"
-            />
           </button>
         ) : (
           <div className="side-bar-command-board-line">
@@ -740,11 +732,6 @@ export function ObjectiveRecordsSideBar({
           >
             <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
-            <SidebarCountBadge
-              count={commandBoardCounts.attention}
-              tone={commandBoardBadgeTone}
-              className="side-bar-command-board-count"
-            />
           </button>
           {/* 목표를 보는 자리에서 바로 보관함을 연다 — 하단 메뉴의 보관함과 같은 시트다. */}
           <ArchiveInlineButton />

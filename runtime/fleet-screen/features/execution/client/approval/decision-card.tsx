@@ -1,3 +1,4 @@
+import { DirectReviewAction } from "../../../objectives/client/decision-packet.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
@@ -5,12 +6,6 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
-import { AdmiralApprovalDeck } from "../../../admiral/client/admiral-conversation.js";
-import { AdmiralAskForm, admiralAskDraft } from "../../../admiral/client/admiral-decision-dock.js";
-import { AdmiralOperationHold } from "../../../admiral/client/admiral-operation-hold.js";
-import { openAdmiralConversation } from "../../../admiral/client/admiral-state.js";
-import { formatAdmiralAttentionReason, getAdmiralT } from "../../../admiral/client/i18n.js";
 import { openObjectiveFromCluster, renderHandedFollowup, renderInboxDetail, useObjectiveTheater } from "../../../commodore/client/board.js";
 import { CommodoreAskCard } from "../../../commodore/client/commodore-ask.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
@@ -30,13 +25,12 @@ import { closeApprovalList, noteEndedDecision } from "./store.js";
 
 type CommodoreDecision = Extract<PersonDecision, { readonly commodoreId: string }>;
 
-/** 사이드바와 같은 이름 — 사령관은 별칭(없으면 첫 Theater), 그 밖은 제독이나 태스크포스 이름. */
+/** 사이드바와 같은 이름 — 사령관은 별칭(없으면 첫 Theater), 단체방은 태스크포스 이름. */
 export function useDeciderName(): (decision: PersonDecision) => string {
   const language = useConsoleLocale();
   useCommodoreList();
   return (decision) => {
     if (decision.kind === "taskforce") return decision.room.name;
-    if (decision.kind === "launch" || decision.kind === "wave") return getAdmiralT(language)("admiral.name");
     return commodoreLabel(decision.commodoreId, language);
   };
 }
@@ -49,7 +43,6 @@ function commodoreLabel(commodoreId: string, language: "en" | "ko"): string {
 
 export function DeciderAvatar({ decision, size }: { readonly decision: PersonDecision; readonly size: number }) {
   if (decision.kind === "taskforce") return <TaskforceStack members={decision.room.members} size={size} />;
-  if (decision.kind === "launch" || decision.kind === "wave") return <AdmiralAvatar state="attention" size={size} decorative />;
   return <DeciderCommodoreAvatar commodoreId={decision.commodoreId} size={size} />;
 }
 
@@ -59,11 +52,11 @@ function DeciderCommodoreAvatar({ commodoreId, size }: { readonly commodoreId: s
 }
 
 export function decisionWhat(decision: PersonDecision): CoreMessageKey {
-  return `approval.decision.${decision.kind === "admiral-ask" ? "ask" : decision.kind}`;
+  return `approval.decision.${decision.kind}`;
 }
 
 /**
- * 승인 목록의 결정 한 건. 접으면 한 줄, 펼치면 그 자리에서 처리한다. 처리하는 칸은 원래 화면(사령관·제독 입력창, 제독 대화·작전 패널, 태스크포스 방)의 부품 그대로라
+ * 승인 목록의 결정 한 건. 접으면 한 줄, 펼치면 그 자리에서 처리한다. 처리하는 칸은 원래 화면(사령관 입력창, 태스크포스 방)의 부품 그대로라
  * 초안과 보내는 길이 하나다. 머리(누가·무엇을)와 면만 이 목록의 것이다.
  */
 export function ApprovalDecisionCard({ decision, ...fold }: { readonly decision: PersonDecision } & Fold) {
@@ -72,18 +65,6 @@ export function ApprovalDecisionCard({ decision, ...fold }: { readonly decision:
   const t = useT();
   const onEnded = (error?: unknown) => noteEndedDecision(decision.key, error instanceof Error && error.message === "ask_withdrawn", server);
   switch (decision.kind) {
-    case "launch":
-      return (
-        <DecisionFrame {...fold} decision={decision} subject={decision.approval.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation({ notice: { kind: "approval", id: decision.approval.id } }); }}>
-          <AdmiralApprovalDeck approvals={[decision.approval]} language={language} onEnded={onEnded} />
-        </DecisionFrame>
-      );
-    case "wave":
-      return (
-        <DecisionFrame {...fold} decision={decision} subject={decision.task.title} linkLabel={t("approval.open")} link={() => { openAdmiralConversation({ openMode: "chat" }); }}>
-          <AdmiralOperationHold task={decision.task} language={language} onEnded={onEnded} />
-        </DecisionFrame>
-      );
     case "taskforce":
       return (
         <DecisionFrame {...fold} decision={decision} linkLabel={t("approval.open")} link={() => openTaskforce(decision.room.id)}>
@@ -110,30 +91,26 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
   if (decision.kind === "ask") {
     ({ objectiveId, reason } = decision.ask);
     title = objectiveId ? askObjectiveTitle(board, view?.asks?.objectives, objectiveId) : null;
-  } else if (decision.kind === "admiral-ask") {
-    objectiveId = decision.item.objectiveId;
-    title = decision.item.objectiveTitle;
-    reason = formatAdmiralAttentionReason(decision.item.ask.reason, language) ?? decision.item.ask.reason;
   } else {
     objectiveId = decision.objective.id;
     title = decision.objective.title;
-    reason = decision.hold.reason;
+    reason = decision.hold?.reason ?? "";
   }
   const executionMode = decision.kind === "ask"
     ? board.objectives.find(item => item.id === objectiveId)?.executionMode ?? (objectiveId ? view?.asks.objectives[objectiveId]?.executionMode : undefined)
-    : decision.kind === "admiral-ask" ? decision.item.executionMode : decision.objective.executionMode;
+    : decision.objective.executionMode;
   const openObjective = () => {
     if (objectiveId) openObjectiveFromCluster(board.objectives.find((item) => item.id === objectiveId)?.theaterId, objectiveId);
   };
-  // 목표에 매이지 않은 질문은 접힌 줄에서 물음이 곧 제목이다.
-  const question = decision.kind === "ask" ? decision.ask.questions[0]?.text : decision.kind === "admiral-ask" ? decision.item.ask.questions[0]?.text : null;
+  // 목표가 있는 질문도 첫 물음으로 구별한다.
+  const question = decision.kind === "ask" ? decision.ask.questions[0]?.text : null;
   let body: ReactNode;
   if (decision.kind === "ask") body = <CommodoreAskCard ask={decision.ask} theaterId={commodoreId} t={ct} language={language} onEnded={onEnded} />;
-  else if (decision.kind === "admiral-ask") body = <AdmiralAskForm item={decision.item} draft={admiralAskDraft(decision.item.key)} language={language} onEnded={onEnded} onAnswered={() => undefined} />;
   else if (decision.kind === "followup") body = renderHandedFollowup(decision.objective.id, { language, open: openObjective, onEnded });
+  else if (decision.kind === "review" && !decision.hold) body = <DirectReviewAction objective={decision.objective} language={language} />;
   else body = renderInboxDetail(decision.objective.id, decision.kind, { language, onEnded });
   return (
-    <DecisionFrame {...fold} decision={decision} subject={title ? <><SwarmGlyph mode={executionMode} />{title}</> : fold.open ? null : question} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
+    <DecisionFrame {...fold} decision={decision} subject={question || (title ? <><SwarmGlyph mode={executionMode} />{title}</> : null)} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
       {body}
     </DecisionFrame>
   );
@@ -159,14 +136,14 @@ function DecisionFrame({ decision, subject, reason, linkLabel, link, open, onTog
           <span className="approval-decider"><DeciderAvatar decision={decision} size={28} /></span>
           <span className="approval-card-head" id={titleId}>
             <span className="approval-card-title">{useDeciderName()(decision)}</span>
-            <span className="approval-card-from">{what}{subject && <> · {subject}</>}</span>
+            <span className="approval-card-from">{decision.kind === "ask" && subject ? subject : <>{what}{subject && <> · {subject}</>}</>}</span>
           </span>
           {open ? null : <ChevronGlyph direction="down" />}
         </button>
         {open && link ? <button type="button" className="approval-open" onClick={() => { closeApprovalList(); link(); }}>{linkLabel}</button> : null}
       </div>
       {open && reason ? <p className="approval-lead">{reason}</p> : null}
-      {open ? <div className="commodore-decision-inline" data-commodore-ask-id={decision.kind === "ask" || decision.kind === "admiral-ask" ? decision.key : undefined}>{children}</div> : null}
+      {open ? <div className="commodore-decision-inline" data-commodore-ask-id={decision.kind === "ask" ? decision.key : undefined}>{children}</div> : null}
     </article>
   );
 }

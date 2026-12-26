@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TransitionEvent } from "react";
-import type { TaskforceMemberStatusKind } from "./display-model.js";
 
 /**
- * 태스크포스 입력 캡슐 안 맨 위 트레이 — 성원 상태·새 답변 이동·활성 앞선 요청 대체를 캡슐과 같은 면 위 한 줄로 세운다.
+ * 태스크포스 입력 캡슐 안 맨 위 트레이 — 수신자·새 답변 이동·활성 앞선 요청 대체를 캡슐과 같은 면 위 한 줄로 세운다.
  * 보일 것이 없으면 접힘 전환이 끝난 뒤 DOM 을 거둬, 캡슐이 줄바꿈·간격·헤어라인 흔적 없이 원래 모양(0px) 그대로 남는다.
  * 앞선 요청 대체를 켜는 단추는 이 트레이가 아니라 캡슐 오른쪽 원형 단추(`taskforce-supersede-toggle`)다.
  */
@@ -11,14 +10,8 @@ import type { TaskforceMemberStatusKind } from "./display-model.js";
 const TRAY_CLOSE_MS = 220;
 const TRAY_CLOSE_FALLBACK_MS = TRAY_CLOSE_MS + 80;
 
-export interface TaskforceTrayStatus {
-  readonly kind: TaskforceMemberStatusKind;
-  readonly names: readonly string[];
-  readonly label: string;
-}
-
 export interface TaskforceTrayContent {
-  readonly statuses: readonly TaskforceTrayStatus[];
+  readonly recipients: string;
   /** 새 답변 이동 — 미열람이 있고 첫 미열람 항목을 알 때만. */
   readonly unread: { readonly label: string; readonly ariaLabel: string } | null;
   /** 활성 앞선 요청 대체 — 켜져 있을 때만. 누르면 즉시 해제된다. */
@@ -26,7 +19,7 @@ export interface TaskforceTrayContent {
 }
 
 export function taskforceTrayHasContent(content: TaskforceTrayContent): boolean {
-  return content.statuses.length > 0 || content.unread !== null || content.supersede !== null;
+  return content.recipients.length > 0 || content.unread !== null || content.supersede !== null;
 }
 
 function prefersReducedMotion(): boolean {
@@ -79,7 +72,7 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
     return () => window.clearTimeout(timer);
   }, [open, mounted]);
 
-  // 대체 해제는 트레이가 계속 열려 있어도(상태·새 답변이 남아) 그 단추를 거두므로, 해제 전에 초점부터 입력으로 옮긴다.
+  // 대체 해제는 트레이가 계속 열려 있어도(수신자·새 답변이 남아) 그 단추를 거두므로, 해제 전에 초점부터 입력으로 옮긴다.
   const cancelSupersede = () => {
     returnFocusToInput();
     onCancelSupersede();
@@ -102,19 +95,7 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
     >
       <div className="taskforce-composer-tray-clip">
         <div className="taskforce-composer-tray-body">
-          {shown.statuses.length > 0 ? (
-            <div className="taskforce-status-list" role="status" aria-live="polite">
-              {shown.statuses.map(({ kind, names, label }) => (
-                <span key={kind} className={`taskforce-status-item is-${kind}`} data-status={kind}>
-                  <TrayFace key={names.join("\u0000")} quiet={quiet} mark={null}>
-                    <span className="taskforce-status-names">{names.join(", ")}</span>
-                    <span className="taskforce-status-sep" aria-hidden="true">·</span>
-                    <span className="taskforce-status-label">{label}</span>
-                  </TrayFace>
-                </span>
-              ))}
-            </div>
-          ) : null}
+          {shown.recipients ? <div className="taskforce-draft-recipients" role="status">{shown.recipients}</div> : null}
           {shown.unread || shown.supersede ? (
             // 새 답변 이동을 오른쪽 끝에 둔다 — 대체를 켜고 꺼도 그 단추는 제자리를 지킨다.
             <div className="taskforce-composer-actions">

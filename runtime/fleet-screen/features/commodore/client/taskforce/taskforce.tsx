@@ -25,7 +25,7 @@ import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCo
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
-import { commodoreFileTarget, commodoreConversationRenderer } from "../commodore-state.js";
+import { commodoreFileTarget, commodoreConversationRenderer, type CommodoreOutgoingReference } from "../commodore-state.js";
 import { getConversationSurface, setTaskforceOrigin } from "../../../workspace/client/conversation/conversation-surface-store.js";
 import { getSideBarState } from "../../../workspace/client/sidebar/objective-records-side-bar-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
@@ -50,6 +50,7 @@ import {
   extractTaskforceExcerpt,
   isCountableTaskforceReply,
   replySourceSeq,
+  type TaskforceMemberStatus,
   type TaskforceMemberStatusKind,
 } from "./display-model.js";
 import { taskforceT } from "./i18n.js";
@@ -575,6 +576,50 @@ function TaskforceTopicHistoryLine({
 
 const STATUS_KIND_ORDER: readonly TaskforceMemberStatusKind[] = ["reviewing", "waiting", "failed", "silent"];
 
+function taskforceMentions(references: readonly CommodoreOutgoingReference[], members: readonly string[]) {
+  const mentioned = new Set(references.flatMap((ref) =>
+    typeof ref !== "string" && ref.kind === "commodore" ? [ref.id] : [],
+  ));
+  return members.filter((id) => mentioned.has(id));
+}
+
+// 전원 발송은 원장에 빈 mentions로 남는다. 이후의 입·퇴장을 거꾸로 적용해 당시 명단을 복원한다.
+// 판단 상태는 성원별로 하나뿐이므로 각 성원을 마지막으로 부른 발언에만 붙인다.
+function personDeliveries(
+  entries: readonly TaskforceLedgerEntry[],
+  members: readonly string[],
+  statuses: readonly TaskforceMemberStatus[],
+) {
+  const roster = new Set(members);
+  const current = new Map(statuses.map(({ commodoreId, kind }) => [commodoreId, kind] as const));
+  const deliveries = new Map<number, Map<TaskforceMemberStatusKind | undefined, string[]>>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    const { speaker, mentions } = entry;
+    if (speaker.kind === "system") {
+      for (const id of mentions) {
+        if (speaker.code === "member-added") roster.delete(id);
+        if (speaker.code === "member-removed") roster.add(id);
+        if (speaker.code === "member-added" || speaker.code === "chain-resumed") current.delete(id);
+      }
+      continue;
+    }
+    const targets = mentions.length > 0 || speaker.kind === "commodore" ? mentions : roster;
+    const groups = new Map<TaskforceMemberStatusKind | undefined, string[]>();
+    for (const id of targets) {
+      if (speaker.kind === "person") {
+        const status = current.get(id);
+        const group = groups.get(status) ?? [];
+        group.push(id);
+        groups.set(status, group);
+      }
+      current.delete(id);
+    }
+    if (groups.size) deliveries.set(entry.seq, groups);
+  }
+  return deliveries;
+}
+
 export interface TaskforceBodyProps {
   readonly request?: { readonly seq: number } | undefined;
   readonly id: string;
@@ -997,17 +1042,10 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     }),
     [state?.members, state?.chain?.paused, entries, judging, reviewing, outcomes],
   );
-  const groupedStatuses = useMemo(() => {
-    const groups: { readonly kind: TaskforceMemberStatusKind; readonly names: readonly string[] }[] = [];
-    for (const kind of STATUS_KIND_ORDER) {
-      const names = memberStatuses
-        .filter((item) => item.kind === kind)
-        .map((item) => memberName(item.commodoreId, language));
-      if (names.length > 0) groups.push({ kind, names });
-    }
-    return groups;
-  }, [memberStatuses, language, commodores]);
-
+  const deliveries = useMemo(
+    () => personDeliveries(entries, state?.members ?? [], memberStatuses),
+    [entries, state?.members, memberStatuses],
+  );
   const hasAdmiralEntry = entries.some((entry) => entry.speaker.kind === "admiral");
   const participants: readonly ConversationParticipant[] = [
     ...(hasAdmiralEntry ? [{ speaker: { kind: "commodore" as const, commodoreId: "admiral", name: language === "ko" ? "제독" : "Admiral", mark: { number: 0, tone: "amber" } }, activity: "idle" as const }] : []),
@@ -1063,7 +1101,21 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     }
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관·제독 말은 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const showAdmiralRecipients = entry.speaker.kind === "admiral" && entry.mentions.length > 0 && (!state?.members.length || entry.mentions.length < state.members.length);
-    const recipients = (owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members)) || showAdmiralRecipients
+    const delivery = deliveries.get(entry.seq);
+    const recipients = delivery ? (
+      <div className="taskforce-status-list" role="group" aria-label={t("taskforce.recipients")}>
+        {[...STATUS_KIND_ORDER, undefined].map((kind) => {
+          const ids = delivery.get(kind);
+          if (!ids) return null;
+          return (
+            <span key={kind ?? "sent"} className="taskforce-status-item" data-status={kind}>
+              <span className="taskforce-status-names">{ids.map((id) => memberName(id, language)).join(", ")}</span>
+              {kind ? <span className="taskforce-status-label"> · {t(`taskforce.status.${kind}`)}</span> : null}
+            </span>
+          );
+        })}
+      </div>
+    ) : ((owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members)) || showAdmiralRecipients)
       ? <TaskforceRecipients mentions={entry.mentions} language={language} />
       : null;
     return {
@@ -1082,9 +1134,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const activeSupersedeTarget = supersedesSeq !== null ? bySeq.get(supersedesSeq) ?? null : null;
   const supersedeTargetExcerpt = activeSupersedeTarget ? extractTaskforceExcerpt(activeSupersedeTarget.text, 24) : "";
   const supersedeLabel = supersedesSeq !== null ? t("taskforce.replaceCancel") : t("taskforce.replacePrevious");
-  // 캡슐 안 맨 위 트레이 — 상태·새 답변 이동·활성 대체가 하나라도 있을 때만 열리고, 모두 없으면 접힌 뒤 거둬져 캡슐이 원래 모양(0px)이다.
-  const trayContent: TaskforceTrayContent = {
-    statuses: groupedStatuses.map(({ kind, names }) => ({ kind, names, label: t(`taskforce.status.${kind}`) })),
+  const trayContent: Omit<TaskforceTrayContent, "recipients"> = {
     unread: unreadCount > 0 && firstUnreadEntry ? { label: t("taskforce.jumpToUnread", { count: unreadCount }), ariaLabel: t("taskforce.jumpToUnreadAria", { count: unreadCount }) } : null,
     supersede: supersedesSeq !== null ? (() => {
       const label = t("taskforce.replacingPrevious", { excerpt: supersedeTargetExcerpt || `#${supersedesSeq}` });
@@ -1111,10 +1161,19 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     : null;
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t(failure === "resumed" && !snapshot.error ? "taskforce.alreadyResumed" : "taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
-      topSlot={<TaskforceComposerTray content={trayContent} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />}
+      topSlot={(references) => {
+        const mentions = taskforceMentions(references, state.members);
+        const names = mentions.length === 0 || mentions.length === state.members.length
+          ? t("taskforce.allRecipients", { count: state.members.length })
+          : mentions.map((id) => memberName(id, language)).join(", ");
+        return {
+          tray: <TaskforceComposerTray content={{ ...trayContent, recipients: t("taskforce.to", { names }) }} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />,
+          sendTitle: t("taskforce.sendTo", { names }),
+        };
+      }}
       trailingActions={trailingActions}
       placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
-      const mentions = references.flatMap((reference) => typeof reference === "string" ? [] : reference.kind === "commodore" && state.members.includes(reference.id) ? [reference.id] : []);
+      const mentions = taskforceMentions(references, state.members);
       const seenPlugins = new Set<string>();
       const contextReferences: TaskforcePluginReference[] = [];
       for (const reference of references) {

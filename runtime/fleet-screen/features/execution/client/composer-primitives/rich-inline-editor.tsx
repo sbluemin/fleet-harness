@@ -66,7 +66,7 @@ export interface RichInlineEditorHandle {
 
 export interface RichInlineEditorProps {
   /** 초안 소유자가 준 메모리. 토큰·줄바꿈은 각각 한 칸으로 센다. */
-  readonly selectionMemory?: { current: { anchor: number; focus: number } | null };
+  readonly selectionMemory?: { current: { anchor: number; focus: number; scrollTop?: number } | null };
   readonly value: readonly ComposerEditorNode[];
   readonly onChange: (nodes: readonly ComposerEditorNode[]) => void;
   readonly disabled?: boolean;
@@ -621,6 +621,9 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const endOffset = totalEditorUnits(normalized);
       const focused = document.activeElement === root;
       renderNodesToDom(root, normalized, focused ? endOffset : undefined);
+      // 대화 전환 시 포커스가 늦게 오거나 다른 곳에 남아도 쓰던 줄부터 보인다.
+      const saved = latest.current.selectionMemory?.current;
+      if (saved?.scrollTop !== undefined) root.scrollTop = saved.scrollTop;
       isEmptyRef.current = isEditorEmpty(normalized);
       deferredChangeRef.current = false;
       emittedRef.current = normalized;
@@ -637,7 +640,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const sel = window.getSelection();
       if (!sel?.anchorNode || !sel.focusNode || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return;
       const anchor = getLinearOffsetFromPoint(root, sel.anchorNode, sel.anchorOffset);
-      memory.current = { anchor, focus: sel.isCollapsed ? anchor : getLinearOffsetFromPoint(root, sel.focusNode, sel.focusOffset) };
+      memory.current = {
+        anchor,
+        focus: sel.isCollapsed ? anchor : getLinearOffsetFromPoint(root, sel.focusNode, sel.focusOffset),
+        scrollTop: root.scrollTop,
+      };
     }, []);
 
     // 조합 도중 전환하면 blur·compositionend 없이 편집기가 사라질 수 있다.
@@ -696,12 +703,24 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       return () => root.removeEventListener("beforeinput", onBeforeInput);
     }, [applyAndEmitNodes]);
 
+    const restoreSelection = useCallback((root: HTMLDivElement) => {
+      const saved = latest.current.selectionMemory?.current;
+      if (!saved || composingRef.current) return;
+      window.getSelection()?.setBaseAndExtent(...editorPoint(root, saved.anchor), ...editorPoint(root, saved.focus));
+      if (saved.scrollTop !== undefined) root.scrollTop = saved.scrollTop;
+    }, []);
+
     useImperativeHandle(ref, () => ({
       focus: (options) => {
         const root = rootRef.current;
         if (!root) return;
+        const entering = document.activeElement !== root;
         root.focus(options);
-        if (!getSelectionOffsets(root)) {
+        // 코드로 포커스를 돌려줄 때 focus 이벤트 뒤 브라우저가 선택을 맨 앞으로 접을 수 있다.
+        const selection = getSelectionOffsets(root);
+        if (entering && document.activeElement === root && selection?.collapsed && selection.start === 0) {
+          restoreSelection(root);
+        } else if (!selection) {
           restoreCaretOffset(root, totalEditorUnits(serializeDomToNodes(root)));
         }
       },
@@ -748,7 +767,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         const root = rootRef.current;
         return root ? serializeDomToNodes(root) : latest.current.value;
       },
-    }), [applyAndEmitNodes]);
+    }), [applyAndEmitNodes, restoreSelection]);
 
     const performUndo = () => {
       const root = rootRef.current;
@@ -1020,12 +1039,13 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           onDrop={handleDrop}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
-          onFocus={(event) => {
+          onScroll={(event) => {
+            // 선택 범위를 바꾸지 않고 휠로만 이동한 경우도 기억한다.
             const saved = latest.current.selectionMemory?.current;
-            if (saved && !composingRef.current) {
-              const root = event.currentTarget;
-              window.getSelection()?.setBaseAndExtent(...editorPoint(root, saved.anchor), ...editorPoint(root, saved.focus));
-            }
+            if (saved) saved.scrollTop = event.currentTarget.scrollTop;
+          }}
+          onFocus={(event) => {
+            restoreSelection(event.currentTarget);
             evaluateTrigger();
             latest.current.onFocus?.();
           }}

@@ -317,6 +317,7 @@ export const ComposerStopButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
 /** 보내기 원 — 「+」 원과 같은 크기·면이다. 이름(aria-label)은 호출부가 싣는다. `children` 으로 그림(정지 등)을 바꾼다. */
 export const ComposerSendButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
   function ComposerSendButton({ className, children, onMouseDown, ...rest }, ref) {
+    const label = useContext(ComposerSendLabel);
     return (
       <button
         ref={ref}
@@ -327,12 +328,16 @@ export const ComposerSendButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
           if (event.button === 0) event.preventDefault();
         }}
         {...rest}
+        {...(label ? { title: label, "aria-label": label } : {})}
       >
         {children ?? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></svg>}
       </button>
     );
   },
 );
+
+/** 수신자가 달라지는 대화는 보내기 단추의 도움말과 접근성 이름을 함께 갱신한다. */
+export const ComposerSendLabel = createContext<string | undefined>(undefined);
 
 /** 「+」 메뉴 상자 — 외형만 가진다. 뜨는 자리(위치)는 호출부의 클래스가 정한다. */
 export const ComposerMenu = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(

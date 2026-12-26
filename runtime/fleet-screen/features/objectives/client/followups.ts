@@ -196,8 +196,23 @@ export function readOrigin(objective: Objective): { readonly objectiveId: string
   return { objectiveId: raw.objectiveId, title: typeof raw.title === "string" ? raw.title : null, userImpact: asString(raw.userImpact) };
 }
 
+/** 생성이 끝난 후보는 후보 목록에서 사라지고 배치에만 남는다. 포기하면 다시 열린다. */
+export function adoptedFollowups(objective: Objective): readonly FollowupBatchItem[] {
+  const adopted = new Map<string, FollowupBatchItem>();
+  for (const batch of readBatches(objective)) {
+    for (const item of batch.items) {
+      if (item.state === "abandoned") adopted.delete(item.candidateId);
+      else adopted.set(item.candidateId, item);
+    }
+  }
+  return [...adopted.values()];
+}
+
 export function openFollowups(objective: Objective): readonly FollowupCandidate[] {
-  return readFollowups(objective).filter((candidate) => candidate.state === "open");
+  const open = readFollowups(objective).filter((candidate) => candidate.state === "open");
+  if (!open.length || !objective.followupBatches?.length) return open;
+  const adopted = new Set(adoptedFollowups(objective).map((item) => item.candidateId));
+  return open.filter((candidate) => !adopted.has(candidate.id));
 }
 
 export function discardedFollowups(objective: Objective): readonly FollowupCandidate[] {

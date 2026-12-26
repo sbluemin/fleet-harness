@@ -22,6 +22,7 @@ export const CONVERSATION_COMPOSER_FOCUS_RETAIN_KEY = "workspace:composer-focus"
 export const ConversationStageComposerContext = createContext<string | null>(null);
 
 export interface StageComposerRegistration {
+  readonly hasDraftText?: () => boolean;
   readonly focus: () => boolean;
   readonly isFocused: () => boolean;
   readonly contains: (node: Node | null) => boolean;
@@ -256,6 +257,14 @@ export function restoreStageComposerFocus(conversationId: string, targetServer?:
   return true;
 }
 
+/** 목록 클릭으로 돌아온 대화만 대상으로 한다. 늦게 나타난 입력창에 초점을 넘기지 않는다. */
+export function focusStageDraft(conversationId: string): void {
+  const { registered, stageCovered } = resolveBucket();
+  if (!stageCovered && registered?.conversationId === conversationId && registered.hasDraftText?.()) {
+    registered.focus();
+  }
+}
+
 /** DOM 요소에 스크롤 이동 없이 안전하게 포커스를 준다(`inert`·비연결·비활성 요소는 거부). */
 export function focusComposerDomElement(element: HTMLElement | null): boolean {
   if (!element || !element.isConnected) return false;
@@ -282,6 +291,7 @@ export function useRegisterStageComposer(registration: StageComposerRegistration
     const bucket = resolveBucket(activeServer);
     const entry: StageComposerEntry = {
       conversationId,
+      hasDraftText: () => registrationRef.current?.hasDraftText?.() ?? false,
       focus: () => registrationRef.current?.focus() ?? false,
       isFocused: () => registrationRef.current?.isFocused() ?? false,
       contains: (node) => registrationRef.current?.contains(node) ?? false,

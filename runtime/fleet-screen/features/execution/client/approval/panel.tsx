@@ -1,5 +1,5 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -10,7 +10,6 @@ import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/cl
 import { getConsoleAreaRect, getConsoleAreaWidth, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
-  getOwnerDocument,
   getOwnerWindow,
   usePopupDismiss,
   usePopupFocus,
@@ -19,7 +18,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import "./approval.css";
-import { DeciderAvatar, ApprovalDecisionCard, decisionWhat, useDecisionArrival, useDeciderName } from "./decision-card.js";
+import { ApprovalDecisionCard, useDecisionArrival, useDeciderName } from "./decision-card.js";
 import { usePersonDecisions, type PersonDecision } from "./decisions.js";
 import { useBrowserHandoffs } from "../../../browser/client/browser-surface.js";
 import { ApprovalActions, ApprovalBrowserHandoffCard, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
@@ -39,7 +38,6 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const handoffs = useBrowserHandoffs();
   const decisions = usePersonDecisions();
-  const nameOfDecider = useDeciderName();
   const pending = items.length + handoffs.length + decisions.items.length;
   const hasTimed = items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined);
   const clock = useClock(hasTimed);
@@ -94,7 +92,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         aria-haspopup="dialog"
         aria-label={ariaLabel}
         title={tooltip}
-        onClick={() => toggleApprovalList()}
+        onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); toggleApprovalList(); }}
       >
         {hasUrgent && left !== undefined ? (
           <svg className="approval-compact-ring" viewBox="0 0 40 38" aria-hidden="true">
@@ -119,9 +117,6 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     );
   }
 
-  // 급한 요청이 없으면 목록의 맨 위(가장 오래 기다린 것)를 요약으로 쓴다. 누가 묻는 결정이면 그 얼굴이 함께 선다.
-  const oldest = hasUrgent ? undefined : waitingRows(items, decisions.items)[0];
-  const decider = oldest && "key" in oldest ? oldest : undefined;
   let summary = "";
   if (pickBrowserUrgent && urgentHandoff) {
     const label = urgentHandoff.actor || urgentHandoff.spaceLabel || urgentHandoff.tabTitle;
@@ -135,8 +130,9 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   } else if (pending > 0) {
-    const base = decider ? `${nameOfDecider(decider)} · ${t(decisionWhat(decider))}` : t("approval.descTitle");
-    summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
+    summary = decisions.items.some((item) => item.kind === "ask" || "objective" in item)
+      ? t("approval.turnSummary", { count: String(pending) })
+      : t("approval.headCount", { count: String(pending) });
   }
 
   return (
@@ -147,7 +143,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
       aria-haspopup="dialog"
       aria-label={ariaLabel}
       title={tooltip}
-      onClick={() => toggleApprovalList()}
+      onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); toggleApprovalList(); }}
     >
       <span className="approval-entry-main">
         <span className="approval-entry-icon" aria-hidden="true"><ShieldCheckGlyph /></span>
@@ -166,7 +162,6 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         </>
       ) : (collapsedBrowserCountdown ? items.length + decisions.items.length > 0 : pending > 0) ? (
         <span className="approval-entry-sub">
-          {decider ? <span className="approval-entry-avatar"><DeciderAvatar decision={decider} size={18} /></span> : null}
           <span className="approval-entry-summary">{summary}</span>
           <span className="approval-entry-status">{t("approval.sidebarNeedsReview")}</span>
         </span>
@@ -271,6 +266,7 @@ function ApprovalPeekChip() {
           onClick={() => {
             clearTimeout(timer.current);
             setPeekId(null);
+            visibleApprovalEntry(popupLayer?.screenDocument)?.focus({ preventScroll: true });
             openApprovalList();
           }}
         >
@@ -292,6 +288,11 @@ function ApprovalPeekChip() {
   );
 }
 
+function firstRequest(panel: HTMLElement): HTMLElement | null {
+  return panel.querySelector<HTMLElement>(".approval-stack button:enabled")
+    ?? panel.querySelector<HTMLElement>(".approval-close");
+}
+
 function ApprovalList() {
   const t = useT();
   const layerId = usePopupLayerId();
@@ -302,11 +303,30 @@ function ApprovalList() {
   const now = useClock(items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined));
   const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!);
   const waiting = waitingRows(items, decisions);
-  // 열 때 가장 오래 기다린 결정 하나를 펼친다. 처리해 사라진 뒤에는 저절로 다음 것을 펼치지 않아 이어 누른 손이 다른 결정에 닿지 않는다.
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
-  const openKey = chosen === undefined ? decisions[0]?.key ?? null : chosen;
-  useEffect(() => { if (chosen === undefined && openKey !== null) setChosen(openKey); }, [chosen, openKey]);
+  const counts = { criteria: 0, review: 0, followup: 0, ask: 0, other: items.length + handoffs.length };
+  for (const { kind } of decisions) {
+    if (kind === "ask") counts.ask++;
+    else if (kind === "criteria" || kind === "review" || kind === "followup") counts[kind]++;
+    else counts.other++;
+  }
+  const summary = (["criteria", "review", "followup", "ask", "other"] as const)
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => `${t(`approval.turn.${kind}`)} ${counts[kind]}`).join(" · ");
+
+  // 직접 접은 상태(null)는 유지한다. 펼친 결정이 사라지면 남은 것 중 가장 오래 기다린 결정을 연다.
+  const [chosen, setChosen] = useState<string | null>();
+  const openKey = chosen === null || decisions.some((item) => item.key === chosen) ? chosen : decisions[0]?.key;
   const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (chosen === openKey) return;
+    const panel = panelRef.current;
+    if (chosen && panel) {
+      const next = panel.querySelector<HTMLElement>(".approval-fold[aria-expanded=true]") ?? firstRequest(panel);
+      if (panel.ownerDocument.activeElement === panel.ownerDocument.body) next?.focus();
+      else if (openKey) next?.scrollIntoView?.({ block: "nearest" });
+    }
+    setChosen(openKey);
+  }, [chosen, openKey]);
   const nibRef = useRef<HTMLSpanElement>(null);
   useAnchoredApprovalSurface(panelRef, nibRef);
   usePopupDismiss({
@@ -317,23 +337,20 @@ function ApprovalList() {
     dismissOnEscape: true,
     onDismiss: () => closeApprovalList(),
   });
-  // canary와 같이 열 때 닫기(✕) 단추로 자동 포커스를 옮기지 않는다(마우스 클릭 시 포커스 원 방지).
-  // 사용자가 팝오버 안으로 들어온 경우에만 닫힐 때 원래 위치로 포커스를 되돌린다.
-  usePopupFocus({
-    open: true,
-    layerId,
-    containerRef: panelRef,
-    autoFocus: false,
-    trapTab: false,
-    restoreFocus: () => panelRef.current?.contains(getOwnerDocument(panelRef.current)?.activeElement ?? null) === true,
-  });
+  // 머리의 닫기보다 첫 요청을 먼저 읽는다. 하위 창이 열리면 그 층이 Tab과 Escape를 맡는다.
+  const initialFocusRef = useRef<HTMLElement | null>(null);
+  const attachPanel = useCallback((panel: HTMLDivElement | null) => {
+    panelRef.current = panel;
+    initialFocusRef.current = panel && firstRequest(panel);
+  }, []);
+  usePopupFocus({ open: true, layerId, containerRef: panelRef, initialFocusRef, trapTab: true });
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" aria-labelledby="approval-surface-title">
+      <div ref={attachPanel} className="approval-surface" role="dialog" aria-modal="true" aria-labelledby="approval-surface-title">
         <span ref={nibRef} className="approval-nib" aria-hidden="true" />
         <header className="approval-surface-head">
           <h2 id="approval-surface-title">{t("approval.title")}</h2>
-          {totalCount > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(totalCount) })}</p> : null}
+          {totalCount > 0 ? <p className="approval-surface-sub">{summary}</p> : null}
           <button type="button" className="approval-close" aria-label={t("approval.close")} onClick={() => closeApprovalList()}>✕</button>
         </header>
         <div className="approval-surface-scroll">
@@ -356,7 +373,6 @@ function ApprovalList() {
           ) : null}
           {waiting.length > 0 ? (
             <section>
-              <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
               <div className="approval-stack">{waiting.map((row) => "key" in row
                 ? <ApprovalDecisionCard key={row.key} decision={row} open={openKey === row.key} onToggle={() => setChosen(openKey === row.key ? null : row.key)} />
                 : <ApprovalCard key={row.id} item={row} />)}</div>

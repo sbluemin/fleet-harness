@@ -136,6 +136,7 @@ const MAX_CACHED_TRANSCRIPTS = 8;
 interface CommodoreStateBucket {
   /** 소유 UUID → 그 사령관의 화면 상태. */
   readonly theaters: Map<string, TheaterCommodore>;
+  readonly recovery: Map<string, "retry" | "skip">;
   readonly loading: Map<string, Promise<void>>;
   /** 비행 중 force(사건·재연결) 요청을 겹쳐 쏘지 않고 끝난 뒤 1회만 다시 읽기 위한 대기 집합. */
   readonly reloadPending: Set<string>;
@@ -163,6 +164,7 @@ interface CommodoreStateBucket {
 function createCommodoreStateBucket(): CommodoreStateBucket {
   return {
     theaters: new Map(),
+    recovery: new Map(),
     loading: new Map(),
     reloadPending: new Set(),
     loadedSwitchEpoch: new Map(),
@@ -203,6 +205,7 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
 
 function disposeCommodoreStateBucket(bucket: CommodoreStateBucket): void {
   bucket.disposed = true;
+  bucket.recovery.clear();
   clearBucketData(bucket);
   bucket.enabledSnapshot = false;
   bucket.experimentsKnown = false;
@@ -1130,11 +1133,38 @@ export const setCommodoreCommander = (theaterId: string, commander: { readonly m
   write(theaterId, "/commodore/commander", commander ? { model: commander.model, effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
 export const toggleCommodoreRoutine = (commodoreId: string, routineId: string, enabled: boolean) => write(commodoreId, "/commodore/routine-toggle", { routineId, enabled });
 export const removeCommodoreRoutine = (commodoreId: string, routineId: string) => write(commodoreId, "/commodore/routine-remove", { routineId });
-export const retryCommodore = (theaterId: string) => write(theaterId, "/commodore/retry", {});
+export function useCommodoreRecovery(id: string) {
+  return useCommodoreSelector(bucket => bucket.recovery.get(id));
+}
+
+export function useCommodoreNeedsRetry(id: string | null): boolean {
+  return useCommodoreSelector(bucket => {
+    if (!id || bucket.recovery.has(id)) return false;
+    const run = bucket.theaters.get(id)?.view?.run;
+    return (run?.phase === "error" || run?.phase === "retrying") && !!run.failedMessage;
+  });
+}
+
+// 같은 서버·사령관의 모든 화면에서 재시도와 건너뛰기를 한 번에 하나만 보낸다.
+async function recoverCommodore(id: string, action: "retry" | "retry-new-session" | "skip-failed"): Promise<void> {
+  const { bucket, server } = resolveBucket();
+  if (bucket.recovery.has(id)) return;
+  bucket.recovery.set(id, action === "skip-failed" ? "skip" : "retry");
+  try {
+    const request = write(id, `/commodore/${action}`, {});
+    emitBucket(bucket, server);
+    await request;
+  } finally {
+    bucket.recovery.delete(id);
+    emitBucket(bucket, server);
+  }
+}
+
+export const retryCommodore = (theaterId: string) => recoverCommodore(theaterId, "retry");
 /** 막힌 세션만 새 세션으로 바꿔 지금 재시도한다 — 대화 전체(기록·설정)를 지우지 않는다. */
-export const retryCommodoreNewSession = (theaterId: string) => write(theaterId, "/commodore/retry-new-session", {});
+export const retryCommodoreNewSession = (theaterId: string) => recoverCommodore(theaterId, "retry-new-session");
 /** 재시도를 기다리는 실패 메시지 한 건을 건너뛴다 — 기록에 사유를 남기고 뒤의 대기 메시지로 이어 간다. */
-export const skipCommodoreFailed = (theaterId: string) => write(theaterId, "/commodore/skip-failed", {});
+export const skipCommodoreFailed = (theaterId: string) => recoverCommodore(theaterId, "skip-failed");
 export const stopCommodore = (commodoreId: string) => write(commodoreId, "/commodore/stop", {});
 export const clearCommodore = (theaterId: string) => write(theaterId, "/commodore/clear", { confirm: true });
 

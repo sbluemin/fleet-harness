@@ -72,9 +72,12 @@ export interface CompanionKeepOutRect {
   readonly bottom: number;
   /** 사람이 그 위에 놓았어도 바로 비켜서고, 걷히면 돌아온다. 놓은 뒤에 나타나 읽거나 눌러야 하는 말풍선과 메뉴에 쓴다. */
   readonly firm?: boolean | undefined;
+  /** 빈 여백이 전혀 없을 때도 조작부부터 비운다. */
+  readonly content?: boolean;
 }
 
 interface KeepOutZone extends CompanionCenterZone {
+  readonly content: boolean;
   readonly firm: boolean;
 }
 
@@ -298,6 +301,51 @@ export function resolveDefaultPosition({ center, maxX, minY, maxY }: SafeRoamBou
   return { x: (center.maxX + maxX) / 2, y: minY + (maxY - minY) * 0.9 };
 }
 
+function expandKeepOut(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[]): KeepOutZone[] {
+  const size = bounds.actorSizePx;
+  return rects.map((rect) => ({
+    minX: rect.left - bounds.hitRadiusPx,
+    maxX: rect.right + bounds.hitRadiusPx,
+    minY: rect.top - size * 0.2,
+    maxY: rect.bottom + size * 1.4,
+    firm: rect.firm === true,
+    content: rect.content === true,
+  }));
+}
+
+/** 겹친 구역 사이의 모서리까지 살핀다. 자리가 모자라면 가장 덜 가리는 한 곳에 머문다. */
+function clearPosition(bounds: SafeRoamBounds, zones: readonly KeepOutZone[], from: Point): Point {
+  if (!zones.some((zone) => isInZone(zone, from))) return from;
+  const xs = new Set([from.x, bounds.maxX, bounds.minX]);
+  const ys = new Set([from.y, bounds.minY, bounds.maxY]);
+  for (const zone of zones) {
+    for (const x of [zone.minX, zone.maxX]) if (x >= bounds.minX && x <= bounds.maxX) xs.add(x);
+    for (const y of [zone.minY, zone.maxY]) if (y >= bounds.minY && y <= bounds.maxY) ys.add(y);
+  }
+  let best = from;
+  let bestCost = Infinity;
+  let bestDistance = Infinity;
+  for (const x of xs) for (const y of ys) {
+    let cost = 0;
+    for (const zone of zones) {
+      if (!isInZone(zone, { x, y })) continue;
+      const depth = Math.min(x - zone.minX, zone.maxX - x, y - zone.minY, zone.maxY - y);
+      cost += (zone.firm ? 10000 : zone.content ? 1 : 100) * (1 + Math.min(1, depth / bounds.actorSizePx));
+    }
+    const distance = Math.hypot(x - from.x, y - from.y);
+    if (cost < bestCost || (cost === bestCost && distance < bestDistance)) {
+      best = { x, y };
+      bestCost = cost;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+export function resolveClearDefaultPosition(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[]): Point {
+  return clearPosition(bounds, expandKeepOut(bounds, rects), resolveDefaultPosition(bounds));
+}
+
 function normalizeWorkArea(area: CompanionWorkArea): CompanionWorkArea {
   return {
     x: Number.isFinite(area.x) ? Math.round(area.x) : 0,
@@ -417,35 +465,11 @@ export function createCompanionRoamSimulation(
   };
 
   /** 발이 들어가면 몸이 `keepOut`을 가리는 구역. */
-  const keepOutZones = (): readonly KeepOutZone[] => {
-    const size = bounds.actorSizePx;
-    return (config.keepOut?.() ?? []).map((rect) => ({
-      minX: rect.left - size * 0.62,
-      maxX: rect.right + size * 0.62,
-      minY: rect.top - size * 0.2,
-      maxY: rect.bottom + size * 1.4,
-      firm: rect.firm === true,
-    }));
-  };
+  const keepOutZones = (): readonly KeepOutZone[] => expandKeepOut(bounds, config.keepOut?.() ?? []);
 
-  /** 처음 서는 자리. 가리면 안 되는 것이 있으면 같은 세로줄에서 가장 가까운 빈자리로 올라간다. */
-  const defaultPosition = (): Point => {
-    const spot = resolveDefaultPosition(bounds);
-    const zones = keepOutZones();
-    for (let y = spot.y; zones.length > 0 && y >= bounds.minY; y -= 4) {
-      const at = { x: spot.x, y };
-      if (!zones.some((zone) => isInZone(zone, at))) return at;
-    }
-    return spot;
-  };
-
-  /** 구역의 네 변 가운데 가장 가까운 빈자리. 빈자리가 없으면 처음 서는 자리다. */
-  const nearestFree = (from: Point, zone: KeepOutZone, zones: readonly KeepOutZone[]): Point =>
-    [{ x: zone.minX, y: from.y }, { x: zone.maxX, y: from.y }, { x: from.x, y: zone.minY }, { x: from.x, y: zone.maxY }]
-      .map((at) => inBounds(at.x, at.y))
-      .filter((at) => !zones.some((other) => isInZone(other, at)))
-      .sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))[0]
-    ?? defaultPosition();
+  const defaultPosition = (): Point => config.keepOut
+    ? resolveClearDefaultPosition(bounds, config.keepOut())
+    : resolveDefaultPosition(bounds);
 
   const restPosition = (): { readonly x: number; readonly y: number } => savedPosition
     ? inBounds(savedPosition.xRatio * workArea.width, savedPosition.yRatio * workArea.height)
@@ -909,14 +933,14 @@ export function createCompanionRoamSimulation(
         return true;
       };
       // 방금 열린 것 위에서는 걸어 나갈 틈이 없다. 누르려는 곳을 가리지 않게 바로 비킨다.
-      if (firm) return hop(nearestFree(a, firm, all));
+      if (firm) return hop(clearPosition(bounds, all, a));
       // 비켰던 것이 걷히면 사람이 놓은 자리로 돌아온다.
       if (a.placedByPerson && savedPosition) {
         const home = restPosition();
         if (!zones.some((zone) => isInZone(zone, home)) && hop(home)) return true;
       }
-      if (a.moving || hovered || !zones.some((zone) => isInZone(zone, a))) return false;
-      return (canAct(a) && walk(a)) || hop(defaultPosition());
+      if (!zones.some((zone) => isInZone(zone, a))) return false;
+      return hop(clearPosition(bounds, zones, a));
     },
 
     stopAllMovement() {
