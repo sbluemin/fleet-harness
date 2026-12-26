@@ -13,6 +13,7 @@ export interface AdmiralActivityHostControls {
 }
 
 export interface AdmiralNavigationOverrides {
+  readonly createFirstCommodore?: { label: string; open: () => void } | undefined;
   readonly openCommodore?: ((commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => void) | undefined;
   readonly openObjective?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;

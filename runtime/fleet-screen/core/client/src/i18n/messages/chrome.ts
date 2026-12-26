@@ -1,4 +1,8 @@
 export const chromeEn = {
+  "mobile.createFirst": "Create your first Commodore",
+  "mobile.needsReply": "Needs a reply · {count}",
+  "mobile.criteria": "Approve criteria",
+  "mobile.showName": "Show full name",
   "mobile.unavailable": "Commodore unavailable.",
   "mobile.open": "Open menu",
   "mobile.close": "Close menu",
@@ -805,6 +809,10 @@ export const chromeEn = {
 } as const;
 
 export const chromeKo: Record<keyof typeof chromeEn, string> = {
+  "mobile.createFirst": "첫 사령관 만들기",
+  "mobile.needsReply": "답변 필요 {count}",
+  "mobile.criteria": "기준 승인",
+  "mobile.showName": "전체 이름 보기",
   "mobile.unavailable": "사령관을 찾을 수 없어요.",
   "mobile.open": "메뉴 열기",
   "mobile.close": "메뉴 닫기",
