@@ -132,6 +132,7 @@ function isAvatarPainted(container: Element | null): boolean {
 
 const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
+const DRAWN_DELAY_FRAMES = 2;
 const MAX_ACTOR_CANVAS_PX = 112;
 
 function setShellHopState(
@@ -192,6 +193,7 @@ export function CompanionChatHop({
   const waitTimerRef = useRef(0);
   const paintTimerRef = useRef(0);
   const paintFrameRef = useRef(0);
+  const drawnFrameRef = useRef(0);
   const visibilityOffRef = useRef<(() => void) | null>(null);
 
   const clearTimers = (): void => {
@@ -201,6 +203,8 @@ export function CompanionChatHop({
     paintTimerRef.current = 0;
     if (paintFrameRef.current) window.cancelAnimationFrame(paintFrameRef.current);
     paintFrameRef.current = 0;
+    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
+    drawnFrameRef.current = 0;
     visibilityOffRef.current?.();
     visibilityOffRef.current = null;
   };
@@ -256,6 +260,21 @@ export function CompanionChatHop({
       }, 16);
     };
     paintFrameRef.current = window.requestAnimationFrame(poll);
+  };
+
+  const waitFramesThen = (frames: number, done: () => void): void => {
+    if (drawnFrameRef.current) window.cancelAnimationFrame(drawnFrameRef.current);
+    let left = frames;
+    const step = (): void => {
+      drawnFrameRef.current = 0;
+      left -= 1;
+      if (left <= 0) {
+        done();
+        return;
+      }
+      drawnFrameRef.current = window.requestAnimationFrame(step);
+    };
+    drawnFrameRef.current = window.requestAnimationFrame(step);
   };
 
   useLayoutEffect(() => {
@@ -372,7 +391,6 @@ export function CompanionChatHop({
 
       const launchOpenNow = (): void => {
         setWaitingPaint(false);
-        notifyDrawnOnce();
         const targetNow = readTarget();
         if (!targetNow && !waitTimerRef.current) {
           waitTimerRef.current = window.setTimeout(() => {
@@ -386,15 +404,23 @@ export function CompanionChatHop({
           }, TARGET_WAIT_MS);
         }
         if (reversing && hop.isActive()) {
+          notifyDrawnOnce();
           hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
-        } else {
-          hop.start({
-            ...(reversing ? {} : { from: from ?? homeSpot }),
-            to: readTarget,
-            kind: "hop",
-            rest: "hold",
-            reducedMotion: false,
-            onDone: handleOpenDone,
+          return;
+        }
+        hop.start({
+          ...(reversing ? {} : { from: from ?? homeSpot }),
+          to: readTarget,
+          kind: "hop",
+          rest: "hold",
+          reducedMotion: false,
+          onDone: handleOpenDone,
+        });
+        // 비행 아바타를 보이게 한 뒤 두 프레임 지나 합성된 다음에 바탕화면 제독을 내려 빈 프레임을 막는다.
+        if (drawnSentForSeqRef.current !== seq) {
+          waitFramesThen(DRAWN_DELAY_FRAMES, () => {
+            if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open" || document.hidden) return;
+            notifyDrawnOnce();
           });
         }
       };
@@ -497,26 +523,34 @@ export function CompanionChatHop({
       callbacksRef.current.onGone?.();
       return;
     }
+    const startCloseNow = (latestStart: ResolvedSpot): void => {
+      lastTargetRef.current = latestStart.kind;
+      placeActorBase({ x: latestStart.spot.x, y: latestStart.spot.y, size: MAX_ACTOR_CANVAS_PX });
+      setWaitingPaint(false);
+      setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
+      hop.start({
+        from: latestStart.spot,
+        to: readHomeSpot,
+        kind: "fold",
+        rest: "hold",
+        reducedMotion: false,
+        onDone: handleCloseDone,
+      });
+    };
+    if (reversing && isAvatarPainted(actorRef.current)) {
+      startCloseNow(start);
+      return;
+    }
     lastTargetRef.current = start.kind;
     placeActorBase({ x: start.spot.x, y: start.spot.y, size: MAX_ACTOR_CANVAS_PX });
+    // 비행 아바타의 첫 장을 기다리는 동안에는 이전 열기 표시를 걷어 실제 상단·첫 화면 아바타가 숨지 않게 한다.
+    setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
     setWaitingPaint(true);
     waitPaintedThen(
       () => actorRef.current,
       () => {
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "close") return;
-        const latestStart = findCloseSource(shellRef.current, layer) ?? start;
-        lastTargetRef.current = latestStart.kind;
-        placeActorBase({ x: latestStart.spot.x, y: latestStart.spot.y, size: MAX_ACTOR_CANVAS_PX });
-        setWaitingPaint(false);
-        setShellHopState(shellRef.current, { target: latestStart.kind, opening: false, closing: true });
-        hop.start({
-          from: latestStart.spot,
-          to: readHomeSpot,
-          kind: "fold",
-          rest: "hold",
-          reducedMotion: false,
-          onDone: handleCloseDone,
-        });
+        startCloseNow(findCloseSource(shellRef.current, layer) ?? start);
       },
       PAINT_WAIT_MS,
     );
