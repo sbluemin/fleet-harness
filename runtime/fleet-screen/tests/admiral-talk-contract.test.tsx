@@ -484,6 +484,67 @@ describe("CompanionChatHop calm hidden-window handoff", () => {
       });
       expect(onDrawn).toHaveBeenCalledTimes(1);
       expect(onLanded).toHaveBeenCalledTimes(1);
+
+      // 5. 여닫은 뒤 창이 줄어든 상태에서 다시 열어도 앞 비행의 transform이 남아 화면 밖으로 밀리지 않는다.
+      const onGone = vi.fn();
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "idle", seq: 4, anchor: { x: 900, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+            onGone={onGone}
+          />,
+        );
+      });
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "close", seq: 5, anchor: { x: 900, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+            onGone={onGone}
+          />,
+        );
+      });
+      await act(async () => {
+        for (let step = 0; step < 30; step += 1) {
+          vi.advanceTimersByTime(32);
+          flushRafs(2);
+        }
+      });
+      expect(onGone).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "idle", seq: 5, anchor: { x: 900, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+            onGone={onGone}
+          />,
+        );
+      });
+      await act(async () => {
+        root.render(
+          <CompanionChatHop
+            shellRef={shellRef}
+            request={{ phase: "open", seq: 6, anchor: { x: 200, y: 400, actorSize: 48 } }}
+            admiralFace={{ state: "idle", size: 80 }}
+            onDrawn={onDrawn}
+            onLanded={onLanded}
+            onGone={onGone}
+          />,
+        );
+      });
+      const hopActor = host.querySelector<HTMLElement>('[data-testid="companion-chat-hop-actor"]')!;
+      expect(Number.parseFloat(hopActor.style.left) + 56).toBeCloseTo(200, 0);
+      expect(Number(/translate\(([-\d.]+)px/.exec(hopActor.style.transform)?.[1] ?? 0)).toBeCloseTo(0, 1);
     } finally {
       act(() => root.unmount());
       shell.remove();
