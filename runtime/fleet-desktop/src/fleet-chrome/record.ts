@@ -7,7 +7,7 @@ import type { FleetChromeHost } from "./host.js";
 // One codec per manager stream. A replacement connection cannot stop or
 // retrieve its predecessor's recordings, even on the same Chrome profile.
 export function createChromeRecorder(host: FleetChromeHost) {
-  const recorder = createRecorder();
+  const recorder = createRecorder({ splitOnResize: true });
   const renders = new Map<string, () => Promise<void>>();
 
   // Older extensions may interpret unknown actions as requests to take control.
@@ -53,8 +53,16 @@ export function createChromeRecorder(host: FleetChromeHost) {
       // Chrome crops in viewport CSS coordinates before transfer to Desktop.
       const value = await recorder.run(command.action === "start" ? { action: "start", id: command.id } : command, capture, finish);
       // Leave room for the relay envelope. An oversized POST would reset all participants.
-      if (value.status === "stopped" && value.webpBase64.length > FLEET_CHROME_LIMIT - 16384) {
-        return { error: "record_too_large" };
+      if (value.status === "stopped") {
+        const clips = [...(value.previousSegments ?? []), value];
+        let remaining = FLEET_CHROME_LIMIT - 16384;
+        for (const [index, clip] of clips.entries()) {
+          remaining -= clip.webpBase64.length;
+          if (remaining >= 0) continue;
+          const last = clips[index - 1];
+          if (!last) return { error: "record_too_large" };
+          return { value: { ...last, previousSegments: clips.slice(0, index - 1), truncated: true } };
+        }
       }
       return { value };
     } catch (error) {

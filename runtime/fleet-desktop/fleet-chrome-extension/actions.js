@@ -2024,6 +2024,7 @@ async function handleJavaScript(tabId, input) {
 
 async function handleResizeWindow(tabId, input) {
   await ensureDebugger(tabId);
+  let device = null;
   const presets = { mobile: [375, 812], tablet: [768, 1024] };
   if (input.preset === "desktop" && typeof input.width !== "number" && typeof input.height !== "number") {
     await cdpSend(tabId, "Emulation.clearDeviceMetricsOverride");
@@ -2031,6 +2032,7 @@ async function handleResizeWindow(tabId, input) {
     const [pw, ph] = presets[input.preset] ?? [1280, 720];
     const width = clampInt(input.width, 200, 4096, pw);
     const height = clampInt(input.height, 200, 4096, ph);
+    device = { width, height };
     await cdpSend(tabId, "Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -2045,7 +2047,21 @@ async function handleResizeWindow(tabId, input) {
   } else if (input.colorScheme === "system") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", { features: [] });
   }
-  return { ok: true, preset: input.preset ?? null, width: input.width ?? null, height: input.height ?? null };
+  // A page without a mobile viewport may lay out at desktop width even after emulation.
+  const page = await runScript(tabId, () => ({
+    width: window.innerWidth, height: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    hasViewportMeta: !!document.querySelector('meta[name="viewport" i]'),
+  })).catch(() => null);
+  const mismatch = device && page && Math.abs(page.width - device.width) > 1;
+  return {
+    ok: true, preset: input.preset ?? null, width: device?.width ?? null, height: device?.height ?? null,
+    requested: { width: input.width ?? null, height: input.height ?? null, colorScheme: input.colorScheme ?? null },
+    page,
+    recordingHint: "If recording, resizing does not stop capture. A change in captured pixel dimensions starts a new segment. Call stop to save all segments.",
+    ...(mismatch ? { hint: "Page CSS width differs from device width. Check the viewport meta tag and browser zoom." } : {}),
+  };
 }
 
 async function handlePageDimensions(tabId) {

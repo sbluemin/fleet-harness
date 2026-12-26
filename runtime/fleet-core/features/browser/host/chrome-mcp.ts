@@ -340,7 +340,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "resize_window",
-    description: "Emulate viewport/colorScheme on one Chrome tab via CDP.",
+    description: "Emulate viewport/colorScheme on one Chrome tab via CDP. Compare device width/height with page CSS dimensions. Chrome recordings split when captured pixel dimensions change.",
     parameters: {
       type: "object",
       properties: {
@@ -643,6 +643,18 @@ async function sanitizeChromeInput(
   return input;
 }
 
+// Read the JPEG frame header, including for older extensions that only return CSS geometry.
+function jpegGeometry(data: string): string {
+  const bytes = Buffer.from(data.slice(0, 65536), "base64");
+  for (let i = 2; i + 9 <= bytes.length && bytes[i] === 0xff;) {
+    const marker = bytes[i + 1];
+    if (marker === 0xc0 || marker === 0xc2) return ` JPEG ${bytes.readUInt16BE(i + 7)}x${bytes.readUInt16BE(i + 5)} px.`;
+    if (marker === 0xda) break;
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return "";
+}
+
 function formatChromeValue(
   deps: ChromeMcpDeps,
   toolId: string,
@@ -660,7 +672,7 @@ function formatChromeValue(
   ) {
     const shot = value as { data: string; background?: boolean; mimeType?: string; width?: number; height?: number; viewport?: { width: number; height: number }; offset?: [number, number] };
     const hint = shot.background ? " Background tab. If content is missing, retry capture with render:true to let it paint without switching tabs." : "";
-    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].${hint}`;
+    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].${jpegGeometry(shot.data)}${hint}`;
     if (signal?.aborted) return { content: [{ type: "text", text: geometry }], isError: false };
     if (screenshotDelivery === "inline") {
       return { content: [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }], isError: false };
