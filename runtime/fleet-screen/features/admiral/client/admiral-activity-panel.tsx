@@ -1,7 +1,7 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { memo, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   compareTasksNewestFirst,
@@ -17,14 +17,10 @@ import {
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
-import { AdmiralAutoReportHeader } from "./admiral-conversation.js";
-import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
-import { OpenUIEntityAvatarContext, OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
-import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
-import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
+import { linkAdmiralReport } from "./admiral-report-reply.js";
 import { useLiveObjectiveRows } from "../../commodore/client/use-live-objective-rows.js";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
-import { afterPanelFade, movePanelTitle, PanelFadeSwitch, panelSheetTitle } from "../../commodore/client/panel-fade.js";
+import { movePanelTitle, PanelFadeSwitch, panelSheetTitle } from "../../commodore/client/panel-fade.js";
 import {
   findAnyObjective,
   findFinishedObjective,
@@ -51,9 +47,10 @@ import {
   ObjectivePanelShell,
   SearchGlyph,
 } from "../../commodore/client/commodore-objective-panel.js";
+import { prefersReducedMotion } from "../../commodore/client/motion.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
-import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
+import { ObjectiveSectionFold, ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
@@ -62,6 +59,7 @@ import {
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
+  focusAdmiralReport,
   hasUnacknowledgedTasks,
   isAdmiralRailVisible,
   nextAdmiralTaskExpiryDelayMs,
@@ -72,11 +70,10 @@ import {
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
-import { AdmiralOperationHold } from "./admiral-operation-hold.js";
+import { useAdmiralOperationAdvance } from "./admiral-operation-hold.js";
 import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
+import { admiralReportLines, admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
-import "./admiral-activity-panel.css";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
@@ -404,6 +401,13 @@ function groupUpcomingWaves(
   return [...byWave.entries()].sort((a, b) => a[0] - b[0]);
 }
 
+interface TaskRow {
+  readonly task: AdmiralTask;
+  readonly branches: readonly TaskCommodoreBranch[];
+  readonly visibleByDefault: boolean;
+  readonly attention: boolean;
+}
+
 function isAttentionTask(task: AdmiralTask, branches: readonly TaskCommodoreBranch[]): boolean {
   if (task.status === "attention" || task.hold) return true;
   return branches.some((branch) => branch.needsAttention || branch.openAsks.length > 0);
@@ -420,14 +424,28 @@ function taskConclusion(branches: readonly TaskCommodoreBranch[], language: Admi
     ?? (lines.join(" · ") || getAdmiralT(language)("admiral.rail.taskStatus.completed"));
 }
 
-function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
+interface TaskStatusView {
+  readonly label: string;
+  readonly tone: "is-working" | "is-complete" | "is-attention" | "is-failed" | "is-cancelled";
+}
+
+/** 목표를 멈춘 것은 실패가 아니다. 서버는 그 이유를 `제목 · stopped`로 적는다. */
+const isStoppedReason = (reason: string | undefined) => /(?:^| · )stopped$/u.test(reason?.trim() ?? "");
+
+function taskStatusView(row: TaskRow, language: AdmiralLanguage): TaskStatusView {
+  const t = getAdmiralT(language);
+  const { task, branches, attention } = row;
   if (attention) {
-    const hasFailed = branches.some((b) => !b.allExcluded && b.status === "failed" && !b.recovered);
-    return hasFailed ? "is-failed" : "is-attention";
+    if (branches.some((branch) => branch.openAsks.length > 0)) return { label: t("admiral.rail.status.needsAnswer"), tone: "is-attention" };
+    const failed = branches.filter((branch) => !branch.allExcluded && !branch.recovered && branch.status === "failed");
+    if (failed.some((branch) => !isStoppedReason(branch.attentionReason ?? undefined))) return { label: t("admiral.status.failed"), tone: "is-failed" };
+    if (failed.length > 0 || task.hold) return { label: t("admiral.rail.status.paused"), tone: "is-attention" };
+    return { label: t("admiral.rail.section.attention"), tone: "is-attention" };
   }
-  if (task.status === "completed") return "is-complete";
-  if (task.status === "cancelled" || task.status === "closed") return "is-cancelled";
-  return "is-working";
+  if (task.status === "completed") return { label: t("admiral.status.completed"), tone: "is-complete" };
+  if (task.status === "cancelled") return { label: t("admiral.status.cancelled"), tone: "is-cancelled" };
+  if (task.status === "closed") return { label: t("admiral.rail.status.closed"), tone: "is-cancelled" };
+  return { label: t("admiral.status.working"), tone: "is-working" };
 }
 
 function branchMongleState(branch: TaskCommodoreBranch): MongleState {
@@ -539,6 +557,12 @@ const RowChevronGlyph = () => (
   </svg>
 );
 
+const ChatGlyph = () => (
+  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 3.5h11V11H8l-3 2.5V11H2.5z" />
+  </svg>
+);
+
 function objectiveRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
   for (const item of listEl?.querySelectorAll<HTMLElement>("[data-admiral-objective-item]") ?? []) {
     if (item.dataset.admiralObjectiveItem === objectiveId) return item.querySelector<HTMLElement>(".side-bar-cluster-row-head");
@@ -546,92 +570,91 @@ function objectiveRowTitle(listEl: HTMLElement | null, objectiveId: string): HTM
   return null;
 }
 
-// 목록과 상세는 별도로 스크롤한다. 각 창에서 한 화면 앞까지 Markdown·OpenUI를 준비한다.
-function createReportObserver() {
-  const pending = new Map<Element, () => void>();
-  let observer: IntersectionObserver | undefined;
-  return (node: HTMLElement, show: () => void) => {
-    observer ??= new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) pending.get(entry.target)?.();
-      }
-    }, { root: node.closest(".admiral-pane"), rootMargin: "640px 0px" });
-    pending.set(node, show);
-    observer.observe(node);
-    return () => {
-      observer?.unobserve(node);
-      pending.delete(node);
-      if (!pending.size) {
-        observer?.disconnect();
-        observer = undefined;
-      }
-    };
-  };
-}
-
+/** 작전의 가장 최근 보고. 전문은 채팅에만 두고 여기서는 그 자리와 첫 줄만 쓴다. */
 interface TaskReport {
-  readonly id: string;
-  readonly seq?: number;
+  readonly seq: number;
   readonly text: string;
   readonly at: number;
-  readonly ids: readonly string[];
+  readonly delegationId: string;
+  /** 여러 작전을 묶은 보고. 첫 줄이 다른 작전 이야기일 수 있어 요약으로 쓰지 않는다. */
+  readonly shared: boolean;
 }
 
-const ActivityReport = memo(function ActivityReport({
-  report, title, time, language, header, port, onLinked, observe, eager,
-}: {
-  report: TaskReport;
-  title: string;
-  time: string | null;
-  language: AdmiralLanguage;
-  header: ReactNode;
-  port: ReturnType<typeof useAdmiralOpenUIPort>;
-  onLinked: () => void;
-  observe: ReturnType<typeof createReportObserver>;
-  eager: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  // 한 번 보인 본문은 그대로 두어 목록으로 돌아올 때 읽던 자리를 지킨다.
-  const [ready, setReady] = useState(() => eager || typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (!ready && ref.current) return observe(ref.current, () => setReady(true));
-  }, [ready, observe]);
-  const delegationId = report.ids[0];
+function reportTime(at: number, language: AdmiralLanguage, now: number): string {
+  return new Date(at).toDateString() === new Date(now).toDateString()
+    ? new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }).format(at)
+    : formatAdmiralRelativeTime(at, language, now);
+}
+
+function markQuery(text: string, needle: string): ReactNode {
+  const at = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (at < 0) return text;
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length)}</>;
+}
+
+const FOLD_FOLLOW_MS = 340;
+
+/**
+ * 하나를 펼치면 앞서 펼친 것이 접힌다. 그 높이만큼 목록이 밀려도 누른 줄은 제자리에 두고, 펼친 내용이 아래로 넘치면 마저 보인다.
+ * 사람이 그 사이 스크롤하면 멈춘다.
+ */
+function followFold(list: HTMLElement, head: HTMLElement, opening: boolean): () => void {
+  const top = head.getBoundingClientRect().top;
+  const until = performance.now() + FOLD_FOLLOW_MS;
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    list.removeEventListener("wheel", stop);
+    list.removeEventListener("touchmove", stop);
+  };
+  const tick = () => {
+    list.scrollTop += head.getBoundingClientRect().top - top;
+    if (performance.now() < until) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    stop();
+    const row = head.closest("[data-admiral-task-item]")?.getBoundingClientRect();
+    if (!opening || !row) return;
+    const view = list.getBoundingClientRect();
+    const hidden = Math.min(row.bottom - view.bottom + 8, row.top - view.top);
+    if (hidden > 1) list.scrollBy({ top: hidden, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  };
+  list.addEventListener("wheel", stop, { passive: true });
+  list.addEventListener("touchmove", stop, { passive: true });
+  frame = requestAnimationFrame(tick);
+  return stop;
+}
+
+function AdvanceWaveAction({ task, language }: { readonly task: AdmiralTask; readonly language: AdmiralLanguage }) {
+  const t = getAdmiralT(language);
+  const { busy, error, advance } = useAdmiralOperationAdvance({ task, language });
   return (
-    <div ref={ref} className="admiral-task-report" onFocusCapture={() => setReady(true)}>
-      <div className="admiral-task-report-body">
-        {ready || eager ? (
-          <>
-            {header}
-            <OpenUIPluginBoundary port={port} language={language}>
-              <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
-                <StreamedMarkdown text={report.text} streaming={report.seq === undefined} preserveStreamingDom
-                  className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui />
-              </OpenUIEntityAvatarContext.Provider>
-            </OpenUIPluginBoundary>
-          </>
-        ) : <div className="admiral-report-space" aria-busy="true" />}
-        {report.seq !== undefined && delegationId && (
-          <div className="admiral-task-report-actions">
-            <AdmiralReportReplyButton language={language} seq={report.seq} delegationId={delegationId}
-              title={title} onLinked={onLinked} />
-            {time && <time>{time}</time>}
-          </div>
-        )}
-      </div>
-    </div>
+    <>
+      <button
+        type="button"
+        className="admiral-task-decide-btn"
+        data-testid={`admiral-advance-btn-${task.id}`}
+        disabled={busy}
+        aria-busy={busy || undefined}
+        onClick={() => void advance()}
+      >
+        {t("admiral.rail.holdAdvance")}
+      </button>
+      {error ? <p className="admiral-task-need-error" role="alert">{error}</p> : null}
+    </>
   );
-});
+}
 
 /**
  * 제독 우측 활동 패널.
  * `state.tasks` 단일 기준으로 요청(태스크) → 사령관 → 목표(또는 직접 처리 결과) 계층을 표시한다.
+ * 작전은 제목·상태·시간 한 줄로 접혀 있고 누른 자리에서 하나씩 펼쳐진다. 정할 것과 단추는 접혀 있어도 보인다.
  * 기본 목록은 24시간 지난 완료·취소 및 정리된 태스크를 숨기고, 검색 시 전체 기록을 노출한다.
  */
 export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
-  const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSnapshot();
   const state = snap.state;
@@ -679,10 +702,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const prevConnectionEpochRef = useRef(snap.connectionEpoch);
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
-  const [selection, setSelection] = useState<{ id: string; leaving: boolean } | null>(null);
-  const detailRef = useRef<HTMLDivElement>(null);
-  const backRef = useRef<HTMLButtonElement>(null);
-  const origin = useRef<HTMLButtonElement | null>(null);
+  /** 펼친 작전은 하나뿐이다. */
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const stopFollowRef = useRef<(() => void) | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
   /** 기본 목록에서 내려간 작전을 대화의 멘션에서 열 때 서버에서 읽은 것. */
   const [revealedPast, setRevealedPast] = useState<{ readonly task: AdmiralTask; readonly delegations: readonly AdmiralDelegation[] } | null>(null);
@@ -726,7 +748,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setHistoryNextOffset(undefined);
     setHistoryLoading(false);
     setHistoryLoadingMore(false);
-    setSelection(null);
+    setOpenTaskId(null);
     setRevealedTaskId(null);
     setExpandedObjectiveId(null);
     listScrollTopRef.current = 0;
@@ -853,7 +875,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     }
   }, [recallingTaskId]);
 
-  const buildRow = useCallback((task: AdmiralTask, visibleByDefault: boolean) => {
+  const buildRow = useCallback((task: AdmiralTask, visibleByDefault: boolean): TaskRow => {
     const branches = buildTaskCommodoreBranches(
       task,
       delegationsById,
@@ -878,7 +900,23 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const taskRowsRef = useRef(taskRows);
   taskRowsRef.current = taskRows;
 
-  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·해당 섹션 접힘을 풀어 태스크를 보여 준다.
+  const taskHead = (taskId: string) => [...listContainerRef.current?.querySelectorAll<HTMLElement>("[data-admiral-task-item]") ?? []]
+    .find((item) => item.dataset.admiralTaskItem === taskId)
+    ?.querySelector<HTMLButtonElement>(".admiral-task-head");
+
+  const follow = (head: HTMLElement, opening: boolean) => {
+    stopFollowRef.current?.();
+    stopFollowRef.current = listContainerRef.current && followFold(listContainerRef.current, head, opening);
+  };
+  useEffect(() => () => stopFollowRef.current?.(), []);
+
+  const toggleTask = (taskId: string, head: HTMLElement) => {
+    const opening = openTaskId !== taskId;
+    setOpenTaskId(opening ? taskId : null);
+    follow(head, opening);
+  };
+
+  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·해당 섹션 접힘을 풀고 그 자리에서 펼친다.
   useEffect(() => {
     if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
     prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
@@ -901,32 +939,32 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       setAdmiralActivitySectionCollapsed("active", false);
       setAdmiralActivitySectionCollapsed("recent", false);
     }
-    setSelection(null);
     setRevealedTaskId(targetId);
-    if (!targetRow) {
+    setOpenTaskId(targetId);
+    let frame = 0;
+    const show = () => {
+      frame = window.requestAnimationFrame(() => {
+        const head = taskHead(targetId);
+        if (!head) return;
+        head.scrollIntoView?.({ block: "nearest" });
+        head.focus({ preventScroll: true });
+        follow(head, true);
+      });
+    };
+    if (targetRow) show();
+    else {
       let live = true;
       void fetchAdmiralTaskHistory({ query: targetId }).then((page) => {
         const task = page?.tasks.find((item) => item.id === targetId);
         if (!live || !page || !task) return;
         setRevealedPast({ task, delegations: page.delegations });
-        setSelection({ id: targetId, leaving: false });
+        show();
       }, () => {});
-      return () => { live = false; };
+      return () => {
+        live = false;
+        window.cancelAnimationFrame(frame);
+      };
     }
-    const frame = window.requestAnimationFrame(() => {
-      const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
-      for (const el of items) {
-        if (el.getAttribute("data-admiral-task-item") === targetId) {
-          const head = el.querySelector<HTMLButtonElement>(".admiral-task-head");
-          if (head) {
-            head.scrollIntoView?.({ block: "nearest" });
-            origin.current = head;
-            setSelection({ id: targetId, leaving: false });
-          }
-          break;
-        }
-      }
-    });
     return () => window.cancelAnimationFrame(frame);
   }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
@@ -960,46 +998,45 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     return matching;
   }, [snap.transcript, clearedThrough, normalizedQuery]);
 
-  const matchesQuery = useCallback((row: (typeof taskRows)[number]): boolean => {
-    if (!normalizedQuery) return true;
+  /** 맞지 않으면 null, 접힌 줄에 보이는 글에 맞으면 "", 펼쳐야 보이는 곳에 맞으면 그 줄. */
+  const queryMatch = useCallback((row: TaskRow): string | null => {
+    if (!normalizedQuery) return "";
+    const has = (text: string | null | undefined) => text?.toLowerCase().includes(normalizedQuery) === true;
     const { task, branches } = row;
-    if (task.title.toLowerCase().includes(normalizedQuery)) return true;
-    if (task.description.toLowerCase().includes(normalizedQuery)) return true;
-    if (task.emoji.includes(trimmedQuery)) return true;
-    if (task.hold) {
-      if (task.hold.reason.toLowerCase().includes(normalizedQuery)) return true;
-      if (formatAdmiralAttentionReason(task.hold.reason, language)?.toLowerCase().includes(normalizedQuery)) return true;
-    }
-    if (task.upcoming?.some((ship) =>
-      ship.goal.toLowerCase().includes(normalizedQuery)
-      || (crewNameById.get(ship.commodoreId ?? ship.taskforceId ?? "") ?? "").toLowerCase().includes(normalizedQuery),
-    )) return true;
-    if (task.sourceMessageSeqs.some(seq => matchingSourceSeqs.has(seq))) return true;
-    for (const id of task.delegationIds) {
-      const seq = delegationsById.get(id)?.excludedByMessageSeq;
-      if (seq !== undefined && matchingSourceSeqs.has(seq)) return true;
-    }
+    if (has(task.title) || task.emoji.includes(trimmedQuery)) return "";
+    if (task.hold && (has(task.hold.reason) || has(formatAdmiralAttentionReason(task.hold.reason, language)))) return "";
+    if (branches.some((branch) => branch.openAsks[0]?.ask.questions.some((q) => has(q.text)))) return "";
+    if (has(task.description)) return task.description;
     for (const branch of branches) {
-      if (branch.commodoreAlias.toLowerCase().includes(normalizedQuery)) return true;
-      if (branch.directSummary?.toLowerCase().includes(normalizedQuery)) return true;
-      if (branch.latestReply?.toLowerCase().includes(normalizedQuery)) return true;
-      if (branch.attentionReason?.toLowerCase().includes(normalizedQuery)) return true;
-      if (formatAdmiralAttentionReason(branch.attentionReason, language)?.toLowerCase().includes(normalizedQuery)) return true;
-      if (branch.objectives.some((obj) => obj.title?.toLowerCase().includes(normalizedQuery))) return true;
-      if (branch.openAsks.some(({ ask }) =>
-        ask.reason.toLowerCase().includes(normalizedQuery)
-        || ask.questions.some((q) => q.text.toLowerCase().includes(normalizedQuery)),
-      )) return true;
+      if (has(branch.commodoreAlias)) return t("admiral.rail.match.owner", { name: branch.commodoreAlias });
+      const objective = branch.objectives.find((obj) => has(obj.title));
+      if (objective?.title) return t("admiral.rail.match.objective", { title: objective.title });
+      const reason = formatAdmiralAttentionReason(branch.attentionReason, language);
+      if (has(reason) || has(branch.attentionReason)) return reason;
+      for (const text of [branch.directSummary, branch.latestReply]) {
+        if (has(text)) return admiralSummaryLines(text, language).find(has) ?? "";
+      }
+      const ask = branch.openAsks.find(({ ask }) => has(ask.reason) || ask.questions.some((q) => has(q.text)))?.ask;
+      if (ask) return ask.questions.find((q) => has(q.text))?.text ?? ask.reason;
     }
-    return false;
-  }, [normalizedQuery, trimmedQuery, language, crewNameById, matchingSourceSeqs, delegationsById]);
+    const ship = task.upcoming?.find((item) => has(item.goal) || has(crewNameById.get(item.commodoreId ?? item.taskforceId ?? "")));
+    if (ship) return `${crewNameById.get(ship.commodoreId ?? ship.taskforceId ?? "") ?? ""} · ${ship.goal}`;
+    const inRequest = task.sourceMessageSeqs.some((seq) => matchingSourceSeqs.has(seq))
+      || task.delegationIds.some((id) => matchingSourceSeqs.has(delegationsById.get(id)?.excludedByMessageSeq ?? -1));
+    return inRequest ? t("admiral.rail.match.request") : null;
+  }, [normalizedQuery, trimmedQuery, language, t, crewNameById, matchingSourceSeqs, delegationsById]);
+
+  const pastRow = useMemo(
+    () => (revealedPast && !localTaskIds.has(revealedPast.task.id) ? buildRow(revealedPast.task, false) : null),
+    [revealedPast, localTaskIds, buildRow],
+  );
 
   const candidateRows = useMemo(
     () => (isSearching
-      ? [...taskRows.filter(matchesQuery), ...historySearchRows]
-      : taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId)
+      ? [...taskRows.filter((row) => queryMatch(row) !== null), ...historySearchRows]
+      : [...taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId), ...(pastRow ? [pastRow] : [])]
     ).sort((a, b) => compareTasksNewestFirst(a.task, b.task)),
-    [taskRows, historySearchRows, isSearching, matchesQuery, revealedTaskId],
+    [taskRows, historySearchRows, isSearching, queryMatch, revealedTaskId, pastRow],
   );
 
   const localHiddenCount = useMemo(
@@ -1031,11 +1068,21 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     + (showRecent ? recentRows.length : 0);
   const baseTotalCount = isSearching ? candidateRows.length : (taskRows.length - localHiddenCount);
 
-  const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
+  /** 채팅을 덮는 서랍이면 걷는다. 나란히 선 패널은 그대로 둔다. */
+  const uncoverChat = useCallback(() => {
     if (isEmbedded) onEmbeddedClose?.();
     else if (isDrawerViewport) closeAdmiralRailDrawer();
-    focusAdmiralAsk(delegationId, askId);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
+
+  const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
+    uncoverChat();
+    focusAdmiralAsk(delegationId, askId);
+  }, [uncoverChat]);
+
+  const handleViewReport = useCallback((seq: number) => {
+    uncoverChat();
+    focusAdmiralReport(seq);
+  }, [uncoverChat]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
     lastObjectiveRowRef.current = objectiveId;
@@ -1069,7 +1116,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
   // 목록으로 돌아올 때 직전 스크롤 위치와 클릭한 목표 행 초점을 복원한다.
   useLayoutEffect(() => {
-    const list = detailRef.current;
+    const list = listContainerRef.current;
     if (expandedObjectiveId) {
       shownObjectiveRef.current = expandedObjectiveId;
       if (list) listScrollTopRef.current = list.scrollTop;
@@ -1103,31 +1150,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
-  const selected = selection && (taskRows.find(row => row.task.id === selection.id)
-    ?? historySearchRows.find(row => row.task.id === selection.id)
-    ?? (revealedPast?.task.id === selection.id ? buildRow(revealedPast.task, false) : undefined));
-  const focused = !!selected && !selection?.leaving;
-  const leaveTask = useCallback(() => {
-    setSelection(prev => prev && { ...prev, leaving: true });
-  }, []);
-
-  // 목록과 상세의 스크롤을 분리해 검색어와 펼친 보고, 목록 위치를 유지한다.
-  useLayoutEffect(() => {
-    const head = origin.current;
-    if (!head) return;
-    const detail = detailRef.current;
-    if (focused && detail) detail.scrollTop = 0;
-    (focused ? backRef.current : head)?.focus({ preventScroll: true });
-    const title = detail?.querySelector<HTMLElement>(".admiral-task-head");
-    movePanelTitle(focused ? head : title, focused ? title : head);
-    if (!focused) origin.current = null;
-  }, [focused]);
-
-  const leaving = selection?.leaving === true;
-  useLayoutEffect(() => {
-    if (leaving) return afterPanelFade(detailRef.current, () => setSelection(prev => prev?.leaving ? null : prev));
-  }, [leaving]);
-
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1135,13 +1157,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       setExpandedObjectiveId(null);
       return;
     }
-    if (focused) return leaveTask();
     if (isEmbedded) {
       onEmbeddedClose?.();
       return;
     }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [expandedObjectiveId, focused, leaveTask, isDrawerViewport, isEmbedded, onEmbeddedClose]);
+  }, [expandedObjectiveId, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   usePopupDismiss({
     open: isEmbedded && railVisible,
@@ -1161,10 +1182,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       }
       if (expandedObjectiveId !== null) {
         setExpandedObjectiveId(null);
-        return;
-      }
-      if (focused) {
-        leaveTask();
         return;
       }
       onEmbeddedClose?.();
@@ -1195,8 +1212,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           : t(isSearching ? "admiral.rail.finished" : "admiral.rail.filterRecent")
   );
 
-  const observeListReport = useMemo(createReportObserver, []);
-  const observeDetailReport = useMemo(createReportObserver, []);
   const taskByDelegation = useMemo(() => {
     const map = new Map<string, string>();
     for (const task of [...(revealedPast ? [revealedPast.task] : []), ...historySearchTasks, ...tasks]) {
@@ -1205,95 +1220,101 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     return map;
   }, [revealedPast, historySearchTasks, tasks]);
 
-  // 묶음 보고는 작전마다 한 번씩 보이고, 그 작전에 속하는 위임만 연결한다.
-  const groupReportIds = useCallback((delegationIds: readonly string[]) => {
-    const byTask = new Map<string, string[]>();
-    for (const id of new Set(delegationIds)) {
-      const taskId = taskByDelegation.get(id);
-      if (!taskId) continue;
-      const ids = byTask.get(taskId) ?? [];
-      ids.push(id);
-      byTask.set(taskId, ids);
-    }
-    return byTask;
-  }, [taskByDelegation]);
-
-  // 스트리밍 델타마다 지난 보고 전체를 다시 분류하지 않는다.
-  const { reportsByTask, recordedTurns } = useMemo(() => {
-    const map = new Map<string, TaskReport[]>();
-    const turns = new Set<string>();
+  const reportByTask = useMemo(() => {
+    const map = new Map<string, TaskReport>();
     const add = (entry: AdmiralTranscriptEntry) => {
       if (entry.kind !== "text" || entry.planId || !entry.reportDelegationIds?.length || !entry.text.trim()) return;
-      if (entry.turnId) turns.add(entry.turnId);
-      for (const [taskId, ids] of groupReportIds(entry.reportDelegationIds)) {
-        const reports = map.get(taskId) ?? [];
-        reports.push({ id: entry.turnId ?? String(entry.seq), seq: entry.seq, text: entry.text, at: entry.at, ids });
-        map.set(taskId, reports);
+      const owners = new Map<string, string>();
+      for (const id of entry.reportDelegationIds) {
+        const taskId = taskByDelegation.get(id);
+        if (taskId && !owners.has(taskId)) owners.set(taskId, id);
+      }
+      for (const [taskId, delegationId] of owners) {
+        map.set(taskId, { seq: entry.seq, text: entry.text, at: entry.at, delegationId, shared: owners.size > 1 });
       }
     };
     // 대화에서 더 불러온 구간은 별도로 조회한 보고와 겹친다.
     const first = snap.transcript[0]?.seq ?? Infinity;
     for (const entry of snap.olderReports ?? []) if (entry.seq < first) add(entry);
     for (const entry of snap.transcript) add(entry);
-    for (const reports of map.values()) reports.reverse();
-    return { reportsByTask: map, recordedTurns: turns };
-  }, [snap.olderReports, snap.transcript, groupReportIds]);
+    return map;
+  }, [snap.olderReports, snap.transcript, taskByDelegation]);
 
-  const live = snap.live;
-  const liveIds = !live.planId && live.text && live.reportDelegationIds?.length && !(live.turnId && recordedTurns.has(live.turnId))
-    ? groupReportIds(live.reportDelegationIds) : null;
-  const renderTaskItem = (row: (typeof taskRows)[number], rowIndex: number, collapsed = true) => {
+  const renderTaskItem = (row: TaskRow) => {
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
-    const dotClass = taskDotClass(task, attention, branches);
-    const recorded = reportsByTask.get(task.id) ?? [];
-    const ids = liveIds?.get(task.id);
-    const reports: readonly TaskReport[] = ids
-      ? [{ id: live.turnId ?? "live", text: live.text, at: 0, ids }, ...recorded]
-      : recorded;
-    const conclusion = reports.length === 0 && collapsed && task.status === "completed" && !attention
-      ? taskConclusion(branches, language)
-      : null;
-    const holdReasonText = task.hold
-      ? (formatAdmiralAttentionReason(task.hold.reason, language) ?? task.hold.reason)
-      : null;
-    const upcomingCount = task.upcoming?.length ?? 0;
-    const subtext = holdReasonText
-      ? `${t("admiral.rail.holdTitle")} · ${holdReasonText}`
-      : upcomingCount > 0 && collapsed
-        ? `${t("admiral.rail.upcomingBadge", { n: upcomingCount })}${task.description ? ` · ${task.description}` : ""}`
-        : reports.length ? null : (conclusion ?? task.description);
+    const open = openTaskId === task.id;
+    const status = taskStatusView(row, language);
+    const report = reportByTask.get(task.id);
+    const reportLines = report && !report.shared ? admiralReportLines(report.text, language) : [];
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
       : timeText;
+    const upcomingCount = task.upcoming?.length ?? 0;
     const canRecall = task.archivedAt === undefined && (task.status === "active" || task.status === "attention" || upcomingCount > 0);
     const upcomingWaves = groupUpcomingWaves(task.upcoming);
+    const matchNote = isSearching ? queryMatch(row) : null;
+    const foldId = `${sectionIdBase}-task-${task.id}`;
 
-    const renderReport = (report: TaskReport, index: number) => {
-      const streaming = report.seq === undefined;
-      return (
-        <ActivityReport
-          key={index === 0 ? `latest:${report.id}` : report.seq}
-          report={report}
-          title={task.title}
-          time={reports.length > 1 && report.at ? formatAdmiralRelativeTime(report.at, language, now) : null}
-          language={language}
-          port={openUIOpen}
-          onLinked={handleClose}
-          observe={collapsed ? observeListReport : observeDetailReport}
-          eager={rowIndex + index < 3 || streaming}
-          header={(!collapsed || attention || streaming) && (
-            <AdmiralAutoReportHeader delegationIds={report.ids} delegationsById={delegationsById}
-              taskforces={state?.taskforces} streaming={streaming} receivedAt={undefined} language={language} />
-          )}
-        />
-      );
-    };
+    const asks = branches.flatMap((branch) => branch.openAsks);
+    const firstAsk = asks[0];
+    const attentionReason = branches.find((branch) => branch.attentionReason)?.attentionReason;
+    const branchSummary = branches.map((branch) => admiralSummaryLine(branch.directSummary, language)).find(Boolean);
+
+    // 접혀 있어도 정할 것과 그 단추는 보인다.
+    const needs: { readonly key: string; readonly text: string; readonly action: ReactNode }[] = [];
+    if (firstAsk) {
+      const question = firstAsk.ask.questions[0]?.text || formatAdmiralAttentionReason(firstAsk.ask.reason, language) || firstAsk.ask.reason;
+      needs.push({
+        key: firstAsk.ask.id,
+        text: asks.length > 1 ? `${question} · ${t("admiral.rail.moreAsks", { n: asks.length - 1 })}` : question,
+        action: (
+          <button
+            type="button"
+            className="admiral-task-decide-btn"
+            data-testid={`admiral-task-decide-${firstAsk.ask.id}`}
+            onClick={() => handleDecideAsk(firstAsk.delegationId, firstAsk.ask.id)}
+          >
+            {t("admiral.rail.action.decideShort")}
+          </button>
+        ),
+      });
+    }
+    if (task.hold) {
+      const reason = formatAdmiralAttentionReason(task.hold.reason, language) ?? task.hold.reason;
+      needs.push({
+        key: "hold",
+        text: upcomingCount > 0 ? `${reason} · ${t("admiral.rail.upcomingBadge", { n: upcomingCount })}` : reason,
+        action: <AdvanceWaveAction task={task} language={language} />,
+      });
+    }
+    // 정할 것 자리에 보고 첫 줄을 쓰면 요약은 그다음 줄부터 잇는다.
+    const leads = attention && needs.length === 0;
+    const summary = reportLines.slice(leads ? 1 : 0).join(" ")
+      || (task.status === "completed" && !attention ? taskConclusion(branches, language) : branchSummary)
+      || task.description;
+    if (leads) {
+      needs.push({
+        key: "reply",
+        text: reportLines[0] || formatAdmiralAttentionReason(attentionReason, language) || branchSummary || task.description,
+        action: report ? (
+          <button
+            type="button"
+            className="admiral-task-decide-btn"
+            data-testid={`admiral-task-reply-${task.id}`}
+            onClick={() => linkAdmiralReport({ seq: report.seq, delegationId: report.delegationId, title: task.title }, uncoverChat)}
+          >
+            {t("admiral.rail.action.replyInChat")}
+          </button>
+        ) : null,
+      });
+    }
+
     return (
       <div
         key={task.id}
-        className={`admiral-task-group${attention ? " is-attention" : ""}${isArchivedMatch ? " is-archived" : ""}`}
+        className={`admiral-task-group${open ? " is-open" : ""}${attention ? " is-attention" : ""}${isArchivedMatch ? " is-archived" : ""}`}
         data-admiral-task-item={task.id}
         data-task-status={task.status}
       >
@@ -1301,137 +1322,134 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           type="button"
           className="admiral-task-head"
           data-testid="admiral-task-row"
-          aria-expanded={!collapsed}
-          title={collapsed ? [task.title, subtext, metaLabel].filter(Boolean).join(" · ") : undefined}
-          onClick={event => {
-            if (!collapsed) return leaveTask();
-            origin.current = event.currentTarget;
-            setSelection({ id: task.id, leaving: false });
-          }}
+          aria-expanded={open}
+          aria-controls={foldId}
+          title={open ? undefined : [task.title, status.label, metaLabel].join(" · ")}
+          onClick={(event) => toggleTask(task.id, event.currentTarget)}
         >
-          <span className="admiral-task-emoji-wrap" aria-hidden="true">
-            <span className="admiral-task-emoji">{task.emoji}</span>
-            <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
-          </span>
-          <span className="admiral-task-head-text">
-            <span className="admiral-task-title-line">
-              <span className="admiral-task-title">{task.title}</span>
-              <span className="admiral-task-time">{metaLabel}</span>
-            </span>
-            {collapsed && subtext ? (
-              <span className="admiral-task-desc">{subtext}</span>
-            ) : null}
-          </span>
+          <span className={`admiral-rail-status-dot ${status.tone}`} aria-hidden="true" />
+          <span className="admiral-task-title">{markQuery(task.title, normalizedQuery)}</span>
+          <span className={`admiral-task-status ${status.tone}`}>{status.label}</span>
+          <span className="admiral-task-time">{metaLabel}</span>
           <span className="commodore-objective-panel-chevron" aria-hidden="true">
             <RowChevronGlyph />
           </span>
         </button>
+        {needs.map((need) => (
+          <div key={need.key} className="admiral-task-need">
+            <p title={open ? undefined : need.text}>{markQuery(need.text, normalizedQuery)}</p>
+            {need.action}
+          </div>
+        ))}
+        {matchNote ? <p className="admiral-task-match">{markQuery(matchNote, normalizedQuery)}</p> : null}
 
-        {!collapsed && (
-          <section className="admiral-task-info">
-            <h4>{t("admiral.rail.operationDetails")}</h4>
-            <p>{task.description}</p>
-            <AdmiralOperationHold task={task} language={language} />
-            {branches.length > 0 && <h4>{language === "ko" ? "담당 사령관과 목표" : "Commodores and objectives"}</h4>}
-          <ul className="admiral-task-owners" aria-label={t("admiral.rail.delegationsHeading")}>
-            {branches.map((branch) => {
-              const firstAsk = branch.openAsks[0];
-              const directPreview = branch.objectives.length === 0
-                ? (branch.allExcluded
+        <ObjectiveSectionFold id={foldId} open={open}>
+          <section className="admiral-task-info" aria-label={task.title}>
+            <p className="admiral-task-summary">{summary}</p>
+            {report ? (
+              <button
+                type="button"
+                className="admiral-task-report-link"
+                data-testid={`admiral-task-report-${task.id}`}
+                onClick={() => handleViewReport(report.seq)}
+              >
+                <ChatGlyph />
+                {t("admiral.rail.action.viewReport", { time: reportTime(report.at, language, now) })}
+              </button>
+            ) : null}
+            {branches.length > 0 && <h4>{t("admiral.rail.ownersHeading")}</h4>}
+            <ul className="admiral-task-owners" aria-label={t("admiral.rail.delegationsHeading")}>
+              {branches.map((branch) => {
+                const branchAsk = branch.openAsks.find((ask) => ask !== firstAsk);
+                const directPreview = branch.allExcluded
                   ? t("admiral.status.excluded")
-                  : (admiralSummaryLine(branch.attentionReason, language)
-                    || admiralSummaryLine(branch.directSummary, language)
-                    || admiralSummaryLine(branch.latestReply, language)
-                    || delegationStatusLabel(branch.status, language)))
-                : null;
-              return (
-                <li
-                  key={branch.commodoreId}
-                  className="admiral-task-branch"
-                  data-admiral-branch-commodore={branch.commodoreId}
-                >
-                  <div className="admiral-task-commodore-row">
-                    <button
-                      type="button"
-                      className="admiral-task-commodore-link"
-                      onClick={() => {
-                        if (branch.targetKind === "taskforce" && branch.taskforceId) {
-                          if (nav?.openTaskforce) {
-                            nav.openTaskforce(branch.taskforceId);
-                            return;
-                          }
-                          if (isEmbedded) onEmbeddedClose?.();
-                          else if (isDrawerViewport) closeAdmiralRailDrawer();
-                          openTaskforce(branch.taskforceId);
-                        } else if (nav?.openCommodore) {
-                          nav.openCommodore(branch.commodoreId);
-                        } else {
-                          if (isEmbedded) onEmbeddedClose?.();
-                          else if (isDrawerViewport) closeAdmiralRailDrawer();
-                          openCommodoreConversation(branch.commodoreId);
-                        }
-                      }}
-                    >
-                      {branch.targetKind === "taskforce" ? (
-                        <TaskforceStack
-                          members={branch.taskforceMemberIds ?? (branch.taskforceId ? taskforceMembersById.get(branch.taskforceId) : undefined) ?? []}
-                          size={22}
-                        />
-                      ) : (
-                        <KeyedAvatar
-                          avatarKey={commodoreAvatarKey(branch.commodoreId)}
-                          role="commodore"
-                          state={branchMongleState(branch)}
-                          size={22}
-                          label={branch.commodoreAlias}
-                          decorative
-                          className="admiral-task-commodore-avatar"
-                        />
-                      )}
-                      <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
-                    </button>
-
-                    {firstAsk ? (
+                  : branch.objectives.length === 0 && branches.length > 1
+                    ? (admiralSummaryLine(branch.attentionReason, language)
+                      || admiralSummaryLine(branch.directSummary, language)
+                      || admiralSummaryLine(branch.latestReply, language)
+                      || delegationStatusLabel(branch.status, language))
+                    : null;
+                return (
+                  <li
+                    key={branch.commodoreId}
+                    className="admiral-task-branch"
+                    data-admiral-branch-commodore={branch.commodoreId}
+                  >
+                    <div className="admiral-task-commodore-row">
                       <button
                         type="button"
-                        className="admiral-task-decide-btn"
-                        data-testid={`admiral-task-decide-${firstAsk.ask.id}`}
-                        onClick={() => handleDecideAsk(firstAsk.delegationId, firstAsk.ask.id)}
+                        className="admiral-task-commodore-link"
+                        onClick={() => {
+                          if (branch.targetKind === "taskforce" && branch.taskforceId) {
+                            if (nav?.openTaskforce) {
+                              nav.openTaskforce(branch.taskforceId);
+                              return;
+                            }
+                            uncoverChat();
+                            openTaskforce(branch.taskforceId);
+                          } else if (nav?.openCommodore) {
+                            nav.openCommodore(branch.commodoreId);
+                          } else {
+                            uncoverChat();
+                            openCommodoreConversation(branch.commodoreId);
+                          }
+                        }}
                       >
-                        {t("admiral.rail.action.decideShort")}
-                      </button>
-                    ) : directPreview ? (
-                      <span
-                        className="admiral-task-direct-preview"
-                        title={directPreview}
-                      >
-                        {directPreview}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {branch.objectives.length > 0 ? (
-                    <ul className="admiral-task-objectives">
-                      {branch.objectives.map((objective) => (
-                        <li
-                          key={objective.objectiveId}
-                          className="admiral-task-objective-item"
-                          data-admiral-objective-item={objective.objectiveId}
-                        >
-                          <AdmiralCompactObjectiveRow
-                            objective={objective}
-                            liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
-                            language={language}
-                            onOpen={() => handleOpenObjective(objective.objectiveId)}
+                        {branch.targetKind === "taskforce" ? (
+                          <TaskforceStack
+                            members={branch.taskforceMemberIds ?? (branch.taskforceId ? taskforceMembersById.get(branch.taskforceId) : undefined) ?? []}
+                            size={22}
                           />
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
+                        ) : (
+                          <KeyedAvatar
+                            avatarKey={commodoreAvatarKey(branch.commodoreId)}
+                            role="commodore"
+                            state={branchMongleState(branch)}
+                            size={22}
+                            label={branch.commodoreAlias}
+                            decorative
+                            className="admiral-task-commodore-avatar"
+                          />
+                        )}
+                        <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
+                      </button>
+
+                      {branchAsk ? (
+                        <button
+                          type="button"
+                          className="admiral-task-decide-btn"
+                          data-testid={`admiral-task-decide-${branchAsk.ask.id}`}
+                          onClick={() => handleDecideAsk(branchAsk.delegationId, branchAsk.ask.id)}
+                        >
+                          {t("admiral.rail.action.decideShort")}
+                        </button>
+                      ) : directPreview ? (
+                        <span className="admiral-task-direct-preview" title={directPreview}>{directPreview}</span>
+                      ) : null}
+                    </div>
+
+                    {branch.objectives.length > 0 ? (
+                      <ul className="admiral-task-objectives">
+                        {branch.objectives.map((objective) => (
+                          <li
+                            key={objective.objectiveId}
+                            className="admiral-task-objective-item"
+                            data-admiral-objective-item={objective.objectiveId}
+                          >
+                            <AdmiralCompactObjectiveRow
+                              objective={objective}
+                              liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
+                              language={language}
+                              onOpen={() => handleOpenObjective(objective.objectiveId)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
             {upcomingWaves.length > 0 ? (
               <div className="admiral-operation-upcoming" data-testid="admiral-operation-upcoming">
                 <h4>{t("admiral.rail.upcomingHeading")}</h4>
@@ -1474,8 +1492,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               </div>
             ) : null}
           </section>
-        )}
-        {reports.map(renderReport)}
+        </ObjectiveSectionFold>
       </div>
     );
   };
@@ -1531,11 +1548,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         <div ref={embeddedSurfaceRef} className="commodore-objective-panel-stage admiral-activity-stage">
           <div className="commodore-objective-panel-search-wrap admiral-activity-search panel-fade" inert={detailOpen} data-hidden={detailOpen}>
             <div className="commodore-objective-panel-top-row">
-              <div className="admiral-navigation">
-                <button type="button" className="admiral-all panel-fade" ref={backRef} inert={!focused} data-hidden={!focused} onClick={leaveTask}>
-                  <RowChevronGlyph />{language === "ko" ? "전체 작전" : "All operations"}
-                </button>
-                <div className="commodore-objective-panel-search panel-fade" inert={focused} data-hidden={focused}>
+                <div className="commodore-objective-panel-search">
                   <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
                   <input
                     type="search"
@@ -1559,7 +1572,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                     {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
                   </button>
                 </div>
-              </div>
               {closeButton(listCloseRef)}
             </div>
             {filterOpen ? (
@@ -1593,7 +1605,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </div>
 
           <div className="commodore-objective-panel-stage panel-fade" data-hidden={detailOpen}>
-            <div ref={listContainerRef} className="commodore-objective-panel-list admiral-pane panel-fade" inert={detailOpen || focused} data-hidden={focused}>
+            <div ref={listContainerRef} className="commodore-objective-panel-list admiral-pane" inert={detailOpen}>
               <div className="commodore-objective-panel-list-content">
                 {visibleCount === 0 ? (
                   <div className="admiral-panel-empty-wrap">
@@ -1615,7 +1627,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("attention")}
                         onToggle={() => toggleSection("attention")}
                       >
-                        {attentionRows.map((row, index) => renderTaskItem(row, index))}
+                        {attentionRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1627,7 +1639,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("active")}
                         onToggle={() => toggleSection("active")}
                       >
-                        {activeRows.map((row, index) => renderTaskItem(row, index))}
+                        {activeRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1648,7 +1660,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("recent")}
                         onToggle={() => toggleSection("recent")}
                       >
-                        {recentRows.map((row, index) => renderTaskItem(row, index))}
+                        {recentRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
                   </>
@@ -1675,12 +1687,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                     </span>
                   </div>
                 ) : null}
-              </div>
-            </div>
-            <div ref={detailRef} className="commodore-objective-panel-list admiral-pane panel-fade"
-              inert={detailOpen || !focused} data-hidden={!focused}>
-              <div className="commodore-objective-panel-list-content">
-                {selected && renderTaskItem(selected, 0, false)}
               </div>
             </div>
           </div>

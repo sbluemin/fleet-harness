@@ -562,39 +562,28 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       turnId: "combined", reportDelegationIds: [delA.id, delB.id, delDirect.id],
       text: "두 점검을 마쳤어요.\n\n추가 조치가 필요 없어요.",
     };
-    act(() => {
-      emit({ op: "live", event: { kind: "text-delta", ...combined } });
-    });
     const active = host.querySelector('[data-admiral-task-item="task-active"]')!;
     const recent = host.querySelector('[data-admiral-task-item="task-recent"]')!;
-    expect(active.textContent).toContain("추가 조치가 필요 없어요.");
-    expect(active.querySelector(".admiral-report-reply")).toBeNull();
     act(() => {
       emit({ op: "transcript", entry: { kind: "text", seq: 13, at: baseNow, ...combined } });
       emit({ op: "transcript", entry: {
-        kind: "text", seq: 14, at: baseNow, text: "배포 기록도 보관했어요.", reportDelegationIds: [delDirect.id],
+        kind: "text", seq: 14, at: baseNow, text: "배포 기록도 보관했어요.\n\n| 기록 | 자리 |\n|---|---|\n| 배포 | 보관함 |", reportDelegationIds: [delDirect.id],
       } });
     });
-    for (const item of [active, recent]) {
-      expect(item.textContent?.match(/추가 조치가 필요 없어요\./g)).toHaveLength(1);
-    }
+    // The full report stays in the chat. The panel keeps a short summary and the way back to it.
+    expect(active.textContent + recent.textContent!).not.toContain("추가 조치가 필요 없어요.");
+    const rowOf = (item: Element) => item.querySelector<HTMLButtonElement>('[data-testid="admiral-task-row"]')!;
+    act(() => { rowOf(recent).click(); });
     expect(recent.textContent).toContain("배포 기록도 보관했어요.");
-    // Reply to the older report from the second operation, preserving the draft and its own delegation.
-    const draft = readAdmiralDraft();
-    draft.set({ text: "다음 배포는요?", references: [] });
-    cleanups.push(() => {
-      draft.setReport(null);
-      draft.set({ text: "", references: [] });
-    });
-    const replies = recent.querySelectorAll<HTMLButtonElement>(".admiral-report-reply");
-    expect(replies).toHaveLength(2);
-    act(() => { replies[1]!.click(); });
-    expect(isAdmiralRailVisible(readAdmiralSnapshot(), false)).toBe(false);
-    expect(draft.read()).toMatchObject({
-      text: "다음 배포는요?",
-      report: { seq: 13, delegationId: delDirect.id, title: expiringTask.title },
-    });
-    act(() => { setAdmiralRailOpen(true, false); });
+    expect(recent.textContent).not.toContain("보관함");
+    act(() => { recent.querySelector<HTMLButtonElement>('[data-testid="admiral-task-report-task-recent"]')!.click(); });
+    expect(readAdmiralSnapshot().requestedReport?.seq).toBe(14);
+    // Opening another operation folds this one.
+    act(() => { rowOf(active).click(); });
+    expect([rowOf(active), rowOf(recent)].map((row) => row.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    act(() => { active.querySelector<HTMLButtonElement>('[data-testid="admiral-task-report-task-active"]')!.click(); });
+    expect(readAdmiralSnapshot().requestedReport?.seq).toBe(13);
+    act(() => { rowOf(active).click(); });
 
     // 2. Deduplicates same objective under same Commodore and shows latest progress (2/3)
     const activeRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
@@ -603,8 +592,6 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const objItems = host.querySelectorAll(`[data-admiral-objective-item="${objId}"]`);
     expect(objItems).toHaveLength(1);
     expect(objItems[0]?.textContent).toContain("2/3");
-
-    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
 
     // 3. Auto-hides expiringTask once 24h elapses on an open screen, and delegation reveal still surfaces it
     act(() => {
@@ -670,11 +657,9 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).toBeNull();
     act(() => { openAdmiralDelegationInRail("del-b", false); });
     act(() => { vi.advanceTimersByTime(32); });
-    const focusedTask = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-active"]');
+    const focusedTask = host.querySelector('[data-admiral-task-item="task-active"]');
     expect(focusedTask?.querySelector('[data-testid="admiral-task-row"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(focusedTask?.querySelector('[data-admiral-branch-commodore]')).not.toBeNull();
-    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
-
     // 7b. Section accordion collapse ("active" & "recent") persists to device storage,
     // survives unmount/remount, and delegation reveal expands only the owning section.
     const freshCompletedTask: AdmiralTask = {
@@ -920,9 +905,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(listEl.scrollTop).toBe(180);
 
-    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
-    expect(document.activeElement).toBe(taskRowBtn);
-    expect(listEl.scrollTop).toBe(180);
+    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("true");
     expect(panel.getAttribute("data-panel-mode")).toBe("list");
   });
 
@@ -1473,22 +1456,50 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
 
     const rowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-held"] [data-testid="admiral-task-row"]')!;
-    expect(rowBtn.textContent).toContain("앞 진 위임이 취소됨");
+    const held = rowBtn.closest("[data-admiral-task-item]")!;
+    // The reason and the action stay visible while the row is folded.
+    expect(rowBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(held.textContent).toContain("앞 진 위임이 취소됨");
+    const advanceBtn = held.querySelector<HTMLButtonElement>('[data-testid="admiral-advance-btn-task-held"]')!;
+    expect(advanceBtn).not.toBeNull();
     act(() => { rowBtn.click(); });
+    expect(held.textContent).toContain("다음 진 대기");
+    expect(held.textContent).toContain("물결");
+    expect(held.textContent).toContain("요금 안내 화면");
 
-    const detail = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
-    expect(detail.textContent).toContain("작전 정보");
-    expect(detail.textContent).toContain("다음 진 대기");
-    expect(detail.textContent).toContain("물결");
-    expect(detail.textContent).toContain("요금 안내 화면");
-
-    const advanceBtn = detail.querySelector<HTMLButtonElement>('[data-testid="admiral-advance-btn-task-held"]')!;
     await act(async () => {
       advanceBtn.click();
       await Promise.resolve();
     });
     expect(advanceCalls).toEqual(["task-held"]);
     expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
+
+    // A question written only in the report is answered from the folded row, against this operation's own delegation.
+    const stopped = (id: string, taskId: string): AdmiralDelegation => ({
+      id, taskId, commodoreId: "comm-2", commodoreAlias: "물결", request: "시안", status: "failed", needsAttention: true,
+      attentionReason: "시안 · stopped", createdAt: 1000, updatedAt: 3000,
+    });
+    const stoppedTask: AdmiralTask = {
+      id: "task-stopped", title: "알림 화면", description: "시안", emoji: "🔔", delegationIds: ["del-stopped"],
+      sourceMessageSeqs: [], status: "attention", createdAt: 1000, updatedAt: 3000,
+    };
+    act(() => {
+      emit({ op: "state", state: makeState({
+        tasks: [{ ...stoppedTask, id: "task-other", delegationIds: ["del-other"] }, stoppedTask],
+        delegations: [stopped("del-other", "task-other"), stopped("del-stopped", "task-stopped")],
+      }) });
+      emit({ op: "transcript", entry: {
+        kind: "text", seq: 21, at: 3000, text: "두 시안을 골라 주세요.", reportDelegationIds: ["del-other", "del-stopped"],
+      } });
+    });
+    const draft = readAdmiralDraft();
+    draft.set({ text: "쓰던 글", references: [] });
+    cleanups.push(() => {
+      draft.setReport(null);
+      draft.set({ text: "", references: [] });
+    });
+    act(() => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-task-reply-task-stopped"]')!.click(); });
+    expect(draft.read()).toMatchObject({ text: "쓰던 글", report: { seq: 21, delegationId: "del-stopped", title: "알림 화면" } });
   });
 
   it("hands planning over via nav.openPlanning, never as a second screen inside the conversation, and offers to resume it", async () => {

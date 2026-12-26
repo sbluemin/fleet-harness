@@ -29,3 +29,16 @@ export function admiralSummaryLines(text: string | null | undefined, language: A
 export function admiralSummaryLine(text: string | null | undefined, language: AdmiralLanguage): string {
   return admiralSummaryLines(text, language).join(" · ");
 }
+
+/** 문장 뒤에 따로 선 링크. 요약에서는 누를 수 없어 글자만 남으면 앞 문장에 섞인다. */
+const TRAILING_LINK_RE = /(^|[.!?…]\s+)\[[^\]]+\]\([^)]*\)(?:\s*\([^)]*\))?\s*$/u;
+
+/** 보고 본문에서 표·제목·따로 선 링크를 뺀 줄. 전문은 채팅에서만 본다. */
+export function admiralReportLines(text: string, language: AdmiralLanguage): string[] {
+  const prose = admiralReplyBody(text)
+    .split("\n")
+    .filter((line) => !/^\s*(?:\||#{1,6}\s|[-*_=]{3,}\s*$|\*\*[^*]+\*\*\s*:?\s*$)/u.test(line))
+    .map((line) => line.replace(TRAILING_LINK_RE, "$1"))
+    .join("\n");
+  return admiralSummaryLines(prose, language);
+}

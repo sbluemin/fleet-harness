@@ -3,17 +3,18 @@ import type { AdmiralTask } from "@fleet-console/protocol/features/admiral/share
 import { ADMIRAL_CONNECTION_CHANGED, advanceAdmiralOperation } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
-/** 앞 진이 막혀 멈춘 작전 — 사람이 다음 진을 보낸다. 작전 패널과 승인 목록이 함께 쓴다. */
-export function AdmiralOperationHold({ task, language, onEnded }: {
+interface AdmiralOperationHoldProps {
   readonly task: AdmiralTask;
   readonly language: AdmiralLanguage;
   /** 다른 곳에서 먼저 풀린 멈춤 — 이 칸은 곧 걷히므로 부르는 표면이 말한다. */
   readonly onEnded?: () => void;
-}) {
+}
+
+/** 다음 진 보내기 — 작전 패널의 행과 승인 목록이 같은 요청과 오류 문구를 쓴다. */
+export function useAdmiralOperationAdvance({ task, language, onEnded }: AdmiralOperationHoldProps) {
   const t = getAdmiralT(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!task.hold) return null;
   const advance = async () => {
     if (busy) return;
     setBusy(true);
@@ -25,6 +26,15 @@ export function AdmiralOperationHold({ task, language, onEnded }: {
     if (ended && onEnded) onEnded();
     else setError(t(ended ? "admiral.rail.holdNotHeld" : "admiral.rail.holdAdvanceFailed"));
   };
+  return { busy, error, advance };
+}
+
+/** 앞 진이 막혀 멈춘 작전 — 사람이 다음 진을 보낸다. 승인 목록이 쓴다. */
+export function AdmiralOperationHold(props: AdmiralOperationHoldProps) {
+  const { task, language } = props;
+  const t = getAdmiralT(language);
+  const { busy, error, advance } = useAdmiralOperationAdvance(props);
+  if (!task.hold) return null;
   return (
     <div className="admiral-operation-hold" data-testid="admiral-operation-hold">
       <div className="admiral-operation-hold-copy">

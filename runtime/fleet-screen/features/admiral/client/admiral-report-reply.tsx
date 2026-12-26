@@ -8,17 +8,20 @@ interface ReportReplyProps extends AdmiralDraftReport {
   readonly onLinked?: () => void;
 }
 
+/** 보고를 입력창에 연결하고 채팅의 그 보고로 간다. 보내는 중이면 연결하지 않는다. */
+export function linkAdmiralReport(report: AdmiralDraftReport, onLinked?: () => void): void {
+  const draft = readAdmiralDraft();
+  if (draft.read().sending) return;
+  setAdmiralComposing("chat");
+  draft.setReport(report);
+  setAdmiralError(null);
+  onLinked?.();
+  focusAdmiralComposer();
+}
+
 export function AdmiralReportReplyButton({ seq, delegationId, title, language, showTitle, onLinked }: ReportReplyProps) {
   const t = getAdmiralT(language);
-  const link = () => {
-    const draft = readAdmiralDraft();
-    if (draft.read().sending) return;
-    setAdmiralComposing("chat");
-    draft.setReport({ seq, delegationId, title });
-    setAdmiralError(null);
-    onLinked?.();
-    focusAdmiralComposer();
-  };
+  const link = () => linkAdmiralReport({ seq, delegationId, title }, onLinked);
   return (
     <button type="button" className="admiral-report-reply" onClick={link} title={title}>
       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
