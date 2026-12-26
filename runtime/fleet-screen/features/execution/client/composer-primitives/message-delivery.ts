@@ -13,7 +13,7 @@ type Attempt = {
   prepared: boolean;
 };
 type Phase = "sending" | "checking" | "offline" | "unknown" | "missing" | "accepted" | "rejected" | "saved";
-type View = { phase: Phase; text: string };
+type View = { phase: Phase; text: string; checking?: boolean };
 export class DeliveryDismissed extends Error {}
 export class DeliveryReturned extends DeliveryDismissed {}
 
@@ -42,8 +42,8 @@ function createDelivery(server: ServerStore, room: string) {
   let active = false;
   let interrupted = !!current;
 
-  function show(phase: Phase | null) {
-    view = phase ? { phase, text: String(current?.body.text ?? "") } : savedView();
+  function show(phase: Phase | null, checking = false) {
+    view = phase ? { phase, text: String(current?.body.text ?? ""), ...(checking && { checking }) } : savedView();
     for (const notify of listeners) notify();
   }
 
@@ -86,7 +86,9 @@ function createDelivery(server: ServerStore, room: string) {
     active = true;
     // A background probe keeps the same controls. Removing them even for a
     // single layout can clamp a short drawer's scroll position.
-    if (!background || view?.phase !== "offline") show(send ? "sending" : "checking");
+    if (!send && view?.phase === "offline") {
+      if (!background) show("offline", true);
+    } else show(send ? "sending" : "checking");
     const slow = send ? setTimeout(() => { if (current === item) show("checking"); }, 800) : undefined;
     try {
       const receipt = await query(item);

@@ -305,7 +305,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         recordCardInstruction(cardDraftKey(commodoreId, id), receipt, server);
       }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
-      followEnd(list.current);
+      if (followTop.current !== null) followEnd(list.current);
     } catch (caught) {
       if (caught instanceof DeliveryDismissed) return;
       setError(t("commandBoard.error.sendFailed", { code: caught instanceof Error ? caught.message : "failed" }));

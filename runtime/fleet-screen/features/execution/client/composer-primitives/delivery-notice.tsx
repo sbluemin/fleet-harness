@@ -27,7 +27,7 @@ export function DeliveryNotice({ delivery, language, openChat, hasDraft }: {
       {t(restoreDraft ? "composer.delivery.restore" : "composer.delivery.save")}
     </button>}
     {(phase === "missing" || phase === "saved") && <button type="button" onClick={delivery.retry}>{t("composer.delivery.retry")}</button>}
-    {(phase === "offline" || phase === "unknown") && <button type="button" onClick={delivery.check}>{t("composer.delivery.check")}</button>}
-    {phase !== "checking" && phase !== "missing" && phase !== "saved" && <button type="button" aria-label={t("composer.notice.dismiss")} onClick={delivery.dismiss}>×</button>}
+    {(phase === "offline" || phase === "unknown") && <button type="button" disabled={view.checking} onClick={delivery.check}>{t("composer.delivery.check")}</button>}
+    {phase !== "checking" && phase !== "missing" && phase !== "saved" && <button type="button" disabled={view.checking} aria-label={t("composer.notice.dismiss")} onClick={delivery.dismiss}>×</button>}
   </div>;
 }
