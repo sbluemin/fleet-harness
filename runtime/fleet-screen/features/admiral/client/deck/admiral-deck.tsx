@@ -134,6 +134,8 @@ interface ShownLine {
   readonly id: string;
   readonly by: AdmiralPlanLine["by"];
   readonly crewId?: string | undefined;
+  /** 사람이 한 사령관에게 한 말은 그 사령관 위에 뜬다. */
+  readonly to?: string | undefined;
   readonly text: string;
   readonly failed?: boolean;
 }
@@ -248,7 +250,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     if (line.status === "thinking") return [];
     const text = line.by === "admiral" ? withoutQuestion(line.text, question) : line.text;
     if (!text && line.status !== "failed") return [];
-    return [{ id: line.id, by: line.by, crewId: line.commodoreId, text, ...(line.status === "failed" ? { failed: true } : {}) }];
+    return [{ id: line.id, by: line.by, crewId: line.commodoreId, ...(line.by === "person" && line.to ? { to: line.to } : {}), text, ...(line.status === "failed" ? { failed: true } : {}) }];
   });
   if (streaming) lines.push({ id: "live", by: "admiral", text: streaming });
   const admiralThinks = open && !streaming && !sailing && thinking.size === 0 && (waitingFirst || snap.state?.run.phase === "turn");
@@ -606,7 +608,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
             data-by={line.by}
             data-failed={line.failed || undefined}
             data-last={index === lines.length - 1 || undefined}
-            style={{ "--at": centers[line.by === "commodore" ? line.crewId ?? "" : line.by] ?? 0.5, "--tone": toneVar(line) } as CSSProperties}
+            style={{ "--at": centers[line.to ?? (line.by === "commodore" ? line.crewId ?? "" : line.by)] ?? 0.5, "--tone": toneVar(line) } as CSSProperties}
           >
             {line.by === "person" ? null : <b>{line.by === "admiral" ? t("admiral") : crewName(line.crewId)}</b>}
             <p>{line.failed ? t("silent") : line.text}</p>
