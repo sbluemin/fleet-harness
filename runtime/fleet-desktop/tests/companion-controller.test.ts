@@ -1237,6 +1237,39 @@ describe("companion controller: default off, overlay visibility, click-through, 
       chat.win.hide();
       vi.advanceTimersByTime(2_100);
       expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.talk({ event: { type: "close" } });
+
+      // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const lateDrawnSeq = targets.at(-1)!.hop!.seq;
+      vi.advanceTimersByTime(1_800);
+      controller.chatHop({ phase: "drawn", seq: lateDrawnSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      expect(lastShape()?.[0]?.width).toBe(1920);
+      controller.chatHop({ phase: "landed", seq: lateDrawnSeq });
+      expect(targets.at(-1)!.hop?.phase).toBe("idle");
+      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
+      controller.talk({ event: { type: "close" } });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      vi.advanceTimersByTime(100);
+
+      // Drawn arriving past the initial 2s limit (3.0s) still arms a fresh 2s recovery timer if landed never arrives.
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const slowSeq = targets.at(-1)!.hop!.seq;
+      vi.advanceTimersByTime(3_000);
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.chatHop({ phase: "drawn", seq: slowSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      vi.advanceTimersByTime(1_500);
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      vi.advanceTimersByTime(600);
+      expect(targets.at(-1)!.hop?.phase).toBe("idle");
+      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
+      controller.talk({ event: { type: "close" } });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      vi.advanceTimersByTime(100);
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -2647,11 +2680,26 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
-    resolveCapture!(4242);
+    const lastHopSeq = () => (
+      emitted.filter((e) => e.topic === "companion.chatTargetChanged").at(-1)?.payload as { hop?: { seq: number } } | undefined
+    )?.hop?.seq;
+    const pendingSeq = lastHopSeq()!;
+    let drawnResolved = false;
+    const drawnPromise = Promise.resolve(macController.chatHop({ phase: "drawn", seq: pendingSeq })).then(() => {
+      drawnResolved = true;
+    });
     await new Promise((r) => setTimeout(r, 15));
+    expect(drawnResolved).toBe(false);
+    expect(macController.getState().chatAvatarHeld).toBe(false);
+    resolveCapture!(4242);
+    await drawnPromise;
     expect(order).toEqual(["captureStart", "focus"]);
+    expect(macController.getState().chatAvatarHeld).toBe(true);
+    macController.chatHop({ phase: "landed", seq: pendingSeq });
 
     macController.talk({ event: { type: "close" } });
+    macController.chatHop({ phase: "gone", seq: lastHopSeq()! });
+    await new Promise((r) => setTimeout(r, 90));
     expect(restoredPids).toEqual([4242]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset

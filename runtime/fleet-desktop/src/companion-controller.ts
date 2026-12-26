@@ -85,7 +85,7 @@ const DECK_FOLD_LIMIT_MS = 700;
 /** 채팅 열기 아바타 이동이 끝나지 않아도 창 모양을 카드로 되돌리는 한도. */
 const CHAT_HOP_LIMIT_MS = 2_000;
 /** 채팅이 닫힐 때 제독 아바타가 돌아오기까지. 안쪽이 먼저 알리면 바로 거둔다. */
-const CHAT_FOLD_LIMIT_MS = 700;
+const CHAT_FOLD_LIMIT_MS = 1_100;
 const MACOS_OVERLAY_POINTER_POLL_MS = 50;
 const MACOS_OVERLAY_POINTER_IDLE_1_MS = 200;
 const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
@@ -103,6 +103,8 @@ const CHAT_IDLE_MS = 20_000;
 const CONSOLE_HANDOFF_MS = 2_000;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
+/** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 2장 합성(DRAWN_MS)에 여유를 더한다. */
+const MAC_CHAT_SHOWN_MS = 68;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
 const WORDS_HANDOFF_MS = 200;
 /** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
@@ -284,8 +286,8 @@ export interface CompanionController {
   resizeChat(input: CompanionResizeChatInput): { readonly ok: true };
   /** 채팅 카드를 끌어 옮기고 있다. */
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
-  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
-  chatHop(input: CompanionChatHopInput): { readonly ok: true };
+  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
+  chatHop(input: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }>;
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
   /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. */
@@ -546,6 +548,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatHoldResolve: (() => void) | null = null;
+  /** 전면 앱 선캡처 대기로 창 표시(`show()`)가 아직 미뤄져 있는지. */
+  let chatPresentPending = false;
+  /** 창 표시 전에 도착한 `drawn` 이동 순번. `presentChat`이 창을 띄운 직후 인계를 이어 간다. */
+  let chatDrawnPendingShow = -1;
+  /** 채팅 창을 띄운 때와 투명함을 걷은 때 가운데 나중. */
+  let chatShownAt = 0;
   let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
   let closeReleases = false;
@@ -959,6 +968,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHopTimer = null;
     if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
     chatHoldTimer = null;
+    chatDrawnPendingShow = -1;
+    if (chatHoldResolve !== null) {
+      const resolve = chatHoldResolve;
+      chatHoldResolve = null;
+      resolve();
+    }
     if (chatFoldTimer !== null) clearTimeout(chatFoldTimer);
     chatFoldTimer = null;
     if (chatHideTimer !== null) clearTimeout(chatHideTimer);
@@ -982,6 +997,24 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     anchor: chatAnchor,
   });
 
+  const armChatHopTimer = (): void => {
+    if (chatHopTimer !== null) clearTimeout(chatHopTimer);
+    chatHopTimer = setTimeout(() => {
+      chatHopTimer = null;
+      if (chatHopPhase !== "open") return;
+      const visible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      // 앱을 켠 뒤 처음에는 3D의 첫 장이 오래 걸릴 수 있다. 창이 제독을 그렸다고 알릴 때까지 바탕화면의 제독이 서 있는다.
+      if (visible && !chatHopDrawn) return;
+      chatHopPhase = "idle";
+      chatHopDrawn = visible;
+      chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;
+      if (platform === "win32") stopChatHits();
+      applyChatHits();
+      emitChatTargetChanged();
+      emitStateChanged();
+    }, CHAT_HOP_LIMIT_MS);
+  };
+
   const startOpenChatHop = (resumingClose: boolean): void => {
     clearChatHopTimers();
     closeReleases = false;
@@ -994,18 +1027,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatHopDrawn = true;
       chatAvatarHeld = true;
     }
-    chatHopTimer = setTimeout(() => {
-      chatHopTimer = null;
-      if (chatHopPhase !== "open") return;
-      const visible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
-      chatHopPhase = "idle";
-      chatHopDrawn = visible;
-      chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;
-      if (platform === "win32") stopChatHits();
-      applyChatHits();
-      emitChatTargetChanged();
-      emitStateChanged();
-    }, CHAT_HOP_LIMIT_MS);
+    armChatHopTimer();
     if (platform === "win32" && chatOpen) startChatHits();
   };
 
@@ -1388,6 +1410,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatVeilTimer === null) return;
     clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
+    chatShownAt = now();
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") emitStateChanged();
   };
@@ -1395,6 +1418,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const destroyChatWindow = (): void => {
     if (chatIdleTimer !== null) clearTimeout(chatIdleTimer);
     chatIdleTimer = null;
+    chatPresentPending = false;
     stopFold();
     stopChatHits();
     unveilChat();
@@ -1737,6 +1761,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     next = stepAdmiralTalk({ ...talk, ways: false }, { type: restoreFocus ? "close" : "console" }),
   ): void => {
     chatShowGeneration += 1;
+    chatPresentPending = false;
     clearPendingSelection();
     stopFold();
     const wasOpen = chatOpen;
@@ -1802,10 +1827,55 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  /** 채팅 창이 보인 상태에서 `drawn` 인계를 마무리하고(필요하면 macOS 합성 대기) 대기 중인 약속을 푼다. */
+  const completeChatHopDrawn = (seq: number): Promise<{ readonly ok: true }> | { readonly ok: true } => {
+    chatDrawnPendingShow = -1;
+    if (chatHopTimer !== null) {
+      clearTimeout(chatHopTimer);
+      chatHopTimer = null;
+    }
+    unveilChat();
+    chatHopDrawn = true;
+    // macOS에서 막 보인 창은 아직 화면에 없을 수 있다. 글을 받을 준비가 먼저 끝나 이미 드러낸 창도 같다.
+    const holdMs = platform === "darwin" ? Math.min(MAC_CHAT_SHOWN_MS, chatShownAt + MAC_CHAT_SHOWN_MS - now()) : 0;
+    const finishHold = (): void => {
+      const done = chatHoldResolve;
+      chatHoldResolve = null;
+      if (seq === chatHopSeq && chatOpen && talk.form === "chat") {
+        chatAvatarHeld = overlayVisible && !snoozed;
+        if (chatHopPhase === "open") armChatHopTimer();
+        emitStateChanged();
+      }
+      done?.();
+    };
+    if (holdMs > 0) {
+      if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
+      if (chatHoldResolve !== null) {
+        // 창 표시 전부터 이미 기다리던 약속을 그대로 이어 받는다.
+        chatHoldTimer = setTimeout(() => {
+          chatHoldTimer = null;
+          finishHold();
+        }, holdMs);
+        return { ok: true };
+      }
+      return new Promise<{ readonly ok: true }>((resolve) => {
+        chatHoldResolve = () => resolve({ ok: true });
+        chatHoldTimer = setTimeout(() => {
+          chatHoldTimer = null;
+          finishHold();
+        }, holdMs);
+      });
+    }
+    finishHold();
+    return { ok: true };
+  };
+
   const presentChat = (waitForFrontmostCapture: Promise<void> | null): void => {
     chatShowGeneration += 1;
     const showGen = chatShowGeneration;
+    chatPresentPending = waitForFrontmostCapture !== null;
     const present = (): void => {
+      if (showGen === chatShowGeneration) chatPresentPending = false;
       if (
         showGen !== chatShowGeneration
         || !chatOpen
@@ -1816,19 +1886,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ) {
         return;
       }
+      if (!chatWindow.isVisible()) chatShownAt = now();
       if (deps.showChatInactive) {
         chatWindow.showInactive();
-        return;
+      } else {
+        // macOS에서는 패널이라 앱을 활성화하지 않고 키보드만 받는다. 쓰던 앱은 활성인 채로 남는다.
+        // 단축키로 열면 패널만 초점을 받고, 곧이어 한글 조합이 끊긴다. 제독을 눌렀을 때처럼 앱부터 활성으로 만든다.
+        deps.activateApp?.();
+        const asked = platform === "win32" ? chatWindow.getBounds() : null;
+        chatWindow.show();
+        // 숨어 있는 동안 새로 붙은 모니터로 옮긴 창을 Windows가 주 모니터에 띄울 때가 있다.
+        const shown = asked && chatWindow.getBounds();
+        if (asked && shown && (shown.x !== asked.x || shown.y !== asked.y || shown.width !== asked.width || shown.height !== asked.height)) chatWindow.setBounds(asked);
+        chatWindow.focus();
       }
-      // macOS에서는 패널이라 앱을 활성화하지 않고 키보드만 받는다. 쓰던 앱은 활성인 채로 남는다.
-      // 단축키로 열면 패널만 초점을 받고, 곧이어 한글 조합이 끊긴다. 제독을 눌렀을 때처럼 앱부터 활성으로 만든다.
-      deps.activateApp?.();
-      const asked = platform === "win32" ? chatWindow.getBounds() : null;
-      chatWindow.show();
-      // 숨어 있는 동안 새로 붙은 모니터로 옮긴 창을 Windows가 주 모니터에 띄울 때가 있다.
-      const shown = asked && chatWindow.getBounds();
-      if (asked && shown && (shown.x !== asked.x || shown.y !== asked.y || shown.width !== asked.width || shown.height !== asked.height)) chatWindow.setBounds(asked);
-      chatWindow.focus();
+      if (chatDrawnPendingShow === chatHopSeq && talk.form === "chat" && !chatHopDrawn && chatWindow.isVisible()) {
+        void completeChatHopDrawn(chatHopSeq);
+      }
     };
     if (waitForFrontmostCapture !== null) void waitForFrontmostCapture.finally(present);
     else present();
@@ -1985,6 +2059,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const teardownWindowsForDisableOrQuit = (emit: boolean, keepChat = false): void => {
     chatShowGeneration += 1;
+    chatPresentPending = false;
     clearPendingSelection();
     stopFullScreenMonitor(false);
     previousFrontAppPid = null;
@@ -2635,27 +2710,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } {
+    chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }> {
       if (seq !== chatHopSeq) return { ok: true };
       const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       if (phase === "drawn") {
-        if (talk.form === "chat" && !chatHopDrawn && chatVisible) {
-          const wasVeiled = chatVeilTimer !== null;
-          if (wasVeiled) unveilChat();
-          chatHopDrawn = true;
-          // macOS에서 투명했던 창을 드러낸 직후 바로 오버레이를 숨기면 창 합성 전에 빈 구간이 생긴다.
-          if (wasVeiled && platform === "darwin") {
-            if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
-            const holdSeq = seq;
-            chatHoldTimer = setTimeout(() => {
-              chatHoldTimer = null;
-              if (holdSeq !== chatHopSeq || !chatOpen || talk.form !== "chat") return;
-              chatAvatarHeld = overlayVisible && !snoozed;
-              emitStateChanged();
-            }, DRAWN_MS);
-          } else {
-            chatAvatarHeld = overlayVisible && !snoozed;
-            emitStateChanged();
+        if (talk.form === "chat" && !chatHopDrawn) {
+          if (chatVisible) return completeChatHopDrawn(seq);
+          if (chatPresentPending && chatOpen && chatWindow !== null && !chatWindow.isDestroyed()) {
+            // 전면 앱 선캡처로 창이 아직 뜨지 않았다. 창이 보인 뒤 바탕화면 제독을 내릴 때까지 비행을 보류한다.
+            if (chatHoldResolve !== null) {
+              const prev = chatHoldResolve;
+              chatHoldResolve = null;
+              prev();
+            }
+            chatDrawnPendingShow = seq;
+            return new Promise<{ readonly ok: true }>((resolve) => {
+              chatHoldResolve = () => resolve({ ok: true });
+            });
           }
         }
         return { ok: true };

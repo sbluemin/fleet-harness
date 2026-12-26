@@ -68,6 +68,8 @@ export interface AvatarHopStartOptions {
   readonly rest?: AvatarHopRest;
   /** 움직임 줄이기 여부. 생략하면 OS `prefers-reduced-motion: reduce`만 확인한다. */
   readonly reducedMotion?: boolean;
+  /** 한 프레임에 진행할 최대 비행 시각(ms). 생략하면 기존 벽시계 기준을 그대로 쓴다. */
+  readonly maxStepMs?: number;
   /** 도착·취소·사라짐 중 정확히 한 번만 불린다. */
   readonly onDone?: (result: AvatarHopResult) => void;
 }
@@ -177,9 +179,13 @@ interface ActiveFlight {
   readonly durationMs: number | undefined;
   readonly rest: AvatarHopRest;
   readonly reduced: boolean;
+  readonly maxStepMs: number | undefined;
   readonly onDone: ((result: AvatarHopResult) => void) | undefined;
   duration: number;
+  maxWallMs: number;
   startTime: number | null;
+  lastTickTime: number;
+  elapsedMs: number;
   lastTo: AvatarHopSpot | null;
   settled: boolean;
 }
@@ -304,6 +310,9 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       return;
     }
     flight.startTime = now;
+    flight.lastTickTime = now;
+    flight.elapsedMs = 0;
+    flight.maxWallMs = flight.duration * 2.5;
     applySpot(flight.from, base, flight.fromLift);
     setWatchingHidden(true);
     scheduleFrame();
@@ -329,7 +338,18 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
     }
     flight.lastTo = target;
     const base = readSpot(options.base);
-    const t = Math.min(1, Math.max(0, (now - flight.startTime) / flight.duration));
+    let t: number;
+    if (flight.maxStepMs !== undefined) {
+      const rawDt = Math.max(0, now - flight.lastTickTime);
+      flight.lastTickTime = now;
+      flight.elapsedMs += Math.min(rawDt, flight.maxStepMs);
+      const wallElapsed = now - flight.startTime;
+      t = wallElapsed >= flight.maxWallMs
+        ? 1
+        : Math.min(1, Math.max(0, flight.elapsedMs / flight.duration));
+    } else {
+      t = Math.min(1, Math.max(0, (now - flight.startTime) / flight.duration));
+    }
     if (t >= 1) {
       applyRest(target, base, flight.rest);
       settle(flight, "arrived", target);
@@ -372,9 +392,15 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       durationMs: startOptions.durationMs,
       rest: startOptions.rest ?? "auto",
       reduced: startOptions.reducedMotion ?? prefersReducedMotion(view),
+      maxStepMs: typeof startOptions.maxStepMs === "number" && Number.isFinite(startOptions.maxStepMs) && startOptions.maxStepMs > 0
+        ? startOptions.maxStepMs
+        : undefined,
       onDone: startOptions.onDone,
       duration: 0,
+      maxWallMs: 0,
       startTime: null,
+      lastTickTime: 0,
+      elapsedMs: 0,
       lastTo: null,
       settled: false,
     };
@@ -427,9 +453,13 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
           durationMs: reverseOptions.durationMs,
           rest: reverseOptions.rest ?? "auto",
           reduced: true,
+          maxStepMs: undefined,
           onDone: reverseOptions.onDone,
           duration: 0,
+          maxWallMs: 0,
           startTime: null,
+          lastTickTime: 0,
+          elapsedMs: 0,
           lastTo: land,
           settled: false,
         };

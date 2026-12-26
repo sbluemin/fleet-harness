@@ -227,6 +227,8 @@ interface NextDue {
 
 let engine: SharedEngine | null = null;
 let engineUnavailable = false;
+let prewarmedEngine: SharedEngine | null = null;
+let prewarmTimerId: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
 let timerId: ReturnType<typeof setTimeout> | null = null;
 let wakeTarget: number | null = null;
@@ -647,6 +649,11 @@ function initEngine(): SharedEngine | null {
 
   surface.addEventListener?.("webglcontextlost", (event: Event) => {
     event.preventDefault?.();
+    if (prewarmTimerId !== null) {
+      clearTimeout(prewarmTimerId);
+      prewarmTimerId = null;
+    }
+    prewarmedEngine = null;
     engine = null;
     stopLoop();
   });
@@ -1444,6 +1451,77 @@ function scheduleLoop(): void {
   if (visible.size === 0 || rafId !== null) return;
   clearWakeTimer();
   requestFrame();
+}
+
+/**
+ * 숨겨 둔 사전 생성 창에서 공용 WebGL2 컨텍스트·SDF 셰이더 프로그램·첫 GPU 파이프라인 상태를 1회 예열한다.
+ * rAF 루프를 켜지 않고 끝내므로 유휴 CPU 비용이 없으며, 실패하거나 컨텍스트를 잃으면 첫 그리기 때 그대로 복구한다.
+ */
+export function prewarmAdmiral3D(): void {
+  if (typeof window === "undefined" || typeof document === "undefined" || engineUnavailable) return;
+  try {
+    const activeEngine = initEngine();
+    if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+    if (prewarmedEngine === activeEngine) return;
+
+    const finishWarmup = (slot: Extract<ProgramSlot, { status: "ready" }>): void => {
+      if (engine !== activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+      prewarmedEngine = activeEngine;
+      const { gl } = activeEngine;
+      const res = ATLAS_GRANULE;
+      if (activeEngine.surface.width < res || activeEngine.surface.height < res) {
+        activeEngine.surface.width = Math.max(activeEngine.surface.width, res);
+        activeEngine.surface.height = Math.max(activeEngine.surface.height, res);
+      }
+      gl.useProgram(slot.program);
+      const vpY = activeEngine.surface.height - res;
+      gl.viewport(0, vpY, res, res);
+      gl.scissor(0, vpY, res, res);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const defaultParams: DrawParams = {
+        time: 0,
+        fuzz: currentAvatarFuzz(),
+        state: ADMIRAL_STATE_CODE.idle,
+        attentionTone: 0,
+        hat: ADMIRAL_HAT_CODE.admiral,
+        cape: ADMIRAL_CAPE_CODE.none,
+        mini: 0,
+        lightBg: isLightTheme() ? 1 : 0,
+        loop: admiralLoopSec("idle"),
+        color: resolveAdmiralStarRgb("amber"),
+        rig: createEmptyAdmiralRig(),
+      };
+      applyUniforms(gl, slot.uniforms, defaultParams);
+      gl.uniform2f(slot.uniforms.uFragOffset, 0, MAX_GL_SIZE - res - vpY);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.flush();
+    };
+
+    const slot = ensureProgram(activeEngine);
+    if (slot?.status === "ready") {
+      finishWarmup(slot);
+      return;
+    }
+    if (slot?.status !== "linking") return;
+    if (prewarmTimerId !== null) return;
+    let remainingPolls = 125;
+    const pollLink = (): void => {
+      prewarmTimerId = null;
+      if (engine !== activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+      if (visible.size > 0) return;
+      const next = ensureProgram(activeEngine);
+      if (next?.status === "ready") {
+        finishWarmup(next);
+        return;
+      }
+      if (next?.status === "linking" && --remainingPolls > 0) {
+        prewarmTimerId = setTimeout(pollLink, LINK_POLL_MS);
+      }
+    };
+    prewarmTimerId = setTimeout(pollLink, LINK_POLL_MS);
+  } catch {
+    // 예열 실패는 첫 가시 렌더 경로로 안전하게 폴백한다.
+  }
 }
 
 /** 캔버스를 Admiral 3D 공용 렌더러에 등록하고 언마운트 정리 함수를 반환한다. */
