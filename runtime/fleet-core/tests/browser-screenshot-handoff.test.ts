@@ -151,6 +151,15 @@ describe("objectiveRecord browser screenshots", () => {
       expect(badBatch.isError).toBe(true);
       expect(badBatch.content.map((b) => b.text ?? "").join("\n")).toContain("browser_arguments_invalid");
 
+      // 같은 크기와 배율에서도 스크롤 전 좌표로 다른 대상을 누르지 않는다.
+      const geometry_version = await service.geometryVersion(OBJECTIVE, tabId);
+      desktop.scroll.pageY = 300.5;
+      const computer = fileSpecs.find((spec) => spec.id === "computer")!;
+      const stale = await computer.execute({ tabId, action: "left_click", coordinate: [20, 20], geometry_version }, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(stale.isError).toBe(true);
+      expect(stale.content[0]?.text).toContain("browser_viewport_stale");
+      expect(desktop.cdpCalls.some(call => call.method === "Input.dispatchMouseEvent")).toBe(false);
+
       const cdpShots = desktop.cdpCalls.filter((call) => call.method === "Page.captureScreenshot").map((call) => ({ format: call.params.format, quality: call.params.quality }));
       expect(cdpShots).toEqual([
         { format: "jpeg", quality: 80 },
@@ -191,6 +200,7 @@ function createStubDesktop(options: StubOptions = {}) {
   const cdpCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const deviceMetrics: Array<Record<string, unknown>> = [];
   const desktop = {
+    scroll: { pageX: 0, pageY: 0 },
     captureClips,
     cdpCalls,
     deviceMetrics,
@@ -260,7 +270,7 @@ function createStubDesktop(options: StubOptions = {}) {
           const id = String(_sessionId ?? lastViewId);
           const size = sizes.get(id);
           const box = layouts.get(id) ?? (size ? { width: size.width, height: size.height } : defaultLayout);
-          return { cssLayoutViewport: { clientWidth: box.width, clientHeight: box.height } } as T;
+          return { cssVisualViewport: desktop.scroll, cssLayoutViewport: { clientWidth: box.width, clientHeight: box.height } } as T;
         }
         case "Page.getFrameTree":
           return { frameTree: { frame: options.mainFrame } } as T;
@@ -426,7 +436,7 @@ describe("objectiveRecord browser service contracts", () => {
 
       // 셸은 뷰 bounds 를 논리 크기로 바꾸지 않는다 — 논리 크기는 에뮬레이션으로 서고, pane 실측 변화는 그 값을 흔들지 않는다.
       desktop.setPaneSize({ width: 412, height: 700, scale: 1 });
-      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:500x850:1`);
+      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:500x850:1:0,0`);
 
       const shot = await service.screenshot(OBJECTIVE, { tabId: tab.id, format: "jpeg" });
       expect(desktop.captureClips.at(-1)).toMatchObject({ x: 0, y: 0, width: 500, height: 850, scale: 1 });
@@ -439,7 +449,7 @@ describe("objectiveRecord browser service contracts", () => {
 
       // 호스트 창 크기가 바뀌어도 논리 크기는 그대로다.
       desktop.setPaneSize({ width: 353, height: 600, scale: 1 });
-      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:500x850:1`);
+      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:500x850:1:0,0`);
     } finally {
       await service.dispose();
     }
@@ -456,7 +466,7 @@ describe("objectiveRecord browser service contracts", () => {
       const fitted = await service.setViewport(OBJECTIVE, { preset: "responsive", width: 320, height: 640 }, "user", "default", { remoteFit: "set" });
       expect(fitted).toMatchObject({ width: 320, height: 640, preset: "responsive", setBy: null });
       expect(desktop.deviceMetrics.at(-1)).toMatchObject({ width: 320, height: 640, mobile: false });
-      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:320x640:1`);
+      expect(await service.geometryVersion(OBJECTIVE, tab.id)).toBe(`${tab.id}:320x640:1:0,0`);
       const opSpaces = (service as unknown as { objectiveRecords: Map<string, { spaces: Map<string, { remoteFit: { width: number; height: number } | null; viewport: { width: number; height: number; preset: string; setBy: string | null }; viewportFollowsPane: boolean }> }> }).objectiveRecords.get(OBJECTIVE)!.spaces;
       expect(opSpaces.get("default")).toMatchObject({ viewportFollowsPane: true, viewport: { width: 900, height: 700, preset: "responsive", setBy: null }, remoteFit: { width: 320, height: 640 } });
 

@@ -288,7 +288,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const shot = await service.screenshot(objectiveId, { tabId, clip, format, signal });
     const mimeType = format === "png" ? "image/png" : "image/jpeg";
     const ext = format === "png" ? "png" : "jpg";
-    const pixelLine = shot.pixels ? `Image ${shot.pixels.width}x${shot.pixels.height} pixels; pixel-to-CSS scale [${shot.width / shot.pixels.width}, ${shot.height / shot.pixels.height}]. Geometry ${shot.geometryVersion}.` : "";
+    const pixelLine = shot.pixels ? `Image ${shot.pixels.width}x${shot.pixels.height} pixels; pixel-to-CSS scale [${shot.width / shot.pixels.width}, ${shot.height / shot.pixels.height}]. Geometry ${shot.geometryVersion}. Pass as geometry_version for coordinate input. Recapture after scrolling.` : "";
     const viewportLine = `Reported viewport ${shot.viewport.width}x${shot.viewport.height} (${shot.viewport.preset}${shot.viewport.followsPane ? ", follows pane" : ", emulated"}).`;
     const layoutLine = shot.layout ? `Page layout metrics ${shot.layout.width}x${shot.layout.height}.` : "Page layout metrics unavailable.";
     const stale = shot.staleViewport
@@ -437,7 +437,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     }
     return text(result);
   });
-  const act = spec("act", `Act once on a control. ${targetUsage} Supply value for fill, select or press (key chord). Only fill takes submit_key. For upload, target a file input or a button that opens a file chooser. Use files within allowed Theater/Objective roots. The button is clicked once even if no chooser opens. Verify via expect (URL or element) or observe (delta since last snapshot). ${elementChecks} Fleet Browser compare tracks visible non-form text via CSS selectors (unique scope, 1–200 rows, stable unique key and unique fields per row, optional summary in scope). Use expect for async updates.`, {
+  const act = spec("act", `Act once on a control. ${targetUsage} Supply value for fill, select or press (key chord). Only fill takes submit_key. Optional input.browserValidity reports local HTML constraints before submission, not server acceptance. For upload, target a file input or a button that opens a file chooser. Use files within allowed Theater/Objective roots. The button is clicked once even if no chooser opens. Verify via expect (URL or element) or observe (delta since last snapshot). ${elementChecks} Fleet Browser compare tracks visible non-form text via CSS selectors (unique scope, 1–200 rows, stable unique key and unique fields per row, optional summary in scope). Use expect for async updates.`, {
     type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string" }, submit_key: { type: "string" }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } }, compare: compareSchema, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000 }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     // 배치 안에서도 입력을 보내기 전에 비교 범위를 검증한다.
@@ -502,7 +502,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
       action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "tap", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
       coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
-      geometry_version: { type: "string", description: "From capture to reject stale coordinates." },
+      geometry_version: { type: "string", description: "Pass Geometry from capture to reject changes in size, scale or top-level scroll. Frame and nested scrolling are not tracked." },
       start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
       text: { type: "string" },
       scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
@@ -517,7 +517,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   }, (args) => args.action === "screenshot" || args.action === "zoom" || args.action === "wait" ? "read" : "write", async (args, objectiveId, signal, caller) => {
     const tabId = args.tabId ?? null;
     const xy = (value: unknown): { x: number; y: number } => { if (!Array.isArray(value) || value.length !== 2 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) throw new BrowserPolicyError("browser_coordinate_invalid", "coordinate must be [x, y] numbers from the latest screenshot."); return { x: value[0], y: value[1] }; };
-    if (args.geometry_version && (args.coordinate || args.start_coordinate) && args.geometry_version !== await service.geometryVersion(objectiveId, tabId)) throw new BrowserPolicyError("browser_viewport_stale", "Viewport changed since capture. Capture again; no input was dispatched.");
+    if (args.geometry_version && (args.coordinate || args.start_coordinate) && args.geometry_version !== await service.geometryVersion(objectiveId, tabId)) throw new BrowserPolicyError("browser_viewport_stale", "Viewport or top-level scroll changed since capture. Capture again before using coordinates. No input was dispatched.");
     const trackSideEffects = !["screenshot", "zoom", "wait", "hover", "scroll", "scroll_to"].includes(String(args.action));
     const baseline = trackSideEffects ? service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, tabId) : undefined;
     let dispatchSummary: string | null = null;
@@ -620,16 +620,16 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400 }, ref: { type: "string", minLength: 1, maxLength: 128 }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await findInBrowser(service, objectiveId, { query: typeof args.query === "string" ? args.query : undefined, ref: typeof args.ref === "string" ? args.ref : undefined, tabId: args.tabId ?? null })));
 
-  const formInput = spec("form_input", "Set an observed ref and fire input/change. Use strings for text, option value or label for selects, \"true\"/\"false\" for checkboxes/radios.", {
+  const formInput = spec("form_input", "Set an observed ref and fire input/change. Optional browserValidity reports local HTML constraints, not server acceptance. Use strings for text, option value or label for selects, \"true\"/\"false\" for checkboxes/radios.", {
     type: "object", properties: { ref: { type: "string" }, value: { type: "string" }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
-    const result = await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null);
-    if (!/^(set|selected |checked$|unchecked$)/.test(result)) {
-      throw new BrowserPolicyError("browser_control_invalid", result, { ref: args.ref });
+    const outcome = await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null);
+    if (!/^(set|selected |checked$|unchecked$)/.test(outcome.result)) {
+      throw new BrowserPolicyError("browser_control_invalid", outcome.result, { ref: args.ref });
     }
     const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
-    return text({ ref: args.ref, result, ...(sideEffects ? { sideEffects } : {}) });
+    return text({ ref: args.ref, ...outcome, ...(sideEffects ? { sideEffects } : {}) });
   });
 
   const getPageText = spec("get_page_text", "Read visible article/main text or body, including open shadow DOM and same-origin frames.", {
