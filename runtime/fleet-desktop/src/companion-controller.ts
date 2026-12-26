@@ -1614,8 +1614,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) {
         const shouldRelease = closeReleases;
         closeReleases = false;
-        if (shouldRelease) releaseChatFocus();
         hideChatWindow();
+        if (shouldRelease) releaseChatFocus();
         endChatHop();
         emitChatTargetChanged();
         if (shouldRelease) restoreCapturedFrontmostApp();

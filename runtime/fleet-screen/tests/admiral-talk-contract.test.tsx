@@ -295,7 +295,7 @@ describe("CompanionChatHop calm hidden-window handoff", () => {
       expect(onDrawn).not.toHaveBeenCalled();
       expect(onLanded).not.toHaveBeenCalled();
 
-      // 창이 보이고 도착 아바타가 그려진 뒤 두 프레임이 지나면 onDrawn과 onLanded를 함께 보낸다.
+      // 창이 보이고 도착 아바타가 첫 장을 그린 뒤 한 프레임이 지나면 onDrawn과 onLanded를 함께 보낸다.
       hidden = false;
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"));

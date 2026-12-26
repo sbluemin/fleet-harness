@@ -352,7 +352,12 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   // 월드 입장·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
   const hideWorldAdmiral = inWorld && (decked || (!ui.hidden && handoffPhase !== "world"));
+  const closeHideFrameRef = useRef(0);
   const cancelChatHop = useCallback((): void => {
+    if (closeHideFrameRef.current) {
+      window.cancelAnimationFrame(closeHideFrameRef.current);
+      closeHideFrameRef.current = 0;
+    }
     chatHopSeqRef.current += 1;
     const next = { phase: "idle" as const, seq: chatHopSeqRef.current, anchor: null };
     chatHopRef.current = next;
@@ -601,8 +606,17 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     setChatHop(next);
     chatAvatarHeldRef.current = false;
     setChatAvatarHeld(false);
-    setClosingChat(false);
-  }, []);
+    if (!reducedMotion) {
+      setClosingChat(false);
+      return;
+    }
+    if (closeHideFrameRef.current) window.cancelAnimationFrame(closeHideFrameRef.current);
+    // 축소 모션 닫기에서도 WebGL 제독이 다음 프레임에 복귀할 때까지 카드를 한 프레임 유지해 빈 순간을 막는다.
+    closeHideFrameRef.current = window.requestAnimationFrame(() => {
+      closeHideFrameRef.current = 0;
+      if (chatHopRef.current.phase === "idle" && !chatAvatarHeldRef.current) setClosingChat(false);
+    });
+  }, [reducedMotion]);
 
   // 여는 순간의 제독 옆에 선다. 연 뒤에 제독을 옮겨도 대화창은 그 자리에 남는다.
   const [opened, setOpened] = useState(false);
