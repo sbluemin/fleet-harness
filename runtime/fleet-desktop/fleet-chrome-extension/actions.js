@@ -28,7 +28,7 @@ function getTabState(tabId) {
       networkOrder: [],
       inFlight: new Set(),
       lastNetworkActivityAt: Date.now(),
-      dialogs: [],
+      dialog: null,
       obsCounter: 0,
       observations: [],
       lastObs: null,
@@ -140,13 +140,13 @@ function registerChromeListeners() {
           entry.durationMs = Date.now() - entry.startedAt;
         }
       } else if (method === "Page.javascriptDialogOpening") {
-        state.dialogs.push({
+        state.dialog = {
           id: `dlg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           type: String(params?.type ?? "alert"),
-          defaultPrompt: typeof params?.defaultPrompt === "string" ? params.defaultPrompt : undefined,
-        });
+        };
+        state.onDialog?.();
       } else if (method === "Page.javascriptDialogClosed") {
-        state.dialogs.shift();
+        state.dialog = null;
       }
     });
   }
@@ -157,6 +157,7 @@ function registerChromeListeners() {
         const state = tabStates.get(source.tabId);
         if (state) {
           state.attached = false;
+          state.dialog = null;
           clearTimeout(state.render?.timer);
           state.render = state.focus = undefined;
           stopPreview(source.tabId);
@@ -1090,6 +1091,38 @@ async function handleWaitFor(tabId, input) {
   return result;
 }
 
+export function pendingDialog(tabId) {
+  const dialog = tabStates.get(tabId)?.dialog;
+  if (!dialog) return null;
+  return {
+    dialog: { ...dialog, status: "pending" },
+    retryInput: false,
+    agentInstruction: "A dialog is open. Check the user's intent before computer accept_dialog or dismiss_dialog. Then verify the page without repeating the input.",
+  };
+}
+
+// Chrome can hold the script or mouse release until the dialog closes.
+// Return control to the caller without waiting for that blocked response.
+async function watchClick(tabId, click) {
+  let state;
+  try {
+    state = await ensureDebugger(tabId);
+  } catch (err) {
+    // DOM clicks still work when another debugger owns the tab.
+    if (err.message.startsWith("chrome_debugger_error:")) return click();
+    throw err;
+  }
+  if (state.dialog) return pendingDialog(tabId);
+  const opened = new Promise(resolve => {
+    state.onDialog = () => resolve(pendingDialog(tabId));
+  });
+  try {
+    return await Promise.race([opened, click()]);
+  } finally {
+    delete state.onDialog;
+  }
+}
+
 async function handleAct(tabId, input, hooks) {
   const action = String(input.action ?? "");
   const target = input.target;
@@ -1111,12 +1144,14 @@ async function handleAct(tabId, input, hooks) {
     return out;
   }
 
-  const res = await runScript(tabId, domPerformAction, [{
+  const perform = () => runScript(tabId, domPerformAction, [{
     action,
     target,
     value: input.value,
     submitKey: input.submit_key,
   }]);
+  const res = action === "click" ? await watchClick(tabId, perform) : await perform();
+  if (res?.dialog) return res;
   if (res?.error) throw new Error(res.error);
 
   if (typeof res?.x === "number" && typeof res?.y === "number") {
@@ -1645,11 +1680,16 @@ async function handleComputer(tabId, input, hooks) {
   await ensureDebugger(tabId);
   if (action === "accept_dialog" || action === "dismiss_dialog") {
     const accept = action === "accept_dialog";
-    await cdpSend(tabId, "Page.handleJavaScriptDialog", {
-      accept,
-      ...(accept && typeof input.prompt_text === "string" ? { promptText: input.prompt_text } : {}),
-    });
-    return { ok: true, action };
+    try {
+      await cdpSend(tabId, "Page.handleJavaScriptDialog", {
+        accept,
+        ...(accept && typeof input.prompt_text === "string" ? { promptText: input.prompt_text } : {}),
+      });
+    } catch (err) {
+      if (/No dialog is showing/i.test(err.message)) throw new Error("chrome_dialog_closed");
+      throw err;
+    }
+    return { ok: true, action, accepted: accept };
   }
 
   if (action === "left_click" || action === "right_click" || action === "double_click" || action === "triple_click") {
@@ -1659,7 +1699,9 @@ async function handleComputer(tabId, input, hooks) {
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
     await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
     await dispatchMouse(tabId, { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
-    await dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount });
+    const result = await watchClick(tabId, () =>
+      dispatchMouse(tabId, { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount }));
+    if (result?.dialog) return result;
     return {
       ok: true,
       action,

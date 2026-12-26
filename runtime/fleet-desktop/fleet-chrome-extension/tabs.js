@@ -8,7 +8,7 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { capturePreview, endRecordingRender, releaseTabState, runAction, stopPreview } from "./actions.js";
+import { capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
@@ -340,12 +340,16 @@ async function resolveTargetTab(caller, input, options = {}) {
 
   const tab = await getChromeTabSafe(rec.chromeTabId);
   if (!tab) {
+    const replacement = rec.replacementId;
+    const sleeping = replacement != null && await getChromeTabSafe(replacement);
+    if (sleeping?.discarded && canAccess(caller, rec, sleeping)) throw new Error("tab_discarded");
     dropTabRecord(rec.chromeTabId);
     await persistSessionState();
     throw new Error("tab_closed");
   }
 
   assertAccess(caller, rec, tab);
+  if (tab.discarded && !options.allowDiscarded) throw new Error("tab_discarded");
   return { rec, tab };
 }
 
@@ -407,7 +411,9 @@ async function ensureAiGroupForTab(caller, input, rec = null, creating = false) 
   });
 }
 
-function overlayBlockReason({ url, pendingUrl, status }) {
+function overlayBlockReason({ id, url, pendingUrl, status, discarded }) {
+  if (discarded) return "tab_discarded";
+  if (pendingDialog(id)) return "dialog_pending";
   if (!url || url === "about:blank") {
     if (pendingUrl) return isRestrictedUrl(pendingUrl) ? "restricted_page" : "loading";
     if (!url && status === "loading") return "loading";
@@ -536,6 +542,8 @@ function formatTabSummary(tab, rec, owner, participant, groupTitles) {
     title: typeof tab.title === "string" ? tab.title : "",
     url: typeof tab.url === "string" ? tab.url : "",
     active: Boolean(tab.active),
+    ...(tab.discarded ? { discarded: true } : {}),
+    ...(pendingDialog(tab.id) ? { dialogPending: true } : {}),
     windowId: tab.windowId,
     groupId: typeof tab.groupId === "number" && tab.groupId >= 0 ? tab.groupId : null,
     groupTitle,
@@ -634,7 +642,7 @@ async function handleTabsCreate(caller, input) {
 
 async function handleTabsSelect(caller, input) {
   const { owner, participant } = caller;
-  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true });
+  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true, allowDiscarded: input.show === true });
   assertTabControlAvailable(tab.id, owner, participant);
   const groupState = await ensureAiGroupForTab(caller, input, rec);
   const updated = input.show === true ? await chrome.tabs.update(tab.id, { active: true }) : tab;
@@ -655,7 +663,7 @@ async function handleTabsSelect(caller, input) {
 
 async function handleTabsClose(caller, input) {
   const { owner, participant } = caller;
-  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true });
+  const { rec, tab } = await resolveTargetTab(caller, input, { requireExplicit: true, allowDiscarded: true });
   assertTabControlAvailable(tab.id, owner, participant);
 
   if (!rec.createdByAi && input.force !== true) throw new Error("chrome_user_tab_protected");
@@ -851,7 +859,8 @@ async function handlePageAction(caller, action, input) {
 
     let rawResult;
     try {
-      rawResult = await runAction(tab.id, action, input ?? {});
+      const answer = action === "computer" && ["accept_dialog", "dismiss_dialog"].includes(input.action);
+      rawResult = (!answer && pendingDialog(tab.id)) || await runAction(tab.id, action, input ?? {});
     } catch (err) {
       const latestTab = await getChromeTabSafe(tab.id);
       if (
@@ -922,6 +931,9 @@ async function handleBatch(caller, input, batch) {
         ...caller,
       });
       results.push({ index: i, name: stepName, value });
+      if (value?.dialog?.status === "pending") {
+        return { results, completed: i, stoppedAt: i, dialog: value.dialog };
+      }
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       results.push({ index: i, name: stepName, error });
@@ -1109,6 +1121,13 @@ async function dispatchCommand(cmd) {
 function installChromeListeners() {
   if (listenersInstalled) return;
   listenersInstalled = true;
+
+  globalThis.chrome?.tabs?.onReplaced?.addListener((added, removed) => {
+    // A discard can replace the native ID. Diagnose stale selections without
+    // transferring ownership or control to a different tab.
+    const rec = tabsByOpaque.get(opaqueByChrome.get(removed));
+    if (rec) rec.replacementId = added;
+  });
 
   if (globalThis.chrome?.tabs?.onRemoved?.addListener) {
     chrome.tabs.onRemoved.addListener((tabId) => {
