@@ -323,11 +323,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         ? deps.screenshots.saveWithMeta(ownerKey, bytes, ext)
         : { filePath: deps.screenshots.save(ownerKey, bytes, ext), retainedCount: 0, keepLimit: deps.screenshots.keepLimit ?? BROWSER_SCREENSHOT_KEEP_LIMIT, pruned: [] as readonly string[] };
       const retentionLine = saved.pruned.length > 0
-        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount}/${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
+        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount} of ${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
         : saved.retainedCount > 0
-          ? `\nRetention: ${saved.retainedCount}/${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
+          ? `\nRetention: ${saved.retainedCount} of ${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
           : "";
-      return [{ type: "text", text: `${geometry}${retentionLine}\nThe image was written to this machine — the same machine you are running on. Read the image file to see it: ${saved.filePath}` }];
+      return [{ type: "text", text: `${geometry}\nThe image was written to this machine — the same machine you are running on. Read the image file to see it: ${saved.filePath}${retentionLine}` }];
     } catch {
       // 앞선 조작은 이미 일어났다 — 실패로 되돌리면 에이전트가 같은 클릭을 되풀이한다. 이 장만 포기하고
       // 그 사실을 알린다. base64 로 되돌아가지는 않는다.

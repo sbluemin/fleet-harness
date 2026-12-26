@@ -575,11 +575,11 @@ function formatChromeValue(
         ? deps.screenshots.saveWithMeta(owner, bytes, "jpg")
         : { filePath: deps.screenshots.save(owner, bytes, "jpg"), retainedCount: 0, keepLimit: deps.screenshots.keepLimit ?? BROWSER_SCREENSHOT_KEEP_LIMIT, pruned: [] as readonly string[] };
       const retentionLine = saved.pruned.length > 0
-        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount}/${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
+        ? `\nRetention notice: keeps up to ${saved.keepLimit} captures per objective (${saved.retainedCount} of ${saved.keepLimit}); removed oldest capture(s): ${saved.pruned.join(", ")}. Copy earlier files elsewhere if you need to keep them.`
         : saved.retainedCount > 0
-          ? `\nRetention: ${saved.retainedCount}/${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
+          ? `\nRetention: ${saved.retainedCount} of ${saved.keepLimit} captures retained for this objective (oldest are removed past ${saved.keepLimit}).`
           : "";
-      return { content: [{ type: "text", text: `${geometry}${retentionLine}\nSaved locally: ${saved.filePath}` }], isError: false };
+      return { content: [{ type: "text", text: `${geometry}\nSaved locally: ${saved.filePath}${retentionLine}` }], isError: false };
     } catch {
       return { content: [{ type: "text", text: `${geometry}\nCould not write image file locally.` }], isError: false };
     }
