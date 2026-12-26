@@ -20,7 +20,7 @@ import {
   type BridgeEventAudience,
   type BridgeEventSpec,
 } from "./shell.js";
-import { defineAction, isPlainRecord } from "./spec.js";
+import { defineAction, isPlainRecord } from "./definitions.js";
 
 /**
  * 메인이 발급하는 불투명 연결 id 규칙의 단일 정의.

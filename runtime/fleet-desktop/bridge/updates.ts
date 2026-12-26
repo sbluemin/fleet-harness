@@ -6,7 +6,7 @@
  */
 
 import type { BridgeEventSpec } from "./shell.js";
-import { defineAction, validateEmptyObject } from "./spec.js";
+import { defineAction, validateEmptyObject } from "./definitions.js";
 
 export type BridgeAppUpdateState =
   | { readonly phase: "idle" }

@@ -5,7 +5,7 @@
  * Restricted strictly to the registered main screen document (`allowedRoles: ["main"]`,
  * `detachedAllowed: false`). Carries zero server origins, hosts, ports, lock tokens, or cookies.
  */
-import { defineAction, isPlainRecord } from "./spec.js";
+import { defineAction, isPlainRecord } from "./definitions.js";
 
 import {
   REMOTE_STREAM_ENVELOPE_HEADER_BYTES,

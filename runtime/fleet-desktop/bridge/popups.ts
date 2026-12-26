@@ -9,7 +9,7 @@
  */
 
 import type { BridgeEventSpec } from "./shell.js";
-import { defineAction, isFiniteInRange, isPlainRecord } from "./spec.js";
+import { defineAction, isFiniteInRange, isPlainRecord } from "./definitions.js";
 
 export const POPUP_LAYER_SLOT_IDS = ["primary", "guard", "toast", "rail"] as const;
 export type PopupLayerSlotId = (typeof POPUP_LAYER_SLOT_IDS)[number];

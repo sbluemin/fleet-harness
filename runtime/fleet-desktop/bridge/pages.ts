@@ -9,7 +9,7 @@
 
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import { isValidConnectionId } from "./connections.js";
-import { defineAction, defineEvent, isFiniteInRange, isPlainRecord } from "./spec.js";
+import { defineAction, defineEvent, isFiniteInRange, isPlainRecord } from "./definitions.js";
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/u;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;

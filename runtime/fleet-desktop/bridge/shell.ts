@@ -8,7 +8,7 @@
  */
 
 import type { ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
-import { defineAction, defineEvent, isPlainRecord, validateEmptyObject } from "./spec.js";
+import { defineAction, defineEvent, isPlainRecord, validateEmptyObject } from "./definitions.js";
 
 export interface BridgeRateBudget {
   /** 토큰 버킷 최대 용량(순간 버스트 허용 수). */
