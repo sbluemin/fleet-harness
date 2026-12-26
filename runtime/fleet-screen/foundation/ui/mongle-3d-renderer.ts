@@ -902,7 +902,12 @@ function ceilToGranule(value: number): number {
 }
 
 /** 아틀라스 표면 크기를 맞춘다. 키우는 건 바로, 줄이는 건 넉넉한 상태가 잠시 이어진 뒤에만 한다. */
-function fitSurface(activeEngine: SharedEngine, width: number, height: number, now: number): void {
+export function fitAtlasSurface(
+  activeEngine: Pick<SharedEngine, "surface" | "oversizedSince">,
+  width: number,
+  height: number,
+  now: number,
+): void {
   const { surface } = activeEngine;
   const needW = ceilToGranule(width);
   const needH = ceilToGranule(height);
@@ -981,7 +986,7 @@ function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number
 function renderJobs(activeEngine: SharedEngine, jobs: readonly DrawJob[], now: number): void {
   const { gl } = activeEngine;
   for (const batch of planAtlasBatches(jobs.map((job) => job.res))) {
-    fitSurface(activeEngine, batch.width, batch.height, now);
+    fitAtlasSurface(activeEngine, batch.width, batch.height, now);
     const surfaceHeight = activeEngine.surface.height;
     for (const slot of batch.slots) {
       const job = jobs[slot.index];
@@ -1101,7 +1106,7 @@ function drawSheetFrames(
   const slot = activeEngine?.programs[variant];
   if (!activeEngine || slot?.status !== "ready") return null;
   const { gl } = activeEngine;
-  fitSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, performance.now());
+  fitAtlasSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, performance.now());
   if (activeEngine.activeProgram !== slot.program) {
     gl.useProgram(slot.program);
     activeEngine.activeProgram = slot.program;
@@ -1143,7 +1148,7 @@ function advanceSheetWork(activeEngine: SharedEngine): void {
   const result = builder.step();
   if (!result) return;
   sheetWork = null;
-  // 모두 시트로 돌면 루프가 잠들어 `fitSurface`가 줄일 기회가 없다. 다음에 필요하면 다시 커진다.
+  // 모두 시트로 돌면 루프가 잠들어 `fitAtlasSurface`가 줄일 기회가 없다. 다음에 필요하면 다시 커진다.
   activeEngine.surface.width = ATLAS_GRANULE;
   activeEngine.surface.height = ATLAS_GRANULE;
   if (result === "failed") {

@@ -1544,6 +1544,21 @@ function formatRecoveredTimeRange(incidents: readonly FlowRecoveredIncident[], l
   return first && last && first !== last ? `${first}–${last}` : (first || last);
 }
 
+function renderRecordToggle(stageKey: string, open: boolean, toggleLabel: string, onToggle: () => void) {
+  return (
+    <button
+      type="button"
+      className="commander-flow-record-btn"
+      data-flow-record-toggle={stageKey}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      <span>{toggleLabel}</span>
+      <ChevronGlyph direction={open ? "up" : "down"} />
+    </button>
+  );
+}
+
 function FlowRecoveredStage({
   stageKey,
   incidents,
@@ -1614,16 +1629,7 @@ function FlowRecoveredStage({
             {title}
           </button>
           {timeRange ? <span className="commander-flow-stage-meta">{timeRange}</span> : null}
-          <button
-            type="button"
-            className="commander-flow-record-btn"
-            data-flow-record-toggle={stageKey}
-            aria-expanded={open}
-            onClick={onToggle}
-          >
-            <span>{toggleLabel}</span>
-            <ChevronGlyph direction={open ? "up" : "down"} />
-          </button>
+          {renderRecordToggle(stageKey, open, toggleLabel, onToggle)}
         </div>
 
         {open ? (
@@ -1731,16 +1737,7 @@ function FlowBranchReportsStage({
           <span className="commander-flow-stage-actors">
             {reports.map((rep) => rep.speaker.name).join(" · ")}
           </span>
-          <button
-            type="button"
-            className="commander-flow-record-btn"
-            data-flow-record-toggle={stageKey}
-            aria-expanded={open}
-            onClick={onToggle}
-          >
-            <span>{toggleLabel}</span>
-            <ChevronGlyph direction={open ? "up" : "down"} />
-          </button>
+          {renderRecordToggle(stageKey, open, toggleLabel, onToggle)}
         </div>
 
         {open ? (
@@ -1866,18 +1863,7 @@ function FlowStageMessage({
             {entry.streaming ? t("group.streaming") : stageLabel}
           </span>
           {clock ? <span className="commander-flow-stage-meta">{clock}</span> : null}
-          {foldable ? (
-            <button
-              type="button"
-              className="commander-flow-record-btn"
-              data-flow-record-toggle={recordKey}
-              aria-expanded={!folded}
-              onClick={onToggleFold}
-            >
-              <span>{toggleLabel}</span>
-              <ChevronGlyph direction={folded ? "down" : "up"} />
-            </button>
-          ) : null}
+          {foldable ? renderRecordToggle(recordKey, !folded, toggleLabel, onToggleFold) : null}
         </div>
 
         <div

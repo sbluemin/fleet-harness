@@ -7,8 +7,7 @@ import { useMemo } from "react";
 import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 import type { PaneDescriptor } from "../../../../features/workspace/shared/pane.js";
-import type { RailPanelDescriptor } from "../../../../features/workspace/shared/rail.js";
-import type { StageViewDescriptor, TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
 import {
   FeatureRegistryProvider,
   combineClusterSources,
@@ -216,48 +215,34 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     },
   });
   const providers: readonly ClientFeatureDescriptor[] = [...baseProviders, theWorld.descriptor];
-  const railPanelIds = new Set<string>();
-  const railPanels: RailPanelDescriptor[] = [];
   // 표면 id는 페인 저장소가 쓰는 주소다. rail 패널과 같은 규칙으로 접두 없이 두고
   // 선착순 중복 제거한다 — 접두를 붙이면 플러그인이 자기 지역 id로 부르는 open/close가
   // 승격된 id와 어긋나고, 능력이 플러그인별로 만들어지지 않는 한 그 간극을 메울 수 없다.
   // 대신 계약이 "콘솔 전체에서 유일"을 요구하고, 어긴 기여는 아래 경고로 드러난다.
-  const expandedSurfaceIds = new Set<string>();
-  const expandedSurfaces: ExpandedSurfaceDescriptor[] = [];
-  for (const plugin of providers) {
-    for (const surface of plugin.expandedSurfaces ?? []) {
-      if (expandedSurfaceIds.has(surface.id)) {
-        console.warn(`Skipping expanded surface with duplicate id: ${surface.id}`);
-        continue;
+  function collectUnique<T extends { readonly id: string }>(
+    kind: string,
+    read: (plugin: ClientFeatureDescriptor) => readonly T[] | undefined,
+  ): T[] {
+    const ids = new Set<string>();
+    const items: T[] = [];
+    for (const plugin of providers) {
+      for (const item of read(plugin) ?? []) {
+        if (ids.has(item.id)) {
+          console.warn(`Skipping ${kind} with duplicate id: ${item.id}`);
+          continue;
+        }
+        ids.add(item.id);
+        items.push(item);
       }
-      expandedSurfaceIds.add(surface.id);
-      expandedSurfaces.push(surface);
     }
+    return items;
   }
-  for (const plugin of providers) {
-    for (const panel of plugin.railPanels ?? []) {
-      if (railPanelIds.has(panel.id)) {
-        console.warn(`Skipping rail panel with duplicate id: ${panel.id}`);
-        continue;
-      }
-      railPanelIds.add(panel.id);
-      railPanels.push(panel);
-    }
-  }
+
+  const expandedSurfaces = collectUnique("expanded surface", (plugin) => plugin.expandedSurfaces);
+  const railPanels = collectUnique("rail panel", (plugin) => plugin.railPanels);
   // 새 계약. 엔트리와 페인은 같은 이름공간 규칙을 따른다 — 접두 없이 선착순이며, 옛 패널과
   // id가 겹치면 여기 등록된 쪽이 이긴다(투영은 pane-registry가 그때 버린다).
-  const stageViewIds = new Set<string>();
-  const stageViews: StageViewDescriptor[] = [];
-  for (const plugin of providers) {
-    for (const view of plugin.stageViews ?? []) {
-      if (stageViewIds.has(view.id)) {
-        console.warn(`Skipping stage view with duplicate id: ${view.id}`);
-        continue;
-      }
-      stageViewIds.add(view.id);
-      stageViews.push(view);
-    }
-  }
+  const stageViews = collectUnique("stage view", (plugin) => plugin.stageViews);
   const railEntryIds = new Set<string>();
   const railEntries: ResolvedRailEntry[] = [];
   const paneIds = new Set<string>();

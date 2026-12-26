@@ -47,6 +47,27 @@ export interface ShareCardAction {
   readonly onClick: () => void;
 }
 
+function renderShareAction(action: ShareCardAction) {
+  return (
+    <button
+      key={action.key}
+      type="button"
+      className={["fc-share-stack-icon-btn", action.text ? "has-label" : "", action.className ?? ""].filter(Boolean).join(" ")}
+      aria-label={action.label}
+      title={action.title ?? action.label}
+      aria-pressed={action.pressed}
+      {...(action.dataAttributes ?? {})}
+      onClick={(event) => {
+        event.stopPropagation();
+        action.onClick();
+      }}
+    >
+      {action.icon}
+      {action.text ? <span className="fc-share-stack-action-label">{action.text}</span> : null}
+    </button>
+  );
+}
+
 export interface FloatingShareCardProps {
   /** 스택 내에서 카드를 식별하는 안정 ID. 생략 시 React useId()를 사용한다. */
   readonly cardId?: string | undefined;
@@ -767,24 +788,7 @@ export function ShareStackHost({
                 </div>
                 <div className="fc-share-stack-lightbox-controls">
                   {maximizedCard.trailingControl}
-                  {maximizedCard.actions?.map((action) => (
-                    <button
-                      key={action.key}
-                      type="button"
-                      className={["fc-share-stack-icon-btn", action.text ? "has-label" : "", action.className ?? ""].filter(Boolean).join(" ")}
-                      aria-label={action.label}
-                      title={action.title ?? action.label}
-                      aria-pressed={action.pressed}
-                      {...(action.dataAttributes ?? {})}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        action.onClick();
-                      }}
-                    >
-                      {action.icon}
-                      {action.text ? <span className="fc-share-stack-action-label">{action.text}</span> : null}
-                    </button>
-                  ))}
+                  {maximizedCard.actions?.map(renderShareAction)}
                   <button
                     ref={closeBtnRef}
                     type="button"
@@ -869,24 +873,7 @@ export function ShareStackHost({
                       </button>
                     ) : null}
                     {frontCard.trailingControl}
-                    {frontCard.actions?.map((action) => (
-                      <button
-                        key={action.key}
-                        type="button"
-                        className={["fc-share-stack-icon-btn", action.text ? "has-label" : "", action.className ?? ""].filter(Boolean).join(" ")}
-                        aria-label={action.label}
-                        title={action.title ?? action.label}
-                        aria-pressed={action.pressed}
-                        {...(action.dataAttributes ?? {})}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          action.onClick();
-                        }}
-                      >
-                        {action.icon}
-                        {action.text ? <span className="fc-share-stack-action-label">{action.text}</span> : null}
-                      </button>
-                    ))}
+                    {frontCard.actions?.map(renderShareAction)}
                     {frontCard.showMaximize && frontCard.hasMedia ? (
                       <button
                         type="button"

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress } from "../../objectives/shared/objective-clusters.js";
+import type { ObjectiveCluster, ObjectiveClusterMember } from "../../objectives/shared/objective-clusters.js";
 
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 
@@ -41,8 +41,6 @@ export interface ClusterLayout {
   readonly rows: number;
   readonly formation: ClusterFormation;
 }
-
-const PROGRESS_URGENCY: Record<ObjectiveClusterProgress, number> = { awaiting: 0, running: 1, open: 2, blocked: 3, done: 4 };
 
 /**
  * 깊이·행·순서를 매긴다. `counts` 가 거짓인 구성원(자리표시)은 선행 경로를 이어 주기만 하고 자기 깊이를 더하지 않으며,
@@ -93,13 +91,6 @@ export function layoutCluster(cluster: ObjectiveCluster): ClusterLayout {
   const layout = { cluster, ...all, formation };
   layoutCache.set(cluster, layout);
   return layout;
-}
-
-/** 묶음 안에서 가장 급한 진행 — 상태 축에서 묶음 전체가 서는 칸을 정한다. */
-export function mostUrgentProgress(cluster: ObjectiveCluster): ObjectiveClusterProgress | null {
-  let best: ObjectiveClusterProgress | null = null;
-  for (const member of cluster.members) if (best === null || PROGRESS_URGENCY[member.progress] < PROGRESS_URGENCY[best]) best = member.progress;
-  return best;
 }
 
 export interface ClusterIndex {

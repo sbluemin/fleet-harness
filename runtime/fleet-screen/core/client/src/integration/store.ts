@@ -717,14 +717,7 @@ export function setObjectiveRuntime(objectiveId: string, next: ObjectiveRuntimeS
   const bucket = getBucket();
   if (sameRuntimeState(bucket.rawObjectiveRuntime[objectiveId], next)) return;
   bucket.rawObjectiveRuntime = { ...bucket.rawObjectiveRuntime, [objectiveId]: next };
-  applyPatchToBucket(bucket, {
-    objectiveRecordRuntime: deriveNestedRuntime(
-      bucket.rawObjectiveRuntime,
-      bucket.nestedMembersByParent,
-      bucket.pendingUseRequestIds,
-      bucket.serverState.objectiveRecordRuntime,
-    ),
-  });
+  applyPatchToBucket(bucket, runtimePatch(bucket));
 }
 
 function sameRuntimeState(current: ObjectiveRuntimeState | undefined, next: ObjectiveRuntimeState): boolean {
@@ -739,14 +732,7 @@ export function clearObjectiveRuntime(objectiveId: string): void {
   const next = { ...bucket.rawObjectiveRuntime };
   delete next[objectiveId];
   bucket.rawObjectiveRuntime = next;
-  applyPatchToBucket(bucket, {
-    objectiveRecordRuntime: deriveNestedRuntime(
-      bucket.rawObjectiveRuntime,
-      bucket.nestedMembersByParent,
-      bucket.pendingUseRequestIds,
-      bucket.serverState.objectiveRecordRuntime,
-    ),
-  });
+  applyPatchToBucket(bucket, runtimePatch(bucket));
 }
 
 export function setObjectiveUseRequestIds(ids: readonly string[]): void {
@@ -754,14 +740,18 @@ export function setObjectiveUseRequestIds(ids: readonly string[]): void {
   const next = new Set(ids);
   if (next.size === bucket.pendingUseRequestIds.size && [...next].every((id) => bucket.pendingUseRequestIds.has(id))) return;
   bucket.pendingUseRequestIds = next;
-  applyPatchToBucket(bucket, {
+  applyPatchToBucket(bucket, runtimePatch(bucket));
+}
+
+function runtimePatch(bucket: ServerConsoleBucket) {
+  return {
     objectiveRecordRuntime: deriveNestedRuntime(
       bucket.rawObjectiveRuntime,
       bucket.nestedMembersByParent,
       bucket.pendingUseRequestIds,
       bucket.serverState.objectiveRecordRuntime,
     ),
-  });
+  };
 }
 
 function deriveNestedRuntime(
@@ -1038,16 +1028,7 @@ export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: str
     activeObjectiveAcknowledged,
     objectiveRecordNotifications,
     ...(nestedBodySelection !== bucket.serverState.nestedBodySelection ? { nestedBodySelection } : {}),
-    ...(runtimePruned
-      ? {
-          objectiveRecordRuntime: deriveNestedRuntime(
-            bucket.rawObjectiveRuntime,
-            bucket.nestedMembersByParent,
-            bucket.pendingUseRequestIds,
-            bucket.serverState.objectiveRecordRuntime,
-          ),
-        }
-      : {}),
+    ...(runtimePruned ? runtimePatch(bucket) : {}),
   });
 }
 

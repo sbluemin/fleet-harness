@@ -1,18 +1,10 @@
 export * from "@fleet-console/protocol/features/objectives/shared/records/archive";
 export { readObjectiveLaunch, wasObjectiveBornDormant } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import * as React from "react";
 
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-
-export interface ObjectiveBodyProps {
-  readonly children: React.ReactNode;
-  readonly className?: string;
-}
-
-const OBJECTIVE_BODY_CLASS = "fc-objective-body";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -138,10 +130,6 @@ export function hasForbiddenBrowserPayloadKey(value: unknown): boolean {
   return containsForbiddenKey(value, new Set(["canonicalCwd", "cwd", "persona", "prompt", "providerSession", "ticket", "token", "toolAllowlist", "tools", "transcriptPath"]));
 }
 
-export function ObjectiveBody({ children, className }: ObjectiveBodyProps): React.ReactElement {
-  return <div className={joinClassNames(OBJECTIVE_BODY_CLASS, className)}>{children}</div>;
-}
-
 function readCatalogPlugin(value: unknown): ObjectiveCatalogPlugin | null {
   if (!isRecord(value) || (value.id !== null && typeof value.id !== "string") || typeof value.title !== "string" || !Array.isArray(value.kinds)) return null;
   const kinds = value.kinds.map(readLaunchKind).filter((kind): kind is ObjectiveLaunchKind => kind !== null);
@@ -170,8 +158,4 @@ function containsForbiddenKey(value: unknown, forbidden: ReadonlySet<string>): b
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some((item) => containsForbiddenKey(item, forbidden));
   return Object.entries(value as Record<string, unknown>).some(([key, item]) => forbidden.has(key) || containsForbiddenKey(item, forbidden));
-}
-
-function joinClassNames(...classNames: readonly (string | undefined)[]): string {
-  return classNames.filter((className): className is string => Boolean(className)).join(" ");
 }

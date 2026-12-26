@@ -17,50 +17,23 @@ export function describeTheaterRegistrationError(error: unknown, t: Translate): 
  * 알지 않는다. 플러그인이 소유한 코드는 그 플러그인이 같은 방식으로 자기 매핑을 둔다.
  */
 export function describeTheaterFolderFailure(code: string | undefined, t: Translate): FailureNoticeProps {
-  const diagnostic = code;
+  function notice(title: CoreMessageKey, cause: CoreMessageKey, tone: "warn" | "coral"): FailureNoticeProps {
+    return { title: t(title), cause: t(cause), diagnostic: code, tone };
+  }
+
   switch (code) {
     case "invalid_path":
-      return {
-        title: t("chrome.failure.folder.invalidPath.title"),
-        cause: t("chrome.failure.folder.invalidPath.cause"),
-        diagnostic,
-        tone: "warn",
-      };
+      return notice("chrome.failure.folder.invalidPath.title", "chrome.failure.folder.invalidPath.cause", "warn");
     case "not_found":
-      return {
-        title: t("chrome.failure.folder.notFound.title"),
-        cause: t("chrome.failure.folder.notFound.cause"),
-        diagnostic,
-        tone: "warn",
-      };
+      return notice("chrome.failure.folder.notFound.title", "chrome.failure.folder.notFound.cause", "warn");
     case "forbidden":
-      return {
-        title: t("chrome.failure.folder.forbidden.title"),
-        cause: t("chrome.failure.folder.forbidden.cause"),
-        diagnostic,
-        tone: "warn",
-      };
+      return notice("chrome.failure.folder.forbidden.title", "chrome.failure.folder.forbidden.cause", "warn");
     case "invalid_folder":
-      return {
-        title: t("chrome.failure.folder.invalidFolder.title"),
-        cause: t("chrome.failure.folder.invalidFolder.cause"),
-        diagnostic,
-        tone: "coral",
-      };
+      return notice("chrome.failure.folder.invalidFolder.title", "chrome.failure.folder.invalidFolder.cause", "coral");
     case "unauthorized":
     case "Unauthorized":
-      return {
-        title: t("chrome.failure.folder.unauthorized.title"),
-        cause: t("chrome.failure.folder.unauthorized.cause"),
-        diagnostic,
-        tone: "coral",
-      };
+      return notice("chrome.failure.folder.unauthorized.title", "chrome.failure.folder.unauthorized.cause", "coral");
     default:
-      return {
-        title: t("chrome.failure.folder.generic.title"),
-        cause: t("chrome.failure.folder.generic.cause"),
-        diagnostic,
-        tone: "warn",
-      };
+      return notice("chrome.failure.folder.generic.title", "chrome.failure.folder.generic.cause", "warn");
   }
 }

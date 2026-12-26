@@ -13,7 +13,7 @@ import {
 } from "../../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { ComposerImageEditor, type ComposerImageEditorHandle } from "./attachment-editor.js";
 import { useComposerAttachmentSnapshot } from "./attachment-input.js";
-import type { ComposerAttachmentRecord, ComposerAttachments } from "./attachment-store.js";
+import type { ComposerAttachmentEditResult, ComposerAttachmentRecord, ComposerAttachments } from "./attachment-store.js";
 import { composerAttachmentNoticeText, type ComposerMessageKey } from "./messages.js";
 
 /**
@@ -75,34 +75,27 @@ function ComposerAttachmentEditorBridge({
     return () => { registerHandle(null); };
   }, [registerHandle]);
 
+  const finishEdit = (result: ComposerAttachmentEditResult) => {
+    if (!mountedRef.current) return;
+    context.setBusy(false);
+    if (result === "ok") {
+      setNotice(null);
+      context.exitEdit();
+    } else {
+      setNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, t) : null);
+    }
+  };
+
   const save = (blob: Blob) => {
     if (context.busy) return;
     context.setBusy(true);
-    void store.commitEdit(itemKey, blob).then((result) => {
-      if (!mountedRef.current) return;
-      context.setBusy(false);
-      if (result === "ok") {
-        setNotice(null);
-        context.exitEdit();
-      } else {
-        setNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, t) : null);
-      }
-    });
+    void store.commitEdit(itemKey, blob).then(finishEdit);
   };
 
   const revert = () => {
     if (context.busy) return;
     context.setBusy(true);
-    void store.revertEdit(itemKey).then((result) => {
-      if (!mountedRef.current) return;
-      context.setBusy(false);
-      if (result === "ok") {
-        setNotice(null);
-        context.exitEdit();
-      } else {
-        setNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, t) : null);
-      }
-    });
+    void store.revertEdit(itemKey).then(finishEdit);
   };
 
   return (

@@ -355,6 +355,20 @@ export function ConversationAvatarHeader({
     </>
   ) : controls;
 
+  const leadAvatar = !stage && lead && !hasMembers ? (
+    <KeyedAvatar
+      avatarKey={lead.key}
+      role={lead.role}
+      state={lead.state ?? "idle"}
+      activityObjectiveId={lead.activityObjectiveId}
+      size={LEAD_AVATAR_SIZE}
+      label={lead.label}
+      decorative
+      figure={lead.role === "commodore"}
+      className="conversation-pill-mark"
+    />
+  ) : null;
+
   return (
     <div
       ref={headerRef}
@@ -402,31 +416,9 @@ export function ConversationAvatarHeader({
                   {...(leadTrigger.testAttr ? { [leadTrigger.testAttr]: "true" } : {})}
                   onClick={leadTrigger.onPress}
                 >
-                  <KeyedAvatar
-                    avatarKey={lead.key}
-                    role={lead.role}
-                    state={lead.state ?? "idle"}
-                    activityObjectiveId={lead.activityObjectiveId}
-                    size={LEAD_AVATAR_SIZE}
-                    label={lead.label}
-                    decorative
-                    figure={lead.role === "commodore"}
-                    className="conversation-pill-mark"
-                  />
+                  {leadAvatar}
                 </button>
-              ) : (
-                <KeyedAvatar
-                  avatarKey={lead.key}
-                  role={lead.role}
-                  state={lead.state ?? "idle"}
-                  activityObjectiveId={lead.activityObjectiveId}
-                  size={LEAD_AVATAR_SIZE}
-                  label={lead.label}
-                  decorative
-                  figure={lead.role === "commodore"}
-                  className="conversation-pill-mark"
-                />
-              )}
+              ) : leadAvatar}
             </span>
             {leadTrigger?.badge}
             {lead.tooltip ? <span className="conversation-avatar-tip" aria-hidden="true">{lead.tooltip}</span> : null}

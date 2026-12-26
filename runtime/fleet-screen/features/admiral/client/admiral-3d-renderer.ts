@@ -3,6 +3,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
 import {
   currentAvatarFuzz,
+  fitAtlasSurface,
   isCanvasHiddenByLayer,
   planAtlasBatches,
   type AtlasBatch,
@@ -104,7 +105,6 @@ const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 1000 / 30, anchored: 
 
 const ATLAS_MAX_SIZE = 1024;
 const ATLAS_GRANULE = 64;
-const ATLAS_SHRINK_AFTER_MS = 2000;
 const WAKE_EARLY_MS = 4;
 const RAF_CHAIN_MS = 20;
 const LINK_POLL_MS = 40;
@@ -676,33 +676,6 @@ function resolveCanvasResolution(size: number): number {
   return Math.min(Math.max(target, 160), MAX_GL_SIZE);
 }
 
-function ceilToGranule(value: number): number {
-  return Math.min(ATLAS_MAX_SIZE, Math.max(ATLAS_GRANULE, Math.ceil(value / ATLAS_GRANULE) * ATLAS_GRANULE));
-}
-
-function fitSurface(activeEngine: SharedEngine, width: number, height: number, now: number): void {
-  const { surface } = activeEngine;
-  const needW = ceilToGranule(width);
-  const needH = ceilToGranule(height);
-  if (surface.width < needW || surface.height < needH) {
-    surface.width = Math.max(surface.width, needW);
-    surface.height = Math.max(surface.height, needH);
-    activeEngine.oversizedSince = null;
-    return;
-  }
-  if (surface.width * surface.height > 4 * needW * needH) {
-    if (activeEngine.oversizedSince === null) {
-      activeEngine.oversizedSince = now;
-    } else if (now - activeEngine.oversizedSince >= ATLAS_SHRINK_AFTER_MS) {
-      surface.width = needW;
-      surface.height = needH;
-      activeEngine.oversizedSince = null;
-    }
-    return;
-  }
-  activeEngine.oversizedSince = null;
-}
-
 function drawKey(res: number, p: DrawParams): string {
   const r = p.rig;
   return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.legStride.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
@@ -793,7 +766,7 @@ function renderJobs(
   const { gl } = activeEngine;
   gl.useProgram(programSlot.program);
   for (const batch of planAtlasBatches(jobs.map((job) => job.res), ATLAS_MAX_SIZE)) {
-    fitSurface(activeEngine, batch.width, batch.height, now);
+    fitAtlasSurface(activeEngine, batch.width, batch.height, now);
     const surfaceHeight = activeEngine.surface.height;
     for (const slot of batch.slots) {
       const job = jobs[slot.index];
@@ -885,7 +858,7 @@ function drawSheetFrames(
   const slot = activeEngine?.program;
   if (!activeEngine || slot?.status !== "ready") return null;
   const { gl } = activeEngine;
-  fitSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, nowMs());
+  fitAtlasSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, nowMs());
   gl.useProgram(slot.program);
   const surfaceHeight = activeEngine.surface.height;
   frames.forEach((frame, index) => {
