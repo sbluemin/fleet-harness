@@ -1302,6 +1302,60 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(known()).toEqual([["lab-goal", "idle"], ["lab-member", "running"]]);
   });
 
+  it("shows in Flow which objectives are running and which wait for an answer", async () => {
+    const goal = (id: string, title: string) => ({ ...reviewObjective([]), id, title, awaitingReview: false, commander: { started: true, sessionName: id } });
+    const session = (sessionId: string, modelActivity: string) => ({
+      sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
+    });
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Home", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
+        }
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+        if (path === "/api/v1/objectives/state") {
+          return jsonResponse({ objectives: [goal("busy", "Busy goal"), goal("quiet", "Quiet goal")], launch: { available: true } });
+        }
+        if (path === "/api/v1/objectives/records") {
+          return jsonResponse({ objectiveRecords: ["busy", "quiet"].map((id) => ({
+            id, commodoreId: COMMODORE_B, theaterId: THEATER_B, title: id, ts: { createdAt: 1, updatedAt: 1 },
+          })) });
+        }
+        if (path === "/api/v1/agent/state") return jsonResponse({ agentClis: [] });
+        if (path === "/api/v1/agent/sessions") return jsonResponse({ sessions: [session("busy", "working"), session("quiet", "not-working")] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+    });
+    await flushUi();
+    act(() => tell({ type: "flow" }));
+    const card = (id: string) => root.querySelector(`[data-command-board-card="${id}"]`);
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(card("busy")).toBeTruthy();
+      expect(card("quiet")).toBeTruthy();
+      expect(card("busy")!.querySelector(".command-board-live-tag")).toBeTruthy();
+    }, { timeout: 5_000 });
+    expect(card("quiet")!.querySelector(".command-board-live-tag")).toBeNull();
+
+    act(() => home.emitEvent("session:updated", JSON.stringify({ session: { ...session("quiet", "not-working"), attentionPending: true } })));
+    await flushUi();
+    expect(card("quiet")!.querySelector(".command-board-awaiting-tag")).toBeTruthy();
+  });
+
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({
