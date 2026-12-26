@@ -980,6 +980,12 @@ export function mountDesktopCompanionChat(
 
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget: toTarget(bootstrap),
+    // 프레임 없는 창의 바깥 폭은 DIP, 같은 폭을 채운 뷰포트는 CSS px다.
+    // devicePixelRatio에는 모니터 배율까지 들어 있어 콘솔 줌만 따로 잰다.
+    getZoomFactor: () => {
+      const width = window.visualViewport?.width;
+      return width && window.outerWidth > 0 ? window.outerWidth / width : 1;
+    },
     initialTheme: bootstrap.theme,
     initialLocale: bootstrap.locale,
     onTalk: (event) => {
