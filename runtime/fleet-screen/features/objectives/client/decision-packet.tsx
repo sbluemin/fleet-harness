@@ -37,7 +37,7 @@ import {
 } from "./commodore-host.js";
 import { DecisionList } from "./decisions.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
-import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "./followups.js";
+import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, reviewSubKey, steeredEdits } from "./followups.js";
 import { graphMissionStates } from "./mission-states.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail } from "./handed-inbox.js";
@@ -416,7 +416,7 @@ function DirectReviewAction({ objective, language }: {
               ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
               : selectable && chosen.length > 0
                 ? t("objectives.followup.sendSome", { k: chosen.length })
-                : t(objective.criteria.length > 0 ? "objectives.review.subCriteria" : "objectives.review.sub")}
+                : t(reviewSubKey(objective.executionMode, objective.criteria.length > 0 ? "objectives.review.subCriteria" : "objectives.review.sub"))}
           </span>
         )}
         <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>
@@ -938,7 +938,7 @@ export function DecisionPacket({
 
   const fallbackReason = entry.reviewNote
     ?? (objective?.awaitingReview
-      ? t(criteria.length > 0 ? "objectives.review.subCriteria" : "objectives.review.sub")
+      ? t(reviewSubKey(objective.executionMode, criteria.length > 0 ? "objectives.review.subCriteria" : "objectives.review.sub"))
       : entry.due?.overdue
         ? t("objectives.packet.dueOverdue", { date: formatShortDue(entry.due.date) })
         : t("objectives.packet.kind.attention"));
