@@ -453,10 +453,10 @@ type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
 const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   caller_unresolved: "This session has no active Console binding, so fleet-chrome cannot answer. Do not retry.",
-  chrome_disconnected: "Fleet Chrome extension is disconnected. Do NOT switch to fleet-browser or retry automatically; inform the user.",
   tab_discarded: "Ask the user to open the sleeping tab. After loading, call tabs_context, confirm the intended tab, reselect it and verify earlier results before continuing.",
   chrome_restricted_url: "Chrome blocks access to this page. Ask the user to check the relevant information directly. Do not retry or bypass the restriction.",
   chrome_dialog_closed: "The dialog is already closed. Check the page for the outcome. Do not repeat the click.",
+  chrome_disconnected: "Fleet Chrome is not connected. Do NOT switch to fleet-browser or retry automatically; show the user the setup or reconnection instructions in message.",
   tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
   tab_not_found: "Fleet Chrome does not recognize this tabId; Chrome is still connected. Call tabs_context and confirm the intended tab before acting. Do not substitute another tab.",
   tab_required: "No tab is selected; Chrome is still connected. Selection resets each turn and when the selected tab closes. Call tabs_context, confirm the intended target and any earlier result, then pass its id as tabId or call tabs_select. Do not repeat an action already done.",
@@ -479,8 +479,8 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
     ko: "이 세션에는 활성 Fleet Chrome 연결이 없습니다.",
   },
   chrome_disconnected: {
-    en: "Fleet Chrome is disconnected. Ask the user to reconnect Chrome in Settings -> Browser.",
-    ko: "Fleet Chrome 연결이 끊어졌습니다. 설정 → 브라우저에서 크롬을 다시 연결하도록 안내하세요.",
+    en: "Open Fleet Desktop → Settings → Browser → Fleet Chrome. Choose Set up for the first connection or Reconnect for an existing one.",
+    ko: "Fleet Desktop → 설정 → 브라우저 → 플릿 크롬에서 처음이라면 ‘설정 시작’을, 연결한 적이 있다면 ‘다시 연결’을 누르세요.",
   },
   tab_discarded: {
     en: "This tab is sleeping. Open it once. After it loads, reselect it and check the previous result.",

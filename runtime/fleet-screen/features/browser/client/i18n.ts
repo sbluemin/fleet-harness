@@ -164,12 +164,14 @@ export const browserEn = {
   "terminal.browser.chrome.feedback.urlCopyFailed": "Couldn't copy address.",
   "terminal.browser.chrome.action.returnToWork": "Return to work",
   "terminal.browser.chrome.reconnect.aria": "Reconnect checklist",
+  "terminal.browser.chrome.reconnect.missing": "Extension missing from the list?",
+  "terminal.browser.chrome.action.recopyFolder": "Copy path again",
   "terminal.browser.chrome.reconnect.check1": "Make sure Chrome is open.",
   "terminal.browser.chrome.reconnect.check2": "In chrome://extensions, turn Fleet Chrome on or click its reload button.",
   "terminal.browser.chrome.reconnect.check3": "Copy the address and paste it into Chrome's address bar.",
-  "terminal.browser.chrome.recovery.disconnected": "Fleet Chrome disconnected. Reconnect it to keep working.",
+  "terminal.browser.chrome.recovery.disconnected": "Open Fleet Desktop → Settings → Browser → Fleet Chrome. Choose Set up for the first connection or Reconnect for an existing one.",
   "terminal.browser.chrome.recovery.open": "Settings → Browser",
-  "terminal.browser.chrome.recovery.openAria": "Open Settings → Browser to reconnect Fleet Chrome",
+  "terminal.browser.chrome.recovery.openAria": "Open Fleet Chrome settings",
 };
 export const browserKo: Record<keyof typeof browserEn, string> = {
   "terminal.browser.title": "플릿 브라우저",
@@ -334,12 +336,14 @@ export const browserKo: Record<keyof typeof browserEn, string> = {
   "terminal.browser.chrome.feedback.urlCopyFailed": "주소를 복사하지 못했어요.",
   "terminal.browser.chrome.action.returnToWork": "작업으로 돌아가기",
   "terminal.browser.chrome.reconnect.aria": "다시 연결 점검 목록",
+  "terminal.browser.chrome.reconnect.missing": "확장이 목록에 없나요?",
+  "terminal.browser.chrome.action.recopyFolder": "경로 다시 복사",
   "terminal.browser.chrome.reconnect.check1": "Chrome이 실행 중인지 확인하세요.",
   "terminal.browser.chrome.reconnect.check2": "chrome://extensions에서 플릿 크롬 확장을 켜거나 새로고침 버튼을 누르세요.",
   "terminal.browser.chrome.reconnect.check3": "주소를 복사해 Chrome 주소창에 붙여넣으세요.",
-  "terminal.browser.chrome.recovery.disconnected": "플릿 크롬 연결이 끊겼어요. 다시 연결하면 이어서 작업할 수 있어요.",
+  "terminal.browser.chrome.recovery.disconnected": "Fleet Desktop → 설정 → 브라우저 → 플릿 크롬에서 처음이라면 ‘설정 시작’을, 연결한 적이 있다면 ‘다시 연결’을 누르세요.",
   "terminal.browser.chrome.recovery.open": "설정 → 브라우저",
-  "terminal.browser.chrome.recovery.openAria": "설정 → 브라우저에서 플릿 크롬 다시 연결하기",
+  "terminal.browser.chrome.recovery.openAria": "플릿 크롬 설정 열기",
 };
 const messages = { en: browserEn, ko: browserKo };
 const translators = { en: createTranslator(messages, "en"), ko: createTranslator(messages, "ko") };
