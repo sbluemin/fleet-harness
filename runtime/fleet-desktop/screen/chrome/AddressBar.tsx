@@ -9,6 +9,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -127,20 +128,32 @@ export function AddressBar({
   const composingRef = useRef(false);
   const suggestionsRequestedRef = useRef(false);
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevTabCountRef = useRef<number>(state.chrome?.tabs.length ?? 0);
 
+  const activeTabId = state.chrome?.activeTabId ?? null;
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
-  const [localDraft, setLocalDraft] = useState<{ readonly forUrl: string; readonly value: string } | null>(() =>
-    state.draft !== null ? { forUrl: model.urlValue, value: state.draft } : null,
+  const [localDraft, setLocalDraft] = useState(() =>
+    state.draft !== null ? { tabId: activeTabId, forUrl: model.urlValue, value: state.draft } : null,
   );
+  const matchingDraft = localDraft?.tabId === activeTabId && localDraft.forUrl === model.urlValue
+    ? localDraft.value
+    : null;
   const [submittedUrl, setSubmittedUrl] = useState<{
     readonly tabId: string | null;
     readonly forUrl: string;
     readonly value: string;
   } | null>(null);
+  // Closing a focused blank tab can switch documents without a pointer blur.
+  const previousTabId = useRef(activeTabId);
+  useLayoutEffect(() => {
+    if (previousTabId.current !== activeTabId) {
+      previousTabId.current = activeTabId;
+      inputRef.current?.blur();
+      setEditing(false);
+    }
+  }, [activeTabId]);
+
   const prevPendingNavKindRef = useRef<PendingNavigationKind | null>(pendingNavKind);
-  const activeTabId = state.chrome?.activeTabId ?? null;
 
   useEffect(() => {
     const prev = prevPendingNavKindRef.current;
@@ -201,24 +214,6 @@ export function AddressBar({
     };
   }, []);
 
-  // Auto-focus address bar when a brand-new blank tab is opened.
-  useEffect(() => {
-    const count = state.chrome?.tabs.length ?? 0;
-    const prev = prevTabCountRef.current;
-    prevTabCountRef.current = count;
-    const activeTab = state.chrome?.tabs.find((tab) => tab.id === state.chrome?.activeTabId) ?? null;
-    if (
-      count > prev
-      && activeTab?.url === "about:blank"
-      && !editing
-      && !model.viewLocked
-      && !model.agentLocked
-      && model.available
-    ) {
-      inputRef.current?.focus();
-    }
-  }, [state.chrome, editing, model.viewLocked, model.agentLocked, model.available]);
-
   const activeSubmittedUrl =
     submittedUrl !== null
     && pendingNavKind === "url"
@@ -230,9 +225,7 @@ export function AddressBar({
   const effectiveEditing = editing && !model.viewLocked && !model.agentLocked;
   const shownInputValue = effectiveEditing
     ? editValue
-    : localDraft !== null && localDraft.forUrl === model.urlValue
-      ? localDraft.value
-      : activeSubmittedUrl ?? model.urlValue;
+    : matchingDraft ?? activeSubmittedUrl ?? model.urlValue;
 
   const showDisplay = !effectiveEditing && shownInputValue.length > 0;
   const displayParts = useMemo(
@@ -354,10 +347,7 @@ export function AddressBar({
       inputRef.current?.blur();
       return;
     }
-    const seed =
-      localDraft !== null && localDraft.forUrl === model.urlValue
-        ? localDraft.value
-        : activeSubmittedUrl ?? model.urlValue;
+    const seed = matchingDraft ?? activeSubmittedUrl ?? model.urlValue;
     setEditValue(seed);
     setEditing(true);
     if (activePopover && activePopover.kind !== "suggestions") onPopoverChange(null);
@@ -372,7 +362,7 @@ export function AddressBar({
     setEditing(true);
     setEditValue(value);
     setSubmittedUrl(null);
-    setLocalDraft({ forUrl: model.urlValue, value });
+    setLocalDraft({ tabId: activeTabId, forUrl: model.urlValue, value });
     void actions.setDraft({ surface: state.surface, value });
     scheduleSuggestions(value);
   };
@@ -420,6 +410,10 @@ export function AddressBar({
     void actions.requestHide({ surface: state.surface });
   };
 
+  const bg = model.bgActiveAction;
+  const working = bg && (bg.count === 1 ? t("bgAction.one") : t("bgAction.count", { count: String(bg.count) }));
+  const destination = bg && t("tab.disambiguator", { n: String(bg.number) });
+  const bgLabel = bg ? `${working} → ${destination} — ${bg.actor} · ${bg.summary}` : undefined;
   return (
     <div ref={stripRef} className="fc-strip">
       <span className="fc-pad fc-pad-lead" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
@@ -544,22 +538,18 @@ export function AddressBar({
           </div>
         </form>
 
-        {model.bgActiveAction && !effectiveOverflow.collapseBgChip && (
+        {bg && !effectiveOverflow.collapseBgChip && (
           <button
             className={`fc-bg-action-chip${effectiveOverflow.compactBgChip ? " is-compact" : ""}`}
             type="button"
-            title={`${t("bgAction.working")} — ${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
-            aria-label={`${t("bgAction.working")} — ${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
-            onClick={() => {
-              void actions.selectTab({ surface: state.surface, tabId: model.bgActiveAction!.tabId });
-            }}
+            title={bgLabel}
+            aria-label={bgLabel}
+            onClick={() => void actions.selectTab({ surface: state.surface, tabId: bg.tabId })}
           >
             <span className="fc-bg-action-dot" aria-hidden="true" />
-            {!effectiveOverflow.compactBgChip && (
-              <span className="fc-bg-action-text">{t("bgAction.working")}</span>
-            )}
-            <span className="fc-bg-action-go" aria-hidden={effectiveOverflow.compactBgChip || undefined}>
-              {effectiveOverflow.compactBgChip ? "→" : `→ ${t("bgAction.go")}`}
+            <span className="fc-bg-action-text">{effectiveOverflow.compactBgChip ? bg.count : working}</span>
+            <span className="fc-bg-action-go">
+              {effectiveOverflow.compactBgChip ? `→ #${bg.number}` : `→ ${destination}`}
             </span>
           </button>
         )}

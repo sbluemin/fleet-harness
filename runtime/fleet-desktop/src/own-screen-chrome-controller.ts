@@ -54,6 +54,7 @@ import {
   type RemoteFrameHub,
   type ResolvedChromeSurface,
 } from "./browser-chrome-bridge/index.js";
+import type { ManagedBrowserChrome } from "./browser-views.js";
 import type { PasswordPrompt } from "./browser-password-page.js";
 import { createBrowserSpaceView, type BrowserSpaceView } from "./browser-spaces.js";
 import type { ManagedStreamWebSocket, RemoteViewerStreamOpenResult } from "./connection-socket-relay.js";
@@ -218,7 +219,7 @@ export interface OwnScreenChromeController {
   applyManagedSurface(
     surface: ChromeSurfaceRef,
     desktopSurface: DesktopBrowserSurface | null,
-    chrome: DesktopBrowserChrome | null,
+    chrome: ManagedBrowserChrome | null,
     origin: string | null,
   ): void;
   /** Clear managed browser projection when `browserHost` conceals a surface. */
@@ -775,7 +776,7 @@ interface SurfaceEntry {
   readonly spaces: BrowserSpaceView;
   mode: ChromeSurfaceMode;
   browserId: string;
-  managedChrome: DesktopBrowserChrome | null;
+  managedChrome: ManagedBrowserChrome | null;
   managedOrigin: string | null;
   managedSurfaceLeaseId: string | null;
   managedSurfaceLeaseMode: "pane" | "window" | null;
@@ -1019,7 +1020,8 @@ export function createOwnScreenChromeController(
       serverIdentity: conn?.serverIdentity ?? (conn?.origin ? { origin: conn.origin } : null),
     });
 
-    publisher.publish(windowId, projected);
+    const incomplete = !entry.remote && entry.managedChrome?.incomplete === true;
+    publisher.publish(windowId, incomplete ? { ...projected, incomplete: true } : projected);
     syncRemoteFrameWatch(entry);
   };
 

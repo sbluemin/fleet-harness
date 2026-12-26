@@ -523,15 +523,50 @@
 }
 
 .fc-bg-action-chip.is-compact {
-  gap: 4px;
-  max-width: 44px;
-  padding: 0 7px;
+  flex: none;
+  gap: 3px;
+  max-width: none;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .fc-bg-action-go {
   flex: none;
   font-weight: var(--weight-medium);
   color: var(--fc-control-text);
+}
+
+.fc-incomplete {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: color-mix(in oklab, var(--coral) 12%, var(--fc-chrome-toolbar));
+  border-bottom: 1px solid color-mix(in oklab, var(--coral) 32%, transparent);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+}
+
+.fc-incomplete button {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in oklab, var(--coral) 52%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--fc-chrome-toolbar);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fc-incomplete button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--text-primary) 10%, var(--fc-chrome-toolbar));
+}
+
+.fc-incomplete button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---- C1 cross-space handoff jump banner ---- */
