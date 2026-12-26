@@ -16,16 +16,13 @@ import {
   type ManagedConnection,
   type RawSocket,
 } from "@fleet-console/screen/connection";
-import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type {
   ConnectionSlot,
-  FontSlot,
   OpenedSocket,
   ScreenSlots,
   ServerAddResult,
   ServerConnection,
   ServerManagement,
-  ShellSlot,
   SocketKind,
 } from "@fleet-console/screen/slots";
 
@@ -36,11 +33,8 @@ import {
   type WebConnectionLocation,
 } from "../src/web-connection.js";
 import {
-  createInDocumentPopupLayer,
-  createLocalFontsPermissionWatcher,
+  createBrowserSlots,
   openSafeExternalUrl,
-  queryWindowLocalFonts,
-  type DeviceFontsPermission,
   type LocalFontsPermissionsProvider,
   type WebFontsWindow,
 } from "../src/web-slots.js";
@@ -599,71 +593,15 @@ export function createMultiServerSlots(
     preferred: options.preferred ?? null,
   };
 
-  const popupLayer = createInDocumentPopupLayer(doc, options.popupContainer);
-  const insets = createSlotValue({ top: 0, right: 0, bottom: 0, left: 0 });
-  let readySignaled = false;
-
-  const shell: ShellSlot = {
+  const { slots, permissionWatcher, popupLayer } = createBrowserSlots(connections, doc, win, options, (common) => ({
     appVersion: null,
-    routeBase: "/console",
-    signalReady: () => {
-      if (readySignaled) return;
-      readySignaled = true;
-      doc?.documentElement?.setAttribute("data-fleet-console-ready", "");
-    },
-    setLocale: () => undefined,
-    insets,
-    setAppearance: () => undefined,
-    storage: null,
+    ...common,
     openExternal(url: string): void {
       openSafeExternalUrl(win, url, { blockedSameOriginPrefixes: ["/_multi"] });
     },
     window: null,
     managed: null,
-  };
-
-  const fontScale = createSlotValue(1);
-  const localFontsSupported = typeof win?.queryLocalFonts === "function";
-  const permissions: LocalFontsPermissionsProvider | null = options.permissions !== undefined
-    ? options.permissions
-    : (typeof navigator !== "undefined" ? (navigator.permissions as unknown as LocalFontsPermissionsProvider ?? null) : null);
-
-  const deviceFonts = createSlotValue<DeviceFontsPermission>("unavailable");
-  const permissionWatcher = createLocalFontsPermissionWatcher({
-    supported: localFontsSupported,
-    permissions,
-    window: win,
-    document: doc,
-    onChange(next) {
-      if (!localFontsSupported) {
-        deviceFonts.set("unavailable");
-        return;
-      }
-      deviceFonts.set(next === "unknown" ? "prompt" : next);
-    },
-  });
-
-  const fonts: FontSlot = {
-    deviceFonts,
-    bundled: SCREEN_BUNDLED_FONTS,
-    scale: fontScale,
-    async listDeviceFonts() {
-      try {
-        return await queryWindowLocalFonts(win, doc);
-      } finally {
-        void permissionWatcher.recheck();
-      }
-    },
-  };
-
-  const slots: ScreenSlots = {
-    connections,
-    shell,
-    popups: popupLayer.slot,
-    pages: null,
-    fonts,
-    updates: null,
-  };
+  }));
 
   return {
     slots,
