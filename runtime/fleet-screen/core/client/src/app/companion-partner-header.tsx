@@ -8,9 +8,7 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { useCommodoreMongleState } from "../../../../features/commodore/client/commodore-header.js";
 import { taskforceAccent } from "../../../../features/commodore/client/taskforce/taskforce-accent.js";
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
-import { ConversationRosterPopover } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
-import { ChevronGlyph } from "../../../../foundation/ui/react.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { matchesPartnerName, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
@@ -24,7 +22,7 @@ const TEXT = {
     more: (n: number) => `${n}명 더 보기`,
     current: "지금 상대", ask: "답 기다림", new: "새 답", running: "답하는 중", draft: "쓰던 글",
     now: (name: string) => `이제 ${name}에게 말해요`, nowRoom: (name: string, n: number) => `이제 ${name}의 ${n}명에게 함께 말해요`,
-    people: (n: number) => `${n}명`, members: (n: number) => `함께 듣는 사령관 ${n}명`, paused: "이어갈지 확인", asksRoom: (name: string) => `${name}, 논의를 이어갈지 기다려요`,
+    people: (n: number) => `${n}명`, paused: "이어갈지 확인", asksRoom: (name: string) => `${name}, 논의를 이어갈지 기다려요`,
   },
   en: {
     change: (name: string) => `Talking to ${name}. Press to change`,
@@ -34,7 +32,7 @@ const TEXT = {
     more: (n: number) => `Show ${n} more`,
     current: "Talking now", ask: "Needs answer", new: "New reply", running: "Working", draft: "Draft",
     now: (name: string) => `Now talking to ${name}`, nowRoom: (name: string, n: number) => `Now talking to all ${n} in ${name}`,
-    people: (n: number) => `${n} people`, members: (n: number) => `${n} Commodores listening`, paused: "Continue?", asksRoom: (name: string) => `${name} is waiting for you to continue`,
+    people: (n: number) => `${n} people`, paused: "Continue?", asksRoom: (name: string) => `${name} is waiting for you to continue`,
   },
 } as const;
 type Text = (typeof TEXT)["ko"] | (typeof TEXT)["en"];
@@ -57,52 +55,6 @@ function CommodoreFace({ id, size, name }: { readonly id: string; readonly size:
 /** 태스크포스는 겹쳐 선 여럿으로, 사령관은 한 명으로 보인다. */
 function PartnerFace({ partner, size }: { readonly partner: CompanionPartner; readonly size: number }) {
   return partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />;
-}
-
-/** 태스크포스의 이름표. 컨텍스트가 여럿이라 레일에 두고, 여기서는 함께 듣는 사령관을 펼친다. */
-function PartnerRosterPill({ partner, partners, text, onOpen }: {
-  readonly partner: CompanionPartner;
-  readonly partners: readonly CompanionPartner[];
-  readonly text: Text;
-  readonly onOpen: (commodoreId: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const pillRef = useRef<HTMLButtonElement | null>(null);
-  const members = partner.members ?? [];
-  return (
-    <>
-      <button
-        ref={pillRef}
-        type="button"
-        className="conversation-pill conversation-avatar-pill avatar-context-trigger"
-        style={taskforceAccent}
-        data-testid="companion-partner-roster"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`${partner.name} · ${text.members(members.length)}`}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <span className="conversation-pill-details">
-          <span className="conversation-pill-title is-avatar-tone">{partner.name}</span>
-          <span className="conversation-pill-sub conversation-avatar-roster-count">· {text.people(members.length)}</span>
-          <ChevronGlyph direction="down" className="avatar-context-chevron" />
-        </span>
-      </button>
-      {open ? (
-        <ConversationRosterPopover
-          title={text.members(members.length)}
-          subtitle={partner.name}
-          entries={members.map((id) => {
-            const member = partners.find((other) => other.id === id);
-            return { id, name: member?.name ?? id.slice(0, 8), avatarKey: commodoreAvatarKey(id), role: "commodore" as const, state: member?.state === "running" ? "running" as const : "idle" as const, onPress: () => onOpen(id) };
-          })}
-          anchorRef={pillRef}
-          triggerRef={pillRef}
-          onClose={() => setOpen(false)}
-        />
-      ) : null}
-    </>
-  );
 }
 
 /** 나는 그림의 틀. 몽글 하나는 그 캔버스, 태스크포스는 겹친 자리 전체다. */
@@ -446,12 +398,13 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, session, admiralFace, admiralWaiting, onPick }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, session, memberSessions, admiralFace, admiralWaiting, onPick }: {
   readonly language: AdmiralLanguage;
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
-  /** 이름표가 여는 컨텍스트. 태스크포스는 사령관마다 따로 있어 없다. */
-  readonly session: ContextRailSession | null;
+  readonly session: ContextRailSession;
+  /** 태스크포스에 있는 사령관마다의 컨텍스트. 이름표가 한꺼번에 펼친다. */
+  readonly memberSessions: readonly ContextRailSession[] | undefined;
   readonly admiralFace: AdmiralAvatarProps;
   /** 제독 쪽에 사람이 볼 일이 있다. 사령관과 말하는 동안에도 놓치지 않게 한다. */
   readonly admiralWaiting: boolean;
@@ -545,9 +498,14 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
               : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
-        {session
-          ? <AvatarContextPill key={session.id} session={session} avatarKey={partnerId === null ? null : commodoreAvatarKey(partnerId)} titleTone={partnerId !== null} />
-          : partner ? <PartnerRosterPill key={partner.id} partner={partner} partners={partners} text={text} onOpen={(id) => pick(id, null, false)} /> : null}
+        <AvatarContextPill
+          key={partnerId ?? "admiral"}
+          session={session}
+          members={memberSessions}
+          tone={memberSessions ? taskforceAccent : undefined}
+          avatarKey={partnerId === null || memberSessions ? null : commodoreAvatarKey(partnerId)}
+          titleTone={partnerId !== null}
+        />
         {caller ? (
           <div
             key={caller.id}

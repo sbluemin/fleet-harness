@@ -111,7 +111,7 @@ function roleLabelOf(role: MongleRole | undefined, t: ReturnType<typeof useT>): 
   return t("conversation.pill.roleMember");
 }
 
-export function ConversationRosterPopover({ title, subtitle, entries, anchorRef, triggerRef, onClose }: {
+function ConversationRosterPopover({ title, subtitle, entries, anchorRef, triggerRef, onClose }: {
   readonly title: string;
   readonly subtitle?: string | undefined;
   readonly entries: readonly ConversationHeaderMember[];

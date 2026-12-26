@@ -7,7 +7,7 @@ import { openCommandBoard } from "../../workspace/client/command-board/command-b
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
-import type { ContextRailExtraItem } from "../../workspace/shared/context-rail.js";
+import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { commodoreContextSession } from "./commodore-context.js";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
@@ -262,27 +262,15 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
 };
 
 /**
- * 사령관 합동 채팅(TaskForce)의 컨텍스트 레일 제공자. 참여 사령관마다 카드 한 장이고, 내용은 사령관 대화의 카드와 같다.
+ * 태스크포스에 있는 사령관마다의 컨텍스트. 레일과 이름표가 함께 쓴다.
  * 참여자 수가 달라지므로 훅을 사령관마다 부를 수 없다 — 사령관 상태의 변화를 한 번호로 구독해 한꺼번에 읽는다.
  */
-const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
+export function useTaskforceContextSessions(members: readonly string[] | undefined, language: "ko" | "en", openMember: ((commodoreId: string) => void) | undefined): readonly ContextRailSession[] {
   const chromeT = useT();
-  const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
-  const { state } = useTaskforce(taskforceId ?? "");
-  const members = state?.members;
-  const panelHost = useContext(CommodorePanelHostContext);
-  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
-    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
-    : undefined;
-  const openMember = onOpenCommodore ?? panelHost?.openCommodore;
-  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
-  const activityPanelState = useTaskforceActivityPanelState(taskforceId);
-  const activity = useTaskforceActivitySummary(taskforceId, members, language);
   // 참여 사령관의 상태가 아직 읽히지 않았으면 읽는다 — 이 대화를 연 사람이 그 사령관들을 따로 연 적이 없을 수 있다.
   useEffect(() => { for (const id of members ?? []) void loadCommodore(id); }, [members]);
   const revision = useSyncExternalStore(subscribeCommodoreRevision, getCommodoreRevision, getCommodoreRevision);
-  const sessions = useMemo(() => {
+  return useMemo(() => {
     const t = getT(language);
     return (members ?? []).map((id) => {
       const view = readCommodore(id).view;
@@ -303,6 +291,26 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
   }, [members, revision, language, openMember, chromeT]);
+}
+
+/**
+ * 사령관 합동 채팅(TaskForce)의 컨텍스트 레일 제공자. 참여 사령관마다 카드 한 장이고, 내용은 사령관 대화의 카드와 같다.
+ */
+const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
+  const chromeT = useT();
+  const language = useConsoleLocale() === "ko" ? "ko" : "en";
+  const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
+  const { state } = useTaskforce(taskforceId ?? "");
+  const members = state?.members;
+  const panelHost = useContext(CommodorePanelHostContext);
+  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
+    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
+    : undefined;
+  const openMember = onOpenCommodore ?? panelHost?.openCommodore;
+  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const activityPanelState = useTaskforceActivityPanelState(taskforceId);
+  const activity = useTaskforceActivitySummary(taskforceId, members, language);
+  const sessions = useTaskforceContextSessions(members, language, openMember);
   if (taskforceId === null || !state) return null;
 
   const tfT = taskforceT(language);
