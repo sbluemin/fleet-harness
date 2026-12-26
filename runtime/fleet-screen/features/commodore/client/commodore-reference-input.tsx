@@ -114,6 +114,10 @@ export interface CommodoreReferenceInputHandle {
   getElement: () => HTMLDivElement | null;
   /** + 메뉴 「지휘관 참조」 — 커서 자리에 '@' 를 넣어 목록을 연다. */
   openReferences: () => void;
+  /** 조합 중 미뤄 둔 DOM 변경을 즉시 onChange로 내보낸다. */
+  flush: () => void;
+  /** 전송 직후 입력창을 비울 때 활성 IME 조합을 끝내고 DOM과 초점을 정리한다. */
+  finishComposition: (nextValue?: CommodoreReferenceValue) => void;
   placeCaretAtEnd: () => void;
 }
 
@@ -369,6 +373,14 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     focus: (options) => editorRef.current?.focus(options),
     getElement: () => editorRef.current?.getElement() ?? null,
     placeCaretAtEnd: () => editorRef.current?.placeCaretAtEnd(),
+    flush: () => {
+      editorRef.current?.flush();
+    },
+    finishComposition: (nextValue) => {
+      editorRef.current?.finishComposition(
+        nextValue ? nodesFromReferenceValue(nextValue.text, nextValue.references.map(toInlineRef)) : undefined,
+      );
+    },
     openReferences: () => {
       if (disabled) return;
       dismissedKeyRef.current = null;

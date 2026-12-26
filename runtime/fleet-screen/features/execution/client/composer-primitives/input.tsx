@@ -1,4 +1,5 @@
 import { forwardRef, useLayoutEffect, useRef, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from "react";
+import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 
 /**
  * textarea의 값을 React 제어 대신 DOM에 직접 맞춘다 — 호출부는 `value`/`defaultValue` prop 없이 ref와 함께 쓴다.
@@ -51,9 +52,19 @@ export function syncComposerHighlight(
   highlight.scrollTop = input.scrollTop;
 }
 
-/** 조합 중 Enter와 Shift+Enter는 입력에 남기고, 평문 Enter만 전송 키로 소비한다. */
+/** 터치 기기의 화면 키보드에서는 Enter 가 줄바꿈이다 — 보내기는 단추로 한다. 외장 키보드·정밀 포인터는 Enter 로 보낸다. */
+export function isTouchFirstPointer(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
+/** 휴대폰 레이아웃에서 터치 우선 포인터일 때 Enter 는 전송 대신 줄바꿈으로 동작한다. */
+export function isPhoneTouchEnterNewline(): boolean {
+  return getViewModeSnapshot().effective === "mobile" && isTouchFirstPointer();
+}
+
+/** 조합 중 Enter, Shift+Enter, 휴대폰 화면 키보드 Enter는 입력에 남기고, 평문 Enter만 전송 키로 소비한다. */
 export function consumeComposerSubmitKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return false;
+  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || isPhoneTouchEnterNewline()) return false;
   event.preventDefault();
   return !event.repeat;
 }

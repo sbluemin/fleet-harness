@@ -2345,15 +2345,28 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(readRings()).toEqual(["claude:72%", "claude:33%", "codex:88%", "codex:51%"]);
   });
 
-  it("keeps desktop view mode on narrow companion viewports and releases policy on unmount", async () => {
+  it("keeps desktop view mode and Enter send on narrow companion viewports and releases policy on unmount", async () => {
     const { __setViewportNarrowForTests, getViewModeSnapshot } = await import("../core/client/src/integration/view-mode-store.js");
+    const sentMessages: string[] = [];
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    cleanups.push(() => { window.matchMedia = originalMatchMedia; });
     const conn = createFakeServerConnection({
       id: "home",
       kind: "home",
       label: "Local Console",
       status: "open",
       access: "full",
-      onRequest: async (path) => {
+      onRequest: async (path, init) => {
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
         if (path === "/api/v1/settings/global") {
           return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
@@ -2366,6 +2379,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         }
         if (path === "/api/v1/admiral/transcript") {
           return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        }
+        if (path === "/api/v1/admiral/message") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+          if (body.text) sentMessages.push(body.text);
+          return jsonResponse({ ok: true });
         }
         return jsonResponse({ error: "not_found" }, 404);
       },
@@ -2399,6 +2417,30 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     __setViewportNarrowForTests(true);
     expect(getViewModeSnapshot().viewportNarrow).toBe(true);
     expect(getViewModeSnapshot().effective).toBe("desktop");
+
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(host.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+    });
+    const input = host.querySelector<HTMLDivElement>('[data-testid="admiral-composer-input"]')!;
+    input.focus();
+    act(() => {
+      input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      input.textContent = "컴패니언한글";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "컴패니언한글" }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(sentMessages).toEqual([]);
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(sentMessages).toEqual(["컴패니언한글"]);
+    });
 
     act(() => { chatHandle?.unmount(); });
     chatHandle = null;

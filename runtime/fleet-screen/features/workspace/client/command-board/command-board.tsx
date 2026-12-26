@@ -26,7 +26,8 @@ import {
   restoreElementScrollSnapshot,
   type ScrollSnapshot,
 } from "../../../../core/client/src/runtime/scroll-memory.js";
-import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { isPhoneTouchEnterNewline } from "../../../execution/client/composer-primitives/input.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { setExpandedObjective } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
@@ -4026,6 +4027,7 @@ function CommandBoardQuickTray({
   }, [open]);
 
   const send = async (preset?: string) => {
+    if (!preset) inputRef.current?.flush();
     if (!(preset ?? draft.read().text).trim()) {
       setError(t("commandBoard.error.emptyPrompt"));
       inputRef.current?.focus();
@@ -4033,6 +4035,7 @@ function CommandBoardQuickTray({
     }
     // React가 버튼을 비활성화하기 전 같은 이벤트 루프의 연타도 실패로 표시하지 않는다.
     if (submitting.current || sending || delivery?.busy) return;
+    if (!preset) inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
     submitting.current = true;
     const tray = trayRef.current;
     const focusWasInside = tray?.contains(document.activeElement) === true;
@@ -4156,7 +4159,7 @@ function CommandBoardQuickTray({
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey) return;
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || isPhoneTouchEnterNewline()) return;
             event.preventDefault();
             void send();
           }}

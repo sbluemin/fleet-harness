@@ -5918,6 +5918,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const isPaused = opts.lifecycle === "closed" || opts.lifecycle === "suspended";
       playerCtrl.setSuspended(isPaused);
       if (isPaused) {
+        activityRuntime.releaseAllLeases();
         stopLoop();
         updateSpatialAmbience({
           brookDist: 999,

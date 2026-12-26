@@ -21,13 +21,13 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { createComposerAttachments, type ComposerAttachmentLimits, type ComposerAttachmentPort } from "../../execution/client/composer-primitives/attachment-store.js";
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
-import { SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
+import { isPhoneTouchEnterNewline, SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
 import { closeUnifiedViewer, getUnifiedViewerState } from "../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { screenshotSource, type CapturedTab } from "../../browser/client/browser-page-slot.js";
 import { confirmScreenshotTab, useScreenshotTab } from "../../browser/client/browser-surface.js";
 import { CHROME_DISCONNECTED_CODE, isChromeSendFailure, useOpenFleetChromeSettings } from "../../browser/client/fleet-chrome-recovery.js";
 import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { registerComposerDraft } from "./commodore-composer-bridge.js";
+import { readRegisteredComposerText, registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
@@ -39,7 +39,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
-import { canAppendReferences, CommodoreReferenceInput, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
+import { canAppendReferences, CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
@@ -621,6 +621,15 @@ export function useCommodoreComposerText(commodoreId: string): string {
   return referencePlainText(text, references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title })));
 }
 
+/** 조합 중 미뤄 둔 글까지 먼저 내보낸 뒤 사령관 입력창의 평문 초안을 읽는다. */
+export function readFlushedCommodoreComposerText(commodoreId: string, server?: ServerStore | null): string {
+  const registered = readRegisteredComposerText(commodoreId);
+  if (registered !== null) return registered;
+  const draft = commodoreDraft(commodoreId, undefined, undefined, server ?? getActiveServer());
+  const { text, references } = draft.read();
+  return referencePlainText(text, references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title })));
+}
+
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
 export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStore | null): boolean {
   if (!theaterId) return false;
@@ -789,8 +798,17 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   useEffect(() => {
     if (draftKey !== undefined) return;
     return registerComposerDraft(theaterId, {
-      read: () => { const current = draft.read(); return { text: referencePlainText(current.text, current.references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title }))), revision: current.textRevision, sending: current.sending }; },
-      clear: (revision) => { if (draft.read().textRevision === revision) draft.update({ text: "", references: [] }); },
+      read: () => {
+        inputRef.current?.flush();
+        const current = draft.read();
+        return { text: referencePlainText(current.text, current.references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title }))), revision: current.textRevision, sending: current.sending };
+      },
+      clear: (revision) => {
+        if (draft.read().textRevision === revision) {
+          draft.update({ text: "", references: [] });
+          inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
+        }
+      },
       focus: () => inputRef.current?.focus({ preventScroll: true }),
       reserve: (on) => draft.update({ sending: on }),
     });
@@ -842,9 +860,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const current = draft.read();
     draft.attachments.releaseSent(sentKeys, discardSent);
     draft.quotes.releaseSent(sentQuoteKeys);
-    draft.update({
-      ...(current.textRevision === sentRevision ? { text: "", references: [] } : {}),
-    });
+    if (current.textRevision === sentRevision) {
+      draft.update({ text: "", references: [] });
+      inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
+    }
   };
   const addFiles = (files: readonly File[]) => {
     if (!usable || draft.read().sending || clear.busy) return;
@@ -910,15 +929,17 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     }
   };
   const send = () => {
-    const typed = text.trim();
+    if (draft.read().sending || delivery?.busy || uploading || clear.busy) return;
+    inputRef.current?.flush();
+    const sent = draft.read();
+    const typed = sent.text.trim();
     const sentQuotes = draft.quotes.read();
     // 인용은 문면 끝 줄로 합성된다 — 사령관 기록은 그 줄을 떼어 칩으로 세운다(`commodore-chat.ts`).
     const message = composeQuotedPrompt(typed, composerQuoteValues(sentQuotes)).trim();
-    if (draft.read().sending || delivery?.busy || uploading || clear.busy) return;
-    const sent = draft.read();
     const sentItems = draft.attachments.read().items;
     const sentKeys = sentItems.map((item) => item.key);
-    if (isClear) {
+    const clearRequested = !isTaskforce && typed === "/clear";
+    if (clearRequested) {
       if (clear.armed) setSending(true);
       void clear.request().then((cleared) => { if (cleared) finishSentDraft(sentKeys, sent.textRevision, true); }).finally(() => setSending(false));
       return;
@@ -935,8 +956,15 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const outgoingReferences = sent.references.map(outgoingReference);
     const original = { ...captureConversationDraft(sent), quotes: composerQuoteValues(sentQuotes) };
     const parked = delivery?.begin(original);
-    if (parked) restoreDraft(parked);
-    else if (delivery) draft.update({ text: "", references: [] });
+    if (parked) {
+      restoreDraft(parked);
+      inputRef.current?.finishComposition(restoreConversationDraft(parked));
+    } else if (delivery) {
+      draft.update({ text: "", references: [], textRevision: sent.textRevision + 1 });
+      inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
+    } else {
+      inputRef.current?.finishComposition();
+    }
     const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId, delivery });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
@@ -957,7 +985,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         return;
       }
       if (delivery && sent.text) {
-        if (draft.read().textRevision === sent.textRevision) draft.update({ text: sent.text, references: sent.references });
+        if (draft.read().textRevision === sent.textRevision + 1) draft.update({ text: sent.text, references: sent.references, textRevision: sent.textRevision + 2 });
         else delivery.keepRejected(original);
       }
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
@@ -1018,7 +1046,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={(event) => {
           if (isClear && !clearKey.down(event)) return;
-          if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || isPhoneTouchEnterNewline()) return;
           event.preventDefault();
           if (!event.repeat) send();
         }}

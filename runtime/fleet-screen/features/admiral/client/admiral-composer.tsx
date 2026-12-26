@@ -18,6 +18,7 @@ import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
+import { isPhoneTouchEnterNewline } from "../../execution/client/composer-primitives/input.js";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
@@ -367,10 +368,12 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   useEffect(() => () => { if (composingRef.current) draft.setComposition(false); }, [draft]);
 
   const handleSend = useCallback(async () => {
+    const sent = draft.attachments.read();
+    if (sending || draft.read().sending || delivery?.busy || sent.uploading) return;
+    inputRef.current?.flush();
     const value = draft.read();
     const text = value.text.trim();
-    const sent = draft.attachments.read();
-    if (!text || sending || value.sending || delivery?.busy || sent.uploading) return;
+    if (!text) return;
     const report = !plan ? value.report : null;
     // 과거 보고를 읽던 자리에서 직접 보낸 질문만 새 말풍선으로 따라간다.
     const flight = report ? beginSend(inputRef.current?.getElement()?.closest<HTMLElement>(".fc-composer-capsule") ?? null) : null;
@@ -380,10 +383,13 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const editor = admiralEditor(draft);
     const original = captureConversationDraft({ ...value, report, composing: plan ? "plan" : "chat" });
     const parked = delivery?.begin(original);
-    if (parked) editor.write(parked);
-    else {
+    if (parked) {
+      editor.write(parked);
+      inputRef.current?.finishComposition(restoreConversationDraft(parked));
+    } else {
       draft.set(EMPTY_REFERENCE_VALUE);
       if (report) draft.setReport(null);
+      inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
     }
     // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
     inputRef.current?.focus({ preventScroll: true });
@@ -423,7 +429,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   }, [beginSend, delivery, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+    if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229 && !isPhoneTouchEnterNewline()) {
       event.preventDefault();
       if (!event.repeat) void handleSend();
     }
