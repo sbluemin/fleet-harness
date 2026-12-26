@@ -961,8 +961,75 @@ describe("the-world engine resource cleanup", () => {
       vi.advanceTimersByTime(2_000);
       expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
 
-      // 4. Canceling cold entry during loading ignores a late ready signal during the 180ms fade,
+      // 4. Suspending mid-load before boot completes must resume sky-first cold loading (never resumeDive->open),
+      //    never bring the world forward while suspended (even after 15s), survive repeated suspends on one generation,
+      //    and reveal cleanly once the first frame arrives.
+      const genBeforeMidSuspend = store.getWorldStoreSnapshot().entryGeneration;
+      store.suspendTheWorld();
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      store.reportWorldEntryProgress({ stage: "loading_buildings", progress: 0.91, completedCount: 11, totalCount: 12 });
+      vi.advanceTimersByTime(16_000);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(false);
+      expect(store.getWorldStoreSnapshot().entryGeneration).toBe(genBeforeMidSuspend);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("loading_buildings");
+      expect(store.getWorldStoreSnapshot().entryProgress).toBeCloseTo(0.91, 4);
+
+      // Second suspend mid-load still preserves single generation and resumes cold loading.
+      store.suspendTheWorld();
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(false);
+      expect(store.getWorldStoreSnapshot().entryGeneration).toBe(genBeforeMidSuspend);
+      vi.advanceTimersByTime(1_000);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+      store.beginWorldEntryReveal({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
+      vi.advanceTimersByTime(600);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("ready");
+
+      // After boot finishes, suspending and returning uses short resumeDive again.
+      store.suspendTheWorld();
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(true);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
+      vi.advanceTimersByTime(360);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+
+      // Background ready or WebGL error while suspended must not bring the world forward, and clears pending cold boot.
+      store.unloadTheWorld();
+      store.enterTheWorld({ reducedMotion: false });
+      store.reportWorldEntryProgress({ stage: "compiling_shaders", progress: 0.55 });
+      store.suspendTheWorld();
+      store.beginWorldEntryReveal({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(true);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
+      vi.advanceTimersByTime(360);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+
+      store.unloadTheWorld();
+      store.enterTheWorld({ reducedMotion: false });
+      store.reportWorldEntryProgress({ stage: "compiling_shaders", progress: 0.55 });
+      store.suspendTheWorld();
+      store.cancelWorldEntryVeil();
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(true);
+      vi.advanceTimersByTime(360);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+
+      // 5. Canceling cold entry during loading ignores a late ready signal during the 180ms fade,
       //    and re-entering mid-fade starts a clean fresh cold entry.
+      store.unloadTheWorld();
+      store.enterTheWorld({ reducedMotion: false });
+      store.reportWorldEntryProgress({ stage: "loading_buildings", progress: 0.85, completedCount: 10, totalCount: 12 });
       const genBeforeCancel = store.getWorldStoreSnapshot().entryGeneration;
       store.cancelColdWorldEntry({ reducedMotion: false });
       expect(store.getWorldStoreSnapshot().entryCanceling).toBe(true);
