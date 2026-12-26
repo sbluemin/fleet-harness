@@ -997,18 +997,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     anchor: chatAnchor,
   });
 
-  const startOpenChatHop = (resumingClose: boolean): void => {
-    clearChatHopTimers();
-    closeReleases = false;
-    chatHopSeq += 1;
-    chatHopPhase = "open";
-    if (!resumingClose) {
-      chatHopDrawn = false;
-      chatAvatarHeld = false;
-    } else {
-      chatHopDrawn = true;
-      chatAvatarHeld = true;
-    }
+  const armChatHopTimer = (): void => {
+    if (chatHopTimer !== null) clearTimeout(chatHopTimer);
     chatHopTimer = setTimeout(() => {
       chatHopTimer = null;
       if (chatHopPhase !== "open") return;
@@ -1023,6 +1013,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitChatTargetChanged();
       emitStateChanged();
     }, CHAT_HOP_LIMIT_MS);
+  };
+
+  const startOpenChatHop = (resumingClose: boolean): void => {
+    clearChatHopTimers();
+    closeReleases = false;
+    chatHopSeq += 1;
+    chatHopPhase = "open";
+    if (!resumingClose) {
+      chatHopDrawn = false;
+      chatAvatarHeld = false;
+    } else {
+      chatHopDrawn = true;
+      chatAvatarHeld = true;
+    }
+    armChatHopTimer();
     if (platform === "win32" && chatOpen) startChatHits();
   };
 
@@ -1825,6 +1830,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 채팅 창이 보인 상태에서 `drawn` 인계를 마무리하고(필요하면 macOS 합성 대기) 대기 중인 약속을 푼다. */
   const completeChatHopDrawn = (seq: number): Promise<{ readonly ok: true }> | { readonly ok: true } => {
     chatDrawnPendingShow = -1;
+    if (chatHopTimer !== null) {
+      clearTimeout(chatHopTimer);
+      chatHopTimer = null;
+    }
     unveilChat();
     chatHopDrawn = true;
     // macOS에서 막 보인 창은 아직 화면에 없을 수 있다. 글을 받을 준비가 먼저 끝나 이미 드러낸 창도 같다.
@@ -1834,6 +1843,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatHoldResolve = null;
       if (seq === chatHopSeq && chatOpen && talk.form === "chat") {
         chatAvatarHeld = overlayVisible && !snoozed;
+        if (chatHopPhase === "open") armChatHopTimer();
         emitStateChanged();
       }
       done?.();

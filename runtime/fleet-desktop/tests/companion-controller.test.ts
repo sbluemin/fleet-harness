@@ -1239,15 +1239,34 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.talk({ event: { type: "close" } });
 
-      // A chat window that is slow to draw its first Admiral leaves the overlay Admiral standing past the limit.
+      // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
+      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
+      const lateDrawnSeq = targets.at(-1)!.hop!.seq;
+      vi.advanceTimersByTime(1_800);
+      controller.chatHop({ phase: "drawn", seq: lateDrawnSeq });
+      expect(controller.getState().chatAvatarHeld).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      expect(lastShape()?.[0]?.width).toBe(1920);
+      controller.chatHop({ phase: "landed", seq: lateDrawnSeq });
+      expect(targets.at(-1)!.hop?.phase).toBe("idle");
+      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
+      controller.talk({ event: { type: "close" } });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      vi.advanceTimersByTime(100);
+
+      // Drawn arriving past the initial 2s limit (3.0s) still arms a fresh 2s recovery timer if landed never arrives.
       controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
       const slowSeq = targets.at(-1)!.hop!.seq;
       vi.advanceTimersByTime(3_000);
       expect(controller.getState().chatAvatarHeld).toBe(false);
       controller.chatHop({ phase: "drawn", seq: slowSeq });
       expect(controller.getState().chatAvatarHeld).toBe(true);
-      controller.chatHop({ phase: "landed", seq: slowSeq });
+      vi.advanceTimersByTime(1_500);
+      expect(targets.at(-1)!.hop?.phase).toBe("open");
+      vi.advanceTimersByTime(600);
       expect(targets.at(-1)!.hop?.phase).toBe("idle");
+      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
       controller.talk({ event: { type: "close" } });
       controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
       vi.advanceTimersByTime(100);
