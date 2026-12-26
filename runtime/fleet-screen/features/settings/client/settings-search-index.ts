@@ -117,6 +117,12 @@ export function makeItem(input: {
   };
 }
 
+function sectionItem(sectionId: SettingsSectionId, sectionLabel: string) {
+  type Details = Omit<Parameters<typeof makeItem>[0], "id" | "sectionId" | "path">;
+  return (id: string, group: string | null, details: Details): SettingsSearchItem =>
+    makeItem({ ...details, id, sectionId, path: group === null ? sectionLabel : `${sectionLabel} › ${group}` });
+}
+
 const SHORTCUT_EXTRA_KEYWORDS: Readonly<Record<string, string>> = {
   "console.command-board": "플로우 목표 보드 command board flow",
   "console.search-ops": "검색 목표로 이동 search palette jump",
@@ -145,100 +151,65 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const fontsTitle = t("settings.fonts.title");
     const cjkTitle = t("settings.fonts.advanced");
 
+    const appearanceItem = sectionItem("appearance", appearance);
     items.push(
-      makeItem({
-        id: "appearance-language",
-        sectionId: "appearance",
+      appearanceItem("appearance-language", displayGroup, {
         label: t("settings.language.label"),
-        path: `${appearance} › ${displayGroup}`,
         directAliases: [t("settings.language.title"), "언어", "language", "locale"],
         keywords: [t("settings.core.language.keywords"), "auto english 한국어 영어 로케일 번역"],
       }),
-      makeItem({
-        id: "appearance-theme",
-        sectionId: "appearance",
+      appearanceItem("appearance-theme", themeTitle, {
         label: `${themeTitle} (${t("settings.theme.group.dark")} · ${t("settings.theme.group.light")})`,
-        path: `${appearance} › ${themeTitle}`,
         directAliases: [t("settings.theme.label"), "다크", "라이트", "테마", "theme", "dark", "light"],
         keywords: ["color scheme 색 구성 배색 화면 모드"],
       }),
-      makeItem({
-        id: "appearance-motion-light",
-        sectionId: "appearance",
+      appearanceItem("appearance-motion-light", themeTitle, {
         label: t("settings.motion.light"),
-        path: `${appearance} › ${themeTitle}`,
         directAliases: ["가벼운 모션", "light motion"],
         keywords: ["motion gpu animation 모션 애니메이션 절약"],
       }),
-      makeItem({
-        id: "appearance-motion-unfocused",
-        sectionId: "appearance",
+      appearanceItem("appearance-motion-unfocused", themeTitle, {
         label: t("settings.motion.unfocused"),
-        path: `${appearance} › ${themeTitle}`,
         directAliases: ["비포커스 프레임", "unfocused frame rate"],
         keywords: ["fps frame rate unfocused background 프레임 비포커스 백그라운드 모션"],
       }),
-      makeItem({
-        id: "appearance-bubble-color",
-        sectionId: "appearance",
+      appearanceItem("appearance-bubble-color", themeTitle, {
         label: t("settings.motion.taskforceBubbleColor"),
-        path: `${appearance} › ${themeTitle}`,
         directAliases: ["말풍선 컬러", "taskforce bubble color"],
         keywords: ["taskforce bubble color border 태스크포스 말풍선 테두리"],
       }),
-      makeItem({
-        id: "appearance-sidebar-hide-commanders",
-        sectionId: "appearance",
+      appearanceItem("appearance-sidebar-hide-commanders", sidebarTitle, {
         label: t("settings.sidebar.hideCommanders"),
-        path: `${appearance} › ${sidebarTitle}`,
         directAliases: ["지휘관 숨기기", "사이드바 지휘관 숨기기", "hide commanders", "sidebar commanders"],
         keywords: ["sidebar commander hide left 사이드바 지휘관 숨김 숨기기 좌측 왼쪽"],
       }),
-      makeItem({
-        id: "appearance-avatar-fuzz",
-        sectionId: "appearance",
+      appearanceItem("appearance-avatar-fuzz", avatarTitle, {
         label: t("settings.avatar.fuzz"),
-        path: `${appearance} › ${avatarTitle}`,
         directAliases: ["털길이", "솜결", "avatar fuzz", "fuzz"],
         keywords: ["avatar plush fur 아바타 플러시 몽글 질감"],
       }),
-      makeItem({
-        id: "appearance-sidebar-commander-avatar",
-        sectionId: "appearance",
+      appearanceItem("appearance-sidebar-commander-avatar", avatarTitle, {
         label: t("settings.avatar.sidebarCommander"),
-        path: `${appearance} › ${avatarTitle}`,
         directAliases: ["지휘관 아바타", "사이드바 지휘관 아바타", "sidebar commander avatar", "commander avatar"],
         keywords: ["avatar 3d sidebar commander 아바타 몽글 사이드바 지휘관 좌측"],
       }),
-      makeItem({
-        id: "appearance-font-ui",
-        sectionId: "appearance",
+      appearanceItem("appearance-font-ui", fontsTitle, {
         label: `${t("settings.fonts.ui")} · ${fontsTitle}`,
-        path: `${appearance} › ${fontsTitle}`,
         directAliases: ["UI 글꼴", "ui font"],
         keywords: [t("settings.fonts.uiHint"), "font ui menu button tab size 글꼴 서체 폰트 메뉴 버튼 탭 크기"],
       }),
-      makeItem({
-        id: "appearance-font-content",
-        sectionId: "appearance",
+      appearanceItem("appearance-font-content", fontsTitle, {
         label: `${t("settings.fonts.content")} · ${fontsTitle}`,
-        path: `${appearance} › ${fontsTitle}`,
         directAliases: ["콘텐츠 글꼴", "본문 글꼴", "content font"],
         keywords: [t("settings.fonts.contentHint"), "font content chat document body 글꼴 서체 폰트 본문 채팅 문서"],
       }),
-      makeItem({
-        id: "appearance-font-code",
-        sectionId: "appearance",
+      appearanceItem("appearance-font-code", fontsTitle, {
         label: `${t("settings.fonts.code")} · ${fontsTitle}`,
-        path: `${appearance} › ${fontsTitle}`,
         directAliases: ["코드 글꼴", "code font", "monospace"],
         keywords: [t("settings.fonts.codeHint"), "font code monospace jetbrains 글꼴 서체 폰트 코드 모노스페이스"],
       }),
-      makeItem({
-        id: "appearance-font-cjk",
-        sectionId: "appearance",
+      appearanceItem("appearance-font-cjk", `${fontsTitle} › ${cjkTitle}`, {
         label: `${cjkTitle} (CJK)`,
-        path: `${appearance} › ${fontsTitle} › ${cjkTitle}`,
         revealKey: "cjk-fonts",
         directAliases: ["CJK", "한글 글꼴", "cjk font", "hangul font"],
         keywords: ["korean fallback font 한글 글꼴 고급"],
@@ -250,14 +221,12 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const shortcutsLabel = coreLabel("shortcuts", t("settings.core.shortcuts.label"));
     const companionGroup = t("settings.shortcuts.groupCompanion");
     const shortcutKeywords = t("settings.core.shortcuts.keywords");
+    const shortcutItem = sectionItem("shortcuts", shortcutsLabel);
     for (const command of CORE_SHORTCUT_COMMANDS) {
       const label = t(command.descriptionKey);
       items.push(
-        makeItem({
-          id: `shortcut-${command.id}`,
-          sectionId: "shortcuts",
+        shortcutItem(`shortcut-${command.id}`, "Console", {
           label,
-          path: `${shortcutsLabel} › Console`,
           fallbackId: "shortcuts-root",
           keywords: [shortcutKeywords, SHORTCUT_EXTRA_KEYWORDS[command.id] ?? "", "단축키 shortcut keybinding"],
         }),
@@ -274,11 +243,8 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
           title: resolveLocalizedText(companion.title, locale),
         });
         items.push(
-          makeItem({
-            id: `shortcut-${commandId}`,
-            sectionId: "shortcuts",
+          shortcutItem(`shortcut-${commandId}`, companionGroup, {
             label: title,
-            path: `${shortcutsLabel} › ${companionGroup}`,
             fallbackId: "shortcuts-root",
             keywords: [shortcutKeywords, "단축키 shortcut companion 패널"],
           }),
@@ -292,28 +258,20 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const modelsLabel = modelsSection?.sectionTitle ?? getTerminalT(locale)("terminal.settings.agentCli");
     const terminalT = getTerminalT(locale);
     const compactLabel = terminalT("terminal.settings.compactTiming");
+    const modelItem = sectionItem(CATALOG_SECTION_ID, modelsLabel);
     items.push(
-      makeItem({
-        id: "models-pool",
-        sectionId: CATALOG_SECTION_ID,
+      modelItem("models-pool", null, {
         label: terminalT("terminal.settings.modelProviders"),
-        path: modelsLabel,
         directAliases: ["모델 열기", "공급자 로그인", "라우팅 풀", "model providers", "routing pool"],
         keywords: ["model provider login claude codex antigravity api key 공급자 모델 로그인 키 배정 위임"],
       }),
-      makeItem({
-        id: "models-compact",
-        sectionId: CATALOG_SECTION_ID,
+      modelItem("models-compact", compactLabel, {
         label: compactLabel,
-        path: `${modelsLabel} › ${compactLabel}`,
         directAliases: ["압축 시점", "compact timing", "auto compact"],
         keywords: ["compact auto early late custom context window token 컨텍스트 창 토큰"],
       }),
-      makeItem({
-        id: "models-preview",
-        sectionId: CATALOG_SECTION_ID,
+      modelItem("models-preview", compactLabel, {
         label: terminalT("terminal.settings.compactTimingPreview"),
-        path: `${modelsLabel} › ${compactLabel}`,
         directAliases: ["미리보기 모델", "preview model"],
         keywords: ["preview model context window 컨텍스트 창"],
       }),
@@ -325,31 +283,23 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
       "connectivity",
       hasRemoteAccess ? t("settings.remote.title") : t("settings.core.connectivity.label"),
     );
+    const connectivityItem = sectionItem("connectivity", connectivityLabel);
     if (hasRemoteAccess) {
       items.push(
-        makeItem({
-          id: "connectivity-remote-share",
-          sectionId: "connectivity",
+        connectivityItem("connectivity-remote-share", null, {
           label: t("settings.remote.tab.share"),
-          path: connectivityLabel,
           revealKey: "remote-share",
           directAliases: ["원격 접속", "페어링", "QR", "Tailscale", "remote access", "pairing"],
           keywords: [t("settings.core.connectivity.remoteKeywords"), "lan share 허용 공유"],
         }),
-        makeItem({
-          id: "connectivity-remote-advanced",
-          sectionId: "connectivity",
+        connectivityItem("connectivity-remote-advanced", t("settings.remote.step1.badgeAdvanced"), {
           label: t("settings.remote.advanced.title"),
-          path: `${connectivityLabel} › ${t("settings.remote.step1.badgeAdvanced")}`,
           revealKey: "remote-advanced",
           directAliases: ["인증서 신원", "수신 포트", "수신 주소", "certificate fingerprint", "listen port"],
           keywords: ["certificate fingerprint rotate listen address port tls 갱신"],
         }),
-        makeItem({
-          id: "connectivity-remote-connect",
-          sectionId: "connectivity",
+        connectivityItem("connectivity-remote-connect", t("settings.remote.tab.connect"), {
           label: t("settings.remote.tab.connect"),
-          path: `${connectivityLabel} › ${t("settings.remote.tab.connect")}`,
           revealKey: "remote-connect",
           directAliases: ["다른 Console", "호스트 추가", "remote hosts", "connect console"],
           keywords: ["connect remote host other console 다른 콘솔 원격 연결"],
@@ -357,11 +307,8 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
       );
     }
     items.push(
-      makeItem({
-        id: "connectivity-console-port",
-        sectionId: "connectivity",
+      connectivityItem("connectivity-console-port", t("settings.port.title"), {
         label: t("settings.port.title"),
-        path: `${connectivityLabel} › ${t("settings.port.title")}`,
         directAliases: ["콘솔 포트", "고정 포트", "동적 포트", "console port", "static port", "dynamic port"],
         keywords: [
           t("settings.port.label"),
@@ -377,44 +324,30 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const browserLabel = coreLabel("browser", t("settings.core.browser.label"));
     const browserT = getBrowserT(locale);
     const passwordsTitle = browserT("terminal.browser.passwords.title");
+    const browserItem = sectionItem("browser", browserLabel);
     items.push(
-      makeItem({
-        id: "browser-suggestions",
-        sectionId: "browser",
+      browserItem("browser-suggestions", browserT("terminal.browser.title"), {
         label: browserT("terminal.browser.suggestions.title"),
-        path: `${browserLabel} › ${browserT("terminal.browser.title")}`,
         directAliases: ["검색어 제안", "주소 제안", "search suggestions", "autocomplete"],
         keywords: ["browser google address 플릿 브라우저 주소 자동완성"],
       }),
-      makeItem({
-        id: "browser-fleet-chrome",
-        sectionId: "browser",
+      browserItem("browser-fleet-chrome", browserT("terminal.browser.chrome.title"), {
         label: browserT("terminal.browser.chrome.title"),
-        path: `${browserLabel} › ${browserT("terminal.browser.chrome.title")}`,
         directAliases: ["플릿 크롬", "Fleet Chrome", "크롬", "chrome"],
         keywords: ["확장 extension 연결 connect 재연결 reconnect 다시 연결 끊김 disconnected chrome://extensions 로그인된 signed-in"],
       }),
-      makeItem({
-        id: "browser-password-offer",
-        sectionId: "browser",
+      browserItem("browser-password-offer", passwordsTitle, {
         label: browserT("terminal.browser.passwords.offer"),
-        path: `${browserLabel} › ${passwordsTitle}`,
         directAliases: ["비밀번호 저장 제안", "비밀번호", "offer to save passwords", "password"],
         keywords: ["password autofill 자동완성"],
       }),
-      makeItem({
-        id: "browser-password-list",
-        sectionId: "browser",
+      browserItem("browser-password-list", passwordsTitle, {
         label: passwordsTitle,
-        path: `${browserLabel} › ${passwordsTitle}`,
         directAliases: ["저장된 비밀번호", "비밀번호 금고", "saved passwords", "password vault"],
         keywords: ["account site 계정 사이트"],
       }),
-      makeItem({
-        id: "browser-password-never",
-        sectionId: "browser",
+      browserItem("browser-password-never", passwordsTitle, {
         label: browserT("terminal.browser.passwords.neverTitle"),
-        path: `${browserLabel} › ${passwordsTitle}`,
         directAliases: ["저장 안 함", "never save passwords"],
         keywords: ["password exception 비밀번호 예외"],
       }),
@@ -447,12 +380,10 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
   if (available.has("advanced")) {
     const advancedLabel = coreLabel("advanced", t("settings.core.advanced.label"));
     const backendApiLabel = t("settings.core.backendApi.label");
+    const advancedItem = sectionItem("advanced", advancedLabel);
     items.push(
-      makeItem({
-        id: "advanced-backend-api",
-        sectionId: "advanced",
+      advancedItem("advanced-backend-api", backendApiLabel, {
         label: backendApiLabel,
-        path: `${advancedLabel} › ${backendApiLabel}`,
         directAliases: ["Backend API", "백엔드 API", "API 카탈로그"],
         keywords: [t("settings.core.advanced.keywords"), "route endpoint http sse gate catalog 고급 라우트 엔드포인트 카탈로그"],
       }),
@@ -462,23 +393,18 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
   if (available.has("experiments")) {
     const experimentsLabel = coreLabel("experiments", t("settings.core.experiments.label"));
     const aiCardLabel = t("settings.experiments.aiCard");
+    const experimentItem = sectionItem("experiments", experimentsLabel);
     items.push(
-      makeItem({
-        id: "experiments-the-world",
-        sectionId: "experiments",
+      experimentItem("experiments-the-world", aiCardLabel, {
         label: t("settings.theWorld.title"),
-        path: `${experimentsLabel} › ${aiCardLabel}`,
         directAliases: ["더 월드", "The World"],
         keywords: ["3d village meadow 초원 마을"],
       }),
     );
     if (hasCompanion) {
       items.push(
-        makeItem({
-          id: "experiments-desktop-companion",
-          sectionId: "experiments",
+        experimentItem("experiments-desktop-companion", aiCardLabel, {
           label: t("settings.desktopCompanion.title"),
-          path: `${experimentsLabel} › ${aiCardLabel}`,
           directAliases: ["데스크톱 컴패니언", "컴패니언", "Desktop Companion", "companion"],
           keywords: ["overlay shortcut 오버레이 단축키"],
         }),
@@ -487,11 +413,8 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     for (const plugin of pluginSections) {
       if (plugin.group !== "experiments") continue;
       items.push(
-        makeItem({
-          id: `experiment-plugin-${plugin.id}`,
-          sectionId: "experiments",
+        experimentItem(`experiment-plugin-${plugin.id}`, plugin.pluginLabel, {
           label: plugin.sectionTitle,
-          path: `${experimentsLabel} › ${plugin.pluginLabel}`,
           keywords: plugin.entries,
         }),
       );
@@ -501,21 +424,16 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
   if (available.has("archive")) {
     const archiveLabel = coreLabel("archive", t("archive.title"));
     const retentionLabel = t("archive.retention.label");
+    const archiveItem = sectionItem("archive", archiveLabel);
     items.push(
-      makeItem({
-        id: "archive-retention",
-        sectionId: "archive",
+      archiveItem("archive-retention", retentionLabel, {
         label: retentionLabel,
-        path: `${archiveLabel} › ${retentionLabel}`,
         revealKey: "archive-retention",
         directAliases: ["자동 정리", "자동 삭제", "auto delete", "retention"],
         keywords: ["archive days 보관함 삭제 주기 일수 정책"],
       }),
-      makeItem({
-        id: "archive-search",
-        sectionId: "archive",
+      archiveItem("archive-search", null, {
         label: t("archive.search"),
-        path: archiveLabel,
         directAliases: ["보관함 검색", "보관함", "archive"],
         keywords: ["filter restore delete purge 필터 복원 영구 삭제"],
       }),
