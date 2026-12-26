@@ -26,15 +26,21 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   nearRoots.set(ctx, root);
   const clock = { value: 0 };
+  const detail = { value: 0 };
+  const medium = mushrooms(ctx, COLONIES.filter(m => m.h >= 2), 18, undefined, detail);
   const small = mushrooms(ctx, COLONIES.filter(m => m.h < 2), 9);
   root.add(
-    mushrooms(ctx, GIANTS, 36),
-    mushrooms(ctx, COLONIES.filter(m => m.h >= 2), 18),
+    mushrooms(ctx, GIANTS, 36, undefined, detail),
+    medium,
     small, pavilion(ctx, true), dressing(ctx), bathWater(ctx, clock), steam(ctx, clock),
   );
   return {
     root,
     update({ dt, edgeDistance }) {
+      detail.value = smooth(120, 72, edgeDistance);
+      const medT = smooth(118, 78, edgeDistance);
+      medium.visible = medT > 0.001;
+      if (medium.visible) medium.scale.y = 0.02 + 0.98 * medT;
       small.visible = edgeDistance < 36;
       if (!ctx.isReducedMotion()) clock.value += dt;
     },

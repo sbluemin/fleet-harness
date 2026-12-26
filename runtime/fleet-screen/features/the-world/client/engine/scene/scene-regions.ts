@@ -120,7 +120,7 @@ export function isThinnedByRegion(ctx: SceneContext, px: number, pz: number): bo
 /** 켜진 지역의 원경·근경 단계를 갱신한다. */
 export function updateRegionStages(ctx: SceneContext, frame: SceneFrame): void {
   const { regionStages } = ctx.regions;
-  const { cameraPos, dt, elapsed, nightFactor, sunDir } = frame;
+  const { cameraPos, dt, elapsed, flightAlt, nightFactor, sunDir } = frame;
 
   if (cameraPos) {
     regionStages.update({
@@ -133,6 +133,8 @@ export function updateRegionStages(ctx: SceneContext, frame: SceneFrame): void {
       quality: ctx.core.currentGraphicsQuality,
       cameraX: cameraPos.x,
       cameraZ: cameraPos.z,
+      cameraY: cameraPos.y,
+      flightAlt,
     });
   }
 }

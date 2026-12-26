@@ -11,13 +11,14 @@ const PROFILE = [
   [0.94, 0.72], [0.75, 0.85], [0.50, 0.95], [0.26, 0.99], [0, 1],
 ] as const;
 
-function mushroomMaterial(ctx: RegionStageContext) {
+function mushroomMaterial(ctx: RegionStageContext, detail?: { value: number }) {
   const mat = ctx.materials.accent.clone();
   mat.userData = {};
   mat.customProgramCacheKey = () => "springs-mushroom-v1";
   mat.onBeforeCompile = shader => {
     shader.uniforms["uNight"] = ctx.uniforms.uNight;
     shader.uniforms["uSnow"] = ctx.uniforms.uSnow;
+    shader.uniforms["uDetail"] = detail ?? { value: 1 };
     shader.vertexShader = "varying vec2 vProfile;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
@@ -27,6 +28,7 @@ function mushroomMaterial(ctx: RegionStageContext) {
     shader.fragmentShader = `varying vec2 vProfile;
       uniform float uNight;
       uniform float uSnow;
+      uniform float uDetail;
     ` + shader.fragmentShader.replace("#include <color_fragment>", /* glsl */ `
       #include <color_fragment>
       vec3 cap = diffuseColor.rgb;
@@ -46,9 +48,10 @@ function mushroomMaterial(ctx: RegionStageContext) {
       float size = .21 + .069 * cos(3. * angle + band * 4.);
       float dist = length(vec2(fract(u) - .5, v)) - size;
       float aa = max(.012, fwidth(dist));
-      float spots = 1. - smoothstep(-aa, aa, dist);
+      float spots = (1. - smoothstep(-aa, aa, dist)) * uDetail;
       float frost = smoothstep(10.5, 12.8, row + .35 * sin(angle * 7.)) * uSnow;
-      vec3 paint = cap * (.78 + .32 * smoothstep(8.5, 12., row) + .055 * cos(angle * 9.));
+      vec3 shaded = cap * (.78 + .32 * smoothstep(8.5, 12., row) + .055 * cos(angle * 9.));
+      vec3 paint = mix(cap, shaded, uDetail);
       paint = mix(paint, vec3(1., .94, .74), spots);
       paint = mix(paint, vec3(.88, .95, 1.), frost);
       diffuseColor.rgb = mix(milk, paint, brim);
@@ -61,7 +64,13 @@ function mushroomMaterial(ctx: RegionStageContext) {
   return mat;
 }
 
-export function mushrooms(ctx: RegionStageContext, plants: readonly Mushroom[], segments: number, part?: "cap" | "stem"): InstancedMesh {
+export function mushrooms(
+  ctx: RegionStageContext,
+  plants: readonly Mushroom[],
+  segments: number,
+  part?: "cap" | "stem",
+  detail?: { value: number },
+): InstancedMesh {
   const profile = part === "stem" ? PROFILE.slice(0, 7) : part === "cap" ? PROFILE.slice(6) : PROFILE;
   const shape = new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments);
   const pos = shape.getAttribute("position");
@@ -72,7 +81,7 @@ export function mushrooms(ctx: RegionStageContext, plants: readonly Mushroom[], 
     pos.setXYZ(i, pos.getX(i) + bend * 0.18, y + (0.013 * Math.sin(3 * a) * Math.hypot(pos.getX(i), pos.getZ(i)) + 0.034 * pos.getX(i)) * bend, pos.getZ(i));
   }
   shape.computeVertexNormals();
-  const mesh = new InstancedMesh(shape, part ? ctx.materials.accent : mushroomMaterial(ctx), plants.length);
+  const mesh = new InstancedMesh(shape, part ? ctx.materials.accent : mushroomMaterial(ctx, detail), plants.length);
   const pose = new Object3D();
   const tint = new Color();
   plants.forEach(({ x, z, h, width, color }, i) => {

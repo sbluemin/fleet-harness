@@ -120,14 +120,18 @@ function rock(kit: PaintKit, u: number, y: number, v: number, size: number): voi
 }
 
 export function distantWillows(ctx: RegionStageContext, kit: PaintKit): void {
-  for (const tree of willows) {
+  const topPalette = [0x74be4a, 0x5fb85a, 0x80bd43] as const;
+  const skirtPalette = [0x4fa647, 0x3d9954, 0x5da93d] as const;
+  for (const [i, tree] of willows.entries()) {
     const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
+    const topColor = topPalette[i % topPalette.length]!;
+    const skirtColor = skirtPalette[i % skirtPalette.length]!;
     kit.frame(tree.u, y, tree.v, tree.yaw, () => {
-      kit.cylinder(0x72452a, [0, 4, 0], 0.57, 0.98, 9, 5);
-      kit.ball(0x6bbc44, [0, 9.3, 0], [12, 6.4, 12], 6);
+      kit.cylinder(0x754329, [0, 3.2, 0], 0.62, 0.98, 7.2, 5);
+      kit.ball(topColor, [0, 10.1, 0], [10.4, 5.2, 10.0], 6);
       for (let j = 0; j < 7; j++) {
         const a = j * TAU / 7;
-        kit.cylinder(j % 2 ? 0x5eae39 : 0x3f9949, [4.9 * Math.cos(a), 6.1, 4.9 * Math.sin(a)], 1.85, 0.53, 6.5, 4);
+        kit.cylinder(j % 2 ? topColor : skirtColor, [4.35 * Math.cos(a), 6.2, 4.35 * Math.sin(a)], 1.65, 0.45, 5.8, 4);
       }
     }, tree.scale);
   }
