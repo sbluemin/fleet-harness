@@ -301,6 +301,8 @@ export interface CompanionOverlayMountState {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
+  /** 제독이 입안의 갑판에 함께 서 있다. 여기서는 몸을 내리고 소식만 계속 듣는다. */
+  readonly onDeck?: boolean | undefined;
   readonly paused?: boolean | undefined;
   readonly theme: "dark" | "light";
   readonly locale: string;
@@ -345,7 +347,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     connections,
     displays,
     workArea,
-    visible,
     paused = false,
     theme,
     locale,
@@ -361,6 +362,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     reducedMotion = false,
     callbacks,
   } = props;
+  const visible = props.visible && !props.onDeck;
   const t = getCompanionT(locale);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
@@ -700,7 +702,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       canvas,
       workArea: initial.workArea,
       theme: initial.theme,
-      visible: initial.visible,
+      visible: initial.visible && !initial.onDeck,
       paused: initial.paused,
       fuzz: initial.avatarFuzz ?? DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
@@ -759,7 +761,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
       isPressedElsewhere: () => latestPropsRef.current.callbacks?.isPointerPressed?.() ?? null,
-      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible,
+      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible && !latestPropsRef.current.onDeck,
       box: () => {
         const box = waysBoxRef.current?.getBoundingClientRect();
         const area = surface.getBoundingClientRect();
@@ -1178,8 +1180,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   useEffect(() => {
     runtimeRef.current?.setVisible(visible);
-    sourceRef.current?.setVisible(visible);
   }, [visible]);
+  useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
 
   useEffect(() => {
     runtimeRef.current?.setPaused(paused);

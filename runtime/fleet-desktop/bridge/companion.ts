@@ -248,16 +248,22 @@ export interface CompanionFocusTarget {
   readonly taskforceId?: string;
 }
 
-/** 바탕화면에 제독을 보일지. 입안 창이 앞에 있으면 그 안의 제독과 둘로 보이지 않게 내린다. */
+/** 바탕화면에 제독이 나와 있는가. */
 export function showsAdmiral(state: {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean | undefined;
+}): boolean {
+  return state.enabled && state.overlayVisible && state.snoozed !== true;
+}
+
+/** 제독이 입안의 갑판에 서 있는가. 갑판이 그려진 뒤부터 다 내려갈 때까지 바탕화면의 몸을 내려 둘로 보이지 않게 한다. */
+export function isAdmiralOnDeck(state: {
   readonly chatPlanning?: boolean | undefined;
+  readonly chatOpen: boolean;
   readonly chatInFront?: boolean | undefined;
 }): boolean {
-  return state.enabled && state.overlayVisible && state.snoozed !== true
-    && !(state.chatPlanning === true && state.chatInFront === true);
+  return state.chatPlanning === true && (state.chatInFront === true || !state.chatOpen);
 }
 
 /** 투명 오버레이 문서(`fleet-desktop://app/companion-overlay.html`) 전용 최소 부트스트랩. */

@@ -16,7 +16,7 @@ const { mountCompanionOverlayDocument } = await import("./companion-overlay.js")
 it("treats a chat left behind another app as closed, so the desktop Admiral keeps working", () => {
   let stateChanged!: (payload: unknown) => void;
   let targetChanged!: (payload: unknown) => void;
-  const talk: AdmiralTalk = { ...ADMIRAL_TALK_AWAY, form: "chat", planning: true };
+  const talk: AdmiralTalk = { ...ADMIRAL_TALK_AWAY, form: "chat" };
   const state = (chatInFront: boolean) => ({
     enabled: true, overlayVisible: true, mainWindowVisible: false, homeConnectionId: "home",
     workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 }, chatOpen: true, chatPlanning: true, chatInFront,

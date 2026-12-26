@@ -56,7 +56,7 @@ import { isMacFullScreenSpace, type MacWindowRow } from "../src/macos-fullscreen
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
-import { showsAdmiral, type CompanionResizeChatInput } from "../bridge/companion.js";
+import { isAdmiralOnDeck, type CompanionResizeChatInput } from "../bridge/companion.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -2459,15 +2459,19 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(true);
 
-    // The Admiral stays with a chat in front of a full-screen app, but not with a planning window behind it.
+    // The Admiral stays with a chat in front of a full-screen app. On the deck it stands with the Commodores until the deck is down.
     winController.talk({ event: { type: "chat" }, connectionId: "home" });
     winFullScreen = true;
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(true);
+    winController.chatReady();
+    await new Promise((r) => setTimeout(r, 60));
     winController.talk({ event: { type: "planning", on: true } });
-    expect(showsAdmiral(winController.getState())).toBe(false);
+    expect(isAdmiralOnDeck(winController.getState())).toBe(true);
     winChat!.emit("blur");
-    expect(showsAdmiral(winController.getState())).toBe(true);
+    expect(isAdmiralOnDeck(winController.getState())).toBe(true);
+    winController.setDeck({ rects: [], moving: false, gone: true });
+    expect(isAdmiralOnDeck(winController.getState())).toBe(false);
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(false);
 

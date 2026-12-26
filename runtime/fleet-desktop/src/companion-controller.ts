@@ -1196,6 +1196,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
+    if (talk.form === "deck") emitStateChanged();
   };
 
   const destroyChatWindow = (): void => {
@@ -1387,7 +1388,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  const isChatInFront = (): boolean => chatOpen && (talk.form !== "quick" || quickStage === "shown");
+  const isChatInFront = (): boolean => chatOpen
+    && (talk.form !== "quick" || quickStage === "shown")
+    // 새로 만든 창의 갑판이 그려지기 전에 제독을 내리면 그사이 아무도 없다.
+    && (talk.form !== "deck" || chatVeilTimer === null);
 
   const showQuick = (): void => {
     quickShownTimer = null;
@@ -2332,8 +2336,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       deckPlaced = !dragging;
       if (crossed) {
         // 옮긴 직후 한 장은 옛 자리로 그린 그림이다.
-        if (chatWindow && !chatWindow.isDestroyed()) veilChat(chatWindow);
-        setTimeout(unveilChat, DRAWN_MS * 3);
+        chatWindow?.setOpacity?.(0);
+        setTimeout(() => { if (chatVeilTimer === null && chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1); }, DRAWN_MS * 3);
       }
       placeDeck();
       emitChatTargetChanged();

@@ -334,7 +334,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             serverConnectionId={server.id}
             connections={connections}
             workArea={workArea}
-            visible={!ui.hidden && !filming && !decked}
+            visible={!ui.hidden && !filming}
+            onDeck={decked}
             theme={theme}
             locale={language}
             talk={ui}

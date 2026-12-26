@@ -3,7 +3,7 @@ import "./companion-overlay.css";
 import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import { watchOverlayShape } from "./companion-overlay-shape.js";
-import { showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
+import { isAdmiralOnDeck, showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
 
 import {
   isCompanionAppearanceInvalidationKind,
@@ -336,6 +336,7 @@ export function mountCompanionOverlayDocument(
       displays: bootstrap.displays,
       workArea,
       visible: initialVisible,
+      onDeck: isAdmiralOnDeck(bootstrap),
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
@@ -403,6 +404,7 @@ export function mountCompanionOverlayDocument(
         chatBehind = isChatBehind(payload);
         mount.update({
           visible: showsAdmiral(payload),
+          onDeck: isAdmiralOnDeck(payload),
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           serverConnectionId: payload.serverConnectionId,
