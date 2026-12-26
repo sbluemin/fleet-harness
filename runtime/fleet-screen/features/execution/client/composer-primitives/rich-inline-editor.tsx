@@ -997,7 +997,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       composingRef.current = true;
       compositionDirtyNotifiedRef.current = false;
       pendingExternalValueRef.current = null;
-      emittedDuringCompRef.current = emittedRef.current ? [emittedRef.current] : [];
+      // 조합 시작 시점에 value 가 아직 emittedRef 를 따라오지 못한 경우에만 직전 값을 반향 후보로 남긴다.
+      // 이미 따라왔다면 이후 그 값으로 돌아오는 변경은 진짜 외부 갱신(비우기·초안 전환 등)이다.
+      emittedDuringCompRef.current = emittedRef.current && !sameEditorNodes(emittedRef.current, latest.current.value)
+        ? [emittedRef.current]
+        : [];
       latest.current.onCompositionStart?.();
     };
 
