@@ -87,6 +87,7 @@ export function pickArrivalThoughtTrigger(
   companions: readonly LandmarkThoughtTriggerCandidate[],
   playerX: number,
   playerZ: number,
+  activeCompanionIds?: readonly string[],
 ): {
   readonly regionId: WorldRegionId;
   readonly companion: LandmarkThoughtTriggerCandidate;
@@ -98,10 +99,14 @@ export function pickArrivalThoughtTrigger(
 
   // One automatic inner thought per visit — unless the player brought a different
   // companion who has not spoken yet during this visit and replaced the previous one.
+  // Check against full active companion membership so a briefly leased speaker does not
+  // look absent and trigger a second companion on the next frame.
   if (state.spokenThisVisit) {
     const previousStillHere =
       state.lastSpokenActorId !== null &&
-      companions.some((c) => c.actorId === state.lastSpokenActorId);
+      (activeCompanionIds
+        ? activeCompanionIds.includes(state.lastSpokenActorId)
+        : companions.some((c) => c.actorId === state.lastSpokenActorId));
     if (previousStillHere) return null;
   }
 

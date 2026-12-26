@@ -178,6 +178,7 @@ function createLandmarkThoughtsStage(ctx: WorldActivityEngineContext): WorldActi
         candidateScratch,
         frame.playerX,
         frame.playerZ,
+        companionIds,
       );
       if (!trigger) return;
 
