@@ -22,6 +22,12 @@
   background: var(--canvas-abyss);
 }
 
+/* 움직임이 끝나며 층이 새로 나뉘어도 복사본이 덮지 않는 이것들은 제 층을 그대로 지켜 비지 않는다. */
+.companion-flow,
+.companion-flow :is(.command-board-shell-bar, .command-board-dock),
+.companion-flow-admiral,
+.companion-chat-shell:has(.companion-flow) > .companion-chat-close { will-change: opacity; }
+
 /* 머리 줄. 왼쪽 위에는 닫기 단추가 서고, 빈 곳을 끌면 창이 움직인다. */
 .companion-flow .command-board-shell-bar {
   gap: 4px;
@@ -59,7 +65,8 @@
 /* 닫혀 있던 창이 플로우로 열리면 테두리부터 보이고, 카드는 펼칠 때까지 자리만 잡는다. */
 .companion-chat-shell[data-flow-moving="wait"] .companion-flow :is(
   [data-command-board-card], .command-board-col-empty, .command-board-col-quick-add, .command-board-col-head,
-  .command-board-lane-head, .command-board-empty-card, .command-board-empty-strip, .command-board-dock-panel
+  .command-board-lane-head, .command-board-empty-card, .command-board-empty-strip, .command-board-dock-panel,
+  .command-board-done-more .commodore-objective-panel-section-head
 ) { opacity: 0 !important; transition: none !important; }
 /* 조상은 규칙만 물려준다. 조상이 그리던 그림자 띠는 복사본마다 따라오지 않게 한다. */
 .companion-flow-ghost [data-husk]::before,
@@ -91,7 +98,7 @@
   [data-testid="admiral-header-avatar"],
   .admiral-welcome-avatar-float
 ) { opacity: 0; transition: none; }
-.companion-flow-admiral > .admiral-avatar { transform-origin: 50% 90%; }
+.companion-flow-admiral > .admiral-avatar { transform-origin: 50% 90%; will-change: transform; }
 /* 창을 여닫는 비행 아바타가 있는 동안에는 그것이 제독이다. */
 .companion-chat-shell:is([data-hop-opening], [data-hop-closing]) .companion-flow-admiral { opacity: 0; }
 .companion-flow-admiral:focus-visible { outline: none; box-shadow: var(--focus-face); }

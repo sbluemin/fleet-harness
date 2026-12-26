@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { startFlowMotion } from "../core/client/src/app/companion-flow-motion.js";
+import { openFlowMotion, startFlowMotion } from "../core/client/src/app/companion-flow-motion.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -8,11 +8,17 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it("keeps cards that already landed in sight when the way back starts before all are dealt", () => {
+it("clears the copies only after the real screen beneath them has been shown", async () => {
   vi.useFakeTimers();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 80));
-  // jsdom has no animations. Only what stays after they end is checked here.
-  const animate = vi.fn(() => ({ currentTime: 0, cancel: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null }));
+  // jsdom has no animations. `ready` stands for the moment the compositor has put the real screen up.
+  const shown: (() => void)[] = [];
+  const clocks: { onfinish: (() => void) | null }[] = [];
+  const animate = vi.fn(() => {
+    const animation = { currentTime: 0, cancel: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null, ready: new Promise<void>((resolve) => { shown.push(resolve); }) };
+    clocks.push(animation);
+    return animation;
+  });
   Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
   document.body.innerHTML = `
     <div class="companion-chat-shell">
@@ -21,20 +27,74 @@ it("keeps cards that already landed in sight when the way back starts before all
       <button id="admiral"></button><div id="air"></div>
     </div>`;
   const part = (id: string) => document.getElementById(id)!;
+  const ended = vi.fn();
   const motion = startFlowMotion(
     { shell: document.querySelector<HTMLElement>(".companion-chat-shell")!, chat: part("chat"), flow: part("flow"), admiral: part("admiral"), air: part("air") },
-    "flow", { pieces: [], admiral: null }, false, () => undefined,
+    "flow", { pieces: [], admiral: null }, true, ended,
   );
-  vi.advanceTimersByTime(400);
-  const copies = [...part("air").children] as HTMLElement[];
-  expect(copies).toHaveLength(2);
-  // Once a card has landed its copy steps aside for the real one.
-  expect(copies.map(({ style }) => style.opacity)).toEqual(["", ""]);
-  // Going back hides the real cards at once, so the copies stand in for all of them.
+  const copies = () => ([...part("air").children] as HTMLElement[]).map(({ style }) => style.opacity);
+  expect(copies()).toEqual(["1", "1"]);
+  const clock = clocks[0]!;
+
+  // Turning around while the real screen is still coming up keeps the copies: they are what is seen on the way back.
+  clock.onfinish!();
   motion.turn();
-  expect(copies.map(({ style }) => style.opacity)).toEqual(["1", "1"]);
+  shown.at(-1)!();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(copies()).toEqual(["1", "1"]);
   motion.turn();
-  expect(copies.map(({ style }) => style.opacity)).toEqual(["", ""]);
-  motion.stop();
+
+  clock.onfinish!();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(copies()).toEqual(["1", "1"]);
+  expect(ended).not.toHaveBeenCalled();
+  shown.at(-1)!();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(copies()).toEqual([]);
+  expect(ended).toHaveBeenCalledExactlyOnceWith("flow");
+  Reflect.deleteProperty(HTMLElement.prototype, "animate");
+});
+
+it("deals the cards only once the Admiral has left, however late that is", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 80));
+  const animate = vi.fn(() => ({ currentTime: 0, cancel: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null }));
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  const open = (state: string) => {
+    document.body.innerHTML = `
+      <div class="companion-chat-shell" ${state}>
+        <div id="chat"></div>
+        <div id="flow"><article data-command-board-card="a"></article>
+          <div class="command-board-done-more"><p class="commodore-objective-panel-section-head"></p></div></div>
+        <button id="admiral"></button><div id="air"></div>
+      </div>`;
+    const part = (id: string) => document.getElementById(id)!;
+    const shell = document.querySelector<HTMLElement>(".companion-chat-shell")!;
+    const motion = openFlowMotion({ shell, chat: part("chat"), flow: part("flow"), admiral: part("admiral"), air: part("air") }, () => undefined);
+    return { shell, motion, dealt: () => part("air").children.length };
+  };
+
+  const late = open("data-hop-opening");
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(late.dealt()).toBe(0);
+  expect(late.shell.dataset.flowMoving).toBe("wait");
+  late.shell.dataset.hopFlying = "true";
+  await vi.advanceTimersByTimeAsync(300);
+  // The row that shows more finished goals travels with the cards.
+  expect(late.dealt()).toBe(2);
+  late.motion.stop();
+
+  // A flight that is called off must not leave the board empty.
+  const calledOff = open("data-hop-opening");
+  await vi.advanceTimersByTimeAsync(100);
+  delete calledOff.shell.dataset.hopOpening;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calledOff.dealt()).toBe(2);
+  calledOff.motion.stop();
+
+  const without = open("");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(without.dealt()).toBe(2);
+  without.motion.stop();
   Reflect.deleteProperty(HTMLElement.prototype, "animate");
 });

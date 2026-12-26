@@ -159,7 +159,10 @@ function setShellHopState(
   if (state.target) shell.dataset.avatarHopTarget = state.target;
   else delete shell.dataset.avatarHopTarget;
   if (state.opening) shell.dataset.hopOpening = "true";
-  else delete shell.dataset.hopOpening;
+  else {
+    delete shell.dataset.hopOpening;
+    delete shell.dataset.hopFlying;
+  }
   if (state.closing) shell.dataset.hopClosing = "true";
   else delete shell.dataset.hopClosing;
 }
@@ -611,6 +614,8 @@ export function CompanionChatHop({
         hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
       };
 
+      /** 플로우의 카드는 제독이 떠난 이때부터 센다. */
+      const markFlying = (): void => { if (shellRef.current) shellRef.current.dataset.hopFlying = "true"; };
       const launchOpenNow = (): void => {
         setWaitingPaint(false);
         const targetNow = readTarget();
@@ -627,10 +632,12 @@ export function CompanionChatHop({
         }
         if (reversing && hop.isActive()) {
           notifyDrawnOnce();
+          markFlying();
           hop.reverse({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, maxStepMs: CHAT_HOP_MAX_STEP_MS, onDone: handleOpenDone });
           return;
         }
         const fly = (): void => {
+          markFlying();
           hop.start({
             to: readTarget,
             kind: "hop",

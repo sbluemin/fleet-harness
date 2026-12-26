@@ -1,5 +1,6 @@
 /**
- * 제독이 대화를 거두고 플로우를 펼치는 움직임. 말풍선과 카드는 복사본이 날고, 진짜는 도착할 때까지 자리만 지킨다.
+ * 제독이 대화를 거두고 플로우를 펼치는 움직임. 말풍선과 카드는 복사본이 날고, 진짜는 모두 놓일 때까지 자리만 지킨다.
+ * 하나씩 바꿔 끼우면 그때마다 창의 층이 새로 나뉘어 큰 창에서 한 장씩 빈다. 끝에 한 번만, 진짜가 화면에 오른 뒤에 복사본을 걷는다.
  * 모든 움직임이 한 시간축에 있어, 도중에 다시 누르면 방향만 뒤집어 지금 보이는 곳에서 되돌아간다.
  */
 import { findChatAdmiral, flyChatSeat, type ChatSeat } from "./companion-chat-hop.js";
@@ -12,8 +13,8 @@ const DEAL_MS = 460;
 /** 제독이 자리를 떠난 뒤에 거두기 시작한다. */
 const GATHER_AT_MS = 90;
 const DEAL_AT_MS = 360;
-/** 창이 플로우로 열리면 제독이 내려앉기를 기다리지 않고 이때 펼친다. */
-const OPENING_DEAL_MS = 300;
+/** 창이 플로우로 열리면 뛰어드는 제독이 떠나고 이만큼 뒤에, 내려앉기 직전부터 펼친다. */
+const OPENING_DEAL_MS = 200;
 /** 하나씩 늦추는 간격과, 많을 때 모두 합한 한도. */
 const PACE_MS = 30;
 const SPREAD_MS = 230;
@@ -41,6 +42,7 @@ const CHAT_PIECES = [
 const FLOW_PIECES = [
   "[data-command-board-card]", ".command-board-col-empty", ".command-board-col-quick-add", ".command-board-col-head",
   ".command-board-lane-head", ".command-board-empty-card", ".command-board-empty-strip",
+  ".command-board-done-more .commodore-objective-panel-section-head",
 ].join(", ");
 /** 좁은 창에서 카드를 모두 덮는 상세. */
 const FLOW_DETAIL = ".command-board-dock-panel";
@@ -204,10 +206,11 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   let to = first;
   shell.dataset.flowMoving = "true";
   let dealt = false;
-  /** 펼친 조각의 복사본. 놓인 뒤에는 진짜 조각이 보이므로 스스로 사라진다. */
-  let placed: readonly HTMLElement[] = [];
   let ended = false;
   let timer = 0;
+  let revealing = 0;
+  /** 드러낸 진짜 화면을 기다리는 차례. 그사이 방향이 바뀌면 무효가 된다. */
+  let reveals = 0;
   /** 시간축은 끝났지만 제독이 아직 날고 있다. */
   let waiting = false;
 
@@ -217,8 +220,8 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     animation.currentTime = clock.currentTime;
     running.add(animation);
   };
-  /** `until`까지만 `opacity`로 붙든다. */
-  const hold = (element: Element, opacity: number, until: number): void => play(element, [{ opacity }, { opacity }], 0, until, "linear", "backwards");
+  /** 진짜 화면의 조각은 모두 시간축의 끝에 함께 풀려난다. 먼저 끝나는 것이 있으면 그때마다 층이 새로 나뉜다. */
+  const appear = (element: Element, at: number): void => play(element, [{ opacity: 0, easing: "ease-out" }, { opacity: 1, offset: FADE_MS / (total - at) }, { opacity: 1 }], at, total - at, "linear", "backwards");
 
   const clock = air.animate([{ opacity: 1 }, { opacity: 1 }], { duration: total });
   running.add(clock);
@@ -341,7 +344,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   const deal = (): void => {
     dealt = true;
     lift();
-    if (first === "flow" && !fresh) for (const element of flow.querySelectorAll(FLOW_FRAME)) play(element, [{ opacity: 0 }, { opacity: 1 }], dealAt, FADE_MS, "ease-out", "backwards");
+    if (first === "flow" && !fresh) for (const element of flow.querySelectorAll(FLOW_FRAME)) appear(element, dealAt);
     // 얼굴까지 다 그려진 지금 복사한다. 위에서부터 놓인다.
     const pieces = piecesOf(first, target, air).filter((piece) => !piece.tucked).sort((a, b) => a.box.y - b.box.y).slice(0, MOST_PIECES);
     // 가장자리에 걸쳐 날지 않는 것은 나머지가 놓일 즈음 제자리에서 나타난다.
@@ -351,20 +354,17 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
       if (flying.has(element) || pieces.some((piece) => piece.element.contains(element))) continue;
       const { top, right, bottom, left } = element.getBoundingClientRect();
       if (right <= frame.left || left >= frame.right || bottom <= frame.top || top >= frame.bottom) continue;
-      play(element, [{ opacity: 0 }, { opacity: 1 }], dealAt + FADE_MS, FADE_MS, "ease-out", "backwards");
+      appear(element, dealAt + FADE_MS);
     }
     const ghosts = pieces.map((piece) => ghostOf(piece, target));
-    placed = ghosts.map(({ outer }) => outer);
     pieces.forEach(({ element, box, head }, index) => {
       const { outer, inner } = ghosts[index]!;
       const { dx, dy } = toHand(box);
       const at = dealAt + index * pace(pieces.length);
       air.append(outer);
-      // 머리는 먼저 놓여도 끝까지 복사본으로 남아, 뒤에 놓이는 말풍선 위에 선다.
-      const until = head ? total : at + DEAL_MS;
+      outer.style.opacity = "1";
       outer.style.zIndex = head ? LAYER.dealtHead : LAYER.dealt;
-      hold(outer, 1, until);
-      hold(element, 0, until);
+      play(element, [{ opacity: 0 }, { opacity: 0 }], 0, total, "linear", "backwards");
       play(outer, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], at, DEAL_MS, "cubic-bezier(.12, .75, .3, 1)");
       play(inner, [
         { transform: `translateY(${dy}px) scale(${GATHERED_SCALE})`, opacity: 0 },
@@ -379,6 +379,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     ended = true;
     view.clearTimeout(timer);
     view.cancelAnimationFrame(beat);
+    view.cancelAnimationFrame(revealing);
     delete shell.dataset.flowSeat;
     delete shell.dataset.flowMoving;
     air.ownerDocument.removeEventListener("visibilitychange", finish);
@@ -404,13 +405,26 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     delete shell.dataset.flowSeat;
     onEnd(landed);
   }
+  /**
+   * 시간축이 끝나 진짜 화면이 복사본 아래에 드러났다. 그것이 화면에 오른 뒤에 복사본을 걷는다.
+   * 합성기의 애니메이션은 같은 때에 바뀐 층이 다 그려져 올라간 뒤에야 시작하므로, `ready`가 그 신호다.
+   */
+  const reveal = (): void => {
+    if (ended) return;
+    const turn = ++reveals;
+    lift();
+    const seen = (to === "flow" ? flow : chat).animate([{ opacity: 0.999 }, { opacity: 1 }], { duration: 60 });
+    void Promise.resolve(seen.ready).then(() => {
+      revealing = view.requestAnimationFrame(() => { if (turn === reveals) finish(); });
+    }, () => undefined);
+  };
   const schedule = (): void => {
     view.clearTimeout(timer);
     if (dealt || to !== first) return;
     timer = view.setTimeout(deal, Math.max(0, dealAt - Number(clock.currentTime ?? 0)));
   };
 
-  clock.onfinish = finish;
+  clock.onfinish = reveal;
   air.ownerDocument.addEventListener("visibilitychange", finish);
   // 창이 닫히면 비행 아바타가 제독이다. 붙들어 둔 제독을 놓아야 둘이 되지 않는다. 사람이 크기를 바꾸면 잰 자리가 맞지 않는다.
   const leaving = new MutationObserver(() => { if (shell.dataset.hopClosing || shell.dataset.gesture === "resize") finish(); });
@@ -424,11 +438,10 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
       if (ended) return;
       to = to === "flow" ? "chat" : "flow";
       waiting = false;
+      reveals += 1;
       lift();
       if (to !== first) veil = curtain(from === "flow" ? flow : chat);
       else if (!dealt) veil = curtain(target);
-      // 되돌리면 펼치던 화면은 곧바로 가려진다. 먼저 놓인 조각도 복사본으로 다시 서 있어야 한꺼번에 사라졌다 나타나지 않는다.
-      for (const outer of placed) outer.style.opacity = to === first ? "" : "1";
       for (const animation of running) animation.updatePlaybackRate(to === first ? 1 : -1);
       if (managed) steer();
       schedule();
@@ -437,7 +450,10 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   };
 }
 
-/** 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 뛰어드는 사이에 펼친다. 뛰어드는 제독이 없으면 바로 펼친다. */
+/**
+ * 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 떠난 뒤 뛰어드는 사이에 펼친다.
+ * 제독의 첫 장이 늦으면 카드도 함께 기다린다. 뛰어드는 제독이 없으면 바로 펼친다.
+ */
 export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowMotion {
   const { shell } = parts;
   const doc = shell.ownerDocument;
@@ -449,23 +465,32 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
   const release = (): void => {
     view.cancelAnimationFrame(frame);
     view.clearTimeout(timer);
+    timer = 0;
+    flight.disconnect();
     doc.removeEventListener("visibilitychange", wait);
   };
   const begin = (): void => {
     release();
     motion = startFlowMotion(parts, "flow", { pieces: [], admiral: null }, true, onEnd);
   };
-  /** 숨어 있던 창은 보인 때부터 센다. */
+  const follow = (): void => {
+    if (shell.dataset.hopOpening === undefined) begin();
+    else if (shell.dataset.hopFlying !== undefined && !timer) timer = view.setTimeout(begin, OPENING_DEAL_MS);
+  };
+  const flight = new MutationObserver(follow);
+  /** 숨어 있던 창은 보인 때부터 본다. */
   function wait(): void {
     release();
     if (doc.hidden) {
       doc.addEventListener("visibilitychange", wait);
       return;
     }
-    timer = view.setTimeout(begin, OPENING_DEAL_MS);
     // 창을 여는 비행은 이 그리기에서 함께 정해진다. 한 장 뒤에도 없으면 숨긴 제독처럼 비행 없이 열린 것이다.
     frame = view.requestAnimationFrame(() => {
-      frame = view.requestAnimationFrame(() => { if (shell.dataset.hopOpening === undefined) begin(); });
+      frame = view.requestAnimationFrame(() => {
+        flight.observe(shell, { attributes: true, attributeFilter: ["data-hop-opening", "data-hop-flying"] });
+        follow();
+      });
     });
   }
   wait();
