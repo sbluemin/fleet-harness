@@ -24,6 +24,7 @@ import {
   ComposerRefIcon,
   RichInlineEditor,
   UnifiedComposerDeck,
+  isPhoneTouchEnterNewline,
   nodesFromPlainText,
   nodesToPlainText,
   normalizeEditorNodes,
@@ -752,14 +753,19 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   };
 
   const submitBoard = (action: GroupBoardAction) => {
-    if (contextReferences.some((ref) => ref.kind !== "plugin")) {
+    editorRef.current?.flush();
+    const currentDraft = draft.read();
+    const currentRefs = extractContextReferences(currentDraft.nodes);
+    const currentText = currentDraft.text.trim();
+    if (currentRefs.some((ref) => ref.kind !== "plugin")) {
       setNotice({ tone: "warn", text: ct("composer.deck.boardReference") });
       return;
     }
     if (attachments.length > 0) { setNotice({ tone: "warn", text: t("group.board.noImages") }); return; }
     if (action.unavailable) { setNotice({ tone: "warn", text: local(action.unavailable) }); return; }
-    if (action.context?.required && text.trim().length === 0) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); editorRef.current?.focus(); return; }
-    void runBoard(action, text.trim(), true);
+    if (action.context?.required && currentText.length === 0) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); editorRef.current?.focus(); return; }
+    editorRef.current?.finishComposition([]);
+    void runBoard(action, currentText, true);
   };
 
   const pressChip = (action: GroupBoardAction) => {
@@ -869,21 +875,26 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const submit = async () => {
     if (seated) { submitBoard(seated); return; }
     if (board?.actionsOnly) { setNotice({ tone: "info", text: t(noActions ? "group.composer.unavailable" : "group.board.pick") }); return; }
-    if (board?.compact && serializedBody.trim() === "/compact") {
+    if (draft.read().busy || delivery?.busy || !actions || uploading) return;
+    editorRef.current?.flush();
+    const currentDraft = draft.read();
+    const sentNodes = currentDraft.nodes;
+    const sentText = serializeGroupMessageText(sentNodes);
+    const sentContextRefs = extractContextReferences(sentNodes);
+    if (board?.compact && sentText.trim() === "/compact") {
       await pressCompact(true);
       return;
     }
     if (cliBlocked) return;
-    if (draft.read().busy || delivery?.busy || !actions || blank || uploading) return;
     const sentTo = target;
-    const sentNodes = draft.read().nodes;
-    const sentText = serializeGroupMessageText(sentNodes);
-    const sentContextRefs = extractContextReferences(sentNodes);
-    const sentRevision = draft.read().textRevision;
+    const sentRevision = currentDraft.textRevision;
     const sentAttachments = draft.attachments.read().items;
     const sentKeys = sentAttachments.map((attachment) => attachment.key);
     const ids = draft.attachments.ids();
     const sentQuotes = quoteStore.read();
+    const currentEmpty = sentText.trim().length === 0 && sentContextRefs.length === 0;
+    const currentBlank = currentEmpty && sentQuotes.length === 0 && (sentAttachments.length === 0 || sentTo?.kind === "all" || sentTo?.kind === "commodore");
+    if (currentBlank) return;
     if (sentText.trim().length === 0 && sentContextRefs.length === 0 && ids.length === 0 && sentQuotes.length === 0) return;
     if (ids.length > 0 && sentTo?.kind === "all") {
       setNotice({ tone: "warn", text: t("group.notice.attachOneTarget", { name: targetName(sentTo) }) });
@@ -894,16 +905,24 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         : sentTo.kind === "all" ? { kind: "all" } : { kind: "commodore" };
     const flight = groupTarget.kind === "commodore" ? null : beginSend(capsuleRef.current);
     const clientSendId = flight?.clientSendId ?? (delivery ? crypto.randomUUID() : undefined);
-    const original = { text, data: JSON.stringify(sentNodes), quotes: composerQuoteValues(sentQuotes) };
+    const original = { text: currentDraft.text, data: JSON.stringify(sentNodes), quotes: composerQuoteValues(sentQuotes) };
     const restore = () => {
       if (!delivery) return;
-      if (draft.read().textRevision === sentRevision) draft.update({ text, nodes: sentNodes, target: sentTo });
+      if (draft.read().textRevision === sentRevision + 1) draft.update({ text: currentDraft.text, nodes: sentNodes, target: sentTo, textRevision: sentRevision + 2 });
       else delivery.keepRejected(original);
     };
     let entryId: string | undefined;
     const parked = delivery?.begin(original);
-    if (parked) setNodes(deliveryNodes(parked));
-    else if (delivery) draft.update({ text: "", nodes: [], target: null });
+    if (parked) {
+      const parkedNodes = deliveryNodes(parked);
+      setNodes(parkedNodes);
+      editorRef.current?.finishComposition(parkedNodes);
+    } else if (delivery) {
+      draft.update({ text: "", nodes: [], target: null, textRevision: sentRevision + 1 });
+      editorRef.current?.finishComposition([]);
+    } else {
+      editorRef.current?.finishComposition();
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -926,10 +945,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       const current = draft.read();
       draft.attachments.releaseSent(sentKeys);
       quoteStore.releaseSent(sentQuotes.map((quote) => quote.key));
+      const shouldClear = current.textRevision === sentRevision;
       draft.update({
-        ...(current.textRevision === sentRevision ? { text: "", nodes: [], target: null } : {}),
+        ...(shouldClear ? { text: "", nodes: [], target: null } : {}),
         notice: nextNotice,
       });
+      if (shouldClear) editorRef.current?.finishComposition([]);
       if (result.humanId) entryId = `human:${result.humanId}`;
     } catch (error) {
       if (error instanceof DeliveryRejected) {
@@ -937,7 +958,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         return;
       }
       if (error instanceof DeliveryReturned) {
-        if (!draft.read().text) draft.update({ text, nodes: sentNodes, target: sentTo });
+        if (!draft.read().text) draft.update({ text: currentDraft.text, nodes: sentNodes, target: sentTo });
         else delivery?.keepRejected(original);
         return;
       }
@@ -995,7 +1016,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       draft.update({ mode: null });
       return;
     }
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || isPhoneTouchEnterNewline()) return;
     event.preventDefault();
     if (!event.repeat) void submit();
   };
