@@ -115,19 +115,60 @@ function isBrowserPanelMotion(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.browserPanelMotion === "true";
 }
 
-function findObjectiveListRowFocusTarget(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
-  if (!listEl) return null;
-  for (const item of listEl.querySelectorAll<HTMLElement>("[data-objective-panel-item]")) {
-    if (item.dataset.objectivePanelItem === objectiveId) {
-      return item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item;
-    }
+/** 같은 목록 안에서 상세로 이동할 때만 초점을 옮긴다. 소유자가 달라지면 스크롤과 복귀할 행을 버린다. */
+export function useObjectivePanelList(
+  owner: string,
+  expandedId: string | null,
+  visible: boolean,
+  lastRowRef: RefObject<string | null>,
+  itemAttribute: "data-objective-panel-item" | "data-taskforce-activity-item",
+) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const detailOpen = expandedId !== null;
+  const showList = usePanelListBody(owner, detailOpen, listRef);
+  const scroll = useRef({ owner, top: 0 });
+  const [focus, setFocus] = useState(() => ({ owner, expandedId, active: false }));
+  if (focus.owner !== owner || focus.expandedId !== expandedId || (!visible && focus.active)) {
+    setFocus({ owner, expandedId, active: visible && focus.owner === owner && detailOpen });
   }
-  return null;
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (scroll.current.owner !== owner) {
+      scroll.current = { owner, top: 0 };
+      lastRowRef.current = null;
+    }
+    if (expandedId) {
+      if (lastRowRef.current !== expandedId) lastRowRef.current = null;
+      if (list?.firstElementChild) scroll.current.top = list.scrollTop;
+    } else if (list) {
+      list.scrollTop = scroll.current.top;
+    }
+    if (!lastRowRef.current) return;
+
+    // 페이드가 끝나면 행이 사라지므로 복귀할 때 현재 목록에서 다시 찾는다.
+    let row: HTMLElement | null = null;
+    if (list) {
+      for (const item of list.querySelectorAll<HTMLElement>(`[${itemAttribute}]`)) {
+        if (item.getAttribute(itemAttribute) !== lastRowRef.current) continue;
+        row = item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item;
+        break;
+      }
+    }
+    const title = row?.querySelector<HTMLElement>(".side-bar-cluster-row-head");
+    if (expandedId) {
+      movePanelTitle(title, panelSheetTitle(stageRef.current, false));
+    } else {
+      movePanelTitle(panelSheetTitle(stageRef.current, true), title);
+      row?.focus({ preventScroll: true });
+      lastRowRef.current = null;
+    }
+  }, [owner, expandedId, itemAttribute, lastRowRef]);
+
+  return { stageRef, listRef, detailOpen, showList, autoFocusClose: focus.active };
 }
 
-function objectiveListRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
-  return findObjectiveListRowFocusTarget(listEl, objectiveId)?.querySelector<HTMLElement>(".side-bar-cluster-row-head") ?? null;
-}
 const GoalsTabGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
     <circle cx="8" cy="8" r="5.5" />
@@ -153,6 +194,99 @@ export const CloseGlyph = () => (
     <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
   </svg>
 );
+
+export function ObjectivePanelSearch<Filter extends string>({
+  state: { searchQuery, filter, filterOpen }, options, filterLabel, summary,
+  placeholder, filterAria, clearLabel, closeLabel, closeButtonRef,
+  onSearch, onFilter, onToggle, onClose, className, testId,
+}: {
+  readonly state: { readonly searchQuery: string; readonly filter: Filter; readonly filterOpen: boolean };
+  readonly options: readonly Filter[];
+  readonly filterLabel: (option: Filter) => string;
+  readonly summary: (label: string) => string;
+  readonly placeholder: string;
+  readonly filterAria: string;
+  readonly clearLabel: string;
+  readonly closeLabel: string;
+  readonly closeButtonRef: RefObject<HTMLButtonElement | null>;
+  readonly onSearch: (query: string) => void;
+  readonly onFilter: (filter: Filter | "all") => void;
+  readonly onToggle: () => void;
+  readonly onClose: () => void;
+  readonly className?: string;
+  readonly testId?: string;
+}) {
+  const active = filter !== "all";
+  return (
+    <div className={`commodore-objective-panel-search-wrap${className ? ` ${className}` : ""}`}>
+      <div className="commodore-objective-panel-top-row">
+        <div className="commodore-objective-panel-search">
+          <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
+          <input
+            type="search"
+            className="commodore-objective-panel-search-input"
+            value={searchQuery}
+            onChange={(event) => onSearch(event.target.value)}
+            data-testid={testId}
+            placeholder={placeholder}
+            aria-label={placeholder}
+          />
+          <button
+            type="button"
+            className={`commodore-objective-panel-filter-btn${active || filterOpen ? " is-active" : ""}`}
+            data-filter-active={active ? filter : undefined}
+            aria-label={filterAria}
+            aria-pressed={filterOpen || active}
+            title={filterAria}
+            onClick={onToggle}
+          >
+            <FilterGlyph />
+            {active ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
+          </button>
+        </div>
+        <button
+          ref={closeButtonRef}
+          type="button"
+          className="commodore-objective-panel-close-btn"
+          data-objective-panel-close=""
+          aria-label={closeLabel}
+          title={closeLabel}
+          onClick={onClose}
+        >
+          <CloseGlyph />
+        </button>
+      </div>
+      {filterOpen ? (
+        <div className="commodore-objective-panel-filters" role="group" aria-label={filterAria}>
+          {options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
+              aria-pressed={filter === option}
+              onClick={() => onFilter(option)}
+            >
+              {filterLabel(option)}
+            </button>
+          ))}
+        </div>
+      ) : active ? (
+        <div className="commodore-objective-panel-active-filter">
+          <button
+            type="button"
+            className="commodore-objective-panel-active-filter-chip"
+            data-active-filter-chip={filter}
+            aria-label={`${filterLabel(filter)} · ${clearLabel}`}
+            onClick={() => onFilter("all")}
+          >
+            <span>{summary(filterLabel(filter))}</span>
+            <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 const ChevronGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -879,7 +1013,7 @@ export function CommodoreObjectivePanel({
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
   const panelState = useObjectivePanelState(commodoreId);
   const panelUi = useObjectivePanelUiState();
-  const { searchQuery: query, filter, filterOpen, sectionCollapsed, searchSectionOverrides } = panelUi;
+  const { searchQuery: query, filter, sectionCollapsed, searchSectionOverrides } = panelUi;
   const { sorted } = useCommanderRows(commodoreId, null);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const sectionIdBase = useId();
@@ -1024,50 +1158,9 @@ export function CommodoreObjectivePanel({
   const errands = view?.state.errands ?? [];
   // 상세 진입 페이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
   // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
-  const detailOpen = expandedId !== null;
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const showList = usePanelListBody(commodoreId, detailOpen, listRef);
-  const listScroll = useRef({ commodoreId, top: 0 });
-
-  // 마운트·사령관 전환 시 이미 펼쳐진 목표 상세를 복원할 때는 사령관 입력창 포커스를 빼앗지 않는다.
-  // 같은 사령관 화면에서 패널이 보인 채 사용자가 목표 상세로 새로 진입할 때만 뒤로 버튼으로 초점을 옮긴다.
-  const [detailAutoFocus, setDetailAutoFocus] = useState<{
-    readonly commodoreId: string;
-    readonly expandedId: string | null;
-    readonly active: boolean;
-  }>(() => ({ commodoreId, expandedId, active: false }));
-  if (
-    detailAutoFocus.commodoreId !== commodoreId
-    || detailAutoFocus.expandedId !== expandedId
-    || (!visible && detailAutoFocus.active)
-  ) {
-    setDetailAutoFocus({
-      commodoreId,
-      expandedId,
-      active: visible && detailAutoFocus.commodoreId === commodoreId && expandedId !== null,
-    });
-  }
-  // 사라지는 행의 DOM을 잡아 두지 않고, 같은 목록으로 돌아올 때만 위치와 초점을 복원한다.
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (listScroll.current.commodoreId !== commodoreId) {
-      listScroll.current = { commodoreId, top: 0 };
-      lastRowRef.current = null;
-    }
-    if (expandedId) {
-      if (lastRowRef.current !== expandedId) lastRowRef.current = null;
-      if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
-      if (lastRowRef.current) movePanelTitle(objectiveListRowTitle(list, expandedId), panelSheetTitle(stageRef.current, false));
-      return;
-    }
-    if (list) list.scrollTop = listScroll.current.top;
-    if (lastRowRef.current) {
-      movePanelTitle(panelSheetTitle(stageRef.current, true), objectiveListRowTitle(list, lastRowRef.current));
-      findObjectiveListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
-      lastRowRef.current = null;
-    }
-  }, [commodoreId, expandedId]);
+  const { stageRef, listRef, detailOpen, showList, autoFocusClose } = useObjectivePanelList(
+    commodoreId, expandedId, visible, lastRowRef, "data-objective-panel-item",
+  );
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -1148,74 +1241,21 @@ export function CommodoreObjectivePanel({
       onEscape={handleEscape}
       renderBody={() => (
         <>
-          <div className="commodore-objective-panel-search-wrap">
-            <div className="commodore-objective-panel-top-row">
-              <div className="commodore-objective-panel-search">
-                <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-                <input
-                  type="search"
-                  className="commodore-objective-panel-search-input"
-                  value={query}
-                  onChange={(event) => {
-                    setObjectivePanelSearchQuery(event.target.value);
-                  }}
-                  placeholder={t("commodore.panel.searchPlaceholder")}
-                  aria-label={t("commodore.panel.searchPlaceholder")}
-                />
-                <button
-                  type="button"
-                  className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-                  data-filter-active={filter !== "all" ? filter : undefined}
-                  aria-label={t("commodore.panel.filterAria")}
-                  aria-pressed={filterOpen || filter !== "all"}
-                  title={t("commodore.panel.filterAria")}
-                  onClick={() => toggleObjectivePanelFilterOpen()}
-                >
-                  <FilterGlyph />
-                  {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
-                </button>
-              </div>
-              <button
-                ref={closeButtonRef}
-                type="button"
-                className="commodore-objective-panel-close-btn"
-                data-objective-panel-close=""
-                aria-label={t("commodore.panel.closeToggle")}
-                title={t("commodore.panel.closeToggle")}
-                onClick={handleClosePanel}
-              >
-                <CloseGlyph />
-              </button>
-            </div>
-            {filterOpen ? (
-              <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
-                {(["all", "active", "waiting"] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
-                    aria-pressed={filter === option}
-                    onClick={() => setObjectivePanelFilter(option)}
-                  >
-                    {filterLabel(option)}
-                  </button>
-                ))}
-              </div>
-            ) : filter !== "all" ? (
-              <div className="commodore-objective-panel-active-filter">
-                <button
-                  type="button"
-                  className="commodore-objective-panel-active-filter-chip"
-                  data-active-filter-chip={filter}
-                  aria-label={`${filterLabel(filter)} · ${t("commodore.panel.clearFilter")}`}
-                  onClick={() => setObjectivePanelFilter("all")}
-                >
-                  <span>{t("commodore.panel.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
-                  <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <ObjectivePanelSearch
+            state={panelUi}
+            options={["all", "active", "waiting"]}
+            filterLabel={filterLabel}
+            summary={(label) => t("commodore.panel.activeFilterSummary", { filter: label, shown: visibleCount, total: totalCount })}
+            placeholder={t("commodore.panel.searchPlaceholder")}
+            filterAria={t("commodore.panel.filterAria")}
+            clearLabel={t("commodore.panel.clearFilter")}
+            closeLabel={t("commodore.panel.closeToggle")}
+            closeButtonRef={closeButtonRef}
+            onSearch={setObjectivePanelSearchQuery}
+            onFilter={setObjectivePanelFilter}
+            onToggle={toggleObjectivePanelFilterOpen}
+            onClose={handleClosePanel}
+          />
           <div key={commodoreId} ref={stageRef} className="commodore-objective-panel-stage">
             <div
               ref={listRef}
@@ -1309,7 +1349,7 @@ export function CommodoreObjectivePanel({
                 section={panelState.detailFocus?.section}
                 decisionTarget={panelState.detailFocus?.decisionTarget}
                 focusNonce={panelState.detailFocus?.nonce}
-                autoFocusClose={detailAutoFocus.active || panelState.detailFocus?.autoFocus === true}
+                autoFocusClose={autoFocusClose || panelState.detailFocus?.autoFocus === true}
                 onClose={() => {
                   setExpandedObjective(commodoreId, null);
                   if (consumeObjectiveDetailReturn(expandedId)) {
