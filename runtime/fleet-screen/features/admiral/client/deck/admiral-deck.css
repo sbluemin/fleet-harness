@@ -2,18 +2,20 @@
    어떤 화면 위에도 뜨므로 면을 스스로 가진다. 색은 모두 theme.css의 토큰만 쓰고, 선택자는 .admiral-deck 아래에 둔다. */
 .admiral-deck {
   --deck-disp: "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif;
-  --text-primary: var(--admiral-stage-strong);
-  --text-secondary: var(--admiral-stage-mid);
-  --text-tertiary: var(--admiral-stage-mid);
+  --text-primary: var(--admiral-deck-strong);
+  --text-secondary: var(--admiral-deck-mid);
+  --text-tertiary: var(--admiral-deck-mid);
   position: absolute;
   z-index: 5;
-  color: var(--admiral-stage-strong);
+  color: var(--admiral-deck-strong);
   font-family: var(--font-ui);
   font-size: var(--t-base);
   line-height: 1.5;
   word-break: keep-all;
   overflow-wrap: anywhere;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
   -webkit-app-region: no-drag;
   transition: left 420ms var(--ease-spring), top 420ms var(--ease-spring), width 420ms var(--ease-spring);
 }
@@ -32,7 +34,7 @@
 
 .admiral-deck button:focus-visible {
   outline: none;
-  box-shadow: var(--admiral-stage-focus);
+  box-shadow: var(--admiral-deck-focus);
 }
 
 /* ── 배 ── */
@@ -40,10 +42,10 @@
   position: absolute;
   inset: 0 0 auto;
   border-radius: 22px;
-  background: color-mix(in oklab, var(--admiral-stage-deck-bg) 92%, transparent);
+  background: color-mix(in oklab, var(--admiral-deck-face) 92%, transparent);
   -webkit-backdrop-filter: blur(26px) saturate(1.3);
   backdrop-filter: blur(26px) saturate(1.3);
-  box-shadow: var(--admiral-stage-deck-shadow);
+  box-shadow: var(--admiral-deck-shadow);
   pointer-events: auto;
   transition: height 300ms var(--ease-spring), opacity 260ms;
 }
@@ -57,6 +59,7 @@
 .admiral-deck[data-settled] > .admiral-deck-body { opacity: 1; }
 .admiral-deck-body > * { pointer-events: auto; }
 .admiral-deck[data-folding] > .admiral-deck-body > :not(.admiral-deck-row),
+.admiral-deck[data-folding] :is(.admiral-deck-plus, .admiral-deck-mark, .admiral-deck-goal, .admiral-deck-face > b),
 .admiral-deck[data-folding] > :is(.admiral-deck-talk, .admiral-deck-ways) { opacity: 0; transition: opacity 120ms; }
 .admiral-deck[data-folding] > .admiral-deck-hull { opacity: 0; transition: opacity 260ms 60ms; }
 .admiral-deck[data-folding] * { pointer-events: none; }
@@ -112,7 +115,7 @@
   border-radius: 10px;
 }
 
-.admiral-deck-wave[data-aim] { background: var(--admiral-stage-deck-wash); }
+.admiral-deck-wave[data-aim] { background: var(--admiral-deck-wash); }
 
 .admiral-deck-wave + .admiral-deck-wave::before {
   content: "";
@@ -121,7 +124,7 @@
   left: -6px;
   width: 1px;
   height: 13px;
-  background: var(--admiral-stage-lamp);
+  background: var(--admiral-deck-lamp);
 }
 
 .admiral-deck-stand { display: flex; }
@@ -195,14 +198,14 @@
   display: block;
   padding: 1px 5px 3px;
   border-radius: 8px;
-  color: var(--admiral-stage-soft);
+  color: var(--admiral-deck-soft);
   font-size: var(--t-sm);
   line-height: 1.35;
 }
 
 .admiral-deck-goal[data-open] { font-style: italic; }
-.admiral-deck .admiral-deck-goal:is(:hover, [data-on]) { background: var(--admiral-stage-deck-wash); color: var(--admiral-stage-strong); }
-.admiral-deck-column[data-moved] > :is(.admiral-deck-goal, .admiral-deck-face) { color: var(--admiral-stage-accent); }
+.admiral-deck .admiral-deck-goal:is(:hover, [data-on]) { background: var(--admiral-deck-wash); color: var(--admiral-deck-strong); }
+.admiral-deck-column[data-moved] > :is(.admiral-deck-goal, .admiral-deck-face) { color: var(--admiral-deck-accent); }
 .admiral-deck-column[data-drag] { z-index: 4; }
 .admiral-deck-column[data-drag] .admiral-deck-face { cursor: grabbing; }
 .admiral-deck-column[data-drag] .admiral-deck-goal { opacity: 0.4; }
@@ -216,7 +219,7 @@
   overflow: hidden;
   margin: 3px 0 0;
   padding: 0 4px;
-  color: var(--admiral-stage-mid);
+  color: var(--admiral-deck-mid);
   font-size: var(--t-sm);
   line-height: 18px;
   text-align: center;
@@ -224,7 +227,7 @@
   white-space: nowrap;
 }
 
-.admiral-deck-mark b { color: var(--admiral-stage-accent); font-weight: var(--weight-bold); }
+.admiral-deck-mark b { color: var(--admiral-deck-accent); font-weight: var(--weight-bold); }
 .admiral-deck-wave[data-small] .admiral-deck-stand { padding-left: 1px; }
 .admiral-deck-wave[data-small] .admiral-deck-column { flex: none; }
 .admiral-deck-wave[data-small] .admiral-deck-face { width: 34px; }
@@ -240,11 +243,11 @@
 }
 
 .admiral-deck button.admiral-deck-mark b { display: block; font-size: var(--t-base); }
-.admiral-deck button.admiral-deck-mark:hover { background: var(--admiral-stage-deck-wash); color: var(--admiral-stage-strong); }
+.admiral-deck button.admiral-deck-mark:hover { background: var(--admiral-deck-wash); color: var(--admiral-deck-strong); }
 .admiral-deck-wave.is-held { flex: 0 0 auto; }
 .is-held .admiral-deck-column { flex: 0 0 54px; }
 .is-held .admiral-deck-hop { margin-bottom: 4px; filter: grayscale(0.8); opacity: 0.7; }
-.is-held .admiral-deck-mark b { color: var(--admiral-stage-mid); }
+.is-held .admiral-deck-mark b { color: var(--admiral-deck-mid); }
 
 .admiral-deck .admiral-deck-plus {
   display: grid;
@@ -253,12 +256,12 @@
   height: 34px;
   margin-top: 10px;
   border-radius: 17px;
-  color: var(--admiral-stage-mid);
+  color: var(--admiral-deck-mid);
   place-items: center;
 }
 
 .admiral-deck-plus svg { width: 16px; height: 16px; }
-.admiral-deck .admiral-deck-plus:is(:hover, [aria-expanded="true"], [data-aim]) { background: var(--admiral-stage-deck-wash); color: var(--admiral-stage-strong); }
+.admiral-deck .admiral-deck-plus:is(:hover, [aria-expanded="true"], [data-aim]) { background: var(--admiral-deck-wash); color: var(--admiral-deck-strong); }
 
 .admiral-deck-dots {
   position: absolute;
@@ -268,11 +271,11 @@
   gap: 3px;
   padding: 5px 7px;
   border-radius: 9px;
-  background: var(--admiral-stage-deck-bg);
+  background: var(--admiral-deck-face);
   translate: -50% 0;
 }
 
-.admiral-deck-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--admiral-stage-soft); animation: admiral-deck-think 1.2s ease-in-out infinite; }
+.admiral-deck-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--admiral-deck-soft); animation: admiral-deck-think 1.2s ease-in-out infinite; }
 .admiral-deck-dots i:nth-child(2) { animation-delay: 150ms; }
 .admiral-deck-dots i:nth-child(3) { animation-delay: 300ms; }
 @keyframes admiral-deck-think { 50% { opacity: 0.25; } }
@@ -281,7 +284,7 @@
 .admiral-deck-roll li { display: flex; flex-wrap: wrap; column-gap: 2px; align-items: baseline; }
 .admiral-deck-roll b { width: 56px; font-weight: var(--weight-bold); }
 .admiral-deck-row[data-tight] .admiral-deck-mark { margin-top: 9px; }
-.admiral-deck-drop { margin: 0; padding: 4px 18px 0; color: var(--admiral-stage-accent); font-size: var(--t-sm); }
+.admiral-deck-drop { margin: 0; padding: 4px 18px 0; color: var(--admiral-deck-accent); font-size: var(--t-sm); }
 
 /* ── 말 ── */
 .admiral-deck-talk {
@@ -305,7 +308,7 @@
 .admiral-deck-line:first-child { margin-top: auto; }
 
 .admiral-deck-line {
-  --bubble: color-mix(in oklab, var(--admiral-stage-deck-bg) 97%, transparent);
+  --bubble: color-mix(in oklab, var(--admiral-deck-face) 97%, transparent);
   position: relative;
   left: calc(var(--at) * 100%);
   flex: none;
@@ -324,8 +327,8 @@
 
 @keyframes admiral-deck-utter { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
 .admiral-deck-line p { display: inline; margin: 0; white-space: pre-line; }
-.admiral-deck-line b { margin-right: 7px; color: color-mix(in oklab, var(--tone) 72%, var(--admiral-stage-strong)); font-size: var(--t-sm); font-weight: var(--weight-bold); }
-.admiral-deck-line[data-failed] p { color: var(--admiral-stage-mid); }
+.admiral-deck-line b { margin-right: 7px; color: color-mix(in oklab, var(--tone) 72%, var(--admiral-deck-strong)); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.admiral-deck-line[data-failed] p { color: var(--admiral-deck-mid); }
 
 .admiral-deck-line[data-last]::after {
   content: "";
@@ -339,8 +342,10 @@
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
 
-.admiral-deck-line[data-by="person"] { --bubble: var(--identity-admiral-star); color: var(--admiral-stage-gold-ink); }
+.admiral-deck-line[data-by="person"] { --bubble: var(--identity-admiral-star); color: var(--admiral-deck-mine-ink); }
 .admiral-deck-line[data-by="person"]::after { display: none; }
+
+.admiral-deck :is(.admiral-deck-line, .admiral-deck-log, dl) { user-select: text; -webkit-user-select: text; }
 
 /* ── 정할 것 ── */
 .admiral-deck-ask,
@@ -349,7 +354,7 @@
 
 .admiral-deck :is(.admiral-deck-ask, .admiral-deck-pane) h3 {
   margin: 0 0 8px;
-  color: var(--admiral-stage-strong);
+  color: var(--admiral-deck-strong);
   font-size: var(--t-lg);
   font-weight: var(--weight-bold);
   line-height: 1.4;
@@ -363,25 +368,25 @@
   justify-content: flex-start;
   padding: 8px 12px 9px;
   border-radius: 12px;
-  background: var(--admiral-stage-deck-wash);
+  background: var(--admiral-deck-wash);
   text-align: left;
 }
 
 .admiral-deck-answers b { font-weight: var(--weight-bold); }
-.admiral-deck-answers span { color: var(--admiral-stage-mid); font-size: var(--t-sm); }
-.admiral-deck .admiral-deck-answers button:is(:hover, :focus-visible) { background: color-mix(in oklab, var(--admiral-stage-accent) 24%, transparent); }
+.admiral-deck-answers span { color: var(--admiral-deck-mid); font-size: var(--t-sm); }
+.admiral-deck .admiral-deck-answers button:is(:hover, :focus-visible) { background: color-mix(in oklab, var(--admiral-deck-accent) 24%, transparent); }
 
-.admiral-deck-pane { position: relative; overflow-y: auto; outline: none; overscroll-behavior: contain; scrollbar-color: var(--admiral-stage-hair) transparent; scrollbar-width: thin; }
+.admiral-deck-pane { position: relative; overflow-y: auto; outline: none; overscroll-behavior: contain; scrollbar-color: var(--admiral-deck-hair) transparent; scrollbar-width: thin; }
 .admiral-deck .admiral-deck-pane:is(:focus, :focus-visible) { background: none; box-shadow: none; }
 .admiral-deck .admiral-deck-pane h3 { padding-right: 34px; }
-.admiral-deck-pane h3 small { margin-left: 9px; color: var(--admiral-stage-mid); font-size: var(--t-sm); font-weight: var(--weight-regular); }
+.admiral-deck-pane h3 small { margin-left: 9px; color: var(--admiral-deck-mid); font-size: var(--t-sm); font-weight: var(--weight-regular); }
 .admiral-deck-pane p { margin: 0 0 8px; }
 
-.admiral-deck .admiral-deck-shut { position: absolute; top: 10px; right: 12px; display: grid; width: 30px; height: 30px; border-radius: 15px; color: var(--admiral-stage-mid); place-items: center; }
+.admiral-deck .admiral-deck-shut { position: absolute; top: 10px; right: 12px; display: grid; width: 30px; height: 30px; border-radius: 15px; color: var(--admiral-deck-mid); place-items: center; }
 .admiral-deck-shut svg { width: 12px; }
 .admiral-deck-pane dl { display: grid; gap: 5px; margin: 0; }
 .admiral-deck-pane dl > div { display: grid; grid-template-columns: 84px 1fr; }
-.admiral-deck-pane dt { color: var(--admiral-stage-mid); }
+.admiral-deck-pane dt { color: var(--admiral-deck-mid); }
 .admiral-deck-pane dd { margin: 0; white-space: pre-line; }
 .admiral-deck-pane dd span { display: block; }
 
@@ -394,31 +399,31 @@
 .admiral-deck .admiral-deck-crew button { display: flex; gap: 10px; align-items: center; width: 100%; min-height: 48px; padding: 4px 10px; border-radius: 10px; text-align: left; }
 .admiral-deck-crew span:last-child { min-width: 0; }
 .admiral-deck-crew b { display: block; font-weight: var(--weight-bold); }
-.admiral-deck-crew i { display: -webkit-box; overflow: hidden; color: var(--admiral-stage-mid); font-size: var(--t-sm); font-style: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.admiral-deck-crew i { display: -webkit-box; overflow: hidden; color: var(--admiral-deck-mid); font-size: var(--t-sm); font-style: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 .admiral-deck :is(.admiral-deck-acts, .admiral-deck-crew, .admiral-deck-log, .admiral-deck-aside) button:hover:not(:disabled),
-.admiral-deck .admiral-deck-shut:hover { background: var(--admiral-stage-deck-wash); }
+.admiral-deck .admiral-deck-shut:hover { background: var(--admiral-deck-wash); }
 
 .admiral-deck-log,
 .admiral-deck-aside { margin: 0 0 6px; padding: 0; list-style: none; }
-.admiral-deck-aside { padding-bottom: 6px; border-bottom: 1px solid var(--admiral-stage-hair); }
+.admiral-deck-aside { padding-bottom: 6px; border-bottom: 1px solid var(--admiral-deck-hair); }
 .admiral-deck-log li { display: grid; grid-template-columns: 64px 1fr; padding: 4px 0; }
 .admiral-deck-log b { overflow: hidden; font-weight: var(--weight-bold); text-overflow: ellipsis; }
 .admiral-deck-log li[data-move],
-.admiral-deck-aside li { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--admiral-stage-accent); }
-.admiral-deck :is(.admiral-deck-log, .admiral-deck-aside) button { flex: none; min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-stage-strong); font-size: var(--t-sm); }
+.admiral-deck-aside li { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--admiral-deck-accent); }
+.admiral-deck :is(.admiral-deck-log, .admiral-deck-aside) button { flex: none; min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-deck-strong); font-size: var(--t-sm); }
 
-.admiral-deck-alert { margin: 0; padding: 6px 18px 0; color: var(--admiral-stage-mid); font-size: var(--t-sm); }
-.admiral-deck-alert[role="alert"] { color: var(--admiral-stage-accent); }
+.admiral-deck-alert { margin: 0; padding: 6px 18px 0; color: var(--admiral-deck-mid); font-size: var(--t-sm); }
+.admiral-deck-alert[role="alert"] { color: var(--admiral-deck-accent); }
 .admiral-deck-body > .objectives-commodore-failure { margin: 6px 18px 0; }
 
 /* ── 조타 ── */
 .admiral-deck-helm { display: flex; gap: 8px; align-items: flex-end; padding: 6px 12px 0; }
-.admiral-deck-helm > .fc-composer-capsule { flex: 1; min-width: 0; border-color: transparent; background: none; box-shadow: none; }
-.admiral-deck-helm > .fc-composer-capsule:is(:hover, :focus-within) { border-color: transparent; box-shadow: none; }
+/* 콘솔의 밝은 테마와 월드의 하늘 시간대가 저마다 입력칸의 면을 칠한다. 갑판은 어디서나 자기 면 하나다. */
+.admiral-deck > .admiral-deck-body > .admiral-deck-helm > .fc-composer-capsule:is(.admiral-composer-with-modes, :hover, :focus-within) { flex: 1; min-width: 0; border-color: transparent; background: none; box-shadow: none; }
 .admiral-deck .fc-composer-input { background: none; caret-color: var(--identity-admiral-star-ink); }
 .admiral-deck .fc-composer-menu { z-index: 7; }
-.admiral-deck .fc-composer-circle:focus-visible { box-shadow: var(--admiral-stage-focus); }
+.admiral-deck .fc-composer-circle:focus-visible { box-shadow: var(--admiral-deck-focus); }
 
 .admiral-deck .admiral-deck-sail {
   position: relative;
@@ -429,9 +434,9 @@
   padding: 0 16px;
   overflow: hidden;
   border-radius: 21px 21px 14px;
-  background: linear-gradient(var(--admiral-stage-sail-top), var(--admiral-stage-sail-bottom));
-  box-shadow: inset 0 0 0 1px var(--admiral-stage-sail-rim);
-  color: var(--admiral-stage-sail-ink);
+  background: linear-gradient(var(--admiral-deck-sail-top), var(--admiral-deck-sail-bottom));
+  box-shadow: inset 0 0 0 1px var(--admiral-deck-sail-rim);
+  color: var(--admiral-deck-sail-ink);
   font: var(--weight-bold) var(--t-lg) / 1 var(--deck-disp);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -441,34 +446,34 @@
   transition: box-shadow 400ms;
 }
 
-.admiral-deck .admiral-deck-sail:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--admiral-stage-sail-rim), 0 0 22px var(--admiral-stage-sail-glow); }
-.admiral-deck .admiral-deck-sail[data-ready] { box-shadow: 0 0 0 2px var(--admiral-stage-sail-call-ring); }
-.admiral-deck .admiral-deck-sail:focus-visible { box-shadow: 0 0 0 2px var(--admiral-stage-deck-bg), 0 0 0 4px var(--admiral-stage-strong); }
+.admiral-deck .admiral-deck-sail:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--admiral-deck-sail-rim), 0 0 22px var(--admiral-deck-sail-glow); }
+.admiral-deck .admiral-deck-sail[data-ready] { box-shadow: 0 0 0 2px var(--admiral-deck-sail-call-ring); }
+.admiral-deck .admiral-deck-sail:focus-visible { box-shadow: 0 0 0 2px var(--admiral-deck-face), 0 0 0 4px var(--admiral-deck-strong); }
 .admiral-deck .admiral-deck-sail:disabled { opacity: 0.45; cursor: default; }
-.admiral-deck-sail > i { position: absolute; inset: 0; background: linear-gradient(90deg, var(--admiral-stage-sail-fill-start), var(--admiral-stage-sail-fill-mid) 82%, var(--admiral-stage-sail-fill-end)); transform: scaleX(var(--admiral-deck-hold, 0)); transform-origin: 0 50%; }
+.admiral-deck-sail > i { position: absolute; inset: 0; background: linear-gradient(90deg, var(--admiral-deck-sail-fill-start), var(--admiral-deck-sail-fill-mid) 82%, var(--admiral-deck-sail-fill-end)); transform: scaleX(var(--admiral-deck-hold, 0)); transform-origin: 0 50%; }
 .admiral-deck-sail > span { position: relative; }
-.admiral-deck-sail[data-hot] > span { color: var(--admiral-stage-sail-hot-ink); }
+.admiral-deck-sail[data-hot] > span { color: var(--admiral-deck-sail-hot-ink); }
 
 .admiral-deck footer { display: flex; gap: 2px; align-items: center; padding: 2px 10px 9px 18px; }
-.admiral-deck footer > b { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--admiral-stage-accent); font: var(--weight-bold) var(--t-base) / 1.5 var(--deck-disp); text-overflow: ellipsis; white-space: nowrap; }
-.admiral-deck footer > span { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; color: var(--admiral-stage-mid); font-size: var(--t-sm); text-overflow: ellipsis; white-space: nowrap; }
-.admiral-deck footer > button { min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-stage-mid); font-size: var(--t-sm); white-space: nowrap; }
-.admiral-deck footer > button:is(:hover, [aria-expanded="true"]) { background: var(--admiral-stage-deck-wash); color: var(--admiral-stage-strong); }
+.admiral-deck footer > b { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--admiral-deck-accent); font: var(--weight-bold) var(--t-base) / 1.5 var(--deck-disp); text-overflow: ellipsis; white-space: nowrap; }
+.admiral-deck footer > span { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; color: var(--admiral-deck-mid); font-size: var(--t-sm); text-overflow: ellipsis; white-space: nowrap; }
+.admiral-deck footer > button { min-height: 28px; padding: 0 9px; border-radius: 8px; color: var(--admiral-deck-mid); font-size: var(--t-sm); white-space: nowrap; }
+.admiral-deck footer > button:is(:hover, [aria-expanded="true"]) { background: var(--admiral-deck-wash); color: var(--admiral-deck-strong); }
 
 /* ── 개시 ── 1진이 갑판을 따라 떠나고 갑판은 항적 한 줄로 가늘어진다 */
 .admiral-deck[data-sail] > .admiral-deck-body > :not(.admiral-deck-row),
 .admiral-deck[data-sail] :is(.admiral-deck-plus, .admiral-deck-mark, .admiral-deck-goal, .admiral-deck-face > b) { opacity: 0; transition: opacity 160ms; }
-.admiral-deck[data-sail] .admiral-deck-wave::before { opacity: 0; }
+.admiral-deck:is([data-sail], [data-folding]) .admiral-deck-wave::before { opacity: 0; }
 
 .admiral-deck-cry { position: absolute; z-index: 1; top: 26px; right: 0; left: 0; margin: 0; font-family: var(--deck-disp); font-weight: var(--weight-bold); text-align: center; animation: admiral-deck-cry 420ms var(--ease-spring); }
-.admiral-deck-cry span { display: block; color: var(--admiral-stage-accent); font-size: var(--t-base); }
+.admiral-deck-cry span { display: block; color: var(--admiral-deck-accent); font-size: var(--t-base); }
 .admiral-deck-cry b { font-size: calc(var(--t-lg) * 2.2); line-height: 1.35; letter-spacing: 0.06em; }
 @keyframes admiral-deck-cry { from { opacity: 0; transform: scale(1.18); } }
 
 .admiral-deck[data-sail="cry"] .admiral-deck-column[data-first] .admiral-deck-hop { animation: admiral-deck-speak 460ms var(--ease-soft) calc(var(--i) * 90ms) 2; }
 .admiral-deck[data-sail="go"] .admiral-deck-cry { opacity: 0; transition: opacity 260ms; }
-.admiral-deck[data-sail="go"] .admiral-deck-hull { border-radius: 2px; background: linear-gradient(90deg, transparent, var(--admiral-stage-lamp)); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; opacity: 0; transition: height 260ms var(--ease-spring), opacity 500ms 900ms; }
-.admiral-deck[data-sail="go"][data-side="left"] .admiral-deck-hull { background: linear-gradient(270deg, transparent, var(--admiral-stage-lamp)); }
+.admiral-deck[data-sail="go"] .admiral-deck-hull { border-radius: 2px; background: linear-gradient(90deg, transparent, var(--admiral-deck-lamp)); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; opacity: 0; transition: height 260ms var(--ease-spring), opacity 500ms 900ms; }
+.admiral-deck[data-sail="go"][data-side="left"] .admiral-deck-hull { background: linear-gradient(270deg, transparent, var(--admiral-deck-lamp)); }
 .admiral-deck[data-sail="go"] .admiral-deck-column[data-first] { animation: admiral-deck-leave 1250ms cubic-bezier(0.5, 0, 0.8, 0.6) calc(var(--i) * 70ms) forwards; }
 .admiral-deck[data-sail="go"] .admiral-deck-column[data-first] .admiral-deck-hop { animation: admiral-deck-stride 260ms ease-in-out infinite; }
 .admiral-deck[data-sail="go"] .admiral-deck-column:not([data-first]) .admiral-deck-hop { animation: admiral-deck-sink 260ms var(--ease-soft) forwards; }

@@ -310,6 +310,8 @@ export interface CompanionOverlayMountState {
   readonly quickBounds?: CompanionBounds | null | undefined;
   /** 접힌 퀵 입력의 카드가 다른 창에 아직 남아 있다. 말은 그 자리에서 기다린다. */
   readonly folding?: boolean | undefined;
+  /** 입안의 갑판을 끌어 옮긴 자리. 갑판이 걷히면 제독이 여기에 선다. */
+  readonly placed?: CompanionPlacementAnchor | null | undefined;
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
@@ -1167,6 +1169,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useLayoutEffect(() => {
     runtimeRef.current?.setWorkArea(workArea, readDragPointer.current());
   }, [workArea]);
+  const { placed } = props;
+  useEffect(() => { if (placed) runtimeRef.current?.dropAt(placed); }, [placed]);
 
   useEffect(() => {
     runtimeRef.current?.setTheme(theme);
@@ -1395,6 +1399,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         <div {...noticeHover}>
           <AdmiralBerth
             plan={berth}
+            tone={theme}
             anchor={anchor}
             workArea={workArea}
             raised={talk.words !== null}

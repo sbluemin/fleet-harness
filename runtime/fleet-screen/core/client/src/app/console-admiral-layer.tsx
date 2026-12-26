@@ -114,6 +114,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   /** 갑판에는 제독도 함께 선다. 갑판이 걷힐 때까지 화면 위의 제독은 내린다. 바탕화면과 같다. */
   const planning = ui.form === "deck";
   const [decked, setDecked] = useState(false);
+  /** 갑판을 끌어 옮긴 자리. */
+  const [placed, setPlaced] = useState<CompanionPlacementAnchor | null>(null);
   if (planning && !decked) setDecked(true);
   /** 갑판은 퀵 입력 카드에서 넓어진다. */
   const deckFrom = useRef<CompanionBounds | null>(null);
@@ -195,7 +197,11 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     onTalk: send,
     onOpenFlow: () => openFleetFlow(),
     onResumeWriting: focusAdmiralComposer,
-    onPositionChange: (position) => rememberConsoleAdmiral(storage, { position }),
+    onPositionChange(position, at) {
+      rememberConsoleAdmiral(storage, { position });
+      // 갑판을 놓은 자리가 화면 끝이면 제독은 조금 안쪽에 선다. 갑판에서 돌아갈 자리도 거기다.
+      if (store.get().form === "deck") setAnchor(at);
+    },
     onResetPosition() {
       rememberConsoleAdmiral(storage, { position: undefined, chatPosition: undefined });
       runtimeRef.current?.resetPosition();
@@ -283,14 +289,24 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
         <AdmiralDeck
           key={server.id}
           language={language}
+          tone={theme}
           open={planning}
           area={workArea}
           anchor={anchor}
           from={deckFrom.current}
           onTalk={send}
-          onGone={() => setDecked(false)}
+          onGone={() => {
+            setDecked(false);
+            setPlaced(null);
+          }}
           onOpenConsole={openFleetFlow}
-          onMove={setAnchor}
+          onMove={(next, dragging) => {
+            if (dragging) return;
+            setAnchor(next);
+            setPlaced(next);
+            // 3D를 그릴 수 없으면 걷힌 뒤에 서는 제독이 저장한 자리를 읽는다.
+            if (!canDrawAdmiral3d()) rememberConsoleAdmiral(storage, { position: { xRatio: next.x / width, yRatio: (next.y + (next.actorSize ?? 44) / 2) / height } });
+          }}
         />
       ) : null}
       {shown && !planning ? (
@@ -323,6 +339,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             locale={language}
             talk={ui}
             quickBounds={quickBounds}
+            placed={placed}
             initialPosition={memory.position}
             behaviorPreferences={preferences}
             batteryStillActive={shared?.batteryStillActive === true}

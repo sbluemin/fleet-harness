@@ -129,6 +129,8 @@ export interface CommodoreSupervisor {
   status(commodoreId: string): Omit<CommodoreRunStatus, "totals"> | null;
   /** 세션이 없어도 이 사령관의 해석된 모델·강도. 저장된 사령관이 없으면 null. */
   coordinates(commodoreId: string): { readonly model: string; readonly effort?: string } | null;
+  /** 일회 실행이 쓸 모델·강도. 지금 돌 수 없는 사령관이면 null. */
+  speechCoordinates(commodoreId: string): Promise<{ readonly model: string; readonly effort?: RunCoordinates["effort"] } | null>;
   /** 재시도 대기를 지금 깨운다. 그 상태가 아니면 `commodore_not_retrying`. */
   retry(commodoreId: string): Promise<void>;
   /** 재시도 대기를 새 세션으로 깨운다 — 대화 전체를 지우지 않고 막힌 세션만 바꾼다. 그 상태가 아니면 `commodore_not_retrying`. */
@@ -554,6 +556,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     };
   };
 
+  const pinnedCoordinates = async (commodoreId: string) => {
+    const coordinates = resolveCoordinates(commodoreId);
+    const model = await deps.models?.pinClaudeVersion?.(coordinates.model).catch(() => coordinates.model) ?? coordinates.model;
+    return { model, ...(coordinates.effort ? { effort: coordinates.effort } : {}) };
+  };
+
   const isRunnerIdle = (commodoreId: string): boolean => {
     const runner = runners.get(commodoreId);
     return !!runner
@@ -575,12 +583,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
     canRun,
     isIdle: isRunnerIdle,
-    resolveCoordinates: async (commodoreId) => {
-      if (!deps.store.read(commodoreId)) return null;
-      const coordinates = resolveCoordinates(commodoreId);
-      const model = await deps.models?.pinClaudeVersion?.(coordinates.model).catch(() => coordinates.model) ?? coordinates.model;
-      return { model, ...(coordinates.effort ? { effort: coordinates.effort } : {}) };
-    },
+    resolveCoordinates: async (commodoreId) => deps.store.read(commodoreId) ? pinnedCoordinates(commodoreId) : null,
     now,
     ...(deps.memoryConsolidationTimeoutMs !== undefined ? { timeoutMs: deps.memoryConsolidationTimeoutMs } : {}),
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
@@ -1312,7 +1315,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   // 한 건씩 맡기고, 질문 중 들어온 사람·보드·TF 깨움은 원래의 지연 정책으로 돌려보낸다.
   const runQueries = (runner: Runner) => {
     const { resident, queries, commodoreId } = runner;
-    if (resident.inflight || !queries.length || runner.stopping || disposed) return;
+    // 사람의 1:1 말이 기다리면 갑판의 말은 그 턴 뒤로 물러난다.
+    const yields = () => runner.messages.length > 0 && queries[0]?.query.deck === true;
+    if (resident.inflight || !queries.length || runner.stopping || disposed || yields()) return;
     if (runner.phase !== "idle" || !canRun(commodoreId)) {
       for (const request of queries.splice(0)) request.finish("commodore_unavailable");
       return;
@@ -1344,7 +1349,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (!active || asked.cancelled || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || expiresAt <= now()) return;
         timer = setTimeout(() => active.cancel(), expiresAt - now());
         timer.unref?.();
-        await active.query(admiralQueryPrompt(query), request.onTool);
+        await active.query(admiralQueryPrompt(query), request.onTool, { readOnly: query.deck === true });
         resident.finished();
         code = "commodore_no_reply";
       } catch (error) {
@@ -1362,7 +1367,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (runner.stopping || disposed) return;
       if (runner.queryWakePending && pendingSize(runner) && !runner.coalesce) scheduleTurn(runner);
       else scheduleIdleReclaim(runner);
-    }, () => !!queries.length && !runner.stopping && !disposed);
+    }, () => !!queries.length && !runner.stopping && !disposed && !yields());
   };
 
   const runTurn = async (runner: Runner): Promise<void> => {
@@ -2288,6 +2293,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (deps.store.read(commodoreId) === null) return null;
       const resolved = resolveCoordinates(commodoreId);
       return resolved.model ? { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) } : null;
+    },
+    async speechCoordinates(commodoreId) {
+      if (disposed || !canRun(commodoreId)) return null;
+      return pinnedCoordinates(commodoreId);
     },
     async retry(commodoreId) {
       const runner = runners.get(commodoreId);

@@ -7,8 +7,8 @@ const MAX_TRAIL = 40;
 export interface AdmiralQuery {
   readonly queryId: string;
   readonly question: string;
-  /** 입안 중의 질문. 답은 방법, 막히면, 확인 시점 세 줄이다. */
-  readonly plan?: true;
+  /** 갑판에서 건넨 말. `question`이 말하는 법까지 담은 전문이고, 도는 동안 사령관의 쓰기 도구를 막는다. */
+  readonly deck?: true;
 }
 
 export interface AdmiralQueryRequest {
@@ -29,12 +29,11 @@ export interface AdmiralQueryInbox {
 }
 
 export function admiralQueryPrompt(query: AdmiralQuery): string {
-  if (query.plan) {
+  if (query.deck) {
     return [
-      "[Admiral question · read-only · planning live with the person, who is watching and waits for you] Answer from context and memory; open at most a few Theater files. Do not change anything or create Objectives. Write no chat text.",
-      `Reply once, soon, via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. text = exactly three lines in the question's language, each one short spoken sentence under 60 characters, no labels or bullets: 1) how you would do it 2) what you would do if that gets stuck 3) when or by what sign you will know it works. Say only the one thing that matters most in each.`,
-      "Start with the action, never with what is unknown, unconfirmed or impossible. Do not state a guess as fact; line 3 is where you settle it.",
-      `> ${query.question.replaceAll("\n", "\n> ")}`,
+      "[On deck · read-only · planning live with the person, who waits for you] Answer from context and memory. Do not change files or run commands that change anything; write actions are refused. Write no chat text.",
+      `Say your line once, soon, via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}.`,
+      query.question,
     ].join("\n");
   }
   return [
@@ -53,7 +52,7 @@ export function createAdmiralMailbox(deps: {
   readonly cancel: (commodoreId: string, queryId: string) => void;
 }) {
   let inbox: AdmiralQueryInbox | null = null;
-  const pending = new Map<string, { readonly commodoreId: string; replied: boolean; readonly trail: AdmiralQueryToolTrail[] }>();
+  const pending = new Map<string, { readonly commodoreId: string; replied: boolean; readonly trail: AdmiralQueryToolTrail[]; readonly own?: AdmiralQueryInbox }>();
   let disposed = false;
 
   return {
@@ -61,7 +60,8 @@ export function createAdmiralMailbox(deps: {
       inbox = next;
       return () => { if (inbox === next) inbox = null; };
     },
-    ask(commodoreId: string, query: AdmiralQuery) {
+    /** `own`을 주면 답이 제독의 질문 원장이 아니라 그 자리로 간다. */
+    ask(commodoreId: string, query: AdmiralQuery, own?: AdmiralQueryInbox) {
       if (disposed) throw new Error("commodore_unavailable");
       deps.assertWritable(commodoreId);
       const state = deps.store.read(commodoreId);
@@ -69,12 +69,12 @@ export function createAdmiralMailbox(deps: {
       if (!deps.acceptsMessage(commodoreId)) throw new Error("commodore_unavailable");
       const { queryId } = query;
       if (pending.has(queryId)) throw new Error("invalid_request");
-      const entry = { commodoreId, replied: false, trail: [] as AdmiralQueryToolTrail[] };
+      const entry = { commodoreId, replied: false, trail: [] as AdmiralQueryToolTrail[], ...(own ? { own } : {}) };
       pending.set(queryId, entry);
       try {
         deps.enqueue(commodoreId, {
           query,
-          start: () => inbox?.start(commodoreId, queryId) ?? null,
+          start: () => (own ?? inbox)?.start(commodoreId, queryId) ?? null,
           onTool(name, ok) {
             if (entry.trail.length < MAX_TRAIL) entry.trail.push({ name, ok });
           },
@@ -82,7 +82,7 @@ export function createAdmiralMailbox(deps: {
             if (pending.get(queryId) !== entry) return;
             pending.delete(queryId);
             if (entry.replied) return;
-            try { inbox?.failed({ commodoreId, queryId, code, tools: entry.trail }); }
+            try { (own ?? inbox)?.failed({ commodoreId, queryId, code, tools: entry.trail }); }
             catch { /* 제독 쪽 만료가 정리한다. */ }
           },
         });
@@ -105,9 +105,10 @@ export function createAdmiralMailbox(deps: {
       if (!queryId || !current || current.commodoreId !== from) throw new Error("unknown_query");
       if (current.replied) throw new Error("query_already_answered");
       if (input.text.length > MAX_ADMIRAL_QUERY_REPLY) throw new Error("reply_too_long");
-      if (!inbox) throw new Error("admiral_unavailable");
+      const target = current.own ?? inbox;
+      if (!target) throw new Error("admiral_unavailable");
       // 회신 도구 자신의 tool-end는 이 호출 뒤에 오므로 성공 줄을 여기서 남긴다.
-      inbox.reply({ commodoreId: from, queryId, text: input.text, tools: [...current.trail, { name: "commodores", ok: true }] });
+      target.reply({ commodoreId: from, queryId, text: input.text, tools: [...current.trail, { name: "commodores", ok: true }] });
       current.replied = true;
       return { to: "admiral", replyTo: queryId, delivered: true };
     },

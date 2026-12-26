@@ -31,8 +31,9 @@ export function readAdmiralBerth(plan: AdmiralPlan | null | undefined, working: 
 }
 
 /** 접어 둔 입안. 정할 것이 생기면 그 질문이 바로 보인다. 누르면 하던 자리에서 잇는다. */
-export function AdmiralBerth({ plan, anchor, workArea, raised, t, onOpen }: {
+export function AdmiralBerth({ plan, tone, anchor, workArea, raised, t, onOpen }: {
   readonly plan: AdmiralBerthPlan;
+  readonly tone: "dark" | "light";
   readonly anchor: CompanionPlacementAnchor;
   readonly workArea: CompanionWorkArea;
   /** 지나간 답의 표시가 같은 자리에 있어 그 위로 비켜 선다. */
@@ -59,6 +60,7 @@ export function AdmiralBerth({ plan, anchor, workArea, raised, t, onOpen }: {
       type="button"
       className="companion-admiral-berth"
       data-companion-hit=""
+      data-admiral-tone={tone}
       data-testid="companion-admiral-berth"
       aria-label={t("companion.berth.aria", { name: plan.name, note: note ?? "" })}
       style={{ left: spot.x, top: spot.y, visibility: size.width ? undefined : "hidden" }}

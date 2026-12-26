@@ -8,9 +8,9 @@
   padding: 8px 15px 9px;
   border: 0;
   border-radius: 18px;
-  background: color-mix(in oklab, var(--admiral-stage-deck-bg) 95%, transparent);
-  box-shadow: var(--admiral-stage-deck-shadow);
-  color: var(--admiral-stage-strong);
+  background: color-mix(in oklab, var(--admiral-deck-face) 95%, transparent);
+  box-shadow: var(--admiral-deck-shadow);
+  color: var(--admiral-deck-strong);
   font: var(--weight-regular) var(--t-base) / 1.45 var(--font-ui);
   text-align: left;
   word-break: keep-all;
@@ -21,10 +21,10 @@
   animation: companion-berth-in 300ms var(--ease-spring);
 }
 
-.companion-admiral-berth b { display: block; color: var(--admiral-stage-accent); font: var(--weight-bold) var(--t-base) / 1.4 "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif; }
+.companion-admiral-berth b { display: block; color: var(--admiral-deck-accent); font: var(--weight-bold) var(--t-base) / 1.4 "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif; }
 .companion-admiral-berth span { display: block; font-weight: var(--weight-bold); }
-.companion-admiral-berth:hover { background: var(--admiral-stage-deck-bg); }
-.companion-admiral-berth:focus-visible { outline: none; box-shadow: var(--admiral-stage-focus); }
+.companion-admiral-berth:hover { background: var(--admiral-deck-face); }
+.companion-admiral-berth:focus-visible { outline: none; box-shadow: var(--admiral-deck-focus); }
 @keyframes companion-berth-in { from { opacity: 0; transform: translateY(8px) scale(0.95); } }
 .companion-overlay-stage[data-companion-reduced] .companion-admiral-berth { animation: none; }
 @media (prefers-reduced-motion: reduce) { .companion-admiral-berth { animation: none; } }

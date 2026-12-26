@@ -166,10 +166,9 @@ export interface CompanionChatTarget {
   readonly deck?: CompanionDeckPlace | null;
 }
 
+/** 창은 작업 영역을 모두 덮는다. */
 export interface CompanionDeckPlace {
   readonly area: { readonly width: number; readonly height: number };
-  /** 창 왼쪽 위에서 잰 작업 영역의 시작. */
-  readonly offset: { readonly x: number; readonly y: number };
   readonly anchor: CompanionPlacementAnchor | null;
   readonly from?: CompanionBounds;
 }
@@ -179,6 +178,7 @@ export interface CompanionDeckShape {
   readonly rects: readonly CompanionBounds[];
   readonly moving: boolean;
   readonly anchor?: CompanionPlacementAnchor;
+  readonly dragging?: true;
   readonly gone?: true;
 }
 
@@ -560,10 +560,11 @@ const scaled = <T extends { readonly x: number; readonly y: number }>(box: T, zo
   Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value / zoom : value])) as T;
 
 /** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
-function CompanionDeck({ store, place, open, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenFlow }: {
+function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenFlow }: {
   readonly store: ServerStore;
   readonly place: CompanionDeckPlace;
   readonly open: boolean;
+  readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly zoom: number;
   readonly popupRoot: RefObject<HTMLElement | null>;
@@ -628,7 +629,6 @@ function CompanionDeck({ store, place, open, locale, zoom, popupRoot, onTalk, on
   useEffect(() => { if (open && lost) onTalk({ type: "planning", on: false }); }, [lost, onTalk, open]);
   const deck = useMemo(() => ({
     area: { width: place.area.width / zoom, height: place.area.height / zoom },
-    offset: scaled(place.offset, zoom),
     anchor: place.anchor && scaled(place.anchor, zoom),
     from: place.from && scaled(place.from, zoom),
   }), [place, zoom]);
@@ -637,11 +637,12 @@ function CompanionDeck({ store, place, open, locale, zoom, popupRoot, onTalk, on
       <AdmiralDeck
         {...deck}
         language={locale}
+        tone={theme}
         open={open}
         onTalk={onTalk}
         onGone={onGone}
         onOpenConsole={onOpenFlow}
-        onMove={onDeck && ((anchor) => onDeck({ rects: rects(), moving: true, anchor: { ...scaled(anchor, 1 / zoom), x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
+        onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...scaled(anchor, 1 / zoom), x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
     </div>
   );
@@ -871,6 +872,7 @@ function CompanionChatApp({
                 store={deckPlace.server}
                 place={deckPlace.place}
                 open={decking}
+                theme={ui.theme}
                 locale={locale}
                 zoom={zoom}
                 popupRoot={popupRootRef}

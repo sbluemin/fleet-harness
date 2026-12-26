@@ -43,6 +43,9 @@ const HOP_MS = { min: 340, max: 620 } as const;
 /** 말하는 사람을 바라보는 시간. */
 const LISTEN_MS = 2_600;
 const SLOW_MS = 25_000;
+/** 끄는 커서가 이만큼 벗어나면 다른 화면으로 넘긴다. */
+const CROSS_PX = 8;
+const CROSS_AGAIN_MS = 250;
 /** 1진이 한 번 뛰고, 갑판을 따라 떠난다. */
 const CRY_MS = 1_300;
 const SAIL_MS = 1_500;
@@ -64,11 +67,11 @@ type Drop = { readonly hold: true } | { readonly wave: number };
 
 export interface AdmiralDeckProps {
   readonly language: AdmiralLanguage;
+  /** 뒤에 깔린 화면의 밝기. 월드에서는 콘솔 테마가 아니라 하늘 시간대다. */
+  readonly tone: "dark" | "light";
   readonly open: boolean;
   /** 제독이 걸어 다니는 자리의 크기. 갑판은 이 안에 선다. */
   readonly area: { readonly width: number; readonly height: number };
-  /** 부모의 왼쪽 위에서 `area`가 시작하는 자리. */
-  readonly offset?: { readonly x: number; readonly y: number };
   /** 제독이 서 있던 자리. 여기서 뛰어오르고, 접으면 돌아간다. */
   readonly anchor: CompanionPlacementAnchor | null;
   /** 퀵 입력에서 넓어졌으면 그 카드의 자리. */
@@ -77,8 +80,11 @@ export interface AdmiralDeckProps {
   /** 접는 움직임이 끝났다. 화면 위의 제독이 이어 선다. */
   readonly onGone: () => void;
   readonly onOpenConsole?: (() => void) | undefined;
-  /** 제독을 끌어 갑판째 옮겼다. */
-  readonly onMove?: ((anchor: CompanionPlacementAnchor) => void) | undefined;
+  /**
+   * 제독을 끌어 갑판째 옮겼다. 호스트는 `anchor`를 그 자리로 바꾼다. `dragging`이면 아직 끄는 중에 `area`를 벗어났다는 뜻이고,
+   * 이어 갈 화면이 있을 때만 `area`와 `anchor`를 그 화면의 것으로 바꾼다.
+   */
+  readonly onMove?: ((anchor: CompanionPlacementAnchor, dragging: boolean) => void) | undefined;
 }
 
 function useCalm(): boolean {
@@ -92,6 +98,11 @@ function useCalm(): boolean {
     return () => query.removeEventListener("change", listen);
   }, []);
   return light || system;
+}
+
+/** 한 번에 멀리 뛴 손도 놓치지 않게 누를 때부터 붙잡는다. */
+function holdPointer(event: PointerEvent<HTMLElement>): void {
+  try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* 이미 끝난 누름 */ }
 }
 
 function CrewFace({ crew, size = FACE_PX, thinking = false, resting = false }: {
@@ -127,7 +138,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anchor, from = null, onTalk, onGone, onOpenConsole, onMove }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenConsole, onMove }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -197,10 +208,9 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
 
   // ── 제독 ── 화면 위의 제독이 있던 자리에서 뛰어오르고, 접으면 돌아간다.
   const [dragged, setDragged] = useState<{ readonly dx: number; readonly dy: number } | null>(null);
-  /** 끌어서 갑판을 옮겨도 화면 위의 제독은 처음 자리에 있다. 거기로 돌아간다. */
-  const home = useRef(anchor).current;
   const hop = useCallback((back: boolean) => {
     const star = starRef.current;
+    const home = anchor;
     if (!star || !home || calm || typeof star.animate !== "function") return;
     const dx = home.x - spot.star.x;
     const dy = home.y + (home.actorSize ?? 45) * 0.42 - spot.star.y;
@@ -213,7 +223,7 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
       return { transform: `translate(${dx * at}px, ${dy * at - Math.sin(Math.PI * k) * up}px)` };
     });
     star.animate(steps, { duration: back ? FOLD_MS : Math.min(HOP_MS.max, HOP_MS.min + far * 0.5), easing: "ease-in-out", fill: back ? "forwards" : "none" });
-  }, [calm, home, spot.star.x, spot.star.y]);
+  }, [anchor, calm, spot.star.x, spot.star.y]);
   const hopRef = useRef(hop);
   hopRef.current = hop;
   useLayoutEffect(() => { hopRef.current(false); }, []);
@@ -399,6 +409,7 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
     onPointerDown(event: PointerEvent<HTMLButtonElement>) {
       if (event.button !== 0 || column.again) return;
       grip.current = { column, x: event.clientX, y: event.clientY, pointerId: event.pointerId, moving: false, to: { wave: column.wave } };
+      holdPointer(event);
     },
     onPointerMove(event: PointerEvent<HTMLButtonElement>) {
       const held = grip.current;
@@ -408,7 +419,6 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
       if (!held.moving && Math.hypot(dx, dy) < 6) return;
       if (!held.moving) {
         held.moving = true;
-        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* 이미 끝난 누름 */ }
         setPane(null);
       }
       held.to = dropAt(column, event.clientX, event.clientY);
@@ -467,11 +477,22 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
     run();
   };
 
-  const starDrag = useRef<{ readonly x: number; readonly y: number; moving: boolean } | null>(null);
+  const starDrag = useRef<{ x: number; y: number; moving: boolean; askedAt: number; by: { readonly dx: number; readonly dy: number } } | null>(null);
+  // 끄는 중에 다른 화면으로 넘어왔다. 새 화면에서 커서가 있는 곳이 `anchor`다.
+  useLayoutEffect(() => {
+    const start = starDrag.current;
+    if (!start?.moving || !anchor) return;
+    start.x = spot.star.x;
+    start.y = spot.star.y;
+    start.by = { dx: anchor.x - spot.star.x, dy: anchor.y - spot.star.y };
+    setDragged(start.by);
+  }, [anchor?.x, anchor?.y]); // eslint-disable-line react-hooks/exhaustive-deps
   const onStarDown = (event: PointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
     ways.current?.press({ x: event.clientX, y: event.clientY }, event.pointerType === "touch", () => { starDrag.current = null; suppressClick.current = true; });
-    if (onMove) starDrag.current = { x: event.clientX, y: event.clientY, moving: false };
+    if (!onMove) return;
+    holdPointer(event);
+    starDrag.current = { x: event.clientX, y: event.clientY, moving: false, askedAt: 0, by: { dx: 0, dy: 0 } };
   };
   const onStarMove = (event: PointerEvent<HTMLButtonElement>): void => {
     const start = starDrag.current;
@@ -482,18 +503,22 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
     if (!start.moving) {
       start.moving = true;
       ways.current?.close();
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* 이미 끝난 누름 */ }
     }
-    setDragged({ dx, dy });
+    start.by = { dx, dy };
+    setDragged(start.by);
+    const { clientX: x, clientY: y } = event;
+    if (Math.max(-x, x - area.width, -y, y - area.height) < CROSS_PX || event.timeStamp - start.askedAt < CROSS_AGAIN_MS) return;
+    start.askedAt = event.timeStamp;
+    onMove?.({ ...(anchor ?? {}), x, y }, true);
   };
   const onStarUp = (): void => {
     const start = starDrag.current;
     starDrag.current = null;
-    if (!start?.moving || !dragged) return;
+    if (!start?.moving) return;
     suppressClick.current = true;
     window.setTimeout(() => { suppressClick.current = false; }, 0);
     setDragged(null);
-    onMove?.({ ...(anchor ?? {}), x: spot.star.x + dragged.dx, y: spot.star.y + dragged.dy - 18 });
+    onMove?.({ ...(anchor ?? {}), x: spot.star.x + start.by.dx, y: spot.star.y + start.by.dy - 18 }, false);
   };
 
   // ── 그리기 ──
@@ -549,14 +574,15 @@ export function AdmiralDeck({ language, open, area, offset = { x: 0, y: 0 }, anc
       role="region"
       aria-label={plan?.name ? t("deckNamedAria", { name: plan.name }) : t("deckAria")}
       data-testid="admiral-deck"
+      data-admiral-tone={tone}
       data-settled={settled || undefined}
       data-folding={!open || undefined}
       data-sail={sailing ? launching?.step : undefined}
       data-side={spot.side}
       data-calm={calm || undefined}
       style={{
-        left: offset.x + place.x + (dragged?.dx ?? 0),
-        top: offset.y + place.y + (dragged?.dy ?? 0),
+        left: place.x + (dragged?.dx ?? 0),
+        top: place.y + (dragged?.dy ?? 0),
         width: place.width,
         "--admiral-deck-dir": spot.side === "right" ? -1 : 1,
         "--admiral-deck-bridge": `${ADMIRAL_DECK_BRIDGE}px`,

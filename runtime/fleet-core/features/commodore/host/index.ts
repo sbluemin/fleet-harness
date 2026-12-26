@@ -40,6 +40,7 @@ import { commodoreChatState, createCommodoreStore, type DelegationRoute } from "
 import { createTaskforceFeature } from "./taskforce/index.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
+import { createDeckSpeech, type DeckTurn } from "./deck-speech.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
 import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
@@ -278,6 +279,27 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id),
     enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
     cancel: (id, queryId) => supervisor.cancelAdmiralQuery(id, queryId),
+  });
+  const deckSpeech = createDeckSpeech({
+    isolatedAgent,
+    coordinates: (id) => supervisor.speechCoordinates(id),
+    profile: (id) => {
+      const state = store.read(id);
+      const theaters = ownership.theaterSummaries(id).map(({ label }) => label);
+      let memoryIndex = "";
+      try { memoryIndex = store.memory.index(id); } catch { /* 기억을 읽지 못해도 말은 한다. */ }
+      return {
+        name: state?.alias ?? theaters[0] ?? "Commodore",
+        ...(state?.description.text ? { description: state.description.text } : {}),
+        voice: deps.voiceOf?.(id) ?? null,
+        theaters,
+        memoryIndex,
+        objectives: (board?.boardSummary?.(id, { limit: 12 }) ?? []).filter(({ status }) => status === "open").map(({ title }) => title),
+      };
+    },
+    ask: (id, query, own) => { admiralMailbox.ask(id, query, own); },
+    cancelAsk: (id, queryId) => admiralMailbox.cancel(id, queryId),
+    addCost: (id, costUsd) => { try { store.addRunTotals(id, { costUsd }); } catch { /* 합계 기록 실패가 말을 막지 않는다. */ } },
   });
   const host: CommodoreBoardHost = {
     registerBoard(adapter) {
@@ -551,6 +573,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         route = resolve;
         return () => { if (route === resolve) route = undefined; };
       },
+      /** 갑판에서 사령관이 하는 말 한마디. 어느 세션에서 말할지는 그쪽이 정한다. */
+      speakOnDeck: (commodoreId: string, turn: DeckTurn, signal: AbortSignal) => {
+        ownership.assertWritable(commodoreId);
+        return deckSpeech.speakOnDeck(commodoreId, turn, signal);
+      },
+      leaveDeck: (planId: string) => deckSpeech.forget(planId),
       connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
       cancelAsk: (commodoreId: string, queryId: string) => admiralMailbox.cancel(commodoreId, queryId),
       recallDelegation: (commodoreId: string, delegationId: string, messageSeq?: number) =>

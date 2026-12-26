@@ -171,9 +171,9 @@ export interface CompanionChatTarget {
 export interface CompanionDeckTarget {
   /** 작업 영역의 크기. */
   readonly area: { readonly width: number; readonly height: number };
-  /** 창 왼쪽 위에서 잰 작업 영역의 시작. */
-  readonly offset: { readonly x: number; readonly y: number };
   readonly anchor: CompanionAnchor | null;
+  /** 제독을 끌어 갑판째 여기로 옮겼다. 바탕화면의 제독도 여기로 옮겨 선다. */
+  readonly placed?: true;
   /** 퀵 입력에서 넓어졌으면 그 카드의 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly from?: CompanionBounds;
 }
@@ -185,6 +185,8 @@ export interface CompanionDeckInput {
   /** 움직이는 중이라 창을 모양대로 자르지 않는다. */
   readonly moving: boolean;
   readonly anchor?: CompanionAnchor;
+  /** 아직 끌고 있다. `anchor`가 다른 모니터로 넘어갔을 때만 창이 따라간다. */
+  readonly dragging?: true;
   /** 접는 움직임이 끝났다. 창을 거둔다. */
   readonly gone?: true;
 }
@@ -419,8 +421,8 @@ function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
   if (!isPlainRecord(raw) || typeof raw.moving !== "boolean") return null;
   const rects = readShape(raw.rects, MAX_DECK_RECTS);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
-  if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true)) return null;
-  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true) || (raw.dragging !== undefined && raw.dragging !== true)) return null;
+  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {

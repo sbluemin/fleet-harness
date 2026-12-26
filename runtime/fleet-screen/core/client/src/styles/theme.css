@@ -1570,3 +1570,47 @@ html:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 작전 입안의 갑판과, 접어 두면 제독 곁에 남는 표시. 콘솔과 바탕화면에서는 테마를, 월드 위에서는 하늘 시간대를 따르므로
+   루트가 아니라 부품이 스스로 톤을 고른다. */
+[data-admiral-tone] {
+  --admiral-deck-mine-ink: rgb(26 18 6);
+  --admiral-deck-sail-top: rgb(169 44 34);
+  --admiral-deck-sail-bottom: rgb(116 23 18);
+  --admiral-deck-sail-rim: rgb(224 105 90);
+  --admiral-deck-sail-ink: rgb(255 243 234);
+  --admiral-deck-sail-hot-ink: rgb(43 13 5);
+  --admiral-deck-sail-fill-start: rgb(216 102 44);
+  --admiral-deck-sail-fill-mid: rgb(255 210 138);
+  --admiral-deck-sail-fill-end: rgb(255 246 226);
+  --admiral-deck-sail-glow: rgb(226 84 58 / 42%);
+  --admiral-deck-sail-call-ring: rgb(255 207 138);
+}
+
+[data-admiral-tone="dark"] {
+  --admiral-deck-face: rgb(11 18 25);
+  --admiral-deck-shadow: 0 18px 50px rgb(0 0 0 / 55%), inset 0 1px 0 rgb(220 235 245 / 7%);
+  --admiral-deck-wash: rgb(214 230 240 / 7%);
+  --admiral-deck-hair: rgb(186 206 220 / 16%);
+  --admiral-deck-strong: rgb(246 249 251);
+  --admiral-deck-soft: rgb(202 213 220);
+  --admiral-deck-mid: rgb(174 188 198);
+  --admiral-deck-accent: rgb(243 201 135);
+  --admiral-deck-lamp: rgb(240 183 104);
+  --admiral-deck-focus: inset 0 0 0 2px rgb(246 249 251 / 72%);
+  --identity-admiral-star-ink: var(--identity-admiral-star);
+}
+
+[data-admiral-tone="light"] {
+  --admiral-deck-face: rgb(251 253 254);
+  --admiral-deck-shadow: 0 16px 38px rgb(20 44 60 / 26%), 0 2px 5px rgb(20 44 60 / 12%), inset 0 1px 0 oklch(100% 0 0);
+  --admiral-deck-wash: rgb(18 42 58 / 7%);
+  --admiral-deck-hair: rgb(18 42 58 / 15%);
+  --admiral-deck-strong: rgb(11 24 34);
+  --admiral-deck-soft: rgb(29 47 59);
+  --admiral-deck-mid: rgb(63 80 92);
+  --admiral-deck-accent: rgb(116 68 3);
+  --admiral-deck-lamp: rgb(122 74 6);
+  --admiral-deck-focus: inset 0 0 0 2px rgb(11 24 34 / 58%);
+  --identity-admiral-star-ink: oklch(45% 0.09 85);
+}

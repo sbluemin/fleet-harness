@@ -271,14 +271,12 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
 
 function normalizeDeck(raw: unknown): CompanionDeckTarget | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { area, offset, anchor, from } = raw as Partial<Record<keyof CompanionDeckTarget, unknown>>;
+  const { area, anchor, from } = raw as Partial<Record<keyof CompanionDeckTarget, unknown>>;
   const size = normalizeCard(area);
   if (size.width <= 0 || size.height <= 0) return null;
-  const { x, y } = normalizeCard(offset);
   const at = typeof anchor === "object" && anchor !== null ? anchor as Record<string, unknown> : null;
   return {
     area: { width: size.width, height: size.height },
-    offset: { x, y },
     anchor: at && typeof at.x === "number" && typeof at.y === "number"
       ? { x: at.x, y: at.y, ...(typeof at.actorSize === "number" ? { actorSize: at.actorSize } : {}) }
       : null,

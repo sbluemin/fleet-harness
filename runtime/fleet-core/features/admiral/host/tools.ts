@@ -29,7 +29,7 @@ import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { safeErrorCode, waitingShip, type DelegateResult, type Operations } from "./operations.js";
-import type { AdmiralPlanChange, AdmiralPlanRevision } from "./plan.js";
+import { PLAN_LIMITS, type AdmiralPlanChange, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore } from "./store.js";
 import {
@@ -509,23 +509,25 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const planTool = makeTool(
     "admiral_plan",
-    "Operation on stage. {} reads. cancel:true alone discards it. Atomic edits; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
+    "Operation on stage. {} reads. cancel:true alone discards it. Atomic edits; question + options ask the person; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
     z.object({
       name: z.string().trim().max(MAX_ADMIRAL_TASK_TITLE).optional(),
       aim: z.string().trim().max(MAX_ADMIRAL_TASK_DESCRIPTION).optional(),
       due: z.string().trim().max(80).optional(),
       win: z.string().trim().max(240).optional(),
       edits: z.array(planEditSchema).min(1).max(MAX_PLAN_EDITS).optional(),
+      question: z.string().trim().max(PLAN_LIMITS.question).optional(),
       // 같은 모양을 두 번 싣지 않는다. 실제 검사는 아래에서 한다.
       options: z.array(z.object({ label: z.string(), detail: z.string().optional(), edits: z.array(z.looseObject({})).max(MAX_PLAN_EDITS).optional() }).strict()).max(4).optional(),
       cancel: z.literal(true).optional(),
     }).strict(),
-    ({ options, edits, cancel, ...text }) => {
+    ({ options, edits, question, cancel, ...text }) => {
       if (cancel) {
-        if (options || edits || Object.keys(text).length) return errorResult("cancel_must_be_alone");
+        if (options || edits || question || Object.keys(text).length) return errorResult("cancel_must_be_alone");
         deps.plan.cancel();
         return okResult({ cancelled: true });
       }
+      if (question && !options?.length) return errorResult("question_needs_options");
       if (!options && !edits && !Object.keys(text).length) {
         const plan = deps.plan.read();
         return okResult({ plan: plan && planView(plan) });
@@ -537,7 +539,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         choices.push({ ...choice, ...(parsed.data ? { edits: parsed.data as AdmiralPlanChange[] } : {}) });
       }
       // 빈 목표나 이유, 없는 배는 원장이 몇 번째 편집인지와 함께 거절한다.
-      return okResult(planRoster(deps.plan.revise({ ...text, ...(edits ? { edits: edits as AdmiralPlanChange[] } : {}), ...(options ? { options: choices } : {}) })));
+      return okResult(planRoster(deps.plan.revise({ ...text, ...(edits ? { edits: edits as AdmiralPlanChange[] } : {}), ...(options ? { options: choices, ...(question ? { question } : {}) } : {}) })));
     },
   );
 

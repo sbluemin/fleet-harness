@@ -93,6 +93,7 @@ export interface CompanionDisplayChangedPayload {
 export interface CompanionChatTargetChangedPayload {
   readonly talk: AdmiralTalk;
   readonly quickBounds?: CompanionBounds | undefined;
+  readonly deck?: { readonly anchor: CompanionAnchorPoint | null; readonly placed?: true } | undefined;
   readonly folding?: true | undefined;
 }
 
@@ -442,7 +443,7 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionChatTargetChanged((payload) => {
         talk = readAdmiralTalk(payload.talk);
         quickBounds = payload.quickBounds ?? null;
-        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true });
+        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true, placed: payload.deck?.placed ? payload.deck.anchor : null });
       }),
     );
   }

@@ -596,7 +596,10 @@ describe("Admiral operation planning", () => {
 
   it("takes a Commodore by exact name, keeps only the id, and names the crew when a reference is wrong", async () => {
     const asked: string[] = [];
-    const bay = harbor(undefined, { askCommodore: (commodoreId) => { asked.push(commodoreId); return { commodoreId, commodoreAlias: "Heron" }; }, connectQueryInbox: () => () => undefined });
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: "Heron" }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: (commodoreId) => { asked.push(commodoreId); return new Promise(() => undefined); },
+    });
     await bay.settle();
     const call = async (name: string, input: unknown) => (await bay.tool(name, input)).structuredContent;
     await bay.say("Plan it", async () => {
@@ -607,10 +610,11 @@ describe("Admiral operation planning", () => {
       expect(await call("admiral_plan", {
         edits: [{ ...ship("tern", "Login"), commodoreId: " Tern " }], options: [{ label: "Add Heron", edits: [{ ...ship("heron", "Docs", 2), commodoreId: "Heron" }] }],
       })).toMatchObject({ ships: [{ commodoreId: "tern" }] });
-      expect(await call("admiral_ask_commodore", { commodoreId: "Heron", question: "How long?" })).toMatchObject({ status: "pending" });
+      expect(await call("admiral_ask_commodore", { commodoreId: "Heron", question: "Ready?" })).toMatchObject({ error: "not_on_deck" });
+      expect(await call("admiral_ask_commodore", { commodoreId: "Tern", question: "How long?" })).toMatchObject({ status: "asked" });
       expect(await call("admiral_ask_commodore", { commodoreId: "hero", question: "How long?" })).toMatchObject(typo);
     }, true);
-    expect(asked).toEqual(["heron"]);
+    expect(asked).toEqual(["tern"]);
 
     // 그사이 이름이 서로 바뀌어도 짜 둔 편성과 제안은 처음 고른 사령관을 가리킨다.
     Object.assign(bay.labels, { tern: "Heron", heron: "Tern" });
@@ -644,6 +648,9 @@ describe("Admiral operation planning", () => {
     await bay.say("Ship it", async () => {
       await bay.tool("admiral_plan", { edits: [ship("gull", "Login")], options: [{ label: "Add Tern", edits: [ship("tern", "Tests")] }, { label: "Leave it" }] });
     }, true);
+    // 물어 둔 것이 아직 유효하면 사람이 편성을 고쳐도 새 편성으로 다시 묻는다.
+    const { id, rev } = bay.state().planning!;
+    expect((await bay.post("planEdit", { planId: id, rev, edit: { op: "wave", shipId: "s1", wave: 3 } })).body.planning?.proposal?.options[0]?.ships).toHaveLength(2);
     const plan = bay.state().planning!;
     const [add] = plan.proposal!.options;
     expect(add!.ships).toHaveLength(2);
@@ -656,6 +663,93 @@ describe("Admiral operation planning", () => {
     await bay.host.runtime.waitForIdle();
     expect(last(bay.prompts)).toContain("Add Tern");
     expect(bay.host.store.transcriptRead().entries).toContainEqual(expect.objectContaining({ kind: "message", text: "Add Tern", planId: plan.id }));
+  });
+
+  it("lets Commodores talk on deck within one round per word of the person, then wakes Admiral once", async () => {
+    const calls: { id: string; turn: Parameters<NonNullable<AdmiralCommodorePort["speakOnDeck"]>>[1]; say: (text: string) => void; fail: (code: string) => void; signal: AbortSignal }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: (id, turn, signal) => new Promise((resolve, reject) => { calls.push({ id, turn, signal, say: resolve, fail: (code) => reject(new Error(code)) }); }),
+    });
+    await bay.settle();
+    const talk = () => bay.state().planning!.talk.map((line) => [line.by === "commodore" ? line.commodoreId : line.by, line.status ?? line.text, ...(line.to ? [line.to] : [])]);
+    const ask = async (commodoreId: string) => (await bay.tool("admiral_ask_commodore", { commodoreId, question: "First?" })).structuredContent;
+    const answer = async (text: string) => { last(calls).say(text); await bay.settle(); };
+
+    await bay.say("Ship it", async () => {
+      await bay.tool("admiral_plan", { edits: [ship("gull", "Login"), ship("tern", "Tests", 2)] });
+      expect(await ask("gull")).toEqual({ status: "asked" });
+    }, true);
+    expect(bay.state().planning).toMatchObject({ talking: true });
+    expect(bay.prompts).toHaveLength(1);
+    // 지목한 사령관은 앞말을 듣고 이어 말한다. 명단에 없는 이름은 지목으로 보지 않고, 그 줄은 어느 쪽이든 보이지 않는다.
+    await answer("Login first.\nto: Tern");
+    expect(last(calls)).toMatchObject({ id: "tern", turn: { from: "Gull", ask: "Login first.", next: ["Gull"] } });
+    expect(last(calls).turn.said.map((line) => line.text)).toEqual(["Ship it", "Aye.", "Login first."]);
+    let refused: unknown;
+    bay.script.push(async () => { refused = await ask("tern"); });
+    await answer("Then I test.\nto: Puffin");
+    await bay.host.runtime.waitForIdle();
+    expect(bay.prompts).toHaveLength(2);
+    expect(last(bay.prompts)).toContain("Then I test.");
+    expect(refused).toMatchObject({ error: "round_over" });
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(talk()).toEqual([["person", "Ship it"], ["admiral", "Aye."], ["gull", "Login first.", "tern"], ["tern", "Then I test."], ["admiral", "Aye."]]);
+
+    // 서로 끝없이 넘겨도 한 사령관은 두 번까지다. 넘친 지목은 제독이 이어받는다.
+    const plan = bay.state().planning!;
+    const say = (text: string, commodoreId = "gull") => bay.post("planSay", { planId: plan.id, commodoreId, text });
+    expect(await say("Hello", "heron")).toMatchObject({ status: 409, body: { error: "not_on_deck" } });
+    expect((await say("How long?")).body.planning).toMatchObject({ talking: true });
+    const from = calls.length;
+    for (const to of ["Tern", "Gull", "Tern", "Gull"]) await answer(`Over to you.\nto: ${to}`);
+    await bay.host.runtime.waitForIdle();
+    expect(calls.slice(from - 1).map((call) => call.id)).toEqual(["gull", "tern", "gull", "tern"]);
+    expect(last(bay.prompts)).toContain("limit of one talk");
+    expect(bay.host.store.transcriptRead().entries).toContainEqual(expect.objectContaining({ kind: "message", text: "How long?", planId: plan.id }));
+
+    // 사람이 끼어들면 하던 말은 자리도 남기지 않고, 제독을 따로 깨우지 않는다.
+    await say("And you?");
+    const cut = last(calls);
+    const before = bay.prompts.length;
+    await bay.say("Never mind", undefined, true);
+    expect(cut.signal.aborted).toBe(true);
+    cut.say("Too late");
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(bay.prompts).toHaveLength(before + 1);
+    expect(JSON.stringify(talk())).not.toMatch(/thinking|Too late/);
+
+    // 사람이 부른 배는 맡을 일이 정해질 때까지 떠나지 못한다. 답하지 못해도 제독이 이어받는다.
+    const called = (await bay.post("planEdit", { planId: plan.id, rev: bay.state().planning!.rev, edit: { op: "add", commodoreId: "heron" } })).body.planning!;
+    expect(last(called.ships)).toMatchObject({ commodoreId: "heron", goalOpen: true });
+    expect(await bay.post("planLaunch", { planId: plan.id, rev: called.rev })).toMatchObject({ status: 409, body: { error: "plan_goal_open" } });
+    bay.script.push(async () => { await bay.tool("admiral_plan", { edits: [{ op: "set", shipId: last(called.ships).id, goal: "Docs" }] }); });
+    last(calls).fail("commodore_slow");
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(talk()).toContainEqual(["heron", "failed"]);
+    expect(last(bay.state().planning!.ships)).not.toHaveProperty("goalOpen");
+
+    // 콘솔이 꺼지면 하던 말은 답하지 못한 것으로 닫히고 스스로 다시 돌지 않는다. 개시하면 도는 말도 거둔다.
+    await say("Still there?");
+    await bay.restart();
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(last(talk())).toEqual(["gull", "failed"]);
+    // 말이 따로 저장되기 전의 입안은 대화 기록과 사령관의 세 줄 답을 말로 옮긴다.
+    await bay.restart(() => {
+      const file = path.join(bay.dir, "admiral/plan.json");
+      const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+      delete saved.record.plan.talk;
+      saved.record.plan.consults = [{ id: "q1", commodoreId: "tern", question: "How?", status: "answered", at: Date.now() + 1, approach: "Test first.", fallback: "Retry.", check: "Green." }];
+      fs.writeFileSync(file, JSON.stringify(saved));
+    });
+    expect(bay.state().planning!.consults).toEqual([]);
+    expect(talk()[0]).toEqual(["person", "Ship it"]);
+    expect(last(talk())).toEqual(["tern", "Test first. Retry. Green."]);
+    await say("Last word?");
+    expect((await bay.post("planLaunch", { planId: plan.id, rev: bay.state().planning!.rev })).status).toBe(200);
+    expect(last(calls).signal.aborted).toBe(true);
   });
 
   it("launches what the person saw while Admiral is mid-sentence, without dropping other queued work", async () => {

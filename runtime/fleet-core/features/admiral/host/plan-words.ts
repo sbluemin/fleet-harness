@@ -68,6 +68,11 @@ export function planMoveText(words: readonly PlanWord[], language: "en" | "ko"):
   return [...lines.slice(0, MAX_WORDS), ...(more > 0 ? [language === "ko" ? `외 ${more}건` : `and ${more} more`] : [])].join(" · ");
 }
 
+/** 사람이 방금 부른 배의 목표. 제독이 맡을 일을 적을 때까지만 선다. */
+export function openGoal(language: "en" | "ko"): string {
+  return language === "ko" ? "맡을 일을 정하는 중" : "Choosing a part";
+}
+
 /** 배 카드에서 사람이 사령관을 바꾸면 이유를 묻지 않는다. 빈 이유는 받지 않으므로 이 글로 채운다. */
 export function personPickedWhy(language: "en" | "ko"): string {
   return language === "ko" ? "직접 고르셨어요" : "You picked them yourself";

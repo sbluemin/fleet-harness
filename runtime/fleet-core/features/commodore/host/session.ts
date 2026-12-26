@@ -157,7 +157,8 @@ export interface CommodoreSession {
   /** 한 턴 — 세션의 턴은 순서대로 돈다. 세션 오류는 결말로 돌아오고 던지지 않는다(폐기된 세션만 던진다). */
   turn(input: CommodoreTurnInput): Promise<CommodoreTurnOutcome>;
   /** 제독 질문은 같은 세션의 단독 턴으로 보내며 1:1 기록과 방송을 만들지 않는다. */
-  query(prompt: string, onTool: (name: string, ok: boolean) => void): Promise<void>;
+  /** `readOnly`면 그 턴 동안 쓰기 도구를 거절하고 제독에게 보내는 답만 통과시킨다. */
+  query(prompt: string, onTool: (name: string, ok: boolean) => void, options?: { readonly readOnly?: boolean }): Promise<void>;
   /** 기본은 턴만 중단한다. 전체 종료 때는 자식도 즉시 닫되 입력 정산은 받는다. */
   cancel(mode?: "close"): void;
   /** 세션이 지금 쓰는 문맥 창의 내역. 턴이 도는 동안이거나 세션이 말하지 못하면 null. */
@@ -173,6 +174,13 @@ const MAX_SUMMARY = 200;
 const MAX_BOARD_REMARK_SUMMARY = 600;
 /** errors.jsonl 한 항목의 상한 — 원인 원문은 남기되 무한히 크지 않게 자른다. */
 const MAX_FAILURE_LOG = 8_000;
+
+/** 읽기 동작이거나 제독에게 보내는 답인가. 읽기인지 알 수 없는 도구는 쓰기로 본다. */
+function readsOnly(tool: ConsoleMcpTool, args: unknown): boolean {
+  const { action, to } = (args ?? {}) as { action?: unknown; to?: unknown };
+  if (COMMODORES_TOOL_NAMES.has(tool.name) && action === "message") return to === "admiral";
+  return typeof action === "string" && tool.actionSchema?.actions[action]?.kind === "read";
+}
 
 export function createCommodoreSession(options: CommodoreSessionOptions): CommodoreSession {
   const now = options.now ?? Date.now;
@@ -198,6 +206,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const turnTextBlocks: string[] = [];
   let thinkingBuffer = "";
   let queryEvents: ReturnType<typeof createResidentEvents> | null = null;
+  let readOnlyQuery = false;
   // 거절 코드 — 세션 이벤트(tool-end)는 결과를 싣지 않으므로, 도구를 감싸 결과의 `error` 한 낱말만 호출 id·이름으로 기억한다.
   const toolErrors = new Map<string, string>();
   // 보드 쓰기 실행 결과 — `add`/`plan`/`commence`/`archive`/`remove` 의 실제 성공·실패와 대상 정보를 호출 id 우선·FIFO 예비로 잇는다.
@@ -382,7 +391,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const observed = (tool: ConsoleMcpTool): ConsoleMcpTool => ({
     ...tool,
     execute: async (args, context) => {
-      if (queryEvents) return tool.execute(args, context);
+      if (queryEvents) return readOnlyQuery && !readsOnly(tool, args) ? { isError: true, content: [{ type: "text" as const, text: "read_only_turn" }], structuredContent: { error: "read_only_turn" } } : tool.execute(args, context);
       const beforeTitles = new Map<string, string>();
       const callObj = args && typeof args === "object" && !Array.isArray(args)
         ? args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown; title?: unknown }
@@ -781,18 +790,20 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!input.admiralDelegationId) options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
       return result;
     },
-    async query(prompt, onTool) {
+    async query(prompt, onTool, { readOnly = false } = {}) {
       if (disposed) throw new Error("session_disposed");
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 감독자가 일반 턴과 직렬화한다. turnActive를 열지 않아 steer·읽은 이미지 저장도 받지 않는다.
       const quiet = createResidentEvents({ steps: stepReporter, onToolEnd: (event, name) => onTool(name, !event.isError) });
       queryEvents = quiet;
+      readOnlyQuery = readOnly;
       stepReporter?.turnOpened();
       try {
         await session.send([theaterNote(), prompt].join("\n\n"));
       } finally {
         queryEvents = null;
+        readOnlyQuery = false;
         stepReporter?.turnClosed();
         const { costUsd } = quiet.takeSummary();
         if (costUsd) addRunTotals(costUsd);

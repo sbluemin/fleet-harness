@@ -7,19 +7,21 @@ import {
   buildShipGoal,
   DELEGATION_FIELD_LIMITS,
   type AdmiralPlan,
-  type AdmiralPlanConsult,
   type AdmiralPlanEdit,
+  type AdmiralPlanLine,
   type AdmiralPlanOption,
   type AdmiralPlanShip,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { Crew } from "./crew.js";
 import { createLedgerFile } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
-import { personPickedWhy, planMoveText, type PlanWord } from "./plan-words.js";
+import { openGoal, personPickedWhy, planMoveText, type PlanWord } from "./plan-words.js";
 import { AdmiralRefusal } from "./refusal.js";
 import { MAX_ADMIRAL_TASK_DESCRIPTION, MAX_ADMIRAL_TASK_TITLE } from "./tasks.js";
 
 export const PLAN_FILE = "plan.json";
+/** 갑판에 남겨 두는 말의 수. 오래된 것부터 지운다. */
+const MAX_TALK = 60;
 
 /** 세 칸+사람 원문 위임 상한에 맞춘 입안 한도. */
 export const PLAN_LIMITS = {
@@ -28,7 +30,7 @@ export const PLAN_LIMITS = {
   goalHeadline: DELEGATION_FIELD_LIMITS.goalHeadline,
   goal: DELEGATION_FIELD_LIMITS.goal,
   personWords: DELEGATION_FIELD_LIMITS.personWords,
-  why: 240, items: 12,
+  why: 240, items: 12, question: 80,
   fallback: DELEGATION_FIELD_LIMITS.constraints,
   constraints: DELEGATION_FIELD_LIMITS.constraints,
 } as const;
@@ -54,7 +56,7 @@ interface PlanShipText {
 }
 
 export type AdmiralPlanChange =
-  | { readonly op: "add"; readonly goal: string; readonly why: string } & PlanTarget & PlanShipText
+  | { readonly op: "add"; readonly goal: string; readonly why: string; readonly goalOpen?: true } & PlanTarget & PlanShipText
   | { readonly op: "set"; readonly shipId?: string | undefined; readonly goal?: string | undefined; readonly why?: string | undefined } & PlanTarget & PlanShipText
   | { readonly op: "drop" | "hold" | "recall"; readonly shipId?: string | undefined } & PlanTarget
   | { readonly op: "undo" };
@@ -65,6 +67,8 @@ export interface AdmiralPlanRevision {
   readonly due?: string | undefined;
   readonly win?: string | undefined;
   readonly edits?: readonly AdmiralPlanChange[] | undefined;
+  /** 사람이 정할 것 하나. 선택지와 함께 선다. */
+  readonly question?: string | undefined;
   /** 빈 배열이면 지난 제안을 지운다. */
   readonly options?: readonly { readonly label: string; readonly detail?: string | undefined; readonly edits?: readonly AdmiralPlanChange[] | undefined }[] | undefined;
 }
@@ -76,6 +80,8 @@ export interface PlanLedgerDeps {
   readonly commodore: (id: string) => { readonly name: string; readonly theaterIds: readonly string[] } | null;
   readonly taskforce: (id: string) => { readonly name: string; readonly members: number } | null;
   readonly changed: (plan: AdmiralPlan | null) => void;
+  /** `talk`가 생기기 전에 저장한 입안의 말. 대화 기록에서 찾아 준다. */
+  readonly history?: (planId: string) => readonly Pick<AdmiralPlanLine, "at" | "by" | "text">[];
   readonly now: () => number;
 }
 
@@ -102,12 +108,19 @@ const fileSchema = z.object({
       moves: z.array(z.object({ id: z.string().min(1), at: z.number(), by: z.enum(["person", "admiral"]), text: z.string() })),
       proposal: z.object({
         id: z.string().min(1),
+        question: z.string().optional(),
         options: z.array(z.object({ id: z.string().min(1), label: z.string(), detail: z.string().optional(), ships: planShipsSchema.optional() })),
       }).optional(),
+      talk: z.array(z.object({
+        id: z.string().min(1), at: z.number(), by: z.enum(["person", "admiral", "commodore"]), commodoreId: z.string().min(1).optional(), to: z.string().min(1).optional(),
+        text: z.string(), status: z.enum(["thinking", "failed"]).optional(),
+      })).optional(),
+      talking: z.literal(true).optional(),
+      /** 옛 앱이 이 파일을 다시 읽을 수 있게 자리만 남긴다. 옛 파일에는 사령관의 세 줄 답이 들어 있다. */
       consults: z.array(z.object({
-        id: z.string().min(1), commodoreId: z.string().min(1), question: z.string(), status: z.enum(["pending", "answered", "failed"]), at: z.number(),
+        id: z.string().min(1), commodoreId: z.string().min(1), status: z.string(), at: z.number(),
         approach: z.string().optional(), fallback: z.string().optional(), check: z.string().optional(),
-      })),
+      })).default([]),
       createdAt: z.number(), updatedAt: z.number(),
     }),
     /** `moves`와 같은 순서. 그 자리 바로 앞의 모습이다. */
@@ -118,7 +131,27 @@ const fileSchema = z.object({
     messageSeqs: z.array(z.number().int().positive()),
   }).refine((record) => record.before.length === record.plan.moves.length).nullable(),
 });
-type PlanRecord = NonNullable<z.output<typeof fileSchema>["record"]>;
+type SavedRecord = NonNullable<z.output<typeof fileSchema>["record"]>;
+type PlanRecord = Omit<SavedRecord, "plan"> & { readonly plan: Omit<SavedRecord["plan"], "talk" | "consults"> & { talk: Mutable<AdmiralPlanLine>[]; consults: never[] } };
+
+/**
+ * 저장된 입안을 지금 모양으로 읽는다. 콘솔이 꺼진 사이 하던 말은 이어지지 않으므로 답하지 못한 것으로 닫고,
+ * 대화도 멈춘 것으로 둔다. `talk`가 없던 옛 입안은 대화 기록과 사령관의 답을 말로 옮긴다.
+ */
+function restored(saved: SavedRecord, history: PlanLedgerDeps["history"]): PlanRecord {
+  const { talk, talking: _stopped, consults, ...plan } = saved.plan;
+  const lines: readonly Mutable<AdmiralPlanLine>[] = talk ?? [
+    ...(history?.(plan.id) ?? []).map((line, index) => ({ ...line, id: `l_${index}_${line.at}` })),
+    ...consults.map(({ id, commodoreId, status, at, approach, fallback, check }) => ({
+      id, at, by: "commodore" as const, commodoreId, text: [approach, fallback, check].filter(Boolean).join(" "),
+      ...(status === "answered" ? {} : { status: "failed" as const }),
+    })),
+  ].sort((a, b) => a.at - b.at).slice(-MAX_TALK);
+  return {
+    ...saved,
+    plan: { ...plan, consults: [], talk: lines.map((line) => line.status === "thinking" ? { ...line, status: "failed" as const } : line) },
+  };
+}
 
 const rosterOf = ({ name, aim, due, win, ships, aside }: Roster): Roster =>
   ({ name, aim, ...(due ? { due } : {}), ...(win ? { win } : {}), ships, aside });
@@ -149,7 +182,8 @@ function closeWaves(ships: readonly AdmiralPlanShip[]): readonly AdmiralPlanShip
  */
 export function createPlanLedger(deps: PlanLedgerDeps) {
   const file = createLedgerFile(path.join(deps.dataDir, PLAN_FILE), fileSchema);
-  let record: PlanRecord | null = file.read()?.record ?? null;
+  const saved = file.read()?.record;
+  let record: PlanRecord | null = saved ? restored(saved, deps.history) : null;
 
   const commit = (next: PlanRecord | null) => {
     file.write({ version: 1, record: next });
@@ -249,7 +283,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         if (constraints || fallback) checkConstraints(fallback, constraints, shipId, edit);
         const ship: AdmiralPlanShip = {
           id: shipId, ...target, ...checkTheater(change.theaterId, theaterIds),
-          goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
+          goal, ...(change.goalOpen ? { goalOpen: true as const } : {}), items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
           wave: Math.max(1, Math.trunc(change.wave ?? 1)),
           ...(fallback ? { fallback } : {}),
         };
@@ -268,13 +302,16 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
           if (!waiting) return;
           resolveTarget(waiting);
           aside = aside.filter((row) => row !== waiting);
-          ships = [...ships, waiting];
+          const { how: _aside, ...back } = waiting;
+          ships = [...ships, back];
         } else if (sailing) {
           ships = ships.filter((row) => row !== sailing);
-          aside = [...aside, sailing];
+          aside = [...aside, { ...sailing, how: change.op }];
         } else if (change.op === "drop") {
           // 이미 곁에 둔 배를 또 내리면 완전히 뺀다. 되돌리기로는 돌아온다.
           aside = aside.filter((row) => row !== waiting);
+        } else if (waiting!.how !== "hold") {
+          aside = aside.map((row) => row === waiting ? { ...row, how: "hold" as const } : row);
         } else return;
         const kind = change.op === "recall" ? "recalled" : change.op === "drop" ? "dropped" : "held";
         words.push(() => ({ kind, name: nameOf(ship) }));
@@ -305,7 +342,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       }
       const next: AdmiralPlanShip = {
         id: sailing.id, ...target, ...checkTheater(theaterId || undefined, theaterIds),
-        goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
+        goal, ...(sailing.goalOpen && change.goal === undefined ? { goalOpen: true as const } : {}), items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
         wave: change.wave !== undefined ? Math.max(1, Math.trunc(change.wave)) : sailing.wave,
         ...(fallback ? { fallback } : {}),
       };
@@ -413,6 +450,8 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
     if (!input.options) return next;
     const offers: Record<string, AdmiralPlanChange[]> = {};
     const optionViolations: PlanLimitViolation[] = [];
+    const question = input.question?.trim();
+    if (question && question.length > PLAN_LIMITS.question) optionViolations.push({ field: "question", length: question.length, limit: PLAN_LIMITS.question });
     const options = input.options.map((option, index): AdmiralPlanOption => {
       const id = `o${index + 1}`;
       try {
@@ -431,8 +470,30 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
     const { proposal: _previous, ...plan } = next.plan;
     return {
       ...next, offers,
-      plan: { ...plan, updatedAt: deps.now(), ...(options.length ? { proposal: { id: `p_${randomUUID()}`, options: mutable(options) } } : {}) },
+      plan: { ...plan, updatedAt: deps.now(), ...(options.length ? { proposal: { id: `p_${randomUUID()}`, ...(question ? { question } : {}), options: mutable(options) } } : {}) },
     };
+  };
+
+  /**
+   * 사람이 편성을 고쳐도 물어 둔 것이 아직 유효하면 그대로 묻는다. 미리보기는 새 편성으로 다시 그린다.
+   * 답 하나라도 더는 할 수 없거나 이미 그렇게 됐으면 물을 것이 달라진 것이므로 지운다.
+   */
+  const keepOffer = (current: PlanRecord, next: PlanRecord): PlanRecord => {
+    const { proposal } = current.plan;
+    if (next === current || !proposal) return next;
+    const roster = rosterOf(next.plan);
+    const options: AdmiralPlanOption[] = [];
+    for (const option of proposal.options) {
+      const edits = current.offers[option.id] ?? [];
+      if (!edits.length) { options.push(option); continue; }
+      const violations: PlanLimitViolation[] = [];
+      try {
+        const outcome = apply(roster, next.nextShip, edits, violations).roster;
+        if (violations.length || sameRoster(roster, outcome)) return next;
+        options.push({ ...option, ships: outcome.ships });
+      } catch { return next; }
+    }
+    return { ...next, offers: current.offers, plan: { ...next.plan, proposal: { ...proposal, options: mutable(options) } } };
   };
 
   const save = (current: PlanRecord, next: PlanRecord): AdmiralPlan => {
@@ -452,7 +513,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       commit({
         plan: {
           id: `plan_${randomUUID()}`, rev: 0, name: "", aim: aim.length > PLAN_LIMITS.aim ? `${aim.slice(0, PLAN_LIMITS.aim - 1)}…` : aim,
-          ships: [], aside: [], moves: [], consults: [], createdAt: at, updatedAt: at,
+          ships: [], aside: [], moves: [], talk: [], consults: [], createdAt: at, updatedAt: at,
         },
         before: [], offers: {}, nextShip: 1, messageSeqs: [],
       });
@@ -480,24 +541,49 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         return { plan: save(current, revised(current, { edits: current.offers[option.id] ?? [], options: [] }, "person")), option };
       }
       if (current.plan.rev !== input.rev) throw new AdmiralRefusal("plan_changed", { rev: current.plan.rev });
-      const change: AdmiralPlanChange = edit.op === "wave" ? { op: "set", shipId: edit.shipId, wave: edit.wave }
+      const language = deps.language();
+      const isTarget = (ship: PlanTarget, target: PlanTarget) => target.taskforceId ? ship.taskforceId === target.taskforceId : !!target.commodoreId && ship.commodoreId === target.commodoreId;
+      if (edit.op === "add" && current.plan.ships.some((ship) => isTarget(ship, edit))) throw new AdmiralRefusal("already_on_deck");
+      // 보류하거나 뺀 배가 있으면 새로 세우지 않고 하던 일 그대로 부른다.
+      const back = edit.op === "add" ? current.plan.aside.findLast((ship) => isTarget(ship, edit)) : undefined;
+      const change: AdmiralPlanChange = back ? { op: "recall", shipId: back.id } : edit.op === "wave" ? { op: "set", shipId: edit.shipId, wave: edit.wave }
+        : edit.op === "add" ? {
+          ...edit, goal: openGoal(language), goalOpen: true, why: personPickedWhy(language),
+          wave: Math.max(1, ...current.plan.ships.map((ship) => ship.wave)),
+        }
         : edit.op === "assign" ? { ...edit, op: "set", why: personPickedWhy(deps.language()) }
         : edit;
-      return { plan: save(current, revised(current, { edits: [change] }, "person")) };
+      return { plan: save(current, keepOffer(current, revised(current, { edits: [change] }, "person"))) };
     },
     undo(planId: string, moveId?: string): AdmiralPlan {
       const current = open(planId);
       return save(current, undone(current, moveId));
     },
-    addConsult(planId: string, consult: Pick<AdmiralPlanConsult, "id" | "commodoreId" | "question">): void {
-      if (record?.plan.id !== planId) return;
+    /** 갑판에 말 한마디를 남긴다. 그 입안이 이미 끝났으면 아무 일도 하지 않는다. */
+    say(planId: string, line: Omit<AdmiralPlanLine, "id" | "at">): string | undefined {
+      if (record?.plan.id !== planId) return undefined;
       const at = deps.now();
-      commit({ ...record, plan: { ...record.plan, consults: [...record.plan.consults, { ...consult, status: "pending", at }], updatedAt: at } });
+      const id = `l_${randomUUID()}`;
+      commit({ ...record, plan: { ...record.plan, talk: [...record.plan.talk, { ...line, id, at }].slice(-MAX_TALK), updatedAt: at } });
+      return id;
     },
-    settleConsult(id: string, outcome: Pick<AdmiralPlanConsult, "status" | "approach" | "fallback" | "check">): void {
-      if (!record?.plan.consults.some((row) => row.id === id && row.status === "pending")) return;
-      const consults = record.plan.consults.map((row) => row.id === id ? { ...row, ...outcome } : row);
-      commit({ ...record, plan: { ...record.plan, consults, updatedAt: deps.now() } });
+    /** 생각하던 말을 끝낸다. `null`은 하지 않은 말이라 자리까지 지운다. */
+    settleLine(planId: string, id: string, outcome: { readonly text: string; readonly to?: string } | "failed" | null): void {
+      if (record?.plan.id !== planId || !record.plan.talk.some((line) => line.id === id && line.status === "thinking")) return;
+      const at = deps.now();
+      // 말은 끝낸 순서대로 선다. 먼저 생각하기 시작했어도 뒤에 말했으면 뒤에 온다.
+      const { status: _done, to: _asked, ...line } = record.plan.talk.find((row) => row.id === id)!;
+      const talk = [
+        ...record.plan.talk.filter((row) => row.id !== id),
+        ...(outcome === null ? [] : [outcome === "failed" ? { ...line, at, status: "failed" as const } : { ...line, at, ...outcome }]),
+      ];
+      commit({ ...record, plan: { ...record.plan, talk, updatedAt: at } });
+    },
+    /** 사령관들이 이야기하는 중인지 알린다. */
+    talking(planId: string, on: boolean): void {
+      if (record?.plan.id !== planId || (record.plan.talking === true) === on) return;
+      const { talking: _was, ...plan } = record.plan;
+      commit({ ...record, plan: { ...plan, ...(on ? { talking: true as const } : {}) } });
     },
     /** 취소하거나 개시한 입안을 비운다. 파일은 남긴다. */
     close(planId: string): void {

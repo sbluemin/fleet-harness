@@ -826,6 +826,8 @@ export function createOperations(deps: OperationsDeps) {
       if (plan.rev !== rev) throw new AdmiralRefusal("plan_changed", { rev: plan.rev });
       const first = plan.ships.filter((ship) => ship.wave === 1);
       if (!first.length) throw new AdmiralRefusal("plan_empty");
+      const open = plan.ships.find((ship) => ship.goalOpen);
+      if (open) throw new AdmiralRefusal("plan_goal_open", { shipId: open.id });
       const messageSeqs = plans.messageSeqs().filter((seq) => store.personMessage(seq));
       const title = plan.name || plan.aim || first[0]!.goal;
       const aim = plan.aim || title;

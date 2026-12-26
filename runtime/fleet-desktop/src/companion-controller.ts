@@ -16,7 +16,6 @@ import {
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
-  computeAdmiralDeckRoom,
   resizeCompanionBounds,
   type AdmiralWaysPlacement,
   type CompanionBounds,
@@ -524,6 +523,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPlanning = false;
   /** 갑판이 퀵 입력에서 넓어졌으면 그 카드의 자리. */
   let deckFrom: CompanionBounds | null = null;
+  /** 갑판을 끌어 옮겼고, 바탕화면의 제독은 아직 따라 서지 않았다. */
+  let deckPlaced = false;
   /** 갑판에서 누를 수 있는 자리. 창 왼쪽 위에서 잰다. */
   let deckRects: readonly CompanionBounds[] = [];
   let deckMoving = true;
@@ -780,13 +781,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     applyChatHits();
   };
 
-  /** 갑판과 머리 위의 말, 제독이 뛰어오르는 길까지 들어가는 방을 잡는다. 안쪽이 바뀌어도 창은 그대로다. */
+  /** 갑판의 창은 작업 영역을 모두 덮는다. 제독이 뛰어오르고, 사람이 갑판을 끌고, 말이 쌓여도 잘리지 않는다. */
   const placeDeck = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    const room = computeAdmiralDeckRoom(workArea, chatAnchor);
-    chatWindow.setBounds(room);
-    roomSize = { width: room.width, height: room.height };
-    cardInRoom = { x: 0, y: 0, width: room.width, height: room.height };
+    const { width, height } = workArea;
+    fillWorkArea(chatWindow);
+    roomSize = { width, height };
+    cardInRoom = { x: 0, y: 0, width, height };
     applyChatHits();
   };
 
@@ -901,20 +902,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (deckFoldTimer !== null) clearTimeout(deckFoldTimer);
     deckFoldTimer = null;
     deckFrom = null;
+    deckPlaced = false;
     deckRects = [];
     deckMoving = true;
     chatPlanning = talk.form === "deck";
   };
 
-  const deckTarget = (): CompanionDeckTarget => {
-    const room = cardBounds();
-    return {
-      area: { width: workArea.width, height: workArea.height },
-      offset: { x: workArea.x - room.x, y: workArea.y - room.y },
-      anchor: chatAnchor,
-      ...(deckFrom ? { from: deckFrom } : {}),
-    };
-  };
+  const deckTarget = (): CompanionDeckTarget => ({
+    area: { width: workArea.width, height: workArea.height },
+    anchor: chatAnchor,
+    ...(deckPlaced ? { placed: true as const } : {}),
+    ...(deckFrom ? { from: deckFrom } : {}),
+  });
 
   const currentChatTarget = (): CompanionChatTarget => ({
     talk,
@@ -1116,16 +1115,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  const placeOverlay = (): void => {
-    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const fillWorkArea = (target: Pick<CompanionOverlayWindowLike, "setBounds" | "getBounds">): void => {
     const { x, y, width, height } = workArea;
-    overlayWindow.setBounds({ x, y, width, height });
+    target.setBounds({ x, y, width, height });
     if (platform !== "win32") return;
     // 배율이 다른 모니터로 옮기면 Windows가 옛 배율로 잰 크기를 다시 제안한다. 옮긴 뒤 한 번 더 맞춘다.
-    const placed = overlayWindow.getBounds?.();
+    const placed = target.getBounds?.();
     if (placed && (placed.x !== x || placed.y !== y || placed.width !== width || placed.height !== height)) {
-      overlayWindow.setBounds({ x, y, width, height });
+      target.setBounds({ x, y, width, height });
     }
+  };
+
+  const placeOverlay = (): void => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) fillWorkArea(overlayWindow);
   };
 
   const unveilOverlay = (): void => {
@@ -1449,6 +1451,38 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (foldReleases) releaseChatFocus();
     // 안쪽이 스스로 비운 뒤에 숨긴다. 그림이 남은 채 숨기면 다음에 뜰 때 비친다.
     setTimeout(() => { if (!chatOpen && foldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
+  };
+
+  /** 끄는 제독을 따라 다른 모니터로 간다. */
+  const crossToDisplay = (target: CompanionDisplayInfo): void => {
+    crossedDisplay = true;
+    activeDisplayId = target.id;
+    // 끄는 중에 화면 구성이 바뀌어도 앞서 고른 모니터로 되돌아가지 않는다.
+    pinnedDisplayId = target.id;
+    workArea = normalizeWorkArea(target.workArea);
+    // 옮긴 직후 한 장은 옛 자리로 그린 그림이다. 새 자리에 그릴 때까지 비춰 보이지 않게 한다.
+    if (overlayVeilTimer !== null) clearTimeout(overlayVeilTimer);
+    overlayWindow?.setOpacity?.(0);
+    overlayVeilTimer = setTimeout(unveilOverlay, DISPLAY_DRAWN_TIMEOUT_MS);
+    placeOverlay();
+    emitDisplayChanged();
+    lastEmittedPointer = null;
+    deps.onStateChanged?.();
+  };
+
+  /** 끌던 갑판이 다른 모니터로 넘어갔으면 그리로 옮기고, 그 모니터에서 커서가 있는 자리를 준다. */
+  const carryDeck = (anchor: CompanionAnchor): CompanionAnchor | null => {
+    const displays = deps.displays.getAllDisplays?.() ?? [];
+    const from = displays.find((display) => display.id === activeDisplayId)?.bounds;
+    const dropped = { x: workArea.x + anchor.x, y: workArea.y + anchor.y };
+    if (!from || isPointInBounds(dropped.x, dropped.y, from)) return null;
+    // 창 밖의 좌표는 배율이 다른 모니터에서 어긋난다. 터치는 커서를 옮기지 않으므로 커서가 아직 안에 있으면 쓰지 않는다.
+    const cursor = deps.displays.getCursorScreenPoint?.();
+    const { x, y } = cursor && !isPointInBounds(cursor.x, cursor.y, from) ? cursor : dropped;
+    const target = displays.find((display) => display.id !== activeDisplayId && display.bounds && isPointInBounds(x, y, display.bounds));
+    if (!target) return null;
+    crossToDisplay(target);
+    return { ...anchor, x: Math.round(x - workArea.x), y: Math.round(y - workArea.y) };
   };
 
   /** 갑판이 다 내려갔다. 바탕화면의 제독을 다시 세우고 창을 거둔다. */
@@ -2277,7 +2311,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setDeck({ rects, moving, anchor, gone }: CompanionDeckInput): { readonly ok: true } {
+    setDeck({ rects, moving, anchor, dragging, gone }: CompanionDeckInput): { readonly ok: true } {
       if (gone) {
         finishDeckFold();
         return { ok: true };
@@ -2285,13 +2319,22 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (talk.form !== "deck") return { ok: true };
       deckRects = rects;
       deckMoving = moving;
-      if (anchor) {
-        // 제독을 끌어 갑판째 옮겼다. 접으면 제독은 처음 섰던 자리로 돌아간다.
-        chatAnchor = { ...anchor };
-        deckFrom = null;
-        placeDeck();
-        emitChatTargetChanged();
-      } else applyChatHits();
+      if (!anchor) {
+        applyChatHits();
+        return { ok: true };
+      }
+      const crossed = carryDeck(anchor);
+      if (dragging && !crossed) return { ok: true };
+      chatAnchor = crossed ?? { ...anchor };
+      deckFrom = null;
+      deckPlaced = !dragging;
+      if (crossed) {
+        // 옮긴 직후 한 장은 옛 자리로 그린 그림이다.
+        if (chatWindow && !chatWindow.isDestroyed()) veilChat(chatWindow);
+        setTimeout(unveilChat, DRAWN_MS * 3);
+      }
+      placeDeck();
+      emitChatTargetChanged();
       return { ok: true };
     },
 
@@ -2326,9 +2369,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
       if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) pinnedDisplayId = activeDisplayId;
       savePrefs();
+      if (anchor && deckPlaced && talk.form === "deck") {
+        // 갑판을 놓은 자리가 화면 끝이면 제독은 조금 안쪽에 선다. 갑판에서 돌아갈 자리도 거기다.
+        deckPlaced = false;
+        chatAnchor = anchor;
+        emitChatTargetChanged();
+      }
       if (!crossedDisplay) return { ok: true };
       crossedDisplay = false;
-      if (anchor && chatOpen && !chatPlanning) {
+      if (anchor && chatOpen && talk.form !== "deck") {
         chatAnchor = anchor;
         placeCard(chatBounds(), true);
         emitChatTargetChanged();
@@ -2342,19 +2391,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed || !overlayWindow || overlayWindow.isDestroyed()) return { ok: true };
       const target = deps.displays.getAllDisplays?.().find((display) => display.id === displayId);
       if (!target || target.id === activeDisplayId) return { ok: true };
-      crossedDisplay = true;
-      activeDisplayId = target.id;
-      // 끄는 중에 화면 구성이 바뀌어도 앞서 고른 모니터로 되돌아가지 않는다.
-      pinnedDisplayId = target.id;
-      workArea = normalizeWorkArea(target.workArea);
-      // 옮긴 직후 한 장은 옛 자리로 그린 그림이다. 새 자리에 그릴 때까지 비춰 보이지 않게 한다.
-      if (overlayVeilTimer !== null) clearTimeout(overlayVeilTimer);
-      overlayWindow.setOpacity?.(0);
-      overlayVeilTimer = setTimeout(unveilOverlay, DISPLAY_DRAWN_TIMEOUT_MS);
-      placeOverlay();
-      emitDisplayChanged();
-      lastEmittedPointer = null;
-      deps.onStateChanged?.();
+      crossToDisplay(target);
       return { ok: true };
     },
 
