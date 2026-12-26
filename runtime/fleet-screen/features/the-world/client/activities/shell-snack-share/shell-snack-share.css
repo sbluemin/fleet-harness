@@ -1,0 +1,504 @@
+/*
+ * 5 조개 줍기 · 7 모닥불 간식 · 16 간식 나누기 활동 오버레이 스타일.
+ *
+ * 모든 선택자는 `.the-world-shell-snack-` 접두사 아래에 격리하며,
+ * 색·글자 크기·굵기·반경·포커스는 모두 `theme.css` / `the-world.css` 토큰만 소비한다.
+ */
+
+.the-world-shell-snack-sheet {
+  position: fixed;
+  right: 20px;
+  bottom: 76px;
+  z-index: 42;
+  width: min(410px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 124px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
+  background: var(--surface-glass-strong, var(--dialog-face));
+  border: 1px solid var(--surface-rim);
+  box-shadow: var(--dialog-surface-shadow, var(--popover-surface-shadow));
+  backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(20px));
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+.the-world-shell-snack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.the-world-shell-snack-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.the-world-shell-snack-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.the-world-shell-snack-subtitle {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-shell-snack-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.the-world-shell-snack-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.the-world-shell-snack-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.the-world-shell-snack-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-shell-snack-tab:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.the-world-shell-snack-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-tab.is-active {
+  background: var(--wash-selected);
+  border-color: var(--surface-rim);
+  color: var(--text-primary);
+}
+
+.the-world-shell-snack-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  overflow-y: auto;
+}
+
+.the-world-shell-snack-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.the-world-shell-snack-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-shell-snack-label {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.the-world-shell-snack-count {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-shell-snack-skewer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.the-world-shell-snack-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--hairline-strong);
+  background: var(--control-field);
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+  cursor: pointer;
+  text-align: left;
+}
+
+.the-world-shell-snack-slot.is-filled {
+  border-style: solid;
+  border-color: var(--surface-rim-strong);
+  color: var(--text-primary);
+}
+
+.the-world-shell-snack-slot:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-shell-snack-slot:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-shell-snack-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.the-world-shell-snack-chip:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-shell-snack-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.the-world-shell-snack-chip.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--surface-rim-strong);
+}
+
+.the-world-shell-snack-flavor {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  background: var(--control-wash);
+  color: var(--text-secondary);
+}
+
+.the-world-shell-snack-flavor.is-tone-rose {
+  color: var(--world-ink-rose, var(--coral-ink));
+}
+
+.the-world-shell-snack-flavor.is-tone-amber {
+  color: var(--world-ink-amber, var(--warn-ink));
+}
+
+.the-world-shell-snack-flavor.is-tone-cerulean {
+  color: var(--world-ink-cerulean, var(--aurora-ink));
+}
+
+.the-world-shell-snack-flavor.is-tone-moss {
+  color: var(--world-ink-moss, var(--positive-ink));
+}
+
+.the-world-shell-snack-flavor.is-tone-plum {
+  color: var(--world-ink-plum, var(--apex-ink));
+}
+
+.the-world-shell-snack-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-sm);
+}
+
+.the-world-shell-snack-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-shell-snack-gauge {
+  position: relative;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  border: 1px solid var(--surface-rim);
+  background: var(--control-field);
+}
+
+.the-world-shell-snack-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.the-world-shell-snack-zone.is-raw {
+  left: 0%;
+  width: 34%;
+  background: color-mix(in oklab, var(--aurora) 18%, transparent);
+}
+
+.the-world-shell-snack-zone.is-toasty-early {
+  left: 34%;
+  width: 22%;
+  background: color-mix(in oklab, var(--warn) 30%, transparent);
+}
+
+.the-world-shell-snack-zone.is-perfect {
+  left: 56%;
+  width: 18%;
+  background: color-mix(in oklab, var(--positive) 48%, transparent);
+}
+
+.the-world-shell-snack-zone.is-toasty-late {
+  left: 74%;
+  width: 13%;
+  background: color-mix(in oklab, var(--warn) 30%, transparent);
+}
+
+.the-world-shell-snack-zone.is-charred {
+  left: 87%;
+  width: 13%;
+  background: color-mix(in oklab, var(--coral) 34%, transparent);
+}
+
+.the-world-shell-snack-needle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  box-shadow: 0 0 8px oklch(100% 0 none / 65%);
+}
+
+.the-world-shell-snack-gauge-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-shell-snack-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.the-world-shell-snack-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-shell-snack-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-shell-snack-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.the-world-shell-snack-btn.is-primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  border-color: transparent;
+}
+
+.the-world-shell-snack-btn.is-primary:hover:not(:disabled) {
+  background: var(--brass-bright);
+}
+
+.the-world-shell-snack-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-rim);
+  background: var(--surface-panel-raised);
+  font-size: var(--t-sm);
+}
+
+.the-world-shell-snack-banner.is-error {
+  border-color: color-mix(in oklab, var(--coral) 55%, var(--surface-rim));
+  color: var(--coral-ink);
+}
+
+.the-world-shell-snack-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: var(--weight-medium);
+}
+
+.the-world-shell-snack-quote {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.the-world-shell-snack-note {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.the-world-shell-snack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-shell-snack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--control-field);
+}
+
+.the-world-shell-snack-row.is-undiscovered {
+  opacity: 0.72;
+}
+
+.the-world-shell-snack-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.the-world-shell-snack-row-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.the-world-shell-snack-row-desc {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.the-world-shell-snack-monggle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-rim);
+  background: var(--surface-panel-raised);
+}
+
+.the-world-shell-snack-monggle-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-shell-snack-give-btn {
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.the-world-shell-snack-give-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.the-world-shell-snack-give-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-shell-snack-give-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
