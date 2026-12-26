@@ -1640,10 +1640,16 @@ describe("Commodore speech on deck", () => {
     for (let line = 0; line < 7; line += 1) deck.store.transcriptAppend("gull", { kind: "message", text: `Note ${line}` });
     deck.store.transcriptAppend("gull", { kind: "message", text: "Leave Friday alone" });
     const { speakOnDeck, isolated, costs, inOwnContext } = speech(deck, "claude-sonnet");
-    const spoken = speakOnDeck("gull", turn(), new AbortController().signal);
+    // A short follow-up leans on what a Commodore last said, not on Admiral closing the talk after it.
+    const said = [
+      { id: "l1", by: "commodore", speaker: "Gull", text: "The coupon comes first." },
+      { id: "l2", by: "admiral", speaker: "Admiral", text: "The refund stays as planned." },
+      { id: "l3", by: "person", speaker: "The person", text: turn().ask },
+    ];
+    const spoken = speakOnDeck("gull", turn({ said }), new AbortController().signal);
     await vi.advanceTimersByTimeAsync(0);
     expect(isolated[0]!.prompt).toContain("postcode box was empty");
-    expect(isolated[0]!.prompt).not.toContain("Rule for");
+    expect(isolated[0]!.prompt.match(/Rule for \w+/gu)).toEqual(["Rule for coupon"]);
     expect(isolated[0]!.prompt).toContain("The person: Leave Friday alone");
     expect(isolated[0]!.prompt).not.toMatch(/Cleared by the person|Ninth from last/u);
     expect(isolated[0]!.options).toMatchObject({ autoMemoryEnabled: false, tools: { builtins: [], custom: [] } });
