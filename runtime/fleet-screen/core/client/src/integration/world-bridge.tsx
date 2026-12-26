@@ -3395,6 +3395,17 @@ function compileTrophyObjectives(
     const commodoreTone = ownerActor?.tone ?? "moss";
     const theaterLabel = meta.theaterLabelById.get(obj.theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
 
+    const objectiveMeta = {
+      objectiveId: obj.id,
+      executionMode: obj.executionMode,
+      objectiveTitle: obj.title,
+      commodoreId: obj.commodoreId,
+      commodoreActorId: ownerActor?.id ?? null,
+      commodoreName,
+      commodoreTone,
+      theaterId: obj.theaterId,
+      theaterLabel,
+    };
     const prs: WorldDeliverablePrItem[] = [];
     const evidences: WorldDeliverableEvidenceItem[] = [];
     const artifacts: WorldDeliverableArtifactItem[] = [];
@@ -3406,15 +3417,7 @@ function compileTrophyObjectives(
         const safeUrl = safeExternalResultUrl(res.url) ?? "";
         const prItem: WorldDeliverablePrItem = {
           id: res.id,
-          objectiveId: obj.id,
-          executionMode: obj.executionMode,
-          objectiveTitle: obj.title,
-          commodoreId: obj.commodoreId,
-          commodoreActorId: ownerActor?.id ?? null,
-          commodoreName,
-          commodoreTone,
-          theaterId: obj.theaterId,
-          theaterLabel,
+          ...objectiveMeta,
           owner: res.owner,
           repo: res.repo,
           number: res.number,
@@ -3442,15 +3445,7 @@ function compileTrophyObjectives(
         const evItem: WorldDeliverableEvidenceItem = {
           id: res.id,
           evidenceId: res.evidenceId,
-          objectiveId: obj.id,
-          executionMode: obj.executionMode,
-          objectiveTitle: obj.title,
-          commodoreId: obj.commodoreId,
-          commodoreActorId: ownerActor?.id ?? null,
-          commodoreName,
-          commodoreTone,
-          theaterId: obj.theaterId,
-          theaterLabel,
+          ...objectiveMeta,
           name: res.name,
           label: res.label ?? null,
           note: res.note ?? null,
@@ -3470,15 +3465,7 @@ function compileTrophyObjectives(
         const safeUrl = safeExternalResultUrl(res.url) ?? "";
         const artItem: WorldDeliverableArtifactItem = {
           id: res.id,
-          objectiveId: obj.id,
-          executionMode: obj.executionMode,
-          objectiveTitle: obj.title,
-          commodoreId: obj.commodoreId,
-          commodoreActorId: ownerActor?.id ?? null,
-          commodoreName,
-          commodoreTone,
-          theaterId: obj.theaterId,
-          theaterLabel,
+          ...objectiveMeta,
           url: safeUrl,
           label: res.label ?? null,
           note: res.note ?? null,
@@ -3542,15 +3529,7 @@ function compileTrophyObjectives(
         if (batch.at > latestAt) latestAt = batch.at;
       }
       allFollowupBatchGroups.push({
-        objectiveId: obj.id,
-        executionMode: obj.executionMode,
-        objectiveTitle: obj.title,
-        commodoreId: obj.commodoreId,
-        commodoreActorId: ownerActor?.id ?? null,
-        commodoreName,
-        commodoreTone,
-        theaterId: obj.theaterId,
-        theaterLabel,
+        ...objectiveMeta,
         latestAt,
         itemCount: batchItems.length,
         items: batchItems,
