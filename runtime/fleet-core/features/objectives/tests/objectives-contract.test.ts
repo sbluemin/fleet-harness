@@ -4314,6 +4314,13 @@ describe("Objectives contract", () => {
     expect(disk.consultations?.[0]?.delivery?.state).toBe("pending");
     const restarted = h.restart();
     expect(restarted.store.find(objective.id)!.consultations.map((entry) => entry.question)).toEqual(["What did the person already require?", "Anything else?"]);
+    const reply = await call("read", { consultId }, objective.id);
+    expect(reply.structuredContent).toEqual({
+      consultId, reply: expect.objectContaining({ kind: "advice", text: answer }),
+      decisions: [expect.objectContaining({ text: "Yes" })],
+    });
+    expect(survived.edited).toBeTruthy();
+    expect(store.find(objective.id)!.edited).toEqual(survived.edited);
     const read = await call("read", {}, objective.id);
     expect(JSON.stringify(read.structuredContent)).toContain(consultId);
     expect(JSON.stringify(inboxReasons(restarted.store.find(objective.id)!))).not.toContain("\"decision\"");
@@ -4389,7 +4396,8 @@ describe("Objectives contract", () => {
     activity.set(objective.id, "idle");
     await launch.deliverConsultations(objective.id);
     expect(sent.length).toBe(before + 1);
-    expect(sent.at(-1)?.text).toBe(`Consultation ${consultId}: Read the reply, sources, and any updated decisions in objective_read.`);
+    expect(sent.at(-1)?.text).toContain(consultId);
+    expect(sent.at(-1)?.text).not.toContain("The brief still holds.");
     expect(store.find(objective.id)!.consultations[0]?.delivery).toBe("submitted");
     await launch.deliverConsultations(objective.id);
     expect(sent.length).toBe(before + 1);
@@ -5113,7 +5121,10 @@ describe("Objectives contract", () => {
     expect(await callSwarm("swarm_report", { summary: ["Old habit"] }, id)).toMatchObject({ structuredContent: { error: "not_swarm" } });
     expect(await callMember("result_seal", { path: "findings.md" }, memberId)).toMatchObject({ structuredContent: { error: "swarm_no_evidence" } });
 
-    // 6. A number means what the Commander last read: unread or changed criteria save nothing and come back with the current list.
+    // 6. Reading a reply alone must not make unseen criteria eligible for sealing.
+    const { consultation } = h.store.consultAsk(id, { question: "Which evidence?" });
+    expect(await callSwarm("objective_read", { consultId: consultation.id }, id))
+      .toMatchObject({ isError: false, structuredContent: { reply: null } });
     expect(await seal({ n: 1, summary: "Read the log", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { error: "criteria_changed", criteria: [{ n: 1 }, { n: 2 }] } });
     expect(await seal({ n: 1, summary: "Read the log", evidence: [{ path: "findings.md" }] })).toMatchObject({ isError: false, structuredContent: { unsealed: [2] } });
     fs.writeFileSync(path.join(sharedRoot, "fix.mp4"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(100, 7)]));

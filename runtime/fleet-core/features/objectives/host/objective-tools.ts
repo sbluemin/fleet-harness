@@ -17,7 +17,7 @@ import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
 import { criterionSealed, runsWithoutMissions, MAX_CRITERION_EVIDENCE, MAX_CRITERION_TEXT, MAX_MISSIONS, MAX_PREREQUISITES, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, MAX_SWARM_REPORT_FILES, SWARM_REPORT_RECOMMENDATIONS, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { criterionProposalSchema, followupBodySchema, followupReviseSchema, missionTextSchema, missionTitleSchema } from "./schemas/types.js";
-import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
+import { consultationRead, createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**
  * `fleet-commander` — 지휘관 세션의 작업 도구(구성원은 `fleet-member` 로 같은 원천에서 가른다). 모든 Objective 에 실리므로
@@ -344,9 +344,10 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!own) return refuse("not_participant");
       return text({ role: "commander", objectiveId: own.id, sharedDir: store.sharedDir(own.commodoreId, own.id), objective: readView(own, caller, context.sessionLabel) });
     }),
-    tool("read", `Board and steer notices. Mission n follows your latest read. IDs persist. full includes action history and unabridged past missions. Writes return changes only, except board_changed. ${DECISIONS_ON_BOARD}`, z.object({ full: z.boolean().optional() }).strict(), ({ full }, caller, context) => {
+    tool("read", `Board and steer notices. Mission n follows your latest board read. IDs persist. full adds action history and unabridged past missions. Writes return changes only except board_changed. consultId alone: reply (or null) and decisions only. No renumbering or edit acknowledgment. ${DECISIONS_ON_BOARD}`, z.object({ full: z.boolean().optional(), consultId: ids.optional() }).strict(), ({ full, consultId }, caller, context) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
+      if (consultId) return full ? refuse("invalid_arguments") : consultationRead(objective, consultId);
       return text({ objective: readView(objective, caller, context.sessionLabel, full) });
     }),
     // 같은 소유자의 목표 기록을 검색한다.
@@ -584,7 +585,7 @@ export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: Objectiv
 }
 
 const SWARM_MINE_DESCRIPTION = "Your role, mode, board and sharedDir. Ask via consult_ask, never the person directly.";
-const SWARM_READ_DESCRIPTION = `Board, shared files, consultations and steer notices. ${DECISIONS_ON_BOARD}`;
+const SWARM_READ_DESCRIPTION = `Board, shared files, consultations and steer notices. consultId: reply (or null) and decisions only. No renumbering or edit acknowledgment. ${DECISIONS_ON_BOARD}`;
 const SWARM_SHARED_DIR_DESCRIPTION = "Shared output directory.";
 const SWARM_REPORT_DESCRIPTION = "Swarm only. Report findings, changes and checks when ready or when you need judgment.";
 const CRITERION_SEAL_DESCRIPTION = "Voyage only. Seal the requested evidence for one criterion. The Commodore reviews once all are sealed.";
@@ -703,9 +704,8 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
       sharedDir: store.sharedDir(objective.commodoreId, objective.id),
       objective: await swarmView(objective, context.sessionLabel),
     })),
-    makeTool("read", SWARM_READ_DESCRIPTION, z.object({}).strict(), async (_args, objective, _caller, context) => text({
-      objective: await swarmView(objective, context.sessionLabel),
-    })),
+    makeTool("read", SWARM_READ_DESCRIPTION, z.object({ consultId: ids.optional() }).strict(), async ({ consultId }, objective, _caller, context) =>
+      consultId ? consultationRead(objective, consultId) : text({ objective: await swarmView(objective, context.sessionLabel) })),
     byName.get("search")!,
     makeTool("shared_dir", SWARM_SHARED_DIR_DESCRIPTION, z.object({}).strict(), (_args, objective) => text({
       root: store.sharedDir(objective.commodoreId, objective.id),

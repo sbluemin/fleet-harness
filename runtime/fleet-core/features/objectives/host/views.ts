@@ -80,6 +80,30 @@ function voyageCriterionView(objective: Objective, criterion: Objective["criteri
     ...(revised ? { revised: { from: revised.text, reason: revised.reason } } : {}) };
 }
 
+const replyView = (reply: Objective["consultations"][number]["reply"]) => reply ? {
+  kind: reply.kind, ...(reply.kind === "advice" ? { text: reply.text } : {}),
+  at: new Date(reply.at).toISOString(), by: reply.by,
+} : null;
+
+// 결정 — 사령관이 기록한 결정과 과거 사람 결정. 질문과 고른 선택지의 이름, 직접 쓴 말, 선택지를 모두 버린 내 의견 표시만 싣는다.
+// 「결정 안 함」으로 닫힌 요청의 결정은 declined 로 싣는다(고른 것·쓴 말 없이).
+const decisionsView = (objective: Objective) => objective.decisions.map((decision) => ({
+  id: decision.id, question: decision.question.text, by: decision.by ?? "human",
+  ...withoutEmpty({
+    header: decision.question.header,
+    selected: decision.answer.selectedOptionIds.flatMap((id) => decision.question.options.filter((option) => option.id === id).map((option) => option.label)),
+    text: decision.answer.text, own: ownAnswer(decision.question, decision.answer), declined: decision.declined, missionId: decision.missionId, memberId: decision.memberId,
+  }),
+  at: new Date(decision.at).toISOString(),
+}));
+
+/** 회신만 읽을 때는 보드 편집 확인·임무와 기준의 번호표를 갱신하지 않는다. */
+export function consultationRead(objective: Objective, consultId: string) {
+  const entry = objective.consultations.find((item) => item.id === consultId);
+  if (!entry) return refuse("unknown_consultation");
+  return text({ consultId, reply: replyView(entry.reply), decisions: decisionsView(objective) });
+}
+
 export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore) {
   const observe = (objectiveId: string): { readonly objectiveId: string; readonly title: string | null; readonly state: string; readonly outcome?: "failed" } => {
     const reference = ctx.objectiveRecords.describe?.(objectiveId);
@@ -188,23 +212,13 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
       // 이 목표가 후속으로 태어났다면 — 원본과 발견 당시의 근거.
       origin: objective.origin,
     }),
-    // 결정 — 사령관이 기록한 결정과 과거 사람 결정. 질문과 고른 선택지의 이름, 직접 쓴 말, 선택지를 모두 버린 내 의견 표시만 싣는다.
-    // 「결정 안 함」으로 닫힌 요청의 결정은 declined 로 싣는다(고른 것·쓴 말 없이).
     consultations: objective.consultations.map((entry) => ({
       id: entry.id, question: entry.question, at: new Date(entry.at).toISOString(), by: entry.by,
       ...(entry.missionId ? { missionId: entry.missionId } : {}),
-      reply: entry.reply ? (entry.reply.kind === "advice"
-        ? { kind: entry.reply.kind, text: entry.reply.text, at: new Date(entry.reply.at).toISOString(), by: entry.reply.by }
-        : { kind: entry.reply.kind, at: new Date(entry.reply.at).toISOString(), by: entry.reply.by }) : null,
+      reply: replyView(entry.reply),
       ...(entry.delivery ? { delivery: entry.delivery } : {}),
     })),
-    ...withoutEmpty({ decisions: objective.decisions.map((decision) => ({ id: decision.id, question: decision.question.text, by: decision.by ?? "human",
-      ...withoutEmpty({
-        header: decision.question.header,
-        selected: decision.answer.selectedOptionIds.flatMap((id) => decision.question.options.filter((option) => option.id === id).map((option) => option.label)),
-        text: decision.answer.text, own: ownAnswer(decision.question, decision.answer), declined: decision.declined, missionId: decision.missionId, memberId: decision.memberId,
-      }),
-      at: new Date(decision.at).toISOString() })) }),
+    ...withoutEmpty({ decisions: decisionsView(objective) }),
   });
   /**
    * 목록 한 줄 — 상세를 열지 않고도 목표끼리 견줄 수 있게 한다. objectiveRecord 은 지휘관 Objective 이 있는지다(보드에서 만들고
