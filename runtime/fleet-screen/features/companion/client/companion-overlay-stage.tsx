@@ -1442,8 +1442,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
           onFlow={callbacks?.onOpenFlow && (() => chooseWay(() => {
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-            tell({ type: "console" });
-            if (connectionId) callbacks.onOpenFlow?.(connectionId);
+            const at = anchorRef.current;
+            if (connectionId && at) callbacks.onOpenFlow?.({ connectionId, anchor: at });
           }))}
           onConsole={callbacks?.onOpenConsoleWindow && (() => chooseWay(() => {
             tell({ type: "console" });

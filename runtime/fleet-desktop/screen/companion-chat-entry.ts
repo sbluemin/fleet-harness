@@ -49,7 +49,7 @@ import {
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
-import type { CompanionChatHopInput, CompanionChatHopTarget, CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionMoveChatInput, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
+import type { CompanionChatHopInput, CompanionChatHopTarget, CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionEnlargeChatInput, CompanionMoveChatInput, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -85,6 +85,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly measured?: true;
   readonly deck?: CompanionDeckTarget;
   readonly hop?: CompanionChatHopTarget;
+  readonly enlarge?: "can" | "on";
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -100,6 +101,7 @@ export interface CompanionChatBridgeClient {
     readonly setDeck?: (args: CompanionDeckInput) => Promise<unknown>;
     readonly resizeChat?: (args: CompanionResizeChatInput) => Promise<unknown>;
     readonly moveChat?: (args: CompanionMoveChatInput) => Promise<unknown>;
+    readonly enlargeChat?: (args: CompanionEnlargeChatInput) => Promise<unknown>;
     readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: () => Promise<unknown>;
@@ -271,6 +273,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     ...(ways ? { ways } : {}),
     ...(deck ? { deck } : {}),
     ...(hop ? { hop } : {}),
+    ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
   };
 }
 
@@ -501,6 +504,9 @@ export function resolveCompanionChatBridge(
   const moveChatFn = typeof rawCompanion.moveChat === "function"
     ? rawCompanion.moveChat as CompanionChatBridgeClient["companion"]["moveChat"]
     : undefined;
+  const enlargeChatFn = typeof rawCompanion.enlargeChat === "function"
+    ? rawCompanion.enlargeChat as CompanionChatBridgeClient["companion"]["enlargeChat"]
+    : undefined;
   const chatHopFn = typeof rawCompanion.chatHop === "function"
     ? rawCompanion.chatHop as CompanionChatBridgeClient["companion"]["chatHop"]
     : undefined;
@@ -568,6 +574,7 @@ export function resolveCompanionChatBridge(
       ...(setDeckFn ? { setDeck: (args) => setDeckFn(args) } : {}),
       ...(resizeChatFn ? { resizeChat: (args) => resizeChatFn(args) } : {}),
       ...(moveChatFn ? { moveChat: (args) => moveChatFn(args) } : {}),
+      ...(enlargeChatFn ? { enlargeChat: (args) => enlargeChatFn(args) } : {}),
       ...(chatHopFn ? { chatHop: (args) => chatHopFn(args) } : {}),
       ...(pickImagesFn ? { pickImages: () => pickImagesFn() } : {}),
       ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
@@ -1018,10 +1025,10 @@ export function mountDesktopCompanionChat(
   const { pickImages } = bridge.companion;
   const releasePicker = pickImages && bootstrap.platform === "darwin" ? replaceImagePicker(pickImages) : undefined;
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
-  const { setQuickSize, setDeck, resizeChat, moveChat, chatHop } = bridge.companion;
+  const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop, enlarge }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
@@ -1031,6 +1038,7 @@ export function mountDesktopCompanionChat(
       ...(measured ? { measured } : {}),
       ...(deck ? { deck } : {}),
       ...(hop ? { hop } : {}),
+      ...(enlarge ? { enlarge } : {}),
     };
   };
 
@@ -1051,6 +1059,7 @@ export function mountDesktopCompanionChat(
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
     ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
     ...(moveChat ? { onMove: (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
+    ...(enlargeChat ? { onEnlarge: (on: boolean) => { void enlargeChat({ on }).catch(() => undefined); } } : {}),
     ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => { void chatHop(hop).catch(() => undefined); } } : {}),
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);

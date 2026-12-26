@@ -16,7 +16,7 @@ import {
   hydrateGlobalSettings,
   useDeviceDisplaySettingsStore,
 } from "../../../../features/settings/client/global-settings-store.js";
-import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
+import { closeSettingsModal, openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import { installModelRosterSync } from "../../../../features/models/client/model-roster-store.js";
 import { openModelsPage } from "../../../../features/models/client/models-page-nav.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
@@ -904,10 +904,15 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
       }
-      if (screen?.surface === "admiral" || screen?.surface === "taskforce" || screen?.surface === "flow") {
+      if (screen?.surface === "admiral" || screen?.surface === "taskforce" || screen?.surface === "flow" || screen?.surface === "archive") {
         if (serverRegistry.getActive()?.id !== targetConnectionId) return;
         if (screen.surface === "flow") {
           openFleetFlow();
+          return;
+        }
+        if (screen.surface === "archive") {
+          closeObjectiveSearch();
+          openConsoleArchive();
           return;
         }
         closeSettingsModal();

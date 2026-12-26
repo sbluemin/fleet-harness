@@ -290,6 +290,7 @@ type NonMainActionName =
   | "companion.wordsShown"
   | "companion.resizeChat"
   | "companion.moveChat"
+  | "companion.enlargeChat"
   | "companion.chatHop"
   | "companion.savePosition"
   | "companion.chatReady"

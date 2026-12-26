@@ -107,7 +107,7 @@ export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
     readonly setPointerPassthrough: (args: CompanionPointerInput) => Promise<unknown>;
-    readonly openMainWindow?: (args?: { connectionId?: string; surface?: "admiral" | "flow" }) => Promise<unknown>;
+    readonly openMainWindow?: (args?: { connectionId?: string; surface?: "admiral" }) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
@@ -365,9 +365,9 @@ export function mountCompanionOverlayDocument(
         onTalk(event, { connectionId, anchor }) {
           void bridge.companion.talk({ event, connectionId, anchor }).catch(() => {});
         },
-        onOpenFlow: openMainWindow && ((connectionId) => {
-          void openMainWindow({ connectionId, surface: "flow" }).catch(() => {});
-        }),
+        onOpenFlow({ connectionId, anchor }) {
+          void bridge.companion.talk({ event: { type: "flow" }, connectionId, anchor }).catch(() => {});
+        },
         onOpenConsoleWindow: openMainWindow && (() => {
           void openMainWindow({}).catch(() => {});
         }),

@@ -10,6 +10,7 @@ import {
   COMPANION_CHAT_MIN_HEIGHT,
   computeAdmiralQuickBounds,
   computeCompanionChatBounds,
+  enlargeCompanionBounds,
   fitCompanionBounds,
   resizeCompanionBounds,
   type CompanionBounds,
@@ -38,12 +39,6 @@ import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
 const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
 const NARROW_MARGIN_PX = 14;
-/** 크게 펼친 플로우. 네 열이 한꺼번에 선다. */
-const ENLARGED_WIDTH = 1180;
-const ENLARGED_HEIGHT = 820;
-const ENLARGED_MARGIN = 24;
-/** 이만큼도 커지지 않으면 단추를 두지 않는다. */
-const ENLARGED_GAIN = 80;
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
@@ -121,20 +116,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   /** 플로우를 보는 동안만 크다. 사람이 놓은 자리와 크기는 그대로 두고 저장하지 않는다. */
   const [enlarged, setEnlarged] = useState(false);
   if (enlarged && !flowOpen && !closing) setEnlarged(false);
-  const largeBounds = useMemo<CompanionBounds | null>(() => {
-    const width = Math.min(ENLARGED_WIDTH, area.width - ENLARGED_MARGIN * 2);
-    const height = Math.min(ENLARGED_HEIGHT, area.height - ENLARGED_MARGIN * 2);
-    if (width - chatBounds.width < ENLARGED_GAIN) return null;
-    // 오른쪽 아래를 붙들고 커진다. 화면 끝에는 여백을 남긴다.
-    const place = (end: number, size: number, room: number): number =>
-      Math.min(Math.max(end - size, ENLARGED_MARGIN), room - size - ENLARGED_MARGIN);
-    return {
-      x: place(chatBounds.x + chatBounds.width, width, area.width),
-      y: place(chatBounds.y + chatBounds.height, height, area.height),
-      width,
-      height,
-    };
-  }, [area, chatBounds]);
+  const largeBounds = useMemo(() => enlargeCompanionBounds({ ...area, x: 0, y: 0 }, chatBounds), [area, chatBounds]);
   const large = enlarged && largeBounds !== null;
   const flowNavigation = useMemo(() => ({
     openObjective: openCommanderConversation,

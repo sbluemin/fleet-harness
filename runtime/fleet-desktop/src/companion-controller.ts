@@ -16,6 +16,7 @@ import {
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
+  enlargeCompanionBounds,
   resizeCompanionBounds,
   type AdmiralWaysPlacement,
   type CompanionBounds,
@@ -43,6 +44,7 @@ import {
   type CompanionPickedImages,
   type CompanionPointerInput,
   type CompanionChatHopInput,
+  type CompanionEnlargeChatInput,
   type CompanionChatHopPhase,
   type CompanionChatHopTarget,
   type CompanionDeckInput,
@@ -282,6 +284,7 @@ export interface CompanionController {
   /** 채팅 카드를 끌어 옮기고 있다. */
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
   /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
+  enlargeChat(input: CompanionEnlargeChatInput): { readonly ok: true };
   chatHop(input: CompanionChatHopInput): { readonly ok: true };
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
@@ -534,6 +537,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
   let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
+  /** 크게 펼치기 전의 카드. 화면 좌표이고, 펼치지 않았으면 `null`이다. */
+  let chatHome: CompanionBounds | null = null;
   let chatHopPhase: CompanionChatHopPhase = "idle";
   let chatHopSeq = 0;
   let chatHopDrawn = false;
@@ -1007,6 +1012,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(deckFrom ? { from: deckFrom } : {}),
   });
 
+  const chatEnlarge = (): Pick<CompanionChatTarget, "enlarge"> => {
+    if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
+    if (chatHome !== null) return { enlarge: "on" };
+    const card = cardBounds();
+    return enlargeCompanionBounds(workAreaAround(card), card) ? { enlarge: "can" } : {};
+  };
+
   const currentChatTarget = (): CompanionChatTarget => ({
     talk,
     connectionId: chatConnectionId ?? serverConnectionId(),
@@ -1017,6 +1029,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
     ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
     ...(talk.form === "chat" || chatHopPhase === "close" ? { hop: chatHopTarget() } : {}),
+    ...chatEnlarge(),
   });
 
   const emitStateChanged = (): void => {
@@ -1239,6 +1252,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       workArea = next;
       placeOverlay();
       if (chatOpen) {
+        chatHome = null;
         if (talk.form === "deck") placeDeck();
         else placeCard(chatBounds(), true);
         emitChatTargetChanged();
@@ -1358,6 +1372,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatAnchor = null;
     resizeStart = null;
     moveStart = null;
+    chatHome = null;
   };
 
   const ensureOverlayWindow = (): void => {
@@ -2470,6 +2485,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resizeChat({ edge, dx, dy, phase }: CompanionResizeChatInput): { readonly ok: true } {
       if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       if (phase === "start") {
+        // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
+        chatHome = null;
         resizeStart = cardBounds();
         applyChatHits();
         return { ok: true };
@@ -2490,8 +2507,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
+    enlargeChat({ on }: CompanionEnlargeChatInput): { readonly ok: true } {
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
+      const card = cardBounds();
+      const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
+      if (!next) return { ok: true };
+      chatHome = on ? card : null;
+      placeCard(next);
+      emitChatTargetChanged();
+      return { ok: true };
+    },
+
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      // 크게 펼친 카드는 돌아갈 자리가 있어 옮기지 않는다.
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || chatHome !== null) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
@@ -2641,6 +2670,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       crossedDisplay = false;
       if (anchor && chatOpen && talk.form !== "deck") {
         chatAnchor = anchor;
+        chatHome = null;
         placeCard(chatBounds(), true);
         emitChatTargetChanged();
       }

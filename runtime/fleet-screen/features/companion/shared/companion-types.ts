@@ -265,8 +265,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   /** 제독에게서 일어난 일. 무엇이 열리고 닫힐지는 공용 규칙이 정한다. */
   readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
-  /** 팝오버의 플로우. 함대 전체를 보는 플로우로 간다. */
-  readonly onOpenFlow?: ((connectionId: string) => void) | undefined;
+  /** 팝오버의 플로우. 함대 전체를 보는 플로우를 채팅창에 연다. 열려 있던 퀵 입력도 받은 쪽이 넓힌다. */
+  readonly onOpenFlow?: ((place: CompanionTalkPlace) => void) | undefined;
   /** 팝오버의 콘솔. 마지막에 보던 화면 그대로 메인 창을 앞으로 꺼낸다. */
   readonly onOpenConsoleWindow?: (() => void) | undefined;
   /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */

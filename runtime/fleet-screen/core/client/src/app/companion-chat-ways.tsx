@@ -14,6 +14,9 @@ export interface ChatAdmiralWays {
   readonly onConsole?: (() => void) | undefined;
 }
 
+/** 460px 창의 왼쪽에 둘이 나란히 서야 이름표와 닫기 단추를 덮지 않는다. */
+const PAIR_WIDTH = 122;
+const widthOf = (count: number): number => count === 2 ? PAIR_WIDTH : admiralWaysWidth(count);
 const GAP = 6;
 const EDGE = 8;
 /** 낮은 창에서는 이름표가 옆에 서므로 갈래는 아래로 간다. `companion-partner.css`의 낮은 창과 같다. */
@@ -88,7 +91,7 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
   const tracker = useAdmiralWaysTracker(seatRef, boxRef, setOpen, mayOpen);
 
   useLayoutEffect(() => {
-    if (open && seatRef.current && boxRef.current) setPlacement(placeWays(seatRef.current, boxRef.current, admiralWaysWidth(count), above));
+    if (open && seatRef.current && boxRef.current) setPlacement(placeWays(seatRef.current, boxRef.current, widthOf(count), above));
   }, [above, count, open, seatRef]);
 
   useEffect(() => {
@@ -174,6 +177,7 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
           chatOpen
           t={getCompanionT(language)}
           boxRef={boxRef}
+          width={widthOf(count)}
           onTalk={choose(ways.onTalk)}
           onFlow={choose(ways.onFlow)}
           onConsole={choose(ways.onConsole)}

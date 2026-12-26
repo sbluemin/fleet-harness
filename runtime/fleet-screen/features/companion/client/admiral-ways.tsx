@@ -250,6 +250,8 @@ interface AdmiralWaysBoxProps {
   readonly chatOpen: boolean;
   readonly t: Translate<CompanionMessageKey>;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
+  /** 단추 수로 정한 폭 대신 쓴다. */
+  readonly width?: number | undefined;
   /** 채팅창의 상단에서는 닫기 단추와 같아 두지 않는다. */
   readonly onChat?: (() => void) | undefined;
   /** 플로우에서 대화로 돌아간다. 채팅을 여닫는 것이 아니라서 이름이 다르다. */
@@ -263,8 +265,8 @@ interface AdmiralWaysBoxProps {
 }
 
 /** 제독에서 펴지는 팝오버. 접힌 동안에도 그대로 두어 부드럽게 펴고 접는다. */
-export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onTalk, onFlow, onConsole, onLeave }: AdmiralWaysBoxProps) {
-  const width = admiralWaysWidth([onChat, onTalk, onFlow, onConsole].filter(Boolean).length);
+export function AdmiralWaysBox({ open, placement, area, chatOpen, t, boxRef, onChat, onTalk, onFlow, onConsole, onLeave, width: ownWidth }: AdmiralWaysBoxProps) {
+  const width = ownWidth ?? admiralWaysWidth([onChat, onTalk, onFlow, onConsole].filter(Boolean).length);
   // 접히는 연출 동안 이름이 먼저 바뀌지 않게 한다.
   const [label, setLabel] = useState(chatOpen);
   useLayoutEffect(() => { if (open) setLabel(chatOpen); }, [chatOpen, open]);
