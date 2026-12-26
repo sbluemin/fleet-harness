@@ -166,12 +166,17 @@ const stateUpdateSchema = z.object({
   mailboxReadKeys: z.array(z.string().min(1).max(MAX_MAILBOX_READ_KEY_LEN)).max(MAX_MAILBOX_READ_KEYS).optional(),
   focusDailySessions: focusDailySessionsSchema.nullable().optional(),
   activityMutation: activityMutationSchema.optional(),
+  clearActivityState: z.literal(true).optional(),
   ifUnset: z.boolean().optional(),
 }).strict().refine(
   (data) => {
     const hasDirect = DIRECT_PATCH_FIELDS.some((field) => data[field] !== undefined);
     if (data.activityMutation !== undefined) {
-      // activityMutation은 단독으로만 허용(다른 필드나 ifUnset과 혼합 금지).
+      // activityMutation은 단독으로만 허용(다른 필드·clearActivityState·ifUnset과 혼합 금지).
+      return !hasDirect && data.clearActivityState === undefined && data.ifUnset === undefined;
+    }
+    if (data.clearActivityState !== undefined) {
+      // clearActivityState도 단독으로만 허용(구 호스트 호환 및 혼합 요청 방지).
       return !hasDirect && data.ifUnset === undefined;
     }
     return hasDirect;

@@ -127,7 +127,8 @@ function isAvatarPainted(container: Element | null): boolean {
   if (!container) return false;
   const canvas = container.querySelector<HTMLCanvasElement>("canvas");
   if (canvas && (canvas.width <= 0 || canvas.height <= 0)) return false;
-  return container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
+  return container.matches('[data-star-frames], [data-star-renderer="fallback"]')
+    || container.querySelector('[data-star-frames], [data-star-renderer="fallback"]') !== null;
 }
 
 const TARGET_WAIT_MS = 900;
@@ -176,9 +177,12 @@ export function CompanionChatHop({
   const actorRef = useRef<HTMLDivElement | null>(null);
   const hopRef = useRef<AvatarHopHandle | null>(null);
   const baseSpotRef = useRef<AvatarHopSpot>({ x: 0, y: 0, size: MAX_ACTOR_CANVAS_PX });
-  const mounted = request.phase !== "idle" && request.anchor !== null;
+  const calmNow = readReducedMotion(request.reducedMotion);
+  const mounted = !calmNow && request.phase !== "idle" && request.anchor !== null;
   const [visible, setVisible] = useState(mounted);
   if (mounted && !visible) setVisible(true);
+  else if (calmNow && visible) setVisible(false);
+  const layerVisible = !calmNow && visible;
 
   const callbacksRef = useRef({ onDrawn, onLanded, onGone });
   callbacksRef.current = { onDrawn, onLanded, onGone };
@@ -316,7 +320,7 @@ export function CompanionChatHop({
       hopRef.current?.cancel();
       hideHop();
       if (phase === "open") {
-        callbacksRef.current.onDrawn?.();
+        if (!document.hidden) callbacksRef.current.onDrawn?.();
         callbacksRef.current.onLanded?.();
       } else {
         callbacksRef.current.onGone?.();
@@ -326,7 +330,7 @@ export function CompanionChatHop({
 
     const homeSpot = floatingAdmiralHopSpot(anchor);
     const readHomeSpot = (): AvatarHopSpot | null => (anchorRef.current ? floatingAdmiralHopSpot(anchorRef.current) : null);
-    if (!hopRef.current) {
+    if (!calm && !hopRef.current) {
       placeActorBase({ x: homeSpot.x, y: homeSpot.y, size: MAX_ACTOR_CANVAS_PX });
       hopRef.current = createAvatarHop(actor, { base: () => baseSpotRef.current, origin: "50% 100%" });
     }
@@ -337,7 +341,7 @@ export function CompanionChatHop({
       releaseOpenFlag();
       releaseOpenFlagRef.current = trackOpenHop(true);
       const notifyDrawnOnce = (): void => {
-        if (drawnSentForSeqRef.current === seq) return;
+        if (drawnSentForSeqRef.current === seq || document.hidden) return;
         drawnSentForSeqRef.current = seq;
         callbacksRef.current.onDrawn?.();
       };
@@ -352,6 +356,79 @@ export function CompanionChatHop({
         return hit.spot;
       };
 
+      if (calm) {
+        hop?.cancel();
+        setVisible(false);
+        const initialHit = findOpenTarget(shellRef.current, layer);
+        lastTargetRef.current = initialHit?.kind ?? null;
+        // 도착 아바타가 첫 장을 그릴 때까지 대상 아바타만 숨겨 두 제독이 겹쳐 보이는 구간을 없앤다.
+        setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
+        const finishCalmOpen = (): void => {
+          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+          if (document.hidden) return;
+          visibilityOffRef.current?.();
+          visibilityOffRef.current = null;
+          if (waitTimerRef.current) {
+            window.clearTimeout(waitTimerRef.current);
+            waitTimerRef.current = 0;
+          }
+          waitPaintedThen(
+            () => {
+              const hit = findOpenTarget(shellRef.current, layer);
+              if (hit && lastTargetRef.current !== hit.kind) {
+                lastTargetRef.current = hit.kind;
+                setShellHopState(shellRef.current, { target: hit.kind, opening: true, closing: false });
+              }
+              return hit?.element ?? null;
+            },
+            () => {
+              if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+              if (document.hidden) {
+                armCalmHiddenWait();
+                return;
+              }
+              // 도착 아바타가 첫 장을 합성한 직후 바탕화면 제독을 내리는 신호와 표시 해제를 한 턴에 맞춘다.
+              clearTimers();
+              releaseOpenFlag();
+              notifyDrawnOnce();
+              hideHop();
+              callbacksRef.current.onLanded?.();
+            },
+            TARGET_WAIT_MS,
+          );
+        };
+        const armCalmHiddenWait = (): void => {
+          visibilityOffRef.current?.();
+          const onVisible = (): void => {
+            if (document.hidden) return;
+            finishCalmOpen();
+          };
+          document.addEventListener("visibilitychange", onVisible);
+          visibilityOffRef.current = () => document.removeEventListener("visibilitychange", onVisible);
+          if (waitTimerRef.current) window.clearTimeout(waitTimerRef.current);
+          waitTimerRef.current = window.setTimeout(() => {
+            waitTimerRef.current = 0;
+            if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
+            if (!document.hidden) {
+              finishCalmOpen();
+              return;
+            }
+            // 끝내 숨어 있으면 drawn을 보내지 않고 끝맺어 바탕화면 제독을 유지한다.
+            hop?.cancel();
+            hideHop();
+            callbacksRef.current.onLanded?.();
+          }, TARGET_WAIT_MS);
+        };
+        if (document.hidden) {
+          armCalmHiddenWait();
+          return;
+        }
+        finishCalmOpen();
+        return;
+      }
+
+      if (!hop) return;
+
       const firstTarget = readTarget();
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
       if (!reversing) {
@@ -364,30 +441,18 @@ export function CompanionChatHop({
         clearTimers();
         releaseOpenFlag();
         setWaitingPaint(false);
-        if (calm) {
-          notifyDrawnOnce();
-          hideHop();
-          callbacksRef.current.onLanded?.();
-          return;
-        }
         // 도착 자리의 캔버스가 아직 첫 장을 안 그렸으면 잠깐 비행 아바타를 남겨 빈 순간을 막는다.
         waitPaintedThen(
           () => findOpenTarget(shellRef.current, layer)?.element ?? null,
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-            if (!document.hidden) notifyDrawnOnce();
+            notifyDrawnOnce();
             hideHop();
             callbacksRef.current.onLanded?.();
           },
           PAINT_WAIT_MS,
         );
       };
-
-      if (calm) {
-        setWaitingPaint(false);
-        hop.start({ from: from ?? homeSpot, to: firstTarget ?? homeSpot, kind: "hop", rest: "hold", reducedMotion: true, onDone: handleOpenDone });
-        return;
-      }
 
       const launchOpenNow = (): void => {
         setWaitingPaint(false);
@@ -503,11 +568,13 @@ export function CompanionChatHop({
     };
 
     if (calm) {
-      hop.cancel();
+      hop?.cancel();
       hideHop(false);
       callbacksRef.current.onGone?.();
       return;
     }
+
+    if (!hop) return;
 
     if (reversing && hop.isActive()) {
       setWaitingPaint(false);
@@ -567,8 +634,8 @@ export function CompanionChatHop({
       aria-hidden="true"
       data-testid="companion-chat-hop"
       data-hop-phase={request.phase}
-      data-avatar-occluded={visible ? undefined : "true"}
-      style={{ visibility: visible ? "visible" : "hidden" }}
+      data-avatar-occluded={layerVisible ? undefined : "true"}
+      style={{ visibility: layerVisible ? "visible" : "hidden" }}
     >
       <div ref={actorRef} className="companion-chat-hop-actor" data-testid="companion-chat-hop-actor">
         <AdmiralAvatar

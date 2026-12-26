@@ -1260,6 +1260,7 @@ interface PendingSseWorldState {
   readonly event: TheWorldEvent;
   readonly deferredFields: Set<TheWorldPersistedField>;
   readonly seqAtReceive: Partial<Record<TheWorldPersistedField, number>>;
+  readonly activityClearGenAtReceive: number;
 }
 
 interface PendingSseCommodoreWorldState {
@@ -1303,6 +1304,9 @@ interface WorldBucket {
   readonly migratedWorldFields: Set<TheWorldPersistedField>;
   readonly worldFieldSeq: Record<TheWorldPersistedField, number>;
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
+  activityStateUpdatedAt: number;
+  activityClearGen: number;
+  activityWriteChain: Promise<void>;
   pendingSseWorldState: PendingSseWorldState | null;
   worldStateLoadPromise: Promise<TheWorldPersistedState | null> | null;
   readonly migratedCommodoreFields: Set<string>;
@@ -1587,6 +1591,23 @@ function hasPendingLegacyWorldMigration(server: ServerStore, bucket: WorldBucket
   return Object.keys(patch).length > 0;
 }
 
+function isActivityPersistedField(field: TheWorldPersistedField): boolean {
+  return field === "activityItems" || field === "activityRecords" || field === "activityNotes";
+}
+
+function resolveResponseUpdatedAt(
+  responseUpdatedAt: number | undefined,
+  serverState: TheWorldPersistedState,
+): number {
+  if (typeof responseUpdatedAt === "number" && Number.isFinite(responseUpdatedAt) && responseUpdatedAt >= 0) {
+    return responseUpdatedAt;
+  }
+  if (typeof serverState.updatedAt === "number" && Number.isFinite(serverState.updatedAt) && serverState.updatedAt >= 0) {
+    return serverState.updatedAt;
+  }
+  return -1;
+}
+
 function applyTheWorldFieldsToBucket(
   server: ServerStore,
   bucket: WorldBucket,
@@ -1596,6 +1617,8 @@ function applyTheWorldFieldsToBucket(
     readonly fieldsToApply: readonly TheWorldPersistedField[];
     readonly expectedSeqs?: Partial<Record<TheWorldPersistedField, number>>;
     readonly fromSse?: boolean;
+    readonly responseUpdatedAt?: number;
+    readonly expectedActivityClearGen?: number;
   },
 ): void {
   if (bucket.disposed) return;
@@ -1606,9 +1629,30 @@ function applyTheWorldFieldsToBucket(
   const cur = bucket.state;
   const next: Record<string, unknown> = { ...cur };
   let changed = false;
+  const effectiveUpdatedAt = resolveResponseUpdatedAt(options.responseUpdatedAt, serverState);
+  let appliedActivityField = false;
 
   for (const field of options.fieldsToApply) {
-    if (options.fromSse) {
+    const isActivityField = isActivityPersistedField(field);
+    if (isActivityField) {
+      if (
+        options.expectedActivityClearGen !== undefined
+        && bucket.activityClearGen !== options.expectedActivityClearGen
+      ) {
+        continue;
+      }
+      if (
+        effectiveUpdatedAt >= 0
+        && bucket.activityStateUpdatedAt >= 0
+        && effectiveUpdatedAt < bucket.activityStateUpdatedAt
+      ) {
+        continue;
+      }
+      if (options.fromSse && bucket.worldFieldInflight[field] > 0) {
+        continue;
+      }
+      appliedActivityField = true;
+    } else if (options.fromSse) {
       if (bucket.worldFieldInflight[field] > 0) continue;
       if (
         options.expectedSeqs
@@ -1729,6 +1773,10 @@ function applyTheWorldFieldsToBucket(
     }
   }
 
+  if (appliedActivityField && effectiveUpdatedAt > bucket.activityStateUpdatedAt) {
+    bucket.activityStateUpdatedAt = effectiveUpdatedAt;
+  }
+
   if (changed) {
     bucket.state = next as unknown as WorldStoreSnapshot;
     emitBucket(bucket, server);
@@ -1756,6 +1804,8 @@ function reconcilePendingSseWorldState(server: ServerStore, bucket: WorldBucket)
     fieldsToApply: readyFields,
     expectedSeqs: pending.seqAtReceive,
     fromSse: true,
+    responseUpdatedAt: pending.event.updatedAt,
+    expectedActivityClearGen: pending.activityClearGenAtReceive,
   });
 }
 
@@ -2094,6 +2144,7 @@ async function loadWorldServerState(
   if (bucket.disposed || !server.isOpen()) return null;
   if (bucket.worldStateLoadPromise && !options?.force) return bucket.worldStateLoadPromise;
   const seqBefore: Record<TheWorldPersistedField, number> = { ...bucket.worldFieldSeq };
+  const activityClearGenBefore = bucket.activityClearGen;
   let promise: Promise<TheWorldPersistedState | null> | null = null;
   promise = (async (): Promise<TheWorldPersistedState | null> => {
     try {
@@ -2132,6 +2183,8 @@ async function loadWorldServerState(
       applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
         fieldsToApply: immediateFields,
         expectedSeqs: seqBefore,
+        responseUpdatedAt: data.updatedAt,
+        expectedActivityClearGen: activityClearGenBefore,
       });
 
       if (legacyFields.length > 0 && isTheWorldExperimentEnabled() && !server.isReadOnly()) {
@@ -2326,11 +2379,12 @@ function handleTheWorldSseEvent(server: ServerStore, bucket: WorldBucket, payloa
     }
   }
   bucket.pendingSseWorldState = deferredFields.size > 0
-    ? { event, deferredFields, seqAtReceive }
+    ? { event, deferredFields, seqAtReceive, activityClearGenAtReceive: bucket.activityClearGen }
     : null;
   applyTheWorldFieldsToBucket(server, bucket, event.state, persistedFields, {
     fieldsToApply,
     fromSse: true,
+    responseUpdatedAt: event.updatedAt,
   });
 }
 
@@ -2462,6 +2516,9 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     migratedWorldFields: new Set(),
     worldFieldSeq: createZeroWorldFieldRecord(),
     worldFieldInflight: createZeroWorldFieldRecord(),
+    activityStateUpdatedAt: -1,
+    activityClearGen: 0,
+    activityWriteChain: Promise.resolve(),
     pendingSseWorldState: null,
     worldStateLoadPromise: null,
     migratedCommodoreFields: new Set(),
@@ -2728,19 +2785,22 @@ export function useWorldWeatherMode(targetServer?: ServerStore | null): WorldWea
  * 독립 마운트(예: 데스크톱 컴패니언 대화 창)의 전용 SSE 허브에서
  * `the-world`·`commodore` 실시간 변경과 재연결 갱신을 월드 스토어에 연결한다.
  */
-export function connectWorldStoreEvents(events: ClientConsoleEventsCapability): () => void {
+export function connectWorldStoreEvents(
+  events: ClientConsoleEventsCapability,
+  explicitServer?: ServerStore | null,
+): () => void {
   const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (!server || bucket.disposed) return;
     handleTheWorldSseEvent(server, bucket, payload);
   });
   const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (!server || bucket.disposed) return;
     handleCommodoreSseEvent(server, bucket, payload);
   });
   const offReconnect = events.onReconnect?.(() => {
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(explicitServer);
     if (server && !bucket.disposed && server.isOpen()) {
       void loadWorldServerState(server, bucket, { force: true });
     }
@@ -5449,11 +5509,24 @@ export async function mutateWorldActivityState(
     "activityRecords",
     "activityNotes",
   ];
+  const activityClearGenBefore = bucket.activityClearGen;
   for (const field of activityFields) {
     bucket.worldFieldInflight[field] += 1;
   }
+  const prevWrite = bucket.activityWriteChain;
+  let releaseWrite!: () => void;
+  bucket.activityWriteChain = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
   let resStatus = 0;
   try {
+    await prevWrite;
+    if (bucket.disposed || !server.isOpen() || server.isReadOnly()) {
+      return { applied: false, reason: "request_failed" };
+    }
+    if (bucket.activityClearGen !== activityClearGenBefore) {
+      return { applied: false, reason: "request_failed" };
+    }
     const res = await server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -5461,7 +5534,7 @@ export async function mutateWorldActivityState(
     });
     resStatus = res.status;
     if (!res.ok || bucket.disposed) {
-      if (!bucket.disposed) {
+      if (!bucket.disposed && bucket.activityClearGen === activityClearGenBefore) {
         void loadWorldServerState(server, bucket, { force: true });
       }
       if (resStatus === 400 || resStatus === 404 || resStatus === 405) {
@@ -5478,14 +5551,74 @@ export async function mutateWorldActivityState(
     const persistedFields = resolvePersistedFieldsFromResponse(data);
     applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
       fieldsToApply: activityFields,
+      responseUpdatedAt: data.updatedAt,
+      expectedActivityClearGen: activityClearGenBefore,
     });
     return data.activityMutationResult ?? { applied: false, reason: "unsupported_host" };
   } catch {
-    if (!bucket.disposed) {
+    if (!bucket.disposed && bucket.activityClearGen === activityClearGenBefore) {
       void loadWorldServerState(server, bucket, { force: true });
     }
     return { applied: false, reason: "request_failed" };
   } finally {
+    releaseWrite();
+    for (const field of activityFields) {
+      bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
+    }
+    reconcilePendingSseWorldState(server, bucket);
+  }
+}
+
+async function clearWorldActivityStateOnServer(
+  server: ServerStore,
+  bucket: WorldBucket,
+  clearGen: number,
+): Promise<void> {
+  if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
+  const activityFields: readonly TheWorldPersistedField[] = [
+    "activityItems",
+    "activityRecords",
+    "activityNotes",
+  ];
+  for (const field of activityFields) {
+    bucket.worldFieldInflight[field] += 1;
+  }
+  const prevWrite = bucket.activityWriteChain;
+  let releaseWrite!: () => void;
+  bucket.activityWriteChain = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  try {
+    await prevWrite;
+    if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
+    const res = await server.request(THE_WORLD_STATE_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ clearActivityState: true }),
+    });
+    if (!res.ok || bucket.disposed) {
+      if (!bucket.disposed && bucket.activityClearGen === clearGen) {
+        void loadWorldServerState(server, bucket, { force: true });
+      }
+      return;
+    }
+    const data = await res.json() as TheWorldStateResponse;
+    if (bucket.disposed || !data?.state) return;
+    bucket.worldStateServerAvailable = true;
+    bucket.worldStateLoaded = true;
+    const persistedFields = resolvePersistedFieldsFromResponse(data);
+    applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
+      fieldsToApply: activityFields,
+      responseUpdatedAt: data.updatedAt,
+      expectedActivityClearGen: clearGen,
+    });
+  } catch {
+    // 구 호스트(400) 또는 일시 오류 시 재전송하지 않고 서버 상태를 한 번 다시 읽어 맞춘다.
+    if (!bucket.disposed && bucket.activityClearGen === clearGen) {
+      void loadWorldServerState(server, bucket, { force: true });
+    }
+  } finally {
+    releaseWrite();
     for (const field of activityFields) {
       bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
     }
@@ -5514,8 +5647,8 @@ const PROGRESS_RESET_SERVER_STORAGE_KEYS: readonly string[] = [
  * 기본값으로 복원하고 현재 서버의 영속 상태(`the-world/state.json`, `commodore/<id>/state.json`)와 레거시 저장 키를 안전하게 정리한다.
  * 음소거·BGM 등 기기 환경 설정과 다른 서버의 진행 데이터는 그대로 유지한다.
  */
-export function resetWorldProgressData(): void {
-  const { bucket, server } = resolveBucket();
+export function resetWorldProgressData(explicitServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(explicitServer);
   const prev = bucket.state;
   const affectedCommodoreIds = new Set<string>();
   for (const id of Object.keys(prev.commodoreGifts)) affectedCommodoreIds.add(id);
@@ -5572,6 +5705,8 @@ export function resetWorldProgressData(): void {
   for (const field of resetWorldFields) {
     bucket.worldFieldSeq[field] += 1;
   }
+  bucket.activityClearGen += 1;
+  const activityClearGen = bucket.activityClearGen;
   for (const commodoreId of affectedCommodoreIds) {
     for (const field of COMMODORE_WORLD_FIELDS) {
       bumpCommodoreWorldSeq(bucket, commodoreId, field);
@@ -5589,6 +5724,9 @@ export function resetWorldProgressData(): void {
     mailboxReadKeys: [],
     pinnedDestinations: [],
     focusTodaySessions: 0,
+    activityItems: {},
+    activityRecords: {},
+    activityNotes: {},
     districtNotes: {},
     villageBiomes: {},
     villageLandmarks: {},
@@ -5610,6 +5748,7 @@ export function resetWorldProgressData(): void {
       mailboxReadKeys: [],
       focusDailySessions: null,
     });
+    void clearWorldActivityStateOnServer(server, bucket, activityClearGen);
     for (const commodoreId of affectedCommodoreIds) {
       void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, {
         giftHat: null,
