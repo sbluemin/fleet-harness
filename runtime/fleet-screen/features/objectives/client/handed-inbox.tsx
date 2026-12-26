@@ -14,10 +14,12 @@ import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, reviewSubKey, steeredEdits } from "./followups.js";
 import { HandedActions } from "./handed-actions.js";
 import { getT } from "./i18n/index.js";
+import { ReviewSummary, reviewInfo } from "./swarm-review.js";
 import { LinkText } from "./link-text.js";
 import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
-export function HandedInboxDetail({ objectiveId, kind, language, onEnded }: {
+export function HandedInboxDetail({ objectiveId, kind, language, onEnded, summaryShown = false }: {
+  readonly summaryShown?: boolean;
   readonly objectiveId: string;
   readonly kind: Exclude<PersonHoldTarget, "followup">;
   readonly language: ConsoleLocale;
@@ -29,7 +31,7 @@ export function HandedInboxDetail({ objectiveId, kind, language, onEnded }: {
   if (!objective || objective.removed || !livePersonHold(objective, kind)) return null;
   return kind === "criteria"
     ? <CriteriaDetail objective={objective} language={language} onEnded={onEnded} />
-    : <ReviewDetail objective={objective} language={language} onEnded={onEnded} />;
+    : <ReviewDetail summaryShown={summaryShown} objective={objective} language={language} onEnded={onEnded} />;
 }
 
 async function holdPost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>): Promise<void> {
@@ -157,8 +159,9 @@ function CriteriaDetail({ objective, language, onEnded }: { readonly objective: 
   );
 }
 
-function ReviewDetail({ objective, language, onEnded }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly onEnded: (() => void) | undefined }) {
+function ReviewDetail({ objective, language, onEnded, summaryShown }: { readonly summaryShown: boolean; readonly objective: Objective; readonly language: ConsoleLocale; readonly onEnded: (() => void) | undefined }) {
   const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "review", onEnded);
+  const review = reviewInfo(objective);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
   const [picks, setPicks] = useState<ReadonlyMap<string, number>>(new Map());
@@ -176,6 +179,7 @@ function ReviewDetail({ objective, language, onEnded }: { readonly objective: Ob
   };
   return (
     <div className="commodore-person-inbox-detail">
+      {!summaryShown && review.compact && <ReviewSummary objective={objective} t={t} />}
       {selectable && candidates.length > 0 ? (
         <>
           <FollowupCandidateList
@@ -198,9 +202,9 @@ function ReviewDetail({ objective, language, onEnded }: { readonly objective: Ob
       <HandedActions key={objective.id} objectiveId={objective.id} target="review" busy={busy} error={error} t={t} onRun={guarded}
         hint={blocked
           ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
-          : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : t(reviewSubKey(objective.executionMode, "objectives.review.sub"))}
+          : selectable && chosen.length > 0 ? t("objectives.followup.sendSome", { k: chosen.length }) : review.compact ? "" : t(reviewSubKey(objective.executionMode, "objectives.review.sub"))}
       >
-        <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>{t("objectives.review.complete")}</button>
+        <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>{t(review.label)}</button>
       </HandedActions>
     </div>
   );

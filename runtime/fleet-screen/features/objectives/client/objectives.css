@@ -1128,6 +1128,30 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   overflow-wrap: anywhere;
 }
 
+.objectives-packet-submission,
+.objectives-packet-subblock .objectives-packet-evidence-btn {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-submission img {
+  display: block;
+  max-width: 100%;
+  max-height: 50dvh;
+  margin: var(--space-2) auto;
+}
+
+.objectives-packet-submission .objectives-shared-text-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+
+.objectives-packet-submission .objectives-result-markdown { max-height: 45dvh; }
+.objectives-packet-followup summary { cursor: pointer; width: fit-content; }
+.objectives-packet-followup p { white-space: pre-wrap; margin-block: var(--space-1); }
+
 .objectives-packet-linked-ask {
   display: flex;
   flex-wrap: wrap;

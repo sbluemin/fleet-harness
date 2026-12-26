@@ -42,6 +42,7 @@ import { graphMissionStates } from "./mission-states.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail } from "./handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
+import { ReviewFiles, ReviewSummary, reviewInfo } from "./swarm-review.js";
 import { LinkText } from "./link-text.js";
 import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import {
@@ -342,11 +343,13 @@ function DirectCriteriaAction({ objective, language }: {
 }
 
 /** hold 없이 awaitingReview만 켜진 목표를 실제 /objective/complete · /followup/discard 계약으로 완료. */
-function DirectReviewAction({ objective, language }: {
+export function DirectReviewAction({ objective, language, summaryShown = false }: {
+  readonly summaryShown?: boolean;
   readonly objective: Objective;
   readonly language: ConsoleLocale;
 }) {
   const t = getT(language);
+  const review = reviewInfo(objective);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
   const [picks, setPicks] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -380,7 +383,9 @@ function DirectReviewAction({ objective, language }: {
 
   return (
     <div className="commodore-person-inbox-detail">
-      <p className="objectives-packet-action-hint">{t("objectives.packet.directReviewHint")}</p>
+      {review.compact
+        ? !summaryShown && <ReviewSummary objective={objective} t={t} />
+        : <p className="objectives-packet-action-hint">{t("objectives.packet.directReviewHint")}</p>}
       {selectable && candidates.length > 0 ? (
         <>
           <FollowupCandidateList
@@ -410,7 +415,7 @@ function DirectReviewAction({ objective, language }: {
       <div className="group-card-foot">
         {error ? (
           <span className="group-card-error" role="alert">{error}</span>
-        ) : (
+        ) : review.compact && !blocked && !chosen.length ? null : (
           <span className="group-card-route">
             {blocked
               ? t(objective.criteriaProposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
@@ -420,7 +425,7 @@ function DirectReviewAction({ objective, language }: {
           </span>
         )}
         <button type="button" className="group-card-send" disabled={busy || blocked} aria-busy={busy || undefined} onClick={complete}>
-          {t("objectives.review.complete")}
+          {t(review.label)}
         </button>
       </div>
     </div>
@@ -628,7 +633,7 @@ export function DecisionPacket({
       const holdCount = livePersonHolds(liveObjective).length;
       const proposalCount = liveObjective.criteriaProposals.length;
       const awaitingReview = liveObjective.awaitingReview && !liveObjective.done;
-      const holdsCleared = prev.holdCount > 0 && holdCount === 0;
+      const holdsCleared = prev.holdCount > 0 && holdCount === 0 && !awaitingReview;
       const proposalsCleared = prev.holdCount === 0 && prev.proposalCount > 0 && proposalCount === 0 && !awaitingReview;
       const reviewCleared = prev.awaitingReview && !awaitingReview;
 
@@ -951,6 +956,7 @@ export function DecisionPacket({
 
   const hasDirectCriteriaAction = Boolean(objective && !criteriaHold && !objective.done && criteriaProposals.length > 0);
   const hasDirectReviewAction = Boolean(objective && !reviewHold && !followupHold && !objective.done && objective.awaitingReview);
+  const compactReview = objective && reviewInfo(objective).compact;
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
 
   return (
@@ -1013,6 +1019,15 @@ export function DecisionPacket({
           className={`objectives-packet-sec objectives-packet-reason-sec${activeHolds.length > 0 ? (reviewHold ? " is-review" : "") : fallbackBadgeKey === "objectives.packet.kind.review" ? " is-review" : ""}`}
           data-packet-section="reason"
         >
+          {compactReview ? (
+            <>
+              <h5 className="objectives-packet-sec-title">{t("objectives.packet.kind.review")}</h5>
+              <ReviewSummary objective={objective} t={t} />
+              {activeHolds.map((hold) => hold.reason && !objective.swarmReport?.summary.includes(hold.reason) ? (
+                <p key={hold.target} className="objectives-packet-hold-text"><LinkText text={hold.reason} /></p>
+              ) : null)}
+            </>
+          ) : <>
           <div className="objectives-packet-sec-head">
             <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.reason")}</h5>
             <div className="objectives-packet-badges">
@@ -1048,6 +1063,8 @@ export function DecisionPacket({
             <p className="objectives-packet-hold-text"><LinkText text={fallbackReason} /></p>
           )}
 
+          </>}
+
           {/* 이 목표에 연결된 열린 사령관 질문이 있으면 답변 폼 없이 1줄 요약 + 딥링크만 표시 */}
           {linkedAsks.map((linked) => (
             <div key={askStepKey(linked.commodoreId, linked.ask.id)} className="objectives-packet-linked-ask">
@@ -1066,6 +1083,7 @@ export function DecisionPacket({
           ))}
         </section>
 
+        {!compactReview && <>
         {/* ② 관련 임무 · 기준 · 봉인 증거 요약 */}
         <section className="objectives-packet-sec" data-packet-section="context">
           <div className="objectives-packet-sec-head">
@@ -1256,6 +1274,7 @@ export function DecisionPacket({
               <p className="objectives-packet-empty">{t("objectives.packet.evidenceEmpty")}</p>
             )}
           </div>
+          {objective && !results.length && <ReviewFiles objective={objective} t={t} />}
         </section>
 
         {/* ③ 자문 · 결정 맥락 */}
@@ -1359,6 +1378,8 @@ export function DecisionPacket({
           ) : null}
         </section>
 
+        </>}
+
         {/* ④ 바로 실행 버튼 (기존 서버 POST 액션만 사용 · 가짜 버튼 0개) */}
         <section className="objectives-packet-sec objectives-packet-action-sec" data-packet-section="action">
           <div className="objectives-packet-sec-head">
@@ -1383,7 +1404,7 @@ export function DecisionPacket({
                   <span className="objectives-packet-badge is-review">{t("objectives.packet.kind.review")}</span>
                 </div>
               ) : null}
-              <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} />
+              <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} summaryShown />
             </div>
           ) : null}
 
@@ -1411,7 +1432,7 @@ export function DecisionPacket({
 
           {hasDirectReviewAction && objective ? (
             <div className="objectives-packet-action-block">
-              <DirectReviewAction objective={objective} language={language} />
+              <DirectReviewAction objective={objective} language={language} summaryShown />
             </div>
           ) : null}
 
