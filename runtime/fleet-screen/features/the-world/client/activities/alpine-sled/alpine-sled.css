@@ -1,28 +1,33 @@
-/* 고산 눈썰매 출발·도착 오버레이 카드 (주행 중에는 열지 않는다). */
+/* 고산 눈썰매 출발·도착 오버레이 카드 (주행 중에는 열지 않는다).
+ * 온천·숨바꼭질 카드처럼 뒤쪽 고산 풍경과 제독이 흐려지지 않게 전면 블러 스크림 없이 우측에 띄운다. */
 
 .alpine-sled-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  background: var(--dialog-scrim);
-  backdrop-filter: var(--dialog-scrim-backdrop);
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: var(--space-5) var(--space-5) 168px;
+  pointer-events: none;
 }
 
 .alpine-sled-card {
-  width: min(440px, 100%);
+  width: min(392px, calc(100vw - 32px));
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-5);
-  border-radius: var(--radius-lg);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
   background: var(--surface-panel);
-  border: 1px solid var(--hairline-strong);
-  box-shadow: var(--shadow-soft);
+  border: 1px solid var(--surface-rim);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
   color: var(--text-primary);
+  pointer-events: auto;
 }
 
 .alpine-sled-header {

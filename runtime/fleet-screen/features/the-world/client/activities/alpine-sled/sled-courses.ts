@@ -295,9 +295,9 @@ export function sampleDownhillTrailPoint(s: number, side: number): {
   };
 }
 
-// ─── 서쪽 나무 활강로 (대피소 갈림길 → 서쪽 설원) ─────────────────────────
+// ─── 서쪽 나무 활강로 (대피소 갈림길 → 서쪽 들판) ─────────────────────────
 
-/** 활강로 수평 구간: 데크 출발(-75.0) → 활강 끝(-114.5) → 설원 완주 아치(-121.0). */
+/** 활강로 수평 구간: 데크 출발(-75.0) → 활강 끝(-114.5) → 들판 완주 아치(-121.0). */
 export const CHUTE_DECK_START_X = -75.0;
 export const CHUTE_DECK_END_X = -114.5;
 export const CHUTE_FINISH_X = -121.0;
@@ -307,9 +307,11 @@ export const CHUTE_FINISH_Z = -5.0;
 export const CHUTE_HALF_WIDTH = 1.65;
 export const CHUTE_SAFE_LATERAL = CHUTE_HALF_WIDTH - SLED_HALF_WIDTH - 0.27; // 0.90m
 
-/** 활강로 총 길이(m, 대피소 데크 진입~서쪽 설원 완주). */
+/** 활강로 완주 아치 거리(m, 대피소 데크 진입~서쪽 들판 완주 아치). */
 export const CHUTE_TOTAL_LENGTH = 58.0;
-/** 목재 활강로가 지면에 닿는 시점(m, 이후는 평탄 설원 감속 구간). */
+/** 완주 아치 통과 후 기둥을 완전히 벗어나 감속 정지할 수 있는 여유 활주 끝 거리(m). */
+export const CHUTE_RUNOUT_LENGTH = 67.5;
+/** 목재 활강로가 지면에 닿는 시점(m, 이후는 평탄 들판 감속 구간). */
 export const CHUTE_LANDING_DIST = 51.0;
 
 export interface ChuteSample {
@@ -322,12 +324,12 @@ export interface ChuteSample {
   readonly rightZ: number;
   readonly yaw: number;
   readonly grade: number;
-  /** 목재 활강로 위(true)인지 착지 후 평탄 설원(false)인지. */
+  /** 목재 활강로 위(true)인지 착지 후 평탄 들판(false)인지. */
   readonly onTrestle: boolean;
 }
 
 function evalChuteCenter(dist: number): { readonly lx: number; readonly lz: number; readonly y: number; readonly onTrestle: boolean } {
-  const d = clamp(dist, 0, CHUTE_TOTAL_LENGTH);
+  const d = clamp(dist, 0, CHUTE_RUNOUT_LENGTH);
   if (d <= CHUTE_LANDING_DIST) {
     const u = d / CHUTE_LANDING_DIST;
     const lx = CHUTE_DECK_START_X + (CHUTE_DECK_END_X - CHUTE_DECK_START_X) * u;
@@ -338,6 +340,7 @@ function evalChuteCenter(dist: number): { readonly lx: number; readonly lz: numb
     const y = 37.3 * (1 - drop) + 0.62 * drop;
     return { lx, lz, y, onTrestle: true };
   }
+  // 착지점(-114.5, -4.4)에서 완주 아치(-121.0, -5.0)를 지나 평탄 들판 여유 활주 구간까지 같은 방향으로 이어진다.
   const v = (d - CHUTE_LANDING_DIST) / (CHUTE_TOTAL_LENGTH - CHUTE_LANDING_DIST);
   const lx = CHUTE_DECK_END_X + (CHUTE_FINISH_X - CHUTE_DECK_END_X) * v;
   const lz = CHUTE_DECK_END_Z + (CHUTE_FINISH_Z - CHUTE_DECK_END_Z) * v;
@@ -346,9 +349,13 @@ function evalChuteCenter(dist: number): { readonly lx: number; readonly lz: numb
 }
 
 export function sampleChutePoint(dist: number, lateral = 0): ChuteSample {
-  const c = evalChuteCenter(dist);
-  const ahead = evalChuteCenter(Math.min(CHUTE_TOTAL_LENGTH, dist + 0.8));
-  const behind = evalChuteCenter(Math.max(0, dist - 0.8));
+  const d = clamp(dist, 0, CHUTE_RUNOUT_LENGTH);
+  const c = evalChuteCenter(d);
+  // 구간 끝에서도 ahead !== behind 를 보장해 진행 방향 yaw가 0으로 꺾이지 않게 한다.
+  const aheadDist = Math.min(CHUTE_RUNOUT_LENGTH, Math.max(1.6, d + 0.8));
+  const behindDist = Math.max(0, Math.min(CHUTE_RUNOUT_LENGTH - 1.6, d - 0.8));
+  const ahead = evalChuteCenter(aheadDist);
+  const behind = evalChuteCenter(behindDist);
   const dx = ahead.lx - behind.lx;
   const dz = ahead.lz - behind.lz;
   const horiz = Math.hypot(dx, dz) || 1;
@@ -395,7 +402,7 @@ export const SLED_GATES: readonly SledGateSpec[] = [
   { id: "arch-gate", mode: "trail", at: 195, side: 0, tone: "blue" },
   { id: "cairn-inner-gate", mode: "trail", at: 134, side: 1.95, tone: "blue" },
   { id: "bridge-gate", mode: "trail", at: 72, side: 0, tone: "blue" },
-  // 서쪽 활강로 (대피소 갈림길 → 서쪽 설원)
+  // 서쪽 활강로 (대피소 갈림길 → 서쪽 들판)
   { id: "chute-entry", mode: "chute", at: 7, side: 0, tone: "red" },
   { id: "chute-mid", mode: "chute", at: 28, side: 0, tone: "red" },
   { id: "chute-landing", mode: "chute", at: 49, side: 0, tone: "red" },

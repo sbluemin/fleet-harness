@@ -304,7 +304,7 @@ function addWestTimberChute(b: PaintedMeshBuilder, groundAt: (x: number, z: numb
     entry.y,
   );
 
-  // 서쪽 설원 도착 아치
+  // 서쪽 들판 도착 아치
   const finish = sampleChutePoint(CHUTE_TOTAL_LENGTH, 0);
   addBannerArch(
     b,
@@ -363,7 +363,7 @@ export function buildAlpineSledCourseGeometry(groundAt: (lx: number, lz: number)
   const mainBranchRight = besideTrail(260, 2.6);
   addBannerArch(b, mainBranchLeft, mainBranchRight, 3.1, groundAt, FLAG_BLUE, GOLD);
 
-  // 3) 서쪽 나무 활강로 + 서쪽 설원 도착 아치
+  // 3) 서쪽 나무 활강로 + 서쪽 들판 도착 아치
   addWestTimberChute(b, groundAt);
 
   // 4) 산길 주요 굽이 슬라롬 깃발

@@ -16,6 +16,7 @@ import type {
 } from "../activity-contract.js";
 import {
   CHUTE_LANDING_DIST,
+  CHUTE_RUNOUT_LENGTH,
   CHUTE_SAFE_LATERAL,
   CHUTE_TOTAL_LENGTH,
   SLED_FORK_CAPTURE_MAX_S,
@@ -122,8 +123,62 @@ export function computeSledScore(summary: {
 }
 
 /**
+ * 서쪽 목재 활강로에서 카메라가 언덕 끝이나 급경사 구조물 밑으로 들어가지 않도록
+ * 현재 위치 뒤쪽 활강로 바닥(+난간·여유 고도)과 경사를 모두 넘는 최소 추격 카메라 피치(rad)를 계산한다.
+ */
+export function computeChuteClearancePitch(
+  chuteDist: number,
+  camDist: number,
+  targetHeight: number,
+): number {
+  const cur = sampleChutePoint(chuteDist, 0);
+  const targetY = cur.y + SLED_SEAT_HEIGHT_OFFSET + targetHeight;
+  let required = 0.26;
+
+  // 뒤쪽 활강로 바닥·가드레일(+2.1m 시야 여유)을 가로막지 않도록 8개 지점의 시선각을 확인한다.
+  const lookback = Math.min(chuteDist, camDist + 2.5);
+  if (lookback > 0.8) {
+    const samples = 8;
+    for (let i = 1; i <= samples; i += 1) {
+      const d = Math.max(0, chuteDist - (lookback * i) / samples);
+      const pt = sampleChutePoint(d, 0);
+      const horiz = Math.hypot(pt.lx - cur.lx, pt.lz - cur.lz);
+      if (horiz < 0.7) continue;
+      // 착지 후 평탄 들판 구간에서는 아치 기둥 위를 굳이 과도하게 올려다보지 않도록 서서히 여유를 낮춘다.
+      // 썰매 바로 뒤에서는 가드레일(+0.46m) 여유만 요구하고, 카메라 위치에 가까울수록 +2.25m까지 선형으로 높여
+      // 평탄 진입 데크에서 피치가 갑자기 튀지 않게 한다.
+      const frac = clamp(horiz / Math.max(2.5, camDist), 0, 1);
+      const deckClearance = pt.onTrestle ? 1.10 + 1.15 * frac : 0.90 + 0.55 * frac;
+      const pitchNeeded = Math.atan2(pt.y + deckClearance - targetY, horiz);
+      if (pitchNeeded > required) required = pitchNeeded;
+    }
+  }
+
+  // 급경사 구간에서는 순간 경사각보다 최소 0.22 rad(~12.6°) 위에서 내려다보게 유지한다.
+  const behindGrade = sampleChutePoint(Math.max(0, chuteDist - 2.0), 0).grade;
+  const maxLocalGrade = Math.max(cur.grade, behindGrade);
+  if (maxLocalGrade > 0.15) {
+    const slopePitch = Math.atan(maxLocalGrade) + 0.22;
+    if (slopePitch > required) required = slopePitch;
+  }
+
+  // 언덕 끝(d=5..12m)으로 떨어지기 직전 시점이 튀지 않도록 부드럽게 선제 상승시킨다.
+  if (chuteDist > 2 && chuteDist < 14) {
+    const ahead = sampleChutePoint(Math.min(CHUTE_LANDING_DIST, chuteDist + 6.5), 0);
+    if (ahead.grade > 0.25) {
+      const t = clamp((chuteDist - 2) / 10, 0, 1);
+      const anticipate = 0.28 + Math.atan(ahead.grade) * 0.42 * (t * t * (3 - 2 * t));
+      if (anticipate > required) required = anticipate;
+    }
+  }
+
+  return clamp(required, 0.24, 1.24);
+}
+
+/**
  * 속도와 경사에 맞춘 동적 추격 카메라 값 계산.
- * 산길 위 5m 깃발 줄 아래로 통과하도록 카메라 상대 고도(`targetHeight + dist * sin(pitch)`)를 약 3.3m 이하로 유지한다.
+ * - 산길 본선은 위 5m 깃발 줄 아래로 통과하도록 지면 대비 카메라 고도를 약 3.4m 이하로 유지한다.
+ * - 서쪽 활강로는 급경사 구조물 위로 항상 시야가 열리도록 `chutePitchOverride`를 반영한다(저모션 포함).
  */
 export function computeSledCamera(
   speed: number,
@@ -131,31 +186,44 @@ export function computeSledCamera(
   onChute: boolean,
   braking: boolean,
   reducedMotion: boolean,
+  chutePitchOverride?: number,
 ): WorldRideCameraSpec {
   const speedRatio = clamp(speed / 22, 0, 1);
   if (reducedMotion) {
     return {
-      dist: 7.4,
-      pitch: 0.26,
+      dist: onChute ? 7.6 : 7.4,
+      pitch: onChute ? clamp(chutePitchOverride ?? 0.28, 0.26, 1.24) : 0.26,
       fov: 48,
-      followYawStrength: 4.0,
-      targetHeight: 0.95,
+      followYawStrength: onChute ? 5.5 : 4.0,
+      targetHeight: onChute ? 1.04 : 0.95,
     };
   }
-  const baseDist = onChute ? lerp(7.8, 9.2, speedRatio) : lerp(7.0, 8.6, speedRatio);
+  const baseDist = onChute ? lerp(7.4, 8.2, speedRatio) : lerp(7.0, 8.6, speedRatio);
   const dist = braking ? baseDist - 0.45 : baseDist;
-  // 지면 대비 카메라 고도 = seatHeight + targetHeight + dist * sin(pitch) <= 0.30 + 0.95 + 8.6 * 0.25 ≈ 3.4m (< 5m 깃발 줄)
-  const basePitch = onChute ? lerp(0.24, 0.19, speedRatio) : lerp(0.28, 0.21, speedRatio);
+  if (onChute) {
+    const pitch = clamp(chutePitchOverride ?? 0.28, 0.24, 1.24);
+    const baseFov = lerp(48, 58, speedRatio);
+    const fov = braking ? Math.max(46, baseFov - 2.0) : baseFov;
+    return {
+      dist,
+      pitch,
+      fov,
+      followYawStrength: 6.2,
+      targetHeight: 1.04,
+    };
+  }
+  // 산길 본선: 지면 대비 카메라 고도 = seatHeight + targetHeight + dist * sin(pitch) <= 0.30 + 0.90 + 8.6 * 0.25 ≈ 3.35m (< 5m 깃발 줄)
+  const basePitch = lerp(0.28, 0.21, speedRatio);
   const pitch = clamp(basePitch - Math.max(0, grade - 0.22) * 0.14, 0.16, 0.29);
-  const baseFov = onChute ? lerp(48, 59, speedRatio) : lerp(46, 56, speedRatio);
+  const baseFov = lerp(46, 56, speedRatio);
   const fov = braking ? Math.max(45, baseFov - 2.5) : baseFov;
-  const followYawStrength = onChute ? 6.0 : lerp(3.6, 5.4, speedRatio);
+  const followYawStrength = lerp(3.6, 5.4, speedRatio);
   return {
     dist,
     pitch,
     fov,
     followYawStrength,
-    targetHeight: onChute ? 0.98 : 0.90,
+    targetHeight: 0.90,
   };
 }
 
@@ -175,6 +243,7 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
   let roll = 0;
   let pitch = 0;
   let smoothYawOffset = 0;
+  let smoothChuteCamPitch = 0.28;
   let finished = false;
   let finishEmitted = false;
   let forkMainPassed = false;
@@ -203,7 +272,7 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
       roll: reducedMotion ? roll * 0.35 : roll,
       pitch: reducedMotion ? pitch * 0.45 : pitch,
       playerPose: "sit",
-      camera: computeSledCamera(speed, grade, mode === "chute", braking, reducedMotion),
+      camera: computeSledCamera(speed, grade, mode === "chute", braking, reducedMotion, smoothChuteCamPitch),
     };
   }
 
@@ -357,6 +426,7 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
       ) {
         mode = "chute";
         chuteDist = 0.8;
+        smoothChuteCamPitch = 0.28;
         lateral = clamp((SLED_FORK_S - trailS) * 0.12, -0.45, 0.45);
         lateralVel = 0;
         speed = Math.max(speed, 7.2);
@@ -414,7 +484,8 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
       const slopeSin = sample.grade / Math.hypot(1, sample.grade);
       const maxSpd = input.boost ? CHUTE_BOOST_MAX_SPEED : CHUTE_MAX_SPEED;
       if (finished) {
-        speed = Math.max(0, speed - 13.5 * dt);
+        // 완주 아치(58m) 통과 후 기둥을 완전히 벗어나 들판에 여유 있게 정지하도록 완만히 감속한다.
+        speed = Math.max(0, speed - 18.0 * dt);
       } else if (braking) {
         speed = Math.max(0, speed - (BRAKE_DECEL + 2.5) * Math.abs(forward) * dt);
       } else {
@@ -430,7 +501,7 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
       }
 
       const prevDist = chuteDist;
-      chuteDist = Math.min(CHUTE_TOTAL_LENGTH + 2.0, chuteDist + speed * dt);
+      chuteDist = Math.min(CHUTE_RUNOUT_LENGTH, chuteDist + speed * dt);
       if (speed > topSpeed) topSpeed = speed;
 
       for (const gate of SLED_GATES) {
@@ -459,8 +530,15 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
 
       const nextSample = sampleChutePoint(chuteDist, lateral);
       const worldPos = toWorldAlpine(nextSample.lx, nextSample.lz);
-      // 목재 활강로 구간은 구조물 바닥 높이, 착지 후 서쪽 설원은 실제 지면 높이를 따른다.
+      // 목재 활강로 구간은 구조물 바닥 높이, 착지 후 서쪽 들판은 실제 지면 높이를 따른다.
       const surfaceY = nextSample.onTrestle ? nextSample.y : Math.max(nextSample.y, env.getGroundHeight(worldPos.x, worldPos.z));
+      const desiredCamDist = reducedMotion ? 7.6 : lerp(7.4, 8.2, clamp(speed / 22, 0, 1));
+      const targetChutePitch = computeChuteClearancePitch(chuteDist, desiredCamDist, 1.04);
+      const pitchRate =
+        targetChutePitch > smoothChuteCamPitch
+          ? (reducedMotion ? 6.5 : 9.0)
+          : (reducedMotion ? 3.5 : 4.8);
+      smoothChuteCamPitch = lerp(smoothChuteCamPitch, targetChutePitch, 1 - Math.exp(-pitchRate * dt));
       const targetYawOff = clamp(-lateralVel * 0.05, -0.26, 0.26);
       smoothYawOffset = lerp(smoothYawOffset, targetYawOff, 1 - Math.exp(-10 * dt));
       const targetRoll = clamp(lateralVel * 0.06, -0.30, 0.30);
@@ -484,8 +562,8 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
   }
 
   /**
-   * 도착 지점·중간 정지 어느 상황에서 내려도 걸을 수 있는 평탄 산길/설원 좌표를 돌려준다.
-   * 서쪽 목재 활강로 공중 구간에서 중도 하차할 경우 대피소 선반(초반) 또는 서쪽 설원(중후반)으로 안전하게 복귀한다.
+   * 도착 지점·중간 정지 어느 상황에서 내려도 걸을 수 있는 평탄 산길/들판 좌표를 돌려준다.
+   * 서쪽 목재 활강로 공중 구간에서 중도 하차할 경우 대피소 선반(초반) 또는 서쪽 들판(중후반)으로 안전하게 복귀한다.
    */
   function computeSafeDismount(env?: Pick<WorldRideEnvironment, "isWalkable">): {
     readonly x: number;
@@ -498,7 +576,11 @@ export function createSledSimulation(initialRouteId: SledRouteId): SledSimulatio
         const w = toWorldAlpine(deck.lx, deck.lz);
         return { x: w.x, z: w.z, yaw: deck.yaw };
       }
-      const landing = sampleChutePoint(Math.max(CHUTE_LANDING_DIST + 2.5, chuteDist), 0);
+      // 완주 아치(58m) 기둥을 완전히 벗어난 서쪽 들판(>= 64m) 또는 착지 직후 평지에 내린다.
+      const dismountDist = chuteDist >= CHUTE_TOTAL_LENGTH - 1.5
+        ? Math.max(CHUTE_TOTAL_LENGTH + 6.0, Math.min(CHUTE_RUNOUT_LENGTH, chuteDist))
+        : Math.max(CHUTE_LANDING_DIST + 2.5, chuteDist);
+      const landing = sampleChutePoint(dismountDist, 0);
       const w = toWorldAlpine(landing.lx, landing.lz);
       return { x: w.x, z: w.z, yaw: landing.yaw };
     }
