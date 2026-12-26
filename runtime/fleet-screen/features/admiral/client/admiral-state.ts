@@ -629,8 +629,8 @@ function shouldResetLiveForTranscript(live: AdmiralLiveStream, entry: AdmiralTra
   return true;
 }
 
-/** 서버가 알린 입안에 맞춘 무대 상태. 들어가 있던 입안이 끝났거나 다른 입안으로 바뀌면 대화로 돌아간다. */
-function planStageFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
+/** 서버가 알린 입안에 맞춘 상태. 들어가 있던 입안이 끝났거나 다른 입안으로 바뀌면 대화로 돌아간다. */
+function planChangeFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
   const prevPlanId = snapshot.state?.planning?.id ?? null;
   return {
     ...(nextPlanId === null ? { planError: null, planWaitingSince: null } : {}),
@@ -658,7 +658,7 @@ function handleAdmiralEvent(raw: unknown): void {
         loaded: true,
         error: null,
         taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.state.tasks),
-        ...planStageFor(event.state.planning?.id ?? null),
+        ...planChangeFor(event.state.planning?.id ?? null),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
       scheduleAutoSettleIfComplete(event.state);
@@ -829,7 +829,7 @@ function handleAdmiralEvent(raw: unknown): void {
         ...(nextPlan ? { planning: nextPlan } : {}),
         updatedAt: Date.now(),
       };
-      update({ state: nextState, ...planStageFor(nextPlan?.id ?? null) });
+      update({ state: nextState, ...planChangeFor(nextPlan?.id ?? null) });
       break;
     }
     case "approvals": {
@@ -916,7 +916,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       loading: false,
       error: null,
       taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, state.tasks),
-      ...planStageFor(state.planning?.id ?? null),
+      ...planChangeFor(state.planning?.id ?? null),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
     scheduleAutoSettleIfComplete(state);
