@@ -465,6 +465,13 @@
   .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100 * var(--admiral-chat-vh, 1vh) - 298px)); }
 }
 
+/* 가장 작은 창에서도 돌려주기와 완료가 한 줄에 서서 처음부터 보인다. */
+@container companion-chat (max-width: 400px) and (max-height: 560px) {
+  .companion-notice-cards-list .approval-card { padding-inline: 8px; }
+  .companion-notice-cards-list .group-card-foot { gap: 4px; }
+  .companion-notice-cards-list .group-card-send { padding-inline: 7px; }
+}
+
 @media (forced-colors: active) {
   .companion-notice-cards-list > :focus { outline: 2px solid Highlight; outline-offset: -2px; }
 }

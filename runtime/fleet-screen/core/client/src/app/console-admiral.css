@@ -143,6 +143,10 @@
   --context-rail-ink: color-mix(in oklab, var(--conversation-accent, var(--text-secondary)) 70%, var(--text-primary));
 }
 
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .avatar-context-trigger .conversation-pill-title.is-avatar-tone {
+  color: var(--context-rail-ink);
+}
+
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .workspace-avatar-panel {
   --conversation-add-ink: var(--conversation-accent);
 }

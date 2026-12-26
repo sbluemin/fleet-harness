@@ -270,6 +270,8 @@
   .companion-partner-host { padding: 0 78px 0 40px; }
   .companion-partner.conversation-avatar-header { flex: 0 1 auto; flex-direction: row; align-items: flex-start; }
   .companion-partner > .conversation-pill.avatar-context-trigger { --context-pill-cap: 180px; flex: 0 1 auto; margin: 9px 0 0 -6px; padding-left: 11px; }
+  /* 몇 명인지는 받는 사람 줄이 늘 알린다. 좁은 이름표는 이름에 쓴다. */
+  .companion-partner .avatar-context-count { display: none; }
   .companion-partner-side.is-back { top: 47px; left: -30px; width: 30px; height: 30px; }
   .companion-partner-side.is-wait { top: 44px; left: 80px; }
   .companion-partner-side.is-wait > button:first-child { width: 32px; height: 32px; }
