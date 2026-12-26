@@ -144,7 +144,7 @@ export function createPlanCouncil(deps: PlanCouncilDeps) {
   const speak = (current: Round, commodoreId: string, from: string, ask: string) => {
     const plan = planOf(current.planId)!;
     const said = plan.talk.filter((line) => line.status === undefined && line.text)
-      .map((line) => ({ id: line.id, speaker: speakerOf(line), ...(line.to ? { to: nameOf(line.to) } : {}), text: line.text }));
+      .map((line) => ({ id: line.id, by: line.by, speaker: speakerOf(line), ...(line.to ? { to: nameOf(line.to) } : {}), text: line.text }));
     current.count += 1;
     current.turns.set(commodoreId, (current.turns.get(commodoreId) ?? 0) + 1);
     const lineId = deps.plans.say(current.planId, { by: "commodore", commodoreId, text: "", status: "thinking" })!;

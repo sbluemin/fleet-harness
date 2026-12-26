@@ -1640,8 +1640,12 @@ describe("Commodore speech on deck", () => {
     for (let line = 0; line < 7; line += 1) deck.store.transcriptAppend("gull", { kind: "message", text: `Note ${line}` });
     deck.store.transcriptAppend("gull", { kind: "message", text: "Leave Friday alone" });
     const { speakOnDeck, isolated, costs, inOwnContext } = speech(deck, "claude-sonnet");
-    // A short follow-up leans on the line before it, so the memory nearest that line rides along.
-    const said = [{ id: "l1", speaker: "Gull", text: "The coupon comes first." }, { id: "l2", speaker: "Admiral", text: turn().ask }];
+    // A short follow-up leans on what a Commodore last said, not on Admiral closing the talk after it.
+    const said = [
+      { id: "l1", by: "commodore", speaker: "Gull", text: "The coupon comes first." },
+      { id: "l2", by: "admiral", speaker: "Admiral", text: "The refund stays as planned." },
+      { id: "l3", by: "person", speaker: "The person", text: turn().ask },
+    ];
     const spoken = speakOnDeck("gull", turn({ said }), new AbortController().signal);
     await vi.advanceTimersByTimeAsync(0);
     expect(isolated[0]!.prompt).toContain("postcode box was empty");
