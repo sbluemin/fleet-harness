@@ -20,6 +20,10 @@ export function createChromeRecorder(host: FleetChromeHost) {
       const [major = 0, minor = 0, patch = 0] = (host.status().version ?? "").split(".").map(Number);
       if (!(major > 0 || minor > 1 || (minor === 1 && patch >= 10))) throw new Error("record_update_chrome_extension");
       const result = await host.run({ ...request, action: "record_frame", input: { tabId, controlId, region } });
+      if (result.error === "response_too_large") throw new Error("record_too_large");
+      if (result.error && !["chrome_tab_outside_group", "record_chrome_access_lost", "tab_required", "tab_closed", "tab_not_found"].includes(result.error)) {
+        throw new Error("record_capture_failed");
+      }
       const frame = result.value as { data?: unknown; controlId?: unknown } | undefined;
       if (result.error || typeof frame?.data !== "string" || typeof frame.controlId !== "string"
         || (controlId && frame.controlId !== controlId)) throw new Error("record_chrome_access_lost");

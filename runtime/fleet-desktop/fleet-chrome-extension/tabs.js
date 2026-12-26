@@ -75,6 +75,7 @@ let lastActiveGroupTitle = null;
 
 /** Per-chromeTabId promise tail to serialize concurrent operations on the same tab. */
 const tabQueues = new Map();
+const captureQueues = new Map();
 const groupQueues = new Map();
 const batches = new Set();
 
@@ -815,7 +816,7 @@ async function handleRecordFrame(caller, input) {
       throw new Error("record_chrome_access_lost");
     }
   }
-  return withQueue(tabQueues, tab.id, async () => {
+  return withQueue(captureQueues, tab.id, async () => {
     await check();
     const { data } = await runAction(tab.id, "capture", { region: input.region, hideOverlay: true });
     await check();
@@ -834,7 +835,7 @@ async function handlePageAction(caller, action, input) {
   const { rec, tab } = await resolveTargetTab(caller, input);
   assertTabControlAvailable(tab.id, owner, participant);
 
-  return withQueue(tabQueues, tab.id, async () => {
+  const perform = async () => {
     if (input.groupTitle) {
       assertPageSelected(caller, rec, tab);
       await ensureAiGroupForTab(caller, input, rec);
@@ -882,7 +883,13 @@ async function handlePageAction(caller, action, input) {
 
     await persistSessionState();
     return value;
-  });
+  };
+
+  // Recording keeps sampling during input and waits. Queue competing
+  // screenshots before acquiring control so hidden CSS cannot affect them.
+  const takesShot = action === "capture" || (action === "act" && input.observe === "screenshot")
+    || (action === "computer" && ["screenshot", "zoom"].includes(input.action));
+  return withQueue(tabQueues, tab.id, () => takesShot ? withQueue(captureQueues, tab.id, perform) : perform());
 }
 
 async function handleBatch(caller, input, batch) {

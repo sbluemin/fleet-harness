@@ -197,12 +197,13 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "capture",
-    description: `JPEG screenshot (optional [x,y,w,h] region). For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
+    description: `JPEG screenshot (optional [x,y,w,h] region in viewport CSS pixels). hideOverlay:true omits Fleet controls. For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
     parameters: {
       type: "object",
       properties: {
         tabId: TAB_ID,
         render: { type: "boolean" },
+        hideOverlay: { type: "boolean" },
         region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
       },
       additionalProperties: false,
@@ -807,9 +808,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       combinedSignal.throwIfAborted();
       const inShared = sharedGroup.holds(caller.participant);
       // Restricted for everyone, so an agent cannot move a user tab where other commodores reach it.
-      const group = inShared
-        ? { owner: sharedKey(), groupKey: sharedKey(), groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
-        : { owner: caller.owner, groupKey: caller.groupKey, groupLabel: caller.groupLabel, restrictToGroup: caller.restrictToGroup };
+      const group = commandGroup(caller, inShared);
       const result = await runWithTabReuse((action, input) => {
         combinedSignal.throwIfAborted();
         return deps.chrome.run({ action, input, participant: caller.participant, ...group },
@@ -851,15 +850,19 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     }
   };
 
+  function commandGroup(caller: ChromeCaller, inShared: boolean) {
+    return inShared
+      ? { owner: sharedKey(), groupKey: sharedKey(), groupLabel: language() === "ko" ? "공용" : "Shared", restrictToGroup: true }
+      : { owner: caller.owner, groupKey: caller.groupKey, groupLabel: caller.groupLabel, restrictToGroup: caller.restrictToGroup };
+  }
+
   // Pin the same trusted group as ordinary actions. Entering/leaving shared
   // mode releases live control, so the extension also invalidates the frame source.
   function recording(caller: ChromeCaller | null, tabId?: string): ChromeRecording {
     if (!caller || sharedGroup.lost(caller.participant)) throw new Error("record_chrome_access_required");
     const { participant } = caller;
     const shared = sharedGroup.holds(participant);
-    const group = shared
-      ? { owner: sharedKey(), groupKey: sharedKey(), restrictToGroup: true }
-      : { owner: caller.owner, groupKey: caller.groupKey, restrictToGroup: caller.restrictToGroup };
+    const group = commandGroup(caller, shared);
     return async (command, signal) => {
       if (command.action !== "cancel" && (sharedGroup.lost(participant) || sharedGroup.holds(participant) !== shared)) {
         throw new Error("record_chrome_access_required");

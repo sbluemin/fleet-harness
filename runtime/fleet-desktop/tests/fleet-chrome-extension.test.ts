@@ -73,7 +73,7 @@ async function worker() {
       update: async (id: number, info: { title: string }) => { groups.set(id, { id, ...info }); },
     },
     storage: { session: { get: async () => saved, set: async (value: object) => { saved = structuredClone(value); } } },
-    scripting: { executeScript },
+    scripting: { executeScript, insertCSS: vi.fn(), removeCSS: vi.fn() },
     debugger: { attach, detach, sendCommand, onEvent: { addListener(fn: typeof emit) { emit = fn; } } },
   });
   // @ts-expect-error The MV3 worker runs directly as JavaScript in Chrome.
@@ -294,6 +294,15 @@ it("enforces group boundaries on lists, opaque ids, batch steps and live tab mov
   expect(await agent("preview")).toBeNull();
   await expect(agent("read_console_messages")).rejects.toThrow("chrome_tab_outside_group");
   expect((await agent("tabs_context")).currentTabId).toBeNull();
+  for (const caller of [agent, w.as(commander)]) {
+    await expect(caller("record_frame", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
+  }
+  await leader("tabs_select", { tabId: mine.tabId });
+  await expect(agent("record_frame", { tabId: mine.tabId })).rejects.toThrow("record_chrome_access_lost");
+  const { controlId } = await leader("record_frame", { tabId: mine.tabId });
+  await leader("release");
+  await leader("tabs_select", { tabId: mine.tabId });
+  await expect(leader("record_frame", { tabId: mine.tabId, controlId })).rejects.toThrow("record_chrome_access_lost");
   // A new physical group cannot grant access to another group's AI tab.
   w.tabs.get(2)!.groupId = w.tabs.get(1)!.groupId;
   await expect(agent("tabs_select", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
