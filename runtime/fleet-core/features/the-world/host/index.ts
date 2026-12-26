@@ -260,5 +260,3 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     },
   };
 }
-
-export type TheWorldFeature = ReturnType<typeof createTheWorldFeature>;
