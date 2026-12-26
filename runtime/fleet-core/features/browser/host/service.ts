@@ -5770,7 +5770,14 @@ export class BrowserService {
             const r = this.getBoundingClientRect();
             x = r.left + (x + this.clientLeft) * r.width / this.offsetWidth;
             y = r.top + (y + this.clientTop) * r.height / this.offsetHeight;
-            if (this.ownerDocument.elementFromPoint(x, y) !== this) return null;
+            let hit = this.ownerDocument.elementFromPoint(x, y);
+            const roots = [];
+            for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) roots.unshift(root);
+            for (const root of roots) {
+              if (hit !== root.host) return null;
+              hit = root.elementFromPoint(x, y);
+            }
+            if (hit !== this) return null;
             const vv = window.visualViewport;
             return { x: x - (vv?.offsetLeft || 0), y: y - (vv?.offsetTop || 0), scale: vv?.scale || 1 };
           }`,
