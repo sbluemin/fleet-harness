@@ -977,7 +977,7 @@ export function CommandBoardStage() {
   }, [activeServer, firstRequest, listedCount]);
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
-  const boardOpenAsks = board.openAsks;
+  const boardOpenAsks = board.openAsks ?? [];
   // 질문은 카드에 연결만 한다. 대기함에서는 같은 질문을 별도 항목으로 한 번만 센다.
   const asksByCard = useMemo(() => {
     const grouped = new Map<string, CommandBoardOpenAsk[]>();
@@ -2408,7 +2408,10 @@ export function CommandBoardStage() {
                         ? t("commandBoard.triage.dockFilteredAria", { shown: filteredTriageTotal, total: unfilteredTriageTotal })
                         : undefined
                     }
-                    onClick={() => setCommandBoardViewMode("triage")}
+                    onClick={() => {
+                      if (!inTriage) setCommandBoardSelectedCardId(null, activeServer);
+                      setCommandBoardViewMode("triage");
+                    }}
                   >
                     <InboxGlyph />
                     <span>{t("commandBoard.view.triage")}</span>
