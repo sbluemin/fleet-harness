@@ -97,7 +97,9 @@ export function createConsoleIsolatedAgentHost(deps: ConsoleResidentAgentDeps): 
     ) {
       throw new Error("isolated_options_invalid");
     }
-    const scratch = await fs.mkdtemp(path.join(tmpdir(), "fleet-commodore-memory-"));
+    // 남은 폴더가 누구의 것인지 이름으로 알아본다.
+    const owner = /^commodore-(?:deck|memory)/u.exec(options.sessionName ?? "")?.[0] ?? "isolated";
+    const scratch = await fs.mkdtemp(path.join(tmpdir(), `fleet-${owner}-`));
     return { cwd: scratch, resident: false, isolateTools: true, release: () => fs.rm(scratch, { recursive: true, force: true }) };
   });
   return {

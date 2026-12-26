@@ -21,11 +21,6 @@
   -webkit-app-region: no-drag;
 }
 
-/* 조타 줄의 빈틈을 누르면 아래 캔버스 대신 팝오버의 이동 손잡이가 입력을 받는다. */
-.console-admiral-popover .admiral-stage-helm {
-  pointer-events: auto;
-}
-
 .console-admiral-popover[data-gesture] {
   user-select: none;
 }
@@ -79,17 +74,17 @@
   --composer-ref-rose: var(--id-rose);
   --composer-ref-indigo: var(--id-indigo);
   /* 전권 위임·작전 입안을 고른 입력창. 면과 글자만 잇고 둘레를 도는 테두리 연출은 입력창이 그린다. */
-  --admiral-stage-strong: var(--text-primary);
-  --admiral-stage-mid: var(--text-secondary);
-  --admiral-stage-deck-bg: var(--surface-capsule);
-  --admiral-stage-deck-auto-bg: color-mix(in oklab, var(--warn) 8%, var(--surface-capsule));
-  --admiral-stage-deck-rim: var(--surface-capsule-rim);
-  --admiral-stage-deck-inner-rim: var(--hairline);
-  --admiral-stage-deck-auto-rim: color-mix(in oklab, var(--warn) 34%, var(--hairline));
-  --admiral-stage-deck-shadow: var(--shadow-soft);
-  --admiral-stage-deck-wash: color-mix(in oklab, var(--text-primary) 8%, transparent);
-  --admiral-stage-plan-chip-bg: var(--text-primary);
-  --admiral-stage-plan-chip-ink: var(--text-on-brass);
+  --admiral-composer-strong: var(--text-primary);
+  --admiral-composer-mid: var(--text-secondary);
+  --admiral-composer-deck-bg: var(--surface-capsule);
+  --admiral-composer-deck-auto-bg: color-mix(in oklab, var(--warn) 8%, var(--surface-capsule));
+  --admiral-composer-deck-rim: var(--surface-capsule-rim);
+  --admiral-composer-deck-inner-rim: var(--hairline);
+  --admiral-composer-deck-auto-rim: color-mix(in oklab, var(--warn) 34%, var(--hairline));
+  --admiral-composer-deck-shadow: var(--shadow-soft);
+  --admiral-composer-deck-wash: color-mix(in oklab, var(--text-primary) 8%, transparent);
+  --admiral-composer-plan-chip-bg: var(--text-primary);
+  --admiral-composer-plan-chip-ink: var(--text-on-brass);
   isolation: isolate;
   background: none;
 }

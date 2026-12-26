@@ -19,7 +19,7 @@ import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-con
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { ADMIRAL_API_PATHS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralWaysPlacement, CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import "../styles/theme.css";
 import "../styles/layout.css";
@@ -36,6 +36,7 @@ import { connectWorldStoreEvents } from "../../../../features/the-world/client/w
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
@@ -161,6 +162,26 @@ export interface CompanionChatTarget {
   readonly ways?: AdmiralWaysPlacement | null;
   /** `card`가 여기서 잰 높이로 정해졌다. */
   readonly measured?: boolean;
+  /** 작전 입안의 갑판이 설 자리. */
+  readonly deck?: CompanionDeckPlace | null;
+}
+
+/** 창은 작업 영역을 모두 덮는다. */
+export interface CompanionDeckPlace {
+  readonly area: CompanionBounds;
+  readonly anchor: CompanionPlacementAnchor | null;
+  readonly from?: CompanionBounds;
+}
+
+export interface CompanionDeckShape {
+  /** 누를 수 있는 자리. 창 왼쪽 위에서 잰다. */
+  readonly rects: readonly CompanionBounds[];
+  readonly moving: boolean;
+  readonly anchor?: CompanionPlacementAnchor;
+  readonly dragging?: true;
+  /** 갑판에 선 제독이 그려졌다. */
+  readonly drawn?: true;
+  readonly gone?: true;
 }
 
 type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
@@ -175,6 +196,8 @@ export interface CompanionChatOptions {
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 퀵 입력의 높이나, 카드 밖으로 편 목록이 넘친 만큼이 바뀌었다. */
   readonly onQuickSize?: (size: CompanionQuickSize) => void;
+  /** 갑판의 모양이 바뀌었거나, 갑판째 옮겼거나, 다 내려갔다. */
+  readonly onDeck?: (shape: CompanionDeckShape) => void;
   /** 카드의 변이나 모서리를 끌고 있다. */
   readonly onResize?: (resize: CompanionChatResize) => void;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
@@ -195,6 +218,7 @@ interface CompanionWindowState {
   readonly card: CompanionBounds;
   readonly waysPlacement: AdmiralWaysPlacement | null;
   readonly measured: boolean;
+  readonly deck: CompanionDeckPlace | null;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -467,9 +491,34 @@ const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-ro
 
 const actualSize = (): number => 1;
 
+/** macOS는 창의 바깥 폭을 크기 알림보다 60ms쯤 늦게 바꾸고, 바꿨다고 알리지 않는다. */
+const OUTER_WIDTH_LATE_MS = 200;
+
 function subscribeWindowSize(notify: () => void): () => void {
-  window.addEventListener("resize", notify);
-  return () => window.removeEventListener("resize", notify);
+  let late = 0;
+  const onResize = (): void => {
+    notify();
+    window.clearTimeout(late);
+    late = window.setTimeout(notify, OUTER_WIDTH_LATE_MS);
+  };
+  window.addEventListener("resize", onResize);
+  return () => {
+    window.clearTimeout(late);
+    window.removeEventListener("resize", onResize);
+  };
+}
+
+/** 콘솔 줌. 갑판의 창은 폭을 알고 있으니, 바깥 폭이 아직 옛것이면 그 폭으로 다시 잰다. */
+function useZoomFactor(measure: () => number, windowWidth: number | null): number {
+  const measured = useSyncExternalStore(subscribeWindowSize, measure);
+  const settled = useRef(measured);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { settled.current = measured; }, OUTER_WIDTH_LATE_MS * 2);
+    return () => window.clearTimeout(timer);
+  }, [measured]);
+  if (windowWidth === null || window.outerWidth <= 0) return measured;
+  const filled = measured * windowWidth / window.outerWidth;
+  return Math.abs(filled - settled.current) < Math.abs(measured - settled.current) ? filled : measured;
 }
 
 function useQuickOverflow(
@@ -534,12 +583,132 @@ function useQuickOverflow(
   }, [active, height, zoom, onSize, placed, shellRef]);
 }
 
+const scaled = <T extends { readonly x: number; readonly y: number }>(box: T, zoom: number): T =>
+  Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value / zoom : value])) as T;
+
+/** 이 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다. 모델 칩의 「라우팅 풀 열기」와 갑판의 로그인이 쓴다. */
+function useModelsInMainWindow(connectionId: string, onOpenMainWindow: OpenMainWindow): void {
+  useEffect(() => {
+    const onOpenModels = (event: Event): void => {
+      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
+      onOpenMainWindow({
+        connectionId,
+        screen: { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) },
+      });
+    };
+    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+  }, [onOpenMainWindow, connectionId]);
+}
+
+/** 갑판과 제독, 자리를 옮기는 사령관처럼 그림자 폭보다 멀리 가는 움직임인가. */
+const travels = (animation: Animation): boolean => "animationName" in animation
+  ? animation.animationName === "admiral-deck-leave"
+  : !("transitionProperty" in animation) || /^(?:left|top|width|height)$/u.test(String(animation.transitionProperty));
+
+/** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
+function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onReady, onGone, onOpenMainWindow }: {
+  readonly store: ServerStore;
+  readonly place: CompanionDeckPlace;
+  readonly open: boolean;
+  readonly theme: CompanionChatTheme;
+  readonly locale: CompanionChatLocale;
+  readonly zoom: number;
+  readonly popupRoot: RefObject<HTMLElement | null>;
+  readonly onTalk: (event: AdmiralTalkEvent) => void;
+  readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
+  readonly onReady: (() => void) | undefined;
+  readonly onGone: () => void;
+  readonly onOpenMainWindow: OpenMainWindow;
+}) {
+  useModelsInMainWindow(store.id, onOpenMainWindow);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const rects = useCallback((): CompanionBounds[] => {
+    const found = [
+      ...rootRef.current?.querySelectorAll<HTMLElement>(`[data-admiral-deck-hit], ${OVERFLOWING}`) ?? [],
+      ...popupRoot.current?.children ?? [],
+    ];
+    return found.flatMap((element) => {
+      const box = element.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return [];
+      const x = Math.max(0, Math.floor(box.left * zoom));
+      const y = Math.max(0, Math.floor(box.top * zoom));
+      return [{ x, y, width: Math.max(1, Math.ceil(box.right * zoom) - x), height: Math.max(1, Math.ceil(box.bottom * zoom) - y) }];
+    });
+  }, [popupRoot, zoom]);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !open || !onDeck) return undefined;
+    let told = "";
+    let frame = 0;
+    let quiet = 0;
+    const measure = (): void => {
+      frame = 0;
+      // 숨쉬는 움직임은 끝나지 않는다. 끝나는 것만 다 멈출 때까지 다시 잰다.
+      const settling = root.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+      // 말하며 까딱이는 것까지 세면 말이 오갈 때마다 화면 전체가 클릭을 막는다. 멀리 가는 움직임만 센다.
+      const moving = settling.some(travels);
+      const drawn = root.querySelector(".admiral-deck-star [data-star-frames], .admiral-deck-star [data-star-renderer=\"fallback\"]") !== null;
+      const shape = { rects: rects(), moving, ...(drawn ? { drawn: true as const } : {}) };
+      const key = JSON.stringify(shape);
+      if (key !== told) {
+        told = key;
+        onDeck(shape);
+      }
+      window.clearTimeout(quiet);
+      if (settling.length > 0 || !drawn) quiet = window.setTimeout(later, 60);
+    };
+    const later = (): void => { frame ||= requestAnimationFrame(measure); };
+    const changes = new MutationObserver(later);
+    changes.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-open", "data-drag", "data-sail", "data-admiral-deck-hit"] });
+    const sizes = new ResizeObserver(later);
+    sizes.observe(root);
+    for (const element of root.querySelectorAll("[data-admiral-deck-hit]")) sizes.observe(element);
+    root.addEventListener("scroll", later, true);
+    measure();
+    return () => {
+      changes.disconnect();
+      sizes.disconnect();
+      root.removeEventListener("scroll", later, true);
+      window.clearTimeout(quiet);
+      cancelAnimationFrame(frame);
+    };
+  }, [onDeck, open, place, rects]);
+  useEffect(() => { if (open) onReady?.(); }, [onReady, open]);
+  const status = useSlotValue(store.connection.status);
+  const lost = status === "closed" || status === "unauthorized" || status === "incompatible";
+  useEffect(() => { if (open && lost) onTalk({ type: "planning", on: false }); }, [lost, onTalk, open]);
+  const deck = useMemo(() => ({
+    area: { width: place.area.width / zoom, height: place.area.height / zoom },
+    anchor: place.anchor && scaled(place.anchor, zoom),
+    from: place.from && scaled(place.from, zoom),
+  }), [place, zoom]);
+  const { x: screenX, y: screenY } = place.area;
+  const onScreen = useMemo(() => ({ x: screenX, y: screenY, scale: zoom }), [screenX, screenY, zoom]);
+  return (
+    <div ref={rootRef} className="companion-deck">
+      <AdmiralDeck
+        {...deck}
+        language={locale}
+        tone={theme}
+        open={open}
+        onTalk={onTalk}
+        onGone={onGone}
+        onOpenConsole={() => onOpenMainWindow({ connectionId: store.id, screen: { surface: "flow" } })}
+        onScreen={onScreen}
+        onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...place.anchor, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
+      />
+    </div>
+  );
+}
+
 function CompanionChatApp({
   getZoomFactor = actualSize,
   uiStore,
   sseHub,
   openExternal,
   onQuickSize,
+  onDeck,
   onResize,
   onReady,
   onOpenMainWindow,
@@ -550,6 +719,7 @@ function CompanionChatApp({
   readonly sseHub: CompanionSseHub;
   readonly openExternal: (url: string) => void;
   readonly onQuickSize: ((size: CompanionQuickSize) => void) | undefined;
+  readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
   readonly onResize: ((resize: CompanionChatResize) => void) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -576,15 +746,21 @@ function CompanionChatApp({
   const popupRootReleaseRef = useRef<(() => void) | null>(null);
   const strings = companionStrings(locale);
   const quick = ui.form === "quick";
+  /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
+  const decking = ui.form === "deck";
+  const [deckPlace, setDeckPlace] = useState<{ readonly server: ServerStore; readonly place: CompanionDeckPlace } | null>(null);
+  if (decking && ui.deck && activeServer && deckPlace?.place !== ui.deck) setDeckPlace({ server: activeServer, place: ui.deck });
+  else if (!decking && open && deckPlace) setDeckPlace(null);
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
-  const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
+  const zoom = useZoomFactor(getZoomFactor, deckPlace?.place.area.width ?? null);
   const heightDip = Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
-  const moves = useCardMoves(placed, zoom);
+  // 갑판일 때는 껍데기가 창 전체다. 그 자리로, 또는 그 자리에서 미끄러지면 갑판과 카드가 화면 밖에서 날아온다.
+  const moves = useCardMoves(placed && deckPlace === null, zoom);
   const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
@@ -630,7 +806,7 @@ function CompanionChatApp({
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current, uiStore.get().planning)) return;
+      if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current)) return;
       event.preventDefault();
       // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
       uiStore.send({ type: "close" });
@@ -658,6 +834,11 @@ function CompanionChatApp({
     // 카드 둘레의 그림자는 이 창에 있지만 사람에게는 바깥이다.
     const onPointerDown = (event: PointerEvent): void => {
       const { target } = event;
+      if (uiStore.get().form === "deck") {
+        // 갑판 둘레의 투명한 자리는 바깥이다.
+        if (target instanceof Element && !target.closest(".admiral-deck, .console-area-popup-root > *, .commodore-create-modal, [role='dialog']")) uiStore.send({ type: "outside" });
+        return;
+      }
       if (target instanceof Element && target !== shellRef.current && target.contains(shellRef.current)) uiStore.send({ type: "outside" });
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -701,7 +882,7 @@ function CompanionChatApp({
         <div
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
-          style={{
+          style={deckPlace ? { inset: 0 } : {
             left: ui.card.x / zoom,
             top: ui.card.y / zoom,
             width: ui.card.width / zoom,
@@ -715,12 +896,12 @@ function CompanionChatApp({
           aria-label={strings.chatRegionLabel}
           data-companion-chat-root="true"
           data-open={open ? "true" : "false"}
-          data-form={ui.form}
+          data-form={deckPlace ? "deck" : ui.form}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
           onClick={handleShellClick}
         >
           <ConversationPresenceSurface.Provider value={open && isTargetActive ? "companion" : null}>
-            {open && (isTargetActive ? (
+            {open && !decking && (isTargetActive ? (
               <CompanionServerBody
                 store={activeServer}
                 locale={locale}
@@ -739,6 +920,28 @@ function CompanionChatApp({
               </CompanionChatNotice>
             ))}
           </ConversationPresenceSurface.Provider>
+          {deckPlace ? (
+            <ConversationPresenceSurface.Provider value={decking ? "companion" : null}>
+              <CompanionDeck
+                key={deckPlace.server.id}
+                store={deckPlace.server}
+                place={deckPlace.place}
+                open={decking}
+                theme={ui.theme}
+                locale={locale}
+                zoom={zoom}
+                popupRoot={popupRootRef}
+                onTalk={uiStore.send}
+                onDeck={onDeck}
+                onReady={onReady}
+                onGone={() => {
+                  setDeckPlace(null);
+                  onDeck?.({ rects: [], moving: false, gone: true });
+                }}
+                onOpenMainWindow={onOpenMainWindow}
+              />
+            </ConversationPresenceSurface.Provider>
+          ) : null}
           <QuotaSignInHost />
           <CommodoreCreateModal />
           <UnifiedMediaViewerHost language={locale} />
@@ -794,18 +997,7 @@ function CompanionServerBody({
   const strings = companionStrings(locale);
   const connectionId = store.id;
 
-  // 모델 칩의 「라우팅 풀 열기」: 이 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
-  useEffect(() => {
-    const onOpenModels = (event: Event): void => {
-      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
-      onOpenMainWindow({
-        connectionId,
-        screen: { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) },
-      });
-    };
-    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-  }, [onOpenMainWindow, connectionId]);
+  useModelsInMainWindow(connectionId, onOpenMainWindow);
 
   const navigation = useMemo(() => ({
     openCommodore: (commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => {
@@ -900,6 +1092,7 @@ export function mountCompanionChat(
     card: options.initialTarget.card,
     waysPlacement: options.initialTarget.ways ?? null,
     measured: options.initialTarget.measured === true,
+    deck: options.initialTarget.deck ?? null,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1251,7 +1444,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true });
+    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null });
     uiStore.follow(next);
   };
 
@@ -1267,6 +1460,7 @@ export function mountCompanionChat(
               sseHub={sseHub}
               openExternal={(url) => slots.shell.openExternal(url)}
               onQuickSize={options.onQuickSize}
+              onDeck={options.onDeck}
               onResize={options.onResize}
               onReady={options.onReady}
               onOpenMainWindow={options.onOpenMainWindow}

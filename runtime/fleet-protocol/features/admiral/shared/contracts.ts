@@ -134,6 +134,7 @@ export const ADMIRAL_API_PATHS = {
   command: "/api/v1/admiral/command",
   approval: "/api/v1/admiral/approval",
   planEdit: "/api/v1/admiral/plan-edit",
+  planSay: "/api/v1/admiral/plan-say",
   planUndo: "/api/v1/admiral/plan-undo",
   planLaunch: "/api/v1/admiral/plan-launch",
   planClose: "/api/v1/admiral/plan-close",
@@ -277,6 +278,10 @@ export interface AdmiralPlanShip {
   readonly taskforceId?: string;
   readonly theaterId?: string;
   readonly goal: string;
+  /** 사람이 방금 불러 맡을 일을 아직 정하지 않았다. 정하기 전에는 개시할 수 없다. */
+  readonly goalOpen?: true;
+  /** `aside`에만 있다. 보류한 배는 갑판 끝에 남고, 뺀 배는 일지에서 다시 부른다. */
+  readonly how?: "hold" | "drop";
   readonly items: readonly string[];
   /** 판단에 필요한 사람 원문 인용(선택). */
   readonly personWords?: string;
@@ -419,16 +424,18 @@ export interface AdmiralPlanOption {
   readonly ships?: readonly AdmiralPlanShip[];
 }
 
-/** 입안 중 담당 사령관에게 물은 것. 답은 세 줄이 모두 있어야 받는다. */
-export interface AdmiralPlanConsult {
+/** 입안에서 오간 말 한마디. 사람, 제독, 사령관이 같은 줄에 남는다. */
+export interface AdmiralPlanLine {
   readonly id: string;
-  readonly commodoreId: string;
-  readonly question: string;
-  readonly status: "pending" | "answered" | "failed";
   readonly at: number;
-  readonly approach?: string;
-  readonly fallback?: string;
-  readonly check?: string;
+  readonly by: "person" | "admiral" | "commodore";
+  /** 말한 사령관. `by`가 `commodore`일 때만 있다. */
+  readonly commodoreId?: string;
+  /** 받는 사령관. 사람이 직접 말했거나 사령관이 다음 사람을 지목했을 때 있다. */
+  readonly to?: string;
+  readonly text: string;
+  /** `thinking`은 아직 말하기 전, `failed`는 답하지 못했다. 둘 다 `text`가 비어 있다. */
+  readonly status?: "thinking" | "failed";
 }
 
 /** 입안 중인 작전. 한 번에 하나이며, 사람이 개시하기 전에는 위임이 아니다. */
@@ -444,13 +451,19 @@ export interface AdmiralPlan {
   /** 보류하거나 내린 배. 다시 부르면 그대로 돌아온다. */
   readonly aside: readonly AdmiralPlanShip[];
   readonly moves: readonly AdmiralPlanMove[];
-  readonly proposal?: { readonly id: string; readonly options: readonly AdmiralPlanOption[] };
-  readonly consults: readonly AdmiralPlanConsult[];
+  /** `question`은 사람이 정할 것 하나다. */
+  readonly proposal?: { readonly id: string; readonly question?: string; readonly options: readonly AdmiralPlanOption[] };
+  readonly talk: readonly AdmiralPlanLine[];
+  /** 사령관들이 이야기하는 중이다. 사람이 말하면 바로 멈춘다. */
+  readonly talking?: true;
+  /** 1.374 이하의 앱이 읽는 자리. 늘 비어 있다. */
+  readonly consults: readonly never[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
 
 export type AdmiralPlanEdit =
+  | { readonly op: "add"; readonly commodoreId?: string; readonly taskforceId?: string }
   | { readonly op: "drop"; readonly shipId: string }
   | { readonly op: "hold"; readonly shipId: string }
   | { readonly op: "recall"; readonly shipId: string }
@@ -644,7 +657,7 @@ export interface AdmiralUndelivered {
 
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -653,7 +666,7 @@ export type AdmiralTranscriptEntry =
 
 export type AdmiralTranscriptInput =
   | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }

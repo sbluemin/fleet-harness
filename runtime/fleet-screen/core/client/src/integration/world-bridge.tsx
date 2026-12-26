@@ -11,7 +11,6 @@ import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { openAdmiralPlanningInConsole } from "./admiral-planning.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
@@ -28,6 +27,7 @@ import {
   loadAdmiralState,
   loadAdmiralTranscript,
   openAdmiralConversation,
+  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
@@ -2445,6 +2445,7 @@ function WorldAdmiralConversationHost({
   onOpenCommodore,
   onOpenObjective,
   onOpenTaskforce,
+  onClose,
 }: {
   readonly activityOpen: boolean;
   readonly onToggleActivity: () => void;
@@ -2456,6 +2457,7 @@ function WorldAdmiralConversationHost({
   ) => void;
   readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
   readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
+  readonly onClose: () => void;
 }) {
   const locale = activeLocale();
   const snap = useAdmiralSnapshot();
@@ -2541,14 +2543,18 @@ function WorldAdmiralConversationHost({
       openCommodore: onOpenCommodore,
       openObjective: onOpenObjective,
       ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-      openPlanning: openAdmiralPlanningInConsole,
+      // 갑판은 월드 위의 제독에게서 열린다. 같은 말이 두 곳에 보이지 않게 지휘실은 닫는다.
+      openPlanning: () => {
+        openAdmiralPlanning();
+        onClose();
+      },
       activityPanel: {
         open: activityOpen,
         toggle: handleToggleActivity,
         setOpen: handleSetActivityOpen,
       },
     }),
-    [activityOpen, handleSetActivityOpen, handleToggleActivity, onOpenCommodore, onOpenObjective, onOpenTaskforce],
+    [activityOpen, handleSetActivityOpen, handleToggleActivity, onClose, onOpenCommodore, onOpenObjective, onOpenTaskforce],
   );
 
   return (
@@ -2603,6 +2609,7 @@ export function renderAdmiralConversation(props: {
       onOpenCommodore={props.onOpenCommodore}
       onOpenObjective={props.onOpenObjective}
       onOpenTaskforce={props.onOpenTaskforce}
+      onClose={props.onClose}
     />
   );
 }

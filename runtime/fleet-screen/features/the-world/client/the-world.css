@@ -387,7 +387,8 @@ html[data-window-drag="true"] .the-world-root :is(
   .keyboard-shortcuts-scrim,
   .conversation-profile-popover,
   .avatar-editor-popover,
-  .console-admiral-popover
+  .console-admiral-popover,
+  .admiral-deck
 ) {
   color-scheme: dark;
   --ink-abyss: oklch(14% 0.016 258);
@@ -17372,7 +17373,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .keyboard-shortcuts-scrim,
   .conversation-profile-popover,
   .avatar-editor-popover,
-  .console-admiral-popover
+  .console-admiral-popover,
+  .admiral-deck
 ) {
   color-scheme: light;
   --ink-abyss: oklch(98.5% 0.003 240);
@@ -17576,7 +17578,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .keyboard-shortcuts-scrim,
   .conversation-profile-popover,
   .avatar-editor-popover,
-  .console-admiral-popover
+  .console-admiral-popover,
+  .admiral-deck
 ) {
   color-scheme: dark;
   --ink-abyss: oklch(16% 0.022 30);

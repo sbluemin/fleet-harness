@@ -20,10 +20,10 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
-import { LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
+import { LazyAdmiralComposerRing } from "./ring/lazy.js";
 import {
   clearAdmiralPendingDraft,
-  clearAdmiralPlanStageError,
+  clearAdmiralPlanError,
   loadAdmiralState,
   readAdmiralSnapshot,
   sendAdmiralMessage,
@@ -34,7 +34,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import type { AdmiralComposerRingHandle } from "./stage/index.js";
+import type { AdmiralComposerRingHandle } from "./ring/admiral-composer-ring.js";
 
 type AdmiralComposerMode = "ask" | "full" | "plan";
 
@@ -71,6 +71,8 @@ interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
   readonly placeholder: string;
   /** 보내는 말이 작전 입안의 말이다. */
   readonly plan: boolean;
+  /** 입안 중에 이 사령관에게 직접 말한다. */
+  readonly planTo?: string | undefined;
   readonly onType: () => void;
   readonly onSend: () => void;
 }
@@ -310,11 +312,11 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
 }
 
 /** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
-export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, onType, onSend }: AdmiralComposerRowProps) {
+export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, planTo, onType, onSend }: AdmiralComposerRowProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
-  const { state, sending: snapSending, planStageError } = useAdmiralSnapshot();
+  const { state, sending: snapSending, planError } = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
   const { draft, value: draftValue } = useAdmiralDraft();
@@ -345,7 +347,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const ok = await sendAdmiralMessage(text, language, {
       references: value.references.map(outgoingReference),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
-      ...(plan ? { plan: true } : {}),
+      ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
@@ -355,7 +357,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       await draft.compositionSettled();
       draft.set(prependUnsent(value, draft.read()));
     }
-  }, [draft, inputRef, language, onSend, onSent, plan, sending]);
+  }, [draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -367,9 +369,9 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const handleChange = useCallback((next: CommodoreReferenceValue) => {
     draft.set(next);
     if (attachments.notice) draft.attachments.clearNotice();
-    if (planStageError) clearAdmiralPlanStageError();
+    if (planError) clearAdmiralPlanError();
     onType();
-  }, [attachments.notice, draft, onType, planStageError]);
+  }, [attachments.notice, draft, onType, planError]);
 
   const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
   const slashOverrides = useMemo<SlashCommandOverrides>(() => ({

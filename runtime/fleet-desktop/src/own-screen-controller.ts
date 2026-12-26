@@ -252,6 +252,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setPointerPassthrough"
   | "talk"
   | "setQuickSize"
+  | "setDeck"
   | "pickImages"
   | "pointerPressed"
   | "wordsShown"
@@ -844,6 +845,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.setQuickSize(size);
       return { ok: true as const };
     },
+
+    "companion.setDeck": (input) => deps.companion?.setDeck(input) ?? { ok: true as const },
 
     "companion.wordsShown": () => deps.companion?.wordsShown() ?? { ok: true as const },
 

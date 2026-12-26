@@ -16,13 +16,18 @@ import {
 import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { createAdmiralMailbox } from "../features/commodore/host/admiral-query.js";
+import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
+import { createDeckSpeech, DECK_BUSY_MS, DECK_LINE_MS } from "../features/commodore/host/deck-speech.js";
 import { appendAdmiralDelegation } from "../features/commodore/host/messaging.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
-import type { ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
+import type { ConsoleIsolatedOptions, ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectiveDetail } from "../features/admiral/host/index.js";
 import { CLOSING_TURN_GRACE_MS } from "../features/admiral/host/delegations.js";
 import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
+import { COUNCIL_LIMITS } from "../features/admiral/host/plan-council.js";
+import { launchedText } from "../features/admiral/host/plan-words.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
 const task = { title: "Login", description: "Make sign-in reliable", emoji: "🔐" };
@@ -596,7 +601,10 @@ describe("Admiral operation planning", () => {
 
   it("takes a Commodore by exact name, keeps only the id, and names the crew when a reference is wrong", async () => {
     const asked: string[] = [];
-    const bay = harbor(undefined, { askCommodore: (commodoreId) => { asked.push(commodoreId); return { commodoreId, commodoreAlias: "Heron" }; }, connectQueryInbox: () => () => undefined });
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: "Heron" }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: (commodoreId) => { asked.push(commodoreId); return new Promise(() => undefined); },
+    });
     await bay.settle();
     const call = async (name: string, input: unknown) => (await bay.tool(name, input)).structuredContent;
     await bay.say("Plan it", async () => {
@@ -607,10 +615,11 @@ describe("Admiral operation planning", () => {
       expect(await call("admiral_plan", {
         edits: [{ ...ship("tern", "Login"), commodoreId: " Tern " }], options: [{ label: "Add Heron", edits: [{ ...ship("heron", "Docs", 2), commodoreId: "Heron" }] }],
       })).toMatchObject({ ships: [{ commodoreId: "tern" }] });
-      expect(await call("admiral_ask_commodore", { commodoreId: "Heron", question: "How long?" })).toMatchObject({ status: "pending" });
+      expect(await call("admiral_ask_commodore", { commodoreId: "Heron", question: "Ready?" })).toMatchObject({ error: "not_on_deck" });
+      expect(await call("admiral_ask_commodore", { commodoreId: "Tern", question: "How long?" })).toMatchObject({ status: "asked" });
       expect(await call("admiral_ask_commodore", { commodoreId: "hero", question: "How long?" })).toMatchObject(typo);
     }, true);
-    expect(asked).toEqual(["heron"]);
+    expect(asked).toEqual(["tern"]);
 
     // 그사이 이름이 서로 바뀌어도 짜 둔 편성과 제안은 처음 고른 사령관을 가리킨다.
     Object.assign(bay.labels, { tern: "Heron", heron: "Tern" });
@@ -644,6 +653,9 @@ describe("Admiral operation planning", () => {
     await bay.say("Ship it", async () => {
       await bay.tool("admiral_plan", { edits: [ship("gull", "Login")], options: [{ label: "Add Tern", edits: [ship("tern", "Tests")] }, { label: "Leave it" }] });
     }, true);
+    // 물어 둔 것이 아직 유효하면 사람이 편성을 고쳐도 새 편성으로 다시 묻는다.
+    const { id, rev } = bay.state().planning!;
+    expect((await bay.post("planEdit", { planId: id, rev, edit: { op: "wave", shipId: "s1", wave: 3 } })).body.planning?.proposal?.options[0]?.ships).toHaveLength(2);
     const plan = bay.state().planning!;
     const [add] = plan.proposal!.options;
     expect(add!.ships).toHaveLength(2);
@@ -656,6 +668,176 @@ describe("Admiral operation planning", () => {
     await bay.host.runtime.waitForIdle();
     expect(last(bay.prompts)).toContain("Add Tern");
     expect(bay.host.store.transcriptRead().entries).toContainEqual(expect.objectContaining({ kind: "message", text: "Add Tern", planId: plan.id }));
+  });
+
+  it("lets Commodores talk on deck within one round per word of the person, then wakes Admiral once", async () => {
+    const calls: { id: string; turn: Parameters<NonNullable<AdmiralCommodorePort["speakOnDeck"]>>[1]; say: (text: string) => void; fail: (code: string) => void; signal: AbortSignal }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: (id, turn, signal) => new Promise((resolve, reject) => { calls.push({ id, turn, signal, say: resolve, fail: (code) => reject(new Error(code)) }); }),
+    });
+    await bay.settle();
+    const talk = () => bay.state().planning!.talk.map((line) => [line.by === "commodore" ? line.commodoreId : line.by, line.status ?? line.text, ...(line.to ? [line.to] : [])]);
+    const ask = async (commodoreId: string) => (await bay.tool("admiral_ask_commodore", { commodoreId, question: "First?" })).structuredContent;
+    const answer = async (text: string) => { last(calls).say(text); await bay.settle(); };
+
+    await bay.say("Ship it", async () => {
+      await bay.tool("admiral_plan", { edits: [ship("gull", "Login"), ship("tern", "Tests", 2)] });
+      expect(await ask("gull")).toEqual({ status: "asked" });
+    }, true);
+    expect(bay.state().planning).toMatchObject({ talking: true });
+    expect(bay.prompts).toHaveLength(1);
+    // 지목한 사령관은 앞말을 듣고 이어 말한다. 명단에 없는 이름은 지목으로 보지 않고, 그 줄은 어느 쪽이든 보이지 않는다.
+    await answer("Login first.\nto: Tern");
+    expect(last(calls)).toMatchObject({ id: "tern", turn: { from: "Gull", ask: "Login first.", next: ["Gull"] } });
+    expect(last(calls).turn.said.map((line) => line.text)).toEqual(["Ship it", "Aye.", "Login first."]);
+    let refused: unknown;
+    bay.script.push(async () => { refused = await ask("tern"); });
+    await answer("Then I test.\nto: Puffin");
+    await bay.host.runtime.waitForIdle();
+    expect(bay.prompts).toHaveLength(2);
+    expect(last(bay.prompts)).toContain("Then I test.");
+    expect(refused).toMatchObject({ error: "round_over" });
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(talk()).toEqual([["person", "Ship it"], ["admiral", "Aye."], ["gull", "Login first.", "tern"], ["tern", "Then I test."], ["admiral", "Aye."]]);
+
+    // 서로 끝없이 넘겨도 한 사령관은 두 번까지다. 넘친 지목은 제독이 이어받는다.
+    const plan = bay.state().planning!;
+    const say = (text: string, commodoreId = "gull") => bay.post("planSay", { planId: plan.id, commodoreId, text });
+    expect(await say("Hello", "heron")).toMatchObject({ status: 409, body: { error: "not_on_deck" } });
+    expect((await say("How long?")).body.planning).toMatchObject({ talking: true });
+    const from = calls.length;
+    for (const to of ["Tern", "Gull", "Tern", "Gull"]) await answer(`Over to you.\nto: ${to}`);
+    await bay.host.runtime.waitForIdle();
+    expect(calls.slice(from - 1).map((call) => call.id)).toEqual(["gull", "tern", "gull", "tern"]);
+    expect(last(bay.prompts)).toContain("limit of one talk");
+    expect(bay.host.store.transcriptRead().entries).toContainEqual(expect.objectContaining({ kind: "message", text: "How long?", planId: plan.id }));
+
+    // 사람이 끼어들면 하던 말은 자리도 남기지 않고, 제독을 따로 깨우지 않는다.
+    await say("And you?");
+    const cut = last(calls);
+    const before = bay.prompts.length;
+    await bay.say("Never mind", undefined, true);
+    expect(cut.signal.aborted).toBe(true);
+    cut.say("Too late");
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(bay.prompts).toHaveLength(before + 1);
+    expect(JSON.stringify(talk())).not.toMatch(/thinking|Too late/);
+
+    // 사람이 부른 배는 맡을 일이 정해질 때까지 떠나지 못한다. 답하지 못해도 제독이 이어받는다.
+    const called = (await bay.post("planEdit", { planId: plan.id, rev: bay.state().planning!.rev, edit: { op: "add", commodoreId: "heron" } })).body.planning!;
+    expect(last(called.ships)).toMatchObject({ commodoreId: "heron", goalOpen: true });
+    expect(await bay.post("planLaunch", { planId: plan.id, rev: called.rev })).toMatchObject({ status: 409, body: { error: "plan_goal_open" } });
+    bay.script.push(async () => { await bay.tool("admiral_plan", { edits: [{ op: "set", shipId: last(called.ships).id, goal: "Docs" }] }); });
+    last(calls).fail("commodore_slow");
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(talk()).toContainEqual(["heron", "failed"]);
+    expect(last(bay.state().planning!.ships)).not.toHaveProperty("goalOpen");
+
+    // 콘솔이 꺼지면 하던 말은 답하지 못한 것으로 닫히고 스스로 다시 돌지 않는다. 개시하면 도는 말도 거둔다.
+    await say("Still there?");
+    await bay.restart();
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(last(talk())).toEqual(["gull", "failed"]);
+    // 말이 따로 저장되기 전의 입안은 대화 기록과 사령관의 세 줄 답을 말로 옮긴다.
+    await bay.restart(() => {
+      const file = path.join(bay.dir, "admiral/plan.json");
+      const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+      delete saved.record.plan.talk;
+      saved.record.plan.consults = [{ id: "q1", commodoreId: "tern", question: "How?", status: "answered", at: Date.now() + 1, approach: "Test first.", fallback: "Retry.", check: "Green." }];
+      fs.writeFileSync(file, JSON.stringify(saved));
+    });
+    expect(bay.state().planning!.consults).toEqual([]);
+    expect(talk()[0]).toEqual(["person", "Ship it"]);
+    expect(last(talk())).toEqual(["tern", "Test first. Retry. Green."]);
+    await say("Last word?");
+    expect((await bay.post("planLaunch", { planId: plan.id, rev: bay.state().planning!.rev })).status).toBe(200);
+    expect(last(calls).signal.aborted).toBe(true);
+  });
+
+  it("tells the person who left, and hands each Commodore only what was said with them on deck", async () => {
+    const lines: Partial<Record<string, string>> = { gull: "Address box first.", tern: "I test on a phone.", heron: "I wait." };
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: async (id) => lines[id]!,
+      // 평소 세션으로 말한 사령관은 이미 안다.
+      recallsDeck: (id) => id === "heron",
+    });
+    await bay.settle();
+    await bay.say("Ship it", async () => {
+      await bay.tool("admiral_plan", { name: "Smooth pay", edits: [ship("gull", "Login"), ship("heron", "Docs"), ship("tern", "Tests", 2), ship("gull", "Polish", 3)] });
+    }, true);
+    const plan = bay.state().planning!;
+    for (const [id, text] of [["gull", "Where first?"], ["heron", "Ready?"], ["tern", "On what?"]] as const) {
+      await bay.post("planSay", { planId: plan.id, commodoreId: id, text });
+      await bay.settle();
+      await bay.host.runtime.waitForIdle();
+    }
+    const input = { planId: plan.id, rev: bay.state().planning!.rev };
+    await bay.post("planLaunch", input);
+    const { taskId } = (await bay.post<{ taskId: string }>("planLaunch", input)).body;
+    const notices = () => bay.host.store.transcriptRead().entries.filter((entry) => entry.kind === "text" && entry.launched);
+    expect(notices()).toEqual([expect.objectContaining({ text: "“Smooth pay” is under way. Gull and Heron left first. Tern follows once wave 1 is done. The remaining work starts as each wave before it finishes." })]);
+    expect(notices()[0]).not.toHaveProperty("turnId");
+    expect(launchedText("막힘없는 결제", [["보리", "마루"], ["단풍"], ["솔"]], "ko")).toBe("〈막힘없는 결제〉 작전을 개시했어요. 보리와 마루가 먼저 떠났어요. 단풍은 1진이 끝나면, 솔은 2진이 끝나면 떠나요.");
+    const [toGull, toHeron] = bay.sent.map((row) => row.text);
+    expect(toGull).toContain("Said with you while planning");
+    expect(toGull).toContain("- Person: Where first?\n- You: Address box first.");
+    expect(toGull).not.toContain("phone");
+    expect(toHeron).not.toContain("while planning");
+    // 다음 진의 것은 다시 떠도 남는다. 다른 사령관에게 넘기면 남의 말이므로 싣지 않는다.
+    await bay.restart();
+    expect(notices()).toHaveLength(1);
+    await bay.say("Give the tests to Heron now", () => {
+      const held = bay.delegate({ task: { id: taskId }, delegations: [{ shipId: "s3", commodoreId: "heron" }] });
+      expect(held).toMatchObject({ status: "awaiting_approval" });
+    });
+    const [approval] = bay.state().approvals!;
+    expect(approval!.items[0]!.request).not.toContain("phone");
+    await bay.decide(approval!.id, false);
+    for (const goal of ["Login", "Docs"]) bay.report(byGoal(bay, goal).id, "completed");
+    expect(last(bay.sent)).toMatchObject({ to: "tern", text: expect.stringContaining("- You: I test on a phone.") });
+    bay.report(byGoal(bay, "Tests").id, "completed");
+    expect(last(bay.sent).text).toContain("Polish");
+    expect(last(bay.sent).text).not.toContain("while planning");
+  });
+
+  it("closes a talk that runs too long and tells Admiral who never answered", async () => {
+    const signals: AbortSignal[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: (_id, _turn, signal) => { signals.push(signal); return new Promise(() => undefined); },
+    });
+    await bay.settle();
+    await bay.say("Ship it", async () => {
+      await bay.tool("admiral_plan", { edits: [ship("gull", "Login")] });
+      await bay.tool("admiral_ask_commodore", { commodoreId: "gull", question: "First?" });
+    }, true);
+    await vi.advanceTimersByTimeAsync(COUNCIL_LIMITS.roundMs - 1);
+    expect(bay.state().planning).toMatchObject({ talking: true });
+    await vi.advanceTimersByTimeAsync(1);
+    await bay.host.runtime.waitForIdle();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(bay.state().planning!.talk).toContainEqual(expect.objectContaining({ commodoreId: "gull", status: "failed" }));
+    expect(last(bay.prompts)).toMatch(/limit of one talk[^]*commodore_slow/u);
+  });
+
+  it("closes a talk at once when the Commodore spoken to is already deleted", async () => {
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId) => ({ commodoreId, commodoreAlias: commodoreId }), connectQueryInbox: () => () => undefined,
+      speakOnDeck: () => { throw new Error("unknown_commodore"); },
+    });
+    await bay.settle();
+    await bay.say("Ship it", () => { bay.host.runtime.revisePlan({ edits: [ship("gull", "Login")] }); }, true);
+    await bay.post("planSay", { planId: bay.state().planning!.id, commodoreId: "gull", text: "Where first?" });
+    await bay.settle();
+    await bay.host.runtime.waitForIdle();
+    expect(bay.state().planning).not.toHaveProperty("talking");
+    expect(bay.state().planning!.talk).toContainEqual(expect.objectContaining({ commodoreId: "gull", status: "failed" }));
+    expect(last(bay.prompts)).toContain("unknown_commodore");
   });
 
   it("launches what the person saw while Admiral is mid-sentence, without dropping other queued work", async () => {
@@ -1363,6 +1545,7 @@ function quarterdeck(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")
   store.setAlias("gull", "Gull");
   const turns: { prompt: string; finish: () => void; /** 모델이 오류로 끝낸다. `dead`면 세션도 함께 죽는다. */ fail: (dead?: boolean) => void; cancelled: boolean }[] = [];
   let gate: Promise<void> | undefined;
+  let tools: readonly ConsoleMcpTool[] = [];
   const supervisor = createCommodoreSupervisor({
     store, cwd: () => dir, theaterIds: () => [], theater: () => null, emit: () => undefined,
     experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
@@ -1370,8 +1553,16 @@ function quarterdeck(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")
       tools: () => [], objective: () => null,
       watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
     }),
+    managementTools: (id, turn) => createCommodoreManagementTools({
+      stopping: turn.stopping, list: () => [], create: () => { throw new Error("unexpected"); },
+      message: (input) => {
+        if (input.to !== "admiral") throw new Error("unexpected recipient");
+        return mailbox.reply(id, input);
+      },
+    }),
     agent: { createSession: async (options: ConsoleResidentOptions) => {
       await gate;
+      tools = options.tools?.custom?.flatMap((group) => group.tools) ?? [];
       return {
         send: (input) => new Promise<void>((resolve) => {
           const turn = { prompt: String(input), cancelled: false, finish: () => {
@@ -1390,14 +1581,149 @@ function quarterdeck(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")
       };
     } },
   });
+  const mailbox = createAdmiralMailbox({
+    store, assertWritable: () => undefined, acceptsMessage: (id) => supervisor.acceptsMessage(id),
+    enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
+    cancel: (id, queryId) => supervisor.cancelAdmiralQuery(id, queryId),
+  });
   return {
-    dir, store, supervisor, turns,
+    dir, store, supervisor, turns, mailbox,
+    use: (name: string, input: unknown) => tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as Promise<{ isError?: boolean; structuredContent: Record<string, unknown> }>,
     tick: () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1),
     delegate: (id: string) => appendAdmiralDelegation(store, "gull", { text: `order ${id}`, delegationId: id }).seq,
     say: (text: string) => store.transcriptAppend("gull", { kind: "message", text }),
     hold: () => { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return open; },
   };
 }
+
+describe("Commodore speech on deck", () => {
+  const speech = (deck: ReturnType<typeof quarterdeck>, model: string) => {
+    const isolated: { prompt: string; options: ConsoleIsolatedOptions; settle: (error?: string) => void; cancelled: boolean; disposed: boolean }[] = [];
+    const costs: number[] = [];
+    const host = createDeckSpeech({
+      coordinates: async () => ({ model }),
+      profile: () => ({
+        name: "Gull", theaters: [], memoryIndex: "", objectives: [], transcript: deck.store.transcriptRead("gull", { limit: 50 }).entries, memories: deck.store.memory.list("gull"),
+      }),
+      ask: (id, query, own) => { deck.mailbox.ask(id, query, own); }, cancelAsk: (id, queryId) => deck.mailbox.cancel(id, queryId),
+      addCost: (_id, cost) => { costs.push(cost); },
+      isolatedAgent: { createSession: async (options) => {
+        const row = { prompt: "", options, cancelled: false, disposed: false, settle: (_error?: string) => undefined as void };
+        isolated.push(row);
+        return {
+          send: (input: unknown) => new Promise<void>((resolve) => {
+            row.prompt = String(input);
+            row.settle = (error) => {
+              if (!error && !row.cancelled) options.onEvent?.({ kind: "text", text: "Address box first." });
+              options.onEvent?.(row.cancelled ? { kind: "cancelled" } : { kind: "result", isError: !!error, source: "message", ...(error ? { detail: error } : {}), usage: { costUsd: 0.01 } } as never);
+              resolve();
+            };
+          }),
+          cancel: () => { row.cancelled = true; queueMicrotask(() => row.settle()); },
+          dispose: async () => { row.disposed = true; },
+        } as never;
+      } },
+    });
+    return { ...host, isolated, costs };
+  };
+  const turn = (over: object = {}) => ({ planId: "p1", plan: "{}", said: [], from: "Admiral", ask: "Why does E42 happen?", next: ["Tern"], language: "en" as const, ...over });
+  const code = (spoken: Promise<string>) => spoken.then(() => "ok", (error: Error) => error.message);
+
+  it("answers from a throwaway session that carries the memories and 1:1 talk nearest the question, and stops it at once", async () => {
+    const deck = quarterdeck();
+    const save = (slug: string, title: string, how: string) => deck.store.memory.save("gull", { branch: "domain", topic: "pay", slug, title, description: title, why: "Seen before", how });
+    save("e42", "E42 error", "The postcode box was empty.");
+    for (const slug of ["refund", "coupon", "alarm", "batch"]) save(slug, `About ${slug}`, `Rule for ${slug}.`);
+    deck.store.transcriptAppend("gull", { kind: "message", text: "Cleared by the person" });
+    deck.store.transcriptClear("gull");
+    deck.store.transcriptAppend("gull", { kind: "message", text: "Ninth from last" });
+    for (let line = 0; line < 7; line += 1) deck.store.transcriptAppend("gull", { kind: "message", text: `Note ${line}` });
+    deck.store.transcriptAppend("gull", { kind: "message", text: "Leave Friday alone" });
+    const { speakOnDeck, isolated, costs, inOwnContext } = speech(deck, "claude-sonnet");
+    const spoken = speakOnDeck("gull", turn(), new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isolated[0]!.prompt).toContain("postcode box was empty");
+    expect(isolated[0]!.prompt).not.toContain("Rule for");
+    expect(isolated[0]!.prompt).toContain("The person: Leave Friday alone");
+    expect(isolated[0]!.prompt).not.toMatch(/Cleared by the person|Ninth from last/u);
+    expect(isolated[0]!.options).toMatchObject({ autoMemoryEnabled: false, tools: { builtins: [], custom: [] } });
+    isolated[0]!.settle();
+    expect(await spoken).toBe("Address box first.");
+    expect(costs).toEqual([0.01]);
+    expect(inOwnContext("gull", "p1")).toBe(false);
+
+    const stop = new AbortController();
+    const cut = code(speakOnDeck("gull", turn(), stop.signal));
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    expect(await cut).toBe("deck_stopped");
+    const slow = code(speakOnDeck("gull", turn(), new AbortController().signal));
+    await vi.advanceTimersByTimeAsync(DECK_LINE_MS);
+    expect(await slow).toBe("commodore_slow");
+    expect(isolated.every((row) => row.disposed)).toBe(true);
+    await deck.supervisor.dispose();
+  });
+
+  it("lets a Codex Commodore only read and answer, after the person's own 1:1, and moves on when it stays busy", async () => {
+    const deck = quarterdeck();
+    const said = speech(deck, "codex--gpt-6.3-astra");
+    let bay!: Harbor;
+    bay = harbor(undefined, {
+      askCommodore: (id, query) => deck.mailbox.ask(id, query), connectQueryInbox: (inbox) => deck.mailbox.connect(inbox),
+      speakOnDeck: said.speakOnDeck, leaveDeck: said.forget, recallsDeck: said.inOwnContext,
+    });
+    await bay.settle();
+    await bay.say("Ship it", async () => { await bay.tool("admiral_plan", { edits: [ship("gull", "Login")] }); }, true);
+    const { id: planId } = bay.state().planning!;
+    const ask = async (text: string) => { await bay.post("planSay", { planId, commodoreId: "gull", text }); await bay.settle(); };
+    const talk = () => bay.state().planning!.talk.filter((line) => line.by === "commodore").map((line) => line.status ?? line.text);
+    const reply = async (text: string) => {
+      const replyTo = /"replyTo":"([^"]+)"/u.exec(last(deck.turns).prompt)![1]!;
+      return deck.use("commodores", { action: "message", to: "admiral", replyTo, text });
+    };
+
+    await ask("Why does it stop?");
+    await deck.tick();
+    expect(last(deck.turns).prompt).toContain("On deck · read-only");
+    expect(said.isolated).toEqual([]);
+    // 쓰는 도구는 코드가 거절하고, 제독에게 보내는 답만 통과한다.
+    expect(await deck.use("commodores", { action: "create", alias: "New", theaterIds: [] })).toMatchObject({ isError: true, structuredContent: { error: "read_only_turn" } });
+    expect(await deck.use("commodores", { action: "message", to: "tern", text: "Do it" })).toMatchObject({ isError: true, structuredContent: { error: "read_only_turn" } });
+    expect(await reply("The address box.")).toMatchObject({ isError: false });
+    last(deck.turns).finish();
+    await deck.tick();
+    await bay.host.runtime.waitForIdle();
+    expect(talk()).toEqual(["The address box."]);
+
+    // 사람의 1:1이 도는 동안에는 기다리고, 오래 비지 않으면 그 사령관 없이 이어 간다.
+    deck.say("from the person");
+    await deck.tick();
+    expect(last(deck.turns).prompt).toContain("from the person");
+    await ask("And now?");
+    const running = deck.turns.length;
+    await vi.advanceTimersByTimeAsync(DECK_BUSY_MS);
+    await bay.host.runtime.waitForIdle();
+    expect(talk()).toEqual(["The address box.", "failed"]);
+    expect(last(bay.prompts)).toContain("commodore_busy");
+    last(deck.turns).finish();
+    await deck.tick();
+    expect(deck.turns).toHaveLength(running);
+
+    // 말하는 도중 사람의 말이 오면 끊지 않고 답한 뒤 그 말부터 받는다. 개시는 사람만 하고, 이미 아는 말은 위임 글에 되풀이하지 않는다.
+    await ask("Once more?");
+    await deck.tick();
+    expect(last(deck.turns).prompt).toContain("Once more?");
+    expect(last(deck.turns).prompt).not.toContain("Why does it stop?");
+    expect(bay.sent).toEqual([]);
+    expect((await bay.post("planLaunch", { planId, rev: bay.state().planning!.rev })).status).toBe(200);
+    expect(last(deck.turns).cancelled).toBe(true);
+    expect(await reply("Too late")).toMatchObject({ isError: true });
+    expect(bay.sent).toHaveLength(1);
+    expect(bay.sent[0]!.text).not.toContain("address box");
+    await deck.tick();
+    await deck.supervisor.dispose();
+  });
+});
 
 describe("Commodore delegation recall", () => {
   it("stops only the recalled delegation's turn and keeps the Commodore's other work moving", async () => {

@@ -9,6 +9,11 @@ export type PlanWord =
 const MAX_WORDS = 3;
 const MAX_NAME = 40;
 
+/** 개시를 알리는 말에 이름으로 부르는 수. 넘치면 몇 명인지만 말한다. */
+const MAX_NAMES = 3;
+/** 이름으로 부르는 진의 수. */
+const MAX_NAMED_WAVES = 3;
+
 /** 받침이 있으면 앞, 없으면 뒤의 조사를 붙인다. 한글이 아니면 마지막 글자를 읽는 소리로 가린다. */
 function josa(word: string, closed: string, open: string): string {
   const last = [...word.replace(/[^\p{L}\p{N}]+$/u, "")].at(-1) ?? "";
@@ -66,6 +71,41 @@ export function planMoveText(words: readonly PlanWord[], language: "en" | "ko"):
   const lines = [...new Set(words.map(language === "ko" ? wordKo : wordEn))];
   const more = lines.length - MAX_WORDS;
   return [...lines.slice(0, MAX_WORDS), ...(more > 0 ? [language === "ko" ? `외 ${more}건` : `and ${more} more`] : [])].join(" · ");
+}
+
+/** "보리와 마루", "보리, 마루, 단풍", "보리, 마루 외 2명". */
+function people(names: readonly string[], language: "en" | "ko"): string {
+  const shown = names.length > MAX_NAMES ? names.slice(0, MAX_NAMES - 1) : names;
+  const more = names.length - shown.length;
+  if (language === "ko") {
+    if (names.length === 2) return `${josa(clip(names[0]!), "과", "와")} ${clip(names[1]!)}`;
+    return shown.map(clip).join(", ") + (more ? ` 외 ${more}명` : "");
+  }
+  const row = [...shown.map(clip), ...(more ? [`${more} more`] : [])];
+  return row.length > 2 ? `${row.slice(0, -1).join(", ")} and ${row.at(-1)}` : row.join(" and ");
+}
+
+/** 개시를 알리는 제독의 말. `waves`는 떠나는 순서대로 묶은 이름이다. 앞 진에서 이미 부른 이름은 다시 부르지 않는다. */
+export function launchedText(operation: string, waves: readonly (readonly string[])[], language: "en" | "ko"): string {
+  const called = new Set(waves[0]);
+  const first = people([...called], language);
+  const later = waves.slice(1, MAX_NAMED_WAVES).flatMap((wave, index) => {
+    const names = [...new Set(wave)].filter((name) => !called.has(name));
+    for (const name of names) called.add(name);
+    return names.length ? [{ names, after: index + 1 }] : [];
+  });
+  const rest = later.length < waves.length - 1;
+  if (language === "ko") {
+    const next = later.length ? ` ${later.map(({ names, after }) => `${josa(people(names, "ko"), "은", "는")} ${after}진이 끝나면`).join(", ")} 떠나요.` : "";
+    return `〈${clip(operation)}〉 작전을 개시했어요. ${josa(first, "이", "가")} ${waves.length > 1 ? "먼저 " : ""}떠났어요.${next}${rest ? " 남은 일은 앞 진이 끝나는 대로 이어져요." : ""}`;
+  }
+  const next = later.length ? ` ${later.map(({ names, after }, index) => `${people(names, "en")}${index ? "" : names.length > 1 ? " follow" : " follows"} once wave ${after} is done`).join(", then ")}.` : "";
+  return `“${clip(operation)}” is under way. ${first} left${waves.length > 1 ? " first" : ""}.${next}${rest ? " The remaining work starts as each wave before it finishes." : ""}`;
+}
+
+/** 사람이 방금 부른 배의 목표. 제독이 맡을 일을 적을 때까지만 선다. */
+export function openGoal(language: "en" | "ko"): string {
+  return language === "ko" ? "맡을 일을 정하는 중" : "Choosing a part";
 }
 
 /** 배 카드에서 사람이 사령관을 바꾸면 이유를 묻지 않는다. 빈 이유는 받지 않으므로 이 글로 채운다. */

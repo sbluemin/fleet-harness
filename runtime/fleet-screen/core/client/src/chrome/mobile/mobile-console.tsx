@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -6,8 +6,6 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { cardDraftKey, getQuickDraft } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import { AdmiralConversationBody } from "../../../../../features/admiral/client/admiral-conversation.js";
-import { AdmiralNavigationContext } from "../../../../../features/admiral/client/admiral-nav-context.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
 import { CommodoreLinkNavigation } from "../../../../../features/commodore/client/commodore-link-navigation.js";
@@ -23,10 +21,11 @@ import { useAllObjectives } from "../../../../../features/objectives/client/obje
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CommandBoardCardSheet } from "../../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import { MobileAdmiral } from "./mobile-admiral.js";
 import "./mobile.css";
 
 type Page = { kind: "admiral" } | { kind: "commodore" | "objective"; id: string };
-interface Entry { page: Page; menu?: boolean; chat?: boolean }
+interface Entry { page: Page; menu?: boolean; chat?: boolean; deck?: boolean }
 function pageKey(page: Page): string {
   return page.kind === "admiral" ? page.kind : page.kind + ":" + page.id;
 }
@@ -117,6 +116,12 @@ export default function MobileConsole() {
     navigate({ pathname: location.pathname, search: location.search }, { state: { mobile }, replace: menu });
   };
   const goBack = () => navigate(-1);
+  const deck = !!entry?.deck;
+  const showDeck = useCallback((on: boolean) => {
+    if (on === deck) return;
+    if (on) navigate({ pathname: location.pathname, search: location.search }, { state: { mobile: { page: home, deck: true } } });
+    else navigate(-1);
+  }, [deck, location.pathname, location.search, navigate]);
   const openObjective = (id: string) => show({ kind: "objective", id });
   const openCommodore = (id: string) => show({ kind: "commodore", id });
   const navigation = { openCommodore, openObjective };
@@ -184,9 +189,7 @@ export default function MobileConsole() {
         <div className="mobile-content" key={pageKey(page)} data-back={returning}>
           <CommodoreLinkNavigation.Provider value={navigation}>
             {page.kind === "admiral" ? (
-              <AdmiralNavigationContext.Provider value={navigation}>
-                <AdmiralConversationBody language={language} compact />
-              </AdmiralNavigationContext.Provider>
+              <MobileAdmiral navigation={navigation} planning={deck} onPlanning={showDeck} />
             ) : page.kind === "commodore" ? (
               loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
               <CommodoreChat id={page.id} {...navigation} />

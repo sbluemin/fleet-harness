@@ -6,8 +6,6 @@ import {
   type AdmiralTalkNotice,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
-import { leaveAdmiralPlanStage } from "../../../../features/admiral/client/admiral-state.js";
-
 /** 지금 어느 서버의 제독과, 어떤 모습으로 말하고 있는가. */
 export interface CompanionChatSelection extends AdmiralTalk {
   readonly connectionId: string | null;
@@ -19,8 +17,6 @@ export interface CompanionChatSignals {
   readonly planNonce: number;
   /** 바로 말을 걸려고 열 때마다 바뀐다. 0이면 소식이나 메뉴로 열었다. */
   readonly composerNonce: number;
-  /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
-  readonly leaveStageNonce: number;
   /** 아직 보여 주지 않은 소식. */
   readonly notice: AdmiralTalkNotice | null;
 }
@@ -30,7 +26,6 @@ export function companionChatSignals(talk: AdmiralTalk): CompanionChatSignals {
     askNonce: talk.openAsk ? talk.selectionNonce : 0,
     planNonce: talk.openPlan ? talk.selectionNonce : 0,
     composerNonce: talk.openComposer ? talk.selectionNonce : 0,
-    leaveStageNonce: talk.leaveStageNonce,
     notice: talk.notice,
   };
 }
@@ -63,8 +58,6 @@ export function createAdmiralTalkStore<Extra extends object>(
   };
   const settle = (next: AdmiralTalk): boolean => {
     if (next === talk) return false;
-    // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
-    if (next.leaveStageNonce > talk.leaveStageNonce) leaveAdmiralPlanStage();
     talk = next;
     return true;
   };

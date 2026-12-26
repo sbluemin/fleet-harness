@@ -29,7 +29,7 @@ import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { safeErrorCode, waitingShip, type DelegateResult, type Operations } from "./operations.js";
-import type { AdmiralPlanChange, AdmiralPlanRevision } from "./plan.js";
+import { PLAN_LIMITS, type AdmiralPlanChange, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore } from "./store.js";
 import {
@@ -165,14 +165,14 @@ export function createAdmiralPluginTool() {
   return { tool, onPluginInjection };
 }
 
-/** 입안 도구가 부르는 자리. 입안 무대의 턴이 아니면 `revise`는 `plan_read_only`로 거절한다. */
+/** 입안 도구가 부르는 자리. 갑판의 턴이 아니면 `revise`는 `plan_read_only`로 거절한다. */
 export interface AdmiralPlanAccess {
   readonly read: () => AdmiralPlan | null;
   /** 한 번의 호출은 전부 되거나 전부 안 된다. 바뀐 입안 전체를 돌려준다. */
   readonly revise: (input: AdmiralPlanRevision) => AdmiralPlan;
   /** 입안 자체를 없앤다. 사람의 말에 답하는 턴이면 무대 밖에서도 된다. */
   readonly cancel: () => void;
-  /** 지금 도는 턴이 입안 무대의 턴인가. */
+  /** 지금 도는 턴이 갑판의 턴인가. */
   readonly staged: () => boolean;
 }
 
@@ -509,23 +509,25 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const planTool = makeTool(
     "admiral_plan",
-    "Operation on stage. {} reads. cancel:true alone discards it. Atomic edits; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
+    "Operation on stage. {} reads. cancel:true alone discards it. Atomic edits; question + options ask the person; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
     z.object({
       name: z.string().trim().max(MAX_ADMIRAL_TASK_TITLE).optional(),
       aim: z.string().trim().max(MAX_ADMIRAL_TASK_DESCRIPTION).optional(),
       due: z.string().trim().max(80).optional(),
       win: z.string().trim().max(240).optional(),
       edits: z.array(planEditSchema).min(1).max(MAX_PLAN_EDITS).optional(),
+      question: z.string().trim().max(PLAN_LIMITS.question).optional(),
       // 같은 모양을 두 번 싣지 않는다. 실제 검사는 아래에서 한다.
       options: z.array(z.object({ label: z.string(), detail: z.string().optional(), edits: z.array(z.looseObject({})).max(MAX_PLAN_EDITS).optional() }).strict()).max(4).optional(),
       cancel: z.literal(true).optional(),
     }).strict(),
-    ({ options, edits, cancel, ...text }) => {
+    ({ options, edits, question, cancel, ...text }) => {
       if (cancel) {
-        if (options || edits || Object.keys(text).length) return errorResult("cancel_must_be_alone");
+        if (options || edits || question || Object.keys(text).length) return errorResult("cancel_must_be_alone");
         deps.plan.cancel();
         return okResult({ cancelled: true });
       }
+      if (question && !options?.length) return errorResult("question_needs_options");
       if (!options && !edits && !Object.keys(text).length) {
         const plan = deps.plan.read();
         return okResult({ plan: plan && planView(plan) });
@@ -537,7 +539,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         choices.push({ ...choice, ...(parsed.data ? { edits: parsed.data as AdmiralPlanChange[] } : {}) });
       }
       // 빈 목표나 이유, 없는 배는 원장이 몇 번째 편집인지와 함께 거절한다.
-      return okResult(planRoster(deps.plan.revise({ ...text, ...(edits ? { edits: edits as AdmiralPlanChange[] } : {}), ...(options ? { options: choices } : {}) })));
+      return okResult(planRoster(deps.plan.revise({ ...text, ...(edits ? { edits: edits as AdmiralPlanChange[] } : {}), ...(options ? { options: choices, ...(question ? { question } : {}) } : {}) })));
     },
   );
 
@@ -687,7 +689,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       };
 
       if (action === "recall" || action === "advance") {
-        // 멈추거나 순서를 앞당기는 일은 사람이 말했을 때만 한다. 입안 무대의 `recall`은 배를 다시 부르는 말이다.
+        // 멈추거나 순서를 앞당기는 일은 사람이 말했을 때만 한다. 갑판의 `recall`은 배를 다시 부르는 말이다.
         if (deps.plan.staged()) return errorResult("plan_turn");
         if (!deps.inHumanTurn()) return errorResult("person_request_required");
         if (action === "advance") {

@@ -32,7 +32,8 @@ export function ConsoleAdmiralHost() {
 
   useEffect(() => bindAdmiralChat(({ openMode, notice }) => {
     store.update({ hidden: false });
-    store.send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
+    if (openMode === "deck") store.send({ type: "planning", on: true });
+    else store.send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
   }), [store]);
 
   if (!server || !enabled || !installed || (status !== "open" && status !== "reconnecting")) return null;

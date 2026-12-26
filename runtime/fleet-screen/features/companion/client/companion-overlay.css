@@ -292,7 +292,7 @@
 .is-approval.companion-notice-badge,
 .is-review.companion-notice-badge,
 .companion-notice-badge-kind {
-  background: var(--admiral-stage-gold-top);
+  background: var(--admiral-composer-gold-top);
 }
 
 .is-ask.companion-notice-badge,
@@ -425,7 +425,7 @@
 }
 
 .companion-notice-tag {
-  --notice-tone: var(--admiral-stage-gold-top);
+  --notice-tone: var(--admiral-composer-gold-top);
   flex-shrink: 0;
   max-width: 76px;
   padding: 1px 5px;
@@ -464,7 +464,7 @@
 
 .companion-notice-time {
   flex-shrink: 0;
-  color: var(--admiral-stage-gold-top);
+  color: var(--admiral-composer-gold-top);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;

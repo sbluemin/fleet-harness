@@ -137,19 +137,14 @@ export interface AdmiralClientSnapshot {
   readonly taskFoldOverrides: ReadonlyMap<string, boolean>;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
-  /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이거나 입안 무대의 말이다. */
+  /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이다. */
   readonly composing: "chat" | "plan";
   /** 명령 방식을 바꾸는 요청이 도는 중이다. 뒤에 고른 방식이 앞 요청의 응답에 묻히지 않게 그동안 고르지 못한다. */
   readonly commandPending: boolean;
-  /**
-   * 사람이 들어간 입안 무대. `null`이면 입안 중이라도 대화를 보인다.
-   * 새 입안을 여는 말을 보내면 등장 연출이 있는 `fresh`, 하던 입안에 들어가면 연출이 없는 `resume`이다.
-   */
-  readonly planStage: "fresh" | "resume" | null;
-  /** 입안 무대에서 응답을 기다리기 시작한 시각(ms). 1분 초과 시 지연 안내로 전환한다. */
+  /** 입안에서 제독의 답을 기다리기 시작한 시각(ms). */
   readonly planWaitingSince: number | null;
-  /** 입안 무대 전용 오류·경고 코드(`plan_changed`, `proposal_expired` 등). */
-  readonly planStageError: string | null;
+  /** 갑판에 보일 오류·경고 코드(`plan_changed`, `proposal_expired` 등). */
+  readonly planError: string | null;
   /** 최근 거둬들이기 결과(이미 만들어진 목표·되물리지 못한 태스크포스 말 안내용). */
   readonly lastRecall: AdmiralRecallNotice | null;
   readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
@@ -187,9 +182,8 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   focusComposerNonce: 0,
   composing: "chat",
   commandPending: false,
-  planStage: null,
   planWaitingSince: null,
-  planStageError: null,
+  planError: null,
   lastRecall: null,
   pendingDraft: null,
 });
@@ -635,13 +629,13 @@ function shouldResetLiveForTranscript(live: AdmiralLiveStream, entry: AdmiralTra
   return true;
 }
 
-/** 서버가 알린 입안에 맞춘 무대 상태. 들어가 있던 입안이 끝났거나 다른 입안으로 바뀌면 대화로 돌아간다. */
-function planStageFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
+/** 서버가 알린 입안에 맞춘 상태. 들어가 있던 입안이 끝났거나 다른 입안으로 바뀌면 대화로 돌아간다. */
+function planChangeFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
   const prevPlanId = snapshot.state?.planning?.id ?? null;
   return {
-    ...(nextPlanId === null ? { planStageError: null, planWaitingSince: null } : {}),
+    ...(nextPlanId === null ? { planError: null, planWaitingSince: null } : {}),
     // 방금 보낸 말로 열리는 입안은 앞 입안이 없으므로 여기서 닫히지 않는다.
-    ...(prevPlanId !== null && nextPlanId !== prevPlanId ? { planStage: null, planStageError: null, composing: "chat" as const } : {}),
+    ...(prevPlanId !== null && nextPlanId !== prevPlanId ? { planError: null, composing: "chat" as const } : {}),
   };
 }
 
@@ -664,7 +658,7 @@ function handleAdmiralEvent(raw: unknown): void {
         loaded: true,
         error: null,
         taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.state.tasks),
-        ...planStageFor(event.state.planning?.id ?? null),
+        ...planChangeFor(event.state.planning?.id ?? null),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
       scheduleAutoSettleIfComplete(event.state);
@@ -835,7 +829,7 @@ function handleAdmiralEvent(raw: unknown): void {
         ...(nextPlan ? { planning: nextPlan } : {}),
         updatedAt: Date.now(),
       };
-      update({ state: nextState, ...planStageFor(nextPlan?.id ?? null) });
+      update({ state: nextState, ...planChangeFor(nextPlan?.id ?? null) });
       break;
     }
     case "approvals": {
@@ -922,7 +916,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       loading: false,
       error: null,
       taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, state.tasks),
-      ...planStageFor(state.planning?.id ?? null),
+      ...planChangeFor(state.planning?.id ?? null),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
     scheduleAutoSettleIfComplete(state);
@@ -1129,6 +1123,8 @@ export async function sendAdmiralMessage(
     readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
     readonly plan?: boolean;
+    /** 입안 중에 이 사령관에게 직접 말한다. 첨부와 참조는 제독만 받으므로, 있으면 제독에게 보낸다. */
+    readonly planTo?: string;
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
@@ -1140,19 +1136,26 @@ export async function sendAdmiralMessage(
   clearAutoSettle();
   const isPlanMessage = options?.plan === true;
   const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
+  const planId = snapshot.state?.planning?.id;
+  const planTo = planId && !options?.attachmentIds?.length && !wireReferences?.length ? options?.planTo : undefined;
   draft.setSending(true);
   update({
     sending: true,
     error: null,
     ...(isPlanMessage
       ? {
-          planStage: startingFreshPlan ? "fresh" : snapshot.planStage ?? "resume",
-          planStageError: null,
+          planError: null,
           planWaitingSince: Date.now(),
         }
       : {}),
   });
   try {
+    if (planTo) {
+      await postAdmiralJson(ADMIRAL_API_PATHS.planSay, { planId, commodoreId: planTo, text: trimmed, ...(language ? { language } : {}) });
+      // 제독이 아니라 사령관이 답한다.
+      if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
+      return true;
+    }
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
@@ -1165,20 +1168,17 @@ export async function sendAdmiralMessage(
   } catch (err) {
     const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";
     if (epoch !== snapshot.connectionEpoch) return false;
-    // 열리지 않은 입안의 무대를 기다리지 않는다. 남겨 두면 다른 창에서 시작한 입안이 대화를 덮는다.
     const planUnopened = startingFreshPlan && !snapshot.state?.planning;
-    const unopened = planUnopened ? { planStage: null } : {};
     if (expired) {
-      update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}), ...unopened });
+      update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}) });
       return false;
     }
     const message = err instanceof Error ? err.message : String(err);
     update({
       sending: false,
       ...(isPlanMessage ? { planWaitingSince: null } : {}),
-      // 무대가 없으면 무대 오류는 보이지 않는다. 보통 말의 실패처럼 입력창 위에 보인다.
-      ...(isPlanMessage && !planUnopened ? { planStageError: message } : { error: message }),
-      ...unopened,
+      // 입안이 열리지 않았으면 갑판이 서지 않는다. 보통 말의 실패처럼 입력창 위에 보인다.
+      ...(isPlanMessage && !planUnopened ? { planError: message } : { error: message }),
     });
     return false;
   } finally {
@@ -1234,45 +1234,45 @@ export async function decideAdmiralApproval(id: string, approve: boolean): Promi
   return outcome;
 }
 
-/** 무대에 보일 오류. 서버를 바꿔 버린 요청은 지금 무대의 오류가 아니다. */
-function failPlanStage(error: string, reload: readonly string[], patch: Partial<AdmiralClientSnapshot> = {}): AdmiralMutationOutcome {
+/** 갑판에 보일 오류. 서버를 바꿔 버린 요청은 지금 갑판의 오류가 아니다. */
+function failPlan(error: string, reload: readonly string[], patch: Partial<AdmiralClientSnapshot> = {}): AdmiralMutationOutcome {
   if (reload.includes(error)) void loadAdmiralState();
-  if (error !== ADMIRAL_CONNECTION_CHANGED && error !== "admiral_disabled") update({ planStageError: error, ...patch });
+  if (error !== ADMIRAL_CONNECTION_CHANGED && error !== "admiral_disabled") update({ planError: error, ...patch });
   return { ok: false, error };
 }
 
 export async function editAdmiralPlan(planId: string, rev: number, edit: AdmiralPlanEdit): Promise<AdmiralMutationOutcome> {
   const isOption = edit.op === "option";
-  update({ planStageError: null, ...(isOption ? { planWaitingSince: Date.now() } : {}) });
+  update({ planError: null, ...(isOption ? { planWaitingSince: Date.now() } : {}) });
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
-  if (!res.ok) return failPlanStage(res.error, ["proposal_expired", "plan_changed", "unknown_plan"], isOption ? { planWaitingSince: null } : {});
-  update({ state: res.data, error: null, planStageError: null });
+  if (!res.ok) return failPlan(res.error, ["proposal_expired", "plan_changed", "unknown_plan"], isOption ? { planWaitingSince: null } : {});
+  update({ state: res.data, error: null, planError: null });
   return { ok: true };
 }
 
 export async function undoAdmiralPlan(planId: string, moveId?: string): Promise<AdmiralMutationOutcome> {
-  update({ planStageError: null });
+  update({ planError: null });
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planUndo, { planId, ...(moveId ? { moveId } : {}) });
-  if (!res.ok) return failPlanStage(res.error, []);
-  update({ state: res.data, error: null, planStageError: null });
+  if (!res.ok) return failPlan(res.error, []);
+  update({ state: res.data, error: null, planError: null });
   return { ok: true };
 }
 
-/** 입안이 끝나 무대에서 대화로 돌아갈 때의 상태. */
-const PLAN_STAGE_DONE = { error: null, planStageError: null, planWaitingSince: null, planStage: null, composing: "chat" } as const;
+/** 입안이 끝났을 때의 상태. */
+const PLAN_DONE = { error: null, planError: null, planWaitingSince: null, composing: "chat" } as const;
 
 export async function launchAdmiralPlan(
   planId: string,
   rev: number,
 ): Promise<{ readonly ok: true; readonly taskId: string } | { readonly ok: false; readonly error: string }> {
-  update({ planStageError: null });
+  update({ planError: null });
   const res = await mutateAdmiral<{ readonly taskId: string; readonly state?: AdmiralStateView }>(ADMIRAL_API_PATHS.planLaunch, { planId, rev });
   if (!res.ok) {
-    failPlanStage(res.error, ["plan_changed", "plan_empty", "unknown_plan"]);
+    failPlan(res.error, ["plan_changed", "plan_empty", "unknown_plan"]);
     return res;
   }
   const { state, taskId } = res.data;
-  update({ ...(state ? { state } : {}), ...PLAN_STAGE_DONE });
+  update({ ...(state ? { state } : {}), ...PLAN_DONE });
   if (state) scheduleAutoSettleIfComplete(state);
   return { ok: true, taskId };
 }
@@ -1280,14 +1280,14 @@ export async function launchAdmiralPlan(
 export async function closeAdmiralPlan(planId: string): Promise<boolean> {
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planClose, { planId });
   if (res.ok) {
-    update({ state: res.data, ...PLAN_STAGE_DONE });
+    update({ state: res.data, ...PLAN_DONE });
     return true;
   }
   if (res.error === "unknown_plan") {
     void loadAdmiralState();
     return true;
   }
-  return failPlanStage(res.error, []).ok;
+  return failPlan(res.error, []).ok;
 }
 
 export async function advanceAdmiralOperation(taskId: string): Promise<AdmiralMutationOutcome> {
@@ -1318,13 +1318,8 @@ export function setAdmiralComposing(composing: "chat" | "plan"): void {
   update({ composing });
 }
 
-/** 입안 무대에서 대화 화면으로 돌아간다. 서버의 입안은 닫지 않는다. */
-export function leaveAdmiralPlanStage(): void {
-  if (snapshot.planStage !== null) update({ planStage: null, composing: "chat" });
-}
-
 /**
- * 작전 입안을 고른다. 입안 중이면 그 무대를 다시 연다.
+ * 작전 입안을 고른다. 입력창이 첫 줄을 기다리고, 하던 입안이 있으면 부른 쪽이 갑판을 연다.
  * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
  */
 export async function enterAdmiralPlanning(): Promise<boolean> {
@@ -1346,16 +1341,12 @@ export async function enterAdmiralPlanning(): Promise<boolean> {
     update({ composing: "chat" });
     return false;
   }
-  update({
-    // 아직 입안이 없으면 첫 말을 보낼 때 무대가 열린다.
-    planStage: snapshot.state?.planning ? "resume" : null,
-    focusComposerNonce: snapshot.focusComposerNonce + 1,
-  });
+  update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
   return true;
 }
 
-export function clearAdmiralPlanStageError(): void {
-  if (snapshot.planStageError !== null) update({ planStageError: null });
+export function clearAdmiralPlanError(): void {
+  if (snapshot.planError !== null) update({ planError: null });
 }
 
 const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
@@ -1580,8 +1571,8 @@ export function focusAdmiralComposer(): void {
 
 /** 제독 대화창에서 바로 보일 것. 비우면 입력창에 바로 말을 걸 수 있게 연다. */
 export interface AdmiralChatRequest {
-  /** `chat`은 입안 무대가 떠 있어도 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
-  readonly openMode?: "chat" | "ask" | "plan";
+  /** `plan`은 작전 입안을 고른 채 퀵 입력을 연다. `deck`은 하던 입안이나 방금 시작한 입안을 잇는다. */
+  readonly openMode?: "chat" | "ask" | "plan" | "deck";
   readonly notice?: { readonly kind: "approval" | "ask" | "review"; readonly id: string };
 }
 
@@ -1600,9 +1591,9 @@ export function openAdmiralConversation(request: AdmiralChatRequest = {}): boole
   return true;
 }
 
-/** 콘솔에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
+/** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. 콘솔과 더 월드가 함께 쓴다. 숨긴 제독은 다시 보인다. */
 export function openAdmiralPlanning(): boolean {
-  return openAdmiralConversation({ openMode: "plan" });
+  return openAdmiralConversation({ openMode: "deck" });
 }
 
 export function getFallbackAdmiralRun() {

@@ -13,10 +13,6 @@ export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
-/** 입안 무대의 창 크기. 넓은 크기가 다 들어가지 않는 화면에서는 작은 크기를 쓰고, 그마저 모자라는 쪽만 줄인다. */
-const COMPANION_PLANNING_SIZE = { width: 960, height: 720 };
-const COMPANION_PLANNING_COMPACT_SIZE = { width: 880, height: 660 };
-
 /** 대화창이 벗어나지 않을 영역. 데스크톱은 화면의 작업 영역, 콘솔은 콘솔 영역이다. */
 export interface CompanionPlacementArea {
   readonly x: number;
@@ -269,27 +265,38 @@ export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: Com
   };
 }
 
-/** 대화 창을 입안 무대 크기로 펼친 자리. 제독 쪽 변을 고정하고 화면 안쪽으로 넓힌다. 이미 더 큰 창은 줄이지 않는다. */
-export function computeCompanionPlanningBounds(
-  workArea: CompanionPlacementArea,
-  chat: CompanionBounds,
+/** 갑판의 폭. 사령관이 늘면 이 사이에서 넓어진다. */
+export const ADMIRAL_DECK_WIDTH = { min: 476, max: 640 } as const;
+/** 제독이 서는 칸의 폭. */
+export const ADMIRAL_DECK_BRIDGE = 62;
+/** 이보다 낮으면 갑판을 위로 올린다. 휴대폰에서 화면 키보드가 열렸을 때다. */
+export const ADMIRAL_DECK_SHORT = 480;
+
+export interface AdmiralDeckSpot {
+  readonly x: number;
+  /** 갑판의 윗변. 제독과 사령관의 발이 닿는 높이다. 안쪽이 자라도 움직이지 않는다. */
+  readonly y: number;
+  readonly width: number;
+  /** 제독이 서는 끝. 제독이 있던 쪽이다. */
+  readonly side: "left" | "right";
+  /** 제독의 발이 닿는 자리. */
+  readonly star: { readonly x: number; readonly y: number };
+}
+
+/** 작전 입안의 갑판이 설 자리. `area` 왼쪽 위에서 잰다. 아래로 펴질 만큼을 남기고 제독 가까이에 둔다. */
+export function computeAdmiralDeckSpot(
+  area: Pick<CompanionPlacementArea, "width" | "height">,
   anchor: CompanionPlacementAnchor | null,
-): CompanionBounds {
-  const margin = COMPANION_CHAT_EDGE_MARGIN * 2;
-  const roomy = workArea.width - margin >= COMPANION_PLANNING_SIZE.width
-    && workArea.height - margin >= COMPANION_PLANNING_SIZE.height;
-  const target = roomy ? COMPANION_PLANNING_SIZE : COMPANION_PLANNING_COMPACT_SIZE;
-  const width = Math.max(chat.width, target.width);
-  const height = Math.max(chat.height, target.height);
-  // 제독의 자리를 모르면 가까운 화면 끝을 고정한다.
-  const centerX = chat.x + chat.width / 2;
-  const keepLeft = anchor
-    ? workArea.x + anchor.x <= centerX
-    : centerX <= workArea.x + workArea.width / 2;
-  return fitCompanionBounds(workArea, {
-    x: keepLeft ? chat.x : chat.x + chat.width - width,
-    y: chat.y + (chat.height - height) / 2,
-    width,
-    height,
-  });
+  width: number,
+): AdmiralDeckSpot {
+  const margin = COMPANION_CHAT_EDGE_MARGIN;
+  const w = Math.max(1, Math.min(Math.round(width), area.width - margin * 2));
+  const home = anchor ?? { x: area.width - margin - w / 2, y: area.height };
+  const side = home.x > area.width / 2 ? "right" : "left";
+  const reach = ADMIRAL_DECK_BRIDGE / 2 + 4;
+  const x = Math.round(Math.max(margin, Math.min(area.width - margin - w, side === "right" ? home.x + reach - w : home.x - reach)));
+  const below = area.width < 480 ? 470 : 384;
+  const top = area.height < ADMIRAL_DECK_SHORT ? 80 : Math.min(170, area.height * 0.3);
+  const y = Math.round(Math.max(top, Math.min(area.height - below, home.y + 18)));
+  return { x, y, width: w, side, star: { x: side === "right" ? x + w - reach : x + reach, y } };
 }

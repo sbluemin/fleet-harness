@@ -1,4 +1,5 @@
 import type { AdmiralQuery, AdmiralQueryInbox } from "../../commodore/host/admiral-query.js";
+import type { DeckTurn } from "../../commodore/host/deck-speech.js";
 import type { ResidentImage } from "../../execution/host/agent/resident-attachments.js";
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { AdmiralCommodoreObjectiveSummary, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -128,6 +129,12 @@ export interface AdmiralCommodorePort {
   refreshAskRoutes?(commodoreId: string): void;
   connectDelegations?(route: (commodoreId: string, objectiveId?: string, origin?: string, turn?: string) => string | undefined): () => void;
   connectQueryInbox?(inbox: AdmiralQueryInbox): () => void;
+  /** 갑판에서 사령관이 하는 말 한마디. 말하지 못하면 이유를 코드로 던진다. 없으면 사령관은 입안에서 말하지 않는다. */
+  speakOnDeck?(commodoreId: string, turn: DeckTurn, signal: AbortSignal): Promise<string>;
+  /** 이 입안에서 한 말이 그 사령관의 평소 세션에 이미 남아 있는가. */
+  recallsDeck?(commodoreId: string, planId: string): boolean;
+  /** 입안이 끝났다. */
+  leaveDeck?(planId: string): void;
   /** 답을 더는 기다리지 않는 질문을 끊는다. 줄에 있으면 빼고, 답하는 중이면 그 턴만 멈춘다. */
   cancelAsk?(commodoreId: string, queryId: string): void;
   /**

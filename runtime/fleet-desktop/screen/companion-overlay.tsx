@@ -3,7 +3,7 @@ import "./companion-overlay.css";
 import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import { watchOverlayShape } from "./companion-overlay-shape.js";
-import { showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
+import { isAdmiralOnDeck, showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
 
 import {
   isCompanionAppearanceInvalidationKind,
@@ -93,6 +93,7 @@ export interface CompanionDisplayChangedPayload {
 export interface CompanionChatTargetChangedPayload {
   readonly talk: AdmiralTalk;
   readonly quickBounds?: CompanionBounds | undefined;
+  readonly deck?: { readonly anchor: CompanionAnchorPoint | null; readonly placed?: true } | undefined;
   readonly folding?: true | undefined;
 }
 
@@ -266,7 +267,7 @@ function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): st
   return shortcut?.status === "registered" ? shortcut.accelerator : null;
 }
 
-/** 다른 앱 뒤에 있는 채팅은 화면에 없는 것과 같다. 그동안 제독은 평소처럼 걷고 목록을 연다. */
+/** 아직 그려지지 않은 채팅은 화면에 없는 것과 같다. */
 function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
   return state.chatOpen && state.chatInFront === false;
 }
@@ -292,8 +293,8 @@ export function mountCompanionOverlayDocument(
 
   let talk = readAdmiralTalk(bootstrap.talk);
   let quickBounds: CompanionBounds | null = null;
-  /** 다른 앱 뒤로 간 입안 창은 제독에게 접힌 것과 같다. */
-  const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away", planning: false } : talk;
+  /** 아직 그려지지 않은 퀵 입력은 제독에게 접힌 것과 같다. */
+  const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away" } : talk;
 
   /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 자리를 붙여 넘긴다. */
   const summonAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
@@ -335,6 +336,7 @@ export function mountCompanionOverlayDocument(
       displays: bootstrap.displays,
       workArea,
       visible: initialVisible,
+      onDeck: isAdmiralOnDeck(bootstrap),
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
@@ -402,6 +404,7 @@ export function mountCompanionOverlayDocument(
         chatBehind = isChatBehind(payload);
         mount.update({
           visible: showsAdmiral(payload),
+          onDeck: isAdmiralOnDeck(payload),
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           serverConnectionId: payload.serverConnectionId,
@@ -442,7 +445,7 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionChatTargetChanged((payload) => {
         talk = readAdmiralTalk(payload.talk);
         quickBounds = payload.quickBounds ?? null;
-        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true });
+        mount.update({ talk: shownTalk(), quickBounds, folding: payload.folding === true, placed: payload.deck?.placed ? payload.deck.anchor : null });
       }),
     );
   }

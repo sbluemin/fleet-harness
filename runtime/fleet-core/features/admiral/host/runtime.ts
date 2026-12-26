@@ -62,11 +62,13 @@ import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, priorRepliesNote, strandedNote, wavesNote } from "./turn-notes.js";
+import { launchedText } from "./plan-words.js";
+import { calledAboardNote, approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, priorRepliesNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools, errorResult } from "./tools.js";
+import { createPlanCouncil } from "./plan-council.js";
 import { createCommodoreQuestions, type CommodoreQuestions } from "./commodore-questions.js";
 
 interface AdmiralSession extends ConsoleResidentSession {
@@ -145,7 +147,7 @@ interface PendingTurn {
   readonly human: boolean;
   /** 사람 말, 등록한 루틴, 사령관의 답. 승인 없이 맡길 수 있는지가 여기서 갈린다. */
   readonly origin: "person" | "routine" | "answer";
-  /** 입안 무대의 턴. 대기와 재시도를 지나도 이 항목에 그대로 남는다. */
+  /** 갑판의 턴. 대기와 재시도를 지나도 이 항목에 그대로 남는다. */
   readonly planId?: string;
   /** 사람이 눌러 이미 편성에 반영된 답. */
   readonly taken?: AdmiralPlanOption;
@@ -232,6 +234,28 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return room ? { name: room.name, members: room.members.length } : null;
     },
     changed: (plan) => emit({ op: "plan", plan }),
+    history: (planId) => deps.store.transcriptRead({ limit: 100 }).entries.flatMap((entry) =>
+      (entry.kind === "message" || entry.kind === "text") && entry.planId === planId && entry.text.trim()
+        ? [{ at: entry.at, by: entry.kind === "message" ? "person" as const : "admiral" as const, text: entry.text }] : []),
+  });
+  const deckNames = () => [
+    ...deps.commodores.listCommodores().map(({ commodoreId, label }) => ({ id: commodoreId, name: label })),
+    ...(deps.commodores.listTaskforces?.() ?? []).map(({ taskforceId, name }) => ({ id: taskforceId, name })),
+  ];
+  /** 떠나는 순서대로 묶은 이름. */
+  const departures = ({ ships }: AdmiralPlan) => {
+    const names = new Map(deckNames().map(({ id, name }) => [id, name.trim()]));
+    return [...new Set(ships.map((ship) => ship.wave))].sort((a, b) => a - b)
+      .map((wave) => ships.filter((ship) => ship.wave === wave).map((ship) => names.get((ship.commodoreId ?? ship.taskforceId)!) || (ship.commodoreId ? "Commodore" : "TaskForce")));
+  };
+  const council = createPlanCouncil({
+    plans,
+    speak: deps.commodores.speakOnDeck,
+    leave: deps.commodores.leaveDeck,
+    crew: deckNames,
+    language: () => deps.store.readState().language,
+    wake: (planId, prompt) => { pendingQueue.push({ prompt, human: false, origin: "answer", planId }); void drainQueue(); },
+    ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
   });
   const approvals = createApprovalLedger({
     dataDir: deps.store.dataDir,
@@ -464,6 +488,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     // 자동 보고의 델타는 실시간으로만 보인다. 복구 시 전달 근거가 되는 원장에는 완성된 본문만 쓴다.
     if (!activeReport.length) {
       appendTranscript({ kind: "text", text: trimmed, ...(activePlanId ? { planId: activePlanId } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}) });
+      if (activePlanId) plans.say(activePlanId, { by: "admiral", text: trimmed });
     }
   };
 
@@ -537,7 +562,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   /** 입안이 끝났다. 그 입안의 턴과 대기분, 묻던 질문만 거둔다. 평소 대화·보고·루틴은 건드리지 않는다. */
   const foldPlanTurns = (planId: string) => {
-    questions?.foldPlan(planId);
+    council.end(planId);
     const retrying = resident.retrying && pendingQueue[0]?.planId === planId;
     for (const item of pendingQueue.filter((row) => row.planId === planId)) {
       pendingQueue.splice(pendingQueue.indexOf(item), 1);
@@ -606,10 +631,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     operations.settleWaves();
   };
 
-  /** 입안 도구가 부르는 자리. 입안 무대의 턴에서만 고칠 수 있다. */
+  /** 입안 도구가 부르는 자리. 갑판의 턴에서만 고칠 수 있다. */
   const revisePlan = (input: AdmiralPlanRevision): AdmiralPlan => {
     if (!activePlanId || plans.read()?.id !== activePlanId) throw new AdmiralRefusal("plan_read_only");
-    return plans.revise(input);
+    const plan = plans.revise(input);
+    council.rosterChanged();
+    return plan;
   };
 
   /** 말로 하는 취소. 답은 대화에서 이어야 하므로, 버튼과 달리 도는 턴은 끊지 않고 평소 대화의 턴으로 바꾼다. */
@@ -944,7 +971,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (human) needsStartupContext = false;
       // 위임에 실을 수 있는 ID만 알린다 — 보존 사본이 없으면 전달할 수 없다.
       const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
-      const planNote = staged ? planTurnNote(staged, turn.taken) : human && planning ? outsidePlanNote(planning) : "";
+      const planNote = staged ? planTurnNote(staged, (id) => deckNames().find((row) => row.id === id)?.name ?? "?", turn.taken) : human && planning ? outsidePlanNote(planning) : "";
       const crewNote = staged && !staged.ships.length && !staged.aside.length
         ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
       const decisions = human && !staged && sourceMessageSeq ? priorRepliesNote(approvals.forChat(sourceMessageSeq)) : "";
@@ -1065,6 +1092,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeTurnId = undefined;
       activeSourceMessageSeq = undefined;
       activeReply = undefined;
+      if (activePlanId) council.admiralDone();
       activePlanId = undefined;
       seenPlanId = undefined;
       turnAborted = false;
@@ -1329,10 +1357,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           appendTranscript({ kind: "text", turnId, text });
         },
       } : {}),
-      wake: (prompt, done, planId) => { pendingQueue.push({ prompt, human: false, origin: "answer", done, ...(planId ? { planId } : {}) }); void drainQueue(); },
+      wake: (prompt, done) => { pendingQueue.push({ prompt, human: false, origin: "answer", done }); void drainQueue(); },
       blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed,
-      planId: () => activePlanId,
-      consults: plans,
+      onDeck: (commodoreId, question) => {
+        if (!activePlanId) return false;
+        council.ask(activePlanId, commodoreId, question);
+        return true;
+      },
       now,
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
@@ -1407,7 +1438,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       let planId: string | undefined;
       const stage = () => {
         // 목표는 무대의 표제와 위임 글에도 쓰인다. 참조 자리는 이름으로 풀어 둔다.
-        if (plan) planId = plans.begin(referencePlainText(text, references?.map(({ id, title }) => ({ id, label: title })))).id;
+        if (plan) {
+          const words = referencePlainText(text, references?.map(({ id, title }) => ({ id, label: title })));
+          planId = plans.begin(words).id;
+          council.personSpoke();
+          plans.say(planId, { by: "person", text: words });
+        }
         return planId ? { planId } : {};
       };
       if (attachmentIds.length) {
@@ -1466,6 +1502,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     async stopTurn(): Promise<AdmiralStateView> {
       stopping = true;
       clearQueue();
+      council.stop();
       try { resident.cancel(); } catch { /* 이미 종료된 세션 */ }
       await resident.inflight?.catch(() => undefined);
       stopping = false;
@@ -1528,8 +1565,21 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     /** 사람의 편집. 제안한 답을 골랐으면 그 말을 대화에 남기고, 제독이 이어서 말할 입안 턴을 건다. */
     editPlan(input: { readonly planId: string; readonly rev: number; readonly edit: AdmiralPlanEdit }): AdmiralStateView {
       if (stopping || disposed) throw new AdmiralRefusal("admiral_stopping");
+      const { edit } = input;
       const { plan, option } = plans.edit(input);
+      const ship = plan.ships.at(-1);
+      if (edit.op === "add" && ship?.goalOpen) {
+        const words = deps.store.readState().language === "ko" ? "이 작전에서 어떤 일을 맡으면 좋을까요?" : "Which part of this operation would you take?";
+        if (ship.commodoreId && council.canHear()) council.askAsPerson(plan.id, ship.commodoreId, words, ship.id);
+        else {
+          council.personSpoke();
+          pendingQueue.push({ prompt: calledAboardNote(ship.id), human: false, origin: "answer", planId: plan.id });
+          void drainQueue();
+        }
+      } else council.rosterChanged();
       if (option) {
+        council.personSpoke();
+        plans.say(plan.id, { by: "person", text: option.label });
         deps.store.markAcknowledged(now());
         const entry = appendTranscript({ kind: "message", text: option.label, planId: plan.id });
         plans.noteMessage(plan.id, entry.seq);
@@ -1539,10 +1589,29 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     undoPlan({ planId, moveId }: { readonly planId: string; readonly moveId?: string | undefined }): AdmiralStateView {
       plans.undo(planId, moveId);
+      council.rosterChanged();
+      return buildStateView();
+    },
+    /** 사람이 갑판의 사령관 한 명에게 직접 말한다. 답은 그 사령관이 하고, 이야기가 끝나면 제독이 편성에 옮긴다. */
+    sayOnDeck({ planId, commodoreId, text, language }: { readonly planId: string; readonly commodoreId: string; readonly text: string; readonly language?: "en" | "ko" | undefined }): AdmiralStateView {
+      if (stopping || disposed) throw new AdmiralRefusal("admiral_stopping");
+      const plan = plans.read();
+      if (plan?.id !== planId) throw new AdmiralRefusal("unknown_plan");
+      if (!council.canHear()) throw new AdmiralRefusal("commodore_unavailable");
+      if (!plan.ships.some((ship) => ship.commodoreId === commodoreId)) throw new AdmiralRefusal("not_on_deck", { commodoreId });
+      if (language) applyLanguage(language);
+      deps.store.markAcknowledged(now());
+      const entry = appendTranscript({ kind: "message", text, planId });
+      plans.noteMessage(planId, entry.seq);
+      plans.say(planId, { by: "person", to: commodoreId, text });
+      council.askAsPerson(planId, commodoreId, text);
       return buildStateView();
     },
     launchPlan(input: { readonly planId: string; readonly rev: number }): { readonly taskId: string; readonly state: AdmiralStateView } {
+      const plan = plans.read();
       const { taskId } = operations.launch(input);
+      // 두 번 눌러도 한 번만 알린다. 어느 턴의 말도 아니므로 사람의 말에 대한 답으로 세지 않는다.
+      if (plan?.id === input.planId) appendTranscript({ kind: "text", launched: true, text: launchedText(plan.name || plan.aim || plan.ships[0]!.goal, departures(plan), deps.store.readState().language) });
       return { taskId, state: buildStateView() };
     },
     closePlan(planId: string): AdmiralStateView {
@@ -1576,6 +1645,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       clearClosingTimer();
       archivedSeen.clear();
       questions?.dispose();
+      council.dispose();
       disconnectDelegations?.();
       unsubCommodore();
       unsubObjectives();

@@ -113,7 +113,7 @@ function CompanionAdmiralStageContent({
   onSelectServer,
   host,
 }: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean }) {
-  const { askNonce, planNonce, composerNonce, leaveStageNonce, notice } = companionChatSignals(talk);
+  const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
   const quick = talk.form === "quick";
   /** 퀵 입력에서 골라 펼친 보고. 채팅에서는 활동 패널이 보인다. */
   const [reportId, setReportId] = useState<string | null>(null);
@@ -215,14 +215,10 @@ function CompanionAdmiralStageContent({
     return undefined;
   });
 
-  const [planStage, setPlanStage] = useState(false);
-  const stageNavigation = useMemo(() => ({
+  // 첫 줄을 보내거나 하던 입안을 고르면 채팅으로 넘어가지 않고 제독이 선 자리에서 잇는다.
+  const planNavigation = useMemo(() => ({
     ...navigation,
-    onPlanStage: (shown: boolean) => {
-      setPlanStage(shown);
-      onTalk({ type: "planning", on: shown });
-      navigation.onPlanStage?.(shown);
-    },
+    openPlanning: () => onTalk({ type: "planning", on: true }),
   }), [navigation, onTalk]);
 
   const [body, setBody] = useState<HTMLElement | null>(null);
@@ -238,10 +234,12 @@ function CompanionAdmiralStageContent({
       // 서버는 화면이 정리되기 조금 전에 바뀐다.
       if (cancelled || epoch !== readAdmiralSnapshot().connectionEpoch) return;
       planned.current = planNonce;
-      void enterAdmiralPlanning();
+      void enterAdmiralPlanning().then((entered) => {
+        if (!cancelled && entered && readAdmiralSnapshot().state?.planning) onTalk({ type: "planning", on: true });
+      });
     });
     return () => { cancelled = true; };
-  }, [language, planNonce, ready]);
+  }, [language, onTalk, planNonce, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -250,7 +248,7 @@ function CompanionAdmiralStageContent({
     else if (!planNonce && document.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
       (document.activeElement as HTMLElement).blur();
     }
-  }, [askNonce, composerNonce, leaveStageNonce, planNonce, ready]);
+  }, [askNonce, composerNonce, planNonce, ready]);
 
   const settled = ready || (!enabled && settings.loadStatus !== "pending");
   useEffect(() => {
@@ -282,7 +280,7 @@ function CompanionAdmiralStageContent({
   }, [enabled, quick, snap.state?.star.state]);
 
   return (
-    <AdmiralNavigationContext.Provider value={stageNavigation}>
+    <AdmiralNavigationContext.Provider value={planNavigation}>
       <div
         className={`companion-chat-body conversation-column companion-admiral${drawerOpen ? " is-drawer-open" : ""}`}
       >
@@ -302,21 +300,18 @@ function CompanionAdmiralStageContent({
             {enabled && snap.installed ? (
               <>
                 {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
-                {planStage ? null : (
-                  <CompanionNoticeCards
-                    approvals={approvals.items}
-                    onApprovalAnswered={answered}
-                    launches={launches.length}
-                    reviews={reviews.items}
-                    focus={noticeFocus}
-                    folded={quick}
-                    language={language}
-                    host={host}
-                    openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
-                  />
-                )}
-                {/* 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다. */}
-                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded={!quick} language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
+                <CompanionNoticeCards
+                  approvals={approvals.items}
+                  onApprovalAnswered={answered}
+                  launches={launches.length}
+                  reviews={reviews.items}
+                  focus={noticeFocus}
+                  folded={quick}
+                  language={language}
+                  host={host}
+                  openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
+                />
+                <AdmiralConversationBody quickAnswersWhenExpanded={!quick} language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
               </>
             ) : (
               <p className="companion-chat-empty" role="status">

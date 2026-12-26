@@ -4,7 +4,7 @@
  * 시안 `ring.js`의 기하·파동을 옮겼다. 평소 대화(`talk`)에서는 그리지 않는다.
  * 대기 중에는 멈춘 테두리만 남고, 빛은 타이핑 파동과 요청 처리(`work`) 때만 흐른다.
  */
-import { isLightThemeDocument, isReducedMotionPreferred } from "./stage-theme.js";
+import { isLightThemeDocument, isReducedMotionPreferred } from "./ring-theme.js";
 
 export type ComposerRingMode = "talk" | "auto" | "plan";
 
@@ -42,7 +42,6 @@ export interface ComposerRingController {
   setProgress: (value: number) => void;
   pulseKey: () => void;
   pulseSend: () => void;
-  pulseMorse: () => void;
   pulseDeed: () => void;
   pulseBlast: () => void;
   /** 한 프레임을 그리고, 다음 프레임도 달라질 것이 있으면 true를 돌려준다. */
@@ -77,7 +76,6 @@ export function createComposerRing(
   let flow = 0;
   let sweep = 0;
   let ready = false;
-  let morse = 0;
   let flare = 0;
   let flareAt = 0;
   let blast = 0;
@@ -245,9 +243,6 @@ export function createComposerRing(
       pushWave(0.74, 1, 1.5, 0.9, 1);
       pushWave(0.74, -1, 1.5, 0.9, 1);
     },
-    pulseMorse() {
-      morse = 1.3;
-    },
     pulseDeed() {
       pushWave(0.06, 1, 1, 0.7);
     },
@@ -270,7 +265,6 @@ export function createComposerRing(
       flow = ease(flow, work ? 1 : 0, 1 - Math.exp(-dt * 4));
       sweep = (sweep + dt * flow * (mode === "auto" ? 0.3 : 0.16)) % 1;
       flare = Math.max(0, flare - dt * 0.7);
-      morse = Math.max(0, morse - dt);
       blast = Math.max(0, blast - dt * 1.2);
       for (let i = waves.length - 1; i >= 0; i -= 1) {
         const v = waves[i]!;
@@ -280,7 +274,7 @@ export function createComposerRing(
       }
 
       const moving = work || flow > 0 || waves.length > 0 || heat > 0
-        || flare > 0 || morse > 0 || blast > 0
+        || flare > 0 || blast > 0
         || show !== (mode === "talk" ? 0 : 1) || lit !== want || turn !== turnTo || glow !== (ready ? 1 : 0);
 
       if (mode === "auto") {
@@ -291,9 +285,6 @@ export function createComposerRing(
 
       const move = calm ? 0 : 1;
       const breath = glow * 0.5;
-      const code = morse > 0
-        ? (((1.3 - morse) * 9) % 4 < (Math.floor(((1.3 - morse) * 9) / 4) % 2 ? 2.6 : 1))
-        : false;
 
       for (let i = 0; i < n; i += 1) {
         const u = i / n;
@@ -318,12 +309,11 @@ export function createComposerRing(
         const fl = flare * Math.exp(-(((near(u, flareAt) * per) / 120) ** 2));
         hot += fl * 1.2;
         swell += fl * 0.8;
-        const sig = code ? Math.exp(-((((u - 0.14) * per) / Math.max(1, w * 0.2)) ** 2)) : 0;
         const jit = heat * (0.4 + Math.random() * 0.6) * move;
-        const len = 3.2 + (major ? 3.5 : 0) + on * 2.2 + swell * 9 + breath * on * 2 + jit * 9 + sig * 6 + mine * 3 + blast * 16;
-        const al = clamp(0.17 + (major ? 0.1 : 0) + on * 0.68 + swell * 0.55 + mine * 0.42 + sig * 0.8 + heat * 0.5, 0, 1);
+        const len = 3.2 + (major ? 3.5 : 0) + on * 2.2 + swell * 9 + breath * on * 2 + jit * 9 + mine * 3 + blast * 16;
+        const al = clamp(0.17 + (major ? 0.1 : 0) + on * 0.68 + swell * 0.55 + mine * 0.42 + heat * 0.5, 0, 1);
         const H = clamp(hot + heat * 1.1 + fl, 0, 1);
-        const cool = clamp(sig + (1 - on) * (1 - H) * 0.85, 0, 1);
+        const cool = (1 - on) * (1 - H) * 0.85;
         const R = mix(mix(244, 255, H), 176, cool);
         const G = mix(mix(178, 244, H), 204, cool);
         const B = mix(mix(92, 224, H), 220, cool);

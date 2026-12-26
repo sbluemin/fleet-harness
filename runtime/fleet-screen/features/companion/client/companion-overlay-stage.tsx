@@ -41,6 +41,7 @@ import {
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
+import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
@@ -207,6 +208,10 @@ export function computeOverlayMarkerLayout(
   };
 }
 
+/** 자리와 크기를 같은 비율로 바꾼다. */
+const scaled = <T extends object>(box: T, by: number): T =>
+  Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value * by : value])) as T;
+
 /** 이보다 깊이 들어가야 다른 모니터로 넘긴다. 경계에서 떨리는 손에 창이 오가지 않는다. */
 const DISPLAY_CROSS_PX = 8;
 /** 배율이 다른 모니터는 좌표를 반올림하며 몇 픽셀 벌어질 수 있다. */
@@ -300,6 +305,8 @@ export interface CompanionOverlayMountState {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
+  /** 제독이 입안의 갑판에 함께 서 있다. 여기서는 몸을 내리고 소식만 계속 듣는다. */
+  readonly onDeck?: boolean | undefined;
   readonly paused?: boolean | undefined;
   readonly theme: "dark" | "light";
   readonly locale: string;
@@ -309,6 +316,8 @@ export interface CompanionOverlayMountState {
   readonly quickBounds?: CompanionBounds | null | undefined;
   /** 접힌 퀵 입력의 카드가 다른 창에 아직 남아 있다. 말은 그 자리에서 기다린다. */
   readonly folding?: boolean | undefined;
+  /** 입안의 갑판을 끌어 옮긴 자리. 갑판이 걷히면 제독이 여기에 선다. */
+  readonly placed?: CompanionPlacementAnchor | null | undefined;
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
@@ -342,7 +351,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     connections,
     displays,
     workArea,
-    visible,
     paused = false,
     theme,
     locale,
@@ -358,6 +366,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     reducedMotion = false,
     callbacks,
   } = props;
+  const visible = props.visible && !props.onDeck;
   const t = getCompanionT(locale);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
@@ -410,8 +419,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   /** 말과 팝오버가 기대는 제독의 자리. 작은 깡충거림은 따라가지 않는다. */
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
-  const showsWords = visible && !chatOpen && talk.words !== null;
   const [speech, setSpeech] = useState({ said: "", reply: "" });
+  // 1.374 이하의 서버는 개시를 알리는 말을 남기지 않는다. 빈 말은 띄우지 않는다.
+  const showsWords = visible && !chatOpen && talk.words !== null && (talk.words.phase !== "reply" || speech.reply !== "");
+  useEffect(() => { if (talk.form === "deck") setSpeech({ said: "", reply: "" }); }, [talk.form]);
+  const [berth, setBerth] = useState<AdmiralBerthPlan | null>(null);
   const [wordsBounds, setWordsBounds] = useState<CompanionBounds | null>(null);
   const tell = (event: AdmiralTalkEvent): void => {
     // 말은 작은 움직임을 따라가지 않는 자리에 서 있다. 카드가 그 말을 덮으려면 같은 자리에서 펴야 한다.
@@ -430,6 +442,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const waysBoxRef = useRef<HTMLDivElement | null>(null);
   /** 방금까지 퀵 입력이 있던 자리. 말은 여기서 줄어들며 나온다. */
   const cameFrom = useRef<CompanionBounds | null>(null);
+  /** 화면을 확대하면 CSS 한 픽셀이 작업 영역의 한 픽셀보다 크다. 글이 든 것은 CSS 픽셀로 자리를 잡는다. */
+  const toCss = Math.max(1, surfaceRef.current?.clientWidth || workArea.width) / workArea.width;
+  const toCssRef = useRef(toCss);
+  toCssRef.current = toCss;
+  const [noteWordsBounds] = useState(() => (bounds: CompanionBounds | null): void => setWordsBounds(bounds && scaled(bounds, 1 / toCssRef.current)));
   useLayoutEffect(() => {
     if (talk.form === "quick") cameFrom.current = quickBounds;
     else if (talk.form === "chat") cameFrom.current = null;
@@ -694,7 +711,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       canvas,
       workArea: initial.workArea,
       theme: initial.theme,
-      visible: initial.visible,
+      visible: initial.visible && !initial.onDeck,
       paused: initial.paused,
       fuzz: initial.avatarFuzz ?? DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
@@ -753,7 +770,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
       isPressedElsewhere: () => latestPropsRef.current.callbacks?.isPointerPressed?.() ?? null,
-      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible,
+      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible && !latestPropsRef.current.onDeck,
       box: () => {
         const box = waysBoxRef.current?.getBoundingClientRect();
         const area = surface.getBoundingClientRect();
@@ -785,10 +802,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           tellRef.current({ type: "silent" });
           return;
         }
+        // 갑판이 걷히면 이 말이 제독 곁에 선다. 언제 걷히는지는 갑판이 알린다.
+        if (next.kind === "launched") {
+          setSpeech({ said: "", reply: next.text });
+          return;
+        }
         const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
         setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
         if (next.kind === "replied") tellRef.current({ type: "replied" });
       },
+      onPlanChanged: (plan, working) => setBerth(readAdmiralBerth(plan, working)),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -1157,6 +1180,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useLayoutEffect(() => {
     runtimeRef.current?.setWorkArea(workArea, readDragPointer.current());
   }, [workArea]);
+  const { placed } = props;
+  useEffect(() => { if (placed) runtimeRef.current?.dropAt(placed); }, [placed]);
 
   useEffect(() => {
     runtimeRef.current?.setTheme(theme);
@@ -1164,8 +1189,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   useEffect(() => {
     runtimeRef.current?.setVisible(visible);
-    sourceRef.current?.setVisible(visible);
+    // 내려가 있는 동안 지도 같은 것이 그 자리에 떴으면 말이 붙기 전에 비켜선다. 늦으면 말이 두 자리에 차례로 나타난다.
+    if (visible) runtimeRef.current?.leaveKeepOut();
+    else setAnchor(null);
   }, [visible]);
+  useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
 
   useEffect(() => {
     runtimeRef.current?.setPaused(paused);
@@ -1368,16 +1396,29 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             words={talk.words}
             said={speech.said}
             reply={speech.reply}
-            anchor={anchor}
-            workArea={workArea}
+            anchor={scaled(anchor, toCss)}
+            workArea={scaled(workArea, toCss)}
             t={t}
             onPress={(type) => { runtimeRef.current?.setBadgeHovering(false); tell({ type }); }}
             onSeen={wordsSeen}
             onPassed={wordsPassed}
-            onBounds={setWordsBounds}
-            from={cameFrom.current}
+            onBounds={noteWordsBounds}
+            from={cameFrom.current && scaled(cameFrom.current, toCss)}
             held={folding}
             onShown={wordsShown}
+          />
+        </div>
+      )}
+      {berth && visible && !folding && anchor && talk.form === "away" && talk.words?.phase !== "sent" && talk.words?.phase !== "reply" && (
+        <div {...noticeHover}>
+          <AdmiralBerth
+            plan={berth}
+            tone={theme}
+            anchor={scaled(anchor, toCss)}
+            workArea={scaled(workArea, toCss)}
+            raised={talk.words !== null}
+            t={t}
+            onOpen={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "planning", on: true }); }}
           />
         </div>
       )}

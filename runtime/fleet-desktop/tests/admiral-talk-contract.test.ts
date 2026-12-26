@@ -83,6 +83,8 @@ function desktopHost() {
     },
     talk: () => controller.getChatBootstrapData().talk,
     isShown: chat.isVisible,
+    /** 접히는 갑판은 다 내려간 뒤에 창을 돌려준다. 접히는 중이 아니면 아무 일도 없다. */
+    deckGone: () => { if (!controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },
     consoleShown: () => controller.setMainWindowVisible(true),
     dispose: () => controller.dispose(),
   };
@@ -95,6 +97,7 @@ describe("Admiral talk contract on the desktop", () => {
     try {
       const seen = steps.map(({ does }) => {
         host.does(does);
+        host.deckGone();
         // 제독 곁의 말이 이어받는 동안 비운 창이 잠깐 남는다.
         vi.advanceTimersByTime(300);
         return { does, view: admiralTalkContractView(host.talk()), window: host.isShown() };

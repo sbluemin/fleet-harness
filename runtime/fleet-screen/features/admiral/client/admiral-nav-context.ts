@@ -16,10 +16,8 @@ export interface AdmiralNavigationOverrides {
   readonly openCommodore?: ((commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => void) | undefined;
   readonly openObjective?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;
-  /** 더 월드처럼 입안 무대를 열지 않는 자리에서 콘솔의 작전 입안으로 넘긴다. 없으면 그 자리에서 무대를 연다. */
+  /** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. */
   readonly openPlanning?: (() => void) | undefined;
-  /** 이 자리가 입안 무대를 보이기 시작했거나 끝냈다. 출항 연출이 끝날 때까지 참이다. */
-  readonly onPlanStage?: ((shown: boolean) => void) | undefined;
   readonly activityPanel?: AdmiralActivityHostControls | undefined;
 }
 

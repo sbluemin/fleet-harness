@@ -247,6 +247,8 @@ export interface Companion3dRuntimeHandle {
   startWalkNow(): boolean;
   triggerBehavior(action: CompanionAutonomousAction): boolean;
   resetPosition(): boolean;
+  /** 사람이 여기에 놓은 것처럼 옮겨 선다. 숨어 있어도 옮긴다. */
+  dropAt(anchor: { readonly x: number; readonly y: number }): void;
   /** 비켜야 할 자리에 서 있으면 물러난다. */
   leaveKeepOut(): void;
   stopRoamNow(): void;
@@ -1874,6 +1876,18 @@ export function createCompanion3dRuntime(
 
     triggerBehavior(action) {
       return runNow(() => simulation.triggerBehavior(action));
+    },
+
+    dropAt({ x, y }) {
+      const from = simulation.getPose();
+      if (disposed || activeGesture !== null || !from) return;
+      clearRoamTimer();
+      simulation.beginDrag(x, y + from.y - from.hitY);
+      const position = simulation.endDrag();
+      const pose = simulation.getPose();
+      if (position && pose) options.callbacks?.onPositionChange?.(position, anchorAt(pose, pose));
+      dirty = true;
+      ensureFrameScheduled();
     },
 
     resetPosition() {
