@@ -1106,9 +1106,13 @@ function installChromeListeners() {
   }
 
   if (globalThis.chrome?.tabGroups?.onRemoved?.addListener) {
-    chrome.tabGroups.onRemoved.addListener((group) => {
+    chrome.tabGroups.onRemoved.addListener(async (group) => {
       const groupId = group?.id;
       if (typeof groupId !== "number") return;
+      // Moving a whole group between windows emits removed then created
+      // with the same session id. Only forget a group that actually vanished.
+      if (!keyOfGroup(groupId)) return;
+      if (await chrome.tabGroups.get(groupId).catch(() => null)) return;
       for (const [key, entry] of groupByKey.entries()) {
         if (entry.groupId === groupId) {
           groupByKey.set(key, { ...entry, groupId: null });

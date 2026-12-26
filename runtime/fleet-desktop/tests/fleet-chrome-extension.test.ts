@@ -17,6 +17,7 @@ async function worker() {
   vi.useFakeTimers({ toFake: ["performance"] });
   let emit!: (source: { tabId: number }, method: string, params: object) => void;
   let next = 0;
+  let removed!: (group: { id: number }) => Promise<void>;
   let close!: (tabId: number) => void;
   const tab = { url: "https://example.org/", active: false, hidden: true, width: 1200, height: 800 };
   let nextGroup = 100;
@@ -66,6 +67,7 @@ async function worker() {
       captureVisibleTab,
     },
     tabGroups: {
+      onRemoved: { addListener(listener: typeof removed) { removed = listener; } },
       query: async () => [...groups.values()],
       get: async (id: number) => groups.get(id),
       update: async (id: number, info: { title: string }) => { groups.set(id, { id, ...info }); },
@@ -86,7 +88,7 @@ async function worker() {
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
   const visibility = (visible: boolean) => emit({ tabId: next }, "Page.screencastVisibilityChanged", { visible });
   const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
-  return { visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  return { groupRemoved: (id: number) => removed({ id }), visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
 it("previews only the controlled tab without clipping or focusing it, even in the background", async () => {
@@ -272,6 +274,9 @@ it("enforces group boundaries on lists, opaque ids, batch steps and live tab mov
   await w.reload();
   expect((await agent("tabs_context", { all: true })).tabs).toMatchObject([{ id: mine.tabId }, { id: shared }]);
   expect((await chief("tabs_context", { all: true })).tabs).toMatchObject([{ id: personal.tabId }, { id: outside }]);
+  // Chrome reports removal even when the group survives in another window.
+  await w.groupRemoved(inside.groupId);
+  await expect(leader("tabs_select", { tabId: mine.tabId })).resolves.toMatchObject({ owned: true });
   await expect(leader("tabs_select", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
   await expect(chief("tabs_close", { tabId: mine.tabId, force: true })).rejects.toThrow("chrome_tab_outside_group");
   await expect(other("read_console_messages", { tabId: personal.tabId })).rejects.toThrow("chrome_tab_outside_group");
