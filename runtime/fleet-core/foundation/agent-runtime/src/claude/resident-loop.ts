@@ -450,7 +450,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     const turn = current;
     if (!turn) {
       const waiting = waitingPrimary;
-      if (waiting) { waitingPrimary = null; waiting.settle(null); }
+      if (waiting) endChild(waiting);
       return;
     }
     if (turn.interruptTimer) return;

@@ -363,6 +363,19 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
           .toMatchObject({ result: { status: "success", answer: "auto-burst" } });
         expect(received.some((event) => event.kind === "text" && event.turnId === burstStarts.at(-1)!.turnId && event.text === "AUTO")).toBe(true);
       }
+
+      // 5. Cancelling a primary turn that is queued in stdin closes the child so the stopped input cannot execute later.
+      await runtime.send({ id: "t-queued-cancel", content: "Should not run after cancel" });
+      await flush();
+      const queuedCancelId = sends.at(-1)?.messageId;
+      expect(queuedCancelId).toBeTruthy();
+      push({ type: "command_lifecycle", command_uuid: queuedCancelId!, state: "queued" });
+      await flush();
+      await runtime.interrupt();
+      await flush();
+      expect(closed).toBe(true);
+      expect(received.find((event) => event.kind === "turn-ended" && event.turnId === "t-queued-cancel"))
+        .toMatchObject({ result: { status: "cancelled" } });
     } finally {
       await runtime.close();
       await reader;

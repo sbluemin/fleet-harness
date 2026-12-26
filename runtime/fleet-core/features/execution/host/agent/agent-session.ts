@@ -137,8 +137,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let pendingRuntimeTurn = false;
     let queuedRuntimeTurnId: string | null = null;
     const emit = (event: AgentEvent) => {
-      // 건넨 말의 행방·백그라운드 작업 활성·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
-      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "turn-ended")) return;
+      // 건넨 말의 행방·백그라운드 작업 활성/생애주기·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
+      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "task" && event.kind !== "turn-ended")) return;
       // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 모델 설정을 읽지 않는다.
       const reframes = event.kind === "compacted" || (event.kind === "result" && event.usage !== undefined);
       const framed = catalogWindow === undefined || !reframes ? event : inCatalogFrame(event, catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
