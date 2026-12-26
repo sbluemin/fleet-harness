@@ -1963,6 +1963,10 @@
   line-height: 1.35;
 }
 
+.command-board-dispatch-bar[data-sent="true"] {
+  color: var(--text-secondary);
+}
+
 .command-board-dispatch-text {
   min-width: 0;
   flex: 1 1 auto;

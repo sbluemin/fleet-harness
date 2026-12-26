@@ -3206,7 +3206,7 @@ function CommandBoardCard({
 
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
       {pendingDispatch ? (
-        <div className="command-board-dispatch-bar" role="status">
+        <div className="command-board-dispatch-bar" data-sent={!dispatching && !pendingTargetCol} role="status">
           {dispatching || pendingTargetCol ? <span className="command-board-live-dot" aria-hidden="true" /> : null}
           <span className="command-board-dispatch-text">
             {dispatching
