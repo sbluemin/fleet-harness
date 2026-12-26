@@ -814,6 +814,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const placeDeck = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     const { width, height } = workArea;
+    // 갑판에서 돌아온 창은 보통 크기로 선다.
+    chatHome = null;
     fillWorkArea(chatWindow);
     roomSize = { width, height };
     cardInRoom = { x: 0, y: 0, width, height };
