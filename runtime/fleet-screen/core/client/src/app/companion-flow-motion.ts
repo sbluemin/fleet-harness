@@ -30,6 +30,8 @@ const PUFF_MS = 620;
 const FADE_MS = 260;
 const TUCK_MS = 200;
 const GATHERED_SCALE = 0.04;
+/** 진짜 화면이 올라갔다는 신호가 끝내 없어도 이때는 복사본을 걷는다. 평소에는 닿지 않는다. */
+const REVEAL_LIMIT_MS = 1_000;
 /** 이보다 많으면 멀리 있는 것은 함께 흐려진다. */
 const MOST_PIECES = 24;
 
@@ -417,9 +419,11 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     const turn = ++reveals;
     lift();
     const seen = (to === "flow" ? flow : chat).animate([{ opacity: 0.999 }, { opacity: 1 }], { duration: 60 });
-    void Promise.resolve(seen.ready).then(() => {
-      revealing = view.requestAnimationFrame(() => { if (turn === reveals) finish(); });
-    }, () => undefined);
+    const clear = (): void => { if (turn === reveals) finish(); };
+    const next = (): void => { if (turn === reveals) revealing = view.requestAnimationFrame(clear); };
+    view.clearTimeout(timer);
+    timer = view.setTimeout(clear, REVEAL_LIMIT_MS);
+    void Promise.resolve(seen.ready).then(next, next);
   };
   const schedule = (): void => {
     view.clearTimeout(timer);
