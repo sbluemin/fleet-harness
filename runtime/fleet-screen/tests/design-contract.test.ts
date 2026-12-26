@@ -1553,7 +1553,7 @@ describe("Console core design contract", () => {
       for (const match of theme.slice(open + 1, end).matchAll(/^\s+--([a-z0-9-]+):\s*([^;]+);/gm)) out[match[1]!] = match[2]!.trim();
       return out;
     };
-    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(':root[data-view-mode="desktop"]:not([data-theme="light"])'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
+    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(':root:not([data-view-mode="mobile"]):not([data-theme="light"])'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
     const light = { ...blockAt(":root {"), ...blockAt(':root[data-theme="light"]') };
     const resolve = (env: Record<string, string>, name: string): string => {
       let value = env[name] ?? "";

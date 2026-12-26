@@ -36,7 +36,7 @@ import { useConsoleState } from "../hooks/use-store.js";
 import { createHostCapabilities } from "../integration/feature-capabilities.js";
 import { bindConsoleNavigate, notifyConsoleLocationChanged } from "../integration/console-location.js";
 import type { PaletteSearchPanel } from "../integration/objective-search.js";
-import { isSearchOnlyEntry, useDesktopRailEntries, useRailEntries } from "../chrome/pane/pane-registry.js";
+import { isDesktopPaletteRailBinding, isSearchOnlyEntry, useDesktopRailEntries, useRailEntries } from "../chrome/pane/pane-registry.js";
 import { useFeatureRegistry, useExpandedSurfaceDescriptors } from "../integration/feature-registry.js";
 import { SettingsRouteAdapter } from "../../../../features/settings/client/settings-route-adapter.js";
 import { syncSettingsSearchPlugins } from "../../../../features/settings/client/settings-pane.js";
@@ -365,7 +365,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const paletteRailPanels = useMemo<readonly PaletteSearchPanel[]>(
     () => paletteBindings
       // 페인을 세우지 않는 엔트리도 찾을 것을 가질 수 있다 — 확대 표면을 여는 기여가 그렇다.
-      .filter((binding) => binding.panes.length > 0 || binding.entry.search !== undefined || binding.entry.surfaceId !== undefined)
+      // 모바일 전용 패널(사령관·목표 등 `mobile.desktop === false`)은 검색 전용이 아닌 한 데스크톱 팔레트에서 뺀다.
+      .filter(isDesktopPaletteRailBinding)
       .map((binding) => {
         const providers = [
           ...binding.panes.flatMap((pane) => pane.search === undefined ? [] : [pane.search]),

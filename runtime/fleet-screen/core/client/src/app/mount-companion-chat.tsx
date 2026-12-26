@@ -117,6 +117,7 @@ import {
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import { setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
+import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
@@ -1437,6 +1438,7 @@ export function mountCompanionChat(
   };
 
   cleanups.push(() => hostSnapshots.clear());
+  cleanups.push(bindViewModeLayoutPolicy("wide"));
   cleanups.push(installCommodoreList(retainedEvents));
   cleanups.push(connectWorldStoreEvents(retainedEvents));
   cleanups.push(installCommodoreState(commodoreDeps));

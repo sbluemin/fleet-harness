@@ -2335,4 +2335,65 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
     expect(readRings()).toEqual(["claude:72%", "claude:33%", "codex:88%", "codex:51%"]);
   });
+
+  it("keeps desktop view mode on narrow companion viewports and releases policy on unmount", async () => {
+    const { __setViewportNarrowForTests, getViewModeSnapshot } = await import("../core/client/src/integration/view-mode-store.js");
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") {
+          return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        }
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") {
+          return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      preferred: "home",
+      withStorage: true,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+
+    __setViewportNarrowForTests(true);
+    cleanups.push(() => __setViewportNarrowForTests(false));
+    expect(getViewModeSnapshot().effective).toBe("mobile");
+
+    let chatHandle: CompanionChatHandle | null = null;
+    act(() => {
+      chatHandle = mountCompanionChat(host, slots, {
+        initialTarget: openTarget("home"),
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: () => undefined,
+        onOpenMainWindow: () => undefined,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+
+    __setViewportNarrowForTests(true);
+    expect(getViewModeSnapshot().viewportNarrow).toBe(true);
+    expect(getViewModeSnapshot().effective).toBe("desktop");
+
+    act(() => { chatHandle?.unmount(); });
+    chatHandle = null;
+    __setViewportNarrowForTests(true);
+    expect(getViewModeSnapshot().effective).toBe("mobile");
+  });
 });

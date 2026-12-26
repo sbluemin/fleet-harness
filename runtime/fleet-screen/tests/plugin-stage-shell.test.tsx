@@ -777,6 +777,36 @@ describe("plugin stage shell integration", () => {
     act(() => { closeObjectiveSearch(); });
   });
 
+  it("excludes mobile-only rail panels from desktop palette while keeping search-only entries", async () => {
+    const { isDesktopPaletteRailBinding } = await import("../core/client/src/chrome/pane/pane-registry.js");
+    const makeBinding = (overrides: {
+      readonly id: string;
+      readonly desktop?: false;
+      readonly hasPane?: boolean;
+      readonly hasSearch?: boolean;
+    }) => ({
+      entry: {
+        id: overrides.id,
+        icon: "target" as const,
+        title: overrides.id,
+        ...(overrides.desktop === undefined ? {} : { mobile: { desktop: overrides.desktop } }),
+        ...(overrides.hasSearch ? { search: async () => [] } : {}),
+      },
+      panes: overrides.hasPane
+        ? [{ id: `${overrides.id}:pane`, role: "primary" as const, mounts: ["rail"] as const, title: () => overrides.id, render: () => null }]
+        : [],
+      projected: false,
+    });
+
+    // Mobile-only panels (e.g. Commodore / Objective) must not appear in the desktop command palette.
+    expect(isDesktopPaletteRailBinding(makeBinding({ id: "commodore", desktop: false, hasPane: true }))).toBe(false);
+    expect(isDesktopPaletteRailBinding(makeBinding({ id: "objectives", desktop: false, hasPane: true, hasSearch: true }))).toBe(false);
+    // Search-only entries remain eligible even when desktop rail icon is hidden.
+    expect(isDesktopPaletteRailBinding(makeBinding({ id: "search-only", desktop: false, hasSearch: true }))).toBe(true);
+    // Regular desktop rail panels remain eligible.
+    expect(isDesktopPaletteRailBinding(makeBinding({ id: "desktop-panel", hasPane: true }))).toBe(true);
+  });
+
   it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per server", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
