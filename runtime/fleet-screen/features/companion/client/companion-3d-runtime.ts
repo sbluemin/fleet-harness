@@ -339,7 +339,7 @@ function createThreeCompanionRendererAdapter(
   camera.lookAt(0, 0, 0);
   camera.updateMatrixWorld();
   camera.updateProjectionMatrix();
-  /** 작업 영역 전체를 보는 `camera`에서 제독 둘레만 잘라 그리는 카메라. */
+  /** 카메라 정면 `(0, 0, 0)`의 제독을 실제 화면 자리의 캔버스에 맞춰 잘라 그리는 카메라. */
   const frameCamera = camera.clone();
 
   const ambientLight = new AmbientLight(0xffffff, 0.95);
@@ -352,7 +352,6 @@ function createThreeCompanionRendererAdapter(
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
   const worldTint = new Vector3(1, 1, 1);
   const viewProj = new Matrix4();
-  const rayScratch = new Vector3();
   const centerScratch = new Vector3();
   const topScratch = new Vector3();
 
@@ -422,7 +421,13 @@ function createThreeCompanionRendererAdapter(
    * 캔버스를 제독 둘레로 옮긴다. 화면 전체를 그리지 않으므로 쉬는 동안에도 배율을 낮출 필요가 없다.
    * 물리 픽셀에 맞춰 놓아야 1.5배 화면에서도 번지지 않는다.
    */
-  const frameActor = (centerX: number, centerY: number, actorSizePx: number): TapeRect => {
+  const frameActor = (
+    footX: number,
+    footY: number,
+    centerX: number,
+    centerY: number,
+    actorSizePx: number,
+  ): TapeRect => {
     const snap = (value: number): number => Math.round(value * displayDpr) / displayDpr;
     const width = snap(actorSizePx * ACTOR_FRAME.width);
     const height = snap(actorSizePx * (ACTOR_FRAME.above + ACTOR_FRAME.below));
@@ -431,7 +436,16 @@ function createThreeCompanionRendererAdapter(
     const pixelW = Math.floor(width * renderer.getPixelRatio());
     const pixelH = Math.floor(height * renderer.getPixelRatio());
     if (canvas.width !== pixelW || canvas.height !== pixelH) renderer.setSize(width, height, false);
-    frameCamera.setViewOffset(viewportW, viewportH, left, top, width, height);
+    // 제독을 늘 카메라 정면 `(0, 0, 0)`에 세워 두고, 그 투영점 `(viewportW/2, viewportH/2)`이
+    // 캔버스 안의 실제 발 자리 `(footX - left, footY - top)`에 오도록 오프셋을 맞춘다.
+    frameCamera.setViewOffset(
+      viewportW,
+      viewportH,
+      viewportW / 2 - (footX - left),
+      viewportH / 2 - (footY - top),
+      width,
+      height,
+    );
     return {
       left: `${(left / viewportW) * 100}%`,
       top: `${(top / viewportH) * 100}%`,
@@ -444,25 +458,6 @@ function createThreeCompanionRendererAdapter(
   const tapeParts = gl?.fenceSync && holdsDriverBlocks(gl) ? { gl, screen: new TapeScreen(canvas), reader: new TapeReader(gl) } : null;
 
   applySize(initialArea.width, initialArea.height, initialArea.scaleFactor);
-
-  const screenToWorldOnDepthPlane = (
-    px: number,
-    py: number,
-    width: number,
-    height: number,
-    planeZ: number,
-  ): { readonly wx: number; readonly wy: number; readonly wz: number } => {
-    const ndcX = (px / width) * 2 - 1;
-    const ndcY = -((py / height) * 2 - 1);
-    rayScratch.set(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize();
-    const denom = Math.abs(rayScratch.z) > 1e-5 ? rayScratch.z : -1;
-    const t = (planeZ - camera.position.z) / denom;
-    return {
-      wx: camera.position.x + rayScratch.x * t,
-      wy: camera.position.y + rayScratch.y * t,
-      wz: planeZ,
-    };
-  };
 
   const adapter: CompanionSceneRendererAdapter = {
     resize(width, height, dpr) {
@@ -575,18 +570,16 @@ function createThreeCompanionRendererAdapter(
       } else {
         const actorScale = resolveCompanionActorScale(height, pose.actorSizePx);
         const rig = syncRig(pose, actorScale);
-        const depthZ = ((pose.y / height) - 0.5) * 0.45;
-        const worldPos = screenToWorldOnDepthPlane(pose.x, pose.y, width, height, depthZ);
         const scaledLiftY = pose.liftY * actorScale;
-        const camElev = Math.atan2(CAMERA_POS_Y - worldPos.wy, Math.max(0.5, CAMERA_POS_Z - worldPos.wz));
+        const camElev = Math.atan2(CAMERA_POS_Y, CAMERA_POS_Z);
         const contactTilt = Math.max(0, 0.44 - camElev);
         const isDarkTheme = context.theme === "dark";
 
         rig.updatePose({
-          x: worldPos.wx,
-          groundY: worldPos.wy,
+          x: 0,
+          groundY: 0,
           liftY: scaledLiftY,
-          z: worldPos.wz,
+          z: 0,
           yaw: pose.yaw,
           state: pose.spec.state,
           activity: pose.spec.activity,
@@ -619,17 +612,18 @@ function createThreeCompanionRendererAdapter(
 
         // 주의를 끄는 동안에는 머리 위에 빛나는 구슬이 뜬다. 배지가 구슬을 가리지 않는 높이다.
         const topHeightFactor = pose.spec.admiralStarState === "attention" ? 1.94 : pose.spec.hat === "none" ? 1.38 : 1.62;
-        centerScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + 0.62 * actorScale, worldPos.wz).project(camera);
-        topScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + topHeightFactor * actorScale, worldPos.wz).project(camera);
-        const hitY = (-centerScratch.y * 0.5 + 0.5) * height;
-        const topY = (-topScratch.y * 0.5 + 0.5) * height;
+        centerScratch.set(0, scaledLiftY + 0.62 * actorScale, 0).project(camera);
+        topScratch.set(0, scaledLiftY + topHeightFactor * actorScale, 0).project(camera);
+        const hitX = pose.x;
+        const hitY = pose.y - centerScratch.y * 0.5 * height;
+        const topY = pose.y - topScratch.y * 0.5 * height;
         projection = {
-          hitX: (centerScratch.x * 0.5 + 0.5) * width,
+          hitX,
           hitY,
           hitRadius: pose.hitRadius,
           topY,
         };
-        if (paint) rect = frameActor(projection.hitX, projection.hitY, pose.actorSizePx);
+        if (paint) rect = frameActor(pose.x, pose.y, hitX, hitY, pose.actorSizePx);
       }
 
       if (paint) {
