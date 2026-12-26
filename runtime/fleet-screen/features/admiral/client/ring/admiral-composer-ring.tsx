@@ -1,9 +1,9 @@
 /**
- * 입력창 캡슐 둘레를 감싸는 계기 눈금(작전 입안)·금줄(전권 위임) React 래퍼.
+ * 입력창 캡슐 둘레를 감싸는 계기 눈금(작전 입안)·금색 선(전권 위임) React 래퍼.
  */
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { createComposerRing, type ComposerRingController, type ComposerRingMode } from "./composer-ring.js";
-import { isLightThemeDocument, subscribeLightTheme } from "./ring-theme.js";
+import { isLightThemeDocument, subscribeLightTheme, subscribeRingTone } from "./ring-theme.js";
 import "./composer-ring.css";
 
 export interface AdmiralComposerRingHandle {
@@ -23,6 +23,8 @@ export interface AdmiralComposerRingProps {
   readonly progress?: number;
   /** 뒤에 깔린 화면이 밝은가. 월드에서는 콘솔 테마와 다를 수 있다. 없으면 문서의 테마를 따른다. */
   readonly light?: boolean | undefined;
+  /** `talk`으로 바뀐 뒤 남은 선을 다 거두었을 때. 부른 쪽이 이때 떼어 낸다. */
+  readonly onCleared?: (() => void) | undefined;
   readonly ringRef?: Ref<AdmiralComposerRingHandle>;
 }
 
@@ -34,12 +36,15 @@ export function AdmiralComposerRing({
   userTurn = false,
   progress = 0,
   light,
+  onCleared,
   ringRef,
 }: AdmiralComposerRingProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ComposerRingController | null>(null);
   // 멈춘 테두리는 다시 그리지 않는다. 상태·파동·크기·테마가 바뀔 때만 깨운다.
   const wakeRef = useRef<() => void>(() => {});
+  const onClearedRef = useRef(onCleared);
+  onClearedRef.current = onCleared;
 
   useImperativeHandle(ringRef, () => {
     const poke = (change: (ctrl: ComposerRingController) => void) => {
@@ -74,6 +79,14 @@ export function AdmiralComposerRing({
     const ctrl = createComposerRing(host, canvas, wake);
     ctrlRef.current = ctrl;
     wakeRef.current = wake;
+    const readTone = () => {
+      const style = getComputedStyle(canvas);
+      ctrl.tone = {
+        line: style.getPropertyValue("--admiral-composer-line").trim(),
+        lit: style.getPropertyValue("--admiral-composer-line-lit").trim(),
+      };
+    };
+    readTone();
     ctrl.mode = mode;
     ctrl.work = working;
     ctrl.ready = ready;
@@ -85,12 +98,18 @@ export function AdmiralComposerRing({
       wake();
     });
 
+    const offTone = subscribeRingTone(() => {
+      readTone();
+      wake();
+    });
+
     function tick(ms: number) {
       rafId = 0;
       if (stopped || document.hidden) return;
       const dt = Math.min(0.05, lastMs ? (ms - lastMs) / 1000 : 0.016);
       lastMs = ms;
       if (ctrl.draw(dt, day)) rafId = requestAnimationFrame(tick);
+      else if (ctrl.mode === "talk") onClearedRef.current?.();
     }
     const onVisibility = () => {
       if (document.hidden) {
@@ -107,6 +126,7 @@ export function AdmiralComposerRing({
       if (rafId) cancelAnimationFrame(rafId);
       document.removeEventListener("visibilitychange", onVisibility);
       offTheme();
+      offTone();
       ctrl.dispose();
       ctrlRef.current = null;
     };
