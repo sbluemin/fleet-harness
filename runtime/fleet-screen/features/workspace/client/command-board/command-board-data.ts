@@ -1,6 +1,7 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { objectiveRecordsIncludingNested } from "../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
@@ -14,6 +15,7 @@ import { outgoingReference, type CommodoreReferenceValue } from "../../../commod
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
+import { memberRunState } from "../../../objectives/client/member-run-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
@@ -205,6 +207,7 @@ export interface CommandBoardCardItem {
   readonly needsAttention: boolean;
   readonly reviewNote: string | null;
   readonly personHolds: readonly ObjectivePersonHold[];
+  readonly memberIssues?: readonly { member: Objective["members"][number]; status: "failed" | "requested" }[];
   readonly conversationSummary: ReturnType<typeof cardConversationSummary>;
   readonly activityLine: string | null;
   readonly mongleState: MongleState;
@@ -463,7 +466,7 @@ export function useCommandBoardData(hydrate = true): {
 
   const items = useMemo<readonly CommandBoardCardItem[]>(() => {
     const commodoreIds = new Set(commodores.map((c) => c.id));
-    const recordsById = new Map(consoleState.objectiveRecords.map((record) => [record.id, record]));
+    const recordsById = new Map(objectiveRecordsIncludingNested(consoleState).map((record) => [record.id, record]));
     const clusterByObjectiveId = new Map<string, ObjectiveCluster>();
     for (const cluster of clusterIndex.clusters) {
       const key = cluster.root ?? cluster.avatarObjectiveId;
@@ -514,7 +517,12 @@ export function useCommandBoardData(hydrate = true): {
         }
       }
 
-      const needsAttention = holds.length > 0 || column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
+      const memberIssues = column !== "active" ? [] : (objective.members ?? []).flatMap((member) => {
+        const record = member.sessionName ? recordsById.get(member.id) : undefined;
+        const status = memberRunState(objective, member, record ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime) : "closed");
+        return status === "failed" || status === "requested" ? [{ member, status } as const] : [];
+      });
+      const needsAttention = memberIssues.some(({ status }) => status === "failed") || holds.length > 0 || column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
       out.push({
         id: objective.id,
         commodoreId: objective.commodoreId,
@@ -529,6 +537,7 @@ export function useCommandBoardData(hydrate = true): {
         needsAttention,
         reviewNote,
         personHolds: holds,
+        memberIssues,
         conversationSummary: cardConversationSummary(objective, language),
         activityLine,
         mongleState,
@@ -538,7 +547,7 @@ export function useCommandBoardData(hydrate = true): {
     }
 
     return out.sort(compareCards);
-  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t, today]);
+  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, language, objectives, t, today]);
 
   useEffect(() => {
     if (!hydrate) reconcileCommandBoardMoves(items, contextServer ?? undefined);

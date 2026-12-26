@@ -11,6 +11,7 @@ import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import { useModelRoster } from "../../models/client/use-model-roster.js";
 
+import { memberRunState } from "./member-run-state.js";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { COMMANDER_PRESET, type MemberLaunch, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT, objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";
@@ -270,12 +271,11 @@ export function memberActivityWord(state: string, t: Translate<ObjectiveMessageK
   return state === "running" ? t("objectives.members.working") : t("objectives.members.idle");
 }
 
-/** 구성원 행의 상태 낱말 — 실패가 먼저, 세션이 없으면 맡은 임무 수, 아니면 상태 낱말. */
-export function memberStatus(member: ObjectiveMember, state: string, objective: Objective, t: Translate<ObjectiveMessageKey>): { readonly text: string; readonly failed: boolean } {
-  const working = state === "running" || state === "awaiting";
-  if ((member.outcome === "failed" || !!member.failure) && !working) return { text: t("objectives.members.failed"), failed: true };
-  if (state === "closed") return { text: t("objectives.members.missions", { count: objective.missions.filter((mission) => mission.member === member.id).length }), failed: false };
-  return { text: memberActivityWord(state, t) ?? "", failed: false };
+export function memberStatus(member: ObjectiveMember, state: string, objective: Objective, t: Translate<ObjectiveMessageKey>) {
+  const status = memberRunState(objective, member, state);
+  if (status) return { text: t(`objectives.members.${status}`), status };
+  if (state === "closed") return { text: t("objectives.members.missions", { count: objective.missions.filter((mission) => mission.member === member.id).length }), status };
+  return { text: memberActivityWord(state, t) ?? "", status };
 }
 
 /** 사라진 Objective 은 실행값을 읽을 곳이 없다 — 띄우기 전처럼 설정 선택을 보인다(다음 개시가 연결을 새로 세운다). */

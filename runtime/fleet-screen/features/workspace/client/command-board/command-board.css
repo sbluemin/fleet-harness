@@ -1826,6 +1826,18 @@
 }
 
 /* 검토 대기(일반) vs 내 차례(personHold) — 보라 채움 제거, 2px 좌측선 + 보라 글자·이유·바로가기 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) :is(.command-board-holds-stack, .command-board-dispatch-bar, .command-board-empty-card.is-requested) {
+    animation: command-board-fade-in var(--duration-base) ease;
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-holds-stack[data-motion="closing"] {
+    animation: command-board-fade-out var(--duration-fast) ease both;
+  }
+}
+
+.command-board-card .command-board-review-pill.is-decision.is-stopped { color: var(--text-secondary); }
+.command-board-holds-stack:has(.is-stopped) { border-left-color: var(--surface-rule-soft); }
+
 .command-board-holds-stack {
   margin-top: var(--space-2);
   display: flex;
@@ -1949,6 +1961,10 @@
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   line-height: 1.35;
+}
+
+.command-board-dispatch-bar[data-sent="true"] {
+  color: var(--text-secondary);
 }
 
 .command-board-dispatch-text {
@@ -3355,6 +3371,9 @@
   gap: 10px;
   max-width: 380px;
 }
+
+.command-board-empty-card.is-requested { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.command-board-empty-card.is-requested [title] { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 .command-board-empty-card.is-triage-empty {
   margin: var(--space-6) auto;
