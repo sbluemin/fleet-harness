@@ -1,7 +1,10 @@
 /* Base layout contract for the shared 3D AdmiralAvatar canvas. */
 .admiral-avatar {
+  --admiral-size: 40px;
   display: block;
   flex: none;
+  width: var(--admiral-size);
+  height: var(--admiral-size);
 }
 /* 미리 그린 시트가 캔버스 위에 같은 자리로 올라온다. 자리마다 정한 position이 이긴다. */
 :where(.admiral-avatar) {

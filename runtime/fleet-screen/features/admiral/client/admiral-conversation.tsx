@@ -1,6 +1,6 @@
 import { ChromeContention, isChromeContention } from "../../browser/client/chrome-contention.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ADMIRAL_API_PATHS,
   DELEGATION_FIELD_KEYS,
@@ -424,13 +424,17 @@ function formatApprovalError(code: string, language: AdmiralLanguage): string {
   return t("admiral.approval.error.failed");
 }
 
-function MobileApprovals({ approvals, language }: {
+function MobileApprovalBar({ approvals, language, cardsRef, dockRef }: {
   readonly approvals: readonly AdmiralApproval[];
   readonly language: AdmiralLanguage;
+  readonly cardsRef: RefObject<HTMLDivElement | null>;
+  readonly dockRef: RefObject<HTMLElement | null>;
 }) {
   const t = getAdmiralT(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [cardsVisible, setCardsVisible] = useState(true);
+  const [shortViewport, setShortViewport] = useState(false);
   const index = approvals.findIndex((item) => item.id === selected);
   const current = approvals[index];
   const label = t("admiral.approval.pending", { n: approvals.length });
@@ -440,13 +444,53 @@ function MobileApprovals({ approvals, language }: {
     else if (!current) dialog.current?.close();
   }, [current?.id]);
 
+  // 대화 맨 끝의 승인 카드가 화면에 보이면 독의 요약 줄은 숨기고, 위로 읽거나 화면이 낮아지면(키보드) 띄운다.
+  useEffect(() => {
+    const cards = cardsRef.current;
+    const log = cards?.closest<HTMLElement>(".group-chat-log") ?? null;
+    const shell = cards?.closest<HTMLElement>(".admiral-conversation-shell") ?? null;
+    if (!cards || !log) return undefined;
+    const update = () => {
+      const short = (shell !== null && shell.clientHeight <= 500)
+        || Boolean(cards.closest(".mobile-frame[data-soft-keyboard]"));
+      setShortViewport(short);
+      const cardsRect = cards.getBoundingClientRect();
+      const logRect = log.getBoundingClientRect();
+      const dock = dockRef.current?.closest<HTMLElement>(".group-chat-dock") ?? dockRef.current;
+      const visibleBottom = dock ? Math.min(logRect.bottom, dock.getBoundingClientRect().top) : logRect.bottom;
+      setCardsVisible(cardsRect.bottom > logRect.top + 20 && cardsRect.top < visibleBottom - 20);
+    };
+    update();
+    log.addEventListener("scroll", update, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (ro) {
+      ro.observe(cards);
+      ro.observe(log);
+      if (shell) ro.observe(shell);
+      const dock = dockRef.current?.closest<HTMLElement>(".group-chat-dock") ?? dockRef.current;
+      if (dock) ro.observe(dock);
+    }
+    return () => {
+      log.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [approvals.length, cardsRef, dockRef]);
+
+  const showBar = shortViewport || !cardsVisible;
+  const handlePress = () => {
+    if (!shortViewport && cardsRef.current) {
+      cardsRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+      return;
+    }
+    setSelected(approvals[0]!.id);
+  };
+
   return (
-    <div className="admiral-mobile-approvals">
-      <button type="button" aria-haspopup="dialog" onClick={() => setSelected(approvals[0]!.id)}>
+    <div className="admiral-mobile-approvals" data-bar-visible={showBar || undefined}>
+      <button type="button" aria-haspopup={shortViewport ? "dialog" : undefined} onClick={handlePress}>
         <span>{label}</span>
         <span>{t("admiral.approval.review")} <span aria-hidden="true">›</span></span>
       </button>
-      {!current && <AdmiralApprovalDeck approvals={approvals} language={language} />}
       <dialog ref={dialog} aria-label={label} onClose={() => setSelected(null)}>
         <div className="admiral-approval-nav">
           <button type="button" onClick={() => dialog.current?.close()}>{t("admiral.approval.close")}</button>
@@ -711,6 +755,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
   const composer = useAdmiralComposer(language);
   const { inputRef } = composer;
   const dockRef = useRef<HTMLElement | null>(null);
+  const approvalCardsRef = useRef<HTMLDivElement | null>(null);
   useConversationDockHeight(dockRef);
 
   useEffect(() => {
@@ -1083,7 +1128,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         />
       ) : null}
       {pendingApprovals.length > 0 ? (
-        compact ? <MobileApprovals approvals={pendingApprovals} language={language} />
+        compact ? <MobileApprovalBar approvals={pendingApprovals} language={language} cardsRef={approvalCardsRef} dockRef={dockRef} />
           : <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
       ) : null}
       {/* 선택지는 입력창과 한 몸으로 붙으므로 표시는 그 위에 둔다. */}
@@ -1168,6 +1213,11 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
                 }}
                 openUIOpen={openUIOpen}
                 references={referenceHost}
+                cards={compact && pendingApprovals.length > 0 ? (
+                  <div ref={approvalCardsRef} className="admiral-mobile-approval-flow">
+                    <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
+                  </div>
+                ) : null}
                 onOpenUISend={sendOpenUI}
                 onOpenUIDraft={draftOpenUI}
                 decision={decisionDock}

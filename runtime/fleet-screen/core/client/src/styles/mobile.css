@@ -1762,11 +1762,13 @@ html[data-view-mode="mobile"] .app-toast-action {
   margin-top: -4px;
 }
 .mobile-portrait-av > .mongle-avatar,
+.mobile-portrait-av > .admiral-avatar,
 .mobile-portrait-av > .mobile-conv-avatar {
   width: 100%;
   height: 100%;
 }
-.mobile-portrait-av > .mongle-avatar {
+.mobile-portrait-av > .mongle-avatar,
+.mobile-portrait-av > .admiral-avatar {
   display: block;
 }
 .mobile-portrait-av > .mobile-conv-avatar > .mongle-avatar {
