@@ -1,5 +1,4 @@
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
-import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { openWholeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { setMobileDestination } from "../chrome/mobile/mobile-store.js";
 import { closeObjectiveSearch } from "./store.js";
@@ -14,5 +13,4 @@ export function openFleetFlow(): void {
     return;
   }
   openWholeCommandBoard();
-  suspendTheWorld();
 }

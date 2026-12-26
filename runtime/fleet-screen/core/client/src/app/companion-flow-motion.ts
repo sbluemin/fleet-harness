@@ -14,8 +14,8 @@ const GATHER_AT_MS = 90;
 const DEAL_AT_MS = 360;
 /** 창이 열릴 때는 제독이 왼쪽 아래에 내려앉기 직전에 펼친다. */
 const DEAL_BEFORE_LANDING_MS = 70;
-/** 열기 비행이 끝내 뜨지 않으면 이만큼 기다린 뒤 그냥 펼친다. */
-const OPENING_LIMIT_MS = 1_500;
+/** 열기 비행이 이만큼 지나도 뜨지 않으면 제독을 기다리지 않고 펼친다. 앱을 켠 뒤 처음에는 3D의 첫 장이 몇 초 걸린다. */
+const OPENING_LIMIT_MS = 400;
 /** 하나씩 늦추는 간격과, 많을 때 모두 합한 한도. */
 const PACE_MS = 30;
 const SPREAD_MS = 230;

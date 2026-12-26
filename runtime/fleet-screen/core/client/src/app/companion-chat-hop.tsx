@@ -142,12 +142,10 @@ function isAvatarPainted(container: Element | null): boolean {
 
 const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
-/** 비행 아바타가 처음 그려질 때까지. 그동안은 떠나기 전의 제독이 그대로 서 있으므로 느린 기계에서도 비지 않는다. */
-const ACTOR_PAINT_WAIT_MS = 900;
+/** 창을 열 때. 3D의 첫 장이 아무리 늦어도 떠나기 전의 제독이 서 있으므로, 그려지기 전에는 넘겨받지 않는다. */
+const OPEN_PAINT_WAIT_MS = Number.POSITIVE_INFINITY;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
-/** 움직임을 줄인 채 열 때. 바탕화면의 제독이 서서 기다리는데, 창을 가진 쪽은 2초 뒤에 그것을 내린다. */
-const CALM_PAINT_WAIT_MS = 1_800;
 const DRAWN_DELAY_FRAMES = 2;
 const MAX_ACTOR_CANVAS_PX = 112;
 
@@ -380,7 +378,7 @@ export function CompanionChatHop({
         flight.onLeft();
         go();
       });
-    }, ACTOR_PAINT_WAIT_MS);
+    }, SEAT_PAINT_WAIT_MS);
     return true;
   };
   const flyInsideRef = useRef(flyInside);
@@ -518,7 +516,7 @@ export function CompanionChatHop({
               hideHop();
               callbacksRef.current.onLanded?.();
             },
-            CALM_PAINT_WAIT_MS,
+            OPEN_PAINT_WAIT_MS,
           );
         };
         const armCalmHiddenWait = (): void => {
@@ -553,7 +551,7 @@ export function CompanionChatHop({
 
       if (!hop) return;
 
-      const firstTarget = readTarget();
+      readTarget();
       setShellHopState(shellRef.current, { target: lastTargetRef.current, opening: true, closing: false });
       if (!reversing) {
         const startSpot = from ?? homeSpot;
@@ -636,7 +634,8 @@ export function CompanionChatHop({
         }
         setWaitingPaint(true);
         waitPaintedThen(
-          () => actorRef.current,
+          // 앉을 자리도 있어야 뜬다. 창의 속이 늦게 서면 그동안도 떠나기 전의 제독이 서 있는다.
+          () => (readTarget() ? actorRef.current : null),
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             if (document.hidden) {
@@ -650,7 +649,7 @@ export function CompanionChatHop({
             }
             launchOpenNow();
           },
-          ACTOR_PAINT_WAIT_MS,
+          OPEN_PAINT_WAIT_MS,
         );
       };
 
@@ -677,17 +676,6 @@ export function CompanionChatHop({
         return;
       }
 
-      if (!firstTarget) {
-        waitTimerRef.current = window.setTimeout(() => {
-          waitTimerRef.current = 0;
-          if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
-          if (findShownSeat(shellRef.current, layer)) return;
-          hop.cancel();
-          notifyDrawnOnce();
-          hideHop();
-          callbacksRef.current.onLanded?.();
-        }, TARGET_WAIT_MS);
-      }
       startOpenFlight();
       return;
     }

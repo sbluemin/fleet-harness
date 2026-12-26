@@ -1,21 +1,23 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { ConsoleAdmiralUi } from "../core/client/src/app/console-admiral-layer.js";
+import type ConsoleFlowDoor from "../core/client/src/app/console-flow-door.js";
 
-const live = vi.hoisted(() => ({ server: null as unknown, ui: null as unknown }));
+const live = vi.hoisted(() => ({ server: null as unknown, storage: null as unknown, ui: null as unknown, door: null as typeof ConsoleFlowDoor | null }));
 vi.mock("../core/client/src/runtime/screen-context.js", async (load) => ({
-  ...await load<object>(), useOptionalActiveServerStore: () => live.server,
+  ...await load<object>(), useOptionalActiveServerStore: () => live.server, useScreenStorage: () => live.storage,
 }));
 vi.mock("../features/settings/client/global-settings-store.js", async (load) => ({
   ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: false } } }),
 }));
 vi.mock("../core/client/src/app/console-flow-door.js", () => ({
-  default: ({ ui }: { ui: ConsoleAdmiralUi }) => { live.ui = ui; return <i data-door={ui.form} />; },
+  default: (props: ComponentProps<typeof ConsoleFlowDoor>) => { live.ui = props.ui; return <i data-door={props.ui.form}>{live.door ? <live.door {...props} /> : null}</i>; },
 }));
+vi.mock("../core/client/src/app/console-admiral-popover.js", () => ({ ConsoleAdmiralPopover: () => null }));
 
 import { ConsoleAdmiralHost } from "../core/client/src/app/console-admiral.js";
 import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
@@ -39,10 +41,12 @@ beforeEach(() => {
   connection = createFakeServerConnection({ id: "srv-flow-window" });
   server = createServerStore({ connection, screenStorage: storage.storage });
   live.server = server;
+  live.storage = storage.storage;
   cleanups.push(bindActiveServerForTest(server), () => server.dispose());
 });
 
 afterEach(() => {
+  live.door = null;
   closeConversationSurface();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   storage.unbind();
@@ -124,5 +128,15 @@ describe("Flow in the chat window", () => {
     expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
     returnToWorldFromFlow();
     expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+  });
+
+  it("puts Flow away and returns to The World when the shortcut closes it on a server without an Admiral", async () => {
+    live.door = (await vi.importActual<{ default: typeof ConsoleFlowDoor }>("../core/client/src/app/console-flow-door.js")).default;
+    const node = await mountHost();
+    enterTheWorld({ reducedMotion: true });
+    await act(async () => { leaveWorldForFlow(); toggleCommandBoard(server); });
+    expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
+    await act(async () => { toggleCommandBoard(server); });
+    expect([form(node), isCommandBoardOpen(server), getWorldStoreSnapshot().lifecycle]).toEqual(["away", false, "diving"]);
   });
 });

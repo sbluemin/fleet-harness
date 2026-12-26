@@ -37,8 +37,8 @@ export default function ConsoleFlowDoor({ server, store, ui }: {
     store.send({ type: "close" });
     returnToWorldFromFlow();
   }, [server, store]);
-  // 돌아갈 대화가 없으므로 플로우가 접히면 창도 닫힌다.
-  useEffect(() => { if (!shown && store.get().form !== "away") close(); }, [close, shown, store]);
+  // 돌아갈 대화가 없으므로 플로우가 접히면 창도 닫힌다. ⌘B는 창을 먼저 닫으므로 그때는 플로우를 접는다.
+  useEffect(() => { if (!shown) close(); }, [close, shown]);
 
   if (width <= 0 || height <= 0) return null;
   const label = `${t("palette.openCommandBoard")} (${shortcutCommandLabel("console.command-board")})`;

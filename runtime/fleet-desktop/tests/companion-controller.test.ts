@@ -1133,6 +1133,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
       expect(saved.chatSize).toBeUndefined();
+      controller.enlargeChat({ on: true });
+      controller.talk({ event: { type: "planning", on: true } });
+      controller.talk({ event: { type: "flow" } });
+      expect(targets.at(-1)!).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can" });
       expect(showMainWindow).not.toHaveBeenCalled();
       controller.dispose();
     } finally {
