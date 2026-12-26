@@ -79,7 +79,7 @@ export interface CompanionAdmiralSourceOptions {
   /** 화면에 선 제독과 사람이 주고받은 말. */
   readonly onSpeech?: ((speech: AdmiralSpeech) => void) | undefined;
   /** 화면에 선 제독이 하던 입안이 바뀌었다. 없으면 `null`이다. */
-  readonly onPlanChanged?: ((plan: AdmiralPlan | null, working: boolean) => void) | undefined;
+  readonly onPlanChanged?: ((plan: AdmiralPlan | null, working: boolean, failed?: boolean) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
@@ -110,6 +110,8 @@ interface ConnectionBucket {
   plan: AdmiralPlan | null;
   /** 제독이 말하거나 일하는 중이다. */
   working: boolean;
+  /** 제독의 최근 턴이 오류로 끝났다. */
+  planFailed: boolean;
   settingsFetchSeq: number;
   eventsSocket: SocketLike | null;
   eventsOpenSeq: number;
@@ -250,17 +252,18 @@ export function createCompanionAdmiralSource(
     options.onAvatarFuzzChanged?.(avatarFuzz);
   };
 
-  const notePlan = (bucket: ConnectionBucket, plan: AdmiralPlan | null, working: boolean): void => {
-    if (bucket.plan === plan && bucket.working === working) return;
+  const notePlan = (bucket: ConnectionBucket, plan: AdmiralPlan | null, working: boolean, failed: boolean): void => {
+    if (bucket.plan === plan && bucket.working === working && bucket.planFailed === failed) return;
     bucket.plan = plan;
     bucket.working = working;
-    if (bucket === mainBucket()) options.onPlanChanged?.(plan, working);
+    bucket.planFailed = failed;
+    if (bucket === mainBucket()) options.onPlanChanged?.(plan, working, failed);
   };
   const readPlanEvent = (bucket: ConnectionBucket, raw: unknown): void => {
     const event = raw as { readonly op?: string; readonly state?: AdmiralStateView; readonly plan?: AdmiralPlan | null; readonly run?: { readonly phase?: string } } | null;
-    if (event?.op === "plan") notePlan(bucket, event.plan ?? null, bucket.working);
-    else if (event?.op === "state" && event.state) notePlan(bucket, event.state.planning ?? null, event.state.run.phase === "turn");
-    else if (event?.op === "run" && event.run) notePlan(bucket, bucket.plan, event.run.phase === "turn");
+    if (event?.op === "plan") notePlan(bucket, event.plan ?? null, bucket.working, bucket.planFailed);
+    else if (event?.op === "state" && event.state) notePlan(bucket, event.state.planning ?? null, event.state.run.phase === "turn", event.state.run.phase === "error");
+    else if (event?.op === "run" && event.run) notePlan(bucket, bucket.plan, event.run.phase === "turn", event.run.phase === "error");
   };
 
   const syncAdmiral = async (bucket: ConnectionBucket, enabled: boolean): Promise<void> => {
@@ -268,7 +271,7 @@ export function createCompanionAdmiralSource(
       bucket.admiralChanges = undefined;
       const hadAdmiral = Boolean(bucket.admiral);
       bucket.admiral = null;
-      notePlan(bucket, null, false);
+      notePlan(bucket, null, false, false);
       if (hadAdmiral) emitAdmiral();
       return;
     }
@@ -312,7 +315,7 @@ export function createCompanionAdmiralSource(
       const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
       bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
       applyNotices(payload);
-      notePlan(bucket, payload.planning ?? null, payload.run?.phase === "turn");
+      notePlan(bucket, payload.planning ?? null, payload.run?.phase === "turn", payload.run?.phase === "error");
       emitAdmiral();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
@@ -514,6 +517,7 @@ export function createCompanionAdmiralSource(
         readSpeech: createAdmiralSpeechReader(),
         plan: null,
         working: false,
+        planFailed: false,
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
@@ -572,7 +576,7 @@ export function createCompanionAdmiralSource(
       if (nextId === serverConnectionId) return;
       serverConnectionId = nextId;
       const main = mainBucket();
-      options.onPlanChanged?.(main?.plan ?? null, main?.working === true);
+      options.onPlanChanged?.(main?.plan ?? null, main?.working === true, main?.planFailed === true);
       emitAdmiral();
     },
 

@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import { computeSafeRoamBounds, resolveClearDefaultPosition, resolveDefaultPosition, type CompanionKeepOutRect } from "../../../../features/companion/client/companion-roam-simulation.js";
+import { computeSafeRoamBounds, resolveClearDefaultPosition, resolveClearPosition, resolveDefaultPosition, type CompanionKeepOutRect } from "../../../../features/companion/client/companion-roam-simulation.js";
 import type { CompanionSavedPosition, CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 
 const SIZE_PX = 44;
@@ -39,12 +39,17 @@ export function StillAdmiral({ area, keepOut, initialPosition, chatOpen, languag
   const [position, setPosition] = useState(initialPosition);
   const drag = useRef<{ readonly x: number; readonly y: number; moved: CompanionSavedPosition | null } | null>(null);
   const bounds = computeSafeRoamBounds(area.width, area.height, SIZE_PX);
-  const [automatic, setAutomatic] = useState(() => resolveDefaultPosition(bounds));
+  const [spot, setSpot] = useState(() => position
+    ? { x: position.xRatio * area.width, y: position.yRatio * area.height }
+    : resolveDefaultPosition(bounds));
   useLayoutEffect(() => {
-    if (position) return;
     const update = () => {
-      const next = resolveClearDefaultPosition(computeSafeRoamBounds(area.width, area.height, SIZE_PX), keepOut());
-      setAutomatic((prev) => prev.x === next.x && prev.y === next.y ? prev : next);
+      const safe = computeSafeRoamBounds(area.width, area.height, SIZE_PX);
+      const rects = keepOut();
+      const next = position
+        ? resolveClearPosition(safe, rects.filter((rect) => rect.firm), { x: position.xRatio * area.width, y: position.yRatio * area.height })
+        : resolveClearDefaultPosition(safe, rects);
+      setSpot((prev) => prev.x === next.x && prev.y === next.y ? prev : next);
     };
     update();
     const timer = window.setInterval(update, 1200);
@@ -58,7 +63,6 @@ export function StillAdmiral({ area, keepOut, initialPosition, chatOpen, languag
       window.removeEventListener("keyup", update);
     };
   }, [area, position, keepOut]);
-  const spot = position ? { x: position.xRatio * area.width, y: position.yRatio * area.height } : automatic;
   const x = Math.max(bounds.minX, Math.min(bounds.maxX, spot.x));
   const y = Math.max(bounds.minY, Math.min(bounds.maxY, spot.y));
 

@@ -94,6 +94,10 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const [chatBounds, setBounds] = useState(() => positionRef.current
     ? keepVisible(area, { ...positionRef.current, ...sizeRef.current })
     : placeBesideAdmiral(area, anchor, sizeRef.current));
+  /** 패널 때문에 잠시 비켜섰다가 닫히면 돌아갈 원래 자리. */
+  const homeRef = useRef<{ readonly x: number; readonly y: number } | undefined>(
+    positionRef.current ?? { x: chatBounds.x, y: chatBounds.y },
+  );
   const [gesture, setGesture] = useState<"move" | "resize" | null>(null);
   const bounds = quickBounds ?? chatBounds;
 
@@ -101,7 +105,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   useLayoutEffect(() => {
     if (placedArea.current === area) return;
     placedArea.current = area;
-    setBounds((current) => keepVisible(area, { ...current, ...positionRef.current, ...sizeRef.current }));
+    setBounds((current) => keepVisible(area, { ...current, ...(positionRef.current ?? homeRef.current), ...sizeRef.current }));
   }, [area]);
 
   const events = useMemo<CompanionChatEvents>(() => ({
@@ -126,6 +130,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     const changed = latest.x !== start.x || latest.y !== start.y || latest.width !== start.width || latest.height !== start.height;
     if (!changed) return;
     positionRef.current = { x: latest.x, y: latest.y };
+    homeRef.current = positionRef.current;
     if (resized) sizeRef.current = { width: latest.width, height: latest.height };
     onPlaced({ chatPosition: positionRef.current, ...(resized ? { chatSize: sizeRef.current } : {}) });
   };

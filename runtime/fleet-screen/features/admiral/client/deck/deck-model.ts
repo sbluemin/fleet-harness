@@ -93,6 +93,34 @@ export function deckQuestion(plan: AdmiralPlan | null, talk: readonly AdmiralPla
   return said.split(/(?<=[.?!。？！])\s+/u).findLast((sentence) => /[?？]$/u.test(sentence)) ?? "";
 }
 
+/**
+ * 입안이 개시할 수 있는 상태인가.
+ * 배가 하나 이상 있고 맡을 일이 모두 정해졌으며, 정할 질문이나 진행 중인 대화가 없고,
+ * 제독이 마지막 말에 답까지 마쳤을 때만 참이다.
+ */
+export function deckReady(
+  plan: AdmiralPlan | null | undefined,
+  options: {
+    readonly talk?: readonly AdmiralPlanLine[];
+    readonly working?: boolean;
+    readonly failed?: boolean;
+  } = {},
+): boolean {
+  if (!plan || options.working || options.failed || plan.talking === true) return false;
+  if (plan.ships.length === 0 || plan.ships.some((ship) => ship.goalOpen)) return false;
+  const talk = options.talk ?? (isOlderPlan(plan) ? null : plan.talk);
+  if (deckQuestion(plan, talk ?? []) !== null) return false;
+  if (talk === null) return true;
+  if (!talk.some((line) => line.by === "admiral")) return false;
+  const round = deckRound(talk);
+  const first = round[0];
+  if (first?.by !== "person") return true;
+  // 사람에게 직접 들은 말(또는 선택지)에는 제독의 답이 와야 준비가 끝난다.
+  if (!first.to) return round.some((line) => line.by === "admiral");
+  // 사령관에게 직접 물은 말은 바뀐 것이 없으면 제독이 덧붙이지 않고 끝날 수 있다.
+  return round.some((line) => line.by === "admiral" || (line.by === "commodore" && line.status === undefined));
+}
+
 /** 갑판 안에 크게 보이는 질문은 머리 위에서 되풀이하지 않는다. */
 export function withoutQuestion(text: string, question: string | null): string {
   return question ? text.replace(question, "").trim() : text;

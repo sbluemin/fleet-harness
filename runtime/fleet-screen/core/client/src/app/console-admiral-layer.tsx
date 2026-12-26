@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { getConsoleAreaPopupRoot, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { admiralTalkReturnsFocus, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import {
+  COMPANION_CHAT_MIN_WIDTH,
+  type CompanionBounds,
+  type CompanionPlacementAnchor,
+} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
@@ -32,10 +36,16 @@ import "./console-admiral.css";
 
 /** 왼쪽 위에 뜨는 업데이트 말풍선. 사람이 제독을 그 자리에 놓았어도 비켜선다. */
 const UPDATE_NOTICE_SELECTOR = ".command-band-update-bubble";
+/** 더 월드 오른쪽에 열리는 구역 정보 패널. 제독·채팅·입안이 모두 옆으로 비켜선다. */
+const DISTRICT_CARD_SELECTOR = ".the-world-district-card";
 /** 제독보다 아래에 그려지는 펼친 메뉴. 팝업 뿌리에 뜨는 것은 이미 제독 위에 있어 넣지 않는다. */
 const OPEN_MENU_SELECTOR = ".console-shell [role='menu'], .the-world-debug-popover, .the-world-quick-menu";
 /** 사람이 놓은 자리여도 비켜서는 것. */
-const FIRM_SELECTOR = `${UPDATE_NOTICE_SELECTOR}, ${OPEN_MENU_SELECTOR}`;
+const FIRM_SELECTOR = `${UPDATE_NOTICE_SELECTOR}, ${OPEN_MENU_SELECTOR}, ${DISTRICT_CARD_SELECTOR}`;
+/** 구역 정보 패널 옆으로 채팅·입안·말풍선이 비켜설 수 있는 최소 폭. */
+const CHAT_SIDE_ROOM_MIN = COMPANION_CHAT_MIN_WIDTH + 24;
+const DECK_SIDE_ROOM_MIN = 400;
+const BUBBLE_SIDE_ROOM_MIN = 240;
 /** 제독이 스스로는 가리지 않는 것. 사이드바, 입력창과 보내기 단추, 목표 흐름, 알림, 월드의 지도와 도구 줄이다. */
 const CONTENT_SELECTOR = ".group-chat-column, .command-board-sheet-preview-stage, .objectives-shared-text-viewer, .objectives-result-markdown";
 const KEEP_OUT_SELECTOR = [
@@ -128,6 +138,67 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionAdmiralSource | null>(null);
+  /** 더 월드 구역 정보 패널이 열려 있을 때 그 왼쪽 변(레이어 좌표). */
+  const [districtLeft, setDistrictLeft] = useState<number | null>(null);
+  useEffect(() => {
+    if (!inWorld) {
+      setDistrictLeft(null);
+      return undefined;
+    }
+    const layer = layerRef.current;
+    const area = layer?.parentElement;
+    if (!layer || !area) return undefined;
+    let card: Element | null = null;
+    let frame = 0;
+    const measure = (): void => {
+      frame = 0;
+      const current = area.querySelector(DISTRICT_CARD_SELECTOR);
+      if (current !== card) {
+        if (card) cardResize.unobserve(card);
+        card = current;
+        if (card) cardResize.observe(card);
+      }
+      if (!card || card.closest("[inert]")) {
+        setDistrictLeft(null);
+        return;
+      }
+      const box = card.getBoundingClientRect();
+      if (!box.width || !box.height) {
+        setDistrictLeft(null);
+        return;
+      }
+      const origin = layer.getBoundingClientRect();
+      const left = Math.round(box.left - origin.left);
+      setDistrictLeft(left > 0 && left < origin.width ? left : null);
+    };
+    const schedule = (): void => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(measure);
+    };
+    const cardResize = new ResizeObserver(schedule);
+    const observer = new MutationObserver(schedule);
+    observer.observe(area, { childList: true, subtree: true });
+    measure();
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      cardResize.disconnect();
+    };
+  }, [height, inWorld, width]);
+  // 구역 정보 패널이 열리거나 닫히면 클릭을 기다리지 않고 바로 비키거나 돌아온다.
+  useEffect(() => { runtimeRef.current?.leaveKeepOut(); }, [districtLeft]);
+  const popoverArea = useMemo<CompanionWorkArea>(
+    () => districtLeft !== null && districtLeft >= CHAT_SIDE_ROOM_MIN ? { ...workArea, width: districtLeft } : workArea,
+    [districtLeft, workArea],
+  );
+  const deckArea = useMemo<CompanionWorkArea>(
+    () => districtLeft !== null && districtLeft >= DECK_SIDE_ROOM_MIN ? { ...workArea, width: districtLeft } : workArea,
+    [districtLeft, workArea],
+  );
+  const bubbleArea = useMemo<CompanionWorkArea>(
+    () => districtLeft !== null && districtLeft >= BUBBLE_SIDE_ROOM_MIN ? { ...workArea, width: districtLeft } : workArea,
+    [districtLeft, workArea],
+  );
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   /** 갑판에는 제독도 함께 선다. 갑판이 걷힐 때까지 화면 위의 제독은 내린다. 바탕화면과 같다. */
   const planning = ui.form === "deck";
@@ -176,13 +247,13 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     }
   }
 
-  // 화면 크기가 바뀌면 제독도 옮겨 선다. 제독 곁에 붙은 퀵 입력만 따라간다. 채팅은 사람이 둔 자리를 지킨다.
+  // 화면 크기가 바뀌거나 구역 패널이 열려 제독이 비키면 곁에 붙은 퀵 입력만 따라간다. 채팅은 사람이 둔 자리를 지킨다.
   const isQuick = ui.form === "quick";
   useEffect(() => {
     if (!isQuick) return undefined;
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setAnchor(findAnchor())));
     return () => cancelAnimationFrame(frame);
-  }, [findAnchor, isQuick]);
+  }, [districtLeft, findAnchor, isQuick]);
 
   /** 일어난 일을 규칙에 넘기고, 접혔으면 초점을 쓰던 곳으로 돌려준다. */
   const send = useCallback((event: AdmiralTalkEvent) => {
@@ -254,8 +325,9 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
         const box = element.getBoundingClientRect();
         if (!box.width || !box.height) continue;
         const log = element.matches(".group-chat-column") ? element.closest(".group-chat-log")?.getBoundingClientRect() : null;
+        const district = element.matches(DISTRICT_CARD_SELECTOR);
         const top = Math.max(box.top, log?.top ?? origin.top, origin.top);
-        const bottom = Math.min(box.bottom, log?.bottom ?? origin.bottom, origin.bottom);
+        const bottom = district ? origin.bottom : Math.min(box.bottom, log?.bottom ?? origin.bottom, origin.bottom);
         if (top >= bottom || box.right <= origin.left || box.left >= origin.right) continue;
         rects.push({
           left: box.left - origin.left - extraX, right: box.right - origin.left + extraX,
@@ -322,13 +394,14 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           language={language}
           tone={theme}
           open={planning}
-          area={workArea}
+          area={deckArea}
           anchor={anchor}
           from={deckFrom.current}
           onTalk={send}
           onGone={() => {
             setDecked(false);
             setPlaced(null);
+            requestAnimationFrame(() => runtimeRef.current?.leaveKeepOut());
           }}
           onOpenConsole={openFleetFlow}
           onMove={(next, dragging) => {
@@ -348,7 +421,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           onQuickBounds={noteQuickBounds}
           language={language}
           theWorld={inWorld ? theWorld : null}
-          area={workArea}
+          area={popoverArea}
           anchor={anchor}
           initialSize={memory.chatSize}
           initialPosition={memory.chatPosition}
@@ -365,6 +438,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
             serverConnectionId={server.id}
             connections={connections}
             workArea={workArea}
+            bubbleArea={bubbleArea}
             visible={!ui.hidden && !filming}
             onDeck={decked}
             theme={theme}
