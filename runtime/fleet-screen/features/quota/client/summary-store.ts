@@ -195,6 +195,17 @@ export function subscribeQuotaSummary(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** 별도 SSE 허브(컴패니언 등)가 재연결을 알릴 때 계정 기준선을 초기화하고 즉시 다시 읽는다. */
+export function notifyQuotaSummaryReconnect(): void {
+  const capability = api;
+  if (capability === null) return;
+  invalidatePendingReads();
+  awaitingBaseline.add("claude");
+  awaitingBaseline.add("codex");
+  if (panelHolds) void refreshAccountSummary(capability, false);
+  else if (summaryHolds) void readSummary();
+}
+
 /** 플러그인 설치가 API 능력을 건넨다. 도구모음 항목의 render()는 문맥을 받지 않기 때문이다. */
 export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   api = next;
@@ -202,11 +213,7 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
   const offReconnect = subscribeConsoleReconnect(() => {
     if (api !== next) return;
-    invalidatePendingReads();
-    awaitingBaseline.add("claude");
-    awaitingBaseline.add("codex");
-    if (panelHolds) void refreshAccountSummary(next, false);
-    else if (summaryHolds) void readSummary();
+    notifyQuotaSummaryReconnect();
   });
   const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
     if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
