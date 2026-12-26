@@ -85,6 +85,8 @@
   --admiral-composer-deck-wash: color-mix(in oklab, var(--text-primary) 8%, transparent);
   --admiral-composer-plan-chip-bg: var(--text-primary);
   --admiral-composer-plan-chip-ink: var(--text-on-brass);
+  --admiral-composer-line: var(--admiral-line-night);
+  --admiral-composer-line-lit: var(--admiral-line-night-lit);
   isolation: isolate;
   background: none;
 }
@@ -139,6 +141,8 @@
 /* 낮에는 밝은 몸색을 글자에 쓰지 않는다. 콘솔 라이트가 쓰는 글자 잉크를 그대로 쓴다. */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .companion-chat-shell.console-admiral-popover {
   --identity-admiral-star-ink: var(--id-amber);
+  --admiral-composer-line: var(--admiral-line-day);
+  --admiral-composer-line-lit: var(--admiral-line-day-lit);
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover :is(.context-rail-overlay, .context-rail-chip) {

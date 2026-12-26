@@ -1,6 +1,6 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
 import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
@@ -39,6 +39,7 @@ import {
 } from "./admiral-state.js";
 import { formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import type { AdmiralComposerRingHandle } from "./ring/admiral-composer-ring.js";
+import type { ComposerRingMode } from "./ring/composer-ring.js";
 
 type AdmiralComposerMode = "ask" | "full" | "plan";
 
@@ -66,9 +67,9 @@ interface AdmiralComposerProps extends AdmiralComposerSharedProps {
   readonly compact?: boolean;
   /** 작전 입안을 골랐다. 고른 모드를 켜거나 다른 자리로 넘기는 것은 부르는 쪽이 정한다. */
   readonly onPlanPick: () => void;
-  /** 입안의 말을 보내기 시작했다. 넘기지 않으면 입안을 이 자리에서 쓰지 않으며, 늘 보통 말로 보내고 테두리 눈금과 금줄도 그리지 않는다. */
+  /** 입안의 말을 보내기 시작했다. 넘기지 않으면 입안을 이 자리에서 쓰지 않으며, 늘 보통 말로 보내고 테두리 눈금과 금색 선도 그리지 않는다. */
   readonly onPlanSend?: (() => void) | undefined;
-  /** 금줄과 눈금을 두를 틀. 입력창이 더 큰 한 몸의 일부일 때만 준다. */
+  /** 금색 선과 눈금을 두를 틀. 입력창이 더 큰 한 몸의 일부일 때만 준다. */
   readonly ringHost?: HTMLElement | null | undefined;
 }
 
@@ -223,7 +224,7 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
     else ringRef.current?.pulseSend();
   }, [onPlanSend, plan]);
 
-  // 전권 위임 중 새 위임이 나가면 입력창 금줄에 도장 파동을 보낸다.
+  // 전권 위임 중 새 위임이 나가면 입력창 둘레의 선에 빛을 한 바퀴 돌린다.
   const delegationCount = snap.state?.delegations.length ?? 0;
   const prevDelegationCountRef = useRef(0);
   useEffect(() => {
@@ -243,12 +244,25 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
     ? t(mode === "full" ? "admiral.composer.mobileFull" : mode === "plan" ? "admiral.composer.mobilePlan" : "admiral.composer.mobileAsk")
     : t(mode === "full" ? "admiral.composer.modeNoteFull" : mode === "plan" ? "admiral.composer.modeNotePlan" : "admiral.composer.modeNoteAsk");
 
-  const ring = onPlanSend && mode !== "ask" ? (
+  // 대화로 바꾸면 눈금은 바로 떼지만, 전권 위임의 선은 다 거두어들인 뒤에 뗀다.
+  // 입안에서 전권 위임을 고르면 켜졌다는 답이 올 때까지 잠깐 대화로 보인다. 그동안 눈금을 두어야 선으로 이어진다.
+  const [ringMode, setRingMode] = useState<ComposerRingMode>("talk");
+  const nextRingMode: ComposerRingMode = mode === "full" ? "auto"
+    : mode === "plan" || (ringMode === "plan" && snap.commandPending) ? "plan"
+      : "talk";
+  const [ringLeaving, setRingLeaving] = useState(false);
+  if (nextRingMode !== ringMode) {
+    setRingMode(nextRingMode);
+    setRingLeaving(ringMode === "auto" && nextRingMode === "talk");
+  }
+
+  const ring = onPlanSend && (nextRingMode !== "talk" || ringLeaving) ? (
     <Suspense fallback={null}>
       <LazyAdmiralComposerRing
         key={ringHost ? "host" : "capsule"}
         hostRef={ringHostRef}
-        mode={mode === "full" ? "auto" : "plan"}
+        mode={nextRingMode}
+        onCleared={() => setRingLeaving(false)}
         working={snap.state?.run.phase === "turn" || snap.sending || value.sending}
         ringRef={ringRef}
       />

@@ -1,7 +1,7 @@
 /**
- * 입력창 둘레 계기 눈금(작전 입안)과 제독 소매 금줄(전권 위임) 2D 캔버스 렌더러.
+ * 입력창 둘레 계기 눈금(작전 입안)과 이어진 금색 선(전권 위임) 2D 캔버스 렌더러.
  *
- * 시안 `ring.js`의 기하·파동을 옮겼다. 평소 대화(`talk`)에서는 그리지 않는다.
+ * 평소 대화(`talk`)에서는 그리지 않는다. 전권 위임은 눈금과 같은 자리를 끊기지 않은 한 줄로 두른다.
  * 대기 중에는 멈춘 테두리만 남고, 빛은 타이핑 파동과 요청 처리(`work`) 때만 흐른다.
  */
 import { isLightThemeDocument, isReducedMotionPreferred } from "./ring-theme.js";
@@ -19,22 +19,33 @@ interface RingWave {
 
 const PAD = 34;
 
-/** 금줄의 [입력창에서 떨어진 거리, 굵기]. 첫 줄이 굵은 띠다. */
-const GOLD_BAND = [4, 3.8] as const;
-const GOLD_LINES = [GOLD_BAND, [9, 1.2], [12, 1.2]] as const;
+/** 전권 위임 선이 입력창에서 떨어진 거리와 굵기. */
+const LINE_GAP = 7;
+const LINE_WIDTH = 1.5;
 const STREAK_LAYERS = 12;
+/** 빨리 칠 때 선 위의 빛을 이만큼(초) 띄운다. 붙으면 선이 내내 켜진 것처럼 보인다. */
+const LINE_KEY_GAP = 0.3;
 
 /** 목표값으로 다가가다 충분히 가까우면 딱 붙는다. 붙어야 그리기를 쉴 수 있다. */
 const ease = (a: number, b: number, k: number) => (Math.abs(a - b) < 0.002 ? b : mix(a, b, k));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const step = (a: number, b: number, by: number) => (a < b ? Math.min(b, a + by) : Math.max(b, a - by));
+const smooth = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const near = (a: number, b: number) => {
   const d = Math.abs(a - b) % 1;
   return Math.min(d, 1 - d);
 };
 
+/** 전권 위임 선의 색과 그 위를 지나는 빛의 색. 놓인 화면이 테마와 하늘 시간대에 맞춰 준다. */
+export interface ComposerRingTone {
+  line: string;
+  lit: string;
+}
+
 export interface ComposerRingController {
   mode: ComposerRingMode;
+  tone: ComposerRingTone;
   work: boolean;
   ready: boolean;
   turn: boolean;
@@ -80,6 +91,14 @@ export function createComposerRing(
   let flareAt = 0;
   let blast = 0;
   let dpr = 1;
+  let tone: ComposerRingTone = { line: "transparent", lit: "transparent" };
+  // 전권 위임 선. grow는 그어진 만큼, join은 눈금(0)이 선(1)으로 이어진 만큼이다.
+  let grow = 0;
+  let growTo = 0;
+  let join = 1;
+  let joinTo = 1;
+  let deed = 0;
+  let sinceKey = LINE_KEY_GAP;
 
   function at(t: number): readonly [number, number, number, number] {
     let d = (((t % 1) + 1) % 1) * per;
@@ -139,56 +158,98 @@ export function createComposerRing(
     onLayout();
   }
 
+  const outline = (ctx: CanvasRenderingContext2D) => {
+    ctx.beginPath();
+    ctx.roundRect(PAD - LINE_GAP, PAD - LINE_GAP, w + LINE_GAP * 2, h + LINE_GAP * 2, r + LINE_GAP);
+  };
+  /** 선 둘레의 `from`에서 `len`만큼만 그린다. 둘 다 한 바퀴를 1로 센다. */
+  const dashAt = (ctx: CanvasRenderingContext2D, from: number, len: number) => {
+    const total = per + 2 * Math.PI * LINE_GAP;
+    ctx.setLineDash([len * total, (1 - len) * total]);
+    ctx.lineDashOffset = -from * total;
+  };
+
   const pushWave = (pos: number, dir: number, amp = 1, speed = 0.42, hot = 0) => {
     if (waves.length < 14) waves.push({ pos, dir, amp, speed, hot, life: 1 });
   };
 
-  function drawGold(ctx: CanvasRenderingContext2D, calm: boolean): void {
-    const path = (o: number) => {
+  /** 눈금이 누워 이웃과 이어진다. t=0이면 멈춘 눈금과 같고 t=1이면 한 줄이다. */
+  function drawJoining(ctx: CanvasRenderingContext2D, t: number, isDay: boolean): void {
+    const e = smooth(t);
+    const angle = (e * Math.PI) / 2;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    for (let i = 0; i < n; i += 1) {
+      const p = pts[i]!;
+      const major = i % 10 === 0;
+      const tick = 3.2 + (major ? 3.5 : 0);
+      const half = mix(tick, (per / n) * 1.12, e) / 2;
+      const o = mix(6 + tick / 2, LINE_GAP, e);
+      const x = PAD + p[0] + p[2] * o;
+      const y = PAD + p[1] + p[3] * o;
+      const dx = (p[2] * c - p[3] * s) * half;
+      const dy = (p[3] * c + p[2] * s) * half;
+      const alpha = 0.17 + (major ? 0.1 : 0);
+      ctx.lineWidth = mix(major ? 1.7 : 1.15, LINE_WIDTH, e);
       ctx.beginPath();
-      ctx.roundRect(PAD - o, PAD - o, w + o * 2, h + o * 2, r + o);
-    };
-    for (const [o, lw] of GOLD_LINES) {
-      const grad = ctx.createLinearGradient(0, PAD - o, 0, PAD + h + o);
-      grad.addColorStop(0, "#d8b974");
-      grad.addColorStop(0.18, "#98702f");
-      grad.addColorStop(0.5, "#654719");
-      grad.addColorStop(0.84, "#a57c38");
-      grad.addColorStop(1, "#4a3412");
-      path(o);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = lw;
+      ctx.moveTo(x - dx, y - dy);
+      ctx.lineTo(x + dx, y + dy);
+      ctx.globalAlpha = show * (1 - e);
+      ctx.strokeStyle = isDay ? `rgb(40 56 68 / ${alpha * 210}%)` : `rgb(186 200 201 / ${alpha * 100}%)`;
       ctx.stroke();
-      if (o === GOLD_BAND[0]) {
-        path(o + lw / 2 - 0.5);
-        ctx.strokeStyle = "rgb(255 236 190 / 22%)";
-        ctx.lineWidth = 0.8;
+      ctx.globalAlpha = show * e;
+      ctx.strokeStyle = tone.line;
+      ctx.stroke();
+    }
+  }
+
+  function drawLine(ctx: CanvasRenderingContext2D, calm: boolean): void {
+    // 탭이 놓인 위쪽 가운데에서 양쪽으로 그어져 아래에서 만난다.
+    const half = (1 - (1 - grow) ** 3) / 2;
+    const top = (w / 2 - r) / (per + 2 * Math.PI * LINE_GAP);
+    ctx.lineWidth = LINE_WIDTH;
+    ctx.strokeStyle = tone.line;
+    ctx.globalAlpha = 1;
+    outline(ctx);
+    if (half < 0.5) dashAt(ctx, top - half, half * 2);
+    ctx.stroke();
+
+    // 길이가 다른 점선을 겹쳐 이음매 없이 끝을 흐린다. 토막을 이어 그리면 이음매가 눈금처럼 번쩍인다.
+    ctx.strokeStyle = tone.lit;
+    const streak = (pos: number, len: number, amp: number, width: number, tail = false) => {
+      if (amp < 0.01) return;
+      ctx.lineWidth = width;
+      ctx.globalAlpha = Math.min(1, amp) * 2 / STREAK_LAYERS;
+      for (let i = 0; i < STREAK_LAYERS; i += 1) {
+        const k = tail ? (i + 1) / STREAK_LAYERS : 1 - (2 * Math.asin(Math.sqrt((i + 0.5) / STREAK_LAYERS))) / Math.PI;
+        const dash = len * k;
+        dashAt(ctx, tail ? pos - dash : pos - dash / 2, dash);
         ctx.stroke();
+      }
+    };
+    if (grow === 1) {
+      if (!calm) streak(sweep, 0.16, flow * 0.5, LINE_WIDTH, true);
+      for (const v of waves) {
+        const amp = v.life * Math.min(1, v.amp);
+        streak(v.pos, 0.075, amp * 0.22, 5);
+        streak(v.pos, 0.055, amp * 0.8, 2.2);
+      }
+      if (deed > 0) {
+        if (calm) {
+          ctx.setLineDash([]);
+          ctx.globalAlpha = deed;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        } else {
+          const t = 1 - deed;
+          // 보내기 쪽 아래 모서리에서 나가 한 바퀴 돌고 온다.
+          const sendAt = (w + h - 4 * r + Math.PI * r * 0.75) / per;
+          streak(sendAt + 1 - deed ** 3, 0.2 * Math.sqrt(Math.sin(Math.PI * Math.min(1, t * 1.4 + 0.12)) || 0), deed * 2.2, 2.6, true);
+        }
       }
     }
-    ctx.globalCompositeOperation = "lighter";
-    // 길이가 다른 점선을 겹쳐 가운데가 밝은 빛줄기를 만든다. 토막을 이어 그리면 이음매가 눈금처럼 번쩍인다.
-    const streak = (pos: number, len: number, col: string, amp: number, [o, lw]: readonly [number, number]) => {
-      if (amp < 0.01) return;
-      const total = per + 2 * Math.PI * o;
-      path(o);
-      ctx.strokeStyle = `rgb(${col} / ${(amp / STREAK_LAYERS) * 100}%)`;
-      ctx.lineWidth = lw;
-      for (let i = 0; i < STREAK_LAYERS; i += 1) {
-        const inset = Math.asin(Math.sqrt((i + 0.5) / STREAK_LAYERS)) / Math.PI;
-        const dash = len * (1 - inset * 2) * total;
-        ctx.setLineDash([dash, total - dash]);
-        ctx.lineDashOffset = -(pos + len * inset) * total;
-        ctx.stroke();
-      }
-    };
-    const s = calm ? 0.12 : sweep;
-    streak(s, 0.16, "255 232 178", flow * 0.6, GOLD_BAND);
-    streak(s + 0.5, 0.12, "255 226 168", flow * 0.36, GOLD_BAND);
-    streak(s + 0.03, 0.14, "255 232 178", flow * 0.55, GOLD_LINES[1]);
-    for (const v of waves) streak(v.pos - 0.03, 0.06, "255 246 220", v.life * 0.6, GOLD_BAND);
     ctx.setLineDash([]);
-    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
   }
 
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(layout) : null;
@@ -200,7 +261,34 @@ export function createComposerRing(
       return mode;
     },
     set mode(m: ComposerRingMode) {
+      if (m === mode) return;
+      const from = mode;
       mode = m;
+      if (m === "auto") {
+        // 눈금이 서 있던 자리에서는 눈금을 눕혀 잇고, 아니면 처음부터 긋는다.
+        if (grow === 0) {
+          join = from === "plan" && show > 0 ? 0 : 1;
+          grow = 1 - join;
+        }
+        growTo = 1;
+        joinTo = 1;
+      } else if (from === "auto") {
+        waves.length = 0;
+        deed = 0;
+        if (m === "plan") {
+          joinTo = 0;
+          grow = growTo = 1;
+        } else {
+          growTo = 0;
+          joinTo = 1;
+        }
+      }
+    },
+    get tone() {
+      return tone;
+    },
+    set tone(v: ComposerRingTone) {
+      tone = v;
     },
     get work() {
       return work;
@@ -235,6 +323,10 @@ export function createComposerRing(
     },
     pulseKey() {
       if (per <= 1) return;
+      if (mode === "auto") {
+        if (sinceKey < LINE_KEY_GAP && waves.length > 0) return;
+        sinceKey = 0;
+      }
       const p = 0.5 + ((w * 0.92 + h) / per) * 0.5;
       pushWave(p, 1, 0.75);
       pushWave(p, -1, 0.75);
@@ -244,7 +336,7 @@ export function createComposerRing(
       pushWave(0.74, -1, 1.5, 0.9, 1);
     },
     pulseDeed() {
-      pushWave(0.06, 1, 1, 0.7);
+      if (mode === "auto") deed = 1;
     },
     pulseBlast() {
       blast = 1;
@@ -253,19 +345,30 @@ export function createComposerRing(
     draw(dt: number, isDay = isLightThemeDocument()) {
       if (!g || w <= 0 || h <= 0) return false;
       const calm = isReducedMotionPreferred();
-      show = ease(show, mode === "talk" ? 0 : 1, 1 - Math.exp(-dt * 5));
+      sinceKey += dt;
+      const lining = grow > 0 || mode === "auto";
+      grow = calm ? growTo : step(grow, growTo, dt / (growTo ? 0.52 : 0.24));
+      join = calm ? joinTo : step(join, joinTo, dt / 0.46);
+      // 다 누웠던 눈금이 다시 서면 그 자리를 작전 입안의 눈금에 넘긴다.
+      if (join === 0 && joinTo === 0) {
+        grow = growTo = 0;
+        join = joinTo = 1;
+      } else if (lining && join === 1) show = growTo; // 선을 거둔 자리에 눈금이 비치지 않게 함께 끈다.
+      else show = ease(show, mode === "talk" ? 0 : 1, 1 - Math.exp(-dt * 5));
+      const lined = grow > 0 || mode === "auto";
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w + PAD * 2, h + PAD * 2);
-      if (show < 0.01) return mode !== "talk";
+      if (show < 0.01 && !lined) return mode !== "talk";
 
       g.globalAlpha = show;
       lit = ease(lit, want, 1 - Math.exp(-dt * 2.2));
       turn = ease(turn, turnTo, 1 - Math.exp(-dt * 3));
       glow = ease(glow, ready ? 1 : 0, 1 - Math.exp(-dt * 1.5));
       flow = ease(flow, work ? 1 : 0, 1 - Math.exp(-dt * 4));
-      sweep = (sweep + dt * flow * (mode === "auto" ? 0.3 : 0.16)) % 1;
+      sweep = (sweep + dt * flow * (mode === "auto" ? 0.22 : 0.16)) % 1;
       flare = Math.max(0, flare - dt * 0.7);
       blast = Math.max(0, blast - dt * 1.2);
+      deed = Math.max(0, deed - dt / 1.15);
       for (let i = waves.length - 1; i >= 0; i -= 1) {
         const v = waves[i]!;
         v.pos += v.dir * v.speed * dt;
@@ -274,11 +377,12 @@ export function createComposerRing(
       }
 
       const moving = work || flow > 0 || waves.length > 0 || heat > 0
-        || flare > 0 || blast > 0
+        || flare > 0 || blast > 0 || deed > 0 || grow !== growTo || join !== joinTo
         || show !== (mode === "talk" ? 0 : 1) || lit !== want || turn !== turnTo || glow !== (ready ? 1 : 0);
 
-      if (mode === "auto") {
-        drawGold(g, calm);
+      if (lined) {
+        if (join < 1) drawJoining(g, join, isDay);
+        else if (grow > 0) drawLine(g, calm);
         g.globalAlpha = 1;
         return moving;
       }

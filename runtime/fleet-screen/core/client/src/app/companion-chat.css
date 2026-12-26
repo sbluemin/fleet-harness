@@ -699,7 +699,7 @@
   box-shadow: none;
 }
 
-/* 금줄과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
+/* 금색 선과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-composer-ring) {
   margin-top: 0;
   border-top-left-radius: 0;
