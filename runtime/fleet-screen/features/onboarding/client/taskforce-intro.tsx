@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { makeGlanceKit, readGlancePalette, type GlanceKit, type GlancePalette } from "@fleet-console/ui/glance-kit";
@@ -7,21 +7,12 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate } from "../../commodore/client/taskforce/taskforce.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
+import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
+import { useOsReducedMotion } from "./use-os-reduced-motion.js";
 import "./taskforce-intro.css";
 
 // 태스크포스 소개 카드의 문구 — 승인 시안 v2의 문구표에서 정식 기능 승격에 맞춰 실험 안내를 걷어냈다.
 // 본문의 굵은 두 대목은 문장 순서가 언어마다 달라 통째로 번역하지 않고 다섯 조각으로 나눠 잇는다.
-
-interface TaskforceIntroCopy {
-  readonly eyebrow: string;
-  readonly title: string;
-  readonly bodyPre: string;
-  readonly bodyEm1: string;
-  readonly bodyMid: string;
-  readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly link: string;
-}
 
 interface TaskforceIntroCanvasCopy {
   readonly topic: string;
@@ -35,7 +26,7 @@ interface TaskforceIntroCanvasCopy {
   readonly step3: string;
 }
 
-const copyKo: TaskforceIntroCopy = {
+const copyKo: IntroCardCopy = {
   eyebrow: "새 기능",
   title: "태스크포스: 사령관 여럿이 함께 판단하고 목표를 세워요",
   bodyPre: "사령관 2명 이상이 한 주제를 두고 ",
@@ -46,7 +37,7 @@ const copyKo: TaskforceIntroCopy = {
   link: "태스크포스 만들기",
 };
 
-const copyEn: TaskforceIntroCopy = {
+const copyEn: IntroCardCopy = {
   eyebrow: "New",
   title: "TaskForce: Commodores judge together and set the objective",
   bodyPre: "Two or more Commodores ",
@@ -57,7 +48,7 @@ const copyEn: TaskforceIntroCopy = {
   link: "Create TaskForce",
 };
 
-function taskforceIntroCopy(locale: ConsoleLocale): TaskforceIntroCopy {
+function taskforceIntroCopy(locale: ConsoleLocale): IntroCardCopy {
   return locale === "ko" ? copyKo : copyEn;
 }
 
@@ -238,20 +229,6 @@ function drawTaskforceIntro(
 const INTRO_STAGE_WIDTH = 640;
 const INTRO_STAGE_HEIGHT = 300;
 
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
-
 /** 태스크포스 소개 카드의 본문 — 대화상자 면·포커스·넘김·닫기 버튼은 새 기능 카드 셸(feature-cards.tsx)이 맡는다. */
 export function TaskforceIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
   const locale: ConsoleLocale = useConsoleLocale();
@@ -301,22 +278,11 @@ export function TaskforceIntroCard({ titleId }: FeatureCardContentProps): React.
   }, [canvasCopy, reduced]);
 
   return (
-    <>
-      <div className="tfi-head">
-        <span className="tfi-eyebrow">{copy.eyebrow}</span>
-      </div>
-      <h2 id={titleId} className="tfi-title">{copy.title}</h2>
+    <IntroCard titleId={titleId} copy={copy}>
       <div ref={stageRef} className="tfi-stage">
         <canvas ref={canvasRef} aria-hidden="true" />
       </div>
-      <p className="tfi-body">
-        {copy.bodyPre}
-        <strong>{copy.bodyEm1}</strong>
-        {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
-      </p>
-    </>
+    </IntroCard>
   );
 }
 
@@ -327,9 +293,5 @@ export function TaskforceIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX
     onLeave();
     requestTaskforceCreate();
   };
-  return (
-    <button type="button" className="tfi-link" onClick={goCreate}>
-      {copy.link} <span aria-hidden="true">→</span>
-    </button>
-  );
+  return <IntroLink label={copy.link} onClick={goCreate} />;
 }

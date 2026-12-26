@@ -22,6 +22,7 @@ import {
   fleetGlanceSummary,
   type FleetGlanceSceneCopy,
 } from "./fleet-at-a-glance-copy.js";
+import { useOsReducedMotion } from "./use-os-reduced-motion.js";
 import "./fleet-at-a-glance.css";
 
 // 도움말 › 플릿 한눈에 보기 — 승인 시안의 모션 팝업을 Console로 옮긴 것이다.
@@ -762,20 +763,6 @@ const SCENE_DRAWS: readonly (
 ];
 
 // ── 다이얼로그 ────────────────────────────────────────────────────────────
-
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
 
 function GlanceSummaryTiles({ locale }: { readonly locale: ConsoleLocale }): React.JSX.Element {
   const rows = fleetGlanceSummary(locale);

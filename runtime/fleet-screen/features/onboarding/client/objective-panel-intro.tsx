@@ -17,6 +17,7 @@ import {
   setObjectivePanelOpen,
 } from "../../commodore/client/commodore-objective-panel-store.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
+import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
 import "./objective-panel-intro.css";
 
 type PreviewGoalId = "o1" | "o2" | "o3";
@@ -37,15 +38,7 @@ interface PreviewMainMention {
   readonly text: string;
 }
 
-interface ObjectivePanelIntroCopy {
-  readonly eyebrow: string;
-  readonly title: string;
-  readonly bodyPre: string;
-  readonly bodyEm1: string;
-  readonly bodyMid: string;
-  readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly link: string;
+interface ObjectivePanelIntroCopy extends IntroCardCopy {
   readonly commodoreName: string;
   readonly commanderLabel: string;
   readonly humanPrompt: string;
@@ -324,11 +317,7 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
   };
 
   return (
-    <>
-      <div className="tfi-head">
-        <span className="tfi-eyebrow">{copy.eyebrow}</span>
-      </div>
-      <h2 id={titleId} className="tfi-title">{copy.title}</h2>
+    <IntroCard titleId={titleId} copy={copy}>
       <div className={`opi-stage${reduced ? " is-reduced" : ""}${panelOpen ? " is-panel-open" : ""}`}>
         <div className="opi-shell">
           <div className="opi-main-area">
@@ -399,14 +388,7 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
           ) : null}
         </div>
       </div>
-      <p className="tfi-body">
-        {copy.bodyPre}
-        <strong>{copy.bodyEm1}</strong>
-        {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
-      </p>
-    </>
+    </IntroCard>
   );
 }
 
@@ -432,9 +414,5 @@ export function ObjectivePanelIntroLink({ onLeave }: FeatureCardLinkProps): Reac
     setObjectivePanelOpen(id, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
   };
 
-  return (
-    <button type="button" className="tfi-link" onClick={goPanel}>
-      {copy.link} <span aria-hidden="true">→</span>
-    </button>
-  );
+  return <IntroLink label={copy.link} onClick={goPanel} />;
 }
