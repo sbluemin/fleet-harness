@@ -1247,8 +1247,29 @@ interface PendingSseCommodoreWorldState {
   readonly seqAtReceive: Partial<Record<CommodoreWorldField, number>>;
 }
 
+export interface WorldAdmiralScreenSpot {
+  /** 발 가운데 viewport CSS 좌표. */
+  readonly x: number;
+  readonly y: number;
+  /** 발에서 정수리까지의 화면 높이(CSS px). */
+  readonly size: number;
+}
+
+export interface WorldAdmiralSpotReading {
+  readonly spot: WorldAdmiralScreenSpot | null;
+  readonly sceneHidden: boolean;
+}
+
+export interface WorldAdmiralHandoffBridge {
+  readonly readSpot: () => WorldAdmiralSpotReading;
+  readonly setHidden: (hidden: boolean) => void;
+}
+
 interface WorldBucket {
   state: WorldStoreSnapshot;
+  admiralHandoffHidden: boolean;
+  admiralHandoffBridge: WorldAdmiralHandoffBridge | null;
+  lastAdmiralScreenSpot: WorldAdmiralScreenSpot | null;
   focusDailySessions: WorldFocusDailySessions | null;
   warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
@@ -2374,6 +2395,9 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
   const initialFocusDaily = readLegacyFocusDailySessions(readServerStorage(server));
   const bucket: WorldBucket = {
     state: createInitialWorldState(server, prefs),
+    admiralHandoffHidden: false,
+    admiralHandoffBridge: null,
+    lastAdmiralScreenSpot: null,
     focusDailySessions: initialFocusDaily,
     warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
@@ -2412,6 +2436,9 @@ function disposeWorldBucket(bucket: WorldBucket): void {
       // ignore cleanup errors on dispose
     }
   }
+  bucket.admiralHandoffBridge = null;
+  bucket.admiralHandoffHidden = false;
+  bucket.lastAdmiralScreenSpot = null;
   bucket.syncCleanups.length = 0;
   bucket.listeners.clear();
 }
@@ -3219,6 +3246,48 @@ export function cancelWorldEntryVeil(): void {
   emitBucket(bucket, server);
 }
 
+function captureBucketLastAdmiralSpot(bucket: WorldBucket): void {
+  const reading = bucket.admiralHandoffBridge?.readSpot();
+  if (reading?.spot) {
+    bucket.lastAdmiralScreenSpot = reading.spot;
+  }
+}
+
+export function registerWorldAdmiralHandoffBridge(bridge: WorldAdmiralHandoffBridge): () => void {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return () => undefined;
+  bucket.admiralHandoffBridge = bridge;
+  bridge.setHidden(bucket.admiralHandoffHidden);
+  return () => {
+    if (bucket.admiralHandoffBridge === bridge) {
+      bucket.admiralHandoffBridge = null;
+    }
+  };
+}
+
+export function readWorldAdmiralScreenSpot(): WorldAdmiralSpotReading {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return { spot: null, sceneHidden: false };
+  const reading = bucket.admiralHandoffBridge?.readSpot() ?? { spot: null, sceneHidden: false };
+  if (reading.spot) {
+    bucket.lastAdmiralScreenSpot = reading.spot;
+  }
+  return reading;
+}
+
+export function getLastWorldAdmiralScreenSpot(): WorldAdmiralScreenSpot | null {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return null;
+  return bucket.lastAdmiralScreenSpot;
+}
+
+export function setWorldAdmiralHandoffHidden(hidden: boolean): void {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return;
+  bucket.admiralHandoffHidden = hidden;
+  bucket.admiralHandoffBridge?.setHidden(hidden);
+}
+
 /**
  * 더 월드의 3D 씬·WebGL 리소스를 메모리에 유지한 채 포그라운드만 즉시 콘솔(`"console"`)로 전환한다.
  * 백그라운드 동안 rAF·오디오·단축키·구독은 일시 정지된다.
@@ -3227,6 +3296,7 @@ export function suspendTheWorld(): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
+  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   bucket.state = {
     ...bucket.state,
@@ -3250,6 +3320,7 @@ function closeWorldBucketImmediate(
   options?: { readonly notifyExit?: boolean },
 ): void {
   if (bucket.disposed) return;
+  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   if (bucket.state.lifecycle === "closed") return;
@@ -3297,6 +3368,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     return;
   }
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
+  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;

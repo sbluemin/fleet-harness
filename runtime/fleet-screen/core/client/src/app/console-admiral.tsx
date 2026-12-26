@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
-import { bindAdmiralChat, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { bindAdmiralChat, setAdmiralComposing, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
 
@@ -17,6 +18,7 @@ export function ConsoleAdmiralHost() {
   const server = useOptionalActiveServerStore();
   const status = useOptionalSlotValue(server?.connection.status ?? null, "closed");
   const enabled = useGlobalSettingsStore().state?.experiments.admiral === true;
+  const theWorld = useProvidedFeatureRegistry()?.theWorld ?? null;
   const { installed } = useAdmiralSnapshot();
   /** 숨김은 저장하지 않는다. 다시 열거나 콘솔을 새로 고치면 돌아온다. */
   const [store] = useState(() => createAdmiralTalkStore({ hidden: false }));
@@ -31,10 +33,20 @@ export function ConsoleAdmiralHost() {
   }, [connectionId, store]);
 
   useEffect(() => bindAdmiralChat(({ openMode, notice }) => {
+    const inWorld = theWorld?.getContext() === "world";
+    if (openMode === "deck") {
+      if (!inWorld) store.update({ hidden: false });
+      store.send({ type: "planning", on: true });
+      return;
+    }
+    if (inWorld) {
+      if (openMode === "plan") setAdmiralComposing("plan");
+      theWorld?.openAdmiralCommandRoom();
+      return;
+    }
     store.update({ hidden: false });
-    if (openMode === "deck") store.send({ type: "planning", on: true });
-    else store.send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
-  }), [store]);
+    store.send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
+  }), [store, theWorld]);
 
   if (!server || !enabled || !installed || (status !== "open" && status !== "reconnecting")) return null;
   return (

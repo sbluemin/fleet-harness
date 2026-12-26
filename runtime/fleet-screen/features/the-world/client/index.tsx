@@ -14,20 +14,26 @@ import {
   closeStandup,
   enterTheWorld,
   exitTheWorld,
+  getLastWorldAdmiralScreenSpot,
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
   isWorldLoadedLifecycle,
+  openAdmiralCommandRoom,
+  readWorldAdmiralScreenSpot,
   reportWorldEntryProgress,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
   requestSidebarOpenTaskforce,
   resolveWorldForegroundContext,
+  setWorldAdmiralHandoffHidden,
   subscribeWorldStore,
   suspendTheWorld,
   unloadTheWorld,
   useWorldLoaded,
   useWorldServerKey,
   useWorldStore,
+  type WorldAdmiralScreenSpot,
+  type WorldAdmiralSpotReading,
   type WorldEntryStage,
   type WorldStoreSnapshot,
 } from "./world-store.js";
@@ -278,6 +284,10 @@ export interface TheWorldClient {
   readonly enterObjectiveQuest: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
   readonly enterTaskforceRoundtable: (taskforceId: string) => void;
+  readonly openAdmiralCommandRoom: () => void;
+  readonly readAdmiralScreenSpot: () => WorldAdmiralSpotReading;
+  readonly getLastAdmiralScreenSpot: () => WorldAdmiralScreenSpot | null;
+  readonly setAdmiralHandoffHidden: (hidden: boolean) => void;
   readonly toggleShortcut: () => boolean;
 }
 
@@ -550,6 +560,10 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     enterObjectiveQuest,
     openTaskforce,
     enterTaskforceRoundtable,
+    openAdmiralCommandRoom: () => openAdmiralCommandRoom(),
+    readAdmiralScreenSpot: readWorldAdmiralScreenSpot,
+    getLastAdmiralScreenSpot: getLastWorldAdmiralScreenSpot,
+    setAdmiralHandoffHidden: setWorldAdmiralHandoffHidden,
     toggleShortcut,
   };
 }

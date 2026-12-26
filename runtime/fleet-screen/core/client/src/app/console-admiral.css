@@ -33,6 +33,16 @@
   -webkit-app-region: no-drag;
 }
 
+.console-admiral-hop-actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+  will-change: transform;
+}
+
 @media (forced-colors: active) {
   .console-admiral-popover { border: 1px solid CanvasText; }
 }
