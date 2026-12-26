@@ -7,6 +7,87 @@ import { createPaintKit, type PaintKit } from "../harbor/harbor-paint.js";
 import { PIER, WATER, centerV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
 
 const TAU = Math.PI * 2;
+const FLORA_CELL_SIZE = 8;
+const BOAT_HULL_HALF_LONG = 5.2;
+const BOAT_HULL_HALF_WIDE = 2.6;
+const BOAT_FALLOFF_OUTER = 1.35;
+const BOAT_QUERY_RADIUS = BOAT_HULL_HALF_LONG * BOAT_FALLOFF_OUTER + 0.5;
+const BOAT_MAX_DEPRESS_Y = 0.88;
+
+interface MarshBoatFootprint {
+  active: boolean;
+  u: number;
+  v: number;
+  fwdU: number;
+  fwdV: number;
+}
+
+const marshBoatFootprint: MarshBoatFootprint = {
+  active: false,
+  u: 0,
+  v: 0,
+  fwdU: -1,
+  fwdV: 0,
+};
+
+/**
+ * 습지 나룻배의 현재 수면 위치·뱃머리 방향(습지 u, v)을 공유한다.
+ * 정박 중에는 `active = false`로 내려 부유 수초가 매 프레임 작업을 하지 않게 한다.
+ */
+export function setMarshBoatFootprint(
+  active: boolean,
+  u: number,
+  v: number,
+  fwdU: number,
+  fwdV: number,
+): void {
+  marshBoatFootprint.active = active;
+  marshBoatFootprint.u = u;
+  marshBoatFootprint.v = v;
+  marshBoatFootprint.fwdU = fwdU;
+  marshBoatFootprint.fwdV = fwdV;
+}
+
+export interface FloatingFloraHandle {
+  update(dt: number, snow: number): void;
+}
+
+interface FloatingLayer {
+  readonly mesh: InstancedMesh;
+  readonly items: readonly Plant[];
+  readonly grid: Map<number, number[]>;
+  readonly dep: Float32Array;
+  readonly target: Float32Array;
+  readonly inActive: Uint8Array;
+  readonly activeList: number[];
+}
+
+function floraCellKey(cx: number, cz: number): number {
+  return (cx + 128) * 256 + (cz + 128);
+}
+
+function createFloatingLayer(mesh: InstancedMesh, items: readonly Plant[]): FloatingLayer {
+  const grid = new Map<number, number[]>();
+  for (let i = 0; i < items.length; i += 1) {
+    const p = items[i]!;
+    const key = floraCellKey(Math.floor(p.u / FLORA_CELL_SIZE), Math.floor(p.v / FLORA_CELL_SIZE));
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  return {
+    mesh,
+    items,
+    grid,
+    dep: new Float32Array(items.length),
+    target: new Float32Array(items.length),
+    inActive: new Uint8Array(items.length),
+    activeList: [],
+  };
+}
 
 interface Plant {
   u: number;
@@ -137,7 +218,7 @@ export function distantWillows(ctx: RegionStageContext, kit: PaintKit): void {
   }
 }
 
-export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): InstancedMesh[] {
+export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): FloatingFloraHandle {
   const trees = willows.map((tree, i) => {
     const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
     kit.frame(tree.u, y, tree.v, tree.yaw, () => {
@@ -205,7 +286,101 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Inst
       if (j % 3 === 0) flowers.push({ ...plant, color: 0xffffff });
     }
   }
-  const floating = [plants(ctx, pad(), pads), plants(ctx, lily(), flowers)];
-  root.add(plants(ctx, reeds(), rushes), ...floating);
-  return floating;
+  const padMesh = plants(ctx, pad(), pads);
+  const flowerMesh = plants(ctx, lily(), flowers);
+  root.add(plants(ctx, reeds(), rushes), padMesh, flowerMesh);
+
+  const layers: readonly FloatingLayer[] = [
+    createFloatingLayer(padMesh, pads),
+    createFloatingLayer(flowerMesh, flowers),
+  ];
+  const scratchTransform = new Object3D();
+
+  function updateLayer(layer: FloatingLayer, safeDt: number): void {
+    const { mesh, items, grid, dep, target, inActive, activeList } = layer;
+    if (!marshBoatFootprint.active && activeList.length === 0) return;
+
+    for (let i = 0; i < activeList.length; i += 1) {
+      target[activeList[i]!] = 0;
+    }
+
+    if (marshBoatFootprint.active) {
+      const bu = marshBoatFootprint.u;
+      const bv = marshBoatFootprint.v;
+      const fwdU = marshBoatFootprint.fwdU;
+      const fwdV = marshBoatFootprint.fwdV;
+      const minCx = Math.floor((bu - BOAT_QUERY_RADIUS) / FLORA_CELL_SIZE);
+      const maxCx = Math.floor((bu + BOAT_QUERY_RADIUS) / FLORA_CELL_SIZE);
+      const minCz = Math.floor((bv - BOAT_QUERY_RADIUS) / FLORA_CELL_SIZE);
+      const maxCz = Math.floor((bv + BOAT_QUERY_RADIUS) / FLORA_CELL_SIZE);
+
+      for (let cx = minCx; cx <= maxCx; cx += 1) {
+        for (let cz = minCz; cz <= maxCz; cz += 1) {
+          const bucket = grid.get(floraCellKey(cx, cz));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi += 1) {
+            const idx = bucket[bi]!;
+            const p = items[idx]!;
+            const du = p.u - bu;
+            const dv = p.v - bv;
+            const along = du * fwdU + dv * fwdV;
+            const across = -du * fwdV + dv * fwdU;
+            const ell = Math.hypot(along / BOAT_HULL_HALF_LONG, across / BOAT_HULL_HALF_WIDE);
+            if (ell >= BOAT_FALLOFF_OUTER) continue;
+            const t = ell <= 1 ? 1 : (BOAT_FALLOFF_OUTER - ell) / (BOAT_FALLOFF_OUTER - 1);
+            if (t > target[idx]!) target[idx] = t;
+            if (inActive[idx] === 0) {
+              inActive[idx] = 1;
+              activeList.push(idx);
+            }
+          }
+        }
+      }
+    }
+
+    let dirty = false;
+    for (let i = activeList.length - 1; i >= 0; i -= 1) {
+      const idx = activeList[i]!;
+      const prev = dep[idx]!;
+      const tgt = target[idx]!;
+      const rate = tgt > prev ? 18 : 2.6;
+      let next = prev + (tgt - prev) * Math.min(1, safeDt * rate);
+      if (tgt >= 0.99 && next < 0.95) next = 0.95;
+      if (tgt === 0 && next < 0.002) next = 0;
+
+      if (Math.abs(next - prev) > 1e-4 || (next === 0 && prev > 0)) {
+        dep[idx] = next;
+        const p = items[idx]!;
+        scratchTransform.position.set(p.u, p.y - next * BOAT_MAX_DEPRESS_Y, p.v);
+        scratchTransform.scale.setScalar(p.scale * (1 - next * 0.25));
+        scratchTransform.rotation.set(0, p.yaw, 0);
+        scratchTransform.updateMatrix();
+        mesh.setMatrixAt(idx, scratchTransform.matrix);
+        dirty = true;
+      }
+
+      if (tgt === 0 && next === 0) {
+        inActive[idx] = 0;
+        const last = activeList.pop()!;
+        if (i < activeList.length) activeList[i] = last;
+      }
+    }
+
+    if (dirty) {
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  return {
+    update(dt: number, snow: number) {
+      const visible = snow < 0.5;
+      padMesh.visible = visible;
+      flowerMesh.visible = visible;
+      if (!visible) return;
+      const safeDt = Math.min(0.1, Math.max(0.001, dt));
+      for (let i = 0; i < layers.length; i += 1) {
+        updateLayer(layers[i]!, safeDt);
+      }
+    },
+  };
 }

@@ -124,6 +124,14 @@ function getAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode 
   return eng;
 }
 
+/**
+ * 활동 효과음 합성기가 더 월드의 공용 AudioContext·마스터 게인·음소거/일시정지 상태를
+ * 그대로 따르도록 공용 출력 노드를 돌려준다.
+ */
+export function getWorldAudioOutput(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
+  return getAudioEngine();
+}
+
 function scheduleTone(
   ctx: AudioContext,
   out: GainNode,
