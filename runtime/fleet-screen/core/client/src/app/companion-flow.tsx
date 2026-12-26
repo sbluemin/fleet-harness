@@ -92,7 +92,7 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
     gathered.current = null;
     const parts = readParts(chat);
     if (parts && held) {
-      motion.current = startFlowMotion(parts, held.scene, held.ghosts, null, land);
+      motion.current = startFlowMotion(parts, held.scene, held.ghosts, false, land);
       return;
     }
     // 닫혀 있던 창이 플로우로 열렸다. 퀵 입력에서 넓어질 때는 창이 자라는 중이라 자리를 잴 수 없다.

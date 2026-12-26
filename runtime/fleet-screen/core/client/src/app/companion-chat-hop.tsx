@@ -3,7 +3,7 @@
  * 콘솔(`ConsoleAdmiralLayer`)과 바탕화면 컴패니언(`mountCompanionChat`)이 같은 궤적과 규칙으로 쓴다.
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { computeAvatarHopDurationMs, createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
+import { createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -129,9 +129,6 @@ export interface ChatSeatFlight {
   readonly onLanded: (release: () => void) => void;
 }
 
-/** 창을 여는 비행이 떴다. `detail`은 내려앉기까지의 시간(ms)이다. */
-export const CHAT_HOP_LEFT_EVENT = "fleet:chat-hop-left";
-
 const seatPilots = new WeakMap<HTMLElement, (flight: ChatSeatFlight) => boolean>();
 
 /** 창 안에서 제독을 옮긴다. 날 수 없으면 `false`이고, 부른 쪽이 자리만 바꾼다. */
@@ -143,6 +140,8 @@ const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
+/** 숨어 있던 캔버스는 드러낸 뒤에도 몇 장 늦게 화면에 오른다. 그동안 비행 아바타가 같은 자리에 겹쳐 서 있는다. */
+const LANDED_HOLD_MS = 150;
 const MAX_ACTOR_CANVAS_PX = 112;
 
 function setShellHopState(
@@ -293,7 +292,7 @@ export function CompanionChatHop({
     const actor = actorRef.current;
     const shell = shellRef.current;
     if (!layer || !actor || !shell || document.hidden || readReducedMotion(undefined)) return false;
-    if (lastPhaseRef.current !== "idle") {
+    if (lastPhaseRef.current !== "idle" && !insideRef.current) {
       // 창이 열리는 중에 플로우를 여닫았다. 열기 이동이 지금 자리에서 새 자리로 방향을 튼다.
       if (lastPhaseRef.current === "open" && hopRef.current?.isActive()) openRetargetRef.current?.();
       return false;
@@ -389,6 +388,8 @@ export function CompanionChatHop({
         const landing = lastPhaseRef.current === "open" && layer !== null && layer.style.visibility === "visible";
         lastPhaseRef.current = "idle";
         lastSeqRef.current = seq;
+        // 내려앉은 비행 아바타가 아직 겹쳐 서 있다. 스스로 걷힌다.
+        if (insideRef.current) return;
         hopRef.current?.cancel();
         const seat = landing ? findShownSeat(shellRef.current, layer) : null;
         if (seat && !isAvatarPainted(seat.element)) {
@@ -572,7 +573,18 @@ export function CompanionChatHop({
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             notifyDrawnOnce();
-            hideHop();
+            dropStand();
+            const own = { flight: { to: lastTargetRef.current === "corner" ? "corner" as const : "chat" as const, durationMs: 0, onLeft: () => undefined, onLanded: () => undefined }, flying: true };
+            insideRef.current = own;
+            lastTargetRef.current = null;
+            setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
+            waitTimerRef.current = window.setTimeout(() => {
+              waitTimerRef.current = 0;
+              if (insideRef.current !== own) return;
+              insideRef.current = null;
+              hopRef.current?.cancel();
+              showLayer(false);
+            }, LANDED_HOLD_MS);
             callbacksRef.current.onLanded?.();
           },
           SEAT_PAINT_WAIT_MS,
@@ -606,12 +618,6 @@ export function CompanionChatHop({
           return;
         }
         const fly = (): void => {
-          const target = readTarget();
-          const start = hop.current();
-          if (target && start) {
-            const detail = computeAvatarHopDurationMs(Math.hypot(target.x - start.x, target.y - start.y));
-            shellRef.current?.dispatchEvent(new CustomEvent(CHAT_HOP_LEFT_EVENT, { detail }));
-          }
           hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
         };
         if (!reversing) hop.start({ from: from ?? homeSpot, to: () => null, rest: "hold", reducedMotion: false });
