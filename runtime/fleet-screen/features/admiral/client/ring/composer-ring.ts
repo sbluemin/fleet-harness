@@ -346,16 +346,16 @@ export function createComposerRing(
       if (!g || w <= 0 || h <= 0) return false;
       const calm = isReducedMotionPreferred();
       sinceKey += dt;
+      const lining = grow > 0 || mode === "auto";
       grow = calm ? growTo : step(grow, growTo, dt / (growTo ? 0.52 : 0.24));
       join = calm ? joinTo : step(join, joinTo, dt / 0.46);
       // 다 누웠던 눈금이 다시 서면 그 자리를 작전 입안의 눈금에 넘긴다.
       if (join === 0 && joinTo === 0) {
         grow = growTo = 0;
         join = joinTo = 1;
-      }
-      const lined = grow > 0 || mode === "auto";
-      if (lined && join === 1) show = growTo;
+      } else if (lining && join === 1) show = growTo; // 선을 거둔 자리에 눈금이 비치지 않게 함께 끈다.
       else show = ease(show, mode === "talk" ? 0 : 1, 1 - Math.exp(-dt * 5));
+      const lined = grow > 0 || mode === "auto";
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w + PAD * 2, h + PAD * 2);
       if (show < 0.01 && !lined) return mode !== "talk";
