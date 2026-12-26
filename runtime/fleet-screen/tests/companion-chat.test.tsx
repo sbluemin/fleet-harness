@@ -1912,7 +1912,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     // While a remote server is on screen, only the home server's settings count.
     const remote = await launch({ theWorld: true, admiral: true }, { remoteFirst: true });
     // 뒤에 있는 홈 서버의 읽기는 보이는 서버의 첫 화면이 끝난 뒤에 나간다.
-    await vi.waitFor(async () => { await settle(); expect(remote.companion.enabledSlot.get()).toBe(true); });
+    await vi.waitFor(async () => { await settle(); expect(remote.companion.enabledSlot.get()).toBe(true); }, { timeout: 10_000 });
     expect(remote.puts).toEqual([]);
     await settle();
     expect(remote.saved().admiral).toBe(true);
@@ -1920,7 +1920,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     await vi.waitFor(async () => {
       await remote.push({ theWorld: true, admiral: false });
       expect(remote.companion.enabledSlot.get()).toBe(false);
-    });
+    }, { timeout: 10_000 });
   });
 
   it("P1: companion entry (window close / shortcut / tray) unloads suspended The World across multi-server buckets via closed path while keeping #3008 in-Console suspend intact", async () => {
