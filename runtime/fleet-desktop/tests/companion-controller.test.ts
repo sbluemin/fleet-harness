@@ -601,13 +601,14 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(controller.getState().chatOpen).toBe(false);
     expect(controller.getState().chatConnectionId).toBeNull();
 
-    // Switching to another app closes the chat without yielding focus again.
+    // Switching to another app leaves the chat visible without taking focus back.
     controller.talk({ event: { type: "chat" }, anchor: { x: 300, y: 300 } });
     expect(chat.win.isVisible()).toBe(true);
     expect(chat.webContents.sent.findLast((m) => m.envelope.topic === "companion.chatTargetChanged")?.envelope.payload)
       .toEqual({ talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 }, connectionId: "home", card: controller.getChatBootstrapData().card });
     chat.emit("blur");
-    expect(chat.win.isVisible()).toBe(false);
+    expect(chat.win.isVisible()).toBe(true);
+    expect(controller.getState().chatOpen).toBe(true);
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
 
     controller.talk({ event: { type: "chat" }, anchor: { x: 200, y: 200 } });
@@ -2003,8 +2004,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(restoreFrontmostApp).toHaveBeenCalledWith(777);
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
-      // A native prompt borrows focus; switching to another app dismisses chat without reactivating PID 777.
-      controller.talk({ event: { type: "chat" } });
+      // A native prompt borrows focus; switching to another app dismisses quick input without reactivating PID 777.
+      controller.talk({ event: { type: "press" } });
       await controller.withNativeDialogFocusGuard(async () => {
         chats[0]!.emit("blur");
         expect(controller.getState().chatOpen).toBe(true);

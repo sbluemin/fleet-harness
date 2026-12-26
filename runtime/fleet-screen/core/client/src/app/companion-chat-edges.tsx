@@ -1,3 +1,4 @@
+import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import type { PointerEvent } from "react";
 import { COMPANION_CHAT_EDGES, type CompanionChatEdge } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
@@ -9,8 +10,13 @@ export interface CompanionChatResize {
   readonly phase: "start" | "move" | "end";
 }
 
-/** 대화 카드의 변과 모서리. 콘솔과 바탕화면의 창이 같은 손잡이로 크기를 바꾼다. */
-export function CompanionChatEdges({ onResize }: { readonly onResize: (resize: CompanionChatResize) => void }) {
+/** 두 창에서 닫기와 크기 조절은 서버 연결이 끊겼을 때도 쓸 수 있다. */
+export function CompanionChatControls({ language, onClose, onResize }: {
+  readonly language: AdmiralLanguage;
+  readonly onClose: () => void;
+  readonly onResize: (resize: CompanionChatResize) => void;
+}) {
+  const label = getAdmiralT(language)("admiral.popover.close");
   const start = (edge: CompanionChatEdge, event: PointerEvent<HTMLElement>): void => {
     event.stopPropagation();
     if (event.button !== 0) return;
@@ -43,7 +49,14 @@ export function CompanionChatEdges({ onResize }: { readonly onResize: (resize: C
     handle.addEventListener("lostpointercapture", end);
     onResize({ edge, ...last, phase: "start" });
   };
-  return COMPANION_CHAT_EDGES.map((edge) => (
-    <span key={edge} className={`companion-chat-edge is-${edge}`} aria-hidden="true" onPointerDown={(event) => start(edge, event)} />
-  ));
+  return (
+    <>
+      <button type="button" className="companion-chat-close" aria-label={label} title={label} onClick={onClose}>
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+      </button>
+      {COMPANION_CHAT_EDGES.map((edge) => (
+        <span key={edge} className={`companion-chat-edge is-${edge}`} aria-hidden="true" onPointerDown={(event) => start(edge, event)} />
+      ))}
+    </>
+  );
 }

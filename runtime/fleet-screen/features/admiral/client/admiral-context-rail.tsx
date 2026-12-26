@@ -13,14 +13,12 @@ import type { AgentEffort, ModelRoster } from "@fleet-console/protocol/features/
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
-import type { ConversationAvatarHeaderConfig } from "../../workspace/shared/conversation-surfaces.js";
 import { measureOf } from "../../commodore/client/commodore-context.js";
 import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-composer-settings.js";
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { admiralAccent } from "./admiral-accent.js";
-import { AdmiralAvatar } from "./admiral-avatar.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   ADMIRAL_SURFACE_ID,
@@ -35,9 +33,7 @@ import {
   toggleAdmiralRail,
   toggleAdmiralRoutine,
   useAdmiralSnapshot,
-  type AdmiralClientSnapshot,
 } from "./admiral-state.js";
-import { takeAdmiralWelcomeAvatarRect } from "./admiral-welcome.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
 export const ADMIRAL_CONTEXT_SESSION_ID = ADMIRAL_BROWSER_SCOPE_ID;
@@ -173,7 +169,6 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const state = snap.state;
   const name = t("admiral.name");
   const starState = state?.star.state ?? "idle";
-  const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
   const attentionCount = state?.star.attentionCount ?? 0;
   const activeTasks = state?.star.activeTasks ?? 0;
   const tasks = state?.tasks ?? [];
@@ -295,23 +290,10 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     },
   ];
 
-  const session: ContextRailSession = {
-    ...admiralContextSession(name, state?.run.context, language),
-    avatar: (
-      <AdmiralAvatar
-        state={starState}
-        activity={state?.run.step ?? null}
-        attentionTone={attentionTone}
-        size={26}
-        decorative
-        testId="admiral-rail-avatar"
-      />
-    ),
-  };
-
-  // 첫 화면(보이는 기록 없음)에서는 가운데 아바타가 제독을 대신하므로 레일의 제독 컨텍스트 카드만 걷는다. 기록을 불러오는 동안도 같은
-  // 판정이라, 기록이 있는 대화에서도 카드가 잠깐 섰다가 머리 이름표로 옮겨 가며 깜빡이지 않는다.
-  const sessions = hasVisibleAdmiralTranscript(snap) ? [session] : [];
+  // 첫 화면은 가운데 아바타만 보여 주고, 대화가 시작되면 맨 위 카드에 사용량을 표시한다.
+  const sessions = hasVisibleAdmiralTranscript(snap)
+    ? [admiralContextSession(name, state?.run.context, language)]
+    : [];
 
   return (
     <>
@@ -343,31 +325,6 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     </>
   );
 };
-
-export function buildAdmiralAvatarHeaderConfig(
-  snap: AdmiralClientSnapshot,
-  language: AdmiralLanguage,
-): ConversationAvatarHeaderConfig | null {
-  if (!hasVisibleAdmiralTranscript(snap)) return null;
-  const state = snap.state;
-  const starState = state?.star.state ?? "idle";
-  const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
-  const name = getAdmiralT(language)("admiral.name");
-  return {
-    context: admiralContextSession(name, state?.run.context, language),
-    stage: (
-      <AdmiralAvatar
-        state={starState}
-        activity={state?.run.step ?? null}
-        attentionTone={attentionTone}
-        size={80}
-        decorative
-        testId="admiral-header-avatar"
-      />
-    ),
-    entranceFrom: takeAdmiralWelcomeAvatarRect,
-  };
-}
 
 export function registerAdmiralContextRail(): () => void {
   return registerContextRailProvider(AdmiralContextRail);

@@ -275,7 +275,15 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     })));
     await flushUi();
     expect(root.textContent).toContain("Remote report");
-    expect(root.querySelector('[data-testid="admiral-header-avatar"]')).toBeTruthy();
+    const context = root.querySelector<HTMLButtonElement>(".context-rail-chip:not(.is-extra)");
+    expect(context).toBeTruthy();
+    act(() => { context!.click(); });
+    await flushUi();
+    expect(context!.getAttribute("aria-expanded")).toBe("true");
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await flushUi();
+    expect(context!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(context);
     const activityChip = root.querySelector<HTMLButtonElement>(".context-rail-chip.is-extra");
     expect(activityChip).toBeTruthy();
     if (activityChip?.getAttribute("aria-pressed") !== "true") {

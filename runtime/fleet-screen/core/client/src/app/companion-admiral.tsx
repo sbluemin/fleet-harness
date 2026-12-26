@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
-import { buildAdmiralAvatarHeaderConfig } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { collectAdmiralAskItems, directAskDelegationId } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
@@ -24,7 +23,6 @@ import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/
 import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -229,7 +227,6 @@ function CompanionAdmiralStageContent({
 
   const [body, setBody] = useState<HTMLElement | null>(null);
   useQuickAnswerFit(body);
-  const [hasServers, setHasServers] = useState(false);
   const planned = useRef(0);
   const ready = enabled && snap.installed;
   useEffect(() => {
@@ -284,32 +281,21 @@ function CompanionAdmiralStageContent({
     if (enabled && !quick && snap.state?.star.state === "complete") void acknowledgeAdmiral();
   }, [enabled, quick, snap.state?.star.state]);
 
-  const avatarHeaderConfig = enabled ? buildAdmiralAvatarHeaderConfig(snap, language) : null;
-  const title = t("admiral.name");
-
   return (
     <AdmiralNavigationContext.Provider value={stageNavigation}>
       <div
-        className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}${hasServers ? " has-server-switch" : ""}`}
+        className={`companion-chat-body conversation-column companion-admiral${drawerOpen ? " is-drawer-open" : ""}`}
       >
         <div
-          className="conversation-pill-row companion-chat-pill-row"
+          className="companion-chat-handle"
           inert={drawerOpen || undefined}
           aria-hidden={drawerOpen || undefined}
         >
-          {avatarHeaderConfig ? (
-            <ConversationAvatarHeader
-              config={avatarHeaderConfig}
-              title={title}
-              takeover={null}
-            />
-          ) : null}
           {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
-          {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} onShown={setHasServers} /> : null}
+          {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} /> : null}
         </div>
         <ContextRailHost
           scope={ADMIRAL_RAIL_SCOPE}
-          headerSessionId={avatarHeaderConfig?.context?.id}
           hidden={!enabled || !snap.installed}
         >
           <div ref={setBody} className="conversation-body is-surface">

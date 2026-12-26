@@ -22,23 +22,20 @@ import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import type { CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
-import { subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { ContextRailZone } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
-import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
+import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 
 /** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
-const HANDLE_SELECTOR = ".companion-chat-pill-row, .admiral-stage-helm, .companion-chat-empty";
+const HANDLE_SELECTOR = ".companion-chat-handle, .admiral-stage-helm, .companion-chat-empty";
 const NARROW_MARGIN_PX = 14;
-/** 이보다 좁으면 대화창이 가운데 화면을 거의 덮는다. 거기서 다른 대화를 열면 대화창이 물러난다. */
-const NARROW_AREA_PX = 700;
 const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
@@ -127,9 +124,6 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     });
   }, [anchor, planning]);
 
-  const narrow = area.width < NARROW_AREA_PX;
-  useEffect(() => narrow && !quick ? subscribeConversationSurface(onClose) : undefined, [narrow, onClose, quick]);
-
   const events = useMemo<CompanionChatEvents>(() => ({
     subscribe: (channel, listener) => subscribeServerConsoleChannel(server, channel, listener),
     onReconnect: (listener) => subscribeServerConsoleReconnect(server, listener),
@@ -211,12 +205,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const onPointerDown = (event: PointerEvent<HTMLElement>): void => {
     const target = event.target;
     if (!(target instanceof Element) || target.closest(CONTROL_SELECTOR)) return;
-    // 머리 줄은 빈자리의 포인터를 아래로 넘기므로 자리로 판정한다.
-    const onHandle = [...event.currentTarget.querySelectorAll(HANDLE_SELECTOR)].some((handle) => {
-      const box = handle.getBoundingClientRect();
-      return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-    });
-    if (onHandle) startMove(event);
+    if (target.closest(HANDLE_SELECTOR)) startMove(event);
   };
 
   // 뒤에 열린 월드 지휘실이나 콘솔 패널도 문서에서 Esc를 듣는다. 대화창에서 누른 Esc는 그보다 먼저 받아 대화창만 닫는다.
@@ -278,17 +267,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           host="console"
         />
       </ContextRailZone.Provider>
-      {quick ? null : <button
-        type="button"
-        className="console-admiral-close"
-        aria-label={t("admiral.popover.close")}
-        title={t("admiral.popover.close")}
-        data-testid="console-admiral-close"
-        onClick={onClose}
-      >
-        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-      </button>}
-      {quick ? null : <CompanionChatEdges onResize={onResize} />}
+      {quick ? null : <CompanionChatControls language={language} onClose={onClose} onResize={onResize} />}
     </section>
   );
 }

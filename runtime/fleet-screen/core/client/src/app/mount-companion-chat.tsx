@@ -39,7 +39,7 @@ import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/a
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
-import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
+import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
@@ -743,7 +743,7 @@ function CompanionChatApp({
           <CommodoreCreateModal />
           <UnifiedMediaViewerHost language={locale} />
           <div className="console-area-popup-root" ref={bindPopupRootRef} />
-          {ui.form === "chat" ? <CompanionChatEdges onResize={handleResize} /> : null}
+          {ui.form === "chat" ? <CompanionChatControls language={locale} onClose={() => uiStore.send({ type: "close" })} onResize={handleResize} /> : null}
         </div>
         {quick && placed && ui.waysPlacement && activeServer ? (
           <CompanionKeyboardWays

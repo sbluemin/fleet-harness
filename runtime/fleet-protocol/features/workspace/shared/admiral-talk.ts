@@ -57,6 +57,7 @@ export type AdmiralTalkEvent =
   | { readonly type: "words" }
   /** 콘솔 열기를 골랐다. */
   | { readonly type: "console" }
+  /** 바깥을 누르면 퀵 입력만 접는다. */
   | { readonly type: "outside" }
   /** Esc나 닫기 단추. 열린 것부터 하나씩 물러난다. */
   | { readonly type: "close" }
@@ -154,8 +155,9 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
       return { ...open(talk, "quick", { openComposer: true }), words: { phase: phase === "passed" ? "reply" : phase, seen: phase !== "sent" } };
     }
     case "console":
+      return close(talk, true);
     case "outside":
-      return talk.planning && event.type === "outside" ? talk : close(talk, true);
+      return talk.form === "quick" ? close(talk, true) : talk;
     case "ways":
       return talk.ways === event.on ? talk : { ...talk, ways: event.on };
     case "close":
