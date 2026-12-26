@@ -51,3 +51,8 @@
 .mobile-register fieldset { min-width: 0; border: 0; padding: 0; margin: 0; font-size: var(--t-md); }
 .mobile-register fieldset label { display: flex; gap: 10px; align-items: center; min-height: 40px; }
 .mobile-register input[type="radio"] { flex: none; accent-color: var(--brass); }
+@media (max-height: 480px) {
+  .mobile-register-open { min-height: 32px; }
+  .mobile-register { padding: 12px; }
+  .mobile-register form { gap: 8px; }
+}
