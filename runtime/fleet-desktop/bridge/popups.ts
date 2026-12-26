@@ -8,7 +8,8 @@
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
-import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+import type { BridgeEventSpec } from "./shell.js";
+import { defineAction, isFiniteInRange, isPlainRecord } from "./definitions.js";
 
 export const POPUP_LAYER_SLOT_IDS = ["primary", "guard", "toast", "rail"] as const;
 export type PopupLayerSlotId = (typeof POPUP_LAYER_SLOT_IDS)[number];
@@ -125,14 +126,6 @@ export function parsePopupSlotUrl(
   const [key, value] = entries[0]!;
   if (key !== POPUP_LAYER_SLOT_QUERY_PARAM) return null;
   return isPopupLayerSlotId(value) ? value : null;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isFiniteInRange(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
 export function validatePopupRect(raw: unknown): BridgePopupRect | null {
@@ -289,12 +282,6 @@ function validateCompleteToastMouseArgs(raw: unknown): BridgePopupCompleteToastM
   };
 }
 
-function definePopupsAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
 /**
  * `popups` 도메인 고정 동작 목록.
  * - `popups.setState`: 계약 6.3 `hold()`/`show()` 계수(화면 팝업이 `PopupLayerSlot`으로 오를 때 사용)
@@ -302,19 +289,19 @@ function definePopupsAction<TName extends string, TArgs, TResult>(
  * - `popups.completeToastMouse`: 메인이 수신한 실제 토스트 `before-mouse-event`에 해당 DOM 이벤트의 modifier 4비트만 결합해 통과 전달을 마무리한다(대상·좌표 전달 금지).
  */
 export const POPUPS_BRIDGE_ACTIONS = {
-  setState: definePopupsAction<"popups.setState", BridgePopupSetStateInput, { readonly ok: true }>({
+  setState: defineAction<"popups.setState", BridgePopupSetStateInput, { readonly ok: true }>({
     name: "popups.setState",
     budget: { capacity: 60, refillPerSecond: 120 },
     detachedAllowed: true,
     validate: validatePopupSetStateArgs,
   }),
-  setSlots: definePopupsAction<"popups.setSlots", BridgePopupSetSlotsInput, { readonly ok: true }>({
+  setSlots: defineAction<"popups.setSlots", BridgePopupSetSlotsInput, { readonly ok: true }>({
     name: "popups.setSlots",
     budget: { capacity: 120, refillPerSecond: 240 },
     detachedAllowed: true,
     validate: validatePopupSetSlotsArgs,
   }),
-  completeToastMouse: definePopupsAction<
+  completeToastMouse: defineAction<
     "popups.completeToastMouse",
     BridgePopupCompleteToastMouseInput,
     { readonly ok: true }

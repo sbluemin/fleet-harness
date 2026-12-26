@@ -651,54 +651,17 @@ export function resolveDesktopBridge(
   const getRawObject = (key: string): Record<string, unknown> | null =>
     raw[key] && typeof raw[key] === "object" ? (raw[key] as Record<string, unknown>) : null;
 
-  const shellResult = adaptPreloadDomain(
-    "shell",
-    getRawObject("shell"),
-    PRELOAD_BRIDGE_METHODS.shell,
-    missingMethods,
-  );
-  const connectionsResult = adaptPreloadDomain(
-    "connections",
-    getRawObject("connections"),
-    PRELOAD_BRIDGE_METHODS.connections,
-    missingMethods,
-  );
-  const pagesResult = adaptPreloadDomain(
-    "pages",
-    getRawObject("pages"),
-    PRELOAD_BRIDGE_METHODS.pages,
-    missingMethods,
-  );
-  const popupsResult = adaptPreloadDomain(
-    "popups",
-    getRawObject("popups"),
-    PRELOAD_BRIDGE_METHODS.popups,
-    missingMethods,
-  );
-  const chromeResult = adaptPreloadDomain(
-    "chrome",
-    getRawObject("chrome"),
-    PRELOAD_BRIDGE_METHODS.chrome,
-    missingMethods,
-  );
-  const updatesResult = adaptPreloadDomain(
-    "updates",
-    getRawObject("updates"),
-    PRELOAD_BRIDGE_METHODS.updates,
-    missingMethods,
-  );
-  const companionResult = adaptPreloadDomain(
-    "companion",
-    getRawObject("companion"),
-    PRELOAD_BRIDGE_METHODS.companion,
-    missingMethods,
-  );
-  const streamSenderResult = adaptPreloadDomain(
-    "streamSender",
-    getRawObject("streamSender"),
-    PRELOAD_BRIDGE_METHODS.streamSender,
-    missingMethods,
-  );
+  const adapt = (domain: BridgePreloadDomainName) =>
+    adaptPreloadDomain(domain, getRawObject(domain), PRELOAD_BRIDGE_METHODS[domain], missingMethods);
+
+  const shellResult = adapt("shell");
+  const connectionsResult = adapt("connections");
+  const pagesResult = adapt("pages");
+  const popupsResult = adapt("popups");
+  const chromeResult = adapt("chrome");
+  const updatesResult = adapt("updates");
+  const companionResult = adapt("companion");
+  const streamSenderResult = adapt("streamSender");
 
   // Adapt `on`: bind real preload subscriptions; missing topics become silent no-ops (never fake).
   const rawOn = getRawObject("on");

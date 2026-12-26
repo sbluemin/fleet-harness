@@ -9,11 +9,7 @@
 
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import { isValidConnectionId } from "./connections.js";
-import type {
-  BridgeActionSpec,
-  BridgeEventAudience,
-  BridgeEventSpec,
-} from "./shell.js";
+import { defineAction, defineEvent, isFiniteInRange, isPlainRecord } from "./definitions.js";
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/u;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
@@ -88,16 +84,8 @@ export interface BridgePageAttachmentEvent {
   readonly source?: BrowserScreenshotSource;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSafeId(value: unknown): value is string {
   return typeof value === "string" && SAFE_ID_PATTERN.test(value);
-}
-
-function isFiniteInRange(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
 export function validatePageBounds(raw: unknown): BridgePageBounds | null {
@@ -164,73 +152,49 @@ function validateAttachmentResultArgs(raw: unknown): BridgePageAttachmentResultI
   return { requestId: raw.requestId, accepted: raw.accepted };
 }
 
-function definePagesAction<TName extends string, TArgs, TResult>(
-  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
-): BridgeActionSpec<TName, TArgs, TResult> {
-  return spec;
-}
-
-function definePagesEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
-  topic: TTopic,
-  subscribeMethod: TSubscribeMethod,
-  policy: {
-    readonly audience?: BridgeEventAudience;
-    readonly windowScoped?: boolean;
-    readonly surfaceScoped?: boolean;
-  } = {},
-): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
-  return {
-    topic,
-    subscribeMethod,
-    ...(policy.audience !== undefined ? { audience: policy.audience } : {}),
-    ...(policy.windowScoped !== undefined ? { windowScoped: policy.windowScoped } : {}),
-    ...(policy.surfaceScoped !== undefined ? { surfaceScoped: policy.surfaceScoped } : {}),
-  };
-}
-
 /**
  * `pages` 도메인 고정 동작 목록.
  * - `pages.setBounds`만 떼어낸 브라우저 창에서 호출을 허용한다(`detachedAllowed: true`,
  *   메인이 호출자의 바인딩 표면과 일치하는지 추가 검증한다).
  */
 export const PAGES_BRIDGE_ACTIONS = {
-  attach: definePagesAction<"pages.attach", BridgePageAttachInput, BridgePageAttachResult>({
+  attach: defineAction<"pages.attach", BridgePageAttachInput, BridgePageAttachResult>({
     name: "pages.attach",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validatePageAttachArgs,
   }),
-  setBounds: definePagesAction<"pages.setBounds", BridgePageSetBoundsInput, { readonly ok: true }>({
+  setBounds: defineAction<"pages.setBounds", BridgePageSetBoundsInput, { readonly ok: true }>({
     name: "pages.setBounds",
     budget: { capacity: 120, refillPerSecond: 240 },
     detachedAllowed: true,
     validate: validatePageSetBoundsArgs,
   }),
-  detach: definePagesAction<"pages.detach", BridgePageSurfaceRef, { readonly ok: true }>({
+  detach: defineAction<"pages.detach", BridgePageSurfaceRef, { readonly ok: true }>({
     name: "pages.detach",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validatePageSurfaceArgs,
   }),
-  selectSpace: definePagesAction<"pages.selectSpace", BridgePageSelectSpaceInput, { readonly ok: true }>({
+  selectSpace: defineAction<"pages.selectSpace", BridgePageSelectSpaceInput, { readonly ok: true }>({
     name: "pages.selectSpace",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     validate: validatePageSelectSpaceArgs,
   }),
-  focusWindow: definePagesAction<"pages.focusWindow", BridgePageSurfaceRef, { readonly ok: true }>({
+  focusWindow: defineAction<"pages.focusWindow", BridgePageSurfaceRef, { readonly ok: true }>({
     name: "pages.focusWindow",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validatePageSurfaceArgs,
   }),
-  closeWindow: definePagesAction<"pages.closeWindow", BridgePageSurfaceRef, { readonly ok: true }>({
+  closeWindow: defineAction<"pages.closeWindow", BridgePageSurfaceRef, { readonly ok: true }>({
     name: "pages.closeWindow",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validatePageSurfaceArgs,
   }),
-  setForwardedShortcuts: definePagesAction<
+  setForwardedShortcuts: defineAction<
     "pages.setForwardedShortcuts",
     BridgePageForwardedShortcutsInput,
     { readonly ok: true }
@@ -240,7 +204,7 @@ export const PAGES_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateForwardedShortcutsArgs,
   }),
-  attachmentResult: definePagesAction<
+  attachmentResult: defineAction<
     "pages.attachmentResult",
     BridgePageAttachmentResultInput,
     { readonly ok: true }
@@ -253,22 +217,22 @@ export const PAGES_BRIDGE_ACTIONS = {
 } as const;
 
 export const PAGES_BRIDGE_EVENTS = {
-  "pages.viewportChanged": definePagesEvent<
+  "pages.viewportChanged": defineEvent<
     "pages.viewportChanged",
     "pagesViewportChanged",
     BridgePageViewport | null
   >("pages.viewportChanged", "pagesViewportChanged", { audience: "main" }),
-  "pages.presentationChanged": definePagesEvent<
+  "pages.presentationChanged": defineEvent<
     "pages.presentationChanged",
     "pagesPresentationChanged",
     BridgePagePresentationEntry
   >("pages.presentationChanged", "pagesPresentationChanged", { audience: "main" }),
-  "pages.hostRequest": definePagesEvent<
+  "pages.hostRequest": defineEvent<
     "pages.hostRequest",
     "pagesHostRequest",
     BridgePageHostRequestEvent
   >("pages.hostRequest", "pagesHostRequest", { audience: "main" }),
-  "pages.attachment": definePagesEvent<
+  "pages.attachment": defineEvent<
     "pages.attachment",
     "pagesAttachment",
     BridgePageAttachmentEvent
