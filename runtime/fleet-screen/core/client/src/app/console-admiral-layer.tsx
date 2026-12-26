@@ -1000,6 +1000,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
           onClose={close}
           outerRef={popoverRef}
           closing={closingChat}
+          hideClosingAvatars={closingChat && !chatAvatarHeld}
         />
       ) : null}
       <CompanionChatHop
