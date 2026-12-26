@@ -101,13 +101,11 @@ vec4 water() {
     BrookIce sheet = brookIce(p, shore, brookIceMacro(p), brookIceFine(p), 0., up, V);
     col = mix(col, sheet.color, ice);
   }
-  // Shallow contact shadows around the pavilion, pier and moored skiff.
+  // Shallow contact shadows around the pavilion and pier.
   vec2 hall = vLocal - vec2(${HALL.u}, ${HALL.v});
   vec2 pier = vLocal - vec2(${PIER.u}, ${PIER.end});
-  vec2 boat = (pier - vec2(0., 1.86)) / vec2(4.2, 1.56);
   float shade = 1. - smoothstep(6., 10., length(hall));
   shade += 1. - smoothstep(0., 1.9, max(abs(pier.x) - 3., abs(pier.y + 5.) - 5.));
-  shade += 1. - smoothstep(0.64, 1.4, length(boat));
   col *= 1. - 0.33 * min(1., shade);
   // Stretch each broken gold reflection toward the viewer.
   if (uNight > 0.12) {

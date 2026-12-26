@@ -5,6 +5,7 @@ import { onsenBathActivity } from "./onsen-bath/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
 import { shellSnackShareActivity } from "./shell-snack-share/index.js";
 import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
+import { wetlandBoatActivity } from "./wetland-boat/index.js";
 
 /**
  * 「더 월드」 명소·광장 놀이 활동 등록부.
@@ -16,6 +17,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   scenicSeatActivity,
   onsenBathActivity,
   shellSnackShareActivity,
+  wetlandBoatActivity,
   sunflowerHideSeekActivity,
   landmarkThoughtsActivity,
 ];

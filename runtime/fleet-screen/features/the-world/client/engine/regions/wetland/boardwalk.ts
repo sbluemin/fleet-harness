@@ -1,6 +1,6 @@
 import { BoxGeometry } from "three";
 import { GLOW, type PaintKit, type Vec3 } from "../harbor/harbor-paint.js";
-import { BANK, DECK, HALF_WIDTH, HALL, PIER, WATER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
+import { BANK, DECK, HALF_WIDTH, HALL, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
 
 const BEAM = 0x733e27;
 const GOLD = 0xffb647;
@@ -131,27 +131,4 @@ export function boardwalk(kit: PaintKit): void {
     bollard(kit, u, v, deckY(u) + 1.72);
     lantern(kit, u, deckY(u) + 2.3, v);
   }
-}
-
-export function ferry(kit: PaintKit): void {
-  // Keel, curved gunwales, two thwarts and a pair of oars.
-  kit.frame(PIER.u, WATER, PIER.end + 1.86, 0, () => {
-    const beam = (u: number): number => 1.32 * (1 - (u / 4.1) ** 2);
-    for (let i = 0; i < 16; i++) {
-      const u = (i - 7.5) * 0.5;
-      const rise = 0.034 * u * u;
-      kit.box(BEAM, [u, rise + 0.03, 0], [0.52, 0.32, beam(u) * 1.6], [0, 0, 0.068 * u]);
-      for (const side of [-1, 1]) {
-        const yaw = Math.atan(side * 0.157 * u);
-        kit.box(0x99502c, [u, 0.35 + rise, side * beam(u) * 0.88], [0.64, 0.82, 0.22], [side * 0.27, yaw, 0.068 * u]);
-        kit.box(TEAL, [u, 0.76 + rise, side * beam(u)], [0.63, 0.14, 0.24], [0, yaw, 0.068 * u]);
-      }
-    }
-    for (const s of [-1, 1]) {
-      kit.box(0xe4a35a, [s * 1.5, 0.64, 0], [0.62, 0.12, 2.13]);
-      kit.rod(0xf2be73, [-1.7, 0.85, 0.52 * s], [1.9, 0.85, 0.37 * s], 0.07);
-      kit.box(0xf5b650, [2.21, 0.85, 0.37 * s], [0.88, 0.09, 0.32]);
-      kit.rod(0xf6cb81, [s * 3, 1, -0.6], [s * 2.8, 1.48, -2.16], 0.055);
-    }
-  });
 }
