@@ -1,5 +1,6 @@
 export type AgentSessionStatus = "starting" | "registered" | "closed" | "error" | "dormant";
 
+// Agent CLI 턴(host 처리) 상태. "none"=턴 이력 없음(신규), "running"=처리중, "ended"=종료(유휴).
 export type AgentTurnState = "none" | "running" | "ended";
 
 export type AgentModelActivity = "working" | "not-working";
@@ -22,6 +23,8 @@ export const AGENT_ATTENTION_REASONS = [
   "elicitation_response",
 ] as const;
 
+// Notification hook의 notification_type. idle_prompt만 캐리어 출격 중 억제 대상이고,
+// 권한 요청·elicitation 등과 부재(예: AskUserQuestion=PreToolUse)는 실제 입력 대기로 간주한다.
 export type AgentAttentionReason = (typeof AGENT_ATTENTION_REASONS)[number];
 
 export type AgentLabelSource = "user" | "auto";
@@ -123,6 +126,8 @@ export interface AgentSessionUpdatedEvent {
   readonly session: AgentSessionInfo;
 }
 
+// Agent CLI가 사용자 입력을 기다리며 중단된 transient 신호(턴 상태는 "running" 유지). session:updated와 달리
+// 세션 메타를 갱신하지 않고 1회성 알림만 흘린다. reason은 출격 중 오탐(idle_prompt)을 구분하기 위한 신호다.
 export interface AgentSessionAttentionEvent {
   readonly type: "session:attention";
   readonly session: AgentSessionInfo;
