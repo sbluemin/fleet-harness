@@ -95,7 +95,7 @@ export function ConstellationOverlay({
   );
 
   const handleSelectSeason = (nextSeason: ConstellationSeason) => {
-    if (nextSeason === season) return;
+    if (saving || nextSeason === season) return;
     setSeason(nextSeason);
     setSelectedStar(null);
     setHoveredStar(null);
@@ -106,6 +106,7 @@ export function ConstellationOverlay({
   };
 
   const handleStarClick = (index: number) => {
+    if (saving) return;
     if (selectedStar === null) {
       setSelectedStar(index);
       onPlaySfx?.("select");
@@ -122,12 +123,13 @@ export function ConstellationOverlay({
   };
 
   const handleUndo = () => {
-    if (draftEdges.length === 0) return;
+    if (saving || draftEdges.length === 0) return;
     setDraftEdges(draftEdges.slice(0, -1));
     onPlaySfx?.("select");
   };
 
   const handleClearDraft = () => {
+    if (saving) return;
     setDraftEdges([]);
     setSelectedStar(null);
     if (!editingId) setDraftName("");
@@ -135,6 +137,7 @@ export function ConstellationOverlay({
   };
 
   const handleStartNew = () => {
+    if (saving) return;
     setEditingId(null);
     setDraftEdges([]);
     setDraftName("");
@@ -143,6 +146,7 @@ export function ConstellationOverlay({
   };
 
   const handleEditSaved = (item: SavedConstellation) => {
+    if (saving) return;
     setEditingId(item.id);
     setDraftName(item.name);
     setDraftEdges(item.edges);
@@ -441,6 +445,7 @@ export function ConstellationOverlay({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  disabled={saving}
                   className={`the-world-constellation-season-btn${active ? " is-selected" : ""}`}
                   onClick={() => handleSelectSeason(s)}
                 >
@@ -462,7 +467,7 @@ export function ConstellationOverlay({
                 <button
                   type="button"
                   className="the-world-constellation-ghost-btn"
-                  disabled={draftEdges.length === 0}
+                  disabled={saving || draftEdges.length === 0}
                   onClick={handleUndo}
                 >
                   {t(CONSTELLATION_TEXT.undoButton)}
@@ -470,7 +475,7 @@ export function ConstellationOverlay({
                 <button
                   type="button"
                   className="the-world-constellation-ghost-btn"
-                  disabled={draftEdges.length === 0 && !editingId}
+                  disabled={saving || (draftEdges.length === 0 && !editingId)}
                   onClick={handleClearDraft}
                 >
                   {t(CONSTELLATION_TEXT.clearButton)}
@@ -479,6 +484,7 @@ export function ConstellationOverlay({
                   <button
                     type="button"
                     className="the-world-constellation-ghost-btn"
+                    disabled={saving}
                     onClick={handleStartNew}
                   >
                     {t(CONSTELLATION_TEXT.newButton)}
@@ -499,6 +505,7 @@ export function ConstellationOverlay({
                 className="the-world-constellation-input"
                 value={draftName}
                 maxLength={MAX_CONSTELLATION_NAME_LEN}
+                disabled={saving}
                 placeholder={t(CONSTELLATION_TEXT.namePlaceholder)}
                 onChange={(e) => setDraftName(e.target.value)}
                 onKeyDown={(e) => {
@@ -535,6 +542,7 @@ export function ConstellationOverlay({
                       <button
                         type="button"
                         className="the-world-constellation-item-main"
+                        disabled={saving}
                         onClick={() => handleEditSaved(item)}
                       >
                         <WorldIcon name="sparkle" size={12} tone="amber" />
