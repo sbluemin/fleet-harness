@@ -185,6 +185,8 @@ export interface ServerManagement {
 }
 
 export interface ShellSlot {
+  /** The host chooses touch navigation once. Folding changes only the layout inside it. */
+  readonly mobile?: boolean;
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
   readonly screenSource?: "served" | "bundled";

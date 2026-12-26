@@ -1,4 +1,13 @@
 export const chromeEn = {
+  "mobile.unavailable": "Commodore unavailable.",
+  "mobile.open": "Open menu",
+  "mobile.close": "Close menu",
+  "mobile.fresh": "Not started",
+  "mobile.add": "Add Commodore",
+  "mobile.navigation": "Chats and objectives",
+  "mobile.back": "Back",
+  "mobile.commodore": "Commodore",
+  "mobile.admiral": "Admiral",
   // console link
   "chrome.link.offline": "Connection lost",
   "chrome.runtime.degraded": "Objective activity is unavailable right now — what you see may be out of date.",
@@ -796,6 +805,15 @@ export const chromeEn = {
 } as const;
 
 export const chromeKo: Record<keyof typeof chromeEn, string> = {
+  "mobile.unavailable": "사령관을 찾을 수 없어요.",
+  "mobile.open": "메뉴 열기",
+  "mobile.close": "메뉴 닫기",
+  "mobile.fresh": "시작 전",
+  "mobile.add": "사령관 추가",
+  "mobile.navigation": "대화와 목표",
+  "mobile.back": "뒤로",
+  "mobile.commodore": "사령관",
+  "mobile.admiral": "제독",
   "chrome.link.offline": "연결 끊김",
   "chrome.runtime.degraded": "목표 활동 상태를 지금 확인할 수 없어요. 화면 표시가 최신이 아닐 수 있어요.",
   "chrome.link.reconnecting": "다시 연결하는 중…",

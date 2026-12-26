@@ -1,0 +1,176 @@
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { cardDraftKey, getQuickDraft } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { useConsoleLocale, useT } from "../../i18n/index.js";
+import { AdmiralConversationBody } from "../../../../../features/admiral/client/admiral-conversation.js";
+import { AdmiralNavigationContext } from "../../../../../features/admiral/client/admiral-nav-context.js";
+import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
+import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { CommodoreChatPane } from "../../../../../features/commodore/client/commodore-chat-pane.js";
+import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
+import { useCommodoreMongleState } from "../../../../../features/commodore/client/commodore-header.js";
+import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
+import { commodoreSectionLabel, useCommodoreList, useCommodoreListLoaded } from "../../../../../features/commodore/client/commodore-list.js";
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
+import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
+import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
+import { CommandBoardCardSheet } from "../../../../../features/workspace/client/command-board/command-board-card-sheet.js";
+import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
+import "./mobile.css";
+
+type Page = { kind: "admiral" } | { kind: "commodore" | "objective"; id: string };
+interface Entry { page: Page; menu?: boolean; chat?: boolean }
+function pageKey(page: Page): string {
+  return page.kind === "admiral" ? page.kind : page.kind + ":" + page.id;
+}
+const home: Page = { kind: "admiral" };
+const wide = matchMedia("(min-width: 540px)");
+function subscribeWidth(change: () => void) {
+  wide.addEventListener("change", change);
+  return () => wide.removeEventListener("change", change);
+}
+const isWide = () => wide.matches;
+
+function Face({ id, size }: { id: string; size: number }) {
+  const state = useCommodoreMongleState(id);
+  return <CommodoreAvatar commodoreId={id} size={size} state={state} label="" decorative />;
+}
+
+export default function MobileConsole() {
+  const language = useConsoleLocale();
+  const t = useT();
+  const admiral = t("mobile.admiral");
+  const commodore = t("mobile.commodore");
+  const back = t("mobile.back");
+  const owners = useCommodoreList();
+  const loaded = useCommodoreListLoaded();
+  const goals = useAllObjectives();
+  const star = useAdmiralSnapshot().state?.star.state ?? "idle";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const returning = useNavigationType() === "POP";
+  const entry: Entry | undefined = location.state?.mobile;
+  const page = entry?.page ?? home;
+  const split = useSyncExternalStore(subscribeWidth, isWide);
+  const menu = !!entry?.menu && !split;
+  const drawer = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const selectedGoal = page.kind === "objective" ? goals.find(g => g.id === page.id) : null;
+  const server = useOptionalActiveServerStore();
+  const chat = selectedGoal ? getQuickDraft(cardDraftKey(selectedGoal.commodoreId, selectedGoal.id), server).drawer : null;
+
+  // Keep the existing objective chat draft and scroll state. Only its visibility is a history step.
+  useLayoutEffect(() => {
+    if (!chat || !entry) return;
+    const open = !!entry.chat;
+    if (chat.read().open !== open) chat.setOpen(open);
+    return chat.subscribe(() => {
+      if (chat.read().open === open) return;
+      if (open) navigate(-1);
+      else navigate({ pathname: location.pathname, search: location.search }, { state: { mobile: { ...entry, chat: true } } });
+    });
+  }, [chat, entry, location.pathname, location.search, navigate]);
+
+  const owner = page.kind === "commodore" ? owners.find(o => o.commodoreId === page.id) : null;
+  const accent = useAvatarAccent(owner ? commodoreAvatarKey(owner.commodoreId) : null);
+  const grouped = new Map<string, (typeof goals)[number][]>();
+  for (const goal of goals) {
+    const list = grouped.get(goal.commodoreId) ?? [];
+    list.push(goal);
+    grouped.set(goal.commodoreId, list);
+  }
+  const show = (next: Page, open = false) => {
+    if (!open && pageKey(page) === pageKey(next)) {
+      if (menu) navigate(-1);
+      return;
+    }
+    const mobile: Entry = { page: next, menu: open };
+    navigate({ pathname: location.pathname, search: location.search }, { state: { mobile }, replace: menu });
+  };
+  const goBack = () => navigate(-1);
+  const openObjective = (id: string) => show({ kind: "objective", id });
+  const openCommodore = (id: string) => show({ kind: "commodore", id });
+
+  // Fold the drawer into the permanent list without leaving a ghost Back step.
+  useEffect(() => {
+    if (split && entry?.menu) navigate(-1);
+  }, [split, entry, navigate]);
+  useEffect(() => {
+    if (!menu) return;
+    const opener = menuButton.current;
+    const list = drawer.current;
+    const target = list?.querySelector<HTMLElement>('[aria-current="true"]') ?? list?.querySelector("button");
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+    return () => opener?.focus({ preventScroll: true });
+  }, [menu]);
+
+  return (
+    <div className="mobile-console" data-split={split} data-menu={menu}
+      onKeyDown={event => {
+        if (event.key === "Escape" && menu) { event.stopPropagation(); goBack(); }
+      }}>
+      <nav className="mobile-list" ref={drawer} inert={!split && !menu} aria-label={t("mobile.navigation")}>
+        <div className="mobile-brand">Fleet</div>
+        <button className="mobile-row" aria-current={page.kind === "admiral"} onClick={() => show(home)}>
+          <AdmiralAvatar size={34} state={star} decorative />{admiral}
+        </button>
+        <div className="mobile-section">
+          {commodore}
+          <button className="mobile-icon" aria-label={t("mobile.add")} onClick={requestCommodoreCreate}><PlusGlyph /></button>
+        </div>
+        {owners.map(o => (
+          <div key={o.commodoreId} className="mobile-owner">
+            <button className="mobile-row" aria-current={owner === o} onClick={() => openCommodore(o.commodoreId)}>
+              <Face id={o.commodoreId} size={30} /><span>{commodoreSectionLabel(o, commodore)}</span>
+            </button>
+            {grouped.get(o.commodoreId)?.map(g => {
+              const status = liveObjectiveEntityState(g);
+              const { badge } = objectiveEntityBadge(g, status, language);
+              return (
+                <button key={g.id} className="mobile-row mobile-goal" aria-current={page.kind === "objective" && page.id === g.id}
+                  onClick={() => openObjective(g.id)}>
+                  <span><SwarmGlyph mode={g.executionMode} />{g.title}<small data-status={status}>{badge ?? t("mobile.fresh")}</small></span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+      <button className="mobile-shade" aria-label={t("mobile.close")} inert={!menu} onClick={goBack} />
+      <section className="mobile-pane" inert={menu} style={accent}>
+        {page.kind !== "objective" && (
+          <header className="mobile-top">
+            {page.kind === "commodore" && <button className="mobile-icon" aria-label={back} onClick={goBack}><ChevronGlyph direction="left" /></button>}
+            {!split && <button className="mobile-icon mobile-menu" ref={menuButton} aria-label={t("mobile.open")} onClick={() => show(page, true)}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 8h18M3 16h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+            </button>}
+            <h1>
+              {owner && <Face id={owner.commodoreId} size={27} />}
+              <span>{owner ? commodoreSectionLabel(owner, commodore) : page.kind === "admiral" ? admiral : commodore}</span>
+            </h1>
+          </header>
+        )}
+        <div className="mobile-content" key={pageKey(page)} data-back={returning}>
+          {page.kind === "admiral" ? (
+            <AdmiralNavigationContext.Provider value={{ openCommodore, openObjective }}>
+              <AdmiralConversationBody language={language} compact />
+            </AdmiralNavigationContext.Provider>
+          ) : page.kind === "commodore" ? (
+            loaded && !owner ? <p role="status">{t("mobile.unavailable")}</p> :
+            <CommodoreChatPane commodoreId={page.id} language={language} onOpenReportObjective={openObjective} />
+          ) : (
+            <CommandBoardCardSheet objectiveId={page.id} language={language} onClose={goBack} hideWorldShortcut
+              backLabel={back} onOpenObjective={null} expandBrief resolveTimeline
+              {...(selectedGoal && { onOpenCommodore: () => openCommodore(selectedGoal.commodoreId) })}
+              onSelectObjective={id => { openObjective(id); return true; }} />
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
