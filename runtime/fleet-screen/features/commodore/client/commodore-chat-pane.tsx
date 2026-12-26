@@ -413,7 +413,7 @@ export function CommodoreChatPane({
     addNote: t("commodore.board.ask.addNote"),
     action: (id, answers) => {
       if (answers?.length) {
-        return <AskCorrection key={id} id={id} answers={answers} t={t}
+        return <AskCorrection key={id} answers={answers} t={t}
           send={text => messageCommodore(commodoreId, text)} onFailed={fail} />;
       }
       const ask = view?.state.asks?.find(row => row.id === id);

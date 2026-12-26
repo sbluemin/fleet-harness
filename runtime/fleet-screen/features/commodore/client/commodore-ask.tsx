@@ -92,10 +92,9 @@ function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { thea
   };
 }
 
-/** 원래 답은 그대로 남기고, 질문과 답을 인용한 새 메시지로 정정을 요청한다. */
-export function AskCorrection({ id, answers, t, send, onFailed }: {
-  readonly id: string;
-  readonly answers: readonly { question: string; answer: string }[];
+/** 원래 답은 그대로 남기고, 질문을 인용한 새 메시지로 정정을 요청한다. */
+export function AskCorrection({ answers, t, send, onFailed }: {
+  readonly answers: readonly { question: string }[];
   readonly t: T;
   readonly send: (text: string) => Promise<unknown>;
   readonly onFailed: (error: unknown) => void;
@@ -113,9 +112,9 @@ export function AskCorrection({ id, answers, t, send, onFailed }: {
   const submit = async () => {
     if (busy || !answer.trim()) return;
     setState("sending");
-    const original = answers.map(row => `${row.question} → ${row.answer}`).join("\n");
+    const original = answers.map(row => row.question).join("\n");
     try {
-      await send(t("commodore.board.ask.correction", { id, original, answer: answer.trim() }));
+      await send(t("commodore.board.ask.correction", { original, answer: answer.trim() }));
       setAnswer("");
       setState("sent");
     } catch (error) {
