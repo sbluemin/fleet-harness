@@ -663,7 +663,6 @@ export function TaskforceActivityPanel({
     let objectiveTotal = 0;
 
     for (const branch of summary.branches) {
-      if (filter === "active" && memberStatuses.get(branch.commodoreId) !== "reviewing") continue;
       const nameMatches = searchActive && branch.name.toLowerCase().includes(normalizedQuery);
       const matchingOpen = branch.openObjectives.filter(
         (item) => objectiveMatchesFilter(item, filter) && (nameMatches || objectiveMatchesQuery(item, normalizedQuery)),
@@ -672,6 +671,8 @@ export function TaskforceActivityPanel({
         (item) => (filter === "all" || filter === "done") && (nameMatches || objectiveMatchesQuery(item, normalizedQuery)),
       );
 
+      // 답변 검토와 목표 진행은 별개다. 답을 마친 사령관의 진행 목표도 계속 보여 준다.
+      if (filter === "active" && matchingOpen.length === 0 && memberStatuses.get(branch.commodoreId) !== "reviewing") continue;
       const showBranch = filter === "done"
         ? matchingCompleted.length > 0
         : (!searchActive && (filter === "all" || filter === "active"))
