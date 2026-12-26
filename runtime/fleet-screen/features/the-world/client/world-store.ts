@@ -1033,6 +1033,34 @@ const ROUNDTABLE_MEETING_RESET = {
   activeRoundtableTaskforceId: null,
 } as const;
 
+const WORLD_MODAL_RESET = {
+  questBoardOpen: false,
+  warRoomOpen: false,
+  mailboxOpen: false,
+  gazetteOpen: false,
+  stampBookOpen: false,
+  admiralCustomizerOpen: false,
+  roundtableOpen: false,
+  selectedActorId: null,
+  interactionMode: "closed",
+  inspectedObjectiveId: null,
+  admiralActivityOpen: false,
+  ...DRAWER_RETURN_RESET,
+  selectedDistrictId: null,
+  districtContextMenu: null,
+  emoteWheelOpen: false,
+  skyQuickMenu: null,
+  photoMode: false,
+  ...CINEMA_RESET,
+} as const;
+
+const OPEN_MODAL_RESET = {
+  ...WORLD_MODAL_RESET,
+  ...CLOSED_HUD_POPOVERS,
+  ...STANDUP_RESET,
+  overviewMode: false,
+} as const;
+
 const ENTRY_RESET = {
   entryStage: "idle" as WorldEntryStage,
   entryProgress: 0,
@@ -2866,26 +2894,9 @@ export function closeAllWorldModals(): void {
   }
   storeRef.state = {
     ...s,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    mailboxOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    admiralCustomizerOpen: false,
-    roundtableOpen: false,
+    ...WORLD_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
     chatActive: false,
-    photoMode: false,
-    ...CINEMA_RESET,
   };
   emit();
 }
@@ -2902,17 +2913,16 @@ export function hasOpenWorldModal(s: WorldStoreSnapshot = storeRef.state): boole
   );
 }
 
-export function setToolsMenuOpen(open: boolean): void {
-  if (open && hasOpenWorldModal(storeRef.state)) {
-    return;
-  }
+function setHudPopover(key: keyof typeof CLOSED_HUD_POPOVERS, open: boolean): void {
+  if (open && hasOpenWorldModal(storeRef.state)) return;
   if (
-    storeRef.state.toolsMenuOpen === open
+    storeRef.state[key] === open
     && (
       !open
       || (
-        !storeRef.state.weatherPopoverOpen
-        && !storeRef.state.debugPopoverOpen
+        (key === "toolsMenuOpen" || !storeRef.state.toolsMenuOpen)
+        && (key === "weatherPopoverOpen" || !storeRef.state.weatherPopoverOpen)
+        && (key === "debugPopoverOpen" || !storeRef.state.debugPopoverOpen)
         && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
@@ -2926,67 +2936,21 @@ export function setToolsMenuOpen(open: boolean): void {
     ...(open ? CLOSED_HUD_POPOVERS : {}),
     ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
-    toolsMenuOpen: open,
+    [key]: open,
   };
   emit();
+}
+
+export function setToolsMenuOpen(open: boolean): void {
+  setHudPopover("toolsMenuOpen", open);
 }
 
 export function setWeatherPopoverOpen(open: boolean): void {
-  if (open && hasOpenWorldModal(storeRef.state)) {
-    return;
-  }
-  if (
-    storeRef.state.weatherPopoverOpen === open
-    && (
-      !open
-      || (
-        !storeRef.state.toolsMenuOpen
-        && !storeRef.state.debugPopoverOpen
-        && storeRef.state.minimapMode !== "expanded"
-        && storeRef.state.selectedDistrictId === null
-        && storeRef.state.districtContextMenu === null
-      )
-    )
-  ) {
-    return;
-  }
-  storeRef.state = {
-    ...storeRef.state,
-    ...(open ? CLOSED_HUD_POPOVERS : {}),
-    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
-    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
-    weatherPopoverOpen: open,
-  };
-  emit();
+  setHudPopover("weatherPopoverOpen", open);
 }
 
 export function setDebugPopoverOpen(open: boolean): void {
-  if (open && hasOpenWorldModal(storeRef.state)) {
-    return;
-  }
-  if (
-    storeRef.state.debugPopoverOpen === open
-    && (
-      !open
-      || (
-        !storeRef.state.toolsMenuOpen
-        && !storeRef.state.weatherPopoverOpen
-        && storeRef.state.minimapMode !== "expanded"
-        && storeRef.state.selectedDistrictId === null
-        && storeRef.state.districtContextMenu === null
-      )
-    )
-  ) {
-    return;
-  }
-  storeRef.state = {
-    ...storeRef.state,
-    ...(open ? CLOSED_HUD_POPOVERS : {}),
-    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
-    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
-    debugPopoverOpen: open,
-  };
-  emit();
+  setHudPopover("debugPopoverOpen", open);
 }
 
 /**
@@ -3917,13 +3881,17 @@ export function setWeatherMode(mode: WorldWeatherMode): void {
   }
 }
 
+function hasNoWorldSelection(): boolean {
+  return storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null;
+}
+
 export function openWarRoom(): void {
   if (
     storeRef.state.warRoomOpen
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.standupOpen
@@ -3934,29 +3902,10 @@ export function openWarRoom(): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
-    warRoomOpen: true,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...OPEN_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
     chatActive: false,
-    photoMode: false,
-    overviewMode: false,
+    warRoomOpen: true,
   };
   emit();
 }
@@ -4011,10 +3960,7 @@ export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
 export function openGazette(): void {
   if (
     storeRef.state.gazetteOpen
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
@@ -4028,29 +3974,10 @@ export function openGazette(): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
-    gazetteOpen: true,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...OPEN_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
     chatActive: false,
-    photoMode: false,
-    overviewMode: false,
+    gazetteOpen: true,
   };
   emit();
 }
@@ -4092,10 +4019,7 @@ export function setStampBookOpen(open: boolean): void {
   }
   if (
     storeRef.state.stampBookOpen
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
@@ -4110,29 +4034,10 @@ export function setStampBookOpen(open: boolean): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
-    stampBookOpen: true,
-    mailboxOpen: false,
-    roundtableOpen: false,
+    ...OPEN_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    ...CINEMA_RESET,
     chatActive: false,
-    photoMode: false,
-    overviewMode: false,
+    stampBookOpen: true,
   };
   emit();
 }
@@ -4322,10 +4227,7 @@ export function openAdmiralCustomizer(options?: {
     && storeRef.state.admiralCustomizerTab === nextTab
     && storeRef.state.admiralCustomizerFocusCommodoreId === nextFocusId
     && !hasOpenHudPopover(storeRef.state)
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.standupOpen
@@ -4336,30 +4238,11 @@ export function openAdmiralCustomizer(options?: {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
+    ...OPEN_MODAL_RESET,
+    ...ROUNDTABLE_MEETING_RESET,
     admiralCustomizerOpen: true,
     admiralCustomizerTab: nextTab,
     admiralCustomizerFocusCommodoreId: nextFocusId,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
-    photoMode: false,
-    overviewMode: false,
   };
   emit();
 }
@@ -4595,10 +4478,7 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
     && storeRef.state.questBoardInitialTab === nextTab
     && storeRef.state.questBoardInitialCommodoreId === nextCommodoreId
     && storeRef.state.questBoardInitialSection === nextSection
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.standupOpen
@@ -4609,32 +4489,13 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
+    ...OPEN_MODAL_RESET,
+    ...ROUNDTABLE_MEETING_RESET,
+    chatActive: false,
     questBoardOpen: true,
     questBoardInitialTab: nextTab,
     questBoardInitialCommodoreId: nextCommodoreId,
     questBoardInitialSection: nextSection,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
-    chatActive: false,
-    photoMode: false,
-    overviewMode: false,
   };
   emit();
 }
@@ -5290,10 +5151,7 @@ export function setMailboxOpen(open: boolean): void {
   }
   if (
     storeRef.state.mailboxOpen
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
@@ -5308,29 +5166,10 @@ export function setMailboxOpen(open: boolean): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
-    mailboxOpen: true,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    roundtableOpen: false,
+    ...OPEN_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
     chatActive: false,
-    photoMode: false,
-    overviewMode: false,
+    mailboxOpen: true,
   };
   emit();
 }
@@ -5352,10 +5191,7 @@ export function setRoundtableOpen(open: boolean): void {
   }
   if (
     storeRef.state.roundtableOpen
-    && storeRef.state.selectedActorId === null
-    && storeRef.state.interactionMode === "closed"
-    && storeRef.state.selectedDistrictId === null
-    && storeRef.state.districtContextMenu === null
+    && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
@@ -5371,28 +5207,9 @@ export function setRoundtableOpen(open: boolean): void {
   }
   storeRef.state = {
     ...storeRef.state,
-    ...CLOSED_HUD_POPOVERS,
-    roundtableOpen: true,
-    selectedActorId: null,
-    interactionMode: "closed",
-    inspectedObjectiveId: null,
-    admiralActivityOpen: false,
-    ...DRAWER_RETURN_RESET,
-    selectedDistrictId: null,
-    districtContextMenu: null,
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    questBoardOpen: false,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    ...STANDUP_RESET,
-    ...CINEMA_RESET,
+    ...OPEN_MODAL_RESET,
     chatActive: false,
-    photoMode: false,
-    overviewMode: false,
+    roundtableOpen: true,
   };
   emit();
 }

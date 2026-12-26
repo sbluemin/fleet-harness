@@ -1040,7 +1040,8 @@
 }
 
 /* 접힌 메시지 본문 끝은 불투명 사각 띠(::after) 대신 알파 마스크로 글래스에 자연스럽게 녹이되, 마지막 줄이 은은히 흐려지며 내용이 이어짐을 드러낸다. */
-.the-world-root .the-world-real-chat-host .commander-flow-stage-body.is-folded {
+.the-world-root .the-world-real-chat-host .commander-flow-stage-body.is-folded,
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped:not(.is-at-end) > .group-chat-bubble-body {
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 0%,
@@ -1066,23 +1067,6 @@
 .the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped::after {
   display: none;
   background: none;
-}
-
-.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped:not(.is-at-end) > .group-chat-bubble-body {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - 2em),
-    rgb(0 0 0 / 56%) calc(100% - 0.85em),
-    rgb(0 0 0 / 8%) 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - 2em),
-    rgb(0 0 0 / 56%) calc(100% - 0.85em),
-    rgb(0 0 0 / 8%) 100%
-  );
 }
 
 .the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped.is-scrolled:not(.is-at-end) > .group-chat-bubble-body {
