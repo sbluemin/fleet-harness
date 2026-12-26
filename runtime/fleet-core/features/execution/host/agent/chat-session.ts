@@ -3713,7 +3713,7 @@ class AgentChatSession {
           return;
         }
         if (!alreadyClassified) this.push({ kind: "error", code: "chat_turn_failed" });
-        this.closeTurn({ ok: false });
+        this.closeTurn({ ok: false, ...(alreadyClassified ? { failure: { error: "chat_cli_unavailable" } } : {}) });
       }
     }
   }

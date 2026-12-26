@@ -5938,8 +5938,8 @@ describe("commodore supervisor", () => {
     try {
       for (const executionMode of ["voyage", "members"] as const) {
         const objective = { id: "o1", commodoreId: "t1", title: "Voyage", executionMode, createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, stoppedAt: null, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [], criteria: [{ id: "k1", text: "Runs", by: { kind: "commodore", commodoreId: "t1" }, evidence: { type: "text", what: "log" } }] } as unknown as Objective;
-        let revision = 1; let outcome: "succeeded" | "failed" = "succeeded";
-        const observe = restClock(() => ({ activity: "idle" as const, lifecycle: "live" as const, generation: "g1", output: { revision, outcome, ...(outcome === "failed" ? { failure: { error: "chat_cli_unavailable" } } : {}) } }));
+        let revision = 1; let outcome: "succeeded" | "failed" = "succeeded"; let activity: "idle" | "running" = "idle";
+        const observe = restClock(() => ({ activity, lifecycle: "live" as const, generation: "g1", output: { revision, outcome, ...(outcome === "failed" ? { failure: { error: "chat_cli_unavailable" } } : {}) } }));
         const wakes: string[] = [];
         const watch = createCommodoreBoardWatch({ objectives: () => [objective], subscribeObjectives: () => () => undefined, observe }, "t1",
           { wake: (code) => { wakes.push(code); }, automatic: () => true, forget: () => undefined, stalledChanged: () => undefined });
@@ -5965,6 +5965,16 @@ describe("commodore supervisor", () => {
           await review(); revision++;
           await vi.advanceTimersByTimeAsync(wait * 2);
           expect(wakes).toHaveLength(2);
+          // 점검이 일하는 중을 본 뒤 실패해도, 쉬는 알림이 나갈 무렵의 쓰기가 그 실패를 덮지 않는다.
+          activity = "running"; await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS);
+          activity = "idle"; revision++;
+          await vi.advanceTimersByTimeAsync(500); observe("o1"); // 화면이 점검보다 먼저 관측한다.
+          await vi.advanceTimersByTimeAsync(SETTLE_MS - 500);
+          await review();
+          await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(3);
+          await review(); await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(3);
         }
         watch.dispose();
       }

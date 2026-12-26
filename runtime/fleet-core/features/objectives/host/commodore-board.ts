@@ -94,8 +94,8 @@ interface Runner {
   moves: Map<string, string[]>;
   /** 그룹 대화가 대기 중이 된 시각. */
   idleSince: Map<string, number>;
-  /** 실패로 끝난 지휘관 턴 뒤에 쉬기 시작한 시각 — 값이 바뀌면 그사이 또 실패한 턴이 있었다. */
-  failedRest: Map<string, number>;
+  /** 이미 전한 실패 — 그 턴이 끝나 쉬기 시작한 시각. 지금의 값과 다르면 사령관이 아직 모르는 실패다. */
+  failureHeard: Map<string, number>;
   /** 대기 중으로 깨운(또는 할 일이 없어 넘긴) 보드 서명과 그때의 대기 시작 — 같은 대기가 계속되면 다시 깨우지 않는다. */
   settled: Map<string, { signature: string; idleSince: number | undefined }>;
   /** 지휘관이 쉬기 시작한 시각 — 관측이 `restingSince` 를 싣지 않을 때(끝난 세션 등) 점검이 처음 본 휴식부터 센다. */
@@ -208,7 +208,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   for (const key of seen) if (key.startsWith("consultation:")) seen.delete(key);
   // 종료로 검토가 끊긴 사이 완료된 목표는 유휴 점검 대상에서 빠진다.
   for (const id of sink.unheard?.objectiveIds ?? []) seen.delete(`followup:${id}`);
-  const runner: Runner = { commodoreId, seen, statuses: statusMap(deps.objectives(commodoreId)), stalledReported: new Set(), notifiedStall: new Map(), emptyReported: !hasOpen(deps.objectives(commodoreId)), selfWrites: new Map(), moves: new Map(), idleSince: new Map(), failedRest: new Map(), settled: new Map(), restSince: new Map(), blockedHeard: new Map() };
+  const runner: Runner = { commodoreId, seen, statuses: statusMap(deps.objectives(commodoreId)), stalledReported: new Set(), notifiedStall: new Map(), emptyReported: !hasOpen(deps.objectives(commodoreId)), selfWrites: new Map(), moves: new Map(), idleSince: new Map(), failureHeard: new Map(), settled: new Map(), restSince: new Map(), blockedHeard: new Map() };
   // 감시 이전부터 멈춘 보드는 첫 점검(`settle(…, true)`)이 서명을 채우고, 지난 종료가 듣지 못했다고 남긴 목표(`sink.unheard`)가
   // 아니면 기동으로는 깨우지 않는다. 그 뒤 같은 대기가 계속되면 서명·대기 시작이 모두 같아 다시 깨우지 않는다.
   const wake = (_runner: Runner, code: WakeCode, input?: Parameters<CommodoreWakeSink["wake"]>[1]) => sink.wake(code, input);
@@ -344,7 +344,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const observe = deps.observe;
     const objectives = deps.objectives(runner.commodoreId);
     const at = now();
-    const pending: { objective: Objective; since: number; signature: string; failed: boolean }[] = [];
+    const pending: { objective: Objective; since: number; signature: string; failedRest: number | undefined; unheard: boolean }[] = [];
     let waitForReports = false;
     const open = new Set<string>();
     for (const objective of objectives) {
@@ -356,17 +356,20 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       else runner.restSince.delete(objective.id);
       if (!groupIdle(objective, observe)) { runner.idleSince.delete(objective.id); blocked(runner, objective, observe, at); continue; }
       // 뜨지도 못하고 실패한 턴은 점검 사이에 지나가 계속 쉰 것처럼 보인다. 임무가 없는 목표에는 달리 알릴 길이 없으니 새 대기로 센다.
+      // 기동 때 이미 서 있던 실패는 새 사건이 아니다.
       const failedRest = runsWithoutMissions(objective.executionMode) && commander?.output?.outcome === "failed" ? commander.restingSince : undefined;
       const idle = runner.idleSince.get(objective.id);
-      const failed = idle !== undefined && failedRest !== undefined && failedRest !== runner.failedRest.get(objective.id);
-      if (failedRest === undefined) runner.failedRest.delete(objective.id); else runner.failedRest.set(objective.id, failedRest);
-      const since = failed ? failedRest : idle ?? (seeded ? at - SETTLE_MS : at);
+      if (failedRest === undefined) runner.failureHeard.delete(objective.id);
+      else if (seeded) runner.failureHeard.set(objective.id, failedRest);
+      const unheard = failedRest !== undefined && failedRest !== runner.failureHeard.get(objective.id);
+      const since = unheard && idle !== undefined && idle < failedRest ? failedRest : idle ?? (seeded ? at - SETTLE_MS : at);
       runner.idleSince.set(objective.id, since);
       const signature = boardSignature(objective);
       const last = runner.settled.get(objective.id);
-      if (last?.signature === signature && last?.idleSince === since) continue;
+      const hear = () => { if (failedRest !== undefined) runner.failureHeard.set(objective.id, failedRest); };
+      if (last?.signature === signature && last?.idleSince === since) { hear(); continue; }
       // 검토 대기로 둔 Swarm과 항해는 사람과 지휘관이 말을 주고받을 때마다 쉰다. 이미 들은 보고 그대로면 다시 깨우지 않는다.
-      if (last?.signature === signature && runsWithoutMissions(objective.executionMode) && objective.awaitingReview) { runner.settled.set(objective.id, { signature, idleSince: since }); continue; }
+      if (last?.signature === signature && runsWithoutMissions(objective.executionMode) && objective.awaitingReview) { runner.settled.set(objective.id, { signature, idleSince: since }); hear(); continue; }
       // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 이미 멈춰 확인 중인
       // 다른 그룹의 보고는 함께 묶되, 일하는 중이거나 이미 들은 그룹 때문에 늦추지 않는다.
       const planned = objective.planning && (objective.missions.length > 0 || objective.criteriaProposals.length > 0);
@@ -375,19 +378,20 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
         && !objective.consultations?.some((entry) => !entry.reply)
         && (runner.selfWrites.get(objective.id) ?? 0) < at;
       if (!quick && at - since < SETTLE_MS) waitForReports = true;
-      pending.push({ objective, since, signature, failed: last?.idleSince !== since && runner.failedRest.get(objective.id) === since });
+      pending.push({ objective, since, signature, failedRest, unheard });
     }
-    for (const { objective, since, signature, failed } of pending) {
+    for (const { objective, since, signature, failedRest, unheard } of pending) {
       if (at - since < (waitForReports ? SETTLE_MS : SETTLE_CHECK_MS)) continue;
       runner.settled.set(objective.id, { signature, idleSince: since });
+      if (failedRest !== undefined) runner.failureHeard.set(objective.id, failedRest);
       hearBlocked(runner, objective);
       // 사령관 자신이 막 쓴 보드는 제가 한 일이다 — 그 서명으로는 깨우지 않는다. 그 뒤 실패한 턴은 사령관이 아직 모른다.
-      if (!failed && (runner.selfWrites.get(objective.id) ?? 0) >= at) continue;
+      if (!unheard && (runner.selfWrites.get(objective.id) ?? 0) >= at) continue;
       // 기동 때 이미 선 대기는 지난 종료가 듣지 못한 목표의 것만 새 사건이다.
       if (seeded && !sink.unheard?.all && !sink.unheard?.objectiveIds.includes(objective.id)) continue;
       if (awaitsCommodore(objective, observe)) wake(runner, "settled", { bump: true, detail: `"${objective.title}"`, objectiveId: objective.id });
     }
-    for (const map of [runner.idleSince, runner.failedRest, runner.settled, runner.restSince, runner.blockedHeard]) for (const id of [...map.keys()]) if (!open.has(id)) map.delete(id);
+    for (const map of [runner.idleSince, runner.failureHeard, runner.settled, runner.restSince, runner.blockedHeard]) for (const id of [...map.keys()]) if (!open.has(id)) map.delete(id);
   };
   // 막힌 항목 — 구성원이 일해 그룹이 대기 중이 되지 않는데 지휘관이 `BLOCK_MS` 쉬었고, 사령관이 풀어야 나아가는 항목(기준 제안·개시
   // 대기·검토와 그 후속 후보)이 서 있으면 항목마다 한 번 깨운다. 같은 점검에서 선 항목은 한 턴으로 모인다. 그때의 보드 서명과
@@ -655,7 +659,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       const since = runner.idleSince.get(id);
       if (since === undefined || since !== runner.settled.get(id)?.idleSince || !deps.observe) {
         // 전하지 못하고 거두는 깨움이다 — 다시 쉬면 같은 보고라도 깨우게 들은 기록을 지운다.
-        runner.settled.delete(id);
+        runner.settled.delete(id); runner.failureHeard.delete(id);
         return false;
       }
       const objective = deps.reads ? deps.reads.find(id) : deps.objectives(commodoreId).find((row) => row.id === id);
