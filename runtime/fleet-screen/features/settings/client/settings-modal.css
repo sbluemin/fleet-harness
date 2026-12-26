@@ -900,3 +900,13 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
     padding-inline: 16px;
   }
 }
+
+.settings-modal-find {
+  align-self: flex-end;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+}
+.settings-modal-find:hover { background: var(--wash-hover); }
+.settings-modal-find:focus-visible { box-shadow: var(--focus-face); }

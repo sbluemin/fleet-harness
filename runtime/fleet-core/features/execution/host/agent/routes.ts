@@ -31,6 +31,7 @@ import { consoleRuntimeHosts, locateAgy, runtimeOfModel, type RuntimeHosts } fro
 import { deleteCodexThread, locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
 import { createCliSessionStore } from "./cli-session-store.js";
 import { AgentChatRegistry, createChatSdkFactory, type AgentChatCoordinatesResult, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
+import { searchHistory } from "./history-search.js";
 import type { ChatHistoryStore } from "./chat-history/index.js";
 import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type AgentChatJournalEvent, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
@@ -124,6 +125,7 @@ export async function registerAgentRoutes(
     { method: "DELETE", path: "/sessions/:sessionId/chat-coordinates", summary: "Cancel a scheduled Agent chat model and effort change.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-job", summary: "Read one Agent chat background job's detail.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/read-image", summary: "Read a saved image from an agent reply.", category: "Console Execution", gate: "origin-write", transport: "http" },
+    { method: "POST", path: "/history-search", summary: "Search saved chat display lines without resuming sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-history", summary: "Read an Agent session's saved conversation as a read-only group-chat projection without resuming it.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-catalog", summary: "Read the Agent chat session's command, skill, and agent catalog.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/ticket", summary: "Issue an Agent Chat WebSocket ticket.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -600,6 +602,36 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (path === "/sessions") return handleSessions(req, res);
     const sessionMatch = path.match(/^\/sessions\/([^/]+)(?:\/([^/]+))?$/);
     if (sessionMatch) return handleSessionItem(req, res, decodeURIComponent(sessionMatch[1] ?? ""), sessionMatch[2] ?? "");
+    if (path === "/history-search") {
+      if (req.method !== "POST") return methodNotAllowed(res);
+      if (!ctx.host.security.validateHost(req) || !ctx.host.security.isTerminalAuthorized(req)) return unauthorized(res);
+      const body = await ctx.host.http.readJsonBody<{ query?: unknown; ids?: unknown }>(req);
+      const needle = typeof body?.query === "string" ? body.query.trim().toLowerCase() : "";
+      const ids = body?.ids;
+      if (!needle || needle.length > 200 || !Array.isArray(ids) || ids.length > 12 ||
+          ids.some((id) => typeof id !== "string" || !id || id.length > 160)) {
+        ctx.host.http.writeJson(res, 400, { error: "invalid_search" });
+        return true;
+      }
+      // Same admission and saved display journal as chat-history. One journal in memory at a time.
+      const hits = [];
+      for (const id of new Set<string>(ids)) {
+        if (res.destroyed || res.writableEnded) return true;
+        const node = ctx.host.objectiveRecords.get(id);
+        if (!node || !readAgentSession(node) || ctx.host.objectiveRecords.isTransitioning?.(id)) continue;
+        const history = openObjectiveHistory(node);
+        const page = await history?.page(undefined, CHAT_HISTORY_ENTRY_LIMIT, { group: true, tail: true }).catch(() => null);
+        if (!page || !ctx.host.objectiveRecords.get(id) || ctx.host.objectiveRecords.isTransitioning?.(id)) continue;
+        const cwd = readPayloadString(node, "cwd") ?? undefined;
+        for (const hit of searchHistory(id, page.entries, needle, (raw) => maskChatText(raw, { cwd }, raw.length + 1024).text)) {
+          hits.push({ ...hit, id });
+          if (hits.length >= 12) break;
+        }
+        if (hits.length >= 12) break;
+      }
+      ctx.host.http.writeJson(res, 200, { hits });
+      return true;
+    }
     if (path === "/attachments") return handleAttachmentUpload(req, res);
     const attachmentPreviewMatch = path.match(/^\/attachments\/([^/]+)\/preview$/);
     if (attachmentPreviewMatch) return handleAttachmentPreview(req, res, decodeURIComponent(attachmentPreviewMatch[1] ?? ""));

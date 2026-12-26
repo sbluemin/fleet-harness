@@ -63,8 +63,10 @@ function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
   document.documentElement.setAttribute("data-ui-font", fonts.ui.font.source);
 }
 
+const EMPTY_SHORTCUTS = {};
+
 function applyDocumentSettings(state: GlobalSettingsState | null): void {
-  const targetShortcuts = state ? state.shortcuts : {};
+  const targetShortcuts = state?.shortcuts ?? EMPTY_SHORTCUTS;
   if (targetShortcuts !== getShortcutOverrides()) {
     setShortcutOverrides(targetShortcuts);
   }

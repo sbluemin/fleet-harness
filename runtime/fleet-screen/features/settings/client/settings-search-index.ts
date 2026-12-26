@@ -83,7 +83,7 @@ export function useSettingsRevealKey(key: SettingsRevealKey, onReveal: () => voi
   }, [key, request]);
 }
 
-function makeItem(input: {
+export function makeItem(input: {
   readonly id: string;
   readonly sectionId: SettingsSectionId;
   readonly label: string;
@@ -573,7 +573,7 @@ export function matchSettingsSearchItems(
   const full = tokens.join(" ");
   const scored: { readonly item: SettingsSearchItem; readonly score: number }[] = [];
   for (const item of items) {
-    if (!tokens.every((token) => item.haystack.includes(token))) continue;
+    if (!tokens.every((token) => item.haystack.includes(token)) && !item.haystack.replace(/\s/g, "").includes(tokens.join(""))) continue;
     scored.push({ item, score: scoreSearchItem(item, full, tokens) });
   }
   scored.sort((a, b) => b.score - a.score);
