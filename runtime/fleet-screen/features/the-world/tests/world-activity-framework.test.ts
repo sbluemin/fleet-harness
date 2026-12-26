@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { Group, PerspectiveCamera } from "three";
+import { Group, PerspectiveCamera, Scene, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
+
+import { createSkyAndLighting } from "../client/engine/sky-and-lighting.js";
 
 import {
   createActivityStorageReader,
@@ -556,5 +558,95 @@ describe("world activity framework contracts", () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("tracks rain-to-clear auto rainbow state and suppresses only auto distant rainbow until activity disposes", () => {
+    const scene = new Scene();
+    const sky = createSkyAndLighting(scene);
+    const origin = new Vector3(0, 0, 0);
+
+    // Rain -> Clear activates automatic rainbow.
+    sky.setWeather("rain");
+    expect(sky.isRainbowActive()).toBe(false);
+    sky.setWeather("clear");
+    expect(sky.isRainbowActive()).toBe(true);
+    sky.update(2.0, 2.0, "day", origin, []);
+    const rainbowMesh = scene.getObjectByName("world-sky-rainbow");
+    expect(rainbowMesh?.visible).toBe(true);
+
+    // Activity suppressing distant sky rainbow hides auto rainbow mesh while keeping isRainbowActive() true.
+    let suppressFn: ((suppressed: boolean) => void) | null = null;
+    const suppressedCalls: boolean[] = [];
+    const dummyStorage: WorldActivityStorage = {
+      items: {},
+      records: {},
+      notes: {},
+      getItemCount: () => 0,
+      getRecord: () => 0,
+      getNote: () => null,
+      mutate: async () => ({ applied: true }),
+    };
+    const runtime = createWorldActivityRuntime(
+      [
+        {
+          id: "rainbow-end",
+          onInteract: () => {},
+          createStage(ctx) {
+            suppressFn = ctx.setSkyRainbowSuppressed;
+            return { root: new Group() };
+          },
+        },
+      ],
+      {
+        parent: new Group(),
+        assets: {} as WorldAssetRegistry,
+        director: {
+          motions: new Map(),
+          getCompanionActorIds: () => [],
+          setActivityLeaseTarget: () => {},
+          setActorLabelHidden: () => {},
+          spawnBurst: () => {},
+          spawnTrailSparkle: () => {},
+        } as unknown as ChoreographyDirector,
+        getGroundHeight: () => 0.4,
+        getWaterLevel: () => null,
+        isWalkable: () => true,
+        resolveMovement: (_cx, _cz, nx, nz) => ({ x: nx, z: nz }),
+        isReducedMotion: () => false,
+        getPlayerPosition: () => ({ x: 0, z: 0 }),
+        getBusyActorIds: () => new Set(),
+        getStorage: () => dummyStorage,
+        getLocale: () => "ko",
+        pushToast: () => {},
+        triggerPlayerEmote: () => {},
+        setSeat: () => {},
+        getActiveSeat: () => null,
+        startRide: () => true,
+        stopRide: () => {},
+        getActiveRideId: () => null,
+        setCameraOverride: () => {},
+        setAutoRainbowSuppressed: (suppressed) => {
+          suppressedCalls.push(suppressed);
+          sky.setAutoRainbowSuppressed(suppressed);
+        },
+        playSfx: () => {},
+      },
+    );
+
+    expect(suppressFn).not.toBeNull();
+    (suppressFn as unknown as (suppressed: boolean) => void)(true);
+    sky.update(0.5, 2.5, "day", origin, []);
+    expect(sky.isRainbowActive()).toBe(true);
+    expect(rainbowMesh?.visible).toBe(false);
+
+    // Manual celebration triggerRainbow still shows even while auto rainbow is suppressed.
+    sky.triggerRainbow(10);
+    sky.update(1.5, 4.0, "day", origin, []);
+    expect(rainbowMesh?.visible).toBe(true);
+
+    // Disposing activityRuntime automatically releases sky rainbow suppression.
+    runtime.dispose();
+    expect(suppressedCalls.at(-1)).toBe(false);
+    sky.dispose();
   });
 });

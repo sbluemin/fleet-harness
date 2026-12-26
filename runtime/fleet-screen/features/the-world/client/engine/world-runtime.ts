@@ -1209,6 +1209,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerCtrl.setCameraOverride(spec);
       syncPlayerVisibility();
     },
+    setAutoRainbowSuppressed: (suppressed) => {
+      skyLighting.setAutoRainbowSuppressed(suppressed);
+    },
     playSfx: playActivitySfx,
   });
 
@@ -3706,7 +3709,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     activityFrameScratch.previousWeather = previousWeatherMode;
     activityFrameScratch.weatherChangedAt = weatherChangedAt;
     activityFrameScratch.season = resolveWorldSeason();
-    activityFrameScratch.rainbowActive = rainbowLookTimer > 0;
+    activityFrameScratch.rainbowActive = skyLighting.isRainbowActive();
     activityFrameScratch.quality = currentGraphicsQuality;
     activityFrameScratch.currentRegionId = meadow.getRegionAt(p.x, p.z);
     activityFrameScratch.playerX = p.x;
@@ -6047,7 +6050,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
     },
     setWeather(mode) {
+      const prevWeather = currentWeather;
       currentWeather = mode;
+      if (mode !== prevWeather) {
+        previousWeatherMode = prevWeather;
+        weatherChangedAt = Date.now();
+      }
       const immediate = !firstFrameNotified;
       if (immediate) {
         rainUmbrellaLevel = mode === "rain" ? 1 : 0;
@@ -6058,10 +6066,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       christmasDecor.setWeather(mode);
       markShadowDirty(2);
       director.setWeather(mode);
-      if (mode !== currentWeather) {
-        previousWeatherMode = currentWeather;
-        weatherChangedAt = Date.now();
-      }
       fishing.setFrozenWater(mode === "snow");
       setRainAmbience(mode === "rain");
       updateBgmEnvironment(skyLighting.nightFactor, mode);
@@ -6194,7 +6198,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return skyLighting.getNightFactor();
     },
     isRainbowActive() {
-      return rainbowLookTimer > 0;
+      return skyLighting.isRainbowActive();
     },
     setPhotoFov(fov) {
       playerCtrl.setPhotoFov(fov);

@@ -71,6 +71,7 @@ export interface WorldActivityRuntimeBridge {
   readonly stopRide: () => void;
   readonly getActiveRideId: () => string | null;
   readonly setCameraOverride: (spec: WorldCameraOverrideSpec | null) => void;
+  readonly setAutoRainbowSuppressed?: ((suppressed: boolean) => void) | undefined;
   readonly playSfx: (kind: WorldActivitySfxKind) => void;
 }
 
@@ -93,6 +94,11 @@ export function createWorldActivityRuntime(
   const stageSlots: ActivityStageSlot[] = [];
   const stageByActivityId = new Map<string, WorldActivityEngineStage>();
   const leasesByActorId = new Map<string, ActiveMonggleLeaseRecord>();
+  const skyRainbowSuppressors = new Set<string>();
+
+  function syncSkyRainbowSuppression(): void {
+    bridge.setAutoRainbowSuppressed?.(skyRainbowSuppressors.size > 0);
+  }
 
   function revokeLeaseInternal(actorId: string, reason: "duty" | "removed" | "disposed"): void {
     const rec = leasesByActorId.get(actorId);
@@ -283,6 +289,11 @@ export function createWorldActivityRuntime(
       stopRide: bridge.stopRide,
       getActiveRideId: bridge.getActiveRideId,
       setCameraOverride: bridge.setCameraOverride,
+      setSkyRainbowSuppressed: (suppressed: boolean) => {
+        if (suppressed) skyRainbowSuppressors.add(act.id);
+        else skyRainbowSuppressors.delete(act.id);
+        syncSkyRainbowSuppression();
+      },
       playSfx: bridge.playSfx,
     };
     const stage = act.createStage(engineCtx);
@@ -330,6 +341,10 @@ export function createWorldActivityRuntime(
       stageByActivityId.get(activityId)?.onCommand?.(command, payload);
     },
     dispose() {
+      if (skyRainbowSuppressors.size > 0) {
+        skyRainbowSuppressors.clear();
+        syncSkyRainbowSuppression();
+      }
       for (const actorId of Array.from(leasesByActorId.keys())) {
         revokeLeaseInternal(actorId, "disposed");
       }

@@ -400,6 +400,8 @@ export interface WorldActivityEngineContext {
   stopRide(): void;
   getActiveRideId(): string | null;
   setCameraOverride(spec: WorldCameraOverrideSpec | null): void;
+  /** 비 갠 뒤 자동 원경 무지개 표시만 억제한다(축하용 `triggerRainbow`는 유지, 활동 종료·dispose 시 자동 해제). */
+  setSkyRainbowSuppressed(suppressed: boolean): void;
   playSfx(kind: WorldActivitySfxKind): void;
 }
 
