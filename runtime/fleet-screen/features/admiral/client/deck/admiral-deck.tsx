@@ -17,6 +17,7 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
+import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { MongleAvatar } from "../../../../foundation/ui/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { AdmiralWaysBox, createAdmiralWaysTracker, type AdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
@@ -44,8 +45,6 @@ import { usePlanCrew, type PlanCrew } from "./use-plan-crew.js";
 import "./admiral-deck.css";
 
 const FACE_PX = 46;
-const FOLD_MS = 340;
-const HOP_MS = { min: 340, max: 620 } as const;
 /** 말하는 사람을 바라보는 시간. */
 const LISTEN_MS = 2_600;
 const SLOW_MS = 25_000;
@@ -236,26 +235,40 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
 
   // ── 제독 ── 화면 위의 제독이 있던 자리에서 뛰어오르고, 접으면 돌아간다.
   const [dragged, setDragged] = useState<{ readonly dx: number; readonly dy: number } | null>(null);
-  const hop = useCallback((back: boolean) => {
+  const starSpot = useRef<AvatarHopSpot>({ x: spot.star.x, y: spot.star.y, size: starSize });
+  starSpot.current = { x: spot.star.x, y: spot.star.y, size: starSize };
+  const hopRef = useRef<AvatarHopHandle | null>(null);
+  const homeSpot = useCallback((): AvatarHopSpot | null => {
+    if (!anchor) return null;
+    return { x: anchor.x, y: anchor.y + (anchor.actorSize ?? 45) * 0.42, size: starSize };
+  }, [anchor, starSize]);
+  const homeSpotRef = useRef(homeSpot);
+  homeSpotRef.current = homeSpot;
+  const fromRef = useRef(from);
+  fromRef.current = from;
+  const spotOffsetRef = useRef({ x: spot.x, y: spot.y });
+  spotOffsetRef.current = { x: spot.x, y: spot.y };
+  const calmRef = useRef(calm);
+  calmRef.current = calm;
+  useLayoutEffect(() => {
     const star = starRef.current;
-    const home = anchor;
-    if (!star || !home || calm || typeof star.animate !== "function") return;
-    // 퀵 입력에서 넓어질 때는 갑판이 아직 카드 자리에 있다. 그만큼 덜 내려와야 제독이 서 있던 곳에서 뛴다.
-    const dx = home.x - spot.star.x - (!back && from ? from.x - spot.x : 0);
-    const dy = home.y + (home.actorSize ?? 45) * 0.42 - spot.star.y - (!back && from ? from.y - spot.y : 0);
-    const far = Math.hypot(dx, dy);
-    if (far < 4) return;
-    const up = Math.min(70, 26 + far * 0.12);
-    const steps = Array.from({ length: 9 }, (_, index) => {
-      const k = index / 8;
-      const at = back ? k : 1 - k;
-      return { transform: `translate(${dx * at}px, ${dy * at - Math.sin(Math.PI * k) * up}px)` };
-    });
-    star.animate(steps, { duration: back ? FOLD_MS : Math.min(HOP_MS.max, HOP_MS.min + far * 0.5), easing: "ease-in-out", fill: back ? "forwards" : "none" });
-  }, [anchor, calm, from, spot.star.x, spot.star.y, spot.x, spot.y]);
-  const hopRef = useRef(hop);
-  hopRef.current = hop;
-  useLayoutEffect(() => { hopRef.current(false); }, []);
+    if (!star) return undefined;
+    const hop = createAvatarHop(star, { base: () => starSpot.current });
+    hopRef.current = hop;
+    const home = homeSpotRef.current();
+    if (home) {
+      // 퀵 입력에서 넓어질 때는 갑판이 아직 카드 자리에 있다. 그만큼 덜 내려와야 제독이 서 있던 곳에서 뛴다.
+      const card = fromRef.current;
+      const start = card
+        ? { x: home.x - (card.x - spotOffsetRef.current.x), y: home.y - (card.y - spotOffsetRef.current.y), size: home.size }
+        : home;
+      hop.start({ from: start, to: starSpot.current, kind: "hop", rest: "auto", reducedMotion: calmRef.current });
+    }
+    return () => {
+      hop.dispose();
+      if (hopRef.current === hop) hopRef.current = null;
+    };
+  }, []);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
   useEffect(() => {
@@ -266,8 +279,11 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
     setPane(null);
     // 접은 뒤의 퀵 입력은 제독과의 보통 대화다.
     if (kept.current) setAdmiralComposing("chat");
-    hopRef.current(true);
-    const timer = window.setTimeout(() => goneRef.current(), calm ? 0 : FOLD_MS);
+    const home = homeSpotRef.current();
+    if (home) {
+      hopRef.current?.start({ to: home, kind: "fold", rest: "hold", reducedMotion: calm });
+    }
+    const timer = window.setTimeout(() => goneRef.current(), calm ? 0 : AVATAR_HOP_FOLD_MS);
     return () => window.clearTimeout(timer);
   }, [calm, open]);
 
