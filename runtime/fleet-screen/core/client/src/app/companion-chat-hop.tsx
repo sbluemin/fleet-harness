@@ -169,8 +169,11 @@ export interface CompanionChatHopProps {
   readonly admiralFace: AdmiralAvatarProps;
   /** 열기 비행이 그려질 때까지 세워 둘 모습. 있으면 거기서 뜬다. */
   readonly standRef?: RefObject<ChatHopStand | null> | undefined;
-  /** 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다. */
-  readonly onDrawn?: (() => void) | undefined;
+  /**
+   * 비행 아바타의 캔버스가 처음 그려진 뒤(한 프레임 더 지나 화면에 오른 뒤) 부른다.
+   * 약속을 돌려주면 떠 있던 제독이 내려갈 때까지 제자리에서 기다렸다가 떠난다.
+   */
+  readonly onDrawn?: (() => void | Promise<unknown>) | undefined;
   /** 열기 이동이 도착해 실제 아바타가 드러났다. */
   readonly onLanded?: (() => void) | undefined;
   /** 닫기 이동이 원래 자리까지 끝났다. */
@@ -440,10 +443,24 @@ export function CompanionChatHop({
     if (phase === "open") {
       releaseOpenFlag();
       releaseOpenFlagRef.current = trackOpenHop(true);
-      const notifyDrawnOnce = (): void => {
-        if (drawnSentForSeqRef.current === seq || document.hidden) return;
+      const notifyDrawnOnce = (): void | Promise<unknown> => {
+        if (drawnSentForSeqRef.current === seq || document.hidden) return undefined;
         drawnSentForSeqRef.current = seq;
-        callbacksRef.current.onDrawn?.();
+        return callbacksRef.current.onDrawn?.();
+      };
+      /** 떠 있던 제독을 내려 달라고 알리고, 내려간 뒤에 잇는다. */
+      let handingOver = false;
+      const handOver = (next: () => void): void => {
+        const lowered = notifyDrawnOnce();
+        if (!lowered) {
+          next();
+          return;
+        }
+        handingOver = true;
+        void lowered.then(() => {
+          handingOver = false;
+          if (layerRef.current === layer && lastSeqRef.current === seq && lastPhaseRef.current === "open") next();
+        });
       };
 
       const readTarget = (): AvatarHopSpot | null => {
@@ -497,12 +514,11 @@ export function CompanionChatHop({
               }
               // 바탕화면 제독을 내리는 신호를 먼저 보내고 한 프레임 뒤 대상 아바타를 드러내 콘솔의 두 프레임 겹침을 막는다.
               releaseOpenFlag();
-              notifyDrawnOnce();
-              afterFrames(1, () => {
+              handOver(() => afterFrames(1, () => {
                 if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
                 hideHop();
                 callbacksRef.current.onLanded?.();
-              });
+              }));
             },
           );
         };
@@ -564,6 +580,8 @@ export function CompanionChatHop({
       };
 
       openRetargetRef.current = () => {
+        // 아직 떠나지 않았다. 떠날 때 새 자리를 읽는다.
+        if (handingOver) return;
         if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
         hop.start({ to: readTarget, kind: "hop", rest: "hold", reducedMotion: false, onDone: handleOpenDone });
       };
@@ -606,8 +624,7 @@ export function CompanionChatHop({
         afterFrames(DRAWN_DELAY_FRAMES, () => {
           if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
           dropStand();
-          notifyDrawnOnce();
-          fly();
+          handOver(fly);
         });
       };
 

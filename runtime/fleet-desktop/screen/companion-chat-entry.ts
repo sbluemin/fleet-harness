@@ -1060,7 +1060,7 @@ export function mountDesktopCompanionChat(
     ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
     ...(moveChat ? { onMove: (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
     ...(enlargeChat ? { onEnlarge: (on: boolean) => { void enlargeChat({ on }).catch(() => undefined); } } : {}),
-    ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => { void chatHop(hop).catch(() => undefined); } } : {}),
+    ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => chatHop(hop).catch(() => undefined) } : {}),
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);
     },

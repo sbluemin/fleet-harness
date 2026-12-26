@@ -104,6 +104,8 @@ const CHAT_IDLE_MS = 20_000;
 const CONSOLE_HANDOFF_MS = 2_000;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
+/** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 올랐다고 알려 주는 것이 없어 넉넉히 둔다. */
+const MAC_CHAT_SHOWN_MS = 200;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
 const WORDS_HANDOFF_MS = 200;
 /** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
@@ -285,8 +287,8 @@ export interface CompanionController {
   moveChat(input: CompanionMoveChatInput): { readonly ok: true };
   /** 플로우를 보는 동안 채팅 카드를 잠시 키우거나 되돌린다. 저장하지 않는다. */
   enlargeChat(input: CompanionEnlargeChatInput): { readonly ok: true };
-  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. */
-  chatHop(input: CompanionChatHopInput): { readonly ok: true };
+  /** 채팅 여닫기 아바타 이동 단계(그림·도착·복귀 완료)를 받는다. `drawn`의 답은 바탕화면의 제독을 내린 뒤에 온다. 비행 아바타는 그때까지 같은 자리에 겹쳐 서 있는다. */
+  chatHop(input: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }>;
   pickImages(): Promise<CompanionPickedImages>;
   pointerPressed(): { readonly pressed: boolean };
   /** 접은 카드의 자리에 제독 곁의 말이 그려졌다. */
@@ -546,6 +548,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatAvatarHeld = false;
   let chatHopTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 채팅 창을 띄운 때와 투명함을 걷은 때 가운데 나중. */
+  let chatShownAt = 0;
   let chatFoldTimer: ReturnType<typeof setTimeout> | null = null;
   let chatHideTimer: ReturnType<typeof setTimeout> | null = null;
   let closeReleases = false;
@@ -1306,6 +1310,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatVeilTimer === null) return;
     clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
+    chatShownAt = now();
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") emitStateChanged();
   };
@@ -1734,6 +1739,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ) {
         return;
       }
+      if (!chatWindow.isVisible()) chatShownAt = now();
       if (deps.showChatInactive) {
         chatWindow.showInactive();
         return;
@@ -2571,16 +2577,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } {
+    chatHop({ phase, seq }: CompanionChatHopInput): { readonly ok: true } | Promise<{ readonly ok: true }> {
       if (seq !== chatHopSeq) return { ok: true };
       const chatVisible = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       if (phase === "drawn") {
         if (talk.form === "chat" && !chatHopDrawn && chatVisible) {
-          const wasVeiled = chatVeilTimer !== null;
-          if (wasVeiled) unveilChat();
+          unveilChat();
           chatHopDrawn = true;
-          // macOS에서 투명했던 창을 드러낸 직후 바로 오버레이를 숨기면 창 합성 전에 빈 구간이 생긴다.
-          if (wasVeiled && platform === "darwin") {
+          // macOS에서 막 보인 창은 아직 화면에 없을 수 있다. 글을 받을 준비가 먼저 끝나 이미 드러낸 창도 같다.
+          const holdMs = platform === "darwin" ? Math.min(MAC_CHAT_SHOWN_MS, chatShownAt + MAC_CHAT_SHOWN_MS - now()) : 0;
+          if (holdMs > 0) {
             if (chatHoldTimer !== null) clearTimeout(chatHoldTimer);
             const holdSeq = seq;
             chatHoldTimer = setTimeout(() => {
@@ -2588,7 +2594,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
               if (holdSeq !== chatHopSeq || !chatOpen || talk.form !== "chat") return;
               chatAvatarHeld = overlayVisible && !snoozed;
               emitStateChanged();
-            }, DRAWN_MS);
+            }, holdMs);
+            return new Promise((resolve) => { setTimeout(() => resolve({ ok: true }), holdMs); });
           } else {
             chatAvatarHeld = overlayVisible && !snoozed;
             emitStateChanged();

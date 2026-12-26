@@ -239,8 +239,8 @@ export interface CompanionChatOptions {
   readonly onMove?: (move: CompanionChatMoveEvent) => void;
   /** 플로우를 보는 동안 카드를 키우거나 되돌린다. */
   readonly onEnlarge?: (on: boolean) => void;
-  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. */
-  readonly onChatHop?: (hop: CompanionChatHopEvent) => void;
+  /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. `drawn`은 떠 있던 제독을 내린 뒤에 끝나는 약속을 돌려줄 수 있다. */
+  readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -790,7 +790,7 @@ function CompanionChatApp({
   readonly onResize: ((resize: CompanionChatResize) => void) | undefined;
   readonly onMove: ((move: CompanionChatMoveEvent) => void) | undefined;
   readonly onEnlarge: ((on: boolean) => void) | undefined;
-  readonly onChatHop: ((hop: CompanionChatHopEvent) => void) | undefined;
+  readonly onChatHop: ((hop: CompanionChatHopEvent) => void | Promise<unknown>) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
