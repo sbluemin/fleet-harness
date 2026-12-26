@@ -39,6 +39,11 @@
   pointer-events: none;
 }
 
+/* 조타 줄의 빈틈을 누르면 아래 캔버스 대신 팝오버의 이동 손잡이가 입력을 받는다. */
+.console-admiral-popover .admiral-stage-helm {
+  pointer-events: auto;
+}
+
 .console-admiral-popover[data-gesture] {
   user-select: none;
 }
